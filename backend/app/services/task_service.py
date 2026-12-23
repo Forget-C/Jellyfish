@@ -14,6 +14,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.core.permissions import Action, PermissionResource, PermissionUnavailable
 from app.core.tenant_access import TenantAsyncSession, request_initiator
@@ -90,7 +91,7 @@ async def require_task_access(
     access = db.access
     if access.policy is None:
         raise PermissionUnavailable
-    project = await db.get(Project, project_id)
+    project = (await db.execute(select(Project.id, Project.tenant_id).where(Project.id == project_id))).one_or_none()
     if project is None or project.id != project_id:
         raise HTTPException(404, "Project not found")
     resource = PermissionResource(
@@ -303,12 +304,59 @@ class TaskService:
             raise HTTPException(409, detail="task_retry_input_unavailable") from error
         return child, False
 
-    async def claim(self, task_id: str, *, worker_id: str, timeout_seconds: int = 1800) -> bool:
+    async def reserve_claim(self, task_id: str, worker_id: str, *, poll: bool):
+        """只取授权投影。排队占位不改动原期限、进度或预算。"""
+        stmt = select(Task.initiator_user_id, Task.project_id, Task.operation_source,
+                      Task.target_type, Task.target_id, Task.worker_instance_id).where(Task.id == task_id)
+        if poll:
+            stmt = stmt.where(Task.status == TaskStatus.running, Task.execution_mode == TaskExecutionMode.remote)
+        else:
+            stmt = stmt.where(Task.status == TaskStatus.queued, Task.worker_instance_id.is_(None),
+                              Task.stage.not_in(WAITING_TASK_STAGES), Task.cancel_requested_at.is_(None),
+                              or_(Task.deadline_at.is_(None), Task.deadline_at > utcnow()))
+        owner = (await self.db.execute(stmt.with_for_update(skip_locked=True))).one_or_none()
+        if owner and not poll:
+            changed = await self.db.execute(update(Task).where(
+                Task.id == task_id, Task.status == TaskStatus.queued, Task.worker_instance_id.is_(None),
+            ).values(worker_instance_id=worker_id))
+            if not changed.rowcount:
+                return None
+        return owner
+
+    async def resolve_claim(self, task_id, worker_id, *, poll, previous, denied):
+        """暂不可核实时释放排队占位。明确失权仅结束本次执行，不读取快照或交付成果。"""
+        owned = (Task.id == task_id, Task.status == (TaskStatus.running if poll else TaskStatus.queued),
+                 Task.worker_instance_id == (previous if poll else worker_id))
+        if not denied:
+            if not poll:
+                await self.db.execute(update(Task).where(*owned).values(worker_instance_id=None))
+            return
+        task = await self.db.scalar(select(Task).options(
+            defer(Task.input_snapshot, raiseload=True), defer(Task.result, raiseload=True),
+            defer(Task.storyboard_interaction, raiseload=True),
+        ).where(*owned).with_for_update())
+        if task:
+            task.status, task.stage, task.finished_at = TaskStatus.failed, "finished", utcnow()
+            task.error_code, task.error_message = "task_access_denied", "任务执行资格已失效"
+            task.next_poll_at = None
+            self._publish_status(task)
+
+    async def claim_poll(self, task_id: str, worker_id: str, previous: str | None) -> bool:
+        """只允许接管刚才核实的同一远端执行。"""
+        taken = await self.db.execute(update(Task).where(
+            Task.id == task_id, Task.status == TaskStatus.running, Task.worker_instance_id == previous,
+            Task.execution_mode == TaskExecutionMode.remote,
+        ).values(worker_instance_id=worker_id))
+        return bool(taken.rowcount)
+
+    async def claim(self, task_id: str, *, worker_id: str, timeout_seconds: int = 1800,
+                    reserved: bool = False) -> bool:
         """原子领取一次；重复领取、过期和取消任务不获得执行权。"""
         now = utcnow()
         result = await self.db.execute(
             update(Task).where(
                 Task.id == task_id, Task.status == TaskStatus.queued, Task.stage.not_in(WAITING_TASK_STAGES),
+                Task.worker_instance_id == (worker_id if reserved else None),
                 Task.cancel_requested_at.is_(None),
                 or_(Task.deadline_at.is_(None), Task.deadline_at > now),
             ).values(status=TaskStatus.running, stage="submitting", worker_instance_id=worker_id,
@@ -327,7 +375,7 @@ class TaskService:
     async def claim_next(self, *, worker_id: str, kinds: Sequence[str], timeout_seconds: int = 1800) -> Task | None:
         """有容量时才从相应任务类型领取一条，行锁在短事务提交后释放。"""
         row = await self.db.scalar(select(Task).where(
-            Task.status == TaskStatus.queued, Task.kind.in_(kinds), Task.stage.not_in(WAITING_TASK_STAGES),
+            Task.status == TaskStatus.queued, Task.worker_instance_id.is_(None), Task.kind.in_(kinds), Task.stage.not_in(WAITING_TASK_STAGES),
             Task.cancel_requested_at.is_(None),
             or_(Task.deadline_at.is_(None), Task.deadline_at > utcnow()),
         ).order_by(Task.created_at, Task.id).limit(1).with_for_update(skip_locked=True))
@@ -1032,6 +1080,10 @@ class TaskService:
 
     async def interrupt_previous_workers(self, *, worker_id: str) -> int:
         """单 Worker 启动时中断旧本地请求；有远端 ID 的媒体继续查询。"""
+        await self.db.execute(update(Task).where(
+            Task.status == TaskStatus.queued, Task.worker_instance_id.is_not(None),
+            Task.worker_instance_id != worker_id,
+        ).values(worker_instance_id=None))
         rows = list(await self.db.scalars(select(Task).where(
             Task.status == TaskStatus.running, Task.stage.not_in((AWAITING_STORYBOARD_ANSWER, AWAITING_SOURCE)),
             or_(Task.worker_instance_id.is_(None), Task.worker_instance_id != worker_id),
@@ -1099,8 +1151,12 @@ class TaskService:
     async def _lock(self, task_id: str) -> Task | None:
         """统一取得最新任务行，先 flush 同事务事实，避免覆盖未提交的取消/受理信息。"""
         await self.db.flush()
-        return await self.db.scalar(select(Task).where(Task.id == task_id).with_for_update()
-                                    .execution_options(populate_existing=True))
+        stmt = select(Task).where(Task.id == task_id)
+        if isinstance(self.db, TenantAsyncSession) and (execution := self.db.access.execution):
+            claimed_id, worker_id = execution
+            if claimed_id == task_id:
+                stmt = stmt.where(Task.worker_instance_id == worker_id)
+        return await self.db.scalar(stmt.with_for_update().execution_options(populate_existing=True))
 
 
     def _publish_status(self, row: Task) -> None:

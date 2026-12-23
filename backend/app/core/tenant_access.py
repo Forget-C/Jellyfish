@@ -9,7 +9,7 @@ from sqlalchemy import Column, Table, TextClause, and_, event, inspect, literal,
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql import visitors
 from sqlalchemy.sql.elements import ColumnClause
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 
 from app.core.contracts.storage import StorageBackend
@@ -37,10 +37,10 @@ class DataAccess(Protocol):
 class TenantAsyncSession(AsyncSession):
     """服务可从当前会话取得受限存储和后续短事务工厂。"""
 
-    def __init__(self, access: TenantAccess, bind: AsyncEngine):
+    def __init__(self, access: TenantAccess, bind: AsyncEngine, *, autoflush=False, expire_on_commit=False):
         super().__init__(
-            bind=bind, sync_session_class=TenantSession, principal=access.principal,
-            autoflush=False, expire_on_commit=False,
+            bind=bind, sync_session_class=TenantSession, tenant_id=access.principal.membership.tenant_id,
+            autoflush=autoflush, expire_on_commit=expire_on_commit,
         )
         self._access = access
 
@@ -61,9 +61,11 @@ class TenantAsyncSession(AsyncSession):
 class TenantSession(Session):
     """只在构造时绑定主体，不以可变的 Session.info 或连接池状态选租户。"""
 
-    def __init__(self, *, principal: Principal, **kwargs):
+    def __init__(self, *, tenant_id: str, **kwargs):
         super().__init__(**kwargs)
-        self._principal = principal
+        if not tenant_id or not tenant_id.strip():
+            raise ValueError("缺少租户范围")
+        self._tenant_id = tenant_id
 
     def _reject_legacy_batch(self, *args, **kwargs):
         raise ValueError("受限会话不支持跳过刷新的旧批量接口")
@@ -79,7 +81,7 @@ class TenantSession(Session):
     @property
     def tenant_id(self) -> str:
         """当前会话的固定逻辑范围。"""
-        return self._principal.membership.tenant_id
+        return self._tenant_id
 
 
 def _require_mapped_tables(statement, target=None) -> None:
@@ -183,11 +185,17 @@ class TenantAccess:
     _engine: AsyncEngine = engine
     _storage: StorageBackend = storage_backend
     policy: PermissionPolicy | None = None
+    execution: tuple[str, str] | None = None
 
     @property
     def storage(self) -> TenantStorageBackend:
         """同一成员对应的受限文件范围。"""
         return TenantStorageBackend(self._storage, self.principal.membership)
+
+    def sessions(self) -> async_sessionmaker[TenantAsyncSession]:
+        """为延迟工作和并行分支保留同一范围及原有 begin() 事务接口。"""
+        return async_sessionmaker(self._engine, class_=TenantAsyncSession, access=self,
+                                  autoflush=False, expire_on_commit=False)
 
     def session(self) -> TenantAsyncSession:
         """与现有业务使用相同的手动刷新和事务约定。"""

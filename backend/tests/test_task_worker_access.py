@@ -1,0 +1,198 @@
+"""从公开创意生成到实际调度和公开状态，验证领取后的原主体恢复。"""
+
+import asyncio
+from dataclasses import replace
+from http.server import ThreadingHTTPServer
+import os
+import sys
+from threading import Thread
+from uuid import uuid4
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from app.api.identity import current_principal
+from app.api.permissions import get_permission_policy
+from app.core.identity import IdentityUnavailable, InvalidMembership, SingleUserIdentityProvider
+from app.core.permissions import ProjectAccess, SingleUserPermissionPolicy
+from app.core.tenant_access import TenantAccess
+from app.dependencies import get_db
+from app.main import app
+from app.task_worker import TaskWorker
+from tests.agent_validation.controlled import provider
+from tests.test_task_admission import Policy, setup_idea
+from tests.test_tenant_access import engine, shared
+
+
+class Members:
+    def __init__(self, *tenants):
+        self.members = {t.principal.membership.tenant_id: t.principal for t in tenants}
+
+    async def resolve(self, *, tenant_id, user_id):
+        principal = self.members[tenant_id]
+        assert principal.user.user_id == user_id
+        return principal
+
+
+async def enqueue(client, owner, patch, base_url):
+    async def database():
+        async with owner.session() as db, db.begin():
+            yield db
+
+    patch.setitem(app.dependency_overrides, get_db, database)
+    patch.setitem(app.dependency_overrides, current_principal, lambda: owner.principal)
+    patch.setitem(app.dependency_overrides, get_permission_policy, lambda: owner.policy)
+    body = await setup_idea(owner, uuid4().hex, base_url=base_url)
+    response = await client.post("/api/v1/text/idea/tasks", json=body.model_dump())
+    assert response.status_code == 201, response.text
+    return "/api/v1/film/tasks/" + response.json()["data"]["task_id"]
+
+
+async def drain(worker):
+    await worker.tick()
+    await asyncio.gather(*worker.jobs.values())
+
+
+@pytest.fixture
+def loopback():
+    receipts = []
+    cases = iter([('{"candidate":"创作完成"}', 'stop')] * 4)
+    with ThreadingHTTPServer(("127.0.0.1", 0), provider(receipts, cases)) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/v1", receipts
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+async def test_demoted_in_queue_cannot_start_or_revive(engine, monkeypatch, loopback):
+    async with shared(engine) as (a, _), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        policy = Policy()
+        path = await enqueue(client, replace(a, policy=policy), monkeypatch, loopback[0])
+        policy.level = ProjectAccess.READ
+        worker = TaskWorker(async_sessionmaker(engine, expire_on_commit=False), identity_provider=Members(a), policy=policy)
+        await drain(worker)
+        assert (await client.get(path + "/status")).json()["data"]["status"] == "failed"
+        policy.level = ProjectAccess.OPERATE
+        await drain(worker)
+        response = await client.get(path + "/result")
+        assert response.json()["data"]["error_code"] == "task_access_denied"
+        assert not loopback[1]
+
+
+async def test_unavailable_identity_rechecks_after_restart(engine, monkeypatch, loopback):
+    class Pending:
+        async def resolve(self, **_):
+            raise IdentityUnavailable
+
+    async with shared(engine) as (a, _), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        policy = Policy()
+        path = await enqueue(client, replace(a, policy=policy), monkeypatch, loopback[0])
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        await drain(TaskWorker(sessions, identity_provider=Pending(), policy=policy))
+        assert (await client.get(path + "/status")).json()["data"]["status"] == "queued"
+        assert not loopback[1]
+        worker = TaskWorker(sessions, identity_provider=Members(a), policy=policy)
+        try:
+            await drain(worker)
+            result = (await client.get(path + "/result")).json()["data"]
+            assert result["status"] == "succeeded", result
+            assert result["result"]["candidate"] == "创作完成"
+            assert len(loopback[1]) == 1
+        finally:
+            worker.text_pool.shutdown()
+
+
+async def test_restart_releases_old_reservation_and_rechecks_both_tenants(engine, monkeypatch, loopback):
+    """原执行者卡在授权检查时重启。新执行者拒绝 A，B 继续且只发一次。"""
+    blocked, release = asyncio.Event(), asyncio.Event()
+
+    class Suspended(Members):
+        async def resolve(self, **binding):
+            blocked.set()
+            await release.wait()
+            return await super().resolve(**binding)
+
+    class Current(Members):
+        async def resolve(self, **binding):
+            if binding["tenant_id"] == "Tenant":
+                raise InvalidMembership
+            return await super().resolve(**binding)
+
+    async with shared(engine) as (a, b), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        policy = Policy()
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        first = await enqueue(client, replace(a, policy=policy), monkeypatch, loopback[0])
+        previous = TaskWorker(sessions, identity_provider=Suspended(a), policy=policy)
+        await previous.tick()
+        pending = list(previous.jobs.values())
+        await asyncio.wait_for(blocked.wait(), timeout=10)
+        with monkeypatch.context() as second:
+            other = await enqueue(client, replace(b, policy=policy), second, loopback[0])
+            current = TaskWorker(sessions, identity_provider=Current(a, b), policy=policy)
+            running = asyncio.create_task(current.run())
+            try:
+                async with asyncio.timeout(15):
+                    while True:
+                        status = (await client.get(other + "/status")).json()["data"]["status"]
+                        if status not in {"queued", "running"}:
+                            break
+                        await asyncio.sleep(.05)
+                assert status == "succeeded"
+            finally:
+                current.stopping.set()
+                await running
+                release.set()
+                await asyncio.gather(*pending)
+                previous.text_pool.shutdown()
+        assert (await client.get(first + "/result")).json()["data"]["error_code"] == "task_access_denied"
+        assert len(loopback[1]) == 1
+
+
+async def test_default_worker_process_dispatches_only_once(engine, monkeypatch, loopback):
+    """正式启动方式只在生成的隔离数据库上读取同一份任务。"""
+    async with shared(engine), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        admin = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy())
+        path = await enqueue(client, admin, monkeypatch, loopback[0])
+        environment = dict(os.environ, DATABASE_URL=engine.url.render_as_string(hide_password=False),
+                           S3_ENDPOINT_URL="http://127.0.0.1:1", S3_BUCKET_NAME="s02d-worker-test",
+                           S3_ACCESS_KEY_ID="local", S3_SECRET_ACCESS_KEY="local",
+                           S3_ORPHAN_CLEANUP_SCOPE="", OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="")
+        process = await asyncio.create_subprocess_exec(sys.executable, "-m", "app.task_worker", env=environment)
+        try:
+            async with asyncio.timeout(40):
+                while process.returncode is None:
+                    status = (await client.get(path + "/status")).json()["data"]["status"]
+                    if status not in {"queued", "running"}:
+                        break
+                    await asyncio.sleep(.2)
+            assert process.returncode is None
+            assert status == "succeeded"
+            assert len(loopback[1]) == 1
+        finally:
+            if process.returncode is None:
+                process.terminate()
+            await process.wait()
+
+
+async def test_parallel_threads_keep_each_original_tenant(engine, monkeypatch, loopback):
+    """同名用户并行执行，各自模型和任务只对本租户可见。"""
+    async with shared(engine) as (a, b), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        policy = Policy()
+        first = await enqueue(client, replace(a, policy=policy), monkeypatch, loopback[0])
+        with monkeypatch.context() as second:
+            other = await enqueue(client, replace(b, policy=policy), second, loopback[0])
+            worker = TaskWorker(async_sessionmaker(engine, expire_on_commit=False),
+                                identity_provider=Members(a, b), policy=policy)
+            try:
+                await drain(worker)
+            finally:
+                worker.text_pool.shutdown()
+            assert (await client.get(other + "/status")).json()["data"]["status"] == "succeeded"
+            assert (await client.get(first + "/status")).status_code == 404
+        assert (await client.get(first + "/status")).json()["data"]["status"] == "succeeded"
+        assert (await client.get(other + "/status")).status_code == 404
+        assert len(loopback[1]) == 2
