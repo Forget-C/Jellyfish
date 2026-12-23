@@ -31,6 +31,7 @@ class SourceDecision(BaseModel):
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
     clue_project: str | None = Field(None, exclude_if=lambda value: value is None)
+    references_only: bool = Field(default=False, exclude_if=lambda value: not value)
     identity_only: bool = Field(default=False, exclude_if=lambda value: not value)
     classification_only: bool = Field(default=False, exclude_if=lambda v: not v)
     suggestion: str = Field(default='', max_length=2000, exclude_if=lambda value: not value)
@@ -195,6 +196,12 @@ class Reference(BaseModel):
     evidence: list[str | RepeatedQuote] = []
     # 旧结果未列依赖时仍按范围核对，显式空数组表示仅依据原文。
     explanation_ids: list[str] | None = Field(None, exclude_if=lambda value: value is None)
+
+
+class ReferenceReading(BaseModel):
+    """仅解释指定原文，不提交事件、身份和分类。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    references: list[Reference] = Field(min_length=1)
 
 
 class ClassifiedPassage(BaseModel):

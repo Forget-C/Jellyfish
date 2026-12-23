@@ -6,7 +6,7 @@ import { Button, Modal, Space } from 'antd'
 import type { ReferenceEvidence, SourceIdentity, SourceReference } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
-type Target = { identity?: SourceIdentity; reference: SourceReference & { role?: string } }
+type Target = { identity?: SourceIdentity; reference: SourceReference & { role?: string; explanation_ids?: string[] } }
 export type AutomaticReading = EvidenceReading & {
   identity_reading?: IdentityReading
   references?: Target['reference'][]
@@ -32,7 +32,7 @@ export function ReferenceReader({ raw, identities, reading }: { raw: string; ide
   }, [citation])
   const automatic = (reading?.references ?? []).filter(ref => valid(ref) && (ref.evidence ?? []).every(valid))
   if (!automatic.length && !identities.some(item => item.references?.length)) return null
-  const names = [...identities, ...(reading?.mentions ?? []).filter(valid)
+  const names = [...identities, ...(reading?.identity_reading?.identities ?? []).filter(valid), ...(reading?.mentions ?? []).filter(valid)
     .filter(row => !identities.some(item => item.id === row.identity_id)).map(row => ({ ...row, id: row.identity_id }))]
 
   // 在表达末尾插入独立标签，交叠或共用同一处的注解都能分别打开。
