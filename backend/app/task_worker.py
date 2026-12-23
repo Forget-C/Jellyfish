@@ -241,7 +241,7 @@ class TaskWorker:
 
     async def tick(self) -> None:
         """只在资源有空位时领取任务；远端任务只读取状态，不重新入队。"""
-        await advance_delivery(self.sessions)
+        await advance_delivery(self.sessions, identities=self.identity_provider, policy=self.policy)
         for key in await abandoned(self.sessions):
             key = tuple(key)
             if key not in self.chat_jobs:
