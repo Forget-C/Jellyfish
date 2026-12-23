@@ -1,4 +1,5 @@
 import { StoryPathSearch } from './StoryPathSearch'
+import { StoryGraph } from './StoryGraph'
 import { StoryEvidence } from './StoryEvidence'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Checkbox, Input } from 'antd'
@@ -24,6 +25,8 @@ export function StoryRelations({ current, identities: visible, review }: { revie
   const t = useUiText()
   const { id, project_id: projectId } = current
   const [paused, setPaused] = useState(false)
+  const [node, setNode] = useState(id)
+  const [graph, setGraph] = useState(false)
   const [result, setResult] = useState<DirectRelations>()
   const [draft, setDraft] = useState<RelationWrite>()
   const [busy, setBusy] = useState(false)
@@ -80,6 +83,7 @@ export function StoryRelations({ current, identities: visible, review }: { revie
   const identities = [current, ...visible, ...(page?.items ?? []), ...(picked ? [picked] : [])]
 
   function open(item?: StoryRelation, semantic: RelationWrite['semantic'] = 'unspecified_kin') {
+    setNode(id)
     setReceipt(item)
     setPicked(undefined)
     setCursor(undefined)
@@ -172,10 +176,19 @@ export function StoryRelations({ current, identities: visible, review }: { revie
     <small aria-live="polite">{result.status === 'no_match' ? t('没有匹配的关系')
       : result.status === 'complete' ? t('已查到 {{count}} 条关系，已全部显示', { count: result.items.length })
       : t('已查到 {{count}} 条关系', { count: result.items.length })}</small>
+    {!paused && <Button aria-expanded={graph} onClick={() => setGraph(!graph)}>{t(graph ? '收起关系图谱' : '打开关系图谱')}</Button>}
+    {!paused && graph && <StoryGraph current={current} result={result} node={node} relation={receipt?.id}
+      onNode={key => transition(() => {
+        setNode(key)
+        setReceipt(undefined)
+        setDraft(undefined)
+        setDirty(false)
+      })}
+      onRelation={item => transition(() => open(item))} />}
     {result.items.map(item => {
       const forward = item.source_id === id
       const peer = forward ? item.target_id : item.source_id
-      return <button key={item.id} type="button" className="story-source" onClick={() => transition(() => open(item))}>
+      return <button key={item.id} type="button" className="story-source" aria-pressed={receipt?.id === item.id} onClick={() => transition(() => open(item))}>
         {reading(peer, id, result.roles[item.semantic][forward ? 1 : 0])} · {item.scope}
         {item.kinship_type && ' · ' + item.kinship_type}
         {item.position && ' · ' + item.position}

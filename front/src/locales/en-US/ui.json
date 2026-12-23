@@ -1,4 +1,8 @@
 {
+  "打开关系图谱": "Open relationship graph",
+  "收起关系图谱": "Close relationship graph",
+  "图谱详情": "Graph details",
+  "图谱加载失败，请使用列表": "Graph unavailable. Use the list to view or edit relationships.",
   "故事关系": "Story relationships",
   "任职": "Employment",
   "组织隶属": "Organizational hierarchy",

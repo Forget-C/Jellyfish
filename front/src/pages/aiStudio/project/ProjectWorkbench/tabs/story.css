@@ -32,3 +32,5 @@
 .story-evidence select { min-width: 0; max-width: 100%; }
 .story-evidence-row { display: flex; gap: 8px; }
 .story-evidence-row select { flex-shrink: 0; }
+.story-graph { height: 320px; min-width: 0; overflow: hidden; background: #f4f8fd; border-radius: 8px; }
+.story-source[aria-pressed=true] { font-weight: 700; text-decoration-thickness: 2px; }
