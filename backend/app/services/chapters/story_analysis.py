@@ -223,7 +223,7 @@ def read_facts(llm, inputs):
             wait = declared_wait(inputs, item)
             if wait not in waits:
                 waits.append(wait)
-        relations = read_relations(body, inputs, waits)
+        relations = read_relations(body, inputs, waits, events=[event.model_dump() for event in events])
         if not events and not relations and not waits:
             raise ValueError('未提供剧情事实')
         if any(not in_scope(inputs, row) for row in waits):

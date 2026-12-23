@@ -14,6 +14,16 @@ class RelationPeriod(BaseModel):
     until: str | None = Field(default=None, pattern=r'\S')
 
 
+class RelationEvent(BaseModel):
+    """以事件原句及动作定位，关系两端均用本次参与者的全章起点。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    start: int = Field(ge=0)
+    excerpt: str = Field(pattern=r'\S')
+    action: str = Field(pattern=r'\S')
+    source_start: int = Field(ge=0)
+    target_start: int = Field(ge=0)
+
+
 class RelationClaim(BaseModel):
     """模型只能引用当前章节身份和原文，不接受自报的核验结论。"""
     model_config = ConfigDict(extra='forbid', strict=True)
@@ -28,3 +38,4 @@ class RelationClaim(BaseModel):
     restriction: str = ''
     qualifiers: dict[str, str] = Field(default_factory=dict)
     period: RelationPeriod | None = None
+    event_links: list[RelationEvent] | None = Field(default=None, min_length=1)

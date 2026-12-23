@@ -36,11 +36,17 @@ const events = [
     [8, '小陈', '仅被谈论'], [9, '工程师', '仅关联'], [10, '左副眼镜', '被递交物'],
     [11, '右副眼镜', '被递交物'], [12, '西站林先生', '接收方'], [13, '左镜腿', '脱落部件']),
 ]
+const { start, excerpt, action } = events[3]
+const relations = [{
+  start, excerpt, code: 'owns', source: 9, target: 10, scope: '交接',
+  event_links: [{ start, excerpt, action, source_start: raw.indexOf('工程师'), target_start: raw.indexOf('左副眼镜') }],
+}]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-participants-', port: 15312, apiPort: 18312,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
     CANVAS_BROWSER_MENTIONS: JSON.stringify(mentions),
+    CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events, relations }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }),
   },
 })
@@ -101,12 +107,22 @@ try {
   ])
   assert.deepEqual(delivery.participants.map(p => p.identity_id), roster.slice(6).map(p => p.id))
   assert.deepEqual(first.relations ?? [], [])
+  const second = await analyze('分析剧情事实')
+  assert.equal(second.relations.length, 1)
+  const [link] = second.relations
+  assert.equal(link.source, roster[9].id)
+  assert.equal(link.target, roster[10].id)
+  assert.equal(link.pending_review, true)
+  assert.deepEqual(link.event_links, relations[0].event_links)
   await button('剧情事实').click()
+  await page.getByText('待语义复核 · 工程师 · 拥有 · 左副眼镜', { exact: true }).waitFor({ timeout: 5000 })
   await page.getByText(/林渡（老年 · 接收方）/).first().waitFor()
   await page.getByText(/队长（搬运者 · 领路者）/).first().waitFor()
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
-  assert.deepEqual((await send(chapter)).understanding.events, first.events)
+  const saved = (await send(chapter)).understanding
+  assert.deepEqual(saved.events, first.events)
+  assert.deepEqual(saved.relations, second.relations)
 } finally {
   await cleanup()
 }

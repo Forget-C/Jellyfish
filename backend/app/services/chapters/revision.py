@@ -76,6 +76,20 @@ def relocate(data, before, after):
     def local_fact(row, field='excerpt'):
         return move(row, field, context=sentence_context)
 
+    def relation(row):
+        # 关系依据和支持它的事件可能在不同位置，各自定位后平移事件内的两端。
+        item = local_fact(row)
+        if row.get('event_links'):
+            item['event_links'] = []
+            for ref in row['event_links']:
+                moved = move(dict(ref, end=ref['start'] + len(ref['excerpt'])), contextual=False)
+                if moved.get('needs_review'):
+                    item['needs_review'] = True
+                delta = moved['start'] - ref['start']
+                item['event_links'].append(dict(ref, start=moved['start'],
+                    source_start=ref['source_start'] + delta, target_start=ref['target_start'] + delta))
+        return item
+
     def classification(row):
         # 自动分类只按所在句计算分析缺口，指代和人工判断仍核对相邻语境。
         return local_fact(row) if automatic_classification(row) else move(row)
@@ -205,7 +219,7 @@ def relocate(data, before, after):
             result['identity_reading']['comparisons'] = [comparison(row) for row in reading['comparisons']]
     if before.strip() != after.strip() and data.get('analyzed'):
         result['needs_update'] = True
-    for key, locate in [('source_mentions', source_mention), ('mentions', mention), ('references', reference), ('events', event), ('relations', local_fact), ('features', local_fact),
+    for key, locate in [('source_mentions', source_mention), ('mentions', mention), ('references', reference), ('events', event), ('relations', relation), ('features', local_fact),
                         ('identities', identity), ('classifications', classification)]:
         if data.get(key):
             result[key] = [locate(row) for row in data[key]]

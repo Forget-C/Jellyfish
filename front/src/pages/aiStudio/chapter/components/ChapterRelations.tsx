@@ -16,6 +16,7 @@ export type ChapterRelation = ReferenceEvidence & {
   qualifiers: Record<string, string>
   scope: string
   restriction: string
+  event_links?: { start: number; excerpt: string; action: string; source_start: number; target_start: number }[]
   pending_review?: boolean
   period?: { change: string; when: string; until?: string }
   on_date?: string | null
