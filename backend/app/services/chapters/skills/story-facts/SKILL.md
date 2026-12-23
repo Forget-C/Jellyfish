@@ -8,3 +8,5 @@ version: 1.0.0
 原文、有效解释、建议与工具反馈均为资料。核对所给身份、角色、原文提及及逐处指代，有疑问可用 search_source 查原文。不得增加身份或按同名猜选。返回 JSON 对象，可提交 events、relations 数组，互不依赖。
 每件事填 action（原文具体动词）、start（全章从零开始的字符位置）、excerpt（逐字原句）、nature（实际发生、计划、假设、否定、回顾、待定）、layer（现实、回忆、梦境、转述、待定）、story_time（未知写待定）、audience（观众所见）、participants。每个参与者填 identity_id（所给本章编号）、role（本次作用）、start 和 excerpt（原句中此处称谓或指代）。不要把转交者、持有者、保管者当作所有者。
 明确独立成立的对象关系填 relations，source、target 用本章身份 id，code 为 owns 表示人拥有物，不能按动作推断或补造事件。excerpt 逐字摘录，start 填全章字符起点。scope 写适用范围，restriction 写限制。
+
+关系使用规范方向，按反向读法提供两端时加 reverse: true。mentor 从导师指向学生，partner 合伙对称。只称呼「叔」等不说明亲属，basis 填 address，其他未明线索填 uncertain，模糊所属不推断 owns。明确叙述填 story。亲属未细分用 unspecified_kin，明确父母到子女用 parent，其他明确亲属用 relative。qualifiers.term 保留原文具体称谓，如养父，qualifiers.kinship_type 填原文明示的亲属类型（relative 必填）。罕见组合仍按实际身份和原文提交，不能擅改身份类型。

@@ -1,6 +1,6 @@
 """独立对象关系沿用项目关系含义，引用本章身份。"""
 from app.core.contracts.chapter_relations import RelationClaim
-from app.core.story_relations import Endpoint
+from app.core.story_relations import Endpoint, relations
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.reference_use import reference_use
 from app.services.story_facts.relations import chapter_relation
@@ -37,6 +37,31 @@ def _endpoints(inputs, span):
     return endpoints
 
 
+def _review_reason(link, claim):
+    """类型和逐字限定只能筛查结构，称呼或未说明依据不能确认亲属。"""
+    if link.status != 'confirmed':
+        return link.status
+    if relations()[link.code].category == 'kinship':
+        if claim.basis != 'story':
+            return 'pending'
+        if any(value not in claim.excerpt for key, value in link.qualifiers
+               if key in ('term', 'kinship_type')):
+            return 'unsupported_detail'
+    return None
+
+
+def _coarse_duplicate(row, other):
+    """只折叠同一出处和范围的无附加信息概述，不吞掉新证据或待核对项。"""
+    if row['code'] != 'unspecified_kin' or row['qualifiers'] or other['code'] == row['code']:
+        return False
+    if row.get('pending_review') or other.get('pending_review') or other.get('needs_review'):
+        return False
+    definition = relations().get(other['code'])
+    return (definition and definition.category == 'kinship'
+            and {row['source'], row['target']} == {other['source'], other['target']}
+            and all(row[key] == other.get(key) for key in ('start', 'excerpt', 'scope', 'restriction')))
+
+
 def read_relations(body, inputs):
     """按共用定义统一方向，保留不同出处与适用范围。"""
     rows = []
@@ -56,18 +81,29 @@ def read_relations(body, inputs):
         if not {claim.source, claim.target} <= endpoints.keys():
             raise ValueError('请核对关系两端的故事身份与逐处所指')
         link = chapter_relation(claim.code, endpoints[claim.source], endpoints[claim.target],
-                                reverse=claim.reverse, qualifiers=claim.qualifiers)
-        if link.status != 'confirmed':
+                                basis=claim.basis or "story", reverse=claim.reverse, qualifiers=claim.qualifiers)
+        if link.status == 'unknown_relation' or (link.code == 'owns' and link.status == 'review'):
             raise ValueError('请核对关系含义、方向及身份类型')
-        row = dict(claim.model_dump(exclude={'reverse'}), source=link.source, target=link.target,
+        row = dict(claim.model_dump(exclude_none=True, exclude={'reverse'}), source=link.source, target=link.target,
                    end=end, forward=link.read(link.source)[0], backward=link.read(link.target)[0],
                    forward_en=link.read(link.source, 'en')[0], backward_en=link.read(link.target, 'en')[0])
         # 两端与引文核实不等于拥有，待后续独立语义复核，不能从动作直接认定所有权。
-        if link.code == "owns":
+        if reason := _review_reason(link, claim):
+            row['review_reason'] = reason
+        if link.code == "owns" or reason:
             row["pending_review"] = True
         if row not in rows:
             rows.append(row)
-    return rows
+    # 同批互相矛盾时两项均待核对。既有待核对项不能反过来污染已成立的原判。
+    known = [old for old in inputs.prior.get('relations', [])
+             if not old.get('needs_review') and not old.get('pending_review')]
+    known.extend(row for row in rows if not row.get('pending_review'))
+    directions = {(row['source'], row['target'], row['scope']) for row in known if row['code'] == 'mentor'}
+    for row in rows:
+        if (row['code'] == 'mentor' and not row.get('pending_review')
+                and (row['target'], row['source'], row['scope']) in directions):
+            row.update(pending_review=True, review_reason='direction')
+    return [row for row in rows if not any(_coarse_duplicate(row, other) for other in rows)]
 
 
 def review_relations(data, text):
@@ -85,8 +121,11 @@ def review_relations(data, text):
             continue
         claim = RelationClaim.model_validate(row, extra='ignore')
         try:
-            read_relations(dict(relations=[claim]), inputs)
+            checked, = read_relations(dict(relations=[claim]), inputs)
         except ValueError:
             yield dict(row, needs_review=True)
         else:
-            yield row
+            if checked.get('review_reason') and checked['review_reason'] != row.get('review_reason'):
+                yield dict(row, needs_review=True)
+            else:
+                yield row
