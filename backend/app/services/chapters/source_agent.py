@@ -106,7 +106,7 @@ def _split_output(llm, system, message, inputs, left, right):
         # 增强候选允许把已定位的缺端关系交由全章候选簿暂缓，仍拒绝残片和覆盖错误。
         reviewable = enhanced and report.verified is not None and not report.blocked and report.issues
         if response.tool_calls or response.invalid_tool_calls or not (report.complete or reviewable):
-            reason = f'：{report.blocked}' if enhanced and report.blocked else ''
+            reason = f'：{report.feedback()}' if enhanced and not report.complete else ''
             raise DirectingOutputError(f'分批核对未通过 [{start},{end}){reason}')
         rows.extend(json.loads(response.text)['classifications'])
         # 两份到齐后回到全范围核验，局部核验不授予采用权。
@@ -328,14 +328,18 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             raise
         finally:
             llm.budget.review_plan = {}
-        if direct and receipt and (response.response_metadata.get('finish_reason') not in ('tool_calls', 'stop')
-                                   or (not response.tool_calls and not response.text.strip())):
+        finish_reason = response.response_metadata.get('finish_reason')
+        missing = not response.tool_calls and not response.text.strip()
+        # 已有未决提交时，空回复不能代替复核，也不能抹去独立成果。
+        complete = receipt and (receipt.stage['complete'] if enhanced else receipt.report.complete)
+        invalid_final = finish_reason not in ('tool_calls', 'stop') or missing
+        missing_review = enhanced and not complete and finish_reason == 'stop' and missing
+        if receipt and ((direct and invalid_final) or missing_review):
             raise StopCorrection('末次回复缺失或截断，尚未完成必要复核')
-        if response.response_metadata.get('finish_reason') in ('length', 'max_tokens', 'max_output_tokens'):
-            receipt = events.book.read(events.owner)
+        if finish_reason in ('length', 'max_tokens', 'max_output_tokens'):
             if not receipt and len(request.messages) == 1:
                 response = _split_output(llm, system, request.messages[0], inputs, left, right)
-            elif receipt and receipt.report.complete:
+            elif complete:
                 # 只需确认已核验的提交，丢弃截断回包并关闭所有写入能力。
                 confirm = system.model_copy(update={'content': system.content +
                     '\n前次输出截断。已验证提交完整，仅确认是否结束，确认时只返回 {"done":true}。'})

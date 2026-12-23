@@ -40,25 +40,6 @@ def correct_story(change=None, extra=(), basis=None):
                    final_reply=lambda _: json.dumps(dict(done=True)))
 
 
-def test_invented_owner():
-    with correct_story(dict(name='访客')) as run:
-        assert feedback(run.requests[-1], 'edit_event')['blocked'] == '参与者缺少本事件原文依据'
-        assert run.after == run.before
-
-
-def test_owner_cannot_become_new_receiver():
-    body, owner = transfer()
-    with analyze(inputs(True), {}, shared=True, merge_owner=True, verify_scope=True,
-                 variant='C', candidate_requests=8, delivery='tool_calls',
-                 rounds=[(call('submit_events', request='first', body=body), 'tool_calls')],
-                 final_reply=lambda req: edit(req, dict(owner, role='接收方'))) as run:
-        result = run.result['result']
-        assert result['correction_stop'] == '补充拥有关系不能新增动作职责'
-        assert result['pending_relations'] == [[1, 0, 0]]
-        assert result['events'] == run.after['understanding']['events']
-        assert result['events'][1]['relations'] == body['classifications'][1]['events'][0]['relations'][1:]
-
-
 def check_repaired(run):
     first = feedback(run.requests[1], 'submit_events')
     repaired = feedback(run.requests[2], 'edit_event')
@@ -82,6 +63,14 @@ def check_repaired(run):
 def test_repair():
     with correct_story() as run:
         check_repaired(run)
+        result = run.result['result']
+        assert len(run.requests) == 3
+        assert result['goal']['adopted_events'].count([8, 22]) == 1
+        initial = feedback(run.requests[1], 'submit_events')
+        event = initial['events'][1]
+        assert event['action'] == result['events'][1]['action']
+        assert event['participants'] == result['events'][1]['participants'][:-1]
+        assert '工程师' not in json.dumps(initial['issues'], ensure_ascii=False)
 
 
 @pytest.mark.parametrize('path,change,reason', [
@@ -131,3 +120,56 @@ def test_cannot_relabel_missing_owner():
         result = run.result['result']
         assert result['correction_stop'] == 'keeps变更缺少复核依据'
         assert result['pending_relations'] == [[1, 0, 0]]
+
+
+@pytest.mark.parametrize('change,reason', [
+    pytest.param(dict(features=[dict(kind='行为', detail='偷听', purpose='剧情', duration='瞬时')]),
+                 '补交参与者不能新增特征', id='features'),
+    (dict(name='林渡'), '补交参与者与已有身份重复'),
+    (dict(name='访客'), '参与者缺少本事件原文依据'),
+    (dict(role='接收方'), '补充拥有关系不能新增动作职责'),
+    (dict(ref='unlinked'), '超出未决关系修正范围'),
+    pytest.param(dict(role='听见'), '补充拥有关系不能新增动作职责', id='hearing'),
+    pytest.param(dict(role='在场'), '补充拥有关系不能新增动作职责', id='present'),
+    (dict(role='所有者'), '补充拥有关系不能新增动作职责'),
+])
+def test_rejected_participant_preserves_transfer(change, reason):
+    body, owner = transfer()
+    with analyze(inputs(True), {}, shared=True, merge_owner=True, verify_scope=True,
+                 variant='C', candidate_requests=8, delivery='tool_calls',
+                 rounds=[(call('submit_events', request='first', body=body), 'tool_calls')],
+                 final_reply=lambda req: edit(req, dict(owner, **change))) as run:
+        assert_pending_transfer(run, body, reason)
+
+
+@pytest.mark.parametrize('path,reason', [
+    (None, '引用不可用'),
+    ([0, 0, 'event'], '超出未决关系修正范围'),
+    ([1, 0, 'relations', 0], 'owns变更缺少复核依据'),
+])
+def test_repair_cannot_change_scope_or_target(path, reason):
+    body, owner = transfer()
+
+    def repair(request):
+        receipt = feedback(request, 'submit_events')
+        ref = next((k for k, v in receipt['refs'].items() if v == path), 'expired')
+        if path and path[2] == 'relations':
+            link = receipt['issues'][0]['link']
+            return call('edit_event', request='change', ref=ref, value=dict(link, target='lin'))
+        return call('edit_event', request='owner', ref=ref, add='participants', value=owner)
+
+    with analyze(inputs(True), {}, shared=True, merge_owner=True, verify_scope=True,
+                 variant='C', candidate_requests=8, delivery='tool_calls',
+                 rounds=[(call('submit_events', request='first', body=body), 'tool_calls')],
+                 final_reply=repair) as run:
+        assert_pending_transfer(run, body, reason)
+
+
+def assert_pending_transfer(run, body, reason):
+    result = run.result['result']
+    assert result['correction_stop'] == reason
+    assert result['pending_relations'] == [[1, 0, 0]]
+    assert result['events'] == run.after['understanding']['events']
+    event = body['classifications'][1]['events'][0]
+    assert result['events'][1]['participants'] == event['participants']
+    assert result['events'][1]['relations'] == event['relations'][1:]

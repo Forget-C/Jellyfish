@@ -46,6 +46,21 @@ class EventReport:
     def complete(self):
         return not (self.issues or self.pending or self.blocked)
 
+    def feedback(self) -> str | None:
+        """给调用方的首个失败步骤及重交范围，保留原始 blocked 原因供独立核对。"""
+        if not self.structure_checked:
+            return (f"解析及完整性未通过（{self.blocked}），未进入结构、原文定位和关系核验。"
+                    "仅重交当前范围的完整响应")
+        if not self.location_checked:
+            return f"{self.blocked}。未进入原文定位和关系核验。仅修正所列结构问题"
+        if self.verified is None:
+            return f"{self.blocked}。未进入基于出处的关系核验。仅修正当前范围的原文定位"
+        if self.blocked:
+            return self.blocked
+        if self.issues or self.pending:
+            return "关系核验未通过。仅按问题位置及允许范围修正，保留已核实的引用"
+        return None
+
 
 class CandidateRejected(ValueError):
     """候选未进入定位，或在当前窗口内定位失败。"""
@@ -155,7 +170,7 @@ class EventReview:
         issues = []
         pending = [(*key, k) for key, count in self.required.items()
                    for k in range(len(self.links.get(key, [])), count)]
-        blocked = None if result else '事件结构或原文定位未通过，无法核实出处'
+        blocked = None if result else '原文定位未通过，无法核实出处'
         for index, ((i, j), event) in enumerate(zip(self.links, result.events if result else self.events, strict=True)):
             links = self.links[i, j]
             if any(p.ref or p.kind for p in event.participants) or any(

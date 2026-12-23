@@ -7,6 +7,7 @@ from .controlled import CHAPTER, analyze
 from .handover import inputs, passage
 from .test_first_read import call as search
 from .test_owner_correction import call, feedback
+from .test_story_stop import check_cancelled_response
 
 FIRST = '工程师把眼镜递给林渡。'
 GAP = '雨' * 40 + '。'
@@ -87,11 +88,11 @@ def finish(request):
     return '{}'
 
 
-def staged(tail, **options):
+def staged(tail, *, cap=8, **options):
     rounds = [(call('submit_events', request='first', body=dict(classifications=initial())), 'tool_calls'),
               (lookup, 'tool_calls'), (complete, 'tool_calls')]
     return analyze(sample(tail), dict(done=True), shared=True, variant='C', staged=f'staged-{len(PREFIX)}',
-                   candidate_requests=8, rounds=rounds, final_reply=finish, verify_scope=True, **options)
+                   candidate_requests=cap, rounds=rounds, final_reply=finish, verify_scope=True, **options)
 
 
 @pytest.mark.parametrize('tail,name,kind', [(OWNER, '工程师', 'owns'), (CARE, '林渡', 'keeps')])
@@ -112,7 +113,8 @@ def test_late(tail, name, kind):
 
 
 @pytest.mark.parametrize('change', ['cancel', 'source'])
-def test_before_adoption(change):
+@pytest.mark.parametrize('cap', [4, 8])
+def test_before_adoption(change, cap):
     def protect(client, task, chapter):
         if change == 'cancel':
             client.post(task + '/cancel', json={}).raise_for_status()
@@ -120,20 +122,24 @@ def test_before_adoption(change):
             client.patch(CHAPTER, json=dict(raw_text=PREFIX + CARE,
                                              expected_basis_version=chapter['basis_version'])).raise_for_status()
 
-    with staged(OWNER, during=protect) as run:
+    with staged(OWNER, cap=cap, during=protect) as run:
         assert complete(run.requests[2])
         assert finish(run.requests[3]) == json.dumps(dict(done=True))
         assert not run.after['understanding'].get('events')
         if change == 'cancel':
             assert run.status['status'] == 'cancelled'
+            check_cancelled_response(run, 4)
         else:
             assert run.after['raw_text'] == PREFIX + CARE
             assert run.result['result']['applied'] is False
             assert run.before['basis_version'] != run.after['basis_version']
 
 
-@pytest.mark.parametrize('fault', ['diagnosis', 'missing', 'reference', 'counter', 'review'])
-def test_worker_stops(fault):
+@pytest.mark.parametrize('fault,cap', [
+    *((fault, cap) for fault in ('diagnosis', 'missing', 'reference', 'counter') for cap in (3, 8)),
+    ('review', 8),  # 第四次请求才收到复核结果。
+])
+def test_worker_stops(fault, cap):
     rounds = [(call('submit_events', request='first', body=dict(classifications=initial())), 'tool_calls')]
     if fault != 'diagnosis':
         rounds.append((lookup, 'tool_calls'))
@@ -156,6 +162,6 @@ def test_worker_stops(fault):
         return '{}'
 
     with analyze(sample(OWNER), {}, shared=True, staged=f'staged-{len(PREFIX)}', variant='C',
-                 candidate_requests=8, rounds=rounds, final_reply=fault_response) as run:
+                 candidate_requests=cap, rounds=rounds, final_reply=fault_response) as run:
         assert run.result['status'] == 'failed'
         assert not run.after['understanding'].get('events')

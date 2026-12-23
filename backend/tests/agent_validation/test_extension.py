@@ -196,6 +196,9 @@ def test_repair_after_evidence(mode):
         else:
             assert pending['increments'] == [dict(scope='task', resource='requests', amount=2)]
             assert pending['unresolved'] == [[8, 22]] and len(receipts) == 3
+            assert pending['verified_count'] > 0
+            assert '修正关系' in pending['purpose'] and '可拒绝' in pending['question']
+            assert pending['expected']['requests'] == 2 and pending['expected']['tools'] == 1
             decision = dict(task_id=key, question_id=pending['id'], action='extend', amount=2)
             worker.terminate()
             worker.wait(timeout=10)

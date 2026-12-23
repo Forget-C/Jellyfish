@@ -4,6 +4,8 @@ import pytest
 from .handover import inputs, passage
 from .story_handover import story_candidate
 from .test_story_delivery import deliver
+from .controlled import analyze
+from .test_owner_correction import call, feedback
 
 
 @pytest.mark.parametrize('state', ['empty', 'unmerged', 'merged'])
@@ -105,3 +107,22 @@ def reference_candidate(state, case):
     else:
         link['subject'] = 'second' if case == 'namesake' else 'zhang'
     return basis, body
+
+
+@pytest.mark.parametrize('variant', ['C', 'D'])
+@pytest.mark.parametrize('delivery,reply', [('stop', ''), ('length', '{"done": true')])
+def test_missing_owner_review(variant, delivery, reply):
+    submit = call('submit_events', request='one', body=owner_candidate('lin'))
+    with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True, verify_scope=True,
+                 variant=variant, candidate_requests=8, rounds=[(submit, 'tool_calls')],
+                 delivery=delivery, final_reply=lambda _: reply,
+                 raw_response=reply if delivery == 'stop' else None) as run:
+        receipt = feedback(run.requests[1], 'submit_events')
+        assert not receipt['issues'] and receipt['stage']['review_required'] == [[1, 0, 0]]
+        result = run.result['result']
+        assert len(run.requests) == 2
+        assert '复核' in result['correction_stop']
+        assert not result['goal']['complete']
+        assert result['events'] == run.after['understanding']['events']
+        assert result['events'][1]['action'] == '林渡递眼镜给阿旧'
+        assert not result['events'][1].get('relations')

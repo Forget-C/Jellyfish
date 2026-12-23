@@ -508,9 +508,16 @@ class ChapterBudget(ExecutionBudget):
         return estimate, self.options
 
     @contextmanager
-    def request(self, messages, tools=()):
+    def request(self, messages, tools=(), *, previous=None):
         """即使供应商中断或未返回消息，也保留本次请求的耗时。"""
-        request = self.start_request(messages, tools)
+        try:
+            request = self.start_request(messages, tools)
+        except BudgetExceeded:
+            # 修正标记在组装提示前设置，准入失败时本轮尚未外发。
+            if previous is not None:
+                self.usage = previous
+                self.correction = None
+            raise
         started = monotonic()
         try:
             yield request
@@ -601,8 +608,11 @@ class BudgetedModel:
             searches.append(dict(args=args, result=json.dumps(result, ensure_ascii=False)))
             # 触限后无法再外发工具结果，回执只列新增和复用位置，不公开原文或执行引用。
             reused = [evidence.references[key] for key in result.get('references', [])]
+            matches = result.get('matches', [])
+            if reference:
+                reused, matches = matches, []
             self.budget.usage.setdefault('search_ranges', []).append(dict(
-                matches=[[row['start'], row['end']] for row in result.get('matches', [])],
+                matches=[[row['start'], row['end']] for row in matches],
                 reused=[[row['start'], row['end']] for row in reused]))
             self.budget.usage.setdefault('search_results', []).append(result['status'])
             asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
@@ -638,7 +648,7 @@ class BudgetedModel:
             self.budget.correct()
         system = self.budget.model_system_message(messages[0])
         request = [system, *messages[1:]]
-        with self.budget.request(request, tools) as (estimate, options):
+        with self.budget.request(request, tools, previous=previous) as (estimate, options):
             if self.budget.persist:
                 try:
                     asyncio.run_coroutine_threadsafe(self.budget.persist(True), self.loop).result()
