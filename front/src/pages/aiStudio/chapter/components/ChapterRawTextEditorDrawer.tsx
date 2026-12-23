@@ -59,7 +59,7 @@ type LocalChapter = {
     taskId?: string
     report: ScriptConsistencyCheckResult
     decisions: Record<number, string>
-    intent: Record<number, string>
+    intent: Record<string, string>
   }
   ideaWork?: IdeaWork
   idea?: string
@@ -512,9 +512,13 @@ function ChapterEditor({
   const [reviewVersion, setReviewVersion] = useState('')
   const [explanationVersion, setExplanationVersion] = useState('')
   const [decisions, setDecisions] = useState<Record<number, string>>(local?.review?.decisions ?? {})
-  const [intent, setIntent] = useState<Record<number, string>>(local?.review?.intent ?? {})
+  // 解释草稿和修复意见独立保存。旧暂存按当时所选性质还原，不能把解释当作修复授权。
+  const opinionKey = (index: number) => decisions[index] === 'explain' ? `explain:${index}` : `repair:${index}`
+  const [intent, setIntent] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(local?.review?.intent ?? {}).map(([key, value]) =>
+      [key.includes(':') ? key : opinionKey(Number(key)), value])))
   const repairInstructions = JSON.stringify(Object.entries(decisions).filter(([, decision]) => decision === "repair")
-    .map(([index]) => [index, intent[Number(index)] ?? ""]))
+    .map(([index]) => [index, intent[opinionKey(Number(index))] ?? ""]))
   const repairRequestId = useRef(local?.receipts?.repair?.requestId)
   const [rejectedRepair, setRejectedRepair] = useState<{ source: string; text: string; rejected: true }>()
   const requestedInstructions = useRef(local?.receipts?.repair?.instructions)
@@ -1170,10 +1174,10 @@ function ChapterEditor({
     if (reportOutdated) {
       message.warning(uiText("检查依据已变化或为旧版检查，请重新检查")); return
     }
-    if ((consistencyResult.issues ?? []).some((item, index) => decisions[index] === 'repair' && item.classification === 'ambiguity' && !intent[index]?.trim())) {
+    if ((consistencyResult.issues ?? []).some((item, index) => decisions[index] === 'repair' && item.classification === 'ambiguity' && !intent[opinionKey(index)]?.trim())) {
       message.info(uiText("请先明确所选歧义的处理意见，或将其设为暂不确定")); return
     }
-    const selected = (consistencyResult.issues ?? []).flatMap((item, index) => decisions[index] === 'repair' && item.target !== 'explanation' ? [{ ...item, resolution: 'repair' as const, instruction: intent[index] ?? '' }] : [])
+    const selected = (consistencyResult.issues ?? []).flatMap((item, index) => decisions[index] === 'repair' && item.target !== 'explanation' ? [{ ...item, resolution: 'repair' as const, instruction: intent[opinionKey(index)] ?? '' }] : [])
     if (!selected.length) { message.info(uiText("请先选择已确认的原文异常")); return }
     setSourceTaskError('')
     setOptimizingScript(true)
@@ -2020,17 +2024,22 @@ function ChapterEditor({
                     </>}
                     <Select aria-label={uiText("问题{{value1}}性质", { value1: idx + 1 })} placeholder={uiText("确认问题性质")} disabled={actionsLoading || consistencyResult.source_version !== rawVersion} value={decisions[idx]} style={{ width: 210, maxWidth: '100%' }} onChange={value => {
                         setDecisions(previous => ({ ...previous, [idx]: value }))
-                        setExplanations(previous => previous.filter(item => !(item.kind === 'normal' && item.excerpt === it.excerpt && item.source_version === rawVersion)))
-                        const excerpt = it.excerpt
-                        if (value === 'normal' && excerpt && rawVersion) setExplanations(previous => [...previous, { id: crypto.randomUUID(), policy_version: SOURCE_POLICY_VERSION, kind: 'normal', excerpt, text: '用户确认此处表述正常，无需处理。', source_version: rawText.split(excerpt).length === 2 ? rawVersion : '' }])
                       }}
                       options={[{ value: 'repair', label: uiText("原文异常，需要修复") }, { value: 'explain', label: uiText("正常表述，需要解释") }, { value: 'normal', label: uiText("正常，无需处理") }, { value: 'unknown', label: uiText("暂不确定") }]} />
+                    {decisions[idx] === 'normal' && it.excerpt && !explanations.some(item =>
+                      item.kind === 'normal' && item.excerpt === it.excerpt && item.source_version === rawVersion
+                    ) && <Button disabled={actionsLoading || reportOutdated} onClick={() => {
+                      const excerpt = it.excerpt ?? ''
+                      setExplanations(previous => [...previous, { id: crypto.randomUUID(), policy_version: SOURCE_POLICY_VERSION,
+                        kind: 'normal', excerpt, text: '用户确认此处表述正常，无需处理。',
+                        source_version: rawText.split(excerpt).length === 2 ? rawVersion : '' }])
+                    }}>{uiText("将正常表述确认加入解释")}</Button>}
                     {(decisions[idx] === 'repair' || decisions[idx] === 'explain') && <>
-                      {!!it.candidates?.length && <Select aria-label={uiText("问题{{value1}}候选解释", { value1: idx + 1 })} placeholder={uiText("选择解释或填写处理意见")} disabled={actionsLoading} style={{ width: '100%' }} options={it.candidates.map((text: string) => ({ value: text, label: text }))} onChange={value => setIntent(previous => ({ ...previous, [idx]: value }))} />}
-                      <Input.TextArea aria-label={uiText("问题{{value1}}处理意见", { value1: idx + 1 })} placeholder={uiText("处理意见或原意解释；有多种解释时请明确意图")} disabled={actionsLoading} value={intent[idx] ?? ''} onChange={event => setIntent(previous => ({ ...previous, [idx]: event.target.value }))} />
+                      {!!it.candidates?.length && <Select value={it.candidates.find(text => text === intent[opinionKey(idx)])} aria-label={uiText("问题{{value1}}候选解释", { value1: idx + 1 })} placeholder={uiText("选择解释或填写处理意见")} disabled={actionsLoading} style={{ width: '100%' }} options={it.candidates.map((text: string) => ({ value: text, label: text }))} onChange={value => setIntent(previous => ({ ...previous, [opinionKey(idx)]: value }))} />}
+                      <Input.TextArea aria-label={uiText("问题{{value1}}处理意见", { value1: idx + 1 })} placeholder={uiText("处理意见或原意解释；有多种解释时请明确意图")} disabled={actionsLoading} value={intent[opinionKey(idx)] ?? ''} onChange={event => setIntent(previous => ({ ...previous, [opinionKey(idx)]: event.target.value }))} />
                     </>}
-                    {decisions[idx] === 'explain' && <Button disabled={actionsLoading || !intent[idx]?.trim() || consistencyResult.source_version !== rawVersion} onClick={() => {
-                      setExplanations(previous => [...previous, { id: crypto.randomUUID(), policy_version: SOURCE_POLICY_VERSION, excerpt: it.excerpt ?? '', text: intent[idx], source_version: !it.excerpt || rawText.split(it.excerpt).length === 2 ? rawVersion : '' }])
+                    {decisions[idx] === 'explain' && <Button disabled={actionsLoading || !intent[opinionKey(idx)]?.trim() || consistencyResult.source_version !== rawVersion} onClick={() => {
+                      setExplanations(previous => [...previous, { id: crypto.randomUUID(), policy_version: SOURCE_POLICY_VERSION, excerpt: it.excerpt ?? '', text: intent[opinionKey(idx)], source_version: !it.excerpt || rawText.split(it.excerpt).length === 2 ? rawVersion : '' }])
                       setDecisions(previous => ({ ...previous, [idx]: 'normal' }))
                     }}>{uiText("确认并添加解释")}</Button>}
 
