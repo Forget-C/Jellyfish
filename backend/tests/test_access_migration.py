@@ -73,3 +73,31 @@ def test_unsafe_upgrade_stops_before_ownership_ddl(legacy, statement, diagnostic
         db.execute(statement)
     assert diagnostic in run(MIGRATE, CONFIRM, success=False)
     assert "tenant_id" not in {row[1] for row in db.execute("PRAGMA table_info(projects)")}
+
+
+def test_workbench_receipts_keep_original_content(legacy):
+    db, run = legacy
+    with db:
+        db.execute("""INSERT INTO projects
+            (id,name,description,style,visual_style,seed,unify_style,progress,stats,created_at,updated_at)
+            VALUES ('p','Old','','真人都市','',1,0,0,'{}','2024-01-01','2024-01-02')""")
+        db.execute("""INSERT INTO chapters
+            (id,project_id,"index",title,summary,raw_text,condensed_text,status,created_at,updated_at)
+            VALUES ('ch','p',1,'Chapter','','text','','draft','2024-01-01','2024-01-02')""")
+        db.execute("""INSERT INTO directing_division_commits
+            (chapter_id,request_id,request_hash,response,created_at,updated_at)
+            VALUES ('ch','saved','hash','{"scenes":[]}', '2024-01-01','2024-01-02')""")
+        db.execute("""INSERT INTO directing_chapter_shooting_explanations
+            (chapter_id,source_version,raw_text,version,preparation,last_request_id,last_request_hash,created_at,updated_at)
+            VALUES ('ch','v1','text',1,'{}','saved','notes','2024-01-01','2024-01-02')""")
+        db.execute("""INSERT INTO storyboard_drafts
+            (id,chapter_id,revision,stage,name,raw_text,scenes,authorization_receipts,adoption_receipt)
+            VALUES ('draft','ch',1,'division','Plan','text','[]','{"sync:x":"hash:1"}','digest')""")
+    tables = ["directing_division_commits", "directing_chapter_shooting_explanations"]
+    before = [db.execute(f"SELECT * FROM {name}").fetchone() for name in tables]
+    run(MIGRATE, CONFIRM)
+    assert db.execute("""SELECT authorization_receipts,adoption_receipt,
+                       json_extract(receipt_initiators, '$."sync:x"'),json_extract(receipt_initiators,'$.adoption')
+                       FROM storyboard_drafts""").fetchone() == ('{"sync:x":"hash:1"}', "digest", "admin", "admin")
+    for name, old in zip(tables, before):
+        assert db.execute(f"SELECT * FROM {name}").fetchone() == (*old, "admin")

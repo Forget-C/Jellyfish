@@ -37,7 +37,8 @@ from app.services.llm.model_capabilities import require_storyboard_tools
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
 from app.services.llm.task_execution import ChapterModelChanged, freeze_model_execution, resolve_chapter_model
-from app.services.task_service import TaskService
+from app.services.task_service import TaskService, require_task_initiator
+from app.core.tenant_access import request_initiator
 
 
 class GenerationRequest(Contract):
@@ -259,6 +260,17 @@ async def save_candidates(db, project_id, chapter_id, draft_id, body):
     return await progress(db, row, project_id)
 
 
+def verify_receipt(db, row, key):
+    """摘要只核实内容，操作人须单独匹配原回执。"""
+    if (row.receipt_initiators or {}).get(key) != request_initiator(db):
+        raise HTTPException(409, '该操作回执不属于当前用户')
+
+
+def record_initiator(db, row, key):
+    """与回执一并提交，保持既有摘要和撤销时间不变。"""
+    row.receipt_initiators = {**(row.receipt_initiators or {}), key: request_initiator(db)}
+
+
 def _context_receipt(body):
     return sha256(dumps(body.model_dump(mode='json'), sort_keys=True).encode()).hexdigest()
 
@@ -277,13 +289,16 @@ async def save_context(db, project_id, chapter_id, draft_id, body):
             or body.scope in ('references', 'object') and body.object_action == 'adopt'):
         receipt = _context_receipt(body)
         if row.revision == body.revision + 1 and row.adoption_receipt in (receipt, _undoable_receipt(row, receipt)):
+            verify_receipt(db, row, "adoption")
             return await progress(db, row, project_id)
         if undoing:
+            verify_receipt(db, row, "adoption")
             original = body.model_copy(update={'revision': body.revision - 1, 'object_action': 'discard'})
             if (body.scope != 'object' or row.stage != 'configure' or row.revision != body.revision
                     or (revision_created_at() - row.last_action_at).total_seconds() > 5
                     or row.adoption_receipt != _undoable_receipt(row, _context_receipt(original))):
                 raise HTTPException(409, '本次删除已无法撤销，请刷新后继续')
+        record_initiator(db, row, "adoption")
         row.adoption_receipt = receipt
     row.record_action()
     draft = read_draft(row)
@@ -345,6 +360,7 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
     # 原修订与全部决定共同标识请求，后续业务修订使回执过期。
     receipt = sha256(dumps(body.model_dump(mode='json'), sort_keys=True).encode()).hexdigest()
     if row.revision == body.revision + 1 and row.adoption_receipt == receipt:
+        verify_receipt(db, row, "adoption")
         return await progress(db, row, project_id)
     # 与主图替换和资源删除共用实体行锁，在读取参考快照前按固定顺序获取。
     references = {choice.asset_id for choice in body.decisions.values() if choice.asset_id}
@@ -362,6 +378,7 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
         from app.services.chapters.storyboard_organization import check_suggestions
         await check_suggestions(db, row, draft, review, body)
         if body.keep_separate:
+            record_initiator(db, row, "adoption")
             row.adoption_receipt = receipt
             await db.flush()
             return await progress(db, row, project_id)
@@ -372,6 +389,7 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
     storyboard_identity.adopt(row, draft, review, body)
     if body.report_id:
         storyboard_undo.remember(row, before, receipt, members, mode='suggestions')
+    record_initiator(db, row, "adoption")
     row.adoption_receipt = receipt
     await db.flush()
     return await progress(db, row, project_id)
@@ -771,15 +789,17 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         fingerprint = sha256(body.model_dump_json().encode()).hexdigest()
         receipt = (row.authorization_receipts or {}).get(body.request_id.hex)
         if receipt:
+            verify_receipt(db, row, body.request_id.hex)
             if receipt != fingerprint:
                 raise HTTPException(409, '该请求已用于另一组生成参数')
             return await progress(db, row, project_id)
         # 受理回执与任务同事务落库。迟到的原请求不能启动之后才补齐的场次。
-        prior = await db.scalar(select(Task.input_snapshot['chapter_request']).where(
+        prior = await db.scalar(select(Task).where(
             Task.project_id == project_id, Task.target_type == 'storyboard_draft', Task.target_id == row.id,
             Task.input_snapshot['chapter_request']['request_id'].as_string() == str(body.request_id)).limit(1))
         if prior:
-            if prior != body.model_dump(mode='json'):
+            require_task_initiator(db, prior)
+            if prior.input_snapshot['chapter_request'] != body.model_dump(mode='json'):
                 raise HTTPException(409, '该请求已用于另一组生成参数')
             return await progress(db, row, project_id)
     if row.revision != body.revision or row.stage != 'configure':
@@ -828,6 +848,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             if selected[0].continuity_text or link.text != ending:
                 raise HTTPException(409, '前场状态已变化，请重新核对')
             if body.request_id:
+                record_initiator(db, row, body.request_id.hex)
                 row.authorization_receipts = {**(row.authorization_receipts or {}), body.request_id.hex: fingerprint}
             await start_waiting(db, project_id, row, confirmed_scene=body.scene_id, confirmed_text=ending)
             return await progress(db, row, project_id)
@@ -857,6 +878,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         if not ready and model_basis:
             await require_storyboard_tools(db, model_basis.model_id)
         if waiting != set(row.waiting_by_scene) and body.request_id:
+            record_initiator(db, row, body.request_id.hex)
             row.authorization_receipts = {**(row.authorization_receipts or {}), body.request_id.hex: fingerprint}
         target = await generation_target(db, project_id, chapter_id, row, draft) if ready else None
         if body.request_id:

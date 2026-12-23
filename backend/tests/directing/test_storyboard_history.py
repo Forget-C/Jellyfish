@@ -27,7 +27,7 @@ async def test_large_storyboard_history_is_bounded_and_ordered(tmp_path):
                                  else card for card in document['cards']]
             stored.document = document
             for index in range(25):
-                db.add(Task(id=f'history-{index:02d}', kind='directing_storyboard', project_id='p1',
+                db.add(Task(tenant_id="default", initiator_user_id="admin", operation_source="user", id=f'history-{index:02d}', kind='directing_storyboard', project_id='p1',
                     target_type='directing_sequence', target_id=scene['id'], status='failed', stage='finished',
                     error_message='诊断' * 32768,
                     input_snapshot={'chapter_id': 'ch1', 'canvas_id': canvas['id'],

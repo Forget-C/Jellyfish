@@ -43,12 +43,12 @@ async def test_division_and_shooting_check_run_without_legacy_paths(tmp_path, mo
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
             (await db.get(Chapter, 'ch1')).raw_text = SOURCE
-            db.add(Provider(id='provider', provider_key='openai', name='Model service',
+            db.add(Provider(tenant_id="default", id='provider', provider_key='openai', name='Model service',
                             base_url='https://model.invalid/v1', api_key='test'))
             await db.flush()
             db.add(Model(id='text', provider_id='provider', name='text-model', category='text'))
             await db.flush()
-            db.add(ModelSettings(id=1, default_text_model_id='text'))
+            db.add(ModelSettings(tenant_id="default", id=1, default_text_model_id='text'))
 
         async with cutover_client(sessions, monkeypatch) as client:
             source_version = (await client.get(CHAPTER)).json()['data']['source_version']
@@ -64,7 +64,7 @@ async def test_division_and_shooting_check_run_without_legacy_paths(tmp_path, mo
             assert invalid.status_code == 422
             receipt_queries = []
             def record_lookup(_conn, _cursor, statement, _params, _context, _many):
-                if 'FROM tasks' in statement and 'JSON_EXTRACT' in statement:
+                if 'FROM tasks' in statement and 'JSON_EXTRACT' in statement.partition('WHERE')[2]:
                     receipt_queries.append(statement)
 
             event.listen(sessions.kw['bind'].sync_engine, 'before_cursor_execute', record_lookup)

@@ -221,6 +221,7 @@ async def synchronize(db, project_id, chapter_id, draft_id, body):
     key = 'sync:' + body.request_id
     fingerprint = digest(body.model_dump())
     if receipt := (row.authorization_receipts or {}).get(key):
+        storyboard_generation.verify_receipt(db, row, key)
         previous, revision_id = receipt.split(':')
         if previous != fingerprint:
             raise HTTPException(409, '同步请求已使用，请重新核对')
@@ -260,6 +261,7 @@ async def synchronize(db, project_id, chapter_id, draft_id, body):
     row.adopted_understanding = latest
     invalidate_runs(row, draft.scenes, set(impact.positions if body.redivide else impact.direct))
     row.revision += 1
+    storyboard_generation.record_initiator(db, row, key)
     row.authorization_receipts = {**(row.authorization_receipts or {}), key: f'{fingerprint}:{row.revision}'}
     row.record_action()
     await db.flush()

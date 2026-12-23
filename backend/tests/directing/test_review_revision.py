@@ -552,11 +552,12 @@ async def test_ai_worker_freezes_preview_before_first_read(tmp_path, monkeypatch
     from app.services.directing.review_revision import ReviewRevisionService
     from app.task_worker import TaskWorker
     from tests.directing.test_production import prepare
-    from tests.directing.test_store import database
+    from tests.directing.test_store import database, workbench_sessions
     async with database(tmp_path) as sessions:
-        async with sessions.begin() as db:
+        async with (await workbench_sessions(sessions)).begin() as db:
             _, sequence_id, _, prompt_id, _ = await prepare(db)
             db.add(Model(id='text-review', name='qwen-test', category='text', provider_id='provider1'))
+            await db.flush()
             task = await ReviewRevisionService(db, 'p1').generate_revision(sequence_id, ReviewRevisionRequest(
                 prompt_revision_id=prompt_id, request_id='worker-preview', instruction='延长到八秒', model_id='text-review'))
             task_id = task.id
@@ -569,6 +570,7 @@ async def test_ai_worker_freezes_preview_before_first_read(tmp_path, monkeypatch
         monkeypatch.setattr('app.task_worker.build_langchain_chat', lambda **kwargs: object())
         async with httpx.AsyncClient() as client:
             worker = TaskWorker(sessions, client=client)
+            worker.worker_id = "test-worker"
             monkeypatch.setattr(worker, '_run_script', generate)
             try:
                 await worker._execute(task_id)

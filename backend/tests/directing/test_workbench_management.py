@@ -42,9 +42,9 @@ async def test_management_overview_distinguishes_saved_empty_preparation_from_un
             stale.is_current = False
             stale.object_preparation = {'revision': 1, 'objects': [{}], 'source_digest': 'prior-source'}
             db.add_all([
-                Task(id='extract-management', project_id='p1', target_id=first,
+                Task(tenant_id="default", initiator_user_id="admin", operation_source="user", id='extract-management', project_id='p1', target_id=first,
                      target_type='directing_sequence', kind='directing_object_extract', status='running', stage='running'),
-                Task(id='foreign-storyboard', project_id='p2', target_id=second,
+                Task(tenant_id="default", initiator_user_id="admin", operation_source="user", id='foreign-storyboard', project_id='p2', target_id=second,
                      target_type='directing_sequence', kind='directing_storyboard', status='queued'),
             ])
 

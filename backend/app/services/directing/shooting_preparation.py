@@ -7,6 +7,7 @@ from app.core.contracts.directing.shooting_preparation import (
     ShootingCheckInput, ShootingCheckRead, ShootingCheckRequest, ShootingExplanationRead, ShootingExplanationSave, ShootingPreparation,
 )
 from app.core.contracts.task import TaskStatus
+from app.core.tenant_access import request_initiator
 from app.models.directing import ChapterShootingExplanation
 from app.models.studio import Chapter
 from app.models.task import Task
@@ -81,7 +82,7 @@ class ShootingPreparationService(DivisionService):
         record = await self._record(chapter_id, body.source_version, locked=True)
         request_hash = digest(body.model_dump(mode='json'))
         if record and record.last_request_id == body.request_id:
-            if record.last_request_hash != request_hash:
+            if record.last_initiator_user_id != request_initiator(self.db) or record.last_request_hash != request_hash:
                 raise RevisionConflict('保存身份已用于另一份拍摄解释')
             return self._read(record)
         version = record.version if record else 0
@@ -111,6 +112,7 @@ class ShootingPreparationService(DivisionService):
         elif record.preparation != payload:
             record.version += 1
             record.preparation = payload
+        record.last_initiator_user_id = request_initiator(self.db)
         record.last_request_id = body.request_id
         record.last_request_hash = request_hash
         await self.db.flush()

@@ -30,8 +30,8 @@ async def prepare():
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     async with sessions.begin() as db:
-        db.add(Project(id='canvas-project', name='独立画布项目', style='真人都市'))
-        db.add(Project(id='other-project', name='其他项目', style='真人都市'))
+        db.add(Project(tenant_id='default', id='canvas-project', name='独立画布项目', style='真人都市'))
+        db.add(Project(tenant_id='default', id='other-project', name='其他项目', style='真人都市'))
         if provider_url := os.environ.get('CANVAS_BROWSER_ASSISTANT_PROVIDER'):
             db.add(Provider(id='browser-assistant-provider', provider_key='openai', name='画布助手测试',
                             base_url=provider_url, api_key='browser-test-key'))

@@ -97,7 +97,7 @@ async def test_scene_reference_tracks_current_main_at_any_angle(tmp_path):
         assert chosen.json()['data']['objects'][0]['image_file_id'] == 'image1'
         from app.models.studio import FileItem
         async with sessions.begin() as db:
-            db.add(FileItem(id='replacement-main', type='image', name='新主图', storage_key='replacement.png'))
+            db.add(FileItem(tenant_id='default', owner_user_id='admin', id='replacement-main', type='image', name='新主图', storage_key='replacement.png'))
         other = await client.post('/api/v1/studio/entities/prop/sword/images', json={'file_id': 'replacement-main', 'view_angle': 'BACK', 'is_primary': True})
         assert other.status_code == 201
         assert (await client.get(endpoint)).json()['data']['objects'][0]['image_file_id'] == 'replacement-main'

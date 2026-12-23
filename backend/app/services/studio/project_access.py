@@ -46,11 +46,16 @@ async def require_chapter(db: TenantAsyncSession, chapter_id: str, action: Actio
     chapter = await db.get(Chapter, chapter_id, with_for_update=lock)
     if chapter is None or chapter.id != chapter_id:
         raise HTTPException(404, "Chapter not found")
+    if not await allows_chapter(db, chapter, action):
+        raise HTTPException(403, "无权访问此章节")
+    return chapter
+
+
+async def allows_chapter(db: TenantAsyncSession, chapter: Chapter, action: Action) -> bool:
+    """对当前会话已定位的章节区分只读核对和可写操作。"""
     access = db.access
     if access.policy is None:
         raise PermissionUnavailable
     target = PermissionResource(kind="chapter", tenant_id=access.principal.membership.tenant_id,
                                 project_id=chapter.project_id, resource_id=chapter.id)
-    if not await access.policy.allows(access.principal, action, target):
-        raise HTTPException(403, "无权访问此章节")
-    return chapter
+    return await access.policy.allows(access.principal, action, target)
