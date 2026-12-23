@@ -179,7 +179,6 @@ class WorkspaceService(DirectingStore):
     async def take_thumbnail(self, sequence_id: str, take_id: str) -> bytes:
         """真实视频首帧的派生缓存；文件锁避免重复解码，不创建素材或采用关系。"""
         import asyncio
-        from app.core import storage
         from app.core.contracts.storage import StoredFileMissing
         from app.services.directing.media import extract_frame
         from app.services.studio.files import require_available_file
@@ -190,12 +189,12 @@ class WorkspaceService(DirectingStore):
         key = f"previews/directing/{file.id}/{identity}-480-v1.png"
         if file.thumbnail_key == key:
             try:
-                return await storage.storage_backend.download_file(key=key)
+                return await self.db.access.storage.download_file(key=key)
             except StoredFileMissing:
                 pass
-        content = await storage.storage_backend.download_file(key=file.storage_key)
+        content = await self.db.access.storage.download_file(key=file.storage_key)
         frame = await asyncio.to_thread(extract_frame, content, 0, thumbnail=True)
-        await storage.storage_backend.upload_file(key=key, data=frame, content_type="image/png")
+        await self.db.access.storage.upload_file(key=key, data=frame, content_type="image/png")
         file.thumbnail_key = key
         await self.db.flush()
         return frame
@@ -207,7 +206,6 @@ class WorkspaceService(DirectingStore):
         from io import BytesIO
         from fastapi import UploadFile
         from starlette.datastructures import Headers
-        from app.core import storage
         from app.core.contracts.directing.workspace import ExtractedFrame
         from app.services.directing.media import extract_frame, extract_boundary_frame
         from app.services.studio.files import require_available_file, upload_file
@@ -216,7 +214,7 @@ class WorkspaceService(DirectingStore):
         file = await require_available_file(self.db, file_id=take.file_id)
         if at_ms < 0 or file.duration_ms is None or at_ms >= file.duration_ms:
             raise ValueError("提帧位置必须在真实视频时长内")
-        content = await storage.storage_backend.download_file(key=file.storage_key)
+        content = await self.db.access.storage.download_file(key=file.storage_key)
         if adopted_range is not None:
             await self._range(file.id, adopted_range)
             frame, at_ms = await asyncio.to_thread(extract_boundary_frame, content,

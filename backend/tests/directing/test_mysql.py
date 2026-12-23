@@ -6,7 +6,8 @@ import os
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
+from tests.support.tenant import business_sessions
 
 from app.models.directing import DirectingRevision, Take
 from app.models.task import Task
@@ -28,14 +29,14 @@ async def test_mysql_concurrent_design_cut_and_take_writes():
     if url.get_backend_name() != "mysql" or not (url.database or "").startswith("jellyfish_check_directing"):
         raise ValueError("only an isolated directing validation database is allowed")
     engine = create_async_engine(value, isolation_level="READ COMMITTED")
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     try:
         async with sessions.begin() as db:
-            db.add(Project(id="p1", name="测试", style="真人都市"))
+            db.add(Project(tenant_id="default", id="p1", name="测试", style="真人都市"))
             await db.flush()
             db.add(Chapter(id="ch1", project_id="p1", index=1, title="借钱", raw_text="兄弟在店中交谈"))
-            db.add_all([FileItem(id="image1", type="image", name="空间", storage_key="files/space.png"),
-                        FileItem(id="video1", type="video", name="试拍", storage_key="files/take.mp4", duration_ms=9000)])
+            db.add_all([FileItem(tenant_id="default", id="image1", type="image", name="空间", storage_key="files/space.png"),
+                        FileItem(tenant_id="default", id="video1", type="video", name="试拍", storage_key="files/take.mp4", duration_ms=9000)])
             await db.flush()
             store, sequence_id, design_id, plan_id, prompts = await setup_story(db)
             draft = await store.save_revision(sequence_id, kind="design", payload=design_sample(), parent_id=design_id)
@@ -89,7 +90,7 @@ async def test_mysql_concurrent_design_cut_and_take_writes():
         async with sessions.begin() as db:
             service = BatchService(db, "p1")
             assert (await service.active_cut(sequence_id)).id == cut.id
-            db.add(Provider(id="provider1", provider_key='openai', name="OpenAI", base_url="https://example.invalid/v1", api_key="test-only", status="active"))
+            db.add(Provider(tenant_id="default", id="provider1", provider_key='openai', name="OpenAI", base_url="https://example.invalid/v1", api_key="test-only", status="active"))
             await db.flush()
             db.add(Model(id="model1", name="sora-test", category="video", provider_id="provider1", params={}))
             await db.flush()
@@ -122,7 +123,7 @@ async def test_mysql_concurrent_design_cut_and_take_writes():
         assert accepted[0] == accepted[1] and len(set(accepted[0])) == 2 and all(accepted[0])
         async with sessions.begin() as db:
             packet = (await DirectingStore(db, "p1").revision(items[0]["review_revision_id"])).payload
-            db.add(Task(id="review-concurrent", kind="directing_review", status="succeeded", project_id="p1",
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id="review-concurrent", kind="directing_review", status="succeeded", project_id="p1",
                         target_type="directing_sequence", target_id=sequence_id,
                         input_snapshot={"run_args": {"packet": packet}}, result=packet))
 
@@ -137,7 +138,7 @@ async def test_mysql_concurrent_design_cut_and_take_writes():
         from app.core.contracts.directing.workspace import ReviewRequest
         async with sessions.begin() as db:
             db.add(Model(id="text-recovery", name="qwen-test", category="text", provider_id="provider1"))
-        recovery_sessions = async_sessionmaker(engine.execution_options(isolation_level="REPEATABLE READ"), expire_on_commit=False)
+        recovery_sessions = await business_sessions(engine.execution_options(isolation_level="REPEATABLE READ"))
 
         async def compile_same_request():
             """默认重复读隔离级别下，场次锁与当前读共同恢复同一编译结果。"""
@@ -179,7 +180,7 @@ async def test_mysql_feedback_confirmation_race():
     if url.get_backend_name() != 'mysql' or not (url.database or '').startswith('jellyfish_check_directing'):
         raise ValueError('Only an isolated directing validation database is allowed')
     engine = create_async_engine(value, isolation_level='READ COMMITTED')
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     try:
         async with sessions.begin() as db:
             sid = await db.scalar(select(Sequence.id).where(Sequence.chapter_id == 'ch1').order_by(Sequence.position))
@@ -221,7 +222,7 @@ async def test_mysql_concurrent_prompt_and_take_display_numbers():
     if url.get_backend_name() != 'mysql' or not (url.database or '').startswith('jellyfish_check_directing'):
         raise ValueError('Only an isolated directing validation database is allowed')
     engine = create_async_engine(value, isolation_level='REPEATABLE READ')
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     try:
         async with sessions() as db:
             action = await db.scalar(select(DirectingAction).where(DirectingAction.request_id == 'compile-concurrent'))
@@ -278,12 +279,12 @@ async def test_mysql_concurrent_source_ranges(isolation):
     if url.get_backend_name() != 'mysql' or not (url.database or '').startswith('jellyfish_check_directing'):
         raise ValueError('only an isolated directing validation database is allowed')
     engine = create_async_engine(value, isolation_level=isolation)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     project_id, chapter_id = f'p{uuid4().hex}', f'ch{uuid4().hex}'
     barrier = asyncio.Barrier(2)
     try:
         async with sessions.begin() as db:
-            db.add(Project(id=project_id, name='范围并发测试', style='真人都市'))
+            db.add(Project(tenant_id="default", id=project_id, name='范围并发测试', style='真人都市'))
             await db.flush()
             db.add(Chapter(id=chapter_id, project_id=project_id, index=1, title='章节', raw_text='她😀推门。第二场结束。'))
         async def create(position):
@@ -320,11 +321,11 @@ async def test_mysql_atomic_division_competition(isolation):
     if url.get_backend_name() != 'mysql' or not (url.database or '').startswith('jellyfish_check_directing'):
         raise ValueError('only an isolated directing validation database is allowed')
     engine = create_async_engine(value, isolation_level=isolation)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     project_id, chapter_id = 'p-' + uuid4().hex, 'ch-' + uuid4().hex
     try:
         async with sessions.begin() as db:
-            db.add(Project(id=project_id, name='整章并发', style='真人'))
+            db.add(Project(tenant_id="default", id=project_id, name='整章并发', style='真人'))
             await db.flush()
             db.add(Chapter(id=chapter_id, project_id=project_id, index=1, title='章节', raw_text='前场😀后场。'))
         async with sessions.begin() as db:
@@ -404,11 +405,11 @@ async def test_mysql_division_later_failure_rolls_back(isolation):
     if url.get_backend_name() != 'mysql' or not (url.database or '').startswith('jellyfish_check_directing'):
         raise ValueError('only an isolated directing validation database is allowed')
     engine = create_async_engine(value, isolation_level=isolation)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     project_id, chapter_id = 'p-' + uuid4().hex, 'ch-' + uuid4().hex
     try:
         async with sessions.begin() as db:
-            db.add(Project(id=project_id, name='失败回滚', style='真人'))
+            db.add(Project(tenant_id="default", id=project_id, name='失败回滚', style='真人'))
             await db.flush()
             db.add(Chapter(id=chapter_id, project_id=project_id, index=1, title='章节', raw_text='前场后场终场'))
             await db.flush()
@@ -469,14 +470,14 @@ async def test_mysql_restore_replay_and_competing_edit(isolation):
     if url.get_backend_name() != 'mysql' or not (url.database or '').startswith('jellyfish_check_directing'):
         raise ValueError('only an isolated directing validation database is allowed')
     engine = create_async_engine(value, isolation_level=isolation)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     project_id, chapter_id = 'p-' + uuid4().hex, 'ch-' + uuid4().hex
     async def make_request(db, draft, request_id):
         preview = await DivisionService(db, project_id).preview_division(chapter_id, draft)
         return DivisionSave(request_id=request_id, draft=draft, preview_token=preview.preview_token, identity_changes_confirmed=True)
     try:
         async with sessions.begin() as db:
-            db.add(Project(id=project_id, name='历史恢复竞争', style='真人'))
+            db.add(Project(tenant_id="default", id=project_id, name='历史恢复竞争', style='真人'))
             await db.flush()
             db.add(Chapter(id=chapter_id, project_id=project_id, index=1, title='章节', raw_text='甲乙丙丁'))
             await db.flush()

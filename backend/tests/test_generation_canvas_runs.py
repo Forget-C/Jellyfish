@@ -67,7 +67,8 @@ async def runtime(tmp_path, request):
     app.dependency_overrides[get_db] = database
     prefix = '/api/v1/studio/generation-canvases' if real_app else '/canvases'
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-        client.canvas_sessions = sessions
+        from tests.support.tenant import business_sessions
+        client.canvas_sessions = await business_sessions(engine)
         if independent:
             canvas = (await client.post(prefix, json={'name': 'run'})).json()['data']
             url = append_canvas_path(prefix, f"/{canvas['id']}")
@@ -78,7 +79,7 @@ async def runtime(tmp_path, request):
         document['cards'] = [{'id': 'm', 'type': 'model.text', 'model_id': model_id,
                               'prompt': {'segments': [{'id': 'body', 'kind': 'text', 'text': 'Frozen prompt'}]}}]
         assert (await client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': document})).status_code == 200
-        yield SimpleNamespace(client=client, app=app, sessions=sessions, url=url, document=document, canvas_id=canvas['id'], project_id=project_id, provider_id=provider_id, model_id=model_id)
+        yield SimpleNamespace(client=client, app=app, sessions=client.canvas_sessions, maintenance=sessions, url=url, document=document, canvas_id=canvas['id'], project_id=project_id, provider_id=provider_id, model_id=model_id)
     app.dependency_overrides.clear()
     app.dependency_overrides.update(previous_overrides)
     if mysql:
@@ -1019,7 +1020,7 @@ async def test_retiring_old_task_preserves_canvas_result_for_review(runtime):
         old.pop('runtime_model_id')
         node.execution_snapshot = {**node.execution_snapshot, 'execution_config': old}
         task.input_snapshot = {**task.input_snapshot, 'execution_config': old}
-    async with runtime.sessions.begin() as db:
+    async with runtime.maintenance.begin() as db:
         await retire(db, apply=True)
     task_url = f"/api/v1/film/tasks/{accepted['task_ids'][0]}"
     assert (await runtime.client.get(task_url + '/status')).status_code == 404

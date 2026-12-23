@@ -15,8 +15,8 @@ class Task(Base, TimestampMixin):
     """一次提交的一条执行与历史记录；远端状态是观察值，不是本地终态。"""
 
     __tablename__ = "tasks"
-    tenant_id: Mapped[str | None] = mapped_column(String(64))
-    initiator_user_id: Mapped[str | None] = mapped_column(String(64))
+    tenant_id: Mapped[str] = mapped_column(String(64))
+    initiator_user_id: Mapped[str] = mapped_column(String(64))
     operation_source: Mapped[str | None] = mapped_column(String(16))
     # 原目标删除时在同一事务置真，同号重建不恢复关联。
     target_removed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))

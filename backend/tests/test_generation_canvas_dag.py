@@ -132,8 +132,8 @@ async def test_missing_positions_block_consumer_and_admitted_files_remain_pinned
         model = await db.get(Model, runtime.model_id)
         model.category, model.name = 'image', 'image-model'
         model.capability_profile = {'image_modes': {'edit': {'supported': True}}}
-        image_storage['known'] = (b'known', 'image/png', {})
-        db.add(FileItem(id='known', name='known', type='image', storage_key='known', content_type='image/png'))
+        image_storage['files/known'] = (b'known', 'image/png', {})
+        db.add(FileItem(tenant_id="default", id='known', name='known', type='image', storage_key='files/known', content_type='image/png'))
         await db.flush()
         await upsert_file_usage(db, file_id='known', project_id=runtime.project_id, chapter_id=None, usage_kind='upload')
     doc = deepcopy(runtime.document)

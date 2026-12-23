@@ -21,6 +21,8 @@ async def test_criteria_are_not_generation_instructions(runtime, monkeypatch):
 
     class Provider:
         def __init__(self, **params):
+            # Per-send authorization is local and never part of the model payload.
+            assert callable(params.pop("authorize"))
             self.params = params
 
         async def astream(self, messages):
@@ -114,7 +116,7 @@ async def test_chapter_requirement_ids_unique_within_card(canvas_client):
 
 async def upgrade_prompt(runtime, document):
     # 仅旧库可含动态要求片段，公开写入不得产生它们。
-    async with runtime.sessions.begin() as db:
+    async with runtime.maintenance.begin() as db:
         row = await db.get(GenerationCanvas, runtime.canvas_id)
         row.document = document
         row.card_types = {card['id']: card['type'] for card in document['cards']}

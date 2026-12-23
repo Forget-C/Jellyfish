@@ -8,9 +8,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import storage
+from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import FileItem, FileType
 from app.models.types import FileUsageKind
 
@@ -48,7 +47,7 @@ async def _infer_file_type_from_content_type(content_type: str | None) -> FileTy
 
 
 async def create_file_from_url_or_b64(
-    session: AsyncSession,
+    session: TenantAsyncSession,
     *,
     url: str | None = None,
     b64_data: str | None = None,
@@ -62,9 +61,11 @@ async def create_file_from_url_or_b64(
 
     - 若提供 url：会先下载内容，推断 content_type 和后缀；
     - 若提供 b64_data：优先解析 data URL 前缀中的 MIME 类型，否则默认 image/png；
-    - 始终通过 storage.upload_file 上传到对象存储，再创建 FileItem 记录并返回。
+    - 通过当前租户的受限存储上传，再创建 FileItem 记录并返回。
     - url_request_headers / httpx_timeout：用于需鉴权或大文件下载（如 OpenAI /videos/{id}/content）。
     """
+    if not isinstance(session, TenantAsyncSession):
+        raise ValueError("上传需要租户会话")
     if not url and not b64_data:
         raise ValueError("create_file_from_url_or_b64 需要提供 url 或 b64_data 至少其一")
 
@@ -110,7 +111,7 @@ async def create_file_from_url_or_b64(
     display_name = name or os.path.splitext(filename)[0] or filename
 
     key = f"{prefix}/{uuid.uuid4().hex}{ext}"
-    info = await storage.upload_file(
+    await session.access.storage.upload_file(
         key=key,
         data=content,
         content_type=content_type,
@@ -121,7 +122,8 @@ async def create_file_from_url_or_b64(
         id=file_id,
         type=file_type,
         name=display_name,
-        thumbnail=info.url,
+        thumbnail=f"/api/v1/studio/files/{file_id}/download",
+        owner_user_id=None if usage else session.access.principal.user.user_id,
         tags=[],
         storage_key=key,
     )

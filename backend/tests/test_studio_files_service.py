@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 from fastapi import UploadFile
 from io import BytesIO
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from tests.support.tenant import business_sessions
 
 from app.core.contracts.file_service import FileListQuery, FileUsageUpdate
 from app.core.db import Base
@@ -22,7 +23,7 @@ from app.services.studio import files as files_service
 
 async def _build_session() -> tuple[AsyncSession, object]:
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", future=True)
-    session_local = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    session_local = await business_sessions(engine)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     return session_local(), engine

@@ -9,7 +9,7 @@ from app.bootstrap import bootstrap_all_registries
 from app.models.llm import Model, Provider
 from app.services.task_service import TaskService
 from tests.directing.test_api import client_for
-from tests.directing.test_store import database
+from tests.directing.test_store import scoped_database as database
 
 STUDIO = '/api/v1/studio'
 CHAPTER = append_canvas_path(STUDIO, f'/projects/p1/directing/chapters/ch1')

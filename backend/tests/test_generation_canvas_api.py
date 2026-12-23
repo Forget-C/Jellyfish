@@ -37,7 +37,6 @@ async def canvas_client(request, monkeypatch, canvas_file_store, tmp_path):
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
-    canvas_file_store["sessions"] = sessions
     async with sessions() as db:
         db.add_all([Project(tenant_id='default', id='p', name='项目', style='真人都市'), Project(tenant_id='default', id='other', name='其他', style='真人都市')])
         from app.models.llm import Model, Provider
@@ -96,6 +95,7 @@ async def canvas_client(request, monkeypatch, canvas_file_store, tmp_path):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base_url) as client:
             from tests.directing.test_store import workbench_sessions
             client.canvas_sessions = await workbench_sessions(sessions)
+            canvas_file_store["sessions"] = client.canvas_sessions
             yield client
     finally:
         app.dependency_overrides.clear()

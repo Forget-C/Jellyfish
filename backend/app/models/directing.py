@@ -183,7 +183,7 @@ class DirectingAction(Base, TimestampMixin):
     """记录用户实际点击的编译/执行授权，绑定版本，不采信模型自称批准。"""
 
     __tablename__ = "directing_actions"
-    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    tenant_id: Mapped[str] = mapped_column(String(64))
     initiator_user_id: Mapped[str | None] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)

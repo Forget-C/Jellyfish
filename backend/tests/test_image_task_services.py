@@ -133,7 +133,7 @@ async def test_validate_character_image_requires_image_id():
 
 
 @pytest.mark.asyncio
-async def test_resolve_reference_image_refs_by_file_ids_returns_data_urls(monkeypatch):
+async def test_resolve_reference_image_refs_by_file_ids_returns_data_urls():
     file_obj = FileItem(id="file-1", name="sample.png", storage_key="images/sample.png")
     db = _FakeDB(mapping={(FileItem, "file-1"): file_obj})
 
@@ -145,8 +145,9 @@ async def test_resolve_reference_image_refs_by_file_ids_returns_data_urls(monkey
         assert key == "images/sample.png"
         return StoredFileInfo(key=key, url="unused", content_type="image/png")
 
-    monkeypatch.setattr("app.services.studio.image_task_references.storage.download_file", _fake_download_file)
-    monkeypatch.setattr("app.services.studio.image_task_references.storage.get_file_info", _fake_get_file_info)
+    db.access = SimpleNamespace(storage=SimpleNamespace(
+        download_file=_fake_download_file, get_file_info=_fake_get_file_info,
+    ))
 
     refs = await resolve_reference_image_refs_by_file_ids(db, file_ids=["file-1"])
 

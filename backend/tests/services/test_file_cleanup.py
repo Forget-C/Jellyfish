@@ -297,7 +297,13 @@ async def test_legacy_scope_pauses_for_incomplete_coverage(tmp_path, monkeypatch
     """升级中未归属的文件不能被当作孤儿。"""
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'unbound.sqlite'}")
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        # Reproduce the intermediate schema before revision 69ad3f92bc11.
+        from sqlalchemy import MetaData
+        legacy = MetaData()
+        for table in Base.metadata.tables.values():
+            table.to_metadata(legacy)
+        legacy.tables["files"].c.tenant_id.nullable = True
+        await connection.run_sync(legacy.create_all)
     sessions = async_sessionmaker(engine)
     monkeypatch.setattr(settings, "s3_endpoint_url", "https://storage.example.test")
     monkeypatch.setattr(settings, "s3_bucket_name", "test")

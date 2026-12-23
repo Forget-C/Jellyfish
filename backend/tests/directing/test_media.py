@@ -43,7 +43,7 @@ async def test_take_frame_source_and_project_boundary(tmp_path, monkeypatch):
     from sqlalchemy import select
     from app.models.studio import FileUsage
     from app.services.directing.production import ProductionService
-    from tests.directing.test_store import database, setup_story, output
+    from tests.directing.test_store import scoped_database as database, setup_story, output
 
     download = AsyncMock(return_value=b'test-video')
     monkeypatch.setattr(files.storage, 'download_file', download)
@@ -125,7 +125,7 @@ async def test_thumbnail_cache_reuses_bytes_without_creating_business_records(tm
     from app.models.directing import Take
     from app.models.task import Task
     from app.services.directing.production import ProductionService
-    from tests.directing.test_store import database, setup_story, output
+    from tests.directing.test_store import scoped_database as database, setup_story, output
 
     cached, reads, decoded = {}, [], []
     async def download(*, key):

@@ -22,7 +22,7 @@ from app.services.directing.production import ProductionService
 from app.services.directing.store import DirectingStore
 from app.task_worker import TaskWorker
 from tests.directing.samples import design_sample, plan_sample
-from tests.directing.test_store import workbench_sessions, database, frozen, setup_story
+from tests.directing.test_store import workbench_sessions, scoped_database as database, frozen, setup_story
 
 
 @pytest.mark.asyncio
@@ -31,8 +31,7 @@ async def test_production_take_keeps_overview_and_file_protection(tmp_path):
     from tests.directing.test_store import output
 
     async with database(tmp_path) as sessions, client_for(sessions) as client:
-        async with sessions.begin() as db:
-            connection = await db.connection()
+        async with sessions.kw["bind"].connect() as connection:
             tables = await connection.run_sync(lambda conn: set(inspect(conn).get_table_names()))
             assert not tables & {
                 'directing_scene_versions', 'directing_scene_copy_origins', 'directing_scene_unit_identities',
@@ -40,6 +39,7 @@ async def test_production_take_keeps_overview_and_file_protection(tmp_path):
                 'directing_scene_take_reviews', 'directing_scene_cut_reviews', 'directing_scene_seam_reviews',
                 'directing_scene_end_frames', 'directing_scene_deliveries', 'directing_scene_delivery_uses',
             }
+        async with sessions.begin() as db:
             store, sequence_id, _, _, prompts = await setup_story(db)
             await output(db, prompts[0])
             take = await store.register_take(prompt_revision_id=prompts[0], task_id='task1', output_ordinal=0)
@@ -97,9 +97,8 @@ async def client_for(sessions, *, overrides=None):
     app.add_exception_handler(CanvasDomainError, http_exception_handler)
 
     async def scoped_db():
-        """模拟真实请求提交和异常回滚，不共享未提交的测试会话。"""
-        async with sessions.begin() as db:
-            yield db
+        """由真实请求依赖基于隔离引擎绑定主体并提交或回滚。"""
+        return sessions.kw["bind"]
 
     app.dependency_overrides.update(overrides or {})
     app.dependency_overrides[get_db] = scoped_db
@@ -231,7 +230,8 @@ async def test_reference_from_other_project_is_rejected_without_partial_plan(tmp
 @pytest.mark.asyncio
 async def test_scene_transaction_commits_before_response_is_sent(tmp_path):
     """客户端拿到成功即可进入下一步，不能先发送响应再提交确认状态。"""
-    async with database(tmp_path) as sessions:
+    from tests.directing.test_store import database as unbound_database
+    async with unbound_database(tmp_path) as sessions:
         app = FastAPI()
         app.include_router(router, prefix='/api/v1/studio')
         committed = False

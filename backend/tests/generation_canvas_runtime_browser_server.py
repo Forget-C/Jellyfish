@@ -1535,7 +1535,7 @@ async def prepare():
                            canvas_serial=1, raw_text=data['raw_text']))
             await db.flush()
             for task in data.pop('tasks'):
-                db.add(Task(project_id=project_id, **task))
+                db.add(Task(initiator_user_id="admin", tenant_id="default", project_id=project_id, **task))
             video = dict(model_id='story-video-model', model_name='viduq2')
             for context in data['contexts'].values():
                 context.update(video)
@@ -1546,11 +1546,11 @@ async def prepare():
                      {'max_input_tokens': int(os.environ['CANVAS_TEST_INPUT_TOKENS'])} if os.getenv('CANVAS_TEST_INPUT_TOKENS') else None))
         if ((storyboard_video_fixture and not storyboard_planning_fixture) or storyboard_design_stacks
                 or os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1'):
-            db.add(Provider(id='story-video-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
+            db.add(Provider(tenant_id="default", id='story-video-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
             await db.flush()
             db.add(Model(id='story-video-model', name='viduq2', category='video', provider_id='story-video-provider'))
         if storyboard_planning_fixture:
-            db.add(Provider(id='planning-video-provider', provider_key='vidu', name='video', api_key='test',
+            db.add(Provider(tenant_id="default", id='planning-video-provider', provider_key='vidu', name='video', api_key='test',
                             base_url='https://video.test'))
             await db.flush()
             db.add_all([Model(id='planning-default', name='viduq2', category='video', provider_id='planning-video-provider',
@@ -1568,7 +1568,7 @@ async def prepare():
                 db.add(Model(id=image_model, name='gpt-image-1', provider_id=provider_id, category='image'))
                 await db.flush()
             if os.environ.get('CANVAS_BROWSER_STORYBOARD_SCOPE') == '1':
-                db.add(Provider(id='scope-browser-vidu', provider_key='vidu', name='Scope video', api_key='fixture', base_url='https://fixture.test/v1'))
+                db.add(Provider(tenant_id="default", id='scope-browser-vidu', provider_key='vidu', name='Scope video', api_key='fixture', base_url='https://fixture.test/v1'))
                 await db.flush()
                 db.add(Model(id='scope-browser-video', name='viduq2', provider_id='scope-browser-vidu', category='video'))
             db.add(ModelSettings(tenant_id='default', id=1, default_text_model_id=model_id, default_image_model_id=image_model))

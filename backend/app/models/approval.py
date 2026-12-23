@@ -13,7 +13,7 @@ class ApprovalSubject(Base):
     """同一资源范围和业务对象的版本切换与决定使用同一行串行化。"""
 
     __tablename__ = 'approval_subjects'
-    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    tenant_id: Mapped[str] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     scope_key: Mapped[str] = mapped_column(String(64), index=True)

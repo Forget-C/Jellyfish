@@ -33,7 +33,7 @@ async def test_frame_and_process_standards_use_their_own_evidence(runtime, image
         model = await db.get(Model, runtime.model_id)
         model.category, model.name, model.params = 'video', 'doubao-seedance', {}
         (await db.get(Provider, runtime.provider_id)).provider_key = 'volcengine'
-        db.add(Provider(id='vision-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='vision-secret',
+        db.add(Provider(tenant_id="default", id='vision-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='vision-secret',
                         base_url='https://vision.test/compatible-mode/v1'))
         await db.flush()
         db.add(Model(id='video-check', name='qwen3-vl-plus', provider_id='vision-provider', category='text'))

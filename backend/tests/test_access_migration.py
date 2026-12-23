@@ -54,10 +54,10 @@ def test_upgrade_requires_known_origin_and_preserves_original_records(legacy):
     assert db.execute("SELECT * FROM tasks").fetchone() == (*task, "default", "admin", 1, None, 0)
     assert db.execute("SELECT * FROM approval_requests").fetchone() == (*approval, "admin")
     assert db.execute("SELECT tenant_id FROM approval_subjects").fetchone() == ("default",)
-    with db:
+    with pytest.raises(sqlite3.IntegrityError, match="tenant_id"), db:
         db.execute("INSERT INTO model_settings (id,api_timeout,log_level) VALUES (1,30,'info')")
     run(MIGRATE)
-    assert db.execute("SELECT tenant_id FROM model_settings").fetchone() == (None,)
+    assert db.execute("SELECT tenant_id FROM model_settings").fetchone() is None
 
 
 @pytest.mark.parametrize(("statement", "diagnostic"), [
@@ -115,3 +115,22 @@ def test_canvas_receipt_keeps_saved_document_and_request(legacy):
     run(MIGRATE, CONFIRM)
     assert db.execute("SELECT * FROM generation_canvas_save_receipts").fetchone() == (
         "canvas", "save", "digest", '{"revision":1}', "admin")
+
+
+def test_final_upgrade_rejects_incomplete_ownership_before_changing_tables(legacy):
+    db, run = legacy
+    run("alembic", "upgrade", "66b703b1c9f4")
+    with db:
+        db.execute("INSERT INTO model_settings (id, api_timeout, log_level) VALUES (1, 45, 'info')")
+    assert "model_settings.tenant_id: missing ownership" in run(MIGRATE, success=False)
+    assert db.execute("SELECT version_num FROM alembic_version").fetchone() == ("66b703b1c9f4",)
+    assert not next(row[3] for row in db.execute("PRAGMA table_info(projects)") if row[1] == "tenant_id")
+    with db:
+        db.execute("UPDATE model_settings SET tenant_id='test' WHERE id=1")
+    run(MIGRATE)
+    assert db.execute("SELECT tenant_id FROM model_settings").fetchone() == ("test",)
+    with pytest.raises(sqlite3.IntegrityError, match="tasks.initiator_user_id"), db:
+        db.execute("""INSERT INTO tasks
+            (tenant_id,id,kind,title,status,stage,execution_mode,input_snapshot,created_at,updated_at)
+            VALUES ('test','orphan','unknown','New','queued','queued','direct','{}',
+                    '2026-01-01','2026-01-01')""")

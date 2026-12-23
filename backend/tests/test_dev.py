@@ -27,7 +27,7 @@ def test_task_command_reads_json_columns_and_omits_private_snapshot(tmp_path, ca
             await connection.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         async with sessions.begin() as db:
-            db.add(Task(id='failed-task', kind='directing_design', title='整场设计', status='failed',
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id='failed-task', kind='directing_design', title='整场设计', status='failed',
                 worker_instance_id='worker-old', created_at=datetime(2026, 10, 20, 6, 18, 17),
                 error_code='directing_output_invalid', error_message='普通设计不能声明规则阶段或条件',
                 input_snapshot={'api_key': 'PRIVATE-KEY', 'run_args': {

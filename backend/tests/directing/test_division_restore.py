@@ -71,7 +71,7 @@ async def test_restore_dependencies_and_pending_delivery_are_rechecked(tmp_path,
             assert any(left.sequence_id in reason and '最终当前集合' in reason for reason in preview.blockers)
             with pytest.raises(RevisionConflict, match='最终当前集合'):
                 await save(service, partial, 'partial', confirmed=True)
-            task = Task(id='delivery', project_id='p1', kind='image_generation', target_type='directing_image',
+            task = Task(initiator_user_id="admin", tenant_id="default", id='delivery', project_id='p1', kind='image_generation', target_type='directing_image',
                 target_id=left.id, status='running')
             db.add(task)
             await db.flush()
@@ -130,7 +130,7 @@ async def test_old_ai_rebase_preserves_provenance_and_requires_complete_source(t
             service = DivisionService(db, 'p1')
             draft = await setup_two(service)
             original = await service.list_sequences('ch1')
-            task = Task(id='old-ai', project_id='p1', target_type='directing_chapter', target_id='ch1', kind='directing_divide', status='succeeded',
+            task = Task(initiator_user_id="admin", tenant_id="default", id='old-ai', project_id='p1', target_type='directing_chapter', target_id='ch1', kind='directing_divide', status='succeeded',
                 input_snapshot={'run_args': {'script_text': original.raw_text, 'source_version': original.source_version,
                     'division_baseline': {row.sequence_id: row.version for row in draft.baseline}}},
                 result={'scenes': [{'title': '原始分析', 'excerpt': original.raw_text, 'purpose': '叙事'}]})

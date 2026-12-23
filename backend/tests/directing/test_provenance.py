@@ -9,7 +9,7 @@ from app.models.studio import Chapter, FileItem, FileUsage
 from app.models.task import Task
 from app.services.directing.provenance import ProvenanceService
 from tests.directing.samples import design_sample
-from tests.directing.test_store import database
+from tests.directing.test_store import scoped_database as database
 
 
 @pytest.mark.asyncio
@@ -18,10 +18,10 @@ async def test_exact_model_identity_and_project_boundary(tmp_path):
         async with sessions.begin() as db:
             service = ProvenanceService(db, "p1")
             seq = await service.create_sequence(chapter_id="ch1", title="店内", position=0)
-            db.add(Task(id="task-id", kind="directing_design", project_id="p1", target_type="directing_sequence", target_id=seq.id,
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id="task-id", kind="directing_design", project_id="p1", target_type="directing_sequence", target_id=seq.id,
                         input_snapshot={"model_name": "历史模型", "secret": "never expose", "run_args": {"task_identity": "generation-id", "script_text": "当时原文"}}))
-            db.add(Task(id="legacy", kind="directing_design", project_id="p1", target_type="directing_sequence", target_id=seq.id, input_snapshot={"run_args": None}))
-            db.add(Task(id="foreign", kind="directing_design", project_id="p2", target_type="directing_sequence", target_id=seq.id,
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id="legacy", kind="directing_design", project_id="p1", target_type="directing_sequence", target_id=seq.id, input_snapshot={"run_args": None}))
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id="foreign", kind="directing_design", project_id="p2", target_type="directing_sequence", target_id=seq.id,
                         input_snapshot={"run_args": {"task_identity": "foreign-id", "script_text": "不可读"}}))
             await db.flush()
             sources = [Source(kind="model", reference=ref, version="1") for ref in ["generation-id", "task-id", "foreign-id", "missing"]]
@@ -32,7 +32,7 @@ async def test_exact_model_identity_and_project_boundary(tmp_path):
             assert all(row.status == "unavailable" and row.context_text is None for row in rows[1:])
             with pytest.raises(ValueError, match="sequence not found"):
                 await ProvenanceService(db, "p2").resolve_sources(seq.id, sources)
-            db.add(Task(id="ambiguous", kind="directing_design", project_id="p1", target_type="directing_sequence", target_id=seq.id,
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id="ambiguous", kind="directing_design", project_id="p1", target_type="directing_sequence", target_id=seq.id,
                         input_snapshot={"run_args": {"task_identity": "generation-id"}}))
             await db.flush()
             assert (await service.resolve_sources(seq.id, sources[:1]))[0].status == "unavailable"
@@ -70,12 +70,12 @@ async def test_historical_chapter_snapshot_requires_unambiguous_same_sequence(tm
             other = await service.create_sequence(chapter_id="ch1", title="另一场", position=1)
             source = Source(kind="chapter", reference="ch1", version="historic")
             args = {"source": source.model_dump(mode="json"), "script_text": "冻结的旧摘录", "task_identity": "old-generation"}
-            db.add(Task(id="snapshot", kind="directing_design", project_id="p1", target_type="directing_sequence", target_id=seq.id, input_snapshot={"run_args": args}))
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id="snapshot", kind="directing_design", project_id="p1", target_type="directing_sequence", target_id=seq.id, input_snapshot={"run_args": args}))
             await db.flush()
             assert (await service.resolve_sources(seq.id, [source]))[0].context_text == "冻结的旧摘录"
             foreign = await service.resolve_sources(other.id, [source, Source(kind="model", reference="old-generation", version="1")])
             assert all(row.status == "unavailable" and row.context_text is None for row in foreign)
-            db.add(Task(id="conflicting-snapshot", kind="directing_design", project_id="p1", target_type="directing_sequence", target_id=seq.id, input_snapshot={"run_args": {**args, "script_text": "另一份冲突摘录"}}))
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id="conflicting-snapshot", kind="directing_design", project_id="p1", target_type="directing_sequence", target_id=seq.id, input_snapshot={"run_args": {**args, "script_text": "另一份冲突摘录"}}))
             await db.flush()
             assert (await service.resolve_sources(seq.id, [source]))[0].status == "unavailable"
 
