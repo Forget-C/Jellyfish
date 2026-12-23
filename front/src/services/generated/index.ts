@@ -58,6 +58,7 @@ export type { ApiResponse_CanvasStreamConnection_ } from './models/ApiResponse_C
 export type { ApiResponse_ChapterCanvasBasis_ } from './models/ApiResponse_ChapterCanvasBasis_';
 export type { ApiResponse_ChapterOverview_ } from './models/ApiResponse_ChapterOverview_';
 export type { ApiResponse_ChapterRead_ } from './models/ApiResponse_ChapterRead_';
+export type { ApiResponse_ChapterRecord_ } from './models/ApiResponse_ChapterRecord_';
 export type { ApiResponse_ChapterSequences_ } from './models/ApiResponse_ChapterSequences_';
 export type { ApiResponse_ChapterWorkbenchManagement_ } from './models/ApiResponse_ChapterWorkbenchManagement_';
 export type { ApiResponse_ChatSessionSnapshot_ } from './models/ApiResponse_ChatSessionSnapshot_';

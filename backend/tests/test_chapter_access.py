@@ -90,3 +90,56 @@ async def test_chapter_draft_id_must_be_valid_and_not_reveal_other_tenant(api, m
     assert rejected.status_code == 400
     assert "雾" not in rejected.text
     assert (await api.get("chapters/" + body["id"])).status_code == 404
+
+
+async def test_chapter_history_and_personal_receipt_after_downgrade(api, members):
+    body = dict(project_id="project", id=str(uuid4()), title="初稿", raw_text="微光", index=1, request_id="original")
+    path = "chapters/" + body["id"]
+    created = (await api.post("chapters", json=body)).json()["data"]
+    members.operate.clear()
+    members.read.clear()
+    assert (await api.get(path + "/history")).status_code == 403
+    assert (await api.get(path + "/receipts/original")).status_code == 403
+    members.read.add("project")
+    assert (await api.get(path + "/receipts/original")).json()["data"] == created
+    assert (await api.post("chapters", json=body)).status_code == 403
+    members.user = "reader"
+    assert (await api.get(path + "/receipts/original")).status_code == 404
+    records = (await api.get(path + "/history")).json()["data"]
+    assert [record["raw_text"] for record in records] == ["微光"]
+    members.tenant = "other"
+    assert (await api.get(path + "/history")).status_code == 404
+
+
+async def test_restore_requires_current_operation_rights_and_records_the_new_saver(api, members):
+    body = dict(project_id="project", id=str(uuid4()), title="初稿", raw_text="微光", index=1)
+    path = "chapters/" + body["id"]
+    created = (await api.post("chapters", json=body)).json()["data"]
+    original, = (await api.get(path + "/history")).json()["data"]
+    draft = f"{path}/history/{original['id']}/draft?project_id=project"
+    updated = (await api.patch(path, json=dict(
+        raw_text="暮色", expected_basis_version=created["basis_version"]))).json()["data"]
+    restore = dict(restore_record_id=original["id"], expected_basis_version=updated["basis_version"], request_id="restore")
+    members.user = "editor"
+    members.operate.clear()
+    assert (await api.get(draft)).status_code == 403
+    assert (await api.patch(path, json=restore)).status_code == 403
+    members.operate.add("project")
+    other = dict(body, id=str(uuid4()), index=2)
+    assert (await api.post("chapters", json=other)).status_code == 201
+    assert (await api.get(draft.replace(body["id"], other["id"]))).status_code == 404
+    assert (await api.get(draft + "-different")).status_code == 404
+    assert (await api.get(draft)).json()["data"] == original
+    assert (await api.get(path)).json()["data"]["raw_text"] == "暮色"
+    assert (await api.patch(path, json=restore)).status_code == 200
+    members.operate.clear()
+    assert (await api.get(path + "/receipts/restore")).json()["data"]["raw_text"] == "微光"
+    assert (await api.patch(path, json=restore)).status_code == 403
+    newest, changed, oldest = (await api.get(path + "/history")).json()["data"]
+    assert oldest == original and changed["raw_text"] == "暮色"
+    assert newest["saved_by"] == "editor" and oldest["saved_by"] == "writer"
+    assert newest["restored_from"] == original["id"]
+    members.operate.add("project")
+    assert (await api.delete(path)).status_code == 200
+    assert (await api.get(draft)).status_code == 404
+    assert (await api.get(path + "/receipts/restore")).json().get("data") is None

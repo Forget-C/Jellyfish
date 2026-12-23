@@ -2012,8 +2012,21 @@ function ChapterEditor({
     if (showRawConfirmation) saveFeedback.current?.scrollIntoView({ block: 'nearest' })
   }, [showRawConfirmation])
 
-  const restoreDraft = (record: ChapterRecord) => {
-    if (!canWrite() || conflict || actionsLoading) return
+  const restoreDraft = async (selectedRecord: ChapterRecord) => {
+    if (!chapterId || !canWrite() || conflict || actionsLoading) return
+    setSaving(true)
+    let record: ChapterRecord
+    try {
+      // 比较只需读取。恢复整条记录须另核操作资格，返回后再核实本窗口仍可写。
+      const { data } = await StudioChaptersService.chapterHistoryDraft({ chapterId, projectId, recordId: selectedRecord.id })
+      if (!canWrite() || !data) return
+      record = data
+    } catch (error) {
+      if (canWrite()) setSaveError(apiErrorMessage(error))
+      return
+    } finally {
+      if (mounted.current) setSaving(false)
+    }
     setDecisions({})
     setIntent({})
     setRepairPreview(undefined)
@@ -2735,6 +2748,12 @@ function ChapterEditor({
             </Button>)}
           </Space>}
         {selected && <>
+          <Space wrap>
+            <span>{uiText('保存人')} · {selected.saved_by ?? uiText('未记录')}</span>
+            {selected.decided_by && <span>{uiText('决定人')} · {selected.decided_by}</span>}
+            {!!selected.initiated_by?.length && <span>{uiText('发起人')} · {selected.initiated_by.join(', ')}</span>}
+            {selected.restored_from != null && <span>{uiText('恢复来源')} #{selected.restored_from}</span>}
+          </Space>
           <Alert type="info" message={uiText("可选中文字复制。整条恢复将替换本机的标题、原文、精简稿、补充解释、原文理解和人工决定。再次保存才更新章节，不会回滚项目资料、画布或文件。")} />
           {rawText !== selected.raw_text && <Button aria-pressed={locateHistory}
             onClick={() => setLocateHistory(value => !value)}>

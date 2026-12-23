@@ -175,7 +175,7 @@ try {
   assert.equal(records.length, 2)
   assert.equal(records[0].manual_decisions[0].reason, '同一人')
   assert.deepEqual(records[1].manual_decisions, [])
-  const content = ({ id, saved_at, manual_decisions, ...rest }) => rest
+  const content = ({ id, saved_at, manual_decisions, decided_by, ...rest }) => rest
   assert.deepEqual(content(records[0]), content(records[1]))
   await button('保存', writer).click()
   await check('人工决定', undefined, writer)

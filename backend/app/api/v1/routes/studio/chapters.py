@@ -17,7 +17,6 @@ from app.core.tenant_access import TenantAsyncSession
 from app.services.studio.project_access import allows_chapter, readable_projects, require_chapter, require_project
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
-from app.dependencies import get_db
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
@@ -25,7 +24,6 @@ from app.services.chapters import history, storyboard_duplicates, storyboard_und
 from app.services.common import (
     entity_already_exists,
     entity_not_found,
-    get_or_404,
 )
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterSave, ChapterUpdate, IdentityImpact
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
@@ -179,10 +177,22 @@ async def get_chapter(
 
 
 @router.get("/{chapter_id}/history", operation_id="chapter_history")
-async def chapter_history(chapter_id: str, db: AsyncSession = Depends(get_db)) -> ApiResponse[list[history.ChapterRecord]]:
+async def chapter_history(chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[list[history.ChapterRecord]]:
     """按正式保存时间倒序查看章节只读记录。"""
-    await get_or_404(db, Chapter, chapter_id, detail=entity_not_found("Chapter"))
+    await require_chapter(db, chapter_id, "read")
     return success_response(await history.records(db, chapter_id))
+
+
+@router.get("/{chapter_id}/history/{record_id}/draft", operation_id="chapter_history_draft")
+async def chapter_history_draft(
+    chapter_id: str, record_id: int, project_id: str,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[history.ChapterRecord]:
+    """重新核实整条恢复的资格，只返回本章记录，不授权后续保存或执行。"""
+    chapter = await require_chapter(db, chapter_id, "update")
+    if chapter.project_id != project_id:
+        raise HTTPException(404, entity_not_found("Chapter"))
+    return success_response(await history.draft_record(db, chapter_id, record_id))
 
 
 @router.post("/{chapter_id}/identity-preview", operation_id="chapter_identity_preview")

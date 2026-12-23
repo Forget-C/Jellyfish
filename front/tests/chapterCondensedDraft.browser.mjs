@@ -124,6 +124,7 @@ try {
   await button('版本历史').click()
   await button(/比较记录 #/).last().click()
   await button('放弃修改并恢复到草稿').click()
+  await page.locator('.chapter-editor-history').waitFor({ state: 'hidden' })
   await page.reload()
   assert.equal(await raw.inputValue(), source)
   await button('精简结果').click()

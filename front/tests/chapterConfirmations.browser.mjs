@@ -133,6 +133,7 @@ try {
   await button(new RegExp('比较记录 #' + first.id + ' ·')).click()
   assert.deepEqual(JSON.parse(await page.getByRole('textbox', { name: '记录 · 原文理解' }).inputValue()), first.understanding)
   await button('整条恢复到草稿').click()
+  await page.locator('.chapter-editor-history').waitFor({ state: 'hidden' })
   await page.reload()
   assert.deepEqual(await history(), before)
   assert.deepEqual(await read(), saved)

@@ -51,7 +51,8 @@ try {
   const check = async (name, text, older) => {
     const records = await history()
     assert.deepEqual(records.slice(1), older)
-    const { id: recordId, saved_at, ...content } = records[0]
+    const { id: recordId, saved_at, saved_by, initiated_by, decided_by, restored_from, ...content } = records[0]
+    assert.equal(saved_by, 'admin')
     assert.ok(recordId && saved_at)
     assert.deepEqual(content, { title: name, raw_text: text, condensed_text: '', source_explanations: [],
       understanding: null, manual_decisions: [] })

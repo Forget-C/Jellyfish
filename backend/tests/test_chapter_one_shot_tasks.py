@@ -644,6 +644,7 @@ async def test_source_analysis_updates_only_current_understanding_until_saved(ch
         assert not saved.json()['data']['understanding_unsaved']
     records = (await client.get(path + '/history')).json()['data']
     assert len(records) == len(before) + 1 and records[0]['understanding'] == chapter['understanding']
+    assert records[0]["initiated_by"] == ["admin"]
     assert len(messages) == 1
 
 
