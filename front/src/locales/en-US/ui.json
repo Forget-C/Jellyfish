@@ -1,4 +1,10 @@
 {
+  "预览已失效。以下归属与引用未采用，请关闭预览并重新核对章节。": "Preview expired. The assignments and references below have not been applied. Close this preview and review the chapter again.",
+  "正文或理解已修改": "Source text or interpretation has changed",
+  "撤销将还原原有归属和引用，保留后续手改。请重新核对变动处的出处。": "Undo restores earlier assignments and references while keeping later edits. Check the source passages that changed.",
+  "仅撤销调整": "Undo adjustment only",
+  "保留调整": "Keep adjustment",
+  "放弃暂存的角色调整": "Discard locally saved role changes",
   "按编号查找身份": "Find identity by ID",
   "读取身份": "Load identity",
   "请选择其他有效身份": "Select another active identity",

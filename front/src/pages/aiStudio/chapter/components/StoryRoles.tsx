@@ -1,5 +1,5 @@
 import { ChapterConfirmations } from './ChapterConfirmations'
-import { Alert, Button, Input, Modal, Select, Space } from 'antd'
+import { Alert, Button, Input, Modal, Popconfirm, Select, Space } from 'antd'
 import { useState } from 'react'
 import { ListComparison } from '../../../../components/ListComparison'
 import type { IdentityImpact, RoleChanges, RoleEdit } from '../../../../services/generated'
@@ -30,14 +30,16 @@ function positions(raw: string, quote: string) {
 }
 
 /** 只向章节业务提交编辑项。角色关联和保存凭据来自同一次预览。 */
-export function StoryRoles({ owners, groups, draft, stage, disabled, raw, preview }: {
+export function StoryRoles({ owners, groups, draft, stage, disabled, raw, preview, changed, restored }: {
+  changed: boolean
+  restored: boolean
   owners: Owner[]
   groups?: Groups
   draft?: RoleDraft
   stage: (draft?: RoleDraft) => void
   disabled: boolean
   raw: string
-  preview: (changes: RoleChanges) => Promise<IdentityImpact>
+  preview: (changes: RoleChanges, expected?: string | null) => Promise<IdentityImpact>
 }) {
   const t = useUiText()
   const [open, setOpen] = useState(false)
@@ -73,6 +75,17 @@ export function StoryRoles({ owners, groups, draft, stage, disabled, raw, previe
       setError(apiErrorMessage(cause) || t('预览失败'))
     } finally { setBusy(false) }
   }
+  async function confirm(draft: RoleDraft) {
+    setBusy(true)
+    setError('')
+    try {
+      const { confirmation, ...changes } = draft.changes
+      await preview(changes, confirmation)
+      stage(draft)
+      cancel()
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
   const entries = (items: RoleEdit[], item: Owner) => items.length ? items.map(row => ({
     location: row.name + ' · ' + row.scope,
     content: [row.reason, row.traits?.join('、'), row.excerpt].filter(Boolean).join(' · '),
@@ -93,12 +106,17 @@ export function StoryRoles({ owners, groups, draft, stage, disabled, raw, previe
     <Modal open={open} title={t('故事角色')} width={760} closable={!busy} maskClosable={!busy} keyboard={!busy}
       onCancel={() => { cancel(); setOpen(false) }} footer={owner ? <Space wrap>
         <Button disabled={busy} onClick={cancel}>{t('取消预览')}</Button>
-        {result ? <Button key="confirm" type="primary" disabled={disabled} onClick={() => { stage(result); cancel() }}>{t('确认到草稿')}</Button>
+        {result ? <Button key="confirm" type="primary" disabled={disabled} loading={busy} onClick={() => void confirm(result)}>{t('确认到草稿')}</Button>
           : <Button key="preview" type="primary" disabled={disabled || rows.some(row => row.start < 0 ||
             ![row.name, row.reason, row.scope, row.excerpt].every(value => value.trim()))}
             loading={busy} onClick={() => void compare(target ?? owner)}>{t('预览影响')}</Button>}
       </Space> : <Space wrap>
-        {draft && <Button disabled={disabled} onClick={() => stage()}>{t('撤销角色调整')}</Button>}
+        {draft && (restored || changed ? <Popconfirm disabled={disabled}
+          title={t(restored ? '放弃暂存的角色调整' : '正文或理解已修改')}
+          description={t('撤销将还原原有归属和引用，保留后续手改。请重新核对变动处的出处。')}
+          okText={t('仅撤销调整')} cancelText={t('保留调整')} onConfirm={() => stage()}>
+          <Button disabled={disabled}>{t(restored ? '放弃暂存的角色调整' : '撤销角色调整')}</Button>
+        </Popconfirm> : <Button disabled={disabled} onClick={() => stage()}>{t('撤销角色调整')}</Button>)}
         <Button onClick={() => setOpen(false)}>{t('关闭角色')}</Button>
       </Space>}>
       <p>{t('保存章节后生效，已有方案保持不变。')}</p>
