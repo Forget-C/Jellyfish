@@ -58,8 +58,9 @@ def summarize(data, text):
                 summaries[key].setdefault('events', []).append(index)
     result = dict(data)
     if data.get("relations"):
-        from app.services.chapters.independent_relations import review_relations
-        result["relations"] = list(review_relations(data, text))
+        from app.services.chapters.independent_relations import review_relations, review_ownership
+        result["relations"] = [dict(row) for row in review_relations(data, text)]
+        review_ownership(result["relations"], data.get("events", []))
     if summaries:
         result['summaries'] = summaries
     else:

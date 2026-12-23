@@ -225,6 +225,7 @@ class LocatedCognition(ActionQuote):
     stance: Literal['相信', '猜测', '怀疑', '误认', '不相信', '拒信', '遗忘', '恢复记忆', '已知', '明确不知情', '原文留白', '本次未查清']
     basis: ActionQuote
     truth: bool | None
+    when: str | None = Field(None, pattern=r"\S", exclude_if=lambda value: value is None)
 
 
 class LocatedEvent(StoryEvent):

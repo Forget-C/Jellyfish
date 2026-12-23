@@ -131,6 +131,58 @@ def _exclusive_conflicts(rows):
                 owner['review_reason'] = other['review_reason'] = 'exclusive'
 
 
+def mistaken_ownership(events):
+    """仅从已核实的判断内容提取被排除的两端，不以认知者或交接角色猜测。"""
+    for event in events:
+        view = event.get('cognition')
+        if (not view or view['stance'] != '误认' or view['truth'] is not False
+                or not event.get('is_fact') or event.get('needs_review')):
+            continue
+        roles = {'认知中的物主': [], '认知中的物件': []}
+        for person in event['participants']:
+            if person.get('needs_review') or not covered(person, [(view['start'], view['end'])]):
+                continue
+            for role in (person['role'], *person.get('additional_roles', [])):
+                if role in roles:
+                    roles[role].append(person['identity_id'])
+        if all(len(ids) == 1 for ids in roles.values()):
+            yield event, roles['认知中的物主'][0], roles['认知中的物件'][0]
+
+
+def review_ownership(rows, events):
+    """只比对同范围且明确覆盖该日的归属，结束日不含。认知本身可以独立保留。"""
+    excluded = list(mistaken_ownership(events))
+    for row in rows:
+        if row['code'] != 'owns' or row.get('needs_review'):
+            continue
+        if row.get('review_reason') == 'mistaken_ownership':
+            del row['review_reason']
+        row.pop('conflicting_views', None)
+        period = row.get('period', {})
+        if period.get('change') in ('ended', 'denied') or row.get('review_reason') not in (None, 'exclusive'):
+            continue
+        for event, owner, item in excluded:
+            view = event['cognition']
+            if (row['source'], row['target'], row['scope']) != (owner, item, view['scope']):
+                continue
+            if (event.get('restriction') or '') != row['restriction'] or not row.get('on_date'):
+                continue
+            when = view.get('when')
+            try:
+                day = _date_in_quote(when, when) if when else None
+            except ValueError:
+                # 不可能的日期不能成为反证，也不能使另一批独立的归属判断交付失败。
+                continue
+            if not day or not (row['on_date'] == day.isoformat()
+                               or row['on_date'] < day.isoformat() < (row.get('until_date') or '')):
+                continue
+            row.setdefault('review_reason', 'mistaken_ownership')
+            row['pending_review'] = True
+            span = {key: view[key] for key in ('start', 'end', 'excerpt')}
+            if span not in row.setdefault('conflicting_views', []):
+                row['conflicting_views'].append(span)
+
+
 def read_relations(body, inputs, waits=None, *, events=()):
     """按共用定义统一方向，保留不同出处与适用范围。"""
     rows = []
@@ -182,6 +234,7 @@ def read_relations(body, inputs, waits=None, *, events=()):
         if row not in rows:
             rows.append(row)
     _exclusive_conflicts(rows)
+    review_ownership(rows, [*inputs.prior.get("events", []), *events])
     # 同批互相矛盾时两项均待核对。既有待核对项不能反过来污染已成立的原判。
     known = [old for old in inputs.prior.get('relations', [])
              if not old.get('needs_review') and not old.get('pending_review')]

@@ -331,3 +331,40 @@ def test_t12_screen_direction_never_changes_story_position():
     assert story['qualifiers'] == {'condition': '左侧'}
     assert not story.get('pending_review')
     assert pending['pending_review']
+
+
+@pytest.mark.parametrize('change', ['同日', '跨期', '相信', '他物', '另一层', '失效', '共有', '结束', '不同限制', '无参照', '无效日期'])
+def test_mistaken_ownership_locates_conflicting_content(change):
+    inputs = chapter('2024年1月1日阿旧误认林渡拥有铜表。')
+    claim = dict(LINK, excerpt=inputs.raw_text, scope='现实', restriction='',
+                 period=dict(change='observed', when='2024年1月1日'))
+    event = dict(is_fact=True, story_time='2024年1月1日',
+                 cognition=dict(when='2024年1月1日', start=13, end=19, excerpt='林渡拥有铜表', truth=False, stance='误认', scope='现实'),
+                 participants=[dict(identity_id='p', role='认知中的物主', start=13, end=15),
+                               dict(identity_id='w', role='认知中的物件', start=17, end=19)])
+    if change == '跨期':
+        event['cognition']['when'] = '2024年1月2日'
+    elif change == '相信':
+        event['cognition'].update(stance='相信', truth=None)
+    elif change == '他物':
+        event['participants'][1]['identity_id'] = 'w2'
+    elif change == '另一层':
+        event['cognition']['scope'] = '梦境'
+    elif change == '失效':
+        event['needs_review'] = True
+    elif change == '共有':
+        event['participants'][0]['identity_id'] = 'another'
+    elif change == '结束':
+        claim['period']['change'] = 'ended'
+    elif change == '不同限制':
+        event['restriction'] = '停电期间'
+    elif change == '无参照':
+        claim['period']['when'] = event['cognition']['when'] = '1日'
+    elif change == '无效日期':
+        event['cognition']['when'] = '2024年2月31日'
+    row, = read_relations(dict(relations=[claim]), inputs, events=[event])
+    if change != '同日':
+        assert 'review_reason' not in row and 'conflicting_views' not in row
+        return
+    assert row['review_reason'] == 'mistaken_ownership'
+    assert row['conflicting_views'] == [dict(start=13, end=19, excerpt='林渡拥有铜表')]

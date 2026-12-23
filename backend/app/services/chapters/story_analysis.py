@@ -10,7 +10,7 @@ from app.models.task import Task
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.event_causes import check_causes, locate_causes
 from app.services.chapters.identity_reading import reading_agent
-from app.services.chapters.independent_relations import read_relations
+from app.services.chapters.independent_relations import read_relations, review_ownership
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_coverage import fact_stage, source_units
 from app.services.chapters.fact_references import (
@@ -85,12 +85,14 @@ def _details(inputs, item, span):
     details = {}
     if 'cognition' in item:
         view = item['cognition']
-        if not isinstance(view, dict) or view.keys() != {'start', 'excerpt', 'basis', 'scope', 'stance'}:
+        if not isinstance(view, dict) or view.keys() - {'when'} != {'start', 'excerpt', 'basis', 'scope', 'stance'}:
             raise ValueError('认知字段不符')
         content = local(dict(start=view['start'], excerpt=view['excerpt']))
         basis = local(view['basis'])
         if covered(basis, [(content['start'], content['end'])]):
             raise ValueError('认知须有独立依据')
+        if 'when' in view and (not isinstance(view['when'], str) or view['when'] not in item['excerpt']):
+            raise ValueError('判断时间须引用认知事件内的原词')
         details['cognition'] = dict(view, **content, basis=basis)
     if 'reception' in item:
         heard = item['reception']
@@ -398,6 +400,9 @@ def merge_facts(current, result):
     merge_waits(current, result)
     for key in ('events', 'relations'):
         items = list(current.get(key, []))
+        if key == 'relations':
+            items = [dict(row) for row in items]
+            review_ownership(items, current.get('events', []))
         for row in result.get(key, []):
             if key == 'events' and (added := _merge_event(items, row)) is not None:
                 if added:
