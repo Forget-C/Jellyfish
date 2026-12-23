@@ -8,7 +8,7 @@ import { sourceRelocation } from './sourceRelocation'
 import { currentLanguage } from '../../../../i18n'
 import { useUiText } from '../../../../uiText'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
-import { Alert, Button, Checkbox, Empty, Input, List, Modal, Popconfirm, Space, Spin, Tag, Select, Tooltip, message } from 'antd'
+import { Alert, Button, Checkbox, Empty, Input, List, Modal, Popconfirm, Radio, Space, Spin, Tag, Select, Tooltip, message } from 'antd'
 import { flushSync } from 'react-dom'
 import {
   CommentOutlined,
@@ -46,6 +46,8 @@ import './chapter-editor.css'
 type PendingSave = { requestId: string; input: string; index?: number }
 type DraftReading = { reading?: AutomaticReading; id: string; source?: string; completed?: string }
 type LocalChapter = {
+  idea?: string
+  fromIdea?: boolean
   identityDraft?: IdentityDraft
   draftReading?: DraftReading
   analysisId?: string
@@ -87,6 +89,8 @@ function readChapterDraft(key: string): LocalChapter | undefined {
   try {
     const draft = JSON.parse(localStorage.getItem(key) ?? 'null')
     if (typeof draft?.title === 'string' && typeof draft.raw === 'string' && typeof draft.condensed === 'string'
+      && (draft.idea === undefined || typeof draft.idea === 'string')
+      && (draft.fromIdea === undefined || typeof draft.fromIdea === 'boolean')
       && (draft.identities === undefined || (Array.isArray(draft.identities)
         && draft.identities.every((item: SourceIdentity) => typeof item?.id === 'string'
           && typeof item.name === 'string' && typeof item.excerpt === 'string'
@@ -107,7 +111,7 @@ function newChapterDrafts(prefix: string) {
   try {
     return Object.keys(localStorage).filter(key => key.startsWith(prefix)).flatMap(key => {
       const draft = readChapterDraft(key)
-      return draft ? [{ key, name: (draft.title.trim() || draft.raw.trim()).slice(0, 32) }] : []
+      return draft ? [{ key, name: (draft.title.trim() || draft.raw.trim() || draft.idea?.trim() || '').slice(0, 32) }] : []
     })
   } catch { return [] }
 }
@@ -219,6 +223,12 @@ function ChapterEditor({
   const checkTrigger = useRef<HTMLButtonElement>(null)
   const checkContent = useRef<HTMLDivElement>(null)
   const focusSourceAfterCheck = useRef(false)
+  const [idea, setIdea] = useState(creating ? local?.idea ?? '' : '')
+  const [fromIdea, setFromIdea] = useState(creating && local?.fromIdea === true)
+  const [confirmCreation, setConfirmCreation] = useState(false)
+  const ideaWarning = idea.trim()
+    ? uiText('创建后会清除本机创意。只有写入章节原文的文字会保存为正文。')
+    : undefined
   const [chapterTitle, setChapterTitle] = useState(local?.title ?? '')
   const [savedTitle, setSavedTitle] = useState('')
   const [canvasCount, setCanvasCount] = useState<number>()
@@ -1192,19 +1202,19 @@ function ChapterEditor({
   const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
   const checks = reviewItems({ reading: (receipt ? draftReading?.reading : (restore ?? base)?.understanding) ?? {}, identities, classifications })
-  const hasUnsavedChanges = !!identityDraft || !!receipt || !!(draftReading && analysisId) || !!restore || !!pending || identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
+  const hasUnsavedChanges = !!idea || !!identityDraft || !!receipt || !!(draftReading && analysisId) || !!restore || !!pending || identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
   useLayoutEffect(() => {
     if (loading || loadError || !open || !canWrite()) return
     try {
       if (hasUnsavedChanges) {
-        localStorage.setItem(draftKey, JSON.stringify({ identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
+        localStorage.setItem(draftKey, JSON.stringify({ ...(creating ? { idea, fromIdea } : {}), identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
       } else if (stored.current) {
         localStorage.removeItem(draftKey)
       }
       stored.current = hasUnsavedChanges
       setProtectedLocally(hasUnsavedChanges)
     } catch { setProtectedLocally(false) }
-  }, [canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [creating, idea, fromIdea, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => hasUnsavedChanges && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, hasUnsavedChanges, protectedLocally])
@@ -1341,7 +1351,7 @@ function ChapterEditor({
     keep: protectedLocally ? () => flushSync(() => setLeaving(true)) : undefined,
     busy: ownership.editable && (actionsLoading || submittingAnalysis) && !loading && !loadError,
     saveBlockedReason: analysisBusy ? uiText("分析结束或取消生效后可保存") : undefined,
-    saveWarning: impact, save: () => creating ? createChapter(false) : handleSave(true), discard: async () => {
+    saveWarning: ideaWarning ?? impact, save: () => creating ? createChapter(false) : handleSave(true), discard: async () => {
       if (!canWrite()) return
       // 正式章节的独立分析仍应继续。草稿任务须先确认停止请求再清除本地回执。
       if (!await stopDraftAnalysis()) {
@@ -1354,6 +1364,7 @@ function ChapterEditor({
         setDraftReading(undefined)
         setAnalysisId(undefined)
         setIdentityDraft(undefined)
+        setIdea('')
         setUndoChange(undefined)
         setIdentities(savedIdentities)
         setClassifications(savedClassifications)
@@ -1409,7 +1420,7 @@ function ChapterEditor({
         backLabel={uiText("返回")} onClose={checkOpen ? () => setCheckOpen(false) : simplifyOpen ? () => setSimplifyOpen(false) : historyOpen ? () => { if (!saving) setHistoryOpen(false) } : handleRequestClose}
         actions={creating
           ? <Button aria-label={uiText("创建并继续")} type="primary" loading={saving} disabled={analysisBusy || actionsLoading}
-            onClick={() => void createChapter(true)}>{uiText("创建并继续")}</Button>
+            onClick={() => ideaWarning && chapterTitle.trim() ? setConfirmCreation(true) : void createChapter(true)}>{uiText("创建并继续")}</Button>
           : <Space wrap>
           <Button ref={historyTrigger} icon={<HistoryOutlined aria-hidden />} disabled={actionsLoading}
             onClick={() => setHistoryOpen(true)}>{uiText("版本历史")}</Button>
@@ -1454,6 +1465,17 @@ function ChapterEditor({
         {loadError && <Alert type="error" showIcon message={loadError} action={<Button onClick={() => setRetry(value => value + 1)}>{uiText("重试")}</Button>} />}
         {!loading && !loadError && <div className="chapter-editor-name-row">
           <label className="chapter-editor-field">{uiText("章节名称")}<Input aria-label={uiText("章节名称")} value={chapterTitle} disabled={rawLocked || simplifyBusy} onChange={event => setChapterTitle(event.target.value)} /></label>
+          {creating && <>
+            <Radio.Group value={fromIdea} disabled={rawLocked || saving} onChange={event => setFromIdea(event.target.value)}>
+              <Radio value={true}>{uiText("从创意开始")}</Radio>
+              <Radio value={false}>{uiText("已有章节内容")}</Radio>
+            </Radio.Group>
+            {fromIdea && <label className="chapter-editor-field">{uiText("最初创意")}
+              <Input.TextArea aria-label={uiText("最初创意")} autoSize={{ minRows: 2, maxRows: 4 }}
+                placeholder={uiText("仅留在本机，请在章节原文中写下要保存的正文")}
+                value={idea} disabled={rawLocked || saving} onChange={event => setIdea(event.target.value)} />
+            </label>}
+          </>}
           {ownership.editable && hasUnsavedChanges && !protectedLocally && <Alert type="warning" showIcon
             message={uiText("浏览器暂存失败，最近输入未受保护。离开前请保存或复制。")} />}
           <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
@@ -1646,6 +1668,17 @@ function ChapterEditor({
         )}
       </ResourceEditorFrame>
 
+      <Modal open={confirmCreation} title={uiText("确认创建")} okText={uiText("确认创建")} cancelText={uiText("返回编辑")}
+        onCancel={() => setConfirmCreation(false)} onOk={() => {
+          setConfirmCreation(false)
+          void createChapter(true)
+        }}>
+        <p>{ideaWarning}</p>
+        <strong>{chapterTitle}</strong>
+        <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '40vh', overflowY: 'auto' }}>
+          {rawText || uiText("章节原文为空")}
+        </div>
+      </Modal>
       <Modal className="chapter-editor-result" title={consistencyResult && consistencyResult.check_scope !== 'source_consistency'
         ? uiText("角色混淆检查结果（旧版）") : uiText("原文一致性检查结果")}
         open={open && checkOpen} width={960} zIndex={2100} maskClosable={false}
