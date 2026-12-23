@@ -322,11 +322,11 @@ class CanvasPostChecks:
                 else:
                     key = product_file.storage_key
                     if product.modality == 'image':
-                        readable = await load_private_image(key)
+                        readable = await load_private_image(self.db.access.storage, key)
                     elif edge == VIDEO_SEQUENCE:
-                        readable = await load_private_video_sequence(key, include_audio=False)
+                        readable = await load_private_video_sequence(self.db.access.storage, key, include_audio=False)
                     else:
-                        readable = await load_private_video_frame(key, edge)
+                        readable = await load_private_video_frame(self.db.access.storage, key, edge)
                     if readable:
                         continue
                     failure = '内容卡素材无法读取，请检查文件、格式、容量和时长'

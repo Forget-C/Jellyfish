@@ -1216,6 +1216,7 @@ async def read_control():
 async def set_control(body: dict = Body(...)):
     if os.getenv('CHAPTER_IDENTITY_TEST') and 'subject' in body:
         control['subject'] = body['subject']
+        control['denied_projects'] = body.get('denied_projects', [])
     if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
         control['denied_story_project'] = body['denied_story_project']
     if body.get('disconnect'):
@@ -1605,8 +1606,8 @@ if __name__ == '__main__':
                 raise ClientError({'Error': {'Code': 'NoSuchKey'}}, operation)
             return path
 
-        async def download_file(*, key):
-            return readable_path(key, 'GetObject').read_bytes()
+        async def download_file(*, key, max_bytes=None):
+            return readable_path(key, "GetObject").read_bytes()[:max_bytes]
 
         async def copy_file_to(*, key, target):
             from shutil import copyfileobj
@@ -1653,6 +1654,8 @@ if __name__ == '__main__':
 
         class BrowserPolicy(ProjectPermissionPolicy):
             async def access_for(self, principal, project_id):
+                if project_id in control.get("denied_projects", []):
+                    return ProjectAccess.NONE
                 if principal.user.user_id == "reader":
                     return ProjectAccess.READ
                 return ProjectAccess.OPERATE

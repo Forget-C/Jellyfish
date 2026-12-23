@@ -373,7 +373,7 @@ class TaskWorker:
                 if task.kind not in MEDIA_KINDS:
                     if task.kind == CANVAS_MEDIA_PROCESSING:
                         from app.services.generation_canvas.media_processing import execute_processing
-                        await execute_processing(self.sessions, task)
+                        await execute_processing(self, task)
                     elif budget := ChapterBudget.for_task(task, self.limits.execution_seconds):
                         async def persist(pending):
                             async with self.sessions.begin() as db:
