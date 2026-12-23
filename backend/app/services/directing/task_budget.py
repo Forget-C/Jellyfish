@@ -371,8 +371,9 @@ class ChapterBudget(ExecutionBudget):
             progress['search_results'] = list(self.usage.get('search_results', ()))
             if reason and self.usage.get('search_ranges'):
                 progress['search_ranges'] = deepcopy(self.usage['search_ranges'])
-        # 修正在途时接管者只能读取发送事务中的回执，须一并保留已核验初判。
-        if self.source_spans and (reason or (pending and self.usage.get('identity_rounds'))):
+        # 外发在途时接管者只能读取发送事务中的回执，须保留已核验分段或修正前初判。
+        identity_progress = self.usage.get('identity_rounds') or (self.analysis or {}).get('identity_batch')
+        if self.source_spans and (reason or (pending and identity_progress)):
             progress['unprocessed'] = self.source_spans
             if self.analysis and 'unprocessed' in self.analysis:
                 progress['unprocessed'] = self.analysis['unprocessed']
