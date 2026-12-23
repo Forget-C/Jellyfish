@@ -44,7 +44,7 @@ import { ResourceEditorFrame } from '../../assets/components/ResourceEditorFrame
 import '../../assets/components/resourceEditor.css'
 import './chapter-editor.css'
 
-type PendingSave = { requestId: string; input: string; index?: number }
+type PendingSave = { requestId: string; input: string; index?: number; sourceOnly?: boolean }
 type DraftReading = { reading?: AutomaticReading; id: string; source?: string; completed?: string }
 type LocalChapter = {
   review?: {
@@ -259,7 +259,7 @@ function ChapterEditor({
   const [loadError, setLoadError] = useState('')
   const [saveError, setSaveError] = useState('')
   const [retry, setRetry] = useState(0)
-  const [confirmRaw, setConfirmRaw] = useState<string>()
+  const [confirmRaw, setConfirmRaw] = useState<{ raw: string; sourceOnly: boolean }>()
   const [needsReview, setNeedsReview] = useState(false)
 
   const [understanding, setUnderstanding] = useState(local?.understanding === true)
@@ -1249,7 +1249,10 @@ function ChapterEditor({
   const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
   const checks = reviewItems({ reading: (receipt ? draftReading?.reading : (restore ?? base)?.understanding) ?? {}, identities, classifications })
-  const hasUnsavedChanges = hasIdea || !!identityDraft || !!receipt || !!(draftReading && analysisId) || !!restore || !!pending || identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
+  const sourceChanged = rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
+    || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
+  const remaining = [chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
+  const hasUnsavedChanges = hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
   // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
   const review = useMemo(() => consistencyResult && Object.keys(decisions).length
     ? { report: consistencyResult, decisions, intent } : undefined, [consistencyResult, decisions, intent])
@@ -1291,12 +1294,12 @@ function ChapterEditor({
     : creating || hasUnsavedChanges || base?.understanding_unsaved ? uiText('未保存') : uiText('已保存')
   const saveLabel = uiText(pending && !saving ? "核实保存结果" : "保存")
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
-  const handleSave = async (confirmed = false): Promise<boolean> => {
+  const handleSave = async (confirmed = false, sourceOnly = false): Promise<boolean> => {
     if (!canWrite() || !chapterId || actionsLoading || canvasCount === undefined) return false
     if (analysisBusy || conflict || !base) return false
     if (!hasUnsavedChanges && !base.understanding_unsaved) return true
-    if (!chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
-    if (!pending && impact && !confirmed) { setConfirmRaw(rawText); return false }
+    if (!sourceOnly && !pending && !chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
+    if (!pending && impact && !confirmed) { setConfirmRaw({ raw: rawText, sourceOnly }); return false }
     setSaving(true); setSaveError('')
     try {
       if (pending) {
@@ -1313,29 +1316,29 @@ function ChapterEditor({
           }
           message.success(uiText("上次提交已保存，后续输入仍保留在编辑器中。"))
           onSaved?.({ title: data.title, rawText: data.raw_text ?? '', condensedText: data.condensed_text ?? '' })
-          return currentText.current === pending.input
+          return !pending.sourceOnly && currentText.current === pending.input
         }
         // 核实只读回执，未找到时由作者决定是否重新保存。
         setPending(undefined)
         setSaveError(uiText("未查到保存回执，请重新保存。"))
         return false
       }
-      const request = { input, requestId: crypto.randomUUID() }
+      const request = { input, sourceOnly, requestId: crypto.randomUUID() }
       flushSync(() => setPending(request))
       const saved = await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({ chapterId, requestBody: {
         request_id: request.requestId,
         expected_basis_version: base.basis_version,
         ...identityBasis,
         identity_changes: identityDraft && [identityDraft.change],
-        ...(restore || chapterTitle.trim() !== savedTitle ? { title: chapterTitle.trim() } : {}),
-        ...(restore || condensedText !== savedCondensedText ? { condensed_text: condensedText } : {}),
+        ...(!sourceOnly && (restore || chapterTitle.trim() !== savedTitle) ? { title: chapterTitle.trim() } : {}),
+        ...(!sourceOnly && (restore || condensedText !== savedCondensedText) ? { condensed_text: condensedText } : {}),
       } })
       if (!canWrite()) return false
       const result = saved.data
       if (!result) throw new Error(uiText("未收到保存回执"))
       const continued = currentText.current !== input
       flushSync(() => {
-        setChapterTitle(value => value === chapterTitle ? value.trim() : value)
+        if (!sourceOnly) setChapterTitle(value => value === chapterTitle ? value.trim() : value)
         acceptBaseline(result, continued)
         setUndoChange(undefined)
         setAnalysisId(undefined)
@@ -1351,7 +1354,11 @@ function ChapterEditor({
         if (rawChanged && canvasCount > 0) setNeedsReview(true)
       })
       if (continued) return false
-      onSaved?.({ title: chapterTitle.trim(), rawText: historyOpen ? undefined : rawText, condensedText: condensedText })
+      onSaved?.({ title: result.title, rawText: historyOpen ? undefined : result.raw_text, condensedText: result.condensed_text })
+      if (sourceOnly) {
+        message.success(uiText("原文与理解已保存，{{remaining}}未保存", { remaining: remaining.join(currentLanguage() === 'en-US' ? ', ' : '、') }))
+        return false
+      }
       message.success(uiText("章节已保存"))
       return true
     } catch (cause) {
@@ -1429,7 +1436,7 @@ function ChapterEditor({
       })
     } })
   const handleRequestClose = () => guard(onClose)
-  const showRawConfirmation = confirmRaw === rawText && !!impact
+  const showRawConfirmation = confirmRaw?.raw === rawText && !!impact
   useEffect(() => {
     if (saveError) saveFeedback.current?.scrollIntoView({ block: 'nearest' })
   }, [saveError])
@@ -1482,6 +1489,9 @@ function ChapterEditor({
           : <Space wrap>
           <Button ref={historyTrigger} icon={<HistoryOutlined aria-hidden />} disabled={actionsLoading}
             onClick={() => setHistoryOpen(true)}>{uiText("版本历史")}</Button>
+          {!restore && !pending && remaining.length > 0 && (sourceChanged || base?.understanding_unsaved) &&
+            <Button disabled={analysisBusy || actionsLoading || !!conflict}
+              onClick={() => void handleSave(false, true)}>{uiText("只保存原文与理解")}</Button>}
           <Button aria-label={saveLabel} type="primary" icon={<SaveOutlined aria-hidden />} loading={saving}
             disabled={analysisBusy || actionsLoading || !!conflict || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{saveLabel}</Button>
         </Space>}
@@ -1595,7 +1605,7 @@ function ChapterEditor({
           {showRawConfirmation && <Alert type="warning" showIcon message={impact} action={<Space wrap>
             <Button disabled={saving} onClick={() => setConfirmRaw(undefined)}>{uiText("继续编辑")}</Button>
             <Button disabled={analysisBusy} aria-label={uiText("确认保存原文")} type="primary" loading={saving}
-              onClick={() => void handleSave(true)}>{uiText("确认保存原文")}</Button>
+              onClick={() => void handleSave(true, confirmRaw?.sourceOnly)}>{uiText("确认保存原文")}</Button>
           </Space>} style={{ marginBottom: 12 }} />}
           {needsReview && <Alert type="warning" message={uiText("原文已保存，已有画布保留创建时的原文。")} action={<Button onClick={() => onReviewCanvases && guard(onReviewCanvases)}>{uiText("查看本章画布")}</Button>} style={{ marginBottom: 12 }} />}
         </div>

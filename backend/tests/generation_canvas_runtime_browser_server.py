@@ -139,6 +139,7 @@ class ControlledModel:
                 key = 'idea'
             return AIMessage(content=json.dumps(json.loads(fixture)[key], ensure_ascii=False))
         if os.getenv('CANVAS_BROWSER_ANALYSIS'):
+            control.setdefault('analysis_calls', []).append(messages[1].content)
             if os.getenv('CANVAS_BROWSER_ANALYSIS_GATE'):
                 deadline = monotonic() + 40
                 while not Path(os.environ['CANVAS_BROWSER_DATABASE']).with_suffix('.ready').exists():
