@@ -6,7 +6,7 @@ type Decision = { identity: SourceIdentity; reference: SourceReference; identiti
 
 type NamedIdentity = Pick<SourceIdentity, 'id' | 'name' | 'start' | 'end'>
 
-function identityLabel(row: NamedIdentity, identities: NamedIdentity[]) {
+export function identityLabel(row: NamedIdentity, identities: NamedIdentity[]) {
   return identities.some(other => other.id !== row.id && other.name === row.name)
     ? row.name + ' · ' + uiText('第 {{start}}–{{end}} 字', { start: row.start + 1, end: row.end })
     : row.name

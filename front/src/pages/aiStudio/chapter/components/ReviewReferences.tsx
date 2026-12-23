@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button, Checkbox, Input, Popconfirm, Space } from 'antd'
 import type { ReferenceEvidence, SourceIdentity, SourceReference, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
-import { ReferenceDecision, propagateUncertainty, referenceLabel } from './ReferenceDecision'
+import { identityLabel, ReferenceDecision, propagateUncertainty, referenceLabel } from './ReferenceDecision'
 import type { AutomaticReading } from './ReferenceReader'
 
 type Props = {
@@ -38,7 +38,10 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
     }
   }
   const manual = identities.flatMap(identity => (identity.references ?? []).map(ref => ({ identity, ref })))
-  const automatic = (reading?.references ?? []).flatMap(({ role, explanation_ids: _dependencies, ...ref }) => {
+  const automatic = (reading?.references ?? []).flatMap(({ role, start, end, excerpt, targets, origin, scope, certainty, concealed, excluded, reason, evidence, needs_review }) => {
+    // 自动结果额外保留角色、依据组和依赖，仅将人工注解允许的字段写入编辑稿。
+    const ref: SourceReference = { start, end, excerpt, targets, origin, scope, certainty, concealed, excluded, reason, needs_review,
+      evidence: evidence?.map(({ start, end, excerpt, needs_review }) => ({ start, end, excerpt, needs_review })) }
     const identity = candidates.find(item => item.id === ref.targets?.[0]) ?? candidates[0]
     return identity && !manual.some(row => row.ref.start === ref.start && row.ref.end === ref.end)
       ? [{ identity, ref, role }] : []
@@ -70,7 +73,7 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
       } : change
     // 只写入勾选位置实际使用的身份，保留其余提及的自动来源。
     const added = automatic.filter(row => refs.includes(row.ref))
-    const needed = new Set(added.flatMap(({ identity, ref }) =>
+    const needed = new Set(rows.filter(row => refs.includes(row.ref)).flatMap(({ identity, ref }) =>
       [identity.id, ...(patch(ref, identity).targets ?? ref.targets ?? []), ...(patch(ref, identity).excluded ?? ref.excluded ?? [])]))
     onIdentities(propagateUncertainty(candidates.filter(item => identities.includes(item) || needed.has(item.id))
       .map(item => {
@@ -109,10 +112,19 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
             <Checkbox disabled={disabled || stale || status === '等待人工决定' || status === '保持独立'}
               checked={checked.includes(revision)} onChange={e => setChecked(e.target.checked
                 ? [...checked, revision] : checked.filter(id => id !== revision))}>{t('已核对此处')}</Checkbox>
-            <ReferenceDecision identity={identity} reference={ref} identities={identities.includes(identity) ? identities : candidates} disabled={disabled || stale}
+            <label>{t('仅此处指向')}
+              <select aria-label={t('仅此处指向')} value="" disabled={disabled || stale}
+                onChange={event => update([ref], { origin: '人工决定', certainty: '已确定',
+                  targets: [event.target.value], scope: '成员', concealed: false })}>
+                <option value="" disabled>{t('故事身份')}</option>
+                {candidates.filter(valid).map(item => <option key={item.id} value={item.id}
+                  disabled={ref.excluded?.includes(item.id)}>{identityLabel(item, candidates)}</option>)}
+              </select>
+            </label>
+            <ReferenceDecision identity={identity} reference={ref} identities={candidates.filter(valid)} disabled={disabled || stale}
               update={change => update([ref], change)} />
-            <Input aria-label={t('补充解释')} disabled={disabled || stale} maxLength={1000} value={ref.reason ?? ''}
-              onChange={event => update([ref], { reason: event.target.value })} />
+            <Input aria-label={t('补充解释')} disabled={disabled || stale} maxLength={1000} value={identity.references?.includes(ref) ? ref.reason ?? '' : ''}
+              onChange={event => update([ref], { origin: '人工决定', reason: event.target.value })} />
             <Space wrap>
               <Button aria-label={t('暂缓')} onClick={() => {
                 setChecked(checked.filter(id => id !== revision))
