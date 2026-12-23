@@ -371,8 +371,9 @@ class ChapterBudget(ExecutionBudget):
             progress['search_results'] = list(self.usage.get('search_results', ()))
             if reason and self.usage.get('search_ranges'):
                 progress['search_ranges'] = deepcopy(self.usage['search_ranges'])
-        # 修正在途时接管者只能读取发送事务中的回执，须一并保留已核验初判。
-        if self.source_spans and (reason or (pending and self.usage.get('identity_rounds'))):
+        # 外发在途时接管者只能读取发送事务中的回执，须保留已核验分段或修正前初判。
+        identity_progress = self.usage.get('identity_rounds') or (self.analysis or {}).get('identity_batch')
+        if self.source_spans and (reason or (pending and identity_progress)):
             progress['unprocessed'] = self.source_spans
             if self.analysis and 'unprocessed' in self.analysis:
                 progress['unprocessed'] = self.analysis['unprocessed']
@@ -563,6 +564,24 @@ class BudgetedModel:
                     self.budget.usage['tools'] -= 1
                     self.budget.stage['tools'] -= 1
                     raise
+
+    def identity_clues(self, queries, lookup):
+        """接管时按当前授权重核资料，仅复用同一回包中已结算的同参查证。"""
+        with self.tool_lock:
+            args = dict(identity_clues=[query.model_dump() for query in queries])
+            saved = next((row for row in self.budget.replay_searches if row['args'] == args), None)
+            if not saved:
+                self.tool()
+            result = dict(results=[lookup(query) for query in queries])
+            digest = sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+            if saved:
+                self.budget.replay_searches.remove(saved)
+                if digest != saved['digest']:
+                    raise DirectingOutputError('身份查证依据已变化，请核对后再继续')
+            elif self.budget.persist:
+                self.budget.current_response.setdefault('searches', []).append(dict(args=args, digest=digest))
+                asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
+            return result
 
     def search(self, evidence, query, reference, offset):
         """已核对原请求输入后，每个已完成的同参查证只回放一次，重建本轮引用。"""

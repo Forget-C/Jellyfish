@@ -64,7 +64,7 @@ def test_identity_rounds(rounds):
             assert revised[move['start']:move['end']] == '黑衣人'
 
 
-@pytest.mark.parametrize('mode', ['limit', 'tool', 'unrelated'])
+@pytest.mark.parametrize('mode', ['limit', 'resume', 'tool', 'extend', 'unrelated'])
 def test_stage_end(mode):
     assert not (BACKEND / '.env').exists()
     raw = '林渡、黑衣人、医生、护士、店员。\n黑衣人就是林渡。\n医生也是林渡。\n医生并非黑衣人。'
@@ -76,16 +76,19 @@ def test_stage_end(mode):
     counter = dict(first, left=2, right=3, unit=4, excerpt='医生并非黑衣人', basis='明确不同')
     initial = dict(identities=people, recheck=[doubt])
     replies = [(json.dumps(initial), 'stop')]
-    if mode == 'limit':
+    if mode in ('limit', 'resume'):
         replies += [(json.dumps(dict(comparisons=[first], recheck=[dict(doubt, right=3)])), 'stop'),
                     (json.dumps(dict(comparisons=[second, counter], recheck=[dict(doubt, left=3)])), 'stop')]
-    elif mode == 'tool':
+    elif mode in ('tool', 'extend'):
         call = dict(type='function', id='lookup', function=dict(name='search_source',
                     arguments=json.dumps(dict(query='就是林渡'))))
         replies += [([call], 'tool_calls'), (json.dumps(dict(comparisons=[first])), 'stop')]
     else:
         replies.append((json.dumps(dict(comparisons=[dict(first, left=4, right=5)])), 'stop'))
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    env = {'JELLYFISH_SOURCE_AGENT': '1'}
+    if mode == 'extend':
+        env['JELLYFISH_SOURCE_LIMITS'] = '{"task":{"requests":2}}'
+    with workload(iter(replies), worker_env=env,
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -95,24 +98,51 @@ def test_stage_end(mode):
                 request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version'], **args))
 
         client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
+        accepted = submit(interactive=mode == 'extend')
+        if mode == 'resume':
+            assert launch(interrupt='return-3').wait(timeout=40) == 81
+            assert len(receipts) == 3 and not (read()['understanding'] or {}).get('identity_reading')
         worker = launch()
-        task = execute(client, worker, submit())
+        if mode == 'extend':
+            key = accepted.raise_for_status().json()['data']['task_id']
+            path = '/api/v1/film/tasks/' + key
+            wait_for(worker, lambda: client.get(path + '/status').json()['data']['stage']
+                     in ('awaiting_source_answer', 'finished'))
+            paused = client.get(path + '/result').raise_for_status().json()['data']['result']
+            pending = paused['pending']
+            assert len(receipts) == 2 and pending['resource'] == 'requests' and pending['scope'] == 'task'
+            assert paused['budget']['task']['used']['corrections'] == 1
+            decision = dict(task_id=key, question_id=pending['id'], action='extend', amount=1)
+            for _ in range(2):
+                reply = client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4()), decision=decision))
+                assert reply.raise_for_status().json()['data']['task_id'] == key
+        task = execute(client, worker, accepted)
         assert task['status'] == 'succeeded', task.get('error')
         saved = read()['understanding']['identity_reading']
         assert saved == task['result']['identity_reading']
         assert len(receipts) == len(replies)
-        assert saved['rounds_used'] == (2 if mode == 'limit' else 1)
-        if mode == 'tool':
+        assert saved['rounds_used'] == (2 if mode in ('limit', 'resume') else 1)
+        if mode in ('tool', 'extend'):
             assert saved['end_reason'] == 'resolved'
             assert '黑衣人就是林渡' in receipts[0]['request']['messages'][-1]['content']
             assert '黑衣人就是林渡' in receipts[-1]['request']['messages'][-1]['content']
-            assert task['result']['budget']['task']['used']['tools'] == 1
+            budget = task['result']['budget']
+            if mode == 'extend':
+                assert budget['accepted']['limits']['task']['requests'] == 2
+                assert budget['task']['limits']['requests'] == 3
+                assert submit(followup=dict(intent='revise', task_id=task['task_id']), suggestion='再核对').status_code == 409
+            for scope in ('task', 'operation'):
+                used = budget[scope]['used']
+                assert (used['tools'], used['requests'], used['corrections']) == (1, 3, 1)
             return
         assert not saved['complete'] and len(saved['identities']) == 5
         if mode == 'unrelated':
             assert saved['end_reason'] == 'invalid_correction'
             return
         assert saved['end_reason'] == 'round_limit'
+        for scope in ('task', 'operation'):
+            used = task['result']['budget'][scope]['used']
+            assert used['corrections'] == 2 and used['requests'] == 3
         assert saved['corrections'][1]['conflicts'] and saved['questions']
         assert saved['corrections'][1]['moves'][0]['current'] == 2
         assert submit(followup=dict(intent='revise', task_id=task['task_id']), suggestion='分组再核对').status_code == 409

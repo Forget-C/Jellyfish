@@ -309,6 +309,12 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
     if not spans:
         raise DirectingOutputError("没有可供身份阅读的单元")
     cursor = 0
+    # 仅同依据重试或接管能取得已验证清单，仍需通过首尾核对后才能采用。
+    if saved := (budget.analysis or {}).get('identity_batch'):
+        cursor = saved['cursor']
+        prior = Roster.model_validate(saved['roster'])
+        candidates, empty, questions, comparisons = prior.identities, prior.empty, prior.questions, prior.comparisons
+        budget.verified_batch = (spans[cursor - 1][1], AnalysisResult.model_validate(budget.analysis['verified']))
     while cursor < len(units):
         view = budget.report()
         remaining = {key: min(view[k]['remaining'][key] for k in ('task', 'operation'))
@@ -334,7 +340,7 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
             return reconsider(budget, ask, inputs, spans, Roster.model_validate_json(ask(dict(payload, units=units))))
         # 分段初判只查原文，待全章候选齐备后再开放项目查证。
         stop = fitting_end(schemas[:1])
-        if stop == cursor or remaining['requests'] < 2:
+        if stop == cursor or (not budget.recovering and remaining['requests'] < 2):
             raise DirectingOutputError('容量不足，身份分段阅读或首尾核对未完成')
         roster = Roster.model_validate_json(ask(dict(envelope, units=units[cursor:stop])))
         if roster.recheck or roster.withdrawn:
@@ -355,11 +361,16 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
         empty.extend(roster.empty)
         questions.extend(roster.questions)
         cursor = stop
-        # 仅记入失败回执，不将候选作为全章结论采用。
+        # 下次外发时连同额度持久化，下次外发前崩溃仍可从上一回包重新核验。
         progress = dict(complete=False, candidates=[locate(inputs.raw_text, spans, r) for r in candidates],
                         empty=[locate(inputs.raw_text, spans, r) for r in empty],
                         questions=[locate(inputs.raw_text, spans, r) for r in questions])
-        budget.verified_batch = (spans[stop - 1][1], AnalysisResult(classifications=[], identity_reading=progress))
+        verified = AnalysisResult(classifications=[], identity_reading=progress)
+        budget.verified_batch = (spans[stop - 1][1], verified)
+        roster = Roster(identities=candidates, comparisons=comparisons, empty=empty, questions=questions)
+        budget.analysis = dict(identity_batch=dict(cursor=cursor, roster=roster.model_dump(mode='json')),
+                               verified=verified.model_dump(mode='json'), unprocessed=spans[cursor:])
+        budget.responses.clear()
 
     data = dict(payload, candidates=[r.model_dump(exclude_defaults=True) for r in candidates],
                 empty=[r.model_dump() for r in empty], questions=[r.model_dump() for r in questions])
