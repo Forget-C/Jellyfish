@@ -385,3 +385,17 @@ def test_joint_sources_are_required_only_for_their_own_group():
         read_relations(dict(relations=[joint]), inputs)
     with pytest.raises(ValueError, match='合读出处'):
         read_relations(dict(relations=[dict(LINK, joint_sources=[dict(extra, excerpt='原文没有')])]), chapter())
+
+
+def test_t21_employment_end_requires_its_own_complete_source():
+    start = '林渡2024年1月1日任铜表厂厂长。'
+    end = '2024年2月1日离职。'
+    inputs = chapter(start + end)
+    inputs.identities[1]['attributes']['kind'] = 'group'
+    claim = dict(LINK, code='employed', excerpt=start,
+                 qualifiers=dict(position='厂长'), joint_sources=[dict(start=len(start), excerpt=end)],
+                 period=dict(change='started', when='2024年1月1日', until='2024年2月1日'))
+    link, = read_relations(dict(relations=[claim]), inputs)
+    assert link['until_date'] == '2024-02-01'
+    with pytest.raises(ValueError, match='时间出处'):
+        read_relations(dict(relations=[dict(claim, joint_sources=None)]), inputs)

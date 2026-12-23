@@ -1,6 +1,8 @@
 """T08、T14、T15 同一所指跨批与跨任务的反证。"""
 import json
 
+import pytest
+
 from app.services.chapters.source_lookup import summarize
 from app.services.chapters.story_analysis import FactBatches, merge_facts
 from .test_chapter_relations import chapter
@@ -36,7 +38,8 @@ def test_existing_owner_preserved_and_conflict_located():
     assert dict(start=0, excerpt=TEXT, need='核对已采用的归属') in result['stages'][0]['questions']
 
 
-def test_later_counterevidence_and_replay():
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_later_counterevidence_and_replay(interrupted):
     from uuid import uuid4
     from tests.simplification_baseline import workload
     from .controlled import CHAPTER, provider
@@ -70,7 +73,20 @@ def test_later_counterevidence_and_replay():
             replies.append(([dict(type='function', id=key, function=dict(
                 name='submit_facts', arguments=json.dumps(dict(body=json.dumps(batch)))))], 'tool_calls'))
         replies.append((json.dumps(dict(events=[view], relations=[owner])), 'stop'))
-        result = analyze('story_facts')
+        if interrupted:
+            from tests.simplification_baseline import stop
+            stop(worker)
+            accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope='story_facts', basis_version=read()['basis_version'], **followup))
+            assert launch(interrupt='return-2').wait(timeout=45) == 81
+            assert len(receipts) == 4 and not read()['understanding'].get('relations')
+            worker = launch()
+            task = execute(client, worker, accepted)
+            assert task['status'] == 'succeeded', task
+            result = task['result']
+            assert len(receipts) == 5
+        else:
+            result = analyze('story_facts')
         assert 'pending_review' in receipts[-2]['request']['messages'][-1]['content']
         assert '核实真实归属' in receipts[-1]['request']['messages'][-1]['content']
         assert not result['goal']['complete']
@@ -84,7 +100,6 @@ def test_later_counterevidence_and_replay():
 def test_alias_links_earlier_day_without_reopening_later_change_or_other_item():
     from app.core.contracts.source_analysis import FactTarget
     from app.services.directing.errors import DirectingOutputError
-    import pytest
 
     first = DAY + '小林拥有此表。'
     other = DAY + '小林拥有另表。'

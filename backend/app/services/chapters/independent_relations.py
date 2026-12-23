@@ -55,10 +55,16 @@ def _date_in_quote(value, excerpt):
     return date.fromisoformat(value) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', value) else None
 
 
-def _period_dates(link, period, excerpt):
+def _period_dates(link, claim):
     """复用剧情区间校验，只有原文可核实的完整日期可用于按日查询。"""
-    start = _date_in_quote(period.when, excerpt)
-    end = _date_in_quote(period.until, excerpt) if period.until else None
+    period = claim.period
+    start = _date_in_quote(period.when, claim.excerpt)
+    # 结束依据可以另处合读，日期不能跨引文拼接。
+    end = None
+    if period.until:
+        origin = next((item.excerpt for item in claim.joint_sources or [] if period.until in item.excerpt),
+                      claim.excerpt)
+        end = _date_in_quote(period.until, origin)
     if period.until and period.change in ("ended", "denied"):
         raise ValueError("结束或否定不能附加持续期限")
     Period(link, period.change, StoryTime(start), StoryTime(end) if start and end else None)
@@ -236,7 +242,7 @@ def read_relations(body, inputs, waits=None, *, events=()):
         if claim.event_links:
             row['event_links'] = _event_links(claim, link, events)
         if claim.period:
-            row.update(_period_dates(link, claim.period, claim.excerpt))
+            row.update(_period_dates(link, claim))
         # 两端与引文核实不等于拥有，待后续独立语义复核，不能从动作直接认定所有权。
         if reason := _review_reason(link, claim):
             row['review_reason'] = reason

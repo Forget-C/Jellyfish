@@ -117,3 +117,49 @@ def test_resume_facts(interrupt):
         assert execute(client, worker, submit(body))['result'] == result
         assert submit(dict(body, suggestion='改变判断')).status_code == 409
         assert len(receipts) == 5 and read() == after
+
+
+def test_redirected_subject_stops_resume_after_lookup():
+    text = '林渡看向周宁。\n他离开。'
+    names = ('林渡', '周宁')
+    replies = [(json.dumps(dict(classifications=[dict(excerpt=line, category='剧情正文')
+                                                 for line in text.splitlines()])), 'stop'),
+               (json.dumps(dict(identities=[dict(unit=1, name=name, excerpt=name, reason='直接出现',
+                                                 attributes=dict(kind='person')) for name in names])), 'stop')]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=text, expected_basis_version=read()['basis_version'])).raise_for_status()
+        worker = launch()
+        followup = {}
+
+        def submit(scope):
+            return client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope=scope, basis_version=read()['basis_version'], **followup))
+
+        for scope in ('classification', 'identity_reading', 'references'):
+            if scope == 'references':
+                first = task['result']['identity_reading']['identities'][0]['id']
+                ref = dict(excerpt='他', occurrence=1, targets=[first], role='主体', reason='承接前句',
+                           certainty='已确定', evidence=['林渡看向周宁'])
+                replies.append((json.dumps(dict(references=[ref])), 'stop'))
+            task = execute(client, worker, submit(scope))
+            assert task['status'] == 'succeeded', task
+            followup = dict(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id']))
+        stop(worker)
+        assert read()['understanding']['references'][0]['targets'] == [first]
+        replies.append((call('search_source', query='他'), 'tool_calls'))
+        accepted = submit('story_facts').raise_for_status()
+        assert launch(interrupt='call-2').wait(timeout=45) == 81
+        person = dict(id='zhou', name='周宁', excerpt='周宁', start=4, end=6, mentioned_only=False, source='manual',
+                      references=[dict(start=8, end=9, excerpt='他', targets=['zhou'])])
+        client.patch(CHAPTER, json=dict(source_identities=[person],
+                     expected_basis_version=read()['basis_version'])).raise_for_status()
+        before = read()
+        assert before['source_identities'][0]['references'][0]['targets'] == ['zhou']
+        assert not before['understanding'].get('references')
+        task = execute(client, launch(), accepted)
+        assert task['status'] == 'failed' and '依据' in task['error'], task
+        assert len(receipts) == 4 and read() == before
