@@ -18,21 +18,23 @@ export type ChapterRelation = ReferenceEvidence & {
   restriction: string
   event_links?: { start: number; excerpt: string; action: string; source_start: number; target_start: number }[]
   pending_review?: boolean
+  review_reason?: string
+  code: string
   period?: { change: string; when: string; until?: string }
   on_date?: string | null
   until_date?: string | null
 }
 
 /** 同日观察只支持当天。连续依据不含结束日，未给出结束日不代表延续。 */
-function activeOn(row: ChapterRelation, day: string) {
-  return !row.pending_review && row.period && row.on_date && !['ended', 'denied'].includes(row.period.change)
+function datedOn(row: ChapterRelation, day: string) {
+  return row.period && row.on_date && !['ended', 'denied'].includes(row.period.change)
     && (row.on_date === day || (row.on_date < day && row.until_date && day < row.until_date))
 }
 
 function sharedDay(rows: ChapterRelation[]) {
   const day = rows.map(row => row.on_date ?? '').sort().pop()
   return day && rows.every(row => row.scope === rows[0].scope && row.restriction === rows[0].restriction
-    && activeOn(row, day)) ? day : null
+    && !row.pending_review && datedOn(row, day)) ? day : null
 }
 
 /** 正反读法共享一条判断，姓名只作展示。同名身份标出各自原文位置。 */
@@ -60,7 +62,7 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
   const ids = [...new Set(rows.flatMap(row => [row.source, row.target]))]
   const current = selected && ids.includes(selected) ? selected : ids[0]
   const related = rows.filter(row => row.source === current || row.target === current)
-  const visible = related.filter(row => !day || activeOn(row, day))
+  const visible = related.filter(row => !day || ((!row.pending_review || row.code === 'owns') && datedOn(row, day)))
   const comparing = visible.filter(row => checked.includes(JSON.stringify(row)))
   const common = sharedDay(comparing)
   return <section aria-label={uiText('对象关系')}>
@@ -71,7 +73,7 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
     {related.some(row => row.period) && <div>
       <label>{uiText('剧情日期')} <Input type="date" value={day} style={{ width: 160 }}
         onChange={e => { setDay(e.target.value); setChecked([]) }} /></label>
-      {day && !visible.length && <span>{uiText('当日无已证实的关系')}</span>}
+      {day && !visible.some(row => !row.pending_review) && <span>{uiText('当日无已证实的关系')}</span>}
       {comparing.length > 1 && <div>{common ? uiText('共同有效日期') + ' · ' + common : uiText('未证实共同有效日期')}</div>}
     </div>}
     {visible.map(row => {
@@ -80,6 +82,7 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
       const other = forward ? row.target : row.source
       return <div key={JSON.stringify(row)}>
         {row.pending_review && <strong>{uiText('待语义复核')}</strong>}
+        {row.review_reason === 'exclusive' && <strong>{uiText('排他所有权冲突')}</strong>}
         <p>{[names.get(current), predicate, names.get(other)].join(' · ')}</p>
         <p>{[row.scope, ...Object.values(row.qualifiers), row.restriction].filter(Boolean).join(' · ')}</p>
         {row.period && <Space wrap>
