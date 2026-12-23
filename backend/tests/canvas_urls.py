@@ -31,7 +31,7 @@ async def seed_scene_canvas(client, scope, *, json):
     canvas_id = uuid4().hex
     document = CanvasDocument(id=canvas_id, project_id=project_id, name=json.get('name', '未命名画布'))
     async with client.canvas_sessions.begin() as db:
-        db.add(GenerationCanvas(id=canvas_id, project_id=project_id, kind='scene', document=document.model_dump()))
+        db.add(GenerationCanvas(tenant_id='default', id=canvas_id, project_id=project_id, kind='scene', document=document.model_dump()))
         from app.models.generation_canvas import CanvasEventHead
         await db.flush()
         db.add(CanvasEventHead(canvas_id=canvas_id))

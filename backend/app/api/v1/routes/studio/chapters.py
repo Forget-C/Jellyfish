@@ -9,6 +9,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
+from app.api.tenant import get_tenant_db
+from app.core.tenant_access import TenantAsyncSession
+from app.services.studio.project_access import readable_projects, require_project
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.dependencies import get_db
@@ -53,7 +56,7 @@ async def retry_chapter_simplification_task(
     summary="章节列表（分页）",
 )
 async def list_chapters(
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
     project_id: str | None = Query(None, description="按项目过滤"),
     q: str | None = Query(None, description="关键字，过滤 title/summary"),
     order: str | None = Query(None, description="排序字段"),
@@ -62,8 +65,11 @@ async def list_chapters(
     page_size: int = Query(10, ge=1, le=100),
 ) -> ApiResponse[PaginatedData[ChapterRead]]:
     stmt = select(Chapter)
-    if project_id:
-        stmt = stmt.where(Chapter.project_id == project_id)
+    if project_id is not None:
+        project = await require_project(db, project_id, "read")
+        stmt = stmt.where(Chapter.project_id == project.id)
+    else:
+        stmt = stmt.where(Chapter.project_id.in_(await readable_projects(db)))
     stmt = apply_keyword_filter(stmt, q=q, fields=[Chapter.title, Chapter.summary])
     stmt = apply_order(
         stmt,
@@ -135,9 +141,12 @@ async def chapter_save_receipt(chapter_id: str, request_id: str,
 )
 async def get_chapter(
     chapter_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
     obj = await get_or_404(db, Chapter, chapter_id, detail=entity_not_found("Chapter"))
+    if obj.id != chapter_id:
+        raise HTTPException(404, entity_not_found("Chapter"))
+    await require_project(db, obj.project_id, "read")
     count_stmt = select(func.count(Sequence.id)).where(Sequence.chapter_id == chapter_id, Sequence.is_current.is_(True))
     res = await db.execute(count_stmt)
     sequence_count = int(res.scalar() or 0)

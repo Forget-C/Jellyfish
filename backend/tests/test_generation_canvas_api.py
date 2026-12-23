@@ -39,7 +39,7 @@ async def canvas_client(request, monkeypatch, canvas_file_store, tmp_path):
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     canvas_file_store["sessions"] = sessions
     async with sessions() as db:
-        db.add_all([Project(id='p', name='项目', style='真人都市'), Project(id='other', name='其他', style='真人都市')])
+        db.add_all([Project(tenant_id='default', id='p', name='项目', style='真人都市'), Project(tenant_id='default', id='other', name='其他', style='真人都市')])
         from app.models.llm import Model, Provider
         from app.bootstrap import bootstrap_all_registries
         bootstrap_all_registries()

@@ -4,6 +4,8 @@ from sqlalchemy import String, and_, cast, func, literal, or_, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenant_access import TenantAsyncSession
+from app.services.studio.project_access import readable_projects
 from app.api.utils import apply_order, normalize_q, paginate
 from app.models.directing import StoryboardDraft
 from app.models.studio import Chapter, Project
@@ -71,7 +73,7 @@ async def project_summaries(db: AsyncSession, projects: list[Project]) -> list[P
 
 
 async def list_project_page(
-    db: AsyncSession,
+    db: TenantAsyncSession,
     *,
     q: str | None,
     order: str | None,
@@ -81,7 +83,7 @@ async def list_project_page(
     page_size: int,
 ) -> tuple[list[Project], int]:
     """筛选并稳定排序后返回一页项目及匹配总数。"""
-    stmt = select(Project)
+    stmt = select(Project).where(Project.id.in_(await readable_projects(db)))
     if keyword := normalize_q(q):
         stmt = stmt.where(or_(
             Project.name.icontains(keyword, autoescape=True),

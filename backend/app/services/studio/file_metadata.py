@@ -16,7 +16,8 @@ from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import ActorImage, CharacterImage, CostumeImage, FileItem, FileUsage, Project, PropImage, SceneImage
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.common import entity_not_found, flush_and_refresh, patch_model
-from app.services.studio.file_access import file_condition, readable_projects, visible_file
+from app.services.studio.file_access import file_condition, visible_file
+from app.services.studio.project_access import readable_projects
 from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_PREFIX, mcp_upload_origin
 from app.services.studio.file_usages import list_files_by_scope_paginated, remove_upload_retention, upsert_file_usage
 from app.services.task_service import TaskService, utcnow

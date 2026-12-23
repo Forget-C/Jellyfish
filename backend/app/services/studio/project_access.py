@@ -1,0 +1,41 @@
+"""在受限会话中按真实项目或租户下的创建目标判断项目资格。"""
+
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from app.core.permissions import Action, PermissionResource, PermissionUnavailable
+from app.core.tenant_access import TenantAsyncSession
+from app.models.studio import Project
+
+
+async def _allows(db: TenantAsyncSession, project_id: str | None, action: Action) -> bool:
+    access = db.access
+    if access.policy is None:
+        raise PermissionUnavailable
+    resource = PermissionResource(
+        kind="project" if project_id is not None else "new_project", tenant_id=access.principal.membership.tenant_id,
+        project_id=project_id, resource_id=project_id,
+    )
+    return await access.policy.allows(access.principal, action, resource)
+
+
+async def require_project_creation(db: TenantAsyncSession) -> None:
+    """创建项目与已有项目操作分别授权。"""
+    if not await _allows(db, None, "create"):
+        raise HTTPException(403, "无权新建项目")
+
+
+async def readable_projects(db: TenantAsyncSession) -> list[str]:
+    """只取当前租户的项目标识；权限服务暂不可用时中断，不能推断为有权。"""
+    ids = await db.scalars(select(Project.id))
+    return [key for key in ids if await _allows(db, key, "read")]
+
+
+async def require_project(db: TenantAsyncSession, project_id: str, action: Action) -> Project:
+    """先按当前范围定位真实项目，拒绝数据库排序规则匹配的其他标识。"""
+    project = await db.get(Project, project_id)
+    if project is None or project.id != project_id:
+        raise HTTPException(404, "Project not found")
+    if not await _allows(db, project.id, action):
+        raise HTTPException(403, "无权访问此项目")
+    return project

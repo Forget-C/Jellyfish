@@ -3,21 +3,11 @@
 from fastapi import HTTPException
 from sqlalchemy import LargeBinary, cast, or_, select, true
 
-from app.core.permissions import Action, PermissionResource, PermissionUnavailable
+from app.core.permissions import Action
 from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import Chapter, FileItem, FileUsage, Project
 from app.services.studio.entity_specs import entity_spec
-
-
-async def _allows(db: TenantAsyncSession, project_id: str, action: Action) -> bool:
-    access = db.access
-    if access.policy is None:
-        raise PermissionUnavailable
-    resource = PermissionResource(
-        kind="project", tenant_id=access.principal.membership.tenant_id,
-        project_id=project_id, resource_id=project_id,
-    )
-    return await access.policy.allows(access.principal, action, resource)
+from app.services.studio.project_access import readable_projects, require_project
 
 
 async def require_file_project(
@@ -28,21 +18,11 @@ async def require_file_project(
         if chapter_id is not None:
             raise HTTPException(422, "章节缺少项目")
         return
-    project = await db.get(Project, project_id)
-    if project is None or project.id != project_id:
-        raise HTTPException(404, "Project not found")
-    if not await _allows(db, project.id, action):
-        raise HTTPException(403, "无权访问此项目")
+    project = await require_project(db, project_id, action)
     if chapter_id is not None:
         chapter = await db.get(Chapter, chapter_id)
         if chapter is None or chapter.project_id != project.id:
             raise HTTPException(404, "Chapter not found")
-
-
-async def readable_projects(db: TenantAsyncSession) -> list[str]:
-    """只取当前租户的项目标识；权限服务暂不可用时中断，不能推断为有权。"""
-    ids = await db.scalars(select(Project.id))
-    return [key for key in ids if await _allows(db, key, "read")]
 
 
 def visible_file(db: TenantAsyncSession, projects: list[str]):

@@ -25,7 +25,7 @@ async def test_project_queries_cover_all_projects_and_chapters(monkeypatch):
     try:
         async with sessions.begin() as session:
             session.add_all([
-                Project(id=f"p{i:02}", name="项目", style="真人都市", description="面包车" if i == 20 else "")
+                Project(tenant_id="default", id=f"p{i:02}", name="项目", style="真人都市", description="面包车" if i == 20 else "")
                 for i in range(21)
             ])
             await session.flush()

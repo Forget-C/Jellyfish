@@ -9,7 +9,7 @@ from PIL import Image
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import storage
+from app.core.tenant_access import TenantAsyncSession
 from app.core.contracts.storage import StoredFileMissing
 from app.models.studio import FileItem
 from app.services.studio.files import require_available_file
@@ -50,7 +50,7 @@ async def require_cover_source(db: AsyncSession, file_id: str, *, lock: bool = T
 
 
 async def prepare_cover(
-    db: AsyncSession, source_id: str | None, file: UploadFile | None,
+    db: TenantAsyncSession, source_id: str | None, file: UploadFile | None,
 ) -> FileItem | None:
     """在获取写锁前准备字节。事务失败时，文件清理 Worker 可回收未登记对象。"""
     if file is not None:
@@ -60,7 +60,7 @@ async def prepare_cover(
         source = await require_cover_source(db, source_id, lock=False)
         name = source.name
         try:
-            data = await storage.storage_backend.download_file(key=source.storage_key, max_bytes=MAX_COVER_BYTES + 1)
+            data = await db.access.storage.download_file(key=source.storage_key, max_bytes=MAX_COVER_BYTES + 1)
         except StoredFileMissing as exc:
             raise HTTPException(410, "源图片已不可用，请重新选择封面") from exc
     else:
@@ -70,7 +70,7 @@ async def prepare_cover(
     suffix, media_type = await to_thread.run_sync(_image_format, data)
     file_id = uuid4().hex
     key = f"files/{file_id}.{suffix}"
-    await storage.storage_backend.upload_file(key=key, data=data, content_type=media_type)
+    await db.access.storage.upload_file(key=key, data=data, content_type=media_type)
     return FileItem(id=file_id, name=name[:255], type="image", content_type=media_type,
                     size_bytes=len(data), storage_key=key, is_project_cover=True)
 
