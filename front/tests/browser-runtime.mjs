@@ -122,3 +122,15 @@ export async function chapterDeliveryRuntime({ prefix, port, apiPort, env }) {
     throw error
   }
 }
+
+
+/** 通过新建页面提交章节，并从正式章节接口重新读取。 */
+export async function createAndReadChapter(page, studio, send) {
+  const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
+  await page.getByRole('button', { name: '创建并继续', exact: true }).click()
+  const response = await (await created).json()
+  assert.ok(response.data, JSON.stringify(response))
+  const chapter = response.data
+  const saved = await send(studio + '/chapters/' + chapter.id)
+  return { chapter, saved }
+}

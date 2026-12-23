@@ -131,7 +131,7 @@ def apply_roles(update, chapter=None, preview=False, choices=()):
     changes = update.pop('role_changes', None)
     if not changes:
         return None
-    if changes.get('review') and changes.get('selections') is None:
+    if (changes.get('review') or changes.get('reviews')) and changes.get('selections') is None:
         raise HTTPException(422, '请在确认本章中核对反证')
     if changes.get('project_matches') or (changes.get('retain_in_chapter') and not changes.get('selections')):
         raise HTTPException(422, '请分别核对已保存章节的项目对应和本章确认')
@@ -261,9 +261,11 @@ def confirm_assignments(update, changes, state, chapter, text, preview):
     available = {row['key']: {k: v for k, v in row.items() if k != 'fields'}
                  for option in options for row in [option, *option.get('fields', [])]}
     reviews = review_options(state, text)
-    decision = changes.get('review')
-    if decision:
-        review_question(state, reviews, decision)
+    decision = changes.get('review') or changes.get('reviews')
+    if changes.get('review') and changes.get('reviews'):
+        raise HTTPException(422, '请只提交一组反证决定')
+    for item in changes.get('reviews') or ([decision] if decision else []):
+        review_question(state, reviews, item)
     keys = changes['selections']
     if len(set(keys)) != len(keys) or not set(keys) <= available.keys() or (not preview and not keys and not decision):
         raise HTTPException(422, '所选归属或依据无效，请重新核对')
@@ -327,7 +329,7 @@ async def match_project(db, update, chapter, preview, readable_project):
     changes = update.pop('role_changes')
     if readable_project != chapter.project_id or update.get('project_id', readable_project) != readable_project:
         raise HTTPException(403, '无权读取故事资料')
-    if (any(changes.get(key) for key in ('edits', 'retain_in_chapter', 'reassignment', 'review'))
+    if (any(changes.get(key) for key in ('edits', 'retain_in_chapter', 'reassignment', 'review', 'reviews'))
             or changes.get('selections') is not None or update.get('identity_changes')):
         raise HTTPException(422, '请单独核对项目对应')
     state = dict(update.get('understanding', chapter.understanding) or {})

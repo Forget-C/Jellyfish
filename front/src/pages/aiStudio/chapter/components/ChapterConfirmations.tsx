@@ -1,3 +1,4 @@
+import { ReviewCards } from './ReviewCards'
 import { Alert, Button, Checkbox, Input, Modal, Radio, Space } from 'antd'
 import { useState } from 'react'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -54,7 +55,9 @@ export function ChapterConfirmations({ disabled, draft, stage, preview }: {
   const [error, setError] = useState('')
   const [retain, setRetain] = useState(false)
   const [conflicts, setConflicts] = useState<Conflict[]>([])
-  const [decision, decide] = useState<Review>()
+  const [decisions, setDecisions] = useState<Review[]>([])
+  const decide = (decision: Review) => setDecisions(items => [...items.filter(item => item.key !== decision.key), decision])
+  const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const pending = draft?.changes.selections
   const review = async (submit: boolean) => {
@@ -64,10 +67,13 @@ export function ChapterConfirmations({ disabled, draft, stage, preview }: {
     if (!submit) {
       setRows([])
       setConflicts([])
-      decide(undefined)
+      setReady(false)
+      setSelected([])
+      setRetain(false)
+      setDecisions([])
     }
     try {
-      const changes = { edits: {}, review: submit ? decision : undefined, selections: submit ? selected : [], retain_in_chapter: submit && retain }
+      const changes = { edits: {}, reviews: submit && decisions.length ? decisions : undefined, selections: submit ? selected : [], retain_in_chapter: submit && retain }
       const result = await preview(changes)
       if (submit) {
         if (!result.confirmation) throw new Error(t('预览失败'))
@@ -75,10 +81,13 @@ export function ChapterConfirmations({ disabled, draft, stage, preview }: {
         setOpen(false)
       } else {
         setConflicts(result.conflicts as Conflict[])
-        decide(draft?.changes.review ?? undefined)
+        const previous = draft?.changes.reviews ?? (draft?.changes.review ? [draft.changes.review] : [])
+        setDecisions(previous.filter(item => (result.conflicts as Conflict[]).some(row => row.key === item.key)))
+        setReady(true)
         setRows(result.evidence as Option[])
         setRetain(draft?.changes.retain_in_chapter ?? false)
-        setSelected(pending ?? [])
+        const keys = (result.evidence as Option[]).flatMap(row => [row.key, ...(row.fields ?? []).map(field => field.key)])
+        setSelected((pending ?? []).filter(key => keys.includes(key)))
       }
     } catch (cause) {
       setError(apiErrorMessage(cause) || t('预览失败'))
@@ -93,64 +102,76 @@ export function ChapterConfirmations({ disabled, draft, stage, preview }: {
   const labels = { identity: t('身份'), role: t('角色'), stage: t('保留阶段未定'), reference: t('保留未决') }
   return <>
     <Button disabled={disabled || (!!draft && !pending)} onClick={() => void review(false)}>{t('确认本章')}</Button>
-    {pending && <Button disabled={disabled} onClick={() => stage()}>{t('撤销待保存确认')} ({pending.length + Number(!!draft?.changes.review)})</Button>}
+    {pending && <Button disabled={disabled} onClick={() => stage()}>{t('撤销待保存确认')} ({pending.length + (draft?.changes.reviews?.length ?? Number(!!draft?.changes.review))})</Button>}
     <Modal open={open} title={t('确认本章')} width={720} closable={!busy} keyboard={!busy} maskClosable={!busy}
       onCancel={() => setOpen(false)} styles={{ body: { maxHeight: '55dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }}
       footer={<Space wrap>
-        <span>{t('已选')} {selected.length}</span>
+        <span>{t('已选')} {selected.length + decisions.length}</span>
         <Button disabled={busy} onClick={() => setOpen(false)}>{t('取消')}</Button>
-        <Button type="primary" loading={busy} disabled={disabled || (!selected.length && !decision)}
+        <Button type="primary" loading={busy} disabled={disabled || !ready || (!selected.length && !decisions.length)}
           onClick={() => void review(true)}>{t('确认所选到草稿')}</Button>
       </Space>}>
       <p>{t('仅确认所选归属，保存章节后生效。身份与阶段分别确认，未选项保持原状。')}</p>
       <p>{t('已提交的候选通过核验并采用后才在本章生效。保留未决不确定所指或阶段，只限制依赖该判断的工作。')}</p>
-      <Radio.Group value={retain} disabled={busy || disabled} onChange={event => setRetain(event.target.value)}>
-        <Radio value={false}>{t('仅确认本章')}</Radio>
-        <Radio value={true}>{t('仅保留本章')}</Radio>
-      </Radio.Group>
-      <p>{retain ? t('相同依据不入图、不追加出处。正式保存后仍可按授权查阅。') : t('仅限本次提交，不关联或更新项目，也不撤销已有选择。')}</p>
       {error && <Alert type="error" message={error} />}
-      {!busy && !error && !rows.length && <p>{t('暂无可确认的有效依据')}</p>}
-      {conflicts.map(({ key, name, aliases, candidate, mention }) => <article key={key}>
-        <strong>{t('新反证')} · {name} · {quote(mention)}</strong>
-        <p>{t('依据')} {quote(candidate.evidence)} · {candidate.reason} · {candidate.uncertainty}</p>
-        {aliases.map(alias => <p key={alias.start}>{t('称谓条件')} {quote(alias)} · {typeof alias.conditions === 'string' ? alias.conditions : Object.values(alias.conditions ?? {}).join('、')}</p>)}
-        <p>{t('反证')} {mention.question.counterevidence.map(quote).join(' ')}</p>
-        <p>{mention.question.impact} · {mention.question.suggestion}</p>
-        <p>{mention.review && t(mention.review.action)} {mention.review?.explanation}
-          {mention.review?.paused !== false && t('依赖此处判断的内容暂停使用，保留原值不会解除冲突。')}</p>
-        <Radio.Group disabled={busy || disabled} value={decision?.key === key ? decision.action : undefined}
-          onChange={event => decide({ key, action: event.target.value })}>
-          {actions.map(action => <Radio key={action} value={action}>{t(action)}</Radio>)}
+      {!ready && !!error && <Button onClick={() => void review(false)}>{t('重试')}</Button>}
+      {ready && <>
+        <Radio.Group value={retain} disabled={busy || disabled} onChange={event => setRetain(event.target.value)}>
+          <Radio value={false}>{t('仅确认本章')}</Radio>
+          <Radio value={true}>{t('仅保留本章')}</Radio>
         </Radio.Group>
-        {decision?.key === key && decision.action === '纠正' && <p>{t('仅排除此处候选，其他候选仍需核对。')}</p>}
-        {decision?.key === key && ['纠正', '补充解释'].includes(decision.action) &&
-          <Input.TextArea placeholder={t('说明判断依据')} maxLength={1000} value={decision.explanation ?? ''}
-            onChange={event => decide({ ...decision, explanation: event.target.value })} />}
-      </article>)}
-      {rows.map(row => <article key={row.key}>
-        <Checkbox checked={row.confirmed || selected.includes(row.key)} disabled={row.confirmed || busy || disabled}
-          onChange={event => setSelected(event.target.checked ? [...selected, row.key] : selected.filter(key => key !== row.key))}>
-          {[labels[row.kind], row.identity, row.kind === 'reference' ? t(row.name) : row.name, row.scope,
-            row.traits?.join('、'), row.effective ? t('已核验 · 章内生效') : t('已提交 · 核验通过 · 待保存'),
-            row.confirmed && t('人工确认')].filter(Boolean).join(' · ')}
-        </Checkbox>
-        {row.fields?.filter(field => field.conflict).map(field => <Alert key={field.key} type="warning"
-          message={[t('人工确认'), fields[field.kind], quote(field), display(field.kind, field.value)].join(' · ')}
-          description={[t('候选'), display(field.kind, field.conflict!.candidate), t('待核对')].join(' · ')} />)}
-        {row.fields && <details>
-          <summary>{t('分别确认')}</summary>
-          {row.fields.map(field => <div key={field.key}>
-            <Checkbox checked={field.confirmed || selected.includes(field.key)} disabled={field.confirmed || busy || disabled}
-              onChange={event => setSelected(event.target.checked ? [...selected, field.key] : selected.filter(key => key !== field.key))}>
-              {fields[field.kind]} · {quote(field)} · {display(field.kind, field.value)}
+        <p>{retain ? t('相同依据不入图、不追加出处。正式保存后仍可按授权查阅。') : t('仅限本次提交，不关联或更新项目，也不撤销已有选择。')}</p>
+        {!busy && !error && !rows.length && <p>{t('暂无可确认的有效依据')}</p>}
+        <ReviewCards cards={[
+          ...conflicts.map(({ key, name, aliases, candidate, mention }) => {
+            const decision = decisions.find(item => item.key === key)
+            return { key, title: name + ' · ' + quote(mention), summary: (
+              <strong>{t('新反证')} · {name} · {quote(mention)} {decision && t(decision.action)}</strong>
+            ), detail: <>
+              <p>{t('依据')} {quote(candidate.evidence)} · {candidate.reason} · {candidate.uncertainty}</p>
+              {aliases.map(alias => <p key={alias.start}>{t('称谓条件')} {quote(alias)} · {typeof alias.conditions === 'string' ? alias.conditions : Object.values(alias.conditions ?? {}).join('、')}</p>)}
+              <p>{t('反证')} {mention.question.counterevidence.map(quote).join(' ')}</p>
+              <p>{mention.question.impact} · {mention.question.suggestion}</p>
+              <p>{mention.review && t(mention.review.action)} {mention.review?.explanation}
+                {mention.review?.paused !== false && t('依赖此处判断的内容暂停使用，保留原值不会解除冲突。')}</p>
+              <Radio.Group disabled={busy || disabled} value={decision?.action}
+                onChange={event => decide({ key, action: event.target.value })}>
+                {actions.map(action => <Radio key={action} value={action}>{t(action)}</Radio>)}
+              </Radio.Group>
+              {decision && <Button size="small" disabled={busy || disabled}
+                onClick={() => setDecisions(items => items.filter(item => item.key !== key))}>{t('取消选择')}</Button>}
+              {decision?.action === '纠正' && <p>{t('仅排除此处候选，其他候选仍需核对。')}</p>}
+              {decision && ['纠正', '补充解释'].includes(decision.action) &&
+                <Input.TextArea disabled={busy || disabled} placeholder={t('说明判断依据')} maxLength={1000} value={decision.explanation ?? ''}
+                  onChange={event => decide({ ...decision, explanation: event.target.value })} />}
+            </> }
+          }),
+          ...rows.map(row => ({ key: row.key, title: row.name, summary: (
+            <Checkbox checked={row.confirmed || selected.includes(row.key)} disabled={row.confirmed || busy || disabled}
+              onChange={event => setSelected(event.target.checked ? [...selected, row.key] : selected.filter(key => key !== row.key))}>
+              {[labels[row.kind], row.identity, row.kind === 'reference' ? t(row.name) : row.name, row.scope,
+                row.traits?.join('、'), row.effective ? t('已核验 · 章内生效') : t('已提交 · 核验通过 · 待保存'),
+                row.confirmed && t('人工确认')].filter(Boolean).join(' · ')}
             </Checkbox>
-          </div>)}
-        </details>}
-        {row.project_ids && <p>{t('项目对应')} · {row.project_ids.join('、') || t('未关联')}</p>}
-        {row.retained && <p>{t('仅保留本章')}</p>}
-        <p>#{row.start + 1}「{row.excerpt}」 {row.reason} {row.evidence.map(cite => '「' + cite.excerpt + '」').join(' ')}</p>
-      </article>)}
+          ), detail: <>
+            {row.fields?.filter(field => field.conflict).map(field => <Alert key={field.key} type="warning"
+              message={[t('人工确认'), fields[field.kind], quote(field), display(field.kind, field.value)].join(' · ')}
+              description={[t('候选'), display(field.kind, field.conflict!.candidate), t('待核对')].join(' · ')} />)}
+            {row.fields && <details>
+              <summary>{t('分别确认')}</summary>
+              {row.fields.map(field => <div key={field.key}>
+                <Checkbox checked={field.confirmed || selected.includes(field.key)} disabled={field.confirmed || busy || disabled}
+                  onChange={event => setSelected(event.target.checked ? [...selected, field.key] : selected.filter(key => key !== field.key))}>
+                  {fields[field.kind]} · {quote(field)} · {display(field.kind, field.value)}
+                </Checkbox>
+              </div>)}
+            </details>}
+            {row.project_ids && <p>{t('项目对应')} · {row.project_ids.join('、') || t('未关联')}</p>}
+            {row.retained && <p>{t('仅保留本章')}</p>}
+            <p>#{row.start + 1}「{row.excerpt}」 {row.reason} {row.evidence.map(cite => '「' + cite.excerpt + '」').join(' ')}</p>
+          </> })),
+        ]} />
+      </>}
     </Modal>
   </>
 }

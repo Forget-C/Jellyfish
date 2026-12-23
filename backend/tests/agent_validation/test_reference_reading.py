@@ -202,3 +202,50 @@ def test_counterevidence_does_not_replace_manual_target_or_exclusion():
         linked, = saved['understanding']['references']
         assert reference_use(saved, linked, '身份').targets == ('lin',)
         assert reference_use(saved, direct, '身份').status == '依赖未决'
+
+
+def test_competing_roles_need_disambiguating_evidence():
+    raw = '青年林渡进门，老年林渡招手。林宁也在厅内。\n他看着他，扶住桌子。他们两人出门。'
+    people = [dict(unit=1, excerpt=name, name=name, reason='在场', attributes=dict(kind='person'))
+              for name in ('林渡', '林宁')]
+    people[0].update(excerpt='青年林渡进门', roles=[
+        dict(unit=1, name=stage, excerpt=stage+'林渡', reason='同时在场', scope='厅内') for stage in ('青年', '老年')])
+    replies = [(json.dumps(dict(identities=people)), 'stop')]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        worker = launch()
+        follow = {}
+
+        def submit(scope):
+            task = execute(client, worker, client.post(CHAPTER+'/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope=scope, basis_version=read()['basis_version'], **follow)))
+            assert task['status'] == 'succeeded' and task['result']['applied'], task
+            follow['followup'] = dict(intent='reanalyze_with_new_budget', task_id=task['task_id'])
+            return read()['understanding']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
+        roster = submit('identity_reading')['identity_reading']
+        first, second = [row['id'] for row in roster['identities']]
+        refs = [dict(excerpt=quote, occurrence=num, targets=targets, role=role, reason='承接前句',
+                     certainty='已确定', evidence=[raw.splitlines()[0]])
+                for quote, num, role, targets in [('他', 1, '主体', [first]), ('他', 2, '宾语', [second]),
+                                                  ('扶住桌子', 1, '动作主体', [first]), ('他们两人', 1, '指代', [first, second])]]
+        replies.append((json.dumps(dict(references=refs)), 'stop'))
+        pending = submit('references')['references']
+        assert [r['certainty'] for r in pending] == ['有倾向'] * 4
+        assert [r['targets'] for r in pending] == [r['targets'] for r in refs]
+        note = dict(id='context', source_version=sha256(raw.encode()).hexdigest(), policy_version=2,
+                    text='青年林渡看着林宁，青年林渡扶住桌子，青年林渡和林宁出门。')
+        client.patch(CHAPTER, json=dict(source_explanations=[note],
+                     expected_basis_version=read()['basis_version'])).raise_for_status()
+        replies.append((json.dumps(dict(references=[dict(r, explanation_ids=['context']) for r in refs])), 'stop'))
+        after_note = read()['understanding']['identity_reading']
+        assert after_note == dict(roster, complete=False)
+        clarified = submit('references')
+        assert json.loads(receipts[-1]['request']['messages'][-1]['content'])['explanations'][0]['text'] == note['text']
+        assert [r['certainty'] for r in clarified['references']] == ['已确定'] * 4
+        assert [r['targets'] for r in clarified['references']] == [r['targets'] for r in refs]
+        assert clarified['identity_reading'] == after_note

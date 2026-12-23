@@ -23,6 +23,10 @@ export type RoleChanges = {
     retain_in_chapter?: boolean;
     review?: (CounterevidenceReview | null);
     /**
+     * 逐处反证决定，不能与单项 review 混用。
+     */
+    reviews?: (Array<CounterevidenceReview> | null);
+    /**
      * 核对章内归属时传入预览返回的选择键，空数组仅用于查询。
      */
     selections?: (Array<string> | null);

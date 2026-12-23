@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, createAndReadChapter, storyboardRequests } from './browser-runtime.mjs'
 
 const lines = ['青年林渡向未来的自己伸手。', '老年林渡拄着手杖回应：“你好。”', '林渡转身。', '阿青回头。']
 const raw = lines.join('\n')
@@ -47,12 +47,7 @@ try {
     await button('转身【林渡·阶段未定】').press('Escape')
   }
   await check('青年')
-  const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
-  await button('创建并继续').click()
-  const response = await (await created).json()
-  assert.ok(response.data, JSON.stringify(response))
-  const chapter = response.data
-  const saved = await send(studio + '/chapters/' + chapter.id)
+  const { chapter, saved } = await createAndReadChapter(page, studio, send)
   assert.equal(saved.raw_text, raw)
   const [lin] = saved.understanding.identity_reading.identities
   const [young, old] = lin.roles

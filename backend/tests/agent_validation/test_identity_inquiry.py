@@ -42,7 +42,7 @@ def correct(request):
     return json.dumps(dict(comparisons=[link]))
 
 
-@pytest.mark.parametrize('mode', ['new', 'counter', 'skip', 'wrong', 'repeat', 'budget', 'missing',
+@pytest.mark.parametrize('mode', ['new', 'inflight', 'counter', 'skip', 'wrong', 'repeat', 'budget', 'missing',
                                   'return-1', 'return-2', 'call-3', 'return-3', 'adopted', 'changed', 'manual', 'explanation'])
 def test_inquiry(mode):
     check_inquiry(mode)
@@ -84,6 +84,15 @@ def check_inquiry(mode, *, mysql=False, handler=provider):
         client.post('/api/v1/studio/chapters', json=dict(id='other', project_id='project', index=2, title='规则',
                     summary=note, raw_text='不可见正文')).raise_for_status()
         client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
+        if mode == 'inflight':
+            def change_summary(request):
+                other = CHAPTER.removesuffix('/chapter') + '/other'
+                version = client.get(other).raise_for_status().json()['data']['basis_version']
+                client.patch(other, json=dict(summary='编号九的黑衣人并非林渡。',
+                                               expected_basis_version=version)).raise_for_status()
+                return correct(request)
+
+            replies[2] = (change_summary, 'stop')
         endpoint = CHAPTER + '/analysis/tasks'
         payload = dict(request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version'])
         accepted = client.post(endpoint, json=payload).raise_for_status()
@@ -144,6 +153,12 @@ def check_inquiry(mode, *, mysql=False, handler=provider):
             assert used['requests'] == len(receipts) == 2 + tools
             assert used['tools'] == tools and used['corrections'] == saved['rounds_used'] == 1
         names = [row['name'] for row in saved['identities']]
+        if mode == 'inflight':
+            assert note in receipts[2]['request']['messages'][-1]['content']
+            assert names == ['林渡', '黑衣人', '护士']
+            assert not saved['complete'] and saved['questions']
+            assert not saved.get('comparisons')
+            return
         if mode in ('skip', 'wrong', 'repeat', 'budget', 'missing'):
             assert not saved['complete'] and saved['questions']
             assert names == ['林渡', '黑衣人', '护士']

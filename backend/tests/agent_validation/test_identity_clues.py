@@ -125,3 +125,56 @@ def test_prior_local_candidates_and_incomplete_page():
         assert local['prior'][0]['aliases'][0]['conditions'] == dict(speaker='医生')
         assert repeated['status'] == '仍有剩余' and len(repeated['positions']) == 20
         assert raw[repeated['next_offset']] == '他'
+
+
+def test_excluded_role_is_absent_from_prompt_and_lookup():
+    raw = '医生来了。\n秘密夜班'
+    item = dict(name='医生', unit=1, excerpt='医生', reason='走来', attributes=dict(kind='person'))
+    role = dict(unit=2, name='值班者', excerpt='秘密夜班', reason='值班', scope='夜晚')
+    replies = [(json.dumps(dict(identities=[dict(item, roles=[role])])), 'stop'),
+               lookup(dict(name='医生')), (json.dumps(dict(identities=[item])), 'stop')]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        worker = launch()
+        follow = {}
+        for patch in [dict(raw_text=raw), dict(source_classifications=[
+                dict(id='hide', category='剧情正文', start=6, end=10, excerpt='秘密夜班', exclude=['故事身份'])])]:
+            client.patch(CHAPTER, json=dict(**patch, expected_basis_version=read()['basis_version'])).raise_for_status()
+            accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version'], **follow))
+            task = execute(client, worker, accepted)
+            assert task['status'] == 'succeeded' and task['result']['applied'], task
+            follow = dict(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id']))
+        assert len(receipts) == 3
+        for receipt in receipts[1:]:
+            assert '秘密夜班' not in str(receipt['request']['messages'])
+
+
+def test_draft_requires_current_summary_at_save():
+    raw = '医生走进诊室。'
+    note = '医生名叫林渡。'
+    row = dict(unit=1, name='林渡', excerpt='医生', reason=note, attributes=dict(kind='person'))
+    replies = [lookup(dict(name='医生', project=True, summary_index=2)),
+               (json.dumps(dict(identities=[row])), 'stop')]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        url = '/api/v1/studio/chapters'
+        source = client.post(url, json=dict(id='other', project_id='project', index=2, title='前情',
+                             summary=note, raw_text='资料正文')).raise_for_status().json()['data']
+        draft_id = str(uuid4())
+        accepted = client.post(url+'/drafts/analysis/tasks', json=dict(project_id='project', raw_text=raw,
+            draft_id=draft_id, scope='identity_reading', request_id=str(uuid4())))
+        task = execute(client, launch(), accepted)
+        assert task['status'] == 'succeeded' and note in receipts[-1]['request']['messages'][-1]['content']
+        body = dict(project_id='project', raw_text=raw, id=draft_id, index=3, title='诊室',
+                    source_classifications=task['result']['classifications'],
+                    draft_analysis=dict(task_id=task['task_id'], draft_id=draft_id))
+        client.post(url+'/identity-preview', json=dict(body, role_changes=dict(edits={}, selections=[]))).raise_for_status()
+        client.patch(url+'/other', json=dict(summary='医生名叫林宁。',
+                     expected_basis_version=source['basis_version'])).raise_for_status()
+        response = client.post(url, json=body)
+        assert response.status_code == 409 and '身份查证依据' in response.text
+        assert client.get(url+'/'+draft_id).status_code == 404

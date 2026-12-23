@@ -1,6 +1,6 @@
 import { verifyIdentityUndo } from './identityUndo.mjs'
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, createAndReadChapter, storyboardRequests } from './browser-runtime.mjs'
 
 const lines = ['青年林先生伸手。', '老年林先生拄着手杖回应。', '林先生转身。', '过客离开。']
 const raw = lines.join('\n')
@@ -42,12 +42,7 @@ try {
   if (!await button('逐处指代').isVisible()) await button('分析设置').click()
   await button('逐处指代').click()
   await button('原文提及 2').waitFor()
-  const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
-  await button('创建并继续').click()
-  const response = await (await created).json()
-  assert.ok(response.data, JSON.stringify(response))
-  const chapter = response.data
-  const saved = await send(studio + '/chapters/' + chapter.id)
+  const { chapter, saved } = await createAndReadChapter(page, studio, send)
   assert.equal(saved.raw_text, raw)
   const path = studio + '/chapters/' + chapter.id
   const projectPath = studio + '/projects/canvas-project/story-identities'

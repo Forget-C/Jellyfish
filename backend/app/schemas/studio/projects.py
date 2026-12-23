@@ -134,6 +134,7 @@ class RoleChanges(BaseModel):
         description="已保存章节另行记录的身份对应，按选择键指定项目身份，不更新项目。")
     retain_in_chapter: bool = Field(False, description="阻止所选判断按相同依据入图或追加出处。")
     review: CounterevidenceReview | None = None
+    reviews: list[CounterevidenceReview] | None = Field(None, min_length=1, description="逐处反证决定，不能与单项 review 混用。")
     selections: list[str] | None = Field(None, description="核对章内归属时传入预览返回的选择键，空数组仅用于查询。")
     confirmation: str | None = None
 

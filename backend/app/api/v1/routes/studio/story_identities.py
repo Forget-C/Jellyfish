@@ -28,6 +28,10 @@ class StoryAccess:
     read: bool = True
     write: bool = False
 
+    @property
+    def readable_project(self) -> str | None:
+        return self.project_id if self.read else None
+
 
 async def story_project(request: Request, db: AsyncSession = Depends(get_db, scope="function")) -> str:
     """章节分析沿用项目资料的读取授权，正式章以数据库中的归属为准。"""
