@@ -1823,8 +1823,6 @@ function ChapterEditor({
         {warning && !needsDraft && <Alert type="warning" showIcon message={warning === 'unavailable'
           ? uiText("浏览器暂存不可用。")
           : uiText(creating ? "有新建稿暂存损坏，无法续写。" : "本章暂存损坏，已打开正式内容。")} />}
-        {ownership.editable && needsDraft && <Button danger disabled={actionsLoading}
-          onClick={requestDiscard}>{uiText("放弃草稿")}</Button>}
         {historicalTask && <TaskResultDialog taskId={historicalTask} onClose={() => setHistoricalTask(undefined)} />}
         {!checkOpen && sourceTaskError && <Alert type="warning" message={sourceTaskError} />}
         {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'
@@ -1873,6 +1871,8 @@ function ChapterEditor({
         {loadError && <Alert type="error" showIcon message={loadError} action={<Button onClick={() => setRetry(value => value + 1)}>{uiText("重试")}</Button>} />}
         {!loading && !loadError && <div className="chapter-editor-name-row">
           <label className="chapter-editor-field">{uiText("章节名称")}<Input aria-label={uiText("章节名称")} value={chapterTitle} {...textAccess(rawLocked || simplifyBusy)} onChange={event => setChapterTitle(event.target.value)} /></label>
+          {ownership.editable && needsDraft && <Button danger disabled={actionsLoading}
+            onClick={requestDiscard}>{uiText("放弃草稿")}</Button>}
           {creating && <>
             <Radio.Group value={fromIdea} disabled={rawLocked || saving} onChange={event => setFromIdea(event.target.value)}>
               <Radio value={true}>{uiText("从创意开始")}</Radio>
