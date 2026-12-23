@@ -33,7 +33,7 @@ export function SourceClassifications({ identityActions, reading, items, raw, sp
   const matches = (item: SourceClassification) =>
     !item.needs_review && item.end <= characters.length && characters.slice(item.start, item.end).join('') === item.excerpt
   const visible = items.filter(item => tab === '内容分类' || (tab === '待核对'
-    ? item.question?.trim() || item.category === '待定事项' || !matches(item)
+    ? item.question?.trim() || !matches(item)
     : item.keep?.includes('故事身份'))).sort((a, b) => a.start - b.start || a.end - b.end)
 
   const selectable = tab === '内容分类' && !identityActions.draft && items.length > 1
@@ -83,13 +83,16 @@ export function SourceClassifications({ identityActions, reading, items, raw, sp
           </Button>
         </Space>
         {item.marker && <strong>{item.marker}</strong>}
-        {item.scope && <p>{uiText("适用范围")} · {item.scope}</p>}
         <blockquote>{item.excerpt}</blockquote>
         {!located && <Button disabled={!span || disabled} onClick={() => span && patch({ ...span, needs_review: undefined, excerpt: sourceSlice(raw, span) })}>
           {uiText("原文已变，重新绑定选段")}
         </Button>}
         <Select aria-label={uiText("内容类别")} value={item.category} disabled={disabled || !located}
           options={categories.map(value => ({ value, label: uiText(value) }))} onChange={category => patch({ category, marker: undefined })} />
+        <label>{uiText("适用范围")}
+          <Input maxLength={1000} disabled={disabled || !located} value={item.scope ?? ''}
+            onChange={event => patch({ scope: event.target.value || undefined })} />
+        </label>
         {(['keep', 'exclude'] as const).map(key => {
           const label = key === 'keep' ? uiText("保留用途") : uiText("排除用途")
           return <label key={key}>{label}<Select mode="multiple" aria-label={label} placeholder={label}

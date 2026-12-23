@@ -14,7 +14,7 @@ try {
   const identification = field('辨识说明')
   const url = origin + '/projects/canvas-project?tab=chapters'
   const open = async () => {
-    await button(/^(原文理解|故事理解)$/).click()
+    await button('故事理解').click()
     await button('故事身份').click()
   }
   await page.goto(url)

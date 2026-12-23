@@ -72,7 +72,7 @@ async function check(width, height, theme, language) {
     await edit()
     assert.equal(await raw().inputValue(), source)
     await shot('editor')
-    await button(/原文理解|Source understanding/).tap()
+    await button(/故事理解|Story understanding/).tap()
     const results = page.getByRole('complementary', { name: /理解结果|Source understanding results/ })
     // 1024px 视口扣除项目侧栏后，编辑器宽度不足 824px。
     const narrow = width <= 1024

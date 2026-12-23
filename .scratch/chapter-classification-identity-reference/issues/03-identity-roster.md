@@ -20,3 +20,4 @@
 - `node front/tests/chapterProfiles.browser.mjs` 从项目新建和编辑章节进入，Chrome 1440×900、隔离 SQLite、15103 / 18103。初次缺主类型、改类未展示依赖，分别复现并修复。两位林渡从访客和医生分别建档，核对独立标识、原句和「他」的指向与排除。人物改生物先核对出身，保留物种和辨识说明。改回人物时核对第 7 字的依赖。保存改名再重开，另一人名称、排除、物种、辨识说明和正文保留。
 - 在 backend 执行 `python -m pytest --noconftest -q tests/agent_validation/test_chapter_identity_profiles.py` 16 项通过。覆盖六类、明确待定、缺项、非法选项、多类型及不适用属性。公开接口 `python -m pytest -q tests/test_chapter_story_profiles.py tests/test_chapter_identity_changes.py tests/test_chapter_history_api.py` 34 项通过。原接口拒绝属性，扩展后发现旧编辑器漏传会清空属性，现已拒绝该提交。错误原文摘录不能建档。
 - TypeScript 通过。共享环境缺少 OpenTelemetry，按锁文件离线创建隔离环境后 Pylint 10/10（统计缓存写入受限）。为避免访问其他服务，在隔离进程直接导出 FastAPI OpenAPI 再执行 openapi:gen，仅 SourceIdentity 变化。未使用模型或实际数据，未验证自动身份判断、项目写入和跨章使用。
+- 合入集成基线 47c59de7b 后，沿用 01 的「故事理解」入口，保留 02 和本票的浏览器注册，复跑 chapterProfiles 和 TypeScript 均通过。

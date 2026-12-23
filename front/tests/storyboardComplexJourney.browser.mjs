@@ -76,7 +76,7 @@ try {
   }
   await edit()
   await page.waitForLoadState('networkidle')
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('故事身份').click()
   const names = page.getByRole('textbox', { name: '故事身份名称', exact: true })
   await button('合并身份').first().click()
@@ -294,7 +294,7 @@ try {
   await edit()
   const revised = raw.replace('窗边人正是林渡', '窗边人走进大厅')
   await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(revised)
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('故事身份').click()
   await page.getByText('改稿影响', { exact: true }).click()
   await page.getByText('所依赖的窗边人归属失效，身份待定', { exact: false }).first().waitFor()
