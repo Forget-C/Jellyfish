@@ -36,7 +36,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
   onChange: (items: SourceExplanation[]) => void
   expanded?: string
   onExpand: (id?: string, focus?: boolean) => void
-  onLocate: (span?: SourceSpan) => void
+  onLocate: (trigger: HTMLButtonElement, span?: SourceSpan) => void
   onReselect: (id: string, span?: SourceSpan) => void
 }) {
   const uiText = useUiText()
@@ -119,7 +119,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
             </Space>
           </>}
           <div className="chapter-explanation-footer">
-            {(span || !item.excerpt) && <Button type="link" disabled={disabled} onClick={() => onLocate(span)}>{uiText("定位原文")}</Button>}
+            {(span || !item.excerpt) && <Button type="link" disabled={disabled} onClick={event => onLocate(event.currentTarget as HTMLButtonElement, span)}>{uiText("定位原文")}</Button>}
             {!confirmed && item.excerpt && item.kind !== 'normal' && <Button disabled={disabled}
               onClick={() => patch(item.id, { start: undefined, end: undefined, excerpt: '', source_version: '' })}>
               {uiText("转为全章背景")}</Button>}
