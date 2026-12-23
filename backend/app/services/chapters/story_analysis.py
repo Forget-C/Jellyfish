@@ -1,5 +1,6 @@
 """剧情事实只使用已经成立的本章身份和当前逐处所指。"""
 import json
+from collections import Counter
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -64,12 +65,21 @@ def _details(inputs, item, span):
         details['steps'] = [local(value) for value in item['steps']]
     if 'outcome' in item:
         details['outcome'] = local(item['outcome'])
+    links = item.get('time_links', [])
+    if not isinstance(links, list):
+        raise ValueError('时间参照须为列表')
+    details['time_links'] = []
+    for link in links:
+        if not isinstance(link, dict) or set(link) != {'start', 'excerpt', 'action', 'relation'}:
+            raise ValueError('时间参照字段不符')
+        quote = Anchor(start=link['start'], excerpt=link['excerpt']).locate(inputs.raw_text)
+        details['time_links'].append(dict(link, **quote))
     accounts = item.get('accounts', [])
     if not isinstance(accounts, list):
         raise ValueError('事件叙述须为列表')
     details['accounts'] = []
     for account in accounts:
-        if not isinstance(account, dict) or set(account) != {'start', 'excerpt', 'viewpoint'}:
+        if not isinstance(account, dict) or set(account) - {'told_at'} != {'start', 'excerpt', 'viewpoint'}:
             raise ValueError('事件叙述字段不符')
         quote = Anchor(start=account['start'], excerpt=account['excerpt']).locate(inputs.raw_text)
         target = inputs.fact_target
@@ -80,13 +90,15 @@ def _details(inputs, item, span):
                            and row['category'] == '剧情正文' and not row.get('question')
                            and not row.get('needs_review') for row in inputs.classifications)):
             raise ValueError('叙述视点、范围或分类不符')
-        details['accounts'].append(dict(quote, viewpoint=account['viewpoint']))
+        if 'told_at' in account and account['told_at'] not in quote['excerpt']:
+            raise ValueError('讲述时间出处不符')
+        details['accounts'].append(dict(account, **quote))
     return details
 
 
 def _event(inputs, item, waits):
     if not isinstance(item, dict) or set(item) - {
-            'steps', 'outcome', 'accounts', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
+            'steps', 'outcome', 'accounts', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
         raise ValueError('行动字段不符')
     start, excerpt = item['start'], item['excerpt']
     if not isinstance(start, int) or isinstance(start, bool) or start < 0 or not isinstance(excerpt, str) or not excerpt.strip():
@@ -107,6 +119,16 @@ def _event(inputs, item, waits):
         is_fact=item['nature'] == '实际发生' and item['layer'] == '现实'))
 
 
+def _check_time_links(events):
+    """只认本批通过核对的唯一事件。不能自指，或借用范围外、待辨的事件。"""
+    counts = Counter((row.start, row.excerpt, row.action) for row in events)
+    for row in events:
+        for link in row.time_links:
+            target = (link.start, link.excerpt, link.action)
+            if target == (row.start, row.excerpt, row.action) or counts[target] != 1:
+                raise ValueError('时间参照须指向另一件可辨事件')
+
+
 def read_facts(llm, inputs):
     """与上游共用查证工具、预算和停止规则，不启动身份重读。"""
     inputs.identities = reading_identities(inputs)
@@ -123,6 +145,7 @@ def read_facts(llm, inputs):
             raise ValueError('返回格式错误')
         waits = []
         events = [event for item in body.get('events', []) if (event := _event(inputs, item, waits))]
+        _check_time_links(events)
         for item in body.get('waits', []):
             wait = declared_wait(inputs, item)
             if wait not in waits:

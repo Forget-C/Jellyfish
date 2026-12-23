@@ -108,6 +108,9 @@ def test_action_requires_current_source_identity_and_exact_mention():
             dict(outcome=dict(start=8, excerpt=spoof)),
             dict(accounts=[dict(start=8, excerpt=spoof, viewpoint='设定')]),
             dict(accounts=[dict(start=0, excerpt=line, viewpoint='阿旧')]),
+            dict(accounts=[dict(start=0, excerpt=line, viewpoint='林渡', told_at='昨天')]),
+            dict(time_links=[dict(start=0, excerpt=line, action='看向', relation='之前')]),
+            dict(time_links=[dict(start=8, excerpt=spoof, action='设定', relation='期间')]),
             dict(participants={}),
         ):
             replies.append((json.dumps(dict(events=[dict(event, **invalid)])), 'stop'))

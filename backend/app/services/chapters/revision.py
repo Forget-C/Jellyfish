@@ -133,9 +133,11 @@ def relocate(data, before, after):
                 item[key] = [within(quote) for quote in row[key]]
         if row.get('outcome'):
             item['outcome'] = within(row['outcome'])
-        if row.get('accounts'):
-            item['accounts'] = [local_fact(quote) for quote in row['accounts']]
-            if any(quote.get('needs_review') for quote in item['accounts']):
+        for key in ('accounts', 'time_links'):
+            if not row.get(key):
+                continue
+            item[key] = [local_fact(quote) for quote in row[key]]
+            if any(quote.get('needs_review') for quote in item[key]):
                 item['needs_review'] = True
         # 明确写出的人名从事件后移到事件前，或其揭示出处消失，原限制需要重新核对。
         if row.get('restriction'):

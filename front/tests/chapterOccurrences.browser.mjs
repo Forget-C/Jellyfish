@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const raw = '林渡拿着钥匙。蒙面人用钩子从窗台偷取钥匙送往车站。钥匙失踪。昨天仓库爆炸。林渡回忆昨天仓库爆炸。周宁也回忆昨天仓库爆炸。今天仓库再次爆炸。林渡打算归还钥匙。林渡正在递出钥匙。周宁拒收。周宁没有接住。林渡伸手递出钥匙，周宁接住。'
+const raw = '林渡拿着钥匙。蒙面人用钩子从窗台偷取钥匙送往车站。钥匙失踪。十年前仓库爆炸。今天林渡回忆十年前仓库爆炸。周宁也回忆十年前仓库爆炸。今天仓库再次爆炸。林渡打算归还钥匙。林渡正在递出钥匙。周宁拒收。周宁没有接住。林渡伸手递出钥匙，周宁接住。很久以前暴雨持续七天。三天后放晴。雨中打雷。大风与暴雨局部重叠。另有地震，先后不明。梦境中钥匙断裂。平行世界钥匙断裂。假如钥匙断裂。钥匙没有断裂。听说钥匙断裂。现实中钥匙完好。'
 const identities = ['林渡', '钥匙', '蒙面人', '钩子', '窗台', '车站', '周宁'].map((name, i) => ({
   unit: 1, name, excerpt: ({ 林渡: "林渡拿着", 钥匙: "拿着钥匙", 周宁: "周宁也回忆" })[name] ?? name, reason: '直接出现', attributes: { kind: [0, 2, 6].includes(i) ? 'person' : 'object' },
 }))
@@ -21,9 +21,9 @@ const references = identities.flatMap(({ name, excerpt }, i) =>
 const events = [
   event('蒙面人用钩子从窗台偷取钥匙送往车站', '偷取', { 蒙面人: '行动者', 钩子: '工具', 窗台: '来源', 钥匙: '被取物', 车站: '目标' }),
   event('钥匙失踪', '失踪', { 钥匙: '失踪物' }),
-  { ...event('昨天仓库爆炸', '爆炸'), story_time: '昨天', accounts: [
-    { ...quote('林渡回忆昨天仓库爆炸'), viewpoint: '林渡' },
-    { ...quote('周宁也回忆昨天仓库爆炸'), viewpoint: '周宁' },
+  { ...event('十年前仓库爆炸', '爆炸'), story_time: '十年前', accounts: [
+    { ...quote('今天林渡回忆十年前仓库爆炸'), viewpoint: '林渡', told_at: '今天' },
+    { ...quote('周宁也回忆十年前仓库爆炸'), viewpoint: '周宁' },
   ] },
   { ...event('今天仓库再次爆炸', '爆炸'), story_time: '今天' },
   ...[
@@ -37,6 +37,22 @@ const events = [
       : i < 4 ? { 周宁: '接收方' } : { 林渡: '递交者', 钥匙: '被递交物', 周宁: '接收方' }),
     nature, outcome: { excerpt: outcome, start: raw.indexOf(excerpt) + excerpt.indexOf(outcome) },
     steps: i === 4 ? ['伸手', '递出'].map(word => ({ excerpt: word, start: raw.indexOf(excerpt) + excerpt.indexOf(word) })) : [],
+  })),
+  { ...event('很久以前暴雨持续七天', '持续'), story_time: '很久以前' },
+  ...[
+    ['三天后放晴', '放晴', '三天后', '之后'],
+    ['雨中打雷', '打雷', '雨中', '期间'],
+    ['大风与暴雨局部重叠', '重叠', '待定', '局部重叠'],
+    ['另有地震，先后不明', '地震', '待定', '先后不明'],
+  ].map(([excerpt, action, story_time, relation]) => ({
+    ...event(excerpt, action), story_time,
+    time_links: [{ ...quote('很久以前暴雨持续七天'), action: '持续', relation }],
+  })),
+  ...[
+    ['梦境中钥匙断裂', '梦境'], ['平行世界钥匙断裂', '平行世界'], ['假如钥匙断裂', '现实', '假设'],
+    ['钥匙没有断裂', '现实', '否定'], ['听说钥匙断裂', '转述'], ['现实中钥匙完好', '现实'],
+  ].map(([excerpt, layer, nature = '实际发生']) => ({
+    ...event(excerpt, excerpt.slice(-2), { 钥匙: '物件' }), layer, nature,
   })),
 ]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
@@ -86,30 +102,55 @@ try {
   }))
   assert.deepEqual(rows[1].participants.map(p => p.name), ['钥匙'])
   assert.deepEqual(rows.filter(row => row.action === '爆炸').map(row => [row.story_time, row.participants]),
-    [['昨天', []], ['今天', []]])
+    [['十年前', []], ['今天', []]])
   await button('剧情事实').click()
   await button('偷取').waitFor()
   assert.deepEqual(rows[2].accounts.map(a => a.viewpoint), ['林渡', '周宁'])
-  assert.deepEqual(rows.slice(4).map(row => [row.outcome.excerpt, row.is_fact]), [
+  assert.deepEqual(rows.slice(4, 9).map(row => [row.outcome.excerpt, row.is_fact]), [
     ['打算归还', false], ['正在递出', true], ['拒收', true], ['没有接住', false], ['接住', true],
   ])
   assert.deepEqual(rows[8].steps.map(s => raw.slice(s.start, s.end)), ['伸手', '递出'])
-  await button('周宁 · 周宁也回忆昨天仓库爆炸').waitFor()
+  assert.equal(rows[2].accounts[0].told_at, '今天')
+  await button('林渡 · 今天 · 今天林渡回忆十年前仓库爆炸').waitFor()
+  await button('周宁 · 周宁也回忆十年前仓库爆炸').waitFor()
+  assert.deepEqual(rows.slice(14).map(row => row.is_fact), [false, false, false, false, false, true])
+  assert.equal(rows[9].story_time, '很久以前')
+  assert.equal(rows[10].story_time, '三天后')
+  const select = async text => {
+    await page.getByRole('textbox', { name: '章节原文', exact: true }).evaluate((el, start) => {
+      el.focus()
+      el.setSelectionRange(start, start + 1)
+    }, raw.indexOf(text))
+    await page.getByText('所选原文的行动').waitFor()
+  }
+  for (const text of ['今天林渡回忆', '十年前仓库爆炸']) {
+    await select(text)
+    await button('林渡 · 今天 · 今天林渡回忆十年前仓库爆炸').waitFor()
+    assert.equal(await button('爆炸').count(), 1)
+  }
+  await select('很久以前')
+  for (const relation of ['之后', '期间', '局部重叠', '先后不明']) {
+    await button(relation + ' · 很久以前暴雨持续七天').waitFor()
+  }
+  await select('伸手')
   await button('结果 · 接住').click()
   const selected = await page.getByRole('textbox', { name: '章节原文', exact: true })
     .evaluate(el => [el.selectionStart, el.selectionEnd])
-  assert.deepEqual(selected, [raw.lastIndexOf('接住'), raw.length - 1])
+  assert.deepEqual(selected, [raw.lastIndexOf('接住'), raw.lastIndexOf('接住') + 2])
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   assert.deepEqual((await send(chapter)).understanding.events, rows)
   await send(chapter, { raw_text: '序。' + raw }, 'PATCH')
   const shifted = (await send(chapter)).understanding.events
+  assert.equal(shifted[10].time_links[0].start, raw.indexOf('很久以前') + 2)
   assert.equal(shifted[8].participants[2].start, raw.lastIndexOf('周宁') + 2)
   assert.equal(shifted[8].steps[0].start, raw.lastIndexOf('伸手') + 2)
   assert.equal(shifted[8].outcome.start, raw.lastIndexOf('接住') + 2)
-  assert.equal(shifted[2].accounts[0].start, raw.indexOf('林渡回忆') + 2)
-  await send(chapter, { raw_text: '序。' + raw.replace('林渡回忆', '林渡否认') }, 'PATCH')
-  assert.equal((await send(chapter)).understanding.events[2].needs_review, true)
+  assert.equal(shifted[2].accounts[0].start, raw.indexOf('今天林渡回忆') + 2)
+  await send(chapter, { raw_text: '序。' + raw.replace('林渡回忆', '林渡否认').replace('七天', '五天') }, 'PATCH')
+  const edited = (await send(chapter)).understanding.events
+  assert.equal(edited[2].needs_review, true)
+  assert.equal(edited[10].needs_review, true)
 } finally {
   await cleanup()
 }

@@ -41,10 +41,12 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
     const details = [
       ...(row.steps ?? []).map(q => ({ ...q, label: uiText('动作') })),
       ...(row.outcome ? [{ ...row.outcome, label: uiText('结果') }] : []),
-      ...(row.accounts ?? []).map(q => ({ ...q, label: q.viewpoint })),
+      ...(row.time_links ?? []).map(q => ({ ...q, label: uiText(q.relation) })),
+      ...(row.accounts ?? []).map(q => ({ ...q, label: [q.viewpoint, q.told_at].filter(Boolean).join(' · ') })),
     ]
     return { row, current, participants, details }
   }).filter(({ row, participants }) => overlaps(row)
+    || row.time_links?.some(item => valid(item) && overlaps(item))
     || row.accounts?.some(item => valid(item) && overlaps(item))
     || participants.some(({ sources }) => sources.some(item => valid(item) && overlaps(item))))
   return <>

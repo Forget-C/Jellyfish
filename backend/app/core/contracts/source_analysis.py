@@ -112,7 +112,7 @@ class StoryEvent(BaseModel):
     action: str = Field(min_length=1)
     nature: Literal['实际发生', '计划', '假设', '否定', '回顾', '待定']
     story_time: str = Field(min_length=1)
-    layer: Literal['现实', '回忆', '梦境', '转述', '待定']
+    layer: Literal['现实', '回忆', '梦境', '转述', '平行世界', '待定']
     participants: list[EventParticipant] = []
     relations: list[ObjectRelation] = Field(default_factory=list, exclude_if=lambda value: not value)
     beliefs: list[CharacterBelief] = []
@@ -148,6 +148,13 @@ class ActionQuote(BaseModel):
 class EventAccount(ActionQuote):
     """同一事件的另一次叙述，不增加发生次数。"""
     viewpoint: str = Field(pattern=r'\S')
+    told_at: str | None = Field(None, pattern=r'\S', exclude_if=lambda value: value is None)
+
+
+class EventTimeLink(ActionQuote):
+    """以一次具体发生为参照，保留相对顺序和重叠程度。"""
+    action: str = Field(pattern=r'\S')
+    relation: Literal['之前', '之后', '期间', '局部重叠', '同时', '先后不明']
 
 
 class LocatedEvent(StoryEvent):
@@ -160,6 +167,7 @@ class LocatedEvent(StoryEvent):
     participants: list[EventParticipant | LocatedParticipant] = []
     steps: list[ActionQuote] = Field(default_factory=list, exclude_if=lambda value: not value)
     outcome: ActionQuote | None = Field(None, exclude_if=lambda value: value is None)
+    time_links: list[EventTimeLink] = Field(default_factory=list, exclude_if=lambda value: not value)
     accounts: list[EventAccount] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
