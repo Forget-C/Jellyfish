@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException
+
+from app.services.studio.asset_access import require_asset_scope
 from sqlalchemy import case, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
@@ -60,6 +62,7 @@ async def list_entities_paginated(
 ) -> tuple[list[dict[str, Any]], int]:
     entity_type_norm = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type_norm)
+    await require_asset_scope(db, project_id, "read")
     stmt = select(spec.model)
     stmt = stmt.where(spec.model.project_id == project_id)
     if exact_name is not None:
@@ -135,6 +138,7 @@ async def create_entity(
 
     if link_project_id is not None and await db.get(Project, link_project_id) is None:
         raise HTTPException(status_code=400, detail=entity_not_found("Project"))
+    await require_asset_scope(db, link_project_id, "create")
     duplicate = await db.scalar(select(spec.model.id).where(
         spec.model.name == data["name"], spec.model.project_id == link_project_id,
     ))
@@ -206,6 +210,7 @@ async def get_entity(
     if obj is None:
         raise HTTPException(status_code=404, detail=entity_not_found(spec.model.__name__))
 
+    await require_asset_scope(db, obj.project_id, "read")
     thumbnails = await resolve_thumbnails(
         db,
         image_model=spec.image_model,
@@ -232,6 +237,7 @@ async def update_entity(
     if obj is None:
         raise HTTPException(status_code=404, detail=entity_not_found(spec.model.__name__))
 
+    await require_asset_scope(db, obj.project_id, "update")
     update_data = spec.update_model.model_validate(body).model_dump(exclude_unset=True)
     opening = update_data.pop("details_editable", None)
     can_open = bool(getattr(obj, "source_character_id", None)) or obj.origin == "upload"
@@ -278,6 +284,7 @@ async def delete_entity(
     obj = await db.get(spec.model, entity_id, with_for_update=True, populate_existing=True)
     if obj is None:
         return
+    await require_asset_scope(db, obj.project_id, "delete")
     from app.services.studio.resource_references import require_no_saved_references
     await require_no_saved_references(db, {"source_kind": entity_type, "source_id": obj.id}, label=f"来源对象「{obj.name}」")
     if obj.project_id is None:

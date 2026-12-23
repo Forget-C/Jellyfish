@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.studio.project_access import require_project
 from app.models.studio import (
     Character,
     Costume,
@@ -30,6 +31,8 @@ async def check_names_existence(
 ) -> dict[str, list[dict[str, Any]]]:
     """批量检测名称是否存在，并返回项目关联状态。"""
 
+    await require_project(db, project_id, "read")
+
     async def _find_character_id(q: str) -> str | None:
         stmt = (
             select(Character.id)
@@ -40,7 +43,7 @@ async def check_names_existence(
         return str(row) if row is not None else None
 
     async def _find_asset_id(model: type, q: str) -> str | None:
-        stmt = select(getattr(model, "id")).where(getattr(model, "name").ilike(f"%{q}%")).limit(1)
+        stmt = select(getattr(model, "id")).where(model.project_id.is_(None), getattr(model, "name").ilike(f"%{q}%")).limit(1)
         row = (await db.execute(stmt)).scalar_one_or_none()
         return str(row) if row is not None else None
 
@@ -48,7 +51,7 @@ async def check_names_existence(
         stmt = (
             select(ProjectPropLink.id, Prop.id)
             .join(Prop, Prop.id == ProjectPropLink.prop_id)
-            .where(ProjectPropLink.project_id == project_id, Prop.name.ilike(f"%{q}%"))
+            .where(ProjectPropLink.project_id == project_id, Prop.project_id == project_id, Prop.name.ilike(f"%{q}%"))
             .limit(1)
         )
         row = (await db.execute(stmt)).first()
@@ -61,7 +64,7 @@ async def check_names_existence(
         stmt = (
             select(ProjectSceneLink.id, Scene.id)
             .join(Scene, Scene.id == ProjectSceneLink.scene_id)
-            .where(ProjectSceneLink.project_id == project_id, Scene.name.ilike(f"%{q}%"))
+            .where(ProjectSceneLink.project_id == project_id, Scene.project_id == project_id, Scene.name.ilike(f"%{q}%"))
             .limit(1)
         )
         row = (await db.execute(stmt)).first()
@@ -74,7 +77,7 @@ async def check_names_existence(
         stmt = (
             select(ProjectCostumeLink.id, Costume.id)
             .join(Costume, Costume.id == ProjectCostumeLink.costume_id)
-            .where(ProjectCostumeLink.project_id == project_id, Costume.name.ilike(f"%{q}%"))
+            .where(ProjectCostumeLink.project_id == project_id, Costume.project_id == project_id, Costume.name.ilike(f"%{q}%"))
             .limit(1)
         )
         row = (await db.execute(stmt)).first()

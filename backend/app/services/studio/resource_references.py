@@ -3,6 +3,7 @@
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.services.studio.asset_access import require_asset_image
 from app.services.studio.entity_specs import entity_spec
 from app.services.studio.files import require_available_file
 
@@ -28,7 +29,10 @@ async def validate_resource_references(db, kind, project_id, references, *, savi
     for reference in sorted(references, key=lambda item: item["file_id"]):
         if reference["role"] not in allowed_roles[kind]:
             raise HTTPException(400, "参考用途不适用于当前对象类别")
-        file = await require_available_file(db, file_id=reference["file_id"], expected_type="image")
+        if reference.get("source_kind"):
+            file = await require_available_file(db, file_id=reference["file_id"], expected_type="image")
+        else:
+            file = await require_asset_image(db, project_id, reference["file_id"])
         if saving:
             reference["file_id"] = file.id
             if reference.get("source_kind"):

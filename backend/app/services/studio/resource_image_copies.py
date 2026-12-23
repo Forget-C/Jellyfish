@@ -5,6 +5,8 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import HTTPException
+
+from app.services.studio.asset_access import require_asset_scope
 from sqlalchemy import select
 
 from app.core import storage
@@ -44,6 +46,7 @@ async def adopt_reference_main(db, *, entity_type, entity_id, reference):
     target = await db.scalar(select(spec.model).where(spec.model.id == entity_id).with_for_update())
     if target is None:
         raise HTTPException(404, "对象不存在")
+    await require_asset_scope(db, target.project_id, "update")
     await validate_resource_references(db, entity_type, target.project_id, [reference])
     copy_id = uuid5(NAMESPACE_URL, f"object-main:{entity_type}:{entity_id}:{reference['file_id']}").hex
     file = await copy_image_file(db, file_id=reference["file_id"], copy_id=copy_id)
