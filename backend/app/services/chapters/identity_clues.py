@@ -1,7 +1,6 @@
 """章内优先的辨识查证。项目只读，同名命中始终是候选。"""
 import asyncio
 import json
-from threading import Lock
 
 from fastapi import HTTPException
 from langchain_core.messages import ToolMessage
@@ -111,7 +110,6 @@ class IdentityClues:
         self.spans = spans
         self.visible = []
         self.prior = set()
-        self.lock = Lock()
 
     def observe(self, messages):
         """压缩后按实际可见的工具消息重新计算。"""
@@ -184,9 +182,7 @@ class IdentityClues:
         @tool(args_schema=Batch)
         def identity_clues(queries: list[Question]) -> dict:
             """先查章内原词 name 的位置和候选。必要时 project=true 查候选条件及反证，cursor 续查，source_id 查所列出处，summary_index 查指定章摘要，summary_line 按 next_line 补取。未查到不撤销依据，项目候选不自动关联。"""
-            with self.lock:
-                self.llm.tool()
-                return dict(results=[self._lookup(query) for query in queries])
+            return self.llm.identity_clues(queries, self._lookup)
 
         identity_clues.handle_validation_error = lambda _: json.dumps(dict(status="查询失败"), ensure_ascii=False)
         return identity_clues

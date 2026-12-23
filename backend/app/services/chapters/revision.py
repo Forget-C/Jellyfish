@@ -91,10 +91,11 @@ def relocate(data, before, after):
         return item
 
     def identity(row):
-        item = move(row, contextual=False, context=sentence_context)
+        item = move(row, contextual=row.get('source') == 'automatic', context=sentence_context)
         if row.get('evidence'):
             item['evidence'] = [local_fact(cite) for cite in row['evidence']]
-            if any(cite.get('needs_review') for cite in item['evidence']):
+            if any(new.get('needs_review') or (old['start'] < row['start']) != (new['start'] < item['start'])
+                   for old, new in zip(row['evidence'], item['evidence'], strict=True)):
                 item['needs_review'] = True
         for key in ('roles', 'role_questions'):
             if row.get(key):
@@ -141,6 +142,8 @@ def relocate(data, before, after):
                                           identities=[identity(row) for row in reading['identities']],
                                           questions=[move(row) for row in reading.get('questions', [])],
                                           empty=[move(row) for row in reading.get('empty', [])])
+        if reading.get('withdrawn'):
+            result['identity_reading']['withdrawn'] = [move(row) for row in reading['withdrawn']]
         if reading.get('corrections'):
             changes = []
             for entry in reading['corrections']:

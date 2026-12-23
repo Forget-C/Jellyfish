@@ -14,7 +14,7 @@ from app.schemas.source_explanations import PRONOUNS, SourceClassification, Sour
 from app.services.chapters.explanations import storyboard_explanations
 from app.services.chapters.history import propagate_uncertainty, validate_targets
 from app.services.chapters.source_lookup import summarize
-from app.services.chapters.analysis_scope import automatic_classification, covered, gaps, restrict, retain
+from app.services.chapters.analysis_scope import automatic_classification, covered, gaps, restrict, retain, withdrawal_conflict
 from app.services.chapters.analysis_segments import read_source
 from app.services.story_facts.source_structure import source_structure
 from app.services.story_facts.source_units import source_units
@@ -592,6 +592,9 @@ async def deliver_analysis(db, task, result):
         return
     if task.input_snapshot['agent_input'].get('identity_only'):
         understanding.setdefault('_pending', {'original': chapter.understanding})
+        if withdrawal_conflict(understanding, result['identity_reading']):
+            result.update(applied=False, not_applied_reason='旧身份存在人工确认或关联，请先核对')
+            return
         understanding['identity_reading'] = result['identity_reading']
         chapter.understanding = understanding
         return

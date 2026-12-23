@@ -373,8 +373,10 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
     inputs.identity_only = body.scope == 'identity_reading'
     if inputs.identity_only and clue_project == body.project_id:
         inputs.clue_project = clue_project
-    if inputs.identity_only and chapter and chapter.raw_text == inputs.raw_text:
-        inputs.prior['identity_reading'] = (chapter.understanding or {}).get('identity_reading', {}).get('identities', [])
+    if inputs.identity_only and chapter:
+        from app.services.chapters.revision import relocate
+        current = relocate(chapter.understanding or {}, chapter.raw_text, inputs.raw_text)
+        inputs.prior['identity_reading'] = current.get('identity_reading', {}).get('identities', [])
     inputs.classification_only = body.scope == 'classification'
     inputs.suggestion = body.suggestion
     owner = body.model_dump(mode='json', include={'project_id', 'chapter_id', 'draft_id'})
