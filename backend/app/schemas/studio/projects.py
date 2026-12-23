@@ -109,7 +109,23 @@ class IdentityImpact(BaseModel):
     confirmation: str | None
 
 
+class RoleEdit(ReferenceEvidence):
+    """仅提交明确编辑的角色，归属来自本章身份编号。"""
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=255)
+    reason: str = Field(min_length=1, max_length=1000)
+    scope: str = Field(min_length=1, max_length=1000)
+    traits: list[str] = []
+
+
+class RoleChanges(BaseModel):
+    """逐身份核对角色差异，保存时携带预览结果的确认值。"""
+    edits: dict[str, list[RoleEdit]] = Field(min_length=1)
+    confirmation: str | None = None
+
+
 class ChapterCreate(ChapterBase):
+    role_changes: RoleChanges | None = None
     identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
     request_id: str | None = Field(None, min_length=1, max_length=64)
@@ -117,6 +133,7 @@ class ChapterCreate(ChapterBase):
 
 
 class ChapterUpdate(BaseModel):
+    role_changes: RoleChanges | None = None
     identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
     restore_record_id: int | None = Field(None, gt=0, description="先恢复本章整条保存记录，再应用本次编辑。")
