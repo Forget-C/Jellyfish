@@ -67,6 +67,12 @@ class OssDeliveryClient:
             "Metadata": result.metadata or {},
         }
 
+    def get_object(self, *, Bucket, Key):
+        """在复用旧对象前以流方式核对副本摘要。"""
+        with _oss_operation("GetObject"):
+            result = self.client.get_object(oss.GetObjectRequest(bucket=Bucket, key=Key))
+        return {"Body": result.body}
+
     def put_object(self, *, Bucket, Key, IfNoneMatch, Body, ContentLength, ContentType, Metadata):
         """Check the bucket immediately before each create-only request."""
         if IfNoneMatch != "*":
