@@ -884,7 +884,7 @@ class TaskService:
     async def add_output(self, task_id: str, *, ordinal: int, file_id: str) -> TaskOutput | None:
         """在 Task 行锁下登记完整文件，重复收取必须指向相同文件。"""
         row = await self._lock(task_id)
-        if row is None or row.status != TaskStatus.running:
+        if row is None or row.status != TaskStatus.running or row.cancel_requested_at or row.target_removed:
             return None
         if ordinal < 0:
             raise ValueError("output ordinal must be non-negative")
@@ -904,6 +904,15 @@ class TaskService:
                 "ordinal": ordinal, "file_id": file_id, "media_type": file.type,
             })
         await self.db.flush()
+        if row.target_type == "canvas_node":
+            # 逐张登记时固定画布历史。后续失权或取消只结算已登记事实，不再新增引用。
+            from app.models.generation_canvas import CanvasRunNode
+            from app.services.studio.file_usages import upsert_file_usage
+            node = await self.db.get(CanvasRunNode, row.target_id)
+            if node is None or node.task_id != row.id:
+                raise ValueError("canvas output target changed")
+            await upsert_file_usage(self.db, file_id=file_id, project_id=row.project_id, chapter_id=None,
+                                    usage_kind="canvas_history", source_ref=f"{node.canvas_id}:{node.id}:{ordinal}")
         return output
 
     async def finish(

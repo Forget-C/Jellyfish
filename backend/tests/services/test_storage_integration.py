@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from tests.test_generation_canvas_runs import runtime
+from tests.test_asset_task_access import asset_api
 from tests.test_kling_canvas_recovery import upload_reference, tick, submit
 from app.task_worker import TaskWorker
 from app.core.permissions import SingleUserPermissionPolicy, ProjectAccess
@@ -168,7 +169,7 @@ async def test_real_storage_output_history_and_deletion(monkeypatch):
         keys.append(key)
         async with httpx.AsyncClient() as client:
             await store_media_output(sessions, client, task_id=task.id, ordinal=0, kind=task.kind,
-                                     output=MediaResult(b64_json=base64.b64encode(png).decode()))
+                                     authorize=authorized, output=MediaResult(b64_json=base64.b64encode(png).decode()))
         assert await storage.download_file(key=key) == png
         info = await storage.get_file_info(key=key)
         assert info.size == len(png) and info.content_type == "image/png"
@@ -262,3 +263,72 @@ async def test_external_provider_copy_is_shared_and_independently_deleted(monkey
         for item in versions.get("Versions", []) + versions.get("DeleteMarkers", []):
             client.delete_object(Bucket=target_bucket, Key=item["Key"], VersionId=item["VersionId"])
         client.delete_bucket(Bucket=target_bucket)
+
+
+@pytest.mark.parametrize("withdraw", [False, True])
+async def test_project_image_redirect_checks_actual_grant(delivery, asset_api, withdraw):
+    """项目图片经真实回环提供方和 MinIO。跳转不继承上一次领取时的资格。"""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+    from app.models.llm import Provider
+    from tests.test_asset_task_access import image_path, BODY, KEY
+
+    client, grant, sessions = asset_api
+    requests = []
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5S0AAAAASUVORK5CYII=")
+
+    class ProviderHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            requests.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"data": [{"url": endpoint + "/location"}]}).encode())
+
+        def do_GET(self):
+            requests.append((self.path, None))
+            if self.path == "/location":
+                if withdraw:
+                    grant.level = ProjectAccess.READ
+                self.send_response(302)
+                self.send_header("Location", "/image")
+                self.end_headers()
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.end_headers()
+                self.wfile.write(png)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), ProviderHandler) as server:
+        endpoint = f"http://127.0.0.1:{server.server_port}"
+        async with sessions.begin() as db:
+            (await db.get(Provider, "provider")).base_url = endpoint
+        path = await image_path(client, "actor", "home")
+        accepted = await client.post(path, json=BODY, headers=KEY)
+        assert accepted.status_code == 201, accepted.text
+        task_id = accepted.json()["data"]["task_id"]
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        async with httpx.AsyncClient(trust_env=False) as transport:
+            worker = TaskWorker(sessions, client=transport, policy=grant)
+            try:
+                await tick(worker)
+                grant.level = ProjectAccess.OPERATE
+                await tick(worker)
+            finally:
+                worker.text_pool.shutdown(wait=False)
+                await asyncio.to_thread(server.shutdown)
+                thread.join()
+    assert [req[0] for req in requests] == ["/images/generations", "/location"] + ([] if withdraw else ["/image"])
+    assert requests[0][1]["prompt"] == BODY["execution_prompt"]
+    result = (await client.get(f"/api/v1/film/tasks/{task_id}/result")).json()["data"]
+    images = (await client.get("/api/v1/studio/entities/actor/asset/images")).json()["data"]["items"]
+    if withdraw:
+        assert result["status"] == "failed" and not result["outputs"]
+        assert not images[0]["file_id"]
+    else:
+        assert result["status"] == "succeeded", result
+        file_id = result["outputs"][0]["file_id"]
+        assert images[0]["file_id"] == file_id
+        assert (await client.get(f"/api/v1/studio/files/{file_id}/download")).content == png
+        replay = await client.post(path, json=BODY, headers=KEY)
+        assert replay.json()["data"]["task_id"] == task_id and replay.json()["data"]["reused"]

@@ -7,7 +7,7 @@ import logging
 import os
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -98,6 +98,7 @@ class StudioFileService:
     async def store_generated_output(
         self, task_id: str, ordinal: int, kind: str,
         open_source: Callable[[], AbstractAsyncContextManager[GeneratedOutputSource]],
+        *, authorize: Callable[[], Awaitable[None]],
     ) -> None:
         """收取产物的存储 I/O 与登记分为独立阶段，重试优先复用已有对象。"""
         async with self._transaction():
@@ -132,10 +133,13 @@ class StudioFileService:
                     raise InvalidGeneratedOutput("provider_output_type_mismatch")
                 if measure_duration:
                     duration_ms = await asyncio.to_thread(directing_media.probe_duration, source.data)
+                await authorize()
                 await self._storage.upload_file(
                     key=key, data=source.data, content_type=content_type, sha256=content_hash,
                 )
 
+        # 上传或复用存储对象都可能跨越取消、接管或撤权。未登记字节由原租户清理。
+        await authorize()
         async with self._transaction():
             if await self._metadata.get(file_id) is None:
                 await self._metadata.add(FileRecord(

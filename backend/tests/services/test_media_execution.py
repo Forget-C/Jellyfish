@@ -23,6 +23,10 @@ from app.services.task_queries import TaskQueries
 from app.services.task_service import TaskService, utcnow
 
 
+async def authorized():
+    """存储边界测试使用持续获准的受控任务。"""
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("interrupt_registration", [False, True])
 async def test_output_download_has_no_open_transaction_and_is_idempotent(monkeypatch, interrupt_registration):
@@ -86,7 +90,7 @@ async def test_output_download_has_no_open_transaction_and_is_idempotent(monkeyp
                 with pytest.raises(IntegrityError, match="registration interrupted"):
                     await store_media_output(
                         sessions, client, task_id=task.id, ordinal=0, kind=task.kind,
-                        output=MediaResult(url="https://provider.invalid/video"),
+                        authorize=authorized, output=MediaResult(url="https://provider.invalid/video"),
                     )
                 async with sessions() as db:
                     result = await TaskQueries(db).result(task.id)
@@ -96,7 +100,7 @@ async def test_output_download_has_no_open_transaction_and_is_idempotent(monkeyp
                     await connection.execute(text("DROP TRIGGER interrupt_output"))
             for _ in range(2):
                 await store_media_output(sessions, client, task_id=task.id, ordinal=0, kind=task.kind,
-                                         output=MediaResult(url="https://provider.invalid/video"))
+                                         authorize=authorized, output=MediaResult(url="https://provider.invalid/video"))
         assert len(objects) == len(requests) == 1
         async with sessions() as db:
             outputs = list(await db.scalars(select(TaskOutput)))
@@ -170,7 +174,7 @@ async def test_existing_storage_object_must_match_output_media_type(monkeypatch)
         async with httpx.AsyncClient() as client:
             with pytest.raises(ProviderDataError, match="stored_output_type_mismatch"):
                 await store_media_output(sessions, client, task_id=task.id, ordinal=0, kind=task.kind,
-                                         output=MediaResult(url="https://provider.invalid/image"))
+                                         authorize=authorized, output=MediaResult(url="https://provider.invalid/image"))
         async with sessions() as db:
             assert not list(await db.scalars(select(TaskOutput)))
             assert not list(await db.scalars(select(FileItem)))
