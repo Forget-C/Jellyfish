@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.core import storage
+from app.services.llm.task_dispatch import DispatchDenied, verify_execution
 from app.models.generation_canvas import CanvasCurrentOutput, CanvasResultSet
 from app.models.studio import FileItem
 from app.models.task import Task
@@ -79,6 +79,7 @@ async def enqueue_processing(db, project_id, document):
 
 
 async def _submit(db, project_id, key, snapshot, previous=None):
+    await require_available_file(db, file_id=snapshot['source_file_id'], expected_type='video')
     return await TaskService(db).submit(kind=CANVAS_MEDIA_PROCESSING, project_id=project_id,
         target_type='canvas_processor', target_id=key, snapshot=snapshot, title=CARD_TITLES[snapshot['operation']], retry_of_task_id=previous,
         inputs=[('source_video', 0, snapshot['source_file_id'])])
@@ -162,19 +163,26 @@ def _first_audio_track(video):
     return audio.stdout, count
 
 
-async def execute_processing(sessions, task):
-    """在事务外解码，文件记录及成功状态在同一事务提交。"""
+async def execute_processing(worker, task):
+    """解码和上传前后分别核实任务、文件和租户。解码不占用事务。"""
     snapshot = task.input_snapshot
-    async with sessions() as db:
-        source = await require_available_file(db, file_id=snapshot['source_file_id'], expected_type='video', lock=False)
-        source_key = source.storage_key
-    video = await storage.storage_backend.download_file(key=source_key)
+
+    async def current_source(db):
+        try:
+            source = await require_available_file(
+                db, file_id=snapshot['source_file_id'], expected_type='video', lock=False)
+        except HTTPException as exc:
+            raise DispatchDenied() from exc
+        return db.access, source.storage_key
+
+    access, source_key = await verify_execution(worker, task, current_source)
+    video = await access.storage.download_file(key=source_key)
     file_id = task.id
     result = {'file_id': file_id}
     if snapshot['operation'] == 'processor.audio_track':
         content, count = await asyncio.to_thread(_first_audio_track, video)
         if not count:
-            async with sessions.begin() as db:
+            async with access.sessions().begin() as db:
                 await TaskService(db).finish(task.id, error_code='source_has_no_audio', error='源视频没有音轨')
             return
         result['audio_track_count'] = count
@@ -184,14 +192,21 @@ async def execute_processing(sessions, task):
         name = '视频首帧' if snapshot['operation'] == 'processor.first_frame' else '视频尾帧'
         media_type, content_type, extension = FileType.image, 'image/png', 'png'
     storage_key = f'files/{file_id}.{extension}'
-    await storage.storage_backend.upload_file(key=storage_key, data=BytesIO(content), content_type=content_type)
+    access, current_key = await verify_execution(worker, task, current_source)
+    if current_key != source_key:
+        raise DispatchDenied()
+    await access.storage.upload_file(key=storage_key, data=BytesIO(content), content_type=content_type)
 
     async def publish(db, _row):
-        db.add(FileItem(id=file_id, type=media_type, name=name, content_type=content_type,
+        if (await current_source(db))[1] != source_key:
+            raise DispatchDenied()
+        owner = task.initiator_user_id if task.project_id is None else None
+        db.add(FileItem(id=file_id, owner_user_id=owner, type=media_type, name=name, content_type=content_type,
                         size_bytes=len(content), tags=[], storage_key=storage_key))
         await db.flush()
         await upsert_file_usage(db, file_id=file_id, project_id=task.project_id, chapter_id=None,
                                 usage_kind='generation_upload', source_ref=f"{snapshot['canvas_id']}:media:{snapshot['card_id']}")
 
-    async with sessions.begin() as db:
+    access = await verify_execution(worker, task)
+    async with access.sessions().begin() as db:
         await TaskService(db).finish(task.id, result=result, deliver=publish)
