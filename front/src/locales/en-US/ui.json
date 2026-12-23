@@ -2465,6 +2465,8 @@
   "定位 {{value1}}": "Locate {{value1}}",
   "定位到画面": "Locate frame",
   "定位依据": "Locate excerpt",
+  "定位原文变化": "Locate source changes",
+  "返回全文": "Back to full text",
   "定位原文": "Locate in source",
   "定位失效": "Target unavailable",
   "定位尾帧并用作首帧": "Locate the last frame and use it as the first frame",

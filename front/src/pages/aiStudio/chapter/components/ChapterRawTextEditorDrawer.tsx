@@ -230,20 +230,30 @@ function ChapterEditor({
   const [optimizingScript, setOptimizingScript] = useState(false)
   const [restore, setRestore] = useState(local?.restore)
   const [records, setRecords] = useState<ChapterRecord[]>()
-  const [selected, setSelected] = useState<ChapterRecord>()
-  const [historyError, setHistoryError] = useState('')
+  const [recordId, setRecordId] = useState<number>()
+  const selected = records?.find(item => item.id === recordId)
+  const [locateHistory, setLocateHistory] = useState(false)
+  const [historyError, setHistoryError] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   useEffect(() => {
-    if (!historyOpen || !chapterId) return
+    if (!historyOpen || !chapterId) {
+      setRecords(undefined)
+      setRecordId(undefined)
+      return
+    }
     let active = true
     setRecords(undefined)
-    setSelected(undefined)
-    setHistoryError('')
+    setHistoryError(false)
+    // 列表打开后章节可能已删除。比较时重新读取本章，禁止沿用列表里的旧快照。
     StudioChaptersService.chapterHistory({ chapterId })
-      .then(({ data }) => { if (active) setRecords(data ?? []) })
-      .catch(error => { if (active) setHistoryError(apiErrorMessage(error)) })
+      .then(({ data }) => {
+        if (!active) return
+        if (recordId !== undefined && !data?.some(item => item.id === recordId)) setHistoryError(true)
+        else setRecords(data ?? [])
+      })
+      .catch(() => { if (active) setHistoryError(true) })
     return () => { active = false }
-  }, [historyOpen, chapterId])
+  }, [historyOpen, chapterId, recordId])
   const [simplifyOpen, setSimplifyOpen] = useState(false)
   const [readingSimplify, setReadingSimplify] = useState(false)
   const [simplifyResult, setSimplifyResult] = useState<{ source?: string; sourceVersion?: string; resumed?: boolean } | undefined>(creating && local?.condensed ? {} : undefined)
@@ -2130,25 +2140,39 @@ function ChapterEditor({
         </>}
         styles={{ body: { maxHeight: '65vh', overflow: 'auto' } }}
       >
-        {historyError ? <Alert type="error" message={historyError} /> : !records ? <Spin /> :
+        {historyError ? <Alert type="error" message={uiText("历史版本读取失败")} /> : !records ? <Spin /> :
           !records.length ? <Empty description={uiText("暂无保存记录")} /> :
           <Space wrap style={{ maxHeight: '15vh', overflow: 'auto' }}>
             {records.map(item => <Button key={item.id} disabled={saving} aria-pressed={selected === item}
-              type={selected === item ? 'primary' : 'default'} onClick={() => setSelected(item)}>
+              type={selected === item ? 'primary' : 'default'} onClick={() => {
+                if (recordId === item.id) return
+                setRecords(undefined)
+                setLocateHistory(false)
+                setRecordId(item.id)
+              }}>
               {uiText("比较记录")} #{item.id} · {new Date(item.saved_at).toLocaleString(currentLanguage())}
             </Button>)}
           </Space>}
         {selected && <>
           <Alert type="info" message={uiText("可选中文字复制。整条恢复将替换本地草稿，正式保存后才更新章节。")} />
+          {rawText !== selected.raw_text && <Button aria-pressed={locateHistory}
+            onClick={() => setLocateHistory(value => !value)}>
+            {uiText(locateHistory ? "返回全文" : "定位原文变化")}
+          </Button>}
+          {locateHistory && <TextComparison navigate title={uiText("章节原文")}
+            beforeLabel={uiText("记录")} afterLabel={uiText("当前")}
+            state={{ before: selected.raw_text, after: rawText }} />}
           {([
             [uiText("章节名称"), chapterTitle, selected.title],
-            [uiText("章节原文"), rawText, selected.raw_text],
+            ...locateHistory ? [] : [[uiText("章节原文"), rawText, selected.raw_text] as const],
             [uiText("精简内容"), condensedText, selected.condensed_text],
             [uiText("补充解释"), explanations, selected.source_explanations],
             [uiText("故事身份"), identities, selected.understanding?.identities ?? []],
             [uiText("选段分类"), classifications, selected.understanding?.classifications ?? []],
-            [uiText("原文理解"), (restore ?? base)?.understanding, selected.understanding],
-            [uiText("人工决定"), (restore ?? base)?.manual_decisions, selected.manual_decisions],
+            [uiText("原文理解"), identityDraft?.impact.understanding ?? revision?.reading ?? reading, selected.understanding],
+            [uiText("人工决定"), identityDraft
+              ? [...((restore ?? base)?.manual_decisions ?? []), { ...identityDraft.change, confirmation: undefined }]
+              : (restore ?? base)?.manual_decisions, selected.manual_decisions],
           ] as const).map(([name, mine, theirs]) => (
             <section key={name}>
               <strong>{name}</strong>
