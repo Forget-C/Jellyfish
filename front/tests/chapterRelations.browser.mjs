@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
@@ -190,6 +191,13 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       const after = await read()
       assert.deepEqual(after.manual_decisions.at(-1).evidence, advisors)
       assert.equal(after.understanding.relations.filter(r => r.decision?.action === '明确排除').length, 2)
+      const chapterPath = studio + '/chapters/' + id
+      const query = '?project_id=canvas-project'
+      const draft = chapterPath + '/storyboard-drafts/' + crypto.randomUUID() + query
+      await send(draft, { revision: 0, stage: 'configure', source_version: createHash('sha256').update(raw).digest('hex'),
+        scenes: [{ id: 'a', title: '开场', span: { start: 0, end: raw.length } }] }, 'PUT')
+      const previous = await send(draft)
+      const canvas = await send(chapterPath + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {}, 'POST')
       await group.getByText('处理判断', { exact: true }).first().click()
       await button('补充原意解释').click()
       await field('解释1内容').fill('成员不代表受雇')
@@ -240,8 +248,11 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
         row => row.code === 'member' ? member(after) : row))
       await field('章节原文').fill(raw + '另立聘书。')
       await button('保存').click()
+      await button('确认保存原文').click()
       await page.getByText('章节已保存').waitFor()
       assert.equal((await read()).raw_text, raw + '另立聘书。')
+      assert.deepEqual((await send(draft)).adopted_understanding, previous.adopted_understanding)
+      assert.deepEqual((await send(studio + '/generation-canvases/' + canvas.id + query)).document, canvas.document)
       return
     }
     if (rights) {

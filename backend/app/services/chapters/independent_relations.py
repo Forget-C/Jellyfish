@@ -46,7 +46,7 @@ def _endpoints(inputs, span):
     return endpoints, unresolved
 
 
-def _date_in_quote(value, excerpt):
+def date_in_quote(value, excerpt):
     if value not in excerpt:
         raise ValueError('请核对关系时间出处')
     match = re.fullmatch(r'(\d{4})年(\d{1,2})月(\d{1,2})日', value)
@@ -58,13 +58,13 @@ def _date_in_quote(value, excerpt):
 def _period_dates(link, claim):
     """复用剧情区间校验，只有原文可核实的完整日期可用于按日查询。"""
     period = claim.period
-    start = _date_in_quote(period.when, claim.excerpt)
+    start = date_in_quote(period.when, claim.excerpt)
     # 结束依据可以另处合读，日期不能跨引文拼接。
     end = None
     if period.until:
         origin = next((item.excerpt for item in claim.joint_sources or [] if period.until in item.excerpt),
                       claim.excerpt)
-        end = _date_in_quote(period.until, origin)
+        end = date_in_quote(period.until, origin)
     if period.until and period.change in ("ended", "denied"):
         raise ValueError("结束或否定不能附加持续期限")
     Period(link, period.change, StoryTime(start), StoryTime(end) if start and end else None)
@@ -175,7 +175,7 @@ def review_ownership(rows, events):
                 continue
             when = view.get('when')
             try:
-                day = _date_in_quote(when, when) if when else None
+                day = date_in_quote(when, when) if when else None
             except ValueError:
                 # 不可能的日期不能成为反证，也不能使另一批独立的归属判断交付失败。
                 continue

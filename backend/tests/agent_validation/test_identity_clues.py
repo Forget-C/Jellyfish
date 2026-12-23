@@ -307,7 +307,12 @@ def test_story_fact_save_rechecks_project_clues_after_identity_was_saved():
         summary(note)
         save().raise_for_status()
         saved = read()
+        route = CHAPTER + '/fact-use?use=saved&event=0&purpose=action'
+        visible = client.get(route).raise_for_status().json()['data']
+        assert visible['participants'][0]['name'] == '林渡'
         summary('医生名叫林宁。')
+        stale = client.get(route).raise_for_status().json()['data']
+        assert stale['status'] == '失效' and '林渡' not in str(stale) and '医生' not in str(stale)
         decision = dict(subject='event', evidence=[action], action='确认当前判断', reason='医生走进诊室')
         response = save(relation_decisions=[decision])
         assert response.status_code == 409 and '身份查证依据' in response.text

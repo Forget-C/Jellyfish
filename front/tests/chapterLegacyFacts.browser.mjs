@@ -15,6 +15,9 @@ try {
   const raw = page.getByRole('textbox', { name: '章节原文', exact: true })
   const original = await read()
   const [record] = await history()
+  const old = await send(endpoint + '/fact-use?use=saved&event=0&purpose=action')
+  assert.equal(old.status, '无匹配')
+  assert.deepEqual(old.sources, [])
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
   await button(/旧渡口 · 编辑章节/).click()
   // 粘贴原文或改回原值都不能选中另一条同文历史。

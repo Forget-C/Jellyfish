@@ -81,6 +81,7 @@ export type { ApiResponse_EvidenceReport_ } from './models/ApiResponse_EvidenceR
 export type { ApiResponse_EvidenceWrite_ } from './models/ApiResponse_EvidenceWrite_';
 export type { ApiResponse_ExperimentSessionRead_ } from './models/ApiResponse_ExperimentSessionRead_';
 export type { ApiResponse_ExtractionPreview_ } from './models/ApiResponse_ExtractionPreview_';
+export type { ApiResponse_FactUse_ } from './models/ApiResponse_FactUse_';
 export type { ApiResponse_FileDetailRead_ } from './models/ApiResponse_FileDetailRead_';
 export type { ApiResponse_FileRead_ } from './models/ApiResponse_FileRead_';
 export type { ApiResponse_IdentityImpact_ } from './models/ApiResponse_IdentityImpact_';
@@ -485,7 +486,10 @@ export type { ExplanationSync } from './models/ExplanationSync';
 export type { ExplanationUpdate } from './models/ExplanationUpdate';
 export type { ExtractionPreview } from './models/ExtractionPreview';
 export type { ExtractionSelection } from './models/ExtractionSelection';
+export type { FactParticipant } from './models/FactParticipant';
+export type { FactSource } from './models/FactSource';
 export type { FactTarget } from './models/FactTarget';
+export type { FactUse } from './models/FactUse';
 export type { FileDetailRead } from './models/FileDetailRead';
 export type { FileRead } from './models/FileRead';
 export type { FileType } from './models/FileType';

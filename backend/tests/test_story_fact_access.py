@@ -127,6 +127,12 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
                             undo_fact_task_id=result["task_id"])
                 monkeypatch.setitem(client._transport.app.dependency_overrides, get_permission_policy, lambda: policy)
                 policy.level = ProjectAccess.READ
+                route = path + "/fact-use?use=saved&event=0&purpose=action"
+                assert (await client.get(route)).status_code == 200
+                policy.level = ProjectAccess.NONE
+                denied = await client.get(route)
+                assert denied.status_code == 403 and "林渡" not in denied.text
+                policy.level = ProjectAccess.READ
                 assert (await client.patch(path, json=undo)).status_code == 403
                 assert await read() == delivered
                 if change == "remove":
