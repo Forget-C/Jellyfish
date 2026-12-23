@@ -95,6 +95,9 @@ def capture_lab_tool_results(media, max_input_tokens):
             turn = await user_turn(db, media.session_id, media.turn_id)
             saved = turn.payload.get(LAB_TOOL_RESULTS_KEY, {}).get(call['id'])
         if saved:
+            media.references.update(saved.get('artifact_ids', ()))
+            if saved.get('file_id'):
+                media.references.add(saved['file_id'])
             media.file_ids.update(saved.get('artifact_ids', ()))
             return ToolMessage(content=saved['content'], status=saved['status'],
                                name=call['name'], tool_call_id=call['id'])

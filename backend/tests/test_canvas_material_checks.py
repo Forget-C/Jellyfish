@@ -32,7 +32,7 @@ async def prepare_materials(runtime, tmp_path, requirements):
     client, document = runtime.client, runtime.document
     runtime.app.include_router(router, prefix='/files')
     async with runtime.sessions.begin() as db:
-        db.add(Provider(id='vision', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='test',
+        db.add(Provider(tenant_id='default', id='vision', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='test',
                         base_url='https://vision.test/compatible-mode/v1'))
         await db.flush()
         db.add(Model(id='view', name='qwen3-vl-plus', provider_id='vision', category='text'))

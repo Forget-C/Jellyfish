@@ -195,3 +195,61 @@ def test_draft_requires_current_summary_at_save():
         response = client.post(url, json=body)
         assert response.status_code == 409 and '身份查证依据' in response.text
         assert client.get(url+'/'+draft_id).status_code == 404
+
+
+def test_confirmation_rechecks_clues_after_successful_analysis():
+    """已完成的章内分析不能让过时摘要继续作为确认依据。"""
+    note = '医生名叫林渡。'
+    row = dict(unit=1, name='林渡', excerpt='医生', reason=note, attributes=dict(kind='person'))
+    replies = [lookup(dict(name='医生', project=True, summary_index=2)),
+               (json.dumps(dict(identities=[row])), 'stop')]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        url = '/api/v1/studio/chapters'
+        source = client.post(url, json=dict(id='other', project_id='project', index=2, title='前情',
+                             summary=note, raw_text='资料正文')).raise_for_status().json()['data']
+        person = dict(id='li', name='小李', start=7, end=9, excerpt='小李', source='manual', mentioned_only=False)
+        client.patch(CHAPTER, json=dict(raw_text='医生走进诊室。小李',
+                     expected_basis_version=read()['basis_version'])).raise_for_status()
+        accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version']))
+        task = execute(client, launch(), accepted)
+        assert task['status'] == 'succeeded' and note in receipts[-1]['request']['messages'][-1]['content']
+        original = read()
+        path = CHAPTER + '/identity-preview'
+        changes = dict(edits={}, selections=[])
+        options = client.post(path, json=dict(role_changes=changes)).raise_for_status().json()['data']
+        choices = {item['name']: item['key'] for item in options['evidence']}
+        changes['selections'] = [choices['林渡']]
+        changes['confirmation'] = client.post(path, json=dict(role_changes=changes)).raise_for_status().json()['data']['confirmation']
+        client.patch(url+'/other', json=dict(summary='医生名叫林宁。',
+                     expected_basis_version=source['basis_version'])).raise_for_status()
+        response = client.patch(CHAPTER, json=dict(role_changes=changes, expected_basis_version=original['basis_version']))
+        assert response.status_code == 409 and '身份查证依据' in response.text
+        assert read() == original
+
+        restored = client.get(url+'/other').raise_for_status().json()['data']
+        client.patch(url+'/other', json=dict(summary=note, expected_basis_version=restored['basis_version'])).raise_for_status()
+        client.patch(CHAPTER, json=dict(source_identities=[person], expected_basis_version=original['basis_version'])).raise_for_status()
+        options = client.post(path, json=dict(role_changes=dict(edits={}, selections=[]))).raise_for_status().json()['data']
+        choices = {item['name']: item['key'] for item in options['evidence']}
+        saved = read()
+        client.patch(url+'/other', json=dict(summary='医生姓李。',
+                     expected_basis_version=client.get(url+'/other').json()['data']['basis_version'])).raise_for_status()
+        assert client.patch(CHAPTER, json=dict(role_changes=changes, expected_basis_version=saved['basis_version'])).status_code == 409
+        independent = dict(edits={}, selections=[choices['小李']])
+        preview = client.post(path, json=dict(role_changes=independent)).raise_for_status().json()['data']
+        independent['confirmation'] = preview['confirmation']
+        client.patch(CHAPTER, json=dict(role_changes=independent, expected_basis_version=saved['basis_version'])).raise_for_status()
+        confirmed, = read()['understanding']['confirmations']
+        assert confirmed['owner'] == 'li'
+        before = read()
+        candidate = dict(id=next(item['owner'] for item in options['evidence'] if item['name'] == '林渡'),
+                         name='林渡', excerpt='医生', start=0, end=2, source='manual', mentioned_only=False)
+        adoption = client.patch(CHAPTER, json=dict(source_identities=[person, candidate],
+                                expected_basis_version=before['basis_version']))
+        assert adoption.status_code == 409 and '身份查证依据' in adoption.text
+        assert read() == before

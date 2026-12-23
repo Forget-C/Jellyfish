@@ -171,7 +171,8 @@ async def test_sync_receipt_cannot_switch_initiator(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_waiting_scene_cannot_be_claimed_by_new_editor(tmp_path, monkeypatch):
+@pytest.mark.parametrize("operation", ["resume", "cancel", "stop"])
+async def test_waiting_scene_cannot_be_claimed_by_new_editor(tmp_path, monkeypatch, operation):
     """仅授权后场，无现存任务可供查询，重开后仍应核实原授权人。"""
     from app.models.llm import ModelSettings
     from tests.directing.test_canvas_deletion import scene_path
@@ -231,6 +232,22 @@ async def test_waiting_scene_cannot_be_claimed_by_new_editor(tmp_path, monkeypat
         start = await client.post(path + "/generate", params=query, headers=second,
                                   json=dict(body, request_id=str(uuid4()), scene_ids=["first"]))
         assert start.is_success, start.text
+        queued = start.json()["data"]["runs"][0]
+        assert queued["status"] == "queued"
+        if operation != "resume":
+            team.user = "creator"
+            denied = await client.post(f"/api/v1/film/tasks/{queued['task_id']}/cancel", json={})
+            assert denied.status_code == 404, denied.text
+            team.user = "admin"
+            command = {"revision": body["revision"], "task_id": queued["task_id"] if operation == "cancel" else None}
+            stopped = await client.post(path + "/stop", params=query, json=command, headers=second)
+            if operation == "stop":
+                assert stopped.status_code == 409, stopped.text
+            else:
+                assert stopped.is_success, stopped.text
+            state = (await client.get(path, params=query)).json()["data"]
+            assert state["waiting_scene_ids"] == ["next"]
+            assert state["runs"][0]["status"] == ("queued" if operation == "stop" else "cancelled")
         worker = TaskWorker(sessions)
         try:
             await worker.tick()
@@ -238,11 +255,22 @@ async def test_waiting_scene_cannot_be_claimed_by_new_editor(tmp_path, monkeypat
         finally:
             worker.text_pool.shutdown(wait=True)
         current = (await client.get(path, params=query)).json()["data"]
+        if operation == "cancel":
+            assert not calls and current["waiting_scene_ids"] == ["next"]
+            assert len(current["runs"]) == 1
+            return
         assert current["runs"][0]["review_status"] == "passed", current["runs"]
         assert current["waiting_scene_ids"] == ["next"]
         assert calls == ["兄弟在"]
         team.user = "creator"
         assert (await client.post(editor, params=query, json={"action": "take", "epoch": 2}, headers=first)).is_success
+        if operation == "stop":
+            stopped = await client.post(path + "/stop", params=query, json=command, headers=first)
+            assert not stopped.json()["data"]["waiting_scene_ids"]
+            replay = await client.post(path + "/generate", params=query, json=body, headers=first)
+            assert not replay.json()["data"]["waiting_scene_ids"]
+            assert replay.json()["data"]["runs"][0]["review_status"] == "passed"
+            return
         replay = await client.post(path + "/generate", params=query, json=body, headers=first)
         assert replay.json()["data"]["waiting_scene_ids"] == ["next"]
         assert len(replay.json()["data"]["runs"]) == 1

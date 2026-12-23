@@ -217,13 +217,7 @@ class TaskService:
                     raise HTTPException(409, '原任务授权或分析依据已失效')
                 frozen_snapshot['prior_decisions'] = [
                     *prior.get('prior_decisions', []), *state.get('source_decisions', [])]
-            if retry_of_task_id and state.get('late_responses'):
-                # 仅同依据重试可消费迟到回包，保留其阶段计量供恢复校验。
-                row.storyboard_interaction.update(unvalidated_responses=state['late_responses'],
-                                                  budget_usage=state['budget_usage'])
-                if 'event_progress' in state:
-                    row.storyboard_interaction['event_progress'] = state['event_progress']
-            elif retry_of_task_id and prior.get('source_agent') and state.get('event_progress'):
+            if retry_of_task_id and prior.get('source_agent') and state.get('event_progress'):
                 from app.services.chapters.event_tools import retry_progress
                 try:
                     row.storyboard_interaction['event_progress'] = retry_progress(state['event_progress'])
@@ -521,6 +515,21 @@ class TaskService:
             await self.db.flush()
         else:
             await self.finish(task_id, cancelled=True)
+
+    async def check_access_stage(self, task_id: str, previous: str | None = None) -> str | None:
+        """临时核实时保留原进度。远端追踪依赖阶段值，不能修改。"""
+        row = await self._lock(task_id)
+        if row is None or row.status != TaskStatus.running or row.cancel_requested_at:
+            return None
+        stage = row.stage
+        if row.execution_mode == TaskExecutionMode.remote:
+            return stage
+        if previous is not None and stage != "checking_access":
+            return stage
+        row.stage = previous or "checking_access"
+        if stage != row.stage:
+            self._publish_status(row)
+        return stage
 
     async def report_progress(self, task_id: str, *, progress: int | None, stage: str) -> None:
         """更新活动任务进度；终态不可被迟到事件修改。"""
@@ -851,7 +860,17 @@ class TaskService:
     async def request_cancel(self, task_id: str, *, reason: str | None = None) -> Task | None:
         """排队任务立即取消，执行任务只登记意图，由统一终结规则裁决。"""
         row = await self._lock(task_id)
-        if row is None or row.status in TERMINAL_TASK_STATUSES:
+        if row is None:
+            return None
+        if isinstance(self.db, TenantAsyncSession):
+            from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
+
+            # 共享进度、历史管理核查和项目只读均不授予取消原操作的资格。
+            target = (await self.db.execute(select(*TARGET_COLUMNS).where(Task.id == row.id))).one()
+            if row.id != task_id or (await task_reads(self.db, [target])).get(row.id) != TaskRead.PRIVATE:
+                raise HTTPException(404, "Task not found")
+            await require_task_access(self.db, row.project_id, task_id=row.id, action="cancel")
+        if row.status in TERMINAL_TASK_STATUSES:
             return row
         if row.cancel_requested_at is None:
             row.cancel_requested_at = utcnow()
@@ -931,7 +950,11 @@ class TaskService:
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
         if (row.storyboard_interaction or {}).get('unvalidated_responses'):
             row.storyboard_interaction = {k: v for k, v in row.storyboard_interaction.items() if k != 'unvalidated_responses'}
-        if analysis := (row.storyboard_interaction or {}).get('analysis'):
+        if error_code == "task_access_denied" and row.stage == AWAITING_SOURCE:
+            result = {k: v for k, v in (row.result or {}).items() if k != "pending"}
+            row.storyboard_interaction = {k: v for k, v in (row.storyboard_interaction or {}).items()
+                                          if k not in ("source_pending", "source_delivery")}
+        if error_code != "task_access_denied" and (analysis := (row.storyboard_interaction or {}).get('analysis')):
             if row.target_type == 'storyboard_division' and 'completed' in analysis:
                 from app.models.directing import StoryboardDraft
                 metadata = row.input_snapshot['task_public_metadata']
@@ -1039,21 +1062,16 @@ class TaskService:
         root = await self._operation_root(budget.operation_root) if budget.operation_root else None
         row = await self._lock(budget.task_id)
         # 原 Worker 在接管后返回时只结算匹配的在途请求。终态和业务写入保持冻结。
-        late = root and row and budget.source_agent and pending is False and budget.responses
-        if (late and row.error_code == 'chapter_request_unknown' and row.worker_instance_id == worker_id
-                and row.storyboard_interaction.get('request_state') == 'pending'):
-            task_budget.account_operation(root, row, budget, False)
-            row.storyboard_interaction = dict(row.storyboard_interaction, request_state='received',
-                                              budget_usage=budget.usage, late_responses=budget.responses)
-            return False
-        if not row or row.status != TaskStatus.running or row.worker_instance_id != worker_id:
+        if not row or row.worker_instance_id != worker_id:
             raise ValueError('章节任务已停止')
-        if row.cancel_requested_at:
-            # 取消只阻断后续执行。已返回的同一在途请求按实结算，不留可供重试的模型内容。
-            if late and row.storyboard_interaction.get('request_state') == 'pending':
-                task_budget.account_operation(root, row, budget, False)
-                row.storyboard_interaction = dict(row.storyboard_interaction, request_state='received',
-                                                  budget_usage=budget.usage)
+        if row.status != TaskStatus.running or row.cancel_requested_at:
+            # 只补原调用的实耗，终态回执和业务内容不变。授权重试也不得复用迟到内容。
+            if (pending is False and budget.current_response and organization is None
+                    and (row.storyboard_interaction or {}).get('request_state') == 'pending'):
+                if root:
+                    task_budget.account_operation(root, row, budget, False)
+                save_usage(row, budget)
+                row.storyboard_interaction.update(request_state='received')
                 row.storyboard_interaction.pop('dispatch_budget', None)
                 return False
             raise ValueError('章节任务已停止')

@@ -963,13 +963,25 @@ function ChapterEditor({
       }
       const followup = independent && previous
         ? { task_id: previous, intent: 'reanalyze_with_new_budget' as const } : undefined
-      const accepted = await confirmAnalysisModel(xStoryboardModel => chapterId && !hasUnsavedChanges
+      const send = (followup: SourceAnalysisRequest['followup']) => confirmAnalysisModel(xStoryboardModel => chapterId && !hasUnsavedChanges
         ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion: analysisSuggestion, ...options, basis_version: options.scope && base?.basis_version } })
         : StudioChaptersService.analyzeChapterDraft({ xStoryboardModel, requestBody: {
           followup, previous_task_id: options.scope && options.scope !== 'full' ? receipt?.task_id : undefined,
           request_id, ...options, suggestion: analysisSuggestion, project_id: projectId, chapter_id: chapterId, draft_id: id, raw_text: rawText,
           source_classifications: classifications, source_explanations: explanations, source_identities: identities,
         } }))
+      const accepted = await send(followup).catch(async error => {
+        if (!(error instanceof ApiError) || error.status !== 409 || error.body?.data?.code !== 'CONFIRM_DUPLICATE_CHARGE') throw error
+        const taskId = error.body.data.target?.task_id
+        if (!taskId || (followup && followup.task_id !== taskId) || !canWrite()) throw error
+        const confirmed = await new Promise<boolean>(resolve => Modal.confirm({
+          title: uiText('分析原文'), content: uiText('模型请求结果未核实，重试可能重复计费，请确认后再重试'),
+          okText: uiText('确认重试'), cancelText: uiText('取消'),
+          onOk: () => resolve(true), onCancel: () => resolve(false),
+        }))
+        if (!confirmed || !canWrite() || pendingSourceRequests.current.analysis !== request) return
+        return send({ task_id: taskId, intent: followup?.intent ?? 'retry', accept_duplicate_charge: true })
+      })
       if (!accepted || !canWrite()) return
       const { data } = accepted
       if (data && pendingSourceRequests.current.analysis === request) delete pendingSourceRequests.current.analysis

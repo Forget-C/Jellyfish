@@ -101,3 +101,49 @@ async def test_draft_first_save_and_copy_validate_destination(api, members):
     assert len((await api.get(url)).json()["data"]["document"]["cards"]) == 1
     assert (await api.put(url, json=command)).status_code == 200
     assert len((await api.get(url)).json()["data"]["document"]["cards"]) == 2
+
+
+async def test_free_canvas_reference_keeps_structure_but_does_not_grant_access(api, members):
+    from tests.test_project_cover_api import PNG
+
+    uploaded = await api.post("files/upload", data={"project_id": "project", "usage_kind": "upload", "source_ref": "origin"},
+                              files={"file": ("poster.png", PNG, "image/png")})
+    key = uploaded.json()["data"]["id"]
+    canvas = (await api.post(ROOT, json={"name": "引用"})).json()["data"]
+    url = ROOT + "/" + canvas["id"]
+    doc = canvas["document"]
+    doc.update(cover_file_id=key, cards=[{"id": "source", "type": "content.image", "file_id": key}])
+    saved = await api.put(url, json=dict(document=doc, expected_revision=0, request_id="select"))
+    assert saved.status_code == 200, saved.text
+    members.operate.clear()
+    assert (await api.get(f"files/{key}/download")).status_code == 200
+    members.read.clear()
+    assert (await api.get(f"files/{key}/download")).status_code == 404
+    assert (await api.get(url)).json()["data"]["document"]["cards"][0]["file_id"] == key
+    assert (await api.get(ROOT)).json()["data"]["items"][0].get("cover_file_id") is None
+    members.read.add("project")
+    assert (await api.get(ROOT)).json()["data"]["items"][0]["cover_file_id"] == key
+
+
+async def test_member_can_prepare_and_reopen_frame_only_in_own_storage(api, members, tmp_path):
+    import subprocess
+
+    members.tenant = "frames"
+    clip = tmp_path / "clip.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=32x24:r=10:d=0.2",
+                    "-c:v", "libx264", str(clip)], check=True)
+    uploaded = await api.post("files/upload", files={"file": ("clip.mp4", clip.read_bytes(), "video/mp4")})
+    key = uploaded.json()["data"]["id"]
+    canvas = (await api.post(ROOT, json={"name": "自制"})).json()["data"]
+    url = ROOT + "/" + canvas["id"]
+    doc = canvas["document"]
+    doc.update(cards=[{"id": "source", "type": "content.video", "file_id": key}])
+    saved = await api.put(url, json=dict(document=doc, expected_revision=0, request_id="select"))
+    assert saved.status_code == 200, saved.text
+    request = dict(request_id="extract", source_card_id="source", source_file_id=key, at_ms=0)
+    frame = await api.post(url + "/video-frames", json=request)
+    assert frame.status_code == 200, frame.text
+    path = f'files/{frame.json()["data"]["file_id"]}/download'
+    assert (await api.get(path)).content.startswith(b"\x89PNG")
+    members.user = "other"
+    assert (await api.get(path)).status_code == 404

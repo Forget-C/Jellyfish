@@ -74,10 +74,10 @@ async def _readable(checks, context, material, model, lock):
     if not file or file.type != material.modality:
         return False
     if material.modality == 'image':
-        return supports_check_image(model) and bool(await load_private_image(file.storage_key))
+        return supports_check_image(model) and bool(await load_private_image(checks.db.access.storage, file.storage_key))
     if not supports_check_video(model):
         return False
-    clip = await load_private_video_sequence(file.storage_key, include_audio=False)
+    clip = await load_private_video_sequence(checks.db.access.storage, file.storage_key, include_audio=False)
     if clip:
         material.duration_ms = clip.end_ms - clip.start_ms
     return bool(clip)

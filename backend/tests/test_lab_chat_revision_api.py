@@ -42,7 +42,7 @@ async def test_revise_original_video_in_same_turn(canvas_client, monkeypatch, co
             tid, fid = uuid4().hex, uuid4().hex
             originals.append(fid)
             db.add(FileItem(id=fid, type='video', name=f'Shot {i}', storage_key=fid))
-            db.add(Task(id=tid, kind='video_generation', status='succeeded', target_type='experiment_session',
+            db.add(Task(id=tid, initiator_user_id='admin', operation_source='user', kind='video_generation', status='succeeded', target_type='experiment_session',
                         target_id=sid, input_snapshot={'model_id': 'canvas-video', 'model_name': 'viduq2',
                         'execution_prompt': f'original camera move {i}', 'operation_input': {
                             'kind': 'video_generation', 'seconds': 4, 'ratio': '9:16'}}))
@@ -220,7 +220,7 @@ async def test_historical_video_analysis_checks_main_model_capability(canvas_cli
             'native_streaming': {'declaration': 'unsupported'}}
         db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
         db.add(FileItem(id=file_id, type='video', name='Shot', storage_key=file_id))
-        db.add(Task(id=task_id, kind='video_generation', status='succeeded', target_type='experiment_session',
+        db.add(Task(id=task_id, initiator_user_id='admin', operation_source='user', kind='video_generation', status='succeeded', target_type='experiment_session',
                     target_id=sid, input_snapshot={'operation_input': {'kind': 'video_generation', 'ratio': '9:16'}}))
         await db.flush()
         db.add(TaskOutput(task_id=task_id, ordinal=0, file_id=file_id))
@@ -255,7 +255,7 @@ async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, mo
         }
         db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
         db.add(FileItem(id=file_id, type='image', name='参考图', storage_key=file_id))
-        db.add(Task(id=task_id, kind='image_generation', status='succeeded', target_type='experiment_session',
+        db.add(Task(id=task_id, initiator_user_id='admin', operation_source='user', kind='image_generation', status='succeeded', target_type='experiment_session',
                     target_id=sid, input_snapshot={'operation_input': {'kind': 'image_generation'}}))
         await db.flush()
         db.add(TaskOutput(task_id=task_id, ordinal=0, file_id=file_id))

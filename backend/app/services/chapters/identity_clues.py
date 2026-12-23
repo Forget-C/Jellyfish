@@ -79,11 +79,13 @@ async def project_matches(budget, project_id, query):
     """仅取命中的称谓条件及其正反证据，不返回整份项目档案。"""
     if project_id != budget.project_id or not budget.verify:
         return dict(status='无权访问')
-    access = await budget.verify()
-    async with access.session() as db:
+
+    async def read(db):
         if not await allows_story(db, project_id, "read"):
             return dict(status='无权访问')
         return await lookup_project(db, project_id, query)
+
+    return await budget.verify(read)
 
 
 async def lookup_project(db, project_id, query, *, lock=False):
@@ -160,17 +162,15 @@ class IdentityClues:
 
     def current(self):
         """在下一次外发或修正前重读，复核不新增模型请求。"""
-        async def verify():
-            access = await self.llm.budget.verify()
-            async with access.session() as db:
-                try:
-                    return await current_clues(db, self.inputs.clue_project, self.checks)
-                except (HTTPException, PermissionUnavailable) as exc:
-                    from app.services.llm.task_dispatch import DispatchDenied
-                    if isinstance(exc, PermissionUnavailable):
-                        raise DispatchDenied("task_access_unavailable", "暂时无法核实故事资料权限") from exc
-                    raise DispatchDenied() from exc
-        return not self.checks or asyncio.run_coroutine_threadsafe(verify(), self.llm.loop).result()
+        async def read(db):
+            try:
+                return await current_clues(db, self.inputs.clue_project, self.checks)
+            except HTTPException as exc:
+                from app.services.llm.task_dispatch import DispatchDenied
+                raise DispatchDenied() from exc
+
+        return not self.checks or asyncio.run_coroutine_threadsafe(
+            self.llm.budget.verify(read), self.llm.loop).result()
 
     def observe(self, messages):
         """压缩后按实际可见的工具消息重新计算。"""

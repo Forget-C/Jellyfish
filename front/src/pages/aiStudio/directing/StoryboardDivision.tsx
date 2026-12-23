@@ -133,19 +133,19 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
           timer = setTimeout(poll, 1000)
           return
         }
-        if (data.status === 'failed') {
-          const latest = await openDivision(projectId, chapterId, initial.id)
-          if (!active) return
-          if (latest.revision === initial.revision) onUpdate({ ...initial, adopted_understanding: latest.adopted_understanding })
-        }
         if (data.status === 'succeeded') {
           setScenes(data.candidates)
           setNotes(data.source_notes)
         } else if (data.status === 'failed') {
-          const receipt = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: data.task_id })
+          const [latest, receipt] = await Promise.all([
+            openDivision(projectId, chapterId, initial.id),
+            FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: data.task_id }),
+          ])
           if (!active) return
           if (receipt.data?.error_code === 'chapter_model_changed') setModelError(receipt.data.error ?? '')
           setUnconfirmed(receipt.data?.error_code === 'chapter_request_unknown')
+          // 父级更新会重启轮询，须先取得原请求回执再同步补分析。
+          if (latest.revision === initial.revision) onUpdate({ ...initial, adopted_understanding: latest.adopted_understanding })
         }
       } catch (cause) {
         if (active) { setError(apiErrorMessage(cause)); setAnalysis(undefined) }
@@ -159,8 +159,17 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     setSaving(true)
     setError('')
     const request = { xStoryboardWindow, projectId, chapterId, draftId: initial.id,
+      acceptDuplicateChargeFor: unconfirmed ? analysis?.task_id : undefined,
       requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes, source_notes: notes, stage: 'division' as const } }
     try {
+      if (unconfirmed) {
+        const confirmed = await new Promise<boolean>(resolve => Modal.confirm({
+          zIndex: 2200, title: uiText("重试划分"), content: uiText("划分结果未核实，重试可能重复计费"),
+          okText: uiText("确认重试"), cancelText: uiText("取消"),
+          onOk: () => resolve(true), onCancel: () => resolve(false),
+        }))
+        if (!confirmed) return
+      }
       const receipt = await withModel(async xStoryboardModel => {
         try {
           return await StudioChaptersService.submitStoryboardDivisionAnalysis({ ...request, xStoryboardModel })

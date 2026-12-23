@@ -112,7 +112,6 @@ def test_search_restart(point):
 
 def test_extension_during_takeover():
     from .test_mysql_replay import race
-    from .test_admission import execute
 
     release = Event()
 
@@ -155,13 +154,17 @@ def test_extension_during_takeover():
         finally:
             release.set()
         assert old.wait(timeout=15) == 83
-        child = execute(client, worker, client.post(endpoint, json=body))
-        assert child['status'] == 'succeeded'
+        retry = client.post(endpoint, json=body).raise_for_status().json()['data']['task_id']
+        path = '/api/v1/film/tasks/' + retry
+        wait_for(worker, lambda: get(path + '/status')['stage'] == 'awaiting_source_answer')
+        child = get(path + '/result')
+        # 原额度已经用完。补核回执不允许采用迟到正文，也不自动追加。
+        assert child['status'] == 'running' and child['result']['pending']['resource'] == 'requests'
         assert len(receipts) == 2
-
-        assert child['result']['events'] == get(CHAPTER)['understanding']['events']
+        assert not (get(CHAPTER)['understanding'] or {}).get('events')
         assert get(task + '/result')['result'] == failed['result']
-        assert execute(client, worker, client.post(endpoint, json=body)) == child
+        assert client.post(endpoint, json=body).raise_for_status().json()['data']['task_id'] == retry
+        assert get(path + '/result') == child
         assert len(receipts) == 2
         for scope in ('task', 'operation'):
             pending = held[scope]

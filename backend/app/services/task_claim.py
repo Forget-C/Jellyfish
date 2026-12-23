@@ -14,7 +14,9 @@ from app.core.permissions import PermissionPolicy, PermissionUnavailable
 from app.core.tenant_access import TenantAccess, TenantSession
 from app.models.studio import Chapter
 from app.models.task import Task
-from app.services.task_service import TaskService, require_task_access, utcnow
+from app.services.task_service import (
+    AWAITING_SOURCE, AWAITING_STORYBOARD_ANSWER, TaskService, require_task_access, utcnow,
+)
 
 
 def scheduler_session(engine, tenant_id):
@@ -58,6 +60,22 @@ class TaskClaim:
                 self.task_id, self.worker_id, poll=self.poll, previous=owner.worker_instance_id, denied=denied,
             )
 
+    async def _restore(self, owner, identities, policy):
+        if not owner.initiator_user_id or owner.operation_source not in {s.value for s in OperationSource}:
+            raise MissingIdentity
+        principal = await identities.resolve(tenant_id=self.tenant_id, user_id=owner.initiator_user_id)
+        if (principal.membership.tenant_id != self.tenant_id or
+                principal.user.user_id != owner.initiator_user_id):
+            raise InvalidMembership
+        access = TenantAccess(principal, self.engine, policy=policy, execution=(self.task_id, self.worker_id))
+        async with access.session() as db:
+            await require_task_access(db, owner.project_id, task_id=self.task_id)
+            if owner.target_type == "chapter_idea" and (
+                not owner.project_id or not owner.target_id or await db.scalar(select(Chapter.id).where(Chapter.id == owner.target_id))
+            ):
+                raise InvalidMembership
+        return access
+
     async def recover(self, identities: IdentityProvider, policy: PermissionPolicy, timeout: int):
         """恢复原用户及租户。明确拒绝不复活，暂时故障按原期限留队重查。"""
         async with scheduler_session(self.engine, self.tenant_id) as db, db.begin():
@@ -65,19 +83,7 @@ class TaskClaim:
         if owner is None:
             return None
         try:
-            if not owner.initiator_user_id or owner.operation_source not in {s.value for s in OperationSource}:
-                raise MissingIdentity
-            principal = await identities.resolve(tenant_id=self.tenant_id, user_id=owner.initiator_user_id)
-            if (principal.membership.tenant_id != self.tenant_id or
-                    principal.user.user_id != owner.initiator_user_id):
-                raise InvalidMembership
-            access = TenantAccess(principal, self.engine, policy=policy, execution=(self.task_id, self.worker_id))
-            async with access.session() as db:
-                await require_task_access(db, owner.project_id, task_id=self.task_id)
-                if owner.target_type == "chapter_idea" and (
-                    not owner.project_id or not owner.target_id or await db.scalar(select(Chapter.id).where(Chapter.id == owner.target_id))
-                ):
-                    raise InvalidMembership
+            access = await self._restore(owner, identities, policy)
             async with access.session() as db, db.begin():
                 if self.poll:
                     taken = await TaskService(db).claim_poll(self.task_id, self.worker_id, owner.worker_instance_id)
@@ -95,3 +101,47 @@ class TaskClaim:
             raise
         await self._stop(owner, False)
         return None
+
+    async def recheck_wait(self, identities, policy):
+        """无活动执行者的待答项只检查归属；答复已经生效时不再处置。"""
+        waiting = (
+            Task.id == self.task_id, Task.status == "running", Task.worker_instance_id.is_(None),
+            Task.stage.in_((AWAITING_SOURCE, AWAITING_STORYBOARD_ANSWER)),
+        )
+        async with scheduler_session(self.engine, self.tenant_id) as db:
+            owner = (await db.execute(select(
+                Task.initiator_user_id, Task.project_id, Task.operation_source, Task.target_type,
+                Task.target_id, Task.event_cursor,
+            ).where(*waiting))).one_or_none()
+        if owner is None:
+            return
+        try:
+            await self._restore(owner, identities, policy)
+        except (IdentityUnavailable, PermissionUnavailable):
+            return
+        except (MissingIdentity, InvalidMembership, UnknownUser, HTTPException):
+            async with scheduler_session(self.engine, self.tenant_id) as db, db.begin():
+                row = await db.scalar(select(Task).where(
+                    *waiting, Task.event_cursor == owner.event_cursor,
+                ).with_for_update())
+                if row:
+                    await TaskService(db).finish(row.id, error_code="task_access_denied",
+                                                 error="任务执行资格已失效")
+
+
+async def recheck_waiting(worker, after):
+    """每轮顺序检查一个无租期的待答项，避免长期等待阻塞新工作。"""
+    async with worker.sessions() as db:
+        engine = db.bind
+        stmt = select(Task.id, Task.tenant_id).where(
+            Task.tenant_id.is_not(None), Task.worker_instance_id.is_(None), Task.status == "running",
+            Task.stage.in_((AWAITING_SOURCE, AWAITING_STORYBOARD_ANSWER)),
+        ).order_by(Task.id).limit(1)
+        if after:
+            stmt = stmt.where(Task.id > after)
+        candidate = (await db.execute(stmt)).one_or_none()
+    if candidate:
+        claim = TaskClaim(engine, candidate.tenant_id, candidate.id, worker.worker_id, False)
+        await claim.recheck_wait(worker.identity_provider, worker.policy)
+        return candidate.id
+    return None

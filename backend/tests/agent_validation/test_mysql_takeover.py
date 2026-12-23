@@ -133,7 +133,7 @@ def test_late_unconfirmed_request():
         assert release.wait(30)
         return json.dumps(candidate(), ensure_ascii=False)
 
-    with workload(iter([(delayed, 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter([(delayed, 'stop'), (json.dumps(candidate(), ensure_ascii=False), 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
                   provider_handler=measured, mysql=True) as (client, _, receipts, launch):
         task, get = submit(client, interactive=True)
         before = get(CHAPTER)
@@ -148,7 +148,9 @@ def test_late_unconfirmed_request():
             release.set()
         assert old.wait(timeout=10) == 82
         assert len(receipts) == 1 and receipts[0]['http'] == 200
-        assert get(task + '/result') == result and get(CHAPTER) == before
+        settled = get(task + '/result')
+        assert settled['result'] == result['result'] and get(CHAPTER) == before
+        assert settled['usage']['stages']['initial']['output_tokens'] == 75
         assert result['error_code'] == 'chapter_request_unknown'
         report = result['result']['budget']
         assert report['pending_output'] > 0 and report['task']['used']['requests'] == 1
@@ -166,10 +168,10 @@ def test_late_unconfirmed_request():
         final_result = get(task + '/result')
         for key in ('task_id', 'status', 'stage', 'error_code', 'result'):
             assert final_result[key] == result[key]
-        assert len(receipts) == 1
+        assert len(receipts) == 2
         for scope in ('task', 'operation'):
             assert report[scope]['unknown']['output'] > 0
             final = recovered['result']['budget'][scope]
             assert final['unknown'] == dict(input=0, output=0)
             settled = final['settled']
-            assert (settled['requests'], settled['input'], settled['output']) == (1, 240, 75)
+            assert (settled['requests'], settled['input'], settled['output']) == (2, 480, 150)

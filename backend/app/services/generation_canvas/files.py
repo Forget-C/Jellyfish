@@ -16,6 +16,7 @@ from app.schemas.common import Pagination
 from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.generation_canvas.file_usage import current_file_usage
 from app.services.generation_canvas.store import CanvasStore
+from app.services.studio.file_access import file_condition
 from app.services.studio.file_scope import FREE_CANVAS_MCP, project_private_file_ids
 from app.services.studio.files import thumbnail_url
 from app.services.task_service import CANVAS_MEDIA_PROCESSING
@@ -87,7 +88,7 @@ async def _matching_files(db: AsyncSession, canvas: GenerationCanvas, *, media_t
     files = []
     for offset in range(0, len(file_ids), 1000):
         files.extend(await db.scalars(select(FileItem).where(
-            FileItem.id.in_(file_ids[offset:offset + 1000]),
+            FileItem.id.in_(file_ids[offset:offset + 1000]), await file_condition(db),
             FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None),
         )))
     candidates = [file for file in files if (media_type is None or file.type == media_type)

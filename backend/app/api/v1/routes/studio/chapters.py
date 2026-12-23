@@ -431,9 +431,11 @@ async def deliver_chapter_storyboard(chapter_id: str, project_id: str, draft_id:
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/analysis', operation_id='submit_storyboard_division_analysis')
 async def submit_storyboard_division_analysis(chapter_id: str, project_id: str, draft_id: UUID,
-        body: storyboards.DivisionEdit, db: AsyncSession = Depends(model_retry_db, scope="function")) -> ApiResponse[TaskCreatedRead]:
+        body: storyboards.DivisionEdit, db: AsyncSession = Depends(model_retry_db, scope="function"),
+        accept_duplicate_charge_for: str | None = Query(default=None, min_length=1, max_length=64,
+            description='明确接受该次未核实划分任务的重复计费风险')) -> ApiResponse[TaskCreatedRead]:
     """受理本次草稿的智能划分。"""
-    return success_response(await draft_analysis.submit_analysis(db, project_id, chapter_id, draft_id, body))
+    return success_response(await draft_analysis.submit_analysis(db, project_id, chapter_id, draft_id, body, accept_duplicate_charge_for))
 
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/analysis', operation_id='storyboard_division_analysis')

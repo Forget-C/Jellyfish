@@ -6,7 +6,6 @@ import subprocess
 from io import BytesIO
 from tempfile import TemporaryFile
 
-from app.core import storage
 from app.core.contracts.storage import StorageFailure
 from app.models.studio import FileItem
 from app.models.types import FileType
@@ -72,16 +71,16 @@ class CanvasVideoFrames:
         target = {'card_id': body.source_card_id}
         at_ms = body.at_ms
         card = _frame_card(canvas_id, body, result_set_id, at_ms) if at_ms is not None else None
+        video = await require_available_file(self.db, file_id=body.source_file_id, lock=False, expected_type='video')
         if card and await self.db.get(FileItem, card.file_id) is not None:
             await require_available_file(self.db, file_id=card.file_id, lock=False, expected_type='image')
             return card
 
-        video = await require_available_file(self.db, file_id=body.source_file_id, lock=False, expected_type='video')
         source_key = video.storage_key
         # End the read transaction before I/O. The final transaction takes the current canvas lock.
         await self.db.rollback()
         try:
-            content = await storage.storage_backend.download_file(key=source_key)
+            content = await self.db.access.storage.download_file(key=source_key)
             if card is None:
                 frame, at_ms = await asyncio.to_thread(extract_boundary_frame, content, 0, None, 'end')
                 card = _frame_card(canvas_id, body, result_set_id, at_ms)
@@ -90,7 +89,7 @@ class CanvasVideoFrames:
             file_id = card.file_id
             frame_key = f'files/{file_id}.png'
             # Matching requests target the same immutable source and decode the same PNG.
-            await storage.storage_backend.upload_file(key=frame_key, data=BytesIO(frame), content_type='image/png')
+            await self.db.access.storage.upload_file(key=frame_key, data=BytesIO(frame), content_type='image/png')
         except ValueError as error:
             raise diagnostic('FRAME_EXTRACTION_FAILED', str(error), target) from error
         except (OSError, StorageFailure, subprocess.SubprocessError) as error:
@@ -105,7 +104,8 @@ class CanvasVideoFrames:
         video = await require_available_file(self.db, file_id=body.source_file_id, expected_type='video')
         if video.storage_key != source_key:
             raise diagnostic('INVALID_FRAME_SOURCE', '视频来源已变化，请重新选择', target)
-        await create_and_refresh(self.db, FileItem(id=file_id, type=FileType.image, name=f'frame-{at_ms}',
+        await create_and_refresh(self.db, FileItem(id=file_id, owner_user_id=self.db.access.principal.user.user_id if self.project_id is None else None,
+                        type=FileType.image, name=f'frame-{at_ms}',
             content_type='image/png', size_bytes=len(frame), tags=[], storage_key=frame_key))
         await upsert_file_usage(self.db, file_id=file_id, project_id=self.project_id, chapter_id=None,
                                usage_kind='generation_upload', source_ref=f'{canvas_id}:media:{body.source_card_id}')

@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * 单场取消携带任务身份，批量停止仅取消尚未开工的场次。
+ * 单场取消携带任务身份，停止后续只收回本人的等待授权。
  */
 export type StopGeneration = {
     revision: number;

@@ -288,7 +288,7 @@ export function GenerationCanvasWorkspace({
             </>
             return <>
               {renderCanvasManagement ? renderCanvasManagement(management, focusMenu, records) : records}
-              {!uncreated && <span role="status" aria-label={uiText("运行连接")}>{runtime.connection === 'connected' ? uiText("运行事件已连接") : runtime.connection === 'connecting' ? uiText("正在连接运行事件") : uiText("运行连接恢复中，保留已接收内容")}</span>}
+              {!uncreated && <span role="status" aria-label={uiText("运行连接")}>{runtime.connection === 'denied' ? uiText("无法继续读取运行事件，请重新打开画布") : runtime.connection === 'connected' ? uiText("运行事件已连接") : runtime.connection === 'connecting' ? uiText("正在连接运行事件") : uiText("运行连接恢复中，保留已接收内容")}</span>}
             </>
           }}
         </CanvasToolbarMenu>

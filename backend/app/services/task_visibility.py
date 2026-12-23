@@ -66,7 +66,8 @@ async def task_reads(db: TenantAsyncSession, rows) -> dict[str, TaskRead]:
                 if parent and parent.id == project:
                     existing[project] = parent.created_at
         elif row.target_type == "experiment_session":
-            if row.session_owner != principal.user.user_id:
+            if not row.session_owner or (row.session_owner != principal.user.user_id
+                                         and not (owner and principal.membership.is_tenant_admin)):
                 continue
         elif row.target_type in _SOURCE_REQUIRED:
             source = sources.get(row.id)
