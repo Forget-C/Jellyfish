@@ -123,6 +123,8 @@ def test_cannot_relabel_missing_owner():
 
 
 @pytest.mark.parametrize('change,reason', [
+    pytest.param(dict(features=[dict(kind='行为', detail='偷听', purpose='剧情', duration='瞬时')]),
+                 '补交参与者不能新增特征', id='features'),
     (dict(name='林渡'), '补交参与者与已有身份重复'),
     (dict(name='访客'), '参与者缺少本事件原文依据'),
     (dict(role='接收方'), '补充拥有关系不能新增动作职责'),

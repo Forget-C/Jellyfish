@@ -107,12 +107,15 @@ class EventTools:
             participant = EventParticipant.model_validate(value)
         except ValidationError as error:
             return '角色结构错误：' + '、'.join('.'.join(map(str, e['loc'])) for e in error.errors())
+        if participant.features:
+            return '补交参与者不能新增特征'
         for issue in issues:
             for side, reason in issue.reasons.items():
                 if reason == '本事件缺少参与者' and issue.link[side] == (participant.ref or participant.name):
-                    if issue.link.get('kind') == 'owns' and side == 'subject':
-                        return _missing_owner_error(participant, event)
-                    if issue.link.get('kind') == '所属' and side == 'target' and participant.role != '所有者':
+                    kind = issue.link.get('kind')
+                    if kind in ('owns', 'keeps') and side == 'subject':
+                        return _missing_subject_error(participant, event, kind)
+                    if kind == '所属' and side == 'target' and participant.role != '所有者':
                         return '所属变更缺少复核依据'
                     return None
         return '超出未决关系修正范围'
@@ -196,9 +199,10 @@ class EventTools:
             raise DirectingOutputError('候选结构或原文定位未通过') from error
 
 
-def _missing_owner_error(participant, event):
+def _missing_subject_error(participant, event, kind):
     if participant.role != '仅被谈论':
-        return '补充拥有关系不能新增动作职责'
+        relation = '拥有' if kind == 'owns' else '保管'
+        return f'补充{relation}关系不能新增动作职责'
     if participant.name not in event.excerpt:
         return '参与者缺少本事件原文依据'
     # 同一处提及不能换用新引用再补一次。

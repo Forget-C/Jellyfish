@@ -825,11 +825,6 @@ class TaskService:
             if deliver is not None:
                 await deliver(self.db, row)
             status = TaskStatus.succeeded
-        state = row.storyboard_interaction or {}
-        if (status == TaskStatus.cancelled and budget and budget.task_id == row.id
-                and budget.source_agent and state.get('request_state') == 'pending'):
-            # 取消阻止了回包结算。沿用发送时落盘的在途占用，不能再叠加内存中的回包用量。
-            budget.usage = deepcopy(state['budget_usage'])
         save_usage(row)
         if editor_usage := active_editor_usage.get():
             if receipt := editor_usage.receipt(row.id, row.kind):
