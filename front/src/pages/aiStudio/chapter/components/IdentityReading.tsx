@@ -1,28 +1,58 @@
-import { Button, Modal } from 'antd'
+import { Button, Input, Modal } from 'antd'
 import { useState } from 'react'
 import { useUiText } from '../../../../uiText'
 import catalog from '../../storyFields.json'
 
+const dimensions = { speaker: '说话人', relationship: '关系', time: '时间', place: '地点', stage: '剧情阶段' }
+type Alias = {
+  excerpt: string
+  start: number
+  end: number
+  conditions: Partial<Record<keyof typeof dimensions, string>>
+  needs_review?: boolean
+}
 type Basis = { unit: number; excerpt: string; reason: string }
 export type IdentityReading = {
   complete: boolean
-  identities: (Basis & { id: string; name: string; attributes: { kind: keyof typeof catalog.kinds | null } })[]
+  identities: (Basis & { id: string; name: string; attributes: { kind: keyof typeof catalog.kinds | null }; aliases?: Alias[] })[]
   empty?: Basis[]
 }
 
 /** 自动判断单独查阅，不能当成人工确认。 */
 export function IdentityRoster({ reading }: { reading: IdentityReading }) {
   const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const [conditions, setConditions] = useState('')
   const t = useUiText()
+  const matches = (text: string) => text.toLowerCase().includes(search.trim().toLowerCase())
+  const describe = (alias: Alias) => (Object.keys(dimensions) as (keyof typeof dimensions)[])
+    .filter(key => alias.conditions[key]).map(key => t(dimensions[key]) + ' ' + alias.conditions[key]).join(' · ')
+  const visible = reading.identities.filter(row => {
+    const named = matches(row.name)
+    return (!conditions.trim() && named) || row.aliases?.some(alias =>
+      !alias.needs_review && (named || matches(alias.excerpt))
+      && describe(alias).toLowerCase().includes(conditions.trim().toLowerCase()))
+  })
   return <>
     <Button onClick={() => setOpen(true)}>{t('自动身份')} {reading.identities.length}</Button>
     <Modal open={open} title={t('全文身份初判')} onCancel={() => setOpen(false)}
       footer={<Button onClick={() => setOpen(false)}>{t('关闭清单')}</Button>}>
       <p>{t(reading.complete ? '自动判断，未经人工确认' : '待更新')}</p>
-      {reading.identities.map(row => <p key={row.id}>
-        {row.name} · {t(row.attributes.kind ? catalog.kinds[row.attributes.kind] : '待定')} ·
-        #{row.unit}「{row.excerpt}」 · {row.reason}
-      </p>)}
+      {!!reading.identities.length && <>
+        <Input allowClear aria-label={t('搜索姓名或称谓')} placeholder={t('搜索姓名或称谓')}
+          value={search} onChange={event => setSearch(event.target.value)} />
+        <Input allowClear aria-label={t('筛选适用条件')} placeholder={t('筛选适用条件')}
+          value={conditions} onChange={event => setConditions(event.target.value)} />
+        <p>{t(visible.length ? '仅供候选，当前位置所指待核对' : '没有匹配的故事身份')}</p>
+      </>}
+      {visible.map(row => <article key={row.id}>
+        <p>{row.name} · {t(row.attributes.kind ? catalog.kinds[row.attributes.kind] : '待定')} ·
+          #{row.unit}「{row.excerpt}」 · {row.reason}</p>
+        {row.aliases?.map((alias, index) => <p key={index}>
+          「{alias.excerpt}」 · {alias.needs_review ? t('待更新') :
+            t('第 {{start}}–{{end}} 字', { start: alias.start + 1, end: alias.end })} {describe(alias)}
+        </p>)}
+      </article>)}
       {reading.empty?.map(row => <p key={row.unit}>#{row.unit}「{row.excerpt}」 · {row.reason}</p>)}
     </Modal>
   </>

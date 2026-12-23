@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+from typing import Literal
 from uuid import uuid4
 
 from langchain.agents.middleware import ModelResponse, wrap_model_call
@@ -12,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.contracts.source_analysis import AnalysisResult
 from app.core.story_attributes import validate
+from app.schemas.source_explanations import PRONOUNS
 from app.services.chapters.analysis_scope import automatic_classification, covered, restrict
 from app.services.chapters.source_agent import SearchArgs
 from app.services.chapters.source_evidence import Evidence
@@ -21,11 +23,21 @@ from app.services.generation_canvas.assistant_skills import skill_catalog
 from app.services.story_facts.source_units import source_units
 
 
-class Citation(BaseModel):
+class Quote(BaseModel):
     """模型只给原文出处，业务建立引用。"""
     model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
     unit: int = Field(ge=1)
     excerpt: str = Field(min_length=1)
+
+
+class Alias(Quote):
+    """稳定称谓可在单元内重复。出现序号从一开始。"""
+    occurrence: int | None = Field(None, ge=1)
+    conditions: dict[Literal['speaker', 'relationship', 'time', 'place', 'stage'], str] = {}
+
+
+class Citation(Quote):
+    """身份及空清单均需说明依据。"""
     reason: str = Field(min_length=1)
 
 
@@ -33,6 +45,7 @@ class Candidate(Citation):
     """建立身份须有名称与共用类型。"""
     name: str = Field(min_length=1)
     attributes: dict
+    aliases: list[Alias] = []
 
 
 class Roster(BaseModel):
@@ -46,7 +59,13 @@ def locate(text, spans, row):
     """单元内逐字还原绝对坐标，重复引文不能猜位置。"""
     left, right = spans[row.unit - 1]
     start = text.find(row.excerpt, left, right)
-    if start < 0 or text.find(row.excerpt, start + 1, right) >= 0:
+    occurrence = row.occurrence if isinstance(row, Alias) else None
+    if occurrence:
+        for _ in range(1, occurrence):
+            if start < 0:
+                break
+            start = text.find(row.excerpt, start + 1, right)
+    if start < 0 or (not occurrence and text.find(row.excerpt, start + 1, right) >= 0):
         raise ValueError('引文不能唯一定位')
     return dict(row.model_dump(), start=start, end=start + len(row.excerpt))
 
@@ -92,7 +111,11 @@ def verify_roster(inputs, spans, roster):
         if (set(row.attributes) & {'aliases', 'display_name'}
                 or validate(dict(row.attributes, display_name=row.name)).errors):
             raise ValueError('身份属性不符')
-        rows.append(dict(locate(inputs.raw_text, spans, row), id=str(uuid4()), source='automatic'))
+        if any(alias.excerpt in PRONOUNS or not all(alias.conditions.values()) for alias in row.aliases):
+            raise ValueError("称谓不能是代词，适用条件不能留空")
+        item = dict(locate(inputs.raw_text, spans, row), id=str(uuid4()), source='automatic')
+        item['aliases'] = [locate(inputs.raw_text, spans, alias) for alias in row.aliases]
+        rows.append(item)
     # 仅复用同一出处、同一名称的唯一标识。缺失旧判断不能自动删档。
     for previous in prior:
         matches = [row for row in rows if all(row[k] == previous[k] for k in ('start', 'end', 'name'))]
