@@ -1660,13 +1660,15 @@ if __name__ == '__main__':
         app.dependency_overrides[get_permission_policy] = BrowserPolicy
         app.dependency_overrides[get_identity_provider] = BrowserIdentity
     if os.getenv('STORY_ACCESS_TEST'):
-        from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
+        from app.api.permissions import get_permission_policy
+        from app.core.permissions import SingleUserPermissionPolicy
 
-        def authorized_story(project_id: str):
-            if project_id == control.get('denied_story_project'):
-                return StoryAccess(project_id, read=False)
-            return story_access(project_id)
+        class StoryPolicy(SingleUserPermissionPolicy):
+            async def allows(self, principal, action, resource):
+                if resource.kind == 'story' and resource.project_id == control.get('denied_story_project'):
+                    return False
+                return await super().allows(principal, action, resource)
 
-        app.dependency_overrides[story_access] = authorized_story
+        app.dependency_overrides[get_permission_policy] = StoryPolicy
     uvicorn.run(app, host='127.0.0.1', port=int(os.environ.get('CANVAS_BROWSER_PORT', '8276')),
                 timeout_graceful_shutdown=5)
