@@ -13,9 +13,11 @@ type Alias = {
   needs_review?: boolean
 }
 type Basis = SourceSpan & { needs_review?: boolean; unit: number; excerpt: string; reason: string }
+type StoryRole = Basis & { id: string; name: string; scope: string; traits: string[] }
 export type IdentityReading = {
   complete: boolean
-  identities: (Basis & { id: string; evidence?: Basis[]; aliases?: Alias[]; name: string; attributes: { kind: keyof typeof catalog.kinds | null } })[]
+  identities: (Basis & { id: string; roles?: StoryRole[]; role_questions?: Basis[]
+    evidence?: Basis[]; aliases?: Alias[]; name: string; attributes: { kind: keyof typeof catalog.kinds | null } })[]
   empty?: Basis[]
   questions?: Basis[]
 }
@@ -58,6 +60,11 @@ export function IdentityRoster({ reading, locate }: { reading: IdentityReading; 
       </>}
       {visible.map(row => <article key={row.id}>
         <p>{row.name} · {t(row.attributes.kind ? catalog.kinds[row.attributes.kind] : '待定')} · {citation(row)}</p>
+        {row.roles?.map(role => <section key={role.id}>
+          <strong>{role.name}</strong> · {role.scope} · {role.traits.length > 0 && role.traits.join('、') + ' · '}
+          {role.needs_review && t('待更新')} {citation(role)}
+        </section>)}
+        {row.role_questions?.map((item, index) => <p key={index}>{t('剧情阶段')} · {t('待核对')} · {citation(item)}</p>)}
         {row.evidence?.map((item, index) => <p key={index}>{citation(item)}</p>)}
         {row.aliases?.map((alias, index) => <p key={index}>
           「{alias.excerpt}」 · {alias.needs_review ? t('待更新') :
