@@ -16,8 +16,9 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
-    if sys.argv[1] == 'takeover' and event == 'return' and value is not None and frame.f_code is BudgetedModel.invoke.__code__:
-        os.kill(os.getpid(), signal.SIGSTOP)
+    if frame.f_code is BudgetedModel.invoke.__code__ and event == 'return' and value is not None:
+        if sys.argv[1] == 'takeover' or (sys.argv[1] == 'edit-takeover' and calls == 2):
+            os.kill(os.getpid(), signal.SIGSTOP)
     if (sys.argv[1] == 'edits' and event == 'call' and frame.f_code.co_name == 'authorize'
             and frame.f_code.co_filename.endswith('/chapters/source_agent.py')):
         call = frame.f_locals['request'].tool_call
@@ -51,7 +52,7 @@ def exit_after_job(frame, event, _value):
 
 
 if __name__ == '__main__':
-    if sys.argv[1] in ('takeover', 'late'):
+    if sys.argv[1] in ('takeover', 'late', 'edit-takeover'):
         # Independent deployment identity for the overlapping Worker processes.
         os.environ.pop('JELLYFISH_DEV_RUNTIME_DIR')
         sys.setprofile(exit_after_job)

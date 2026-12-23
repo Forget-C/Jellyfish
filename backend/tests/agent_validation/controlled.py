@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 import json
+import os
+import signal
 from threading import Event
 from time import monotonic
 from uuid import uuid4
@@ -84,7 +86,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, paused=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False, mysql=False):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, paused=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False, mysql=False, takeover=None):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -107,7 +109,10 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         assert release.wait(30)
         return final(_request) if final else content
 
-    if during:
+    if takeover:
+        assert mysql and not interrupt
+        interrupt = "edit-takeover"
+    if during or takeover:
         final = final_reply
         final_reply = hold
     answers = [*rounds, (final_reply or (after_method if rounds and rounds[-1][1] == 'tool_calls' else content), delivery)]
@@ -182,15 +187,38 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         accepted = client.post(endpoint, json=request)
         assert accepted.status_code == 201, accepted.text
         task = '/api/v1/film/tasks/' + accepted.json()['data']['task_id']
-        if during:
+        if during or takeover:
+            old = worker if takeover else None
             try:
+                if old:
+                    # 旧执行者已收到修正，只有接管者能继续发出结束请求。
+                    wait_for(old, lambda: os.waitpid(old.pid, os.WNOHANG | os.WUNTRACED)[0])
+                    assert len(receipts) == len(rounds) and receipts[-1]['http'] == 200
+                    worker = launch()
+                    interrupt = None
                 wait_for(worker, lambda: len(receipts) == len(rounds) + 1)
                 assert get(task + '/status')['status'] == 'running'
-                during(client, task, before)
+                if during:
+                    during(client, task, before)
                 protected = get(CHAPTER)
                 protected_history = get(CHAPTER + '/history')
+                if old:
+                    if takeover == 'after':
+                        release.set()
+                        wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'cancelled', 'succeeded'})
+                    snapshot = get(task + '/result'), get(CHAPTER), get(CHAPTER + '/history')
+                    old.send_signal(signal.SIGCONT)
+                    assert old.wait(timeout=10) == 82
+                    if takeover == 'after':
+                        assert snapshot == (get(task + '/result'), get(CHAPTER), get(CHAPTER + '/history'))
+                    else:
+                        assert get(task + '/status')['status'] == 'running'
+                        assert snapshot[1:] == (get(CHAPTER), get(CHAPTER + '/history'))
             finally:
                 release.set()
+                if old and old.poll() is None:
+                    old.kill()
+        if during:
             wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'cancelled', 'succeeded'})
             assert len(receipts) == len(rounds) + 1
             if not staged:
