@@ -1,3 +1,4 @@
+import { ChapterIdentityProfile } from './ChapterIdentityProfile'
 import { IdentityEvidence, type EvidenceReading } from './IdentityEvidence'
 import { ReferenceDecision, propagateUncertainty, referenceLabel } from './ReferenceDecision'
 import { useState } from 'react'
@@ -33,13 +34,23 @@ export function SourceIdentities({ reading, identities, raw, span, onChange, loc
   const binding = { ...span, excerpt, needs_review: undefined }
   const allowed = excerpt.trim() && !pronouns.has(excerpt.trim())
   const characters = Array.from(raw)
+  const dependents = new Map<string, NonNullable<SourceIdentity["references"]>>()
+  for (const owner of identities) {
+    for (const ref of owner.references ?? []) {
+      for (const id of [...(ref.targets ?? [owner.id]), ...(ref.excluded ?? [])]) {
+        const list = dependents.get(id) ?? []
+        list.push(ref)
+        dependents.set(id, list)
+      }
+    }
+  }
   const searchLabel = uiText("搜索名称或原文提及")
   return <>
     <Button disabled={disabled || !allowed} onClick={() => {
       if (!span || !allowed) return
       setSearch('')
       setConditions('')
-      onChange([{ id: crypto.randomUUID(), ...span, excerpt, name: excerpt.trim(), mentioned_only: false, source: 'manual' }, ...identities])
+      onChange([{ id: crypto.randomUUID(), ...span, excerpt, name: Array.from(excerpt.trim()).slice(0, 255).join(''), attributes: { kind: null }, mentioned_only: false, source: 'manual' }, ...identities])
     }}>{uiText("以选段建立身份")}</Button>
     {!allowed && <p className="chapter-editor-meta">{uiText("请选择姓名、称谓或可辨认的描述")}</p>}
     <Input allowClear aria-label={searchLabel} placeholder={searchLabel} value={search}
@@ -60,11 +71,12 @@ export function SourceIdentities({ reading, identities, raw, span, onChange, loc
             status={item.name.trim() ? undefined : 'error'}
             onChange={event => { setSearch(''); patch({ name: event.target.value }) }} />
         </label>
+        <ChapterIdentityProfile item={item} dependents={dependents.get(item.id) ?? []} disabled={disabled} update={attributes => patch({ attributes })} />
         <Checkbox checked={item.mentioned_only} disabled={disabled}
           onChange={event => patch({ mentioned_only: event.target.checked })}>{uiText("仅被谈及")}</Checkbox>
         <blockquote>{item.excerpt}</blockquote>
         <Space wrap>
-          {uiText("人工决定")}
+          {located ? uiText("人工决定") : uiText("缺少原文依据，待核对")}
           <Button type="link" disabled={!located} onClick={() => locate(item)}>
             {uiText("第 {{start}}–{{end}} 字", { start: item.start + 1, end: item.end })}
           </Button>

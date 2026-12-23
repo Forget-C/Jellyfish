@@ -2,7 +2,9 @@
 import json
 from hashlib import sha256
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.core import story_attributes
 
 
 SOURCE_POLICY_VERSION = 2
@@ -89,12 +91,25 @@ class SourceIdentity(BaseModel):
     name: str = Field(min_length=1)
     mentioned_only: bool
     source: Literal['manual']
+    attributes: dict[str, str | list[str] | None] = Field(default_factory=dict, exclude_if=lambda v: not v)
     references: list[SourceReference] = Field(default_factory=list, exclude_if=lambda value: not value)
     aliases: list[SourceAlias] = Field(default_factory=list, exclude_if=lambda value: not value)
     start: int = Field(ge=0)
     end: int = Field(gt=0)
     excerpt: str = Field(min_length=1)
     needs_review: bool = Field(default=False, exclude_if=lambda value: not value)
+
+    @field_validator('attributes')
+    @classmethod
+    def validate_attributes(cls, value, info):
+        """历史身份可以没有属性。显式提交时必须指定主类型，null 表示待定。"""
+        for key in ('display_name', 'aliases'):
+            if key in value:
+                raise ValueError(f'{key}: 请使用章节名称或带出处的称谓')
+        result = story_attributes.validate(dict(value, display_name=info.data.get('name', '')))
+        if result.errors:
+            raise ValueError(', '.join(f'{key}: {issue}' for key, issue in result.errors.items()))
+        return value
 
 
 def chapter_basis_version(text: str, items: list[dict] | None, title: str, condensed: str,

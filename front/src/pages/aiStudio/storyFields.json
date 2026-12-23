@@ -1,0 +1,27 @@
+{
+  "kinds": {"person": "人物", "group": "群体或组织", "creature": "生物", "place": "场所", "object": "物件", "other": "其他独立存在"},
+  "fields": {
+    "identification": {"label": "辨识说明", "kinds": [], "multiple": false},
+    "summary": {"label": "简要设定", "kinds": [], "multiple": false},
+    "experiences": {"label": "经历", "kinds": [], "multiple": true},
+    "identifying_traits": {"label": "辨识特征", "kinds": [], "multiple": true},
+    "origin": {"label": "出身", "kinds": ["person"], "multiple": false},
+    "species": {"label": "物种", "kinds": ["person", "creature"], "multiple": false},
+    "occupations": {"label": "职业", "kinds": ["person"], "multiple": true},
+    "personality_traits": {"label": "性格特征", "kinds": ["person"], "multiple": true},
+    "abilities": {"label": "稳定能力", "kinds": ["person", "creature"], "multiple": true},
+    "group_nature": {"label": "群体性质", "kinds": ["group"], "multiple": false},
+    "functions": {"label": "职能", "kinds": ["group"], "multiple": true},
+    "collective_traits": {"label": "集体特征", "kinds": ["group"], "multiple": true},
+    "physiological_traits": {"label": "稳定生理特征", "kinds": ["creature"], "multiple": true},
+    "place_category": {"label": "场所类别", "kinds": ["place"], "multiple": false},
+    "environment_traits": {"label": "固定环境特征", "kinds": ["place"], "multiple": true},
+    "uses": {"label": "用途", "kinds": ["place", "object"], "multiple": true},
+    "model": {"label": "型号", "kinds": ["object"], "multiple": false},
+    "materials": {"label": "材质", "kinds": ["object"], "multiple": true},
+    "markings": {"label": "独特标记", "kinds": ["object"], "multiple": true},
+    "category": {"label": "具体类别描述", "kinds": ["other"], "multiple": false},
+    "existence_mode": {"label": "存在方式", "kinds": ["other"], "multiple": false},
+    "properties": {"label": "特有性质", "kinds": ["other"], "multiple": true}
+  }
+}
