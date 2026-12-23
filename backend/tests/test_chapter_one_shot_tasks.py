@@ -2229,3 +2229,30 @@ async def test_confirm_only_selected_chapter_assignments(chapter_task_client):
     assert (await save_chapter(client, path, json=dict(role_changes=both, source_identities=changed))).status_code == 422
     assert (await save_chapter(client, path, json=dict(role_changes=both))).is_success
     assert [row['owner'] for row in (await client.get(path)).json()['data']['understanding']['confirmations']] == ['甲', '乙']
+
+
+@pytest.mark.asyncio
+async def test_retain_unknown_without_confirming_an_identity(chapter_task_client):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    unresolved = dict(start=2, end=3, excerpt='他', targets=[], certainty='未知', reason='没看清',
+                      evidence=[dict(start=3, end=6, excerpt='没看清')])
+    person = dict(id='a', name='甲', start=0, end=1, excerpt='甲', source='manual', mentioned_only=False,
+                  references=[unresolved])
+    saved = await save_chapter(client, path, json=dict(raw_text='甲说他没看清。', source_identities=[person]))
+    assert saved.is_success, saved.text
+    changes = dict(edits={}, selections=[])
+    options = await client.post(path + '/identity-preview', json=dict(role_changes=changes))
+    identity, unknown = options.json()['data']['evidence']
+    assert identity['kind'] == 'identity'
+    assert unknown['name'] == '未知'
+    changes['selections'] = [unknown['key']]
+    preview = await client.post(path + '/identity-preview', json=dict(role_changes=changes))
+    changes['confirmation'] = preview.json()['data']['confirmation']
+    saved = await save_chapter(client, path, json=dict(role_changes=changes))
+    assert saved.is_success, saved.text
+    data = (await client.get(path)).json()['data']
+    assert data['source_identities'] == [person]
+    retained, = data['understanding']['confirmations']
+    assert retained['kind'] == 'reference'
+    assert retained['evidence'] == unresolved['evidence']
