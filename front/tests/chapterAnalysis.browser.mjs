@@ -175,7 +175,7 @@ try {
   assert.equal(requests, beforePreview + 1)
   await open(/改稿 · 编辑章节/)
   await raw.fill('林渡走来，他坐下。？')
-  assert.ok(await button('分析原文').isEnabled())
+  // 模型能力异步加载，交由 Playwright 等待按钮可用后点击。
   await button('分析原文').click()
   await page.getByText('待核对 1', { exact: true }).waitFor()
   assert.equal((await (await page.request.get(studio + '/chapters/writing')).json()).data.raw_text, '人工改写')
