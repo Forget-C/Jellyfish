@@ -46,7 +46,17 @@ async function check(creating = false) {
   const count = (await send(chapters)).pagination.total
   const raw = page.getByLabel('章节原文', { exact: true })
   const button = (name) => page.getByRole('button', { name, exact: true }).last()
-  await page.goto(origin + '/projects/canvas-project?tab=chapters')
+  const list = origin + '/projects/canvas-project?tab=chapters'
+  const otherInput = '只在另一位操作者本机保存的灯下手稿'
+  if (replay && !creating) {
+    await send(controls, { subject: ['default', 'other'] })
+    await page.goto(list)
+    await button(/灯下 · 编辑章节/).click()
+    await raw.fill(otherInput)
+    await page.getByText(/已暂存到本浏览器/).waitFor()
+    await send(controls, { subject: ['default', 'admin'] })
+  }
+  await page.goto(list)
   if (creating) {
     await button(/新建章节/).click()
     await page.getByRole('radio', { name: creating === 'idea' ? '从创意开始' : '已有章节内容' }).check()
@@ -222,14 +232,18 @@ async function check(creating = false) {
       assert.equal(mismatch.status(), 409)
       // 同一凭据只允许仍有读权的原发起人查回。受控主体仅在独立浏览器服务切换。
       const author = ['default', 'admin']
+      const reportUrl = api + '/api/v1/film/tasks/' + checkId + '/result'
+      const originalReport = (await send(reportUrl)).result
       for (const state of [
         { subject: ['default', 'reader'] }, { subject: ['default', 'other'] },
         { subject: ['next', 'admin'] }, { subject: author, denied_projects: ['canvas-project'] },
       ]) {
         await send(controls, state)
         await unavailable(url)
+        assert.equal((await page.request.get(reportUrl)).status(), 404)
       }
       await send(controls, { subject: author, read_only: true })
+      assert.deepEqual((await send(reportUrl)).result, originalReport)
       assert.deepEqual((await (await page.request.get(url, request)).json()).data, comparison)
       assert.equal((await page.request.post(response.url(), { data: submitted })).status(), 403)
       await send(controls, { subject: author })
@@ -285,6 +299,18 @@ with sqlite3.connect('file:' + sys.argv[1] + '?mode=rw', uri=True) as db:
     const close = async () => {
       await report.getByRole('button', { name: '关闭', exact: true }).last().click()
       await report.waitFor({ state: 'hidden' })
+    }
+    if (!creating) {
+      await send(controls, { subject: ['default', 'other'] })
+      await page.goto(list)
+      await button(/灯下 · 编辑章节/).click()
+      assert.equal(await raw.inputValue(), otherInput)
+      assert.equal(await button('检查结果').count(), 0)
+      await send(controls, { subject: ['default', 'admin'] })
+      await page.goto(list)
+      await button(/灯下 · 编辑章节/).click()
+      await button('检查结果').click()
+      await verify()
     }
     assert.deepEqual(await draftContent(), editing)
     await button('上一处').press('Enter')
