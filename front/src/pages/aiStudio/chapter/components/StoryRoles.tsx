@@ -18,8 +18,12 @@ function blank(owner: Owner): RoleEdit {
 function positions(raw: string, quote: string) {
   const result: number[] = []
   if (!quote) return result
+  let previous = 0
+  let offset = 0
   for (let i = raw.indexOf(quote); i >= 0; i = raw.indexOf(quote, i + 1)) {
-    result.push(Array.from(raw.slice(0, i)).length)
+    offset += Array.from(raw.slice(previous, i)).length
+    result.push(offset)
+    previous = i
   }
   return result
 }
@@ -95,10 +99,10 @@ export function StoryRoles({ owners, groups, draft, stage, disabled, raw, previe
         {roles(item).map(row => <p key={row.id}>
           {row.name} · {row.reason} · {row.scope} · {row.traits?.join('、')}「{row.excerpt}」
           {row.needs_review && t('待更新')}
-          <Button disabled={disabled || item.needs_review} onClick={() => edit(item, row)}>{t('编辑') + row.name}</Button>
+          <Button disabled={disabled || item.needs_review} onClick={() => edit(item, row)}>{t('编辑{{name}}', { name: row.name })}</Button>
         </p>)}
         {current(item) && links(current(item)!)}
-        <Button disabled={disabled || item.needs_review} onClick={() => edit(item)}>{t('细化') + item.name}</Button>
+        <Button disabled={disabled || item.needs_review} onClick={() => edit(item)}>{t('细化{{name}}', { name: item.name })}</Button>
       </article>) : result ? <>
         <ListComparison scope={owner.name} beforeLabel={t('调整前')} afterLabel={t('调整后')} groups={[{
           id: owner.id, subject: owner.name + ' · ' + rows.map(row => row.name).join('、'), change: t('故事角色'),
@@ -110,6 +114,7 @@ export function StoryRoles({ owners, groups, draft, stage, disabled, raw, previe
         {rows.map(row => {
           const patch = (value: Partial<RoleEdit>) => setRows(rows.map(item => item === row ? { ...item, ...value } : item))
           const starts = positions(raw, row.excerpt)
+          const characters = starts.length > 1 ? Array.from(raw) : []
           return <fieldset key={row.id} disabled={busy}>
             {([['name', '角色名称'], ['reason', '阶段描述'], ['scope', '适用剧情范围']] as const).map(([key, label]) =>
               <label key={key}>{t(label)}<Input value={row[key]} onChange={e => patch({ [key]: e.target.value })} /></label>)}
@@ -122,7 +127,7 @@ export function StoryRoles({ owners, groups, draft, stage, disabled, raw, previe
             {!starts.length && <p>{t('请填写原文摘录')}</p>}
             {starts.length > 1 && <Select style={{ width: '100%' }} placeholder={t('选择原文位置')}
               value={row.start >= 0 ? row.start : undefined} options={starts.map(start => ({ value: start,
-                label: '#' + (start + 1) + ' ' + Array.from(raw).slice(Math.max(0, start - 8), start + 24).join('') }))}
+                label: '#' + (start + 1) + ' ' + characters.slice(Math.max(0, start - 8), start + 24).join('') }))}
               onChange={start => patch({ start, end: start + Array.from(row.excerpt).length })} />}
             <label>{t('阶段特征')}<Input value={row.traits?.join('、')} placeholder={t('填写出处中的原词，用顿号分隔')}
               onChange={e => patch({ traits: e.target.value ? e.target.value.split('、') : [] })} /></label>

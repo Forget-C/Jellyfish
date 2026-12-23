@@ -2173,3 +2173,16 @@ async def test_role_edits_require_same_identity_and_confirmed_links(chapter_task
     assert [row['role_id'] for row in group['links']] == ['y', 'o', None]
     invalid = await client.post(path + '/identity-preview', json=dict(role_changes=dict(edits={'b': [young]})))
     assert invalid.status_code == 422
+    appended = await save_chapter(client, path, json=dict(raw_text=text + '次日。'))
+    assert appended.status_code == 200, appended.text
+    assert [row['role_id'] for row in appended.json()['data']['understanding']['story_roles']['a']['links']] == ['y', 'o', None]
+    chapters = path.rsplit('/', 1)[0]
+    next_chapter = dict(id='next', project_id='project', index=2, title='续章', raw_text=text,
+                        source_identities=[person], role_changes=dict(edits={'a': [dict(young, name='少年')]}))
+    preview = await client.post(chapters + '/identity-preview', json=next_chapter)
+    assert preview.status_code == 200, preview.text
+    next_chapter['role_changes']['confirmation'] = preview.json()['data']['confirmation']
+    created = await client.post(chapters, json=next_chapter)
+    assert created.is_success, created.text
+    assert created.json()['data']['understanding']['story_roles']['a']['roles'][0]['name'] == '少年'
+    assert (await client.get(path)).json()['data']['understanding'] == appended.json()['data']['understanding']

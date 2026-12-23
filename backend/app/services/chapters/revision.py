@@ -120,11 +120,15 @@ def relocate(data, before, after):
 
     result = dict(data)
     if groups := data.get('story_roles'):
-        result['story_roles'] = {
-            key: dict(roles=[local_fact(role) for role in group['roles']],
-                      links=[dict(local_fact(link), role_id=None) for link in group['links']])
-            for key, group in groups.items()
-        }
+        result['story_roles'] = {}
+        for key, group in groups.items():
+            roles = [local_fact(role) for role in group['roles']]
+            valid = {role['id'] for role in roles if not role.get('needs_review')}
+            links = [local_fact(link) for link in group['links']]
+            for link in links:
+                if link.get('needs_review') or link['role_id'] not in valid:
+                    link['role_id'] = None
+            result['story_roles'][key] = dict(roles=roles, links=links)
     if reading := data.get('identity_reading'):
         result['identity_reading'] = dict(reading, complete=False,
                                           identities=[identity(row) for row in reading['identities']],
