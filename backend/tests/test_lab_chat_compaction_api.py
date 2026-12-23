@@ -88,6 +88,20 @@ async def test_compacts_only_older_turns_and_preserves_original_chat(lab, monkey
     assert 'compact' in snapshot['capabilities']
     assert [m['content'] for m in snapshot['history']['messages'] if m['role'] == 'user'] == originals
 
+    # 将当前可信成员暂时切到本租户的另一用户，旧游标不能恢复私稿或沿用摘要。
+    from app.api.identity import current_principal
+    from app.core.identity import Principal, TenantMembership, UserIdentity
+    from app.main import app
+    peer = Principal(user=UserIdentity(user_id='peer', display_name='Peer'),
+                     membership=TenantMembership(tenant_id='default', is_tenant_admin=False))
+    with monkeypatch.context() as overrides:
+        overrides.setitem(app.dependency_overrides, current_principal, lambda: peer)
+        calls = len(requests)
+        assert (await client.get(url + '/snapshot')).status_code == 404
+        assert (await client.get(url + '/events', params={'after': snapshot['cursor'], 'follow': False})).status_code == 404
+        assert (await client.post(url + '/turns', json={'request_id': 'turn-4', 'text': '继续规划'})).status_code == 404
+        assert (await client.post(url + '/compact')).status_code == 404
+        assert len(requests) == calls
     await send(lab, 4, '继续规划')
     messages = requests[-1]['messages']
     model_input = json.dumps(messages, ensure_ascii=False)

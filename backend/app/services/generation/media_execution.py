@@ -35,6 +35,7 @@ from app.services.directing.media import probe_duration
 from app.services.generation.task_snapshot import restore_snapshot
 from app.services.generation.publishers import AssetImagePublisher
 from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
+from app.services.studio.file_access import file_condition
 from app.services.studio.files import build_file_service
 
 
@@ -85,7 +86,9 @@ async def restore_media_config(
 async def load_media_inputs(db: AsyncSession, task: Task) -> tuple[ResolvedGenerationSnapshot, dict[str, FileItem]]:
     """在首次执行或显式重试前校验输入文件，并重建完整生成输入。"""
     relations = list(await db.scalars(select(TaskInput).where(TaskInput.task_id == task.id)))
-    files = list(await db.scalars(select(FileItem).where(FileItem.id.in_({item.file_id for item in relations})))) if relations else []
+    files = list(await db.scalars(select(FileItem).where(
+        FileItem.id.in_({item.file_id for item in relations}), await file_condition(db),
+    ))) if relations else []
     by_id = {file.id: file for file in files}
     if any(item.file_id not in by_id for item in relations):
         raise ProviderDataError("input_file_missing")

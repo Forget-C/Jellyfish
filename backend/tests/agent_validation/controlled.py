@@ -339,3 +339,23 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         assert get(CHAPTER + '/history') == history
         yield Run(before, after, status, result, payload, actual, choice['finish_reason'],
                   receipts[0]['request']['messages'][0]['content'], tuple(r['request'] for r in receipts))
+
+
+async def reject_other_creator(database, endpoint, **command):
+    """另一同项目操作者用公开接口答复同一隔离库，不能代为增额或接受重复扣费。"""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from tests.directing.test_access import Team, ProjectAccess
+    from tests.directing.test_api import client_for
+
+    class Collaborator(Team):
+        async def access_for(self, principal, project_id):
+            return ProjectAccess.OPERATE if project_id == 'project' else ProjectAccess.NONE
+
+    engine = create_async_engine(f'sqlite+aiosqlite:///{database}')
+    try:
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        async with client_for(sessions, overrides=Collaborator().overrides()) as other:
+            response = await other.post(endpoint, json=dict(request_id=str(uuid4()), **command))
+            assert response.status_code == 409, response.text
+    finally:
+        await engine.dispose()

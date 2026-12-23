@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException
+from app.services.studio.project_access import readable_projects, require_project
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -74,6 +75,7 @@ async def create_project_asset_link(
         raise HTTPException(status_code=400, detail="请从资产库导入独立项目副本，不再支持共享关联")
     if asset.project_id != body.project_id:
         raise HTTPException(status_code=400, detail="不能关联其他项目的专属资源")
+    await require_project(db, asset.project_id, "update")
     row = await upsert_project_link(
         db,
         model=spec["model"],
@@ -106,7 +108,10 @@ async def list_project_asset_links_paginated(
     asset_model = spec["asset_model"]
     stmt = select(model).join(asset_model, getattr(model, field_name) == asset_model.id).where(asset_model.project_id == model.project_id)
     if project_id is not None:
+        await require_project(db, project_id, "read")
         stmt = stmt.where(model.project_id == project_id)
+    else:
+        stmt = stmt.where(model.project_id.in_(await readable_projects(db)))
     if chapter_id is not None:
         stmt = stmt.where(model.chapter_id == chapter_id)
     if asset_id is not None:

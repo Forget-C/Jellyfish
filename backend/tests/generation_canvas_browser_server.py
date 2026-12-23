@@ -30,10 +30,10 @@ async def prepare():
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     async with sessions.begin() as db:
-        db.add(Project(id='canvas-project', name='独立画布项目', style='真人都市'))
-        db.add(Project(id='other-project', name='其他项目', style='真人都市'))
+        db.add(Project(tenant_id='default', id='canvas-project', name='独立画布项目', style='真人都市'))
+        db.add(Project(tenant_id='default', id='other-project', name='其他项目', style='真人都市'))
         if provider_url := os.environ.get('CANVAS_BROWSER_ASSISTANT_PROVIDER'):
-            db.add(Provider(id='browser-assistant-provider', provider_key='openai', name='画布助手测试',
+            db.add(Provider(tenant_id='default', id='browser-assistant-provider', provider_key='openai', name='画布助手测试',
                             base_url=provider_url, api_key='browser-test-key'))
             await db.flush()
             db.add(Model(id='browser-assistant-model', name='browser-assistant-model', category='text',
@@ -46,7 +46,7 @@ async def prepare():
             db.add(Model(id='original-video-generator', name='sora-2', category='video',
                          provider_id='browser-assistant-provider'))
             if os.environ.get('CANVAS_BROWSER_ASSISTANT_REVIEW'):
-                db.add(Provider(id='browser-review-provider', provider_key='aliyun_bailian', name='审看测试',
+                db.add(Provider(tenant_id='default', id='browser-review-provider', provider_key='aliyun_bailian', name='审看测试',
                                 base_url=provider_url, api_key='browser-test-key'))
                 await db.flush()
                 db.add(Model(id='browser-review-model', name='qwen3.8-omni-flash', category='text',
@@ -55,7 +55,7 @@ async def prepare():
                                  ('video_inputs', 'audio_inputs', 'tool_calling')
                              }))
             await db.flush()
-            db.add(ModelSettings(id=1, default_text_model_id='browser-assistant-model'))
+            db.add(ModelSettings(id=1, tenant_id='default', default_text_model_id='browser-assistant-model'))
 
 
 def configure_media_storage():

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio.entity_existence import (
     EntityNameExistenceCheckRequest,
@@ -33,7 +33,7 @@ router = APIRouter()
 )
 async def create_asset_analysis_task(
     entity_type: Literal["actor", "scene", "prop", "costume"], entity_id: str,
-    body: AssetAnalysisRequest, db: AsyncSession = Depends(get_db, scope="function"),
+    body: AssetAnalysisRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskCreatedRead]:
     """分析编辑器中的资产描述并返回任务回执。"""
     receipt = await StudioEntitiesService(db).create_analysis_task(entity_type, entity_id, body)
@@ -42,7 +42,9 @@ async def create_asset_analysis_task(
 
 @router.post("/{entity_type}/image-source", response_model=ApiResponse[dict[str, Any]], status_code=201,
              summary="从上传图片或资产库创建独立图片来源对象")
-async def create_image_source_entity(entity_type: str, body: ImageSourceRequest, db: AsyncSession = Depends(get_db)):
+async def create_image_source_entity(
+    entity_type: str, body: ImageSourceRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+):
     from app.services.studio.image_sources import create_image_source
     return created_response(await create_image_source(db, entity_type=entity_type, request=body))
 
@@ -63,7 +65,7 @@ class AdoptReferenceMainRequest(BaseModel):
              summary="采用参考图的独立副本作为对象主图")
 async def adopt_entity_reference_main(
     entity_type: str, entity_id: str, body: AdoptReferenceMainRequest,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[dict[str, Any]]:
     from app.services.studio.resource_image_copies import adopt_reference_main
     return success_response(await adopt_reference_main(db, entity_type=entity_type, entity_id=entity_id,
@@ -74,7 +76,7 @@ async def adopt_entity_reference_main(
              status_code=status.HTTP_201_CREATED, summary="将项目对象独立复制到资产库")
 async def publish_entity_to_library(
     entity_type: str, entity_id: str, body: LibraryCopyRequest,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[dict[str, Any]]:
     from app.services.studio.library_copies import publish_to_library
     payload = await publish_to_library(db, entity_type=entity_type, entity_id=entity_id, name=body.name)
@@ -88,7 +90,7 @@ async def publish_entity_to_library(
 )
 async def check_entity_names_existence(
     body: EntityNameExistenceCheckRequest,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[EntityNameExistenceCheckResponse]:
     service = StudioEntitiesService(db)
     data = await service.check_names_existence(
@@ -105,7 +107,7 @@ async def check_entity_names_existence(
 @router.get("/{entity_type}", response_model=ApiResponse[PaginatedData[dict[str, Any]]], summary="统一实体列表（分页）")
 async def list_entities(
     entity_type: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
     project_id: str | None = Query(None, description="所属项目；不传时仅查询共享资产"),
     q: str | None = Query(None, description="关键字，过滤 name/description"),
     exact_name: str | None = Query(None, description="按数据库名称规则匹配同名对象"),
@@ -142,7 +144,7 @@ async def list_entities(
 async def create_entity(
     entity_type: str,
     body: ActorCreate | CharacterCreate | SceneCreate | PropCreate | CostumeCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[dict[str, Any]]:
     """解析分类请求，交由业务服务验证路径类别并处理实体。"""
     service = StudioEntitiesService(db)
@@ -151,7 +153,7 @@ async def create_entity(
 
 
 @router.get("/{entity_type}/{entity_id}", response_model=ApiResponse[dict[str, Any]], summary="统一获取实体")
-async def get_entity(entity_type: str, entity_id: str, db: AsyncSession = Depends(get_db)) -> ApiResponse[dict[str, Any]]:
+async def get_entity(entity_type: str, entity_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[dict[str, Any]]:
     service = StudioEntitiesService(db)
     payload = await service.get_entity(entity_type=entity_type, entity_id=entity_id)
     return success_response(payload)
@@ -162,7 +164,7 @@ async def update_entity(
     entity_type: str,
     entity_id: str,
     body: ActorUpdate | CharacterUpdate | SceneUpdate | PropUpdate | CostumeUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[dict[str, Any]]:
     """解析分类请求，交由业务服务验证路径类别并处理实体。"""
     service = StudioEntitiesService(db)
@@ -171,7 +173,7 @@ async def update_entity(
 
 
 @router.delete("/{entity_type}/{entity_id}", response_model=ApiResponse[None], responses={409: {"model": ApiResponse[None], "description": "来源仍被长期参考使用，请先更换或解除参考"}}, summary="统一删除实体")
-async def delete_entity(entity_type: str, entity_id: str, db: AsyncSession = Depends(get_db)) -> ApiResponse[None]:
+async def delete_entity(entity_type: str, entity_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[None]:
     service = StudioEntitiesService(db)
     await service.delete_entity(entity_type=entity_type, entity_id=entity_id)
     return empty_response()
@@ -185,7 +187,7 @@ async def delete_entity(entity_type: str, entity_id: str, db: AsyncSession = Dep
 async def list_entity_images(
     entity_type: str,
     entity_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
     order: str | None = Query(None),
     is_desc: bool = Query(False),
     page: int = Query(1, ge=1),
@@ -213,7 +215,7 @@ async def create_entity_image(
     entity_type: str,
     entity_id: str,
     body: dict[str, Any],
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[dict[str, Any]]:
     service = StudioEntitiesService(db)
     payload = await service.create_entity_image(entity_type=entity_type, entity_id=entity_id, body=body)
@@ -231,7 +233,7 @@ async def update_entity_image(
     entity_id: str,
     image_id: int,
     body: dict[str, Any],
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[dict[str, Any]]:
     service = StudioEntitiesService(db)
     payload = await service.update_entity_image(
@@ -253,7 +255,7 @@ async def delete_entity_image(
     entity_type: str,
     entity_id: str,
     image_id: int,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     service = StudioEntitiesService(db)
     await service.delete_entity_image(entity_type=entity_type, entity_id=entity_id, image_id=image_id)

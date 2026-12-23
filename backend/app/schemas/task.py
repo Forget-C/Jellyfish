@@ -136,6 +136,9 @@ class TaskUsage(BaseModel):
 class TaskResultRead(TaskStatusRead):
     """业务面板按需查询结果，媒体结果由输出关系生成，不复制到任务 JSON。"""
 
+    initiator_user_id: str | None = None
+    operation_source: str | None = None
+    decision_user_id: str | None = None
     result: dict | None = None
     usage: TaskUsage | None = None
     partial_result: TaskPartialResultRead | None = None

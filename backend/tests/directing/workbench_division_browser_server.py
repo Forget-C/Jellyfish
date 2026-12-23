@@ -5,7 +5,7 @@ import json
 import os
 import time
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
+from typing import ClassVar
 
 import uvicorn
 
@@ -13,21 +13,24 @@ from app import task_worker
 from app.bootstrap import bootstrap_all_registries
 from app.dependencies import get_db
 from app.models.llm import Model, ModelSettings, Provider
+from tests.test_chapter_one_shot_tasks import _MockChatModel
 from tests.generation_canvas_browser_server import app, database, engine, prepare, sessions
 
 
-class ControlledTextModel:
+class ControlledTextModel(_MockChatModel):
     """返回实际原文中的连续场次和一个对象，由真实 Worker 校验交付。"""
 
-    failed_once = False
+    failed_once: ClassVar[bool] = False
 
     def __init__(self, **_kwargs):
-        pass
+        super().__init__('')
 
-    def invoke(self, messages):
+    def _generate(self, messages, **kwargs):
         """根据冻结的业务请求选择对应固定模型输出。"""
-        arguments = json.loads(messages[1].content)
-        if 'shooting_preparation' in arguments and arguments['script_text'] == '他走进前厅。':
+        arguments = json.loads(messages[-1].content)
+        if 'raw_text' in arguments:
+            payload = {'classifications': [{'excerpt': arguments['raw_text'], 'category': '剧情正文'}]}
+        elif 'shooting_preparation' in arguments and arguments['script_text'] == '他走进前厅。':
             payload = {'issues': []}
         elif 'shooting_preparation' in arguments:
             payload = {'issues': [{'id': 'route', 'category': 'path', 'kind': 'optional',
@@ -62,7 +65,8 @@ class ControlledTextModel:
                 {'title': 'AI 前厅', 'excerpt': '前厅点灯。', 'purpose': '室内点灯'},
                 {'title': 'AI 后院', 'excerpt': '后院下雨。', 'purpose': '地点转换'},
             ]}
-        return SimpleNamespace(content=json.dumps(payload, ensure_ascii=False))
+        self._response = json.dumps(payload, ensure_ascii=False)
+        return super()._generate(messages, **kwargs)
 
 
 @asynccontextmanager
@@ -92,11 +96,11 @@ async def setup():
     """只写入隔离测试数据库的项目和文字模型配置。"""
     await prepare()
     async with sessions.begin() as db:
-        db.add(Provider(id='division-provider', provider_key='openai', name='openai', base_url='https://fixture.test/v1', api_key='fixture'))
+        db.add(Provider(tenant_id='default', id='division-provider', provider_key='openai', name='openai', base_url='https://fixture.test/v1', api_key='fixture'))
         await db.flush()
         db.add(Model(id='division-model', name='fixture-text', category='text', provider_id='division-provider', params={}))
         await db.flush()
-        db.add(ModelSettings(id=1, default_text_model_id='division-model'))
+        db.add(ModelSettings(tenant_id='default', id=1, default_text_model_id='division-model'))
 
 
 if __name__ == '__main__':

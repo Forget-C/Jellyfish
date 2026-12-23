@@ -48,8 +48,8 @@ async def test_retention_and_requested_deletion_survive_worker_failures(tmp_path
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions.begin() as db:
         db.add_all([
-            Project(id="retained-project", name="保留项目", style="真人都市"),
-            FileItem(id="file", name="原件", type="image", storage_key="files/original.png",
+            Project(tenant_id="default", id="retained-project", name="保留项目", style="真人都市"),
+            FileItem(tenant_id="default", id="file", name="原件", type="image", storage_key="files/original.png",
                      thumbnail_key="files/thumbnail.png"),
         ])
         await db.flush()

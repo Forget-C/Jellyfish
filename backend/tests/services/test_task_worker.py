@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core import storage
 from app.core.contracts.storage import StorageFileInfo
 from app.core.db import Base
+from app.core.identity import SingleUserIdentityProvider
+from app.core.tenant_access import TenantAccess
 from app.models.experiment_sessions import ExperimentSession
 from app.models.llm import Model, Provider
 from app.core.contracts.generation import GenerationCommand
@@ -42,7 +44,7 @@ async def test_worker_restart_polls_original_id_without_new_submission(monkeypat
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine).sessions()
     requests, uploads = [], []
 
     def handle(request):
@@ -211,6 +213,7 @@ async def test_text_worker_success_is_atomic_and_not_repeated(monkeypatch):
         task_id = await _seed_text_task(sessions)
         async with httpx.AsyncClient() as client:
             worker = TaskWorker(sessions, client=client)
+            worker.worker_id = "worker"
             try:
                 await worker._execute(task_id)
                 await worker._execute(task_id)
@@ -256,6 +259,7 @@ async def test_text_cancel_during_provider_call_prevents_assistant_delivery(monk
         task_id = await _seed_text_task(sessions)
         async with httpx.AsyncClient() as client:
             worker = TaskWorker(sessions, client=client)
+            worker.worker_id = "worker"
             try:
                 job = asyncio.create_task(worker._execute(task_id))
                 await asyncio.wait_for(started.wait(), 3)
@@ -284,7 +288,7 @@ async def test_cancelled_script_retains_capacity_until_thread_finishes(monkeypat
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine).sessions()
     started, release, stopped = asyncio.Event(), Event(), Event()
     loop = asyncio.get_running_loop()
     executed = []
@@ -363,7 +367,7 @@ async def test_poll_and_output_collection_have_total_time_limit(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine).sessions()
     download_started = asyncio.Event()
 
     def poll(request):
@@ -463,6 +467,7 @@ async def test_directing_worker_streams_without_thinking(monkeypatch, kind):
             model.params = {'streaming': False, 'extra_body': {'enable_thinking': True, 'seed': 7}}
         async with httpx.AsyncClient() as client:
             worker = TaskWorker(sessions, client=client)
+            worker.worker_id = "worker"
             monkeypatch.setattr(worker, '_run_script', generate)
             try:
                 await worker._execute(task_id)
@@ -484,7 +489,7 @@ async def test_worker_keeps_remote_cancellation_separate_from_local_stop(provide
     from app.services.task_queries import TaskQueries
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine).sessions()
     requests = []
 
     def respond(request):

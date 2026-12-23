@@ -30,6 +30,8 @@ async def find_one_shot_request(
     ))
     if existing is None:
         return None
+    task_service.require_task_initiator(db, existing)
+    await task_service.require_task_access(db, existing.project_id, task_id=existing.id)
     return one_shot_replay_receipt(existing, request_payload)
 
 
@@ -121,6 +123,8 @@ async def create_one_shot_task(
             # 只对上次仍在途的请求确认风险，不能借普通重试或新额度跳过确认。
             unresolved = (previous.storyboard_interaction or {}).get('request_state') == 'pending'
             accepted = followup.get('accept_duplicate_charge', False)
+            if unresolved or followup['intent'] != 'reanalyze_with_new_budget':
+                task_service.require_task_initiator(db, previous)
             if unresolved and not accepted:
                 raise HTTPException(409, '原请求未取得可信响应，费用未知。再次发送可能重复执行和重复计费，请单独确认')
             if accepted and not unresolved:

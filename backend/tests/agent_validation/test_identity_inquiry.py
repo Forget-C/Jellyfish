@@ -43,7 +43,7 @@ def correct(request):
 
 
 @pytest.mark.parametrize('mode', ['new', 'inflight', 'counter', 'skip', 'wrong', 'repeat', 'budget', 'missing',
-                                  'return-1', 'return-2', 'call-3', 'return-3', 'adopted', 'changed', 'manual', 'explanation'])
+                                  'return-1', 'return-2', 'call-3', 'return-3', 'adopted', 'changed', 'manual', 'explanation', 'withdrawn'])
 def test_inquiry(mode):
     check_inquiry(mode)
 
@@ -107,8 +107,8 @@ def check_inquiry(mode, *, mysql=False, handler=provider):
             cancelled = client.post(path + '/cancel', json={}).raise_for_status().json()['data']
             assert cancelled['status'] == 'succeeded' and not cancelled['effective_immediately']
             assert read() == applied
-        elif mode.startswith(('call-', 'return-')) or mode in ('changed', 'manual', 'explanation'):
-            point = 'call-3' if mode in ('changed', 'manual', 'explanation') else mode
+        elif mode.startswith(('call-', 'return-')) or mode in ('changed', 'manual', 'explanation', 'withdrawn'):
+            point = 'call-3' if mode in ('changed', 'manual', 'explanation', 'withdrawn') else mode
             assert launch(interrupt=point).wait(timeout=40) == 81
             assert len(receipts) == int(point[-1]) - int(point.startswith('call'))
             assert client.get(path + '/status').raise_for_status().json()['data']['status'] == 'running'
@@ -131,6 +131,11 @@ def check_inquiry(mode, *, mysql=False, handler=provider):
                 version = client.get(other).raise_for_status().json()['data']['basis_version']
                 client.patch(other, json=dict(summary='编号九的黑衣人并非林渡。',
                                                expected_basis_version=version)).raise_for_status()
+        if mode == 'withdrawn':
+            task = execute(client, launch(interrupt='withdrawn'), accepted)
+            assert task['error_code'] == 'task_access_denied', task
+            assert len(receipts) == 2 and read() == before
+            return
         task = execute(client, launch(), accepted)
         if mode in ('changed', 'manual', 'explanation'):
             assert len(receipts) == 2 and read() == before

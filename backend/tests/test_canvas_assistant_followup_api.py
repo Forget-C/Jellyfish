@@ -24,7 +24,7 @@ async def test_stop_keeps_accepted_run_across_worker_restart(runtime, monkeypatc
         model.capability_profile = {'tool_calling': {'declaration': 'supported'}}
         settings = await db.get(ModelSettings, 1)
         if settings is None:
-            settings = ModelSettings(id=1)
+            settings = ModelSettings(id=1, tenant_id='default')
             db.add(settings)
         settings.default_text_model_id = model.id
     original = httpx.AsyncClient.send
@@ -129,7 +129,7 @@ async def test_worker_reviews_only_the_authorized_immutable_generation(runtime, 
         model.capability_profile = {'tool_calling': {'declaration': 'supported'},
                                     'image_inputs': {'declaration': 'supported'}}
         db.add(Model(id='followup-image', name='image-model', category='image', provider_id=runtime.provider_id))
-        db.add(ModelSettings(id=1, default_text_model_id=model.id))
+        db.add(ModelSettings(id=1, tenant_id='default', default_text_model_id=model.id))
 
     current = (await runtime.client.get(runtime.url)).json()['data']
     document = current['document']

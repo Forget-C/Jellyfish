@@ -6,7 +6,6 @@ from datetime import UTC
 from sqlalchemy import or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.storage import storage_backend
 from app.models.generation_canvas import CanvasResultSet, CanvasRunNode, GenerationCanvas
 from app.models.studio import FileItem
 from app.models.studio_file_usages import FileUsage
@@ -18,6 +17,7 @@ from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.generation_canvas.file_usage import current_file_usage
 from app.services.generation_canvas.store import CanvasStore
 from app.services.studio.file_scope import FREE_CANVAS_MCP, project_private_file_ids
+from app.services.studio.files import thumbnail_url
 from app.services.task_service import CANVAS_MEDIA_PROCESSING
 
 
@@ -122,7 +122,7 @@ async def list_canvas_files(db: AsyncSession, project_id: str, canvas_id: str, *
     items = [CanvasFileRead(
         file_id=file.id, name=file.name, media_type=file.type,
         created_at=file.created_at.replace(tzinfo=UTC) if file.created_at.tzinfo is None else file.created_at,
-        thumbnail=storage_backend.get_file_url(file.thumbnail_key) if file.thumbnail_key else None,
+        thumbnail=thumbnail_url(file.id) if file.thumbnail_key else None,
         sources=[sources[card_id] for card_id in sorted(origins[file.id])],
         used_by=[CanvasFileUsage(card_id=card_id, name=_source_view(canvas, card_id, cards).name, reasons=sorted(reasons))
                  for card_id, reasons in usage.get(file.id, {}).items()],

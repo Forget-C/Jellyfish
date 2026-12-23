@@ -90,3 +90,80 @@ async def test_cover_upload_replacement_and_project_deletion(api):
     assert [row["name"] for row in (await api.get("files")).json()["data"]["items"]] == ["broken"]
     assert (await api.delete(path)).status_code == 200
     assert (await api.get(f"files/{second_cover}/download")).status_code == 410
+
+
+@pytest.mark.asyncio
+async def test_creation_requires_separate_permission_and_binds_upload(api, monkeypatch):
+    from app.api.identity import current_principal
+    from app.api.permissions import get_permission_policy
+    from tests.test_file_access_api import Members
+
+    members = Members()
+    members.user = "operator"
+    members.operate = {"project"}
+    monkeypatch.setitem(app.dependency_overrides, current_principal, members.current)
+    monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: members)
+    body = {"id": "new", "name": "新项目", "style": "真人都市"}
+    assert (await api.post("projects", json=body)).status_code == 403
+    members.operate.add(None)
+    for key in ("", "bad id", "x" * 65):
+        assert (await api.post("projects", json={**body, "id": key})).status_code == 422
+    assert (await api.post("projects", json=body)).status_code == 201
+    members.operate.add("new")
+    uploaded = await api.post("files/upload", data={"project_id": "new", "usage_kind": "upload"},
+                              files={"file": ("poster.png", PNG, "image/png")})
+    assert uploaded.status_code == 201, uploaded.text
+
+
+@pytest.mark.asyncio
+async def test_project_visibility_precedes_pagination_and_direct_writes(api, monkeypatch):
+    from app.api.identity import current_principal
+    from app.api.permissions import get_permission_policy
+    from tests.test_file_access_api import Members
+
+    members = Members()
+    monkeypatch.setitem(app.dependency_overrides, current_principal, members.current)
+    monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: members)
+    for key in ("hidden", "visible"):
+        body = {"id": key, "name": key, "style": "真人都市"}
+        assert (await api.post("projects", json=body)).status_code == 201
+    chapter = {"project_id": "hidden", "id": "secret", "title": "隐私", "index": 1}
+    created = await api.post("chapters", json=chapter)
+    assert created.status_code == 201, created.text
+    members.user = "reader"
+    members.read = {"visible"}
+    page = await api.get("projects", params={"page_size": 1, "order": "name"})
+    assert page.status_code == 200, page.text
+    assert page.json()["data"]["pagination"]["total"] == 1
+    assert page.json()["data"]["items"][0]["id"] == "visible"
+    assert (await api.get("projects?q=hidden")).json()["data"]["items"] == []
+    assert (await api.get("chapters?project_id=hidden")).status_code == 403
+    assert (await api.get("chapters")).json()["data"]["items"] == []
+    assert (await api.get("chapters/secret")).status_code == 403
+    path = "projects/visible"
+    assert (await api.get(path)).status_code == 200
+    secret = await api.get("projects/hidden")
+    assert secret.status_code == 403 and "hidden" not in secret.text
+    assert (await api.patch(path, json={"name": "changed"})).status_code == 403
+    assert (await api.patch(path + "/cover-upload", files={"file": ("x.png", PNG)})).status_code == 403
+    assert (await api.delete(path)).status_code == 403
+    original = (await api.get(path)).json()["data"]
+    assert original["name"] == "visible" and original["cover_file_id"] is None
+    members.user = "owner"
+    tenant = members.tenant
+    members.tenant = "another"
+    assert (await api.get(path)).status_code == 404
+    assert (await api.patch(path, json={"name": "wrong"})).status_code == 404
+    assert (await api.delete(path)).status_code == 404
+    conflict = await api.post("projects", json=body)
+    assert conflict.status_code == 400
+    members.tenant = tenant
+    members.user = "operator"
+    members.operate.add("visible")
+    assert (await api.get(path)).json()["data"]["name"] == "visible"
+    for field in ("id", "project_id", "tenant_id"):
+        assert (await api.patch(path, json={field: "other", "name": "wrong"})).status_code == 422
+    assert (await api.get(path)).json()["data"]["name"] == "visible"
+    assert (await api.patch(path, json={"name": "renamed"})).status_code == 200
+    assert (await api.delete(path)).status_code == 200
+    assert (await api.get(path)).status_code == 404

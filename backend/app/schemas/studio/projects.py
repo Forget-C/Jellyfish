@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from app.schemas.source_explanations import chapter_basis_version
 from app.schemas.source_explanations import ReferenceEvidence, SourceClassification, SourceExplanation, SourceIdentity
@@ -31,8 +31,24 @@ class ProjectBase(BaseModel):
 class ProjectCreate(ProjectBase):
     id: str = Field(..., description="项目 ID")
 
+    @field_validator("id")
+    @classmethod
+    def valid_id(cls, value: str) -> str:
+        """与持久化长度和权限资源的标识规则一致。"""
+        if not value or len(value) > 64 or any(ch.isspace() for ch in value):
+            raise ValueError("无效项目 ID")
+        return value
+
 
 class ProjectUpdate(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def reject_rebinding(cls, value: Any) -> Any:
+        """修改目标来自路由，禁止正文指定另一项目或租户。"""
+        if isinstance(value, dict) and {"tenant_id", "project_id", "id"}.intersection(value):
+            raise ValueError("项目标识和归属不可修改")
+        return value
+
     cover_file_id: str | None = Field(None, min_length=1, max_length=64,
         description="源图片 ID，保存时克隆；显式 null 恢复默认，省略保留当前封面")
     name: str | None = None
@@ -154,6 +170,14 @@ class ChapterCreate(ChapterBase):
     draft_analysis: DraftAnalysisReceipt | None = None
     request_id: str | None = Field(None, min_length=1, max_length=64)
     id: str = Field(..., description="章节 ID")
+
+    @field_validator("id")
+    @classmethod
+    def valid_id(cls, value: str) -> str:
+        """新建稿的稳定标识须能作为正式章节及权限资源标识。"""
+        if not value or len(value) > 64 or any(ch.isspace() for ch in value):
+            raise ValueError("无效章节 ID")
+        return value
 
 
 class ChapterUpdate(BaseModel):

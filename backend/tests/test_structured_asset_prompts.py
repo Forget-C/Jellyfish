@@ -4,7 +4,7 @@ import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.db import Base
 from app.core.contracts.asset_prompts import AssetPromptOptions, AssetPromptReference
@@ -25,7 +25,10 @@ async def asset_db(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-    async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+    from app.core.identity import SingleUserIdentityProvider
+    from app.core.tenant_access import TenantAccess
+    access = TenantAccess(await SingleUserIdentityProvider().current(), engine)
+    async with access.session() as db:
         db.add(Actor(id="actor", name="小林", age_appearance="约30岁", hair="黑色短发", supplementary_info="左眉疤痕", style=ProjectStyle.real_people_city,
                      references=[{"file_id": "front", "role": "identity"}]))
         db.add_all([FileItem(id=key, name=key, type=FileType.image, storage_key=key + ".png") for key in ("front", "replacement")])

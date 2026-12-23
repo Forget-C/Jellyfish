@@ -18,7 +18,7 @@ from app.services.directing.storyboard_replan import approved_draft_revision, sh
 from app.services.directing.storyboard_structure import diagnose_retained_structure, user_structure_issues
 from app.services.directing.store import RevisionConflict
 from app.services.generation_canvas.model_options import get_canvas_model_option
-from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService
+from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService, require_task_access, require_task_initiator
 
 
 def is_storyboard_session(task):
@@ -40,6 +40,9 @@ async def answer_storyboard(db, session_id, turn_id, command):
     if turn_id != session_id:
         raise HTTPException(404, 'Chat turn not found')
     task = await storyboard_session(db, session_id)
+    # 解释反馈本身可能外发，须在读取卡片或解释意见前核实原授权。
+    await require_task_access(db, task.project_id, task_id=task.id)
+    require_task_initiator(db, task)
     if command.feedback_id and (command.opinion or task.status == TaskStatus.failed):
         return await _answer_card_feedback(db, task, command)
     scene, chapter = await SceneCanvasService(db, task.project_id)._scene(  # pylint: disable=protected-access
@@ -58,10 +61,20 @@ async def _answer_card_feedback(db, task, command):
     if receipt := _feedback_receipt(task, submitted):
         return receipt
     card = await _feedback_card(db, task, scope, command, failed=failed)
+    async def authorize():
+        # 解释请求独立于后续决定，发送前重读同一张卡，不跨网络持有事务。
+        current = await storyboard_session(db, task_id)
+        await require_task_access(db, project_id, task_id=task_id)
+        require_task_initiator(db, current)
+        if await _feedback_card(db, current, scope, command, failed=failed) != card:
+            raise HTTPException(409, '问题或草案版本已更新，请刷新后重试')
+
     result = await interpret_storyboard_feedback(db, task.input_snapshot['model_execution_basis'],
-                                                 card, command.opinion) if command.opinion else None
+                                                 card, command.opinion, authorize) if command.opinion else None
     scene, chapter = await SceneCanvasService(db, project_id)._scene(*scope, lock=True)  # pylint: disable=protected-access
     task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
+    await require_task_access(db, task.project_id, task_id=task.id)
+    require_task_initiator(db, task)
     if receipt := _feedback_receipt(task, submitted):
         return receipt
     await _feedback_card(db, task, scope, command, failed=failed)

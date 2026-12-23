@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chapters.storyboard_candidates import confirm_loss
+from app.services.studio.project_access import allows_chapter
 from app.services.chapters import storyboard_corrections
 from app.services.chapters.storyboard_consolidation import consolidate, delivery_members
 from app.core.contracts.directing.common import Contract
@@ -304,6 +305,9 @@ async def check_delivery(db: AsyncSession, project_id: str, chapter_id: str, dra
         raise HTTPException(409, '目标画布已变化')
     if row.stage == 'delivered':
         await deliver(db, project_id, chapter_id, draft_id, body)
+    elif not await allows_chapter(db, await db.get(Chapter, chapter_id), "update"):
+        # 只读核实不能把交付推入核验状态或记作失败。
+        return await progress(db, row, project_id)
     elif row.stage in DELIVERY_STAGES:
         check_window(db, row)
         if without_legacy_choices(row.delivery_request) != body.model_dump(mode='json', exclude={'defer'}):
@@ -431,6 +435,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise
     row.organization_state = None
     row.waiting_authorizations = None
+    row.receipt_initiators = None
     row.authorization_receipts = None
     row.task_ids = active
     row.shooting_notes = None

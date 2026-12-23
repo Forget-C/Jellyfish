@@ -36,6 +36,7 @@ class OpenAIConnection:
         root = str(base.copy_with(query=None, fragment=None)).rstrip("/")
         self._url = httpx.URL(f"{root}/{self.endpoint}").copy_with(query=base.query or None)
         self._model = model
+        self._authorize = config.authorize
         self._client_factory = client_factory
         self._headers = {**(params.get("default_headers") or {}), "Authorization": f"Bearer {config.api_key}"}
         self._query = params.get("default_query")
@@ -78,8 +79,11 @@ class OpenAICompatibleChat(OpenAIConnection):
     async def submit_once(self, messages: list[ProviderChatMessage], *, options=None) -> httpx.Response:
         """交付首次完整 HTTP 响应，供调用与连接诊断分别解释。"""
         async with self._client_factory() as client:
+            body = self._payload(messages, options, stream=False)
+            if self._authorize:
+                await self._authorize(body)
             return await client.post(self._url, headers=self._headers, params=self._query,
-                                     json=self._payload(messages, options, stream=False))
+                                     json=body)
 
     async def invoke(
         self, messages: list[ProviderChatMessage], *, options: dict[str, Any] | None = None,
@@ -99,9 +103,12 @@ class OpenAICompatibleChat(OpenAIConnection):
         seen: set[int] = set()
         usage = None
         try:
+            body = self._payload(messages, options, stream=True)
+            if self._authorize:
+                await self._authorize(body)
             async with self._client_factory() as client, aconnect_sse(
                 client, "POST", self._url, headers=self._headers, params=self._query,
-                json=self._payload(messages, options, stream=True),
+                json=body,
             ) as source:
                 source.response.raise_for_status()
                 media_type = source.response.headers.get("content-type", "").split(";", 1)[0]

@@ -1,15 +1,13 @@
 """消费持久化审批决定，在同一事务保存画布和执行回执。"""
 
 from datetime import UTC, datetime, timedelta
-import logging
 from typing import Literal
 
-from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.services.generation_canvas.approval_access import advance_due_approvals, authorized_canvas
 from app.models.canvas_edit_approval import CanvasEditApprovalExecution, CanvasEditApprovalSnapshot
 from app.schemas.generation_canvas import CanvasDiagnostic
 from app.services.approval import (
@@ -25,7 +23,6 @@ from app.services.generation_canvas.assistant_edit_projection import (
 from app.services.generation_canvas.errors import CanvasDomainError
 from app.services.generation_canvas.store import CanvasStore
 
-logger = logging.getLogger(__name__)
 OBJECT_TYPE = 'canvas-edit'
 WAIT_FOR_DECISION = timedelta(seconds=1)
 
@@ -107,21 +104,10 @@ class CanvasEditApprovals:
         return tuple(receipts[group] for group in decision.group_ids if group in receipts)
 
 
-async def advance_approved_canvas_edits(sessions: async_sessionmaker[AsyncSession], *, limit: int = 16) -> None:
+async def advance_approved_canvas_edits(sessions: async_sessionmaker[AsyncSession], *, limit: int = 16,
+                                               identities=None, policy=None) -> None:
     """每轮从到期申请中执行少量获批改动，待人工决定的申请轮流复查。"""
-    now = _utcnow()
-    async with sessions() as db:
-        due = list(await db.execute(select(
-            CanvasEditApprovalSnapshot.request_id, CanvasEditApprovalSnapshot.canvas_id,
-            CanvasEditApprovalSnapshot.project_id,
-        ).where(CanvasEditApprovalSnapshot.next_scan_at <= now)
-         .order_by(CanvasEditApprovalSnapshot.next_scan_at, CanvasEditApprovalSnapshot.request_id).limit(limit)))
-    for request_id, canvas_id, project_id in due:
-        try:
-            async with sessions.begin() as db:
-                await _advance(db, request_id, canvas_id, project_id, now)
-        except SQLAlchemyError as exc:
-            logger.warning('canvas edit approval %s will retry: %s', request_id, type(exc).__name__)
+    await advance_due_approvals(sessions, CanvasEditApprovalSnapshot, _advance, _utcnow(), limit, identities, policy)
 
 
 async def execute_assistant_edit_request(sessions: async_sessionmaker[AsyncSession], request_id: str, canvas_id: str,
@@ -134,14 +120,9 @@ async def execute_assistant_edit_request(sessions: async_sessionmaker[AsyncSessi
 
 
 async def _advance(db: AsyncSession, request_id: str, canvas_id: str, project_id: str | None,
-                   now: datetime, *, force: bool = False) -> bool:
+                   now: datetime, *, force: bool = False, denied=False) -> bool:
     # Keep the same lock order as document saves that also update workflow state.
-    try:
-        canvas = await CanvasStore(db, project_id).get(canvas_id, lock=True)
-    except HTTPException as exc:
-        if exc.status_code != 404:
-            raise
-        canvas = None
+    canvas = None if denied else await authorized_canvas(db, project_id, canvas_id, 'update')
     snapshot = await db.get(CanvasEditApprovalSnapshot, request_id, with_for_update=True, populate_existing=True)
     if not snapshot or snapshot.next_scan_at is None or (not force and snapshot.next_scan_at > now):
         return False
@@ -157,12 +138,13 @@ async def _advance(db: AsyncSession, request_id: str, canvas_id: str, project_id
     waiting = [(approved[group.id], group.id) for group in plan.groups if group.id in approved]
     if waiting:
         decision, group_id = waiting[0]
-        result = await _execute(db, snapshot, plan, decision, group_id, canvas=canvas)
+        result = await _execute(db, snapshot, plan, decision, group_id, canvas=canvas if request.active else None)
         db.add(CanvasEditApprovalExecution(request_id=request_id, decision_id=decision.id, group_id=group_id,
                                            group_key=CanvasStore.command_digest({'group': group_id}),
                                            receipt=result.model_dump(mode='json')))
         await db.flush()
-        await publish_assistant_edit_execution(db, project_id, canvas_id, decision, result)
+        if canvas:
+            await publish_assistant_edit_execution(db, project_id, canvas_id, decision, result)
     if len(waiting) > 1:
         snapshot.next_scan_at = now
     elif request.active and 'pending' in request.group_states.values():

@@ -17,6 +17,7 @@ class Task(Base, TimestampMixin):
     __tablename__ = "tasks"
     tenant_id: Mapped[str | None] = mapped_column(String(64))
     initiator_user_id: Mapped[str | None] = mapped_column(String(64))
+    operation_source: Mapped[str | None] = mapped_column(String(16))
     # 仅升级前的任务置真，缺少可靠项目依据时限租户管理员核查。
     is_legacy: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
 

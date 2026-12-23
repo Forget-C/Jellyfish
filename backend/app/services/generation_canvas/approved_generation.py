@@ -1,15 +1,15 @@
 """按不可变依据消费获批的单卡生成，按原任务追踪实际结果。"""
 
 from datetime import datetime, timedelta
-import logging
 from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.contracts.task import OperationSource
+from app.services.generation_canvas.approval_access import advance_due_approvals, authorized_canvas
 from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.models.generation_canvas import CanvasPreview
 from app.models.task import Task
@@ -26,7 +26,6 @@ from app.services.generation_canvas.runs import canvas_runs
 from app.services.generation_canvas.store import CanvasStore
 from app.services.task_service import SUBMISSION_IN_FLIGHT, SUBMISSION_UNKNOWN, TaskService, utcnow
 
-logger = logging.getLogger(__name__)
 OBJECT_TYPE = 'canvas-generation'
 _RECHECK = timedelta(seconds=1)
 
@@ -238,31 +237,15 @@ class CanvasGenerationApprovals:
         return False
 
 
-async def advance_approved_canvas_generations(sessions: async_sessionmaker[AsyncSession], *, limit: int = 16) -> None:
+async def advance_approved_canvas_generations(sessions: async_sessionmaker[AsyncSession], *, limit: int = 16,
+                                               identities=None, policy=None) -> None:
     """小批次接续已存在的申请，每个已授权的原请求最多受理一次。"""
-    now = utcnow()
-    async with sessions() as db:
-        rows = list(await db.execute(select(
-            CanvasGenerationApproval.request_id, CanvasGenerationApproval.canvas_id, CanvasGenerationApproval.project_id,
-        ).where(CanvasGenerationApproval.next_scan_at <= now)
-         .order_by(CanvasGenerationApproval.next_scan_at, CanvasGenerationApproval.request_id).limit(limit)))
-    for request_id, canvas_id, project_id in rows:
-        try:
-            async with sessions.begin() as db:
-                await _advance(db, request_id, canvas_id, project_id, now)
-        except SQLAlchemyError as error:
-            logger.warning('canvas generation approval %s will retry: %s', request_id, type(error).__name__)
+    await advance_due_approvals(sessions, CanvasGenerationApproval, _advance, utcnow(), limit, identities, policy)
 
 
 async def _advance(db: AsyncSession, request_id: str, canvas_id: str, project_id: str | None,
-                   now: datetime) -> None:
-    try:
-        await CanvasStore(db, project_id).get(canvas_id, lock=True)
-        exists = True
-    except HTTPException as error:
-        if error.status_code != 404:
-            raise
-        exists = False
+                   now: datetime, *, denied=False) -> None:
+    exists = not denied and await authorized_canvas(db, project_id, canvas_id, 'execute')
     entry = await db.get(CanvasGenerationApproval, request_id, with_for_update=True, populate_existing=True)
     if entry is None or entry.next_scan_at is None or entry.next_scan_at > now:
         return
@@ -280,7 +263,11 @@ async def _advance(db: AsyncSession, request_id: str, canvas_id: str, project_id
     if decision.action == 'reject':
         entry.state = 'rejected'
         return
-    if not exists:
+    if entry.admission:
+        entry.state = 'admitted'
+        return
+    if not exists or not request.active or decision.group_ids != (entry.group_id,) or (
+            request.snapshot_ref != _snapshot_ref(entry.basis_hash, entry.preview)):
         entry.state = 'failed'
         entry.diagnostic = CanvasDiagnostic(code='CANVAS_NOT_FOUND', message='原画布已无法读取',
                                             target={'canvas_id': canvas_id}, blocks=['run']).model_dump()
@@ -307,7 +294,7 @@ async def _admit(db: AsyncSession, entry: CanvasGenerationApproval, generation_i
                                  {'card_id': entry.card_id}, status=409, blocks=['run'])
             result = await canvas_runs(db, entry.project_id).submit(entry.canvas_id, CanvasRunSubmit(
                 request_id=generation_id, preview_token=token.token,
-            ))
+            ), operation_source=OperationSource.assistant)
             await db.delete(token)
             return result
     except HTTPException as error:

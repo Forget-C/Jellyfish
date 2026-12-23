@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
+from copy import copy
 from dataclasses import dataclass
 from functools import partial
 import logging
@@ -21,6 +22,10 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langchain_core.language_models.chat_models import BaseChatModel
 from openai import APIStatusError, APITimeoutError
 from sqlalchemy import func, or_, select
+
+from app.core.identity import IdentityProvider, SingleUserIdentityProvider
+from app.core.permissions import PermissionPolicy, SingleUserPermissionPolicy
+from app.services.task_claim import TaskClaim, maintain_queue
 
 from app.services.chat.turn_recovery import abandoned
 from app.services.chat.laboratory import recover_turn
@@ -81,7 +86,8 @@ from app.services.generation_canvas.assistant_generation import publish_generati
 from app.services.generation_canvas.assistant_review import advance_assistant_reviews
 from app.services.generation_canvas.model_options import get_canvas_model_option, list_canvas_model_options
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
-from app.services.llm.task_execution import ChapterModelChanged, resolve_chapter_model, frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
+from app.services.llm.task_dispatch import DispatchDenied, text_dispatch, verify_execution
+from app.services.llm.task_execution import freeze_model_execution, ChapterModelChanged, resolve_chapter_model, frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
 from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
@@ -148,10 +154,13 @@ def _tracks_kling_submission(task: Task) -> bool:
 class TaskWorker:
     """部署一个 Worker 调度进程；进程内部按资源类型并发执行，不恢复本地步骤。"""
 
-    def __init__(self, sessions=async_session_maker, *, limits: WorkerLimits | None = None, client: httpx.AsyncClient | None = None):
+    def __init__(self, sessions=async_session_maker, *, limits: WorkerLimits | None = None, client: httpx.AsyncClient | None = None,
+                 identity_provider: IdentityProvider | None = None, policy: PermissionPolicy | None = None):
         """注入数据库和 HTTP 客户端，便于使用真实事务与模拟供应商验证。"""
         self.tracing = None
         self.sessions = sessions
+        self.identity_provider = identity_provider if identity_provider is not None else SingleUserIdentityProvider()
+        self.policy = policy if policy is not None else SingleUserPermissionPolicy()
         self.limits = limits or WorkerLimits()
         self.worker_id = uuid4().hex
         self.client = client
@@ -174,9 +183,7 @@ class TaskWorker:
             self.client = httpx.AsyncClient(timeout=self.limits.request_seconds,
                 limits=httpx.Limits(max_connections=self.limits.submit + self.limits.poll + self.limits.download))
         try:
-            async with self.sessions() as db:
-                await TaskService(db).interrupt_previous_workers(worker_id=self.worker_id)
-                await db.commit()
+            await maintain_queue(self.sessions, restart=self.worker_id)
             while not self.stopping.is_set():
                 try:
                     await self.tick()
@@ -240,19 +247,20 @@ class TaskWorker:
                 job = asyncio.create_task(self._recover_chat(*key))
                 self.chat_jobs[key] = job
         try:
-            await advance_approved_canvas_edits(self.sessions)
+            await advance_approved_canvas_edits(self.sessions, identities=self.identity_provider, policy=self.policy)
         except Exception as error:
             logger.warning("canvas edit approval processing failed: %s", type(error).__name__)
         try:
-            await advance_approved_canvas_generations(self.sessions)
+            await advance_approved_canvas_generations(self.sessions, identities=self.identity_provider, policy=self.policy)
         except Exception as error:
             logger.warning("canvas generation approval processing failed: %s", type(error).__name__)
         try:
-            await publish_generation_changes(self.sessions)
+            await publish_generation_changes(self.sessions, identities=self.identity_provider, policy=self.policy)
         except Exception as error:
             logger.warning("canvas assistant generation projection failed: %s", type(error).__name__)
+        await maintain_queue(self.sessions)
         async with self.sessions() as db:
-            await TaskService(db).expire_tasks()
+            engine = db.bind
             remote_count = await db.scalar(select(func.count()).select_from(Task).where(
                 Task.status == "running", Task.execution_mode == "remote", Task.stage != SUBMISSION_UNKNOWN,
             )) or 0
@@ -263,28 +271,24 @@ class TaskWorker:
                     occupied.update(self.text_threads)
                 available = capacity - len(occupied)
                 for _ in range(max(0, available)):
-                    stmt = select(Task).where(Task.status == "queued", Task.stage.not_in(WAITING_TASK_STAGES), Task.kind.in_(kinds),
+                    stmt = select(Task.id, Task.tenant_id, Task.execution_mode).where(
+                        Task.tenant_id.is_not(None), Task.worker_instance_id.is_(None), Task.status == "queued",
+                        Task.stage.not_in(WAITING_TASK_STAGES), Task.kind.in_(kinds),
                         or_(Task.deadline_at.is_(None), Task.deadline_at > utcnow()), Task.cancel_requested_at.is_(None))
                     if occupied:
                         stmt = stmt.where(Task.id.not_in(occupied))
                     if remote_count >= self.limits.remote:
                         stmt = stmt.where(Task.execution_mode == "direct")
-                    task = await db.scalar(stmt.order_by(Task.created_at, Task.id).limit(1).with_for_update(skip_locked=True))
+                    task = (await db.execute(stmt.order_by(Task.created_at, Task.id).limit(1))).one_or_none()
                     if task is None:
                         break
-                    claimed = await TaskService(db).claim(task.id, worker_id=self.worker_id, timeout_seconds=self.limits.execution_seconds)
-                    await db.commit()
-                    if claimed:
-                        if task.execution_mode == "remote":
-                            remote_count += 1
-                        if self.tracing:
-                            from app.observability import execute_task
-                            operation = execute_task(self.tracing, task, self._execute)
-                        else:
-                            operation = self._execute(task.id)
-                        self._start(task.id, phase, operation)
+                    occupied.add(task.id)
+                    if task.execution_mode == "remote":
+                        remote_count += 1
+                    self._start(task.id, phase, self._dispatch(TaskClaim(
+                        engine, task.tenant_id, task.id, self.worker_id, False)))
             available = self.limits.poll - list(self.phases.values()).count("poll")
-            due = list(await db.scalars(select(Task.id).where(
+            due = list(await db.execute(select(Task.id, Task.tenant_id).where(Task.tenant_id.is_not(None),
                 Task.status == "running", Task.execution_mode == "remote", Task.id.not_in(list(self.jobs)),
                 or_(
                     (Task.provider_task_id.is_(None) & (Task.stage == SUBMISSION_UNKNOWN)
@@ -298,8 +302,25 @@ class TaskWorker:
                 ),
             ).order_by(Task.next_poll_at, Task.id).limit(max(0, available))))
             await db.commit()
-        for task_id in due:
-            self._start(task_id, "poll", self._poll(task_id))
+        for task_id, tenant_id in due:
+            self._start(task_id, "poll", self._dispatch(TaskClaim(engine, tenant_id, task_id, self.worker_id, True)))
+
+    async def _dispatch(self, claim: TaskClaim) -> None:
+        """每个执行者固定自己的会话工厂。只共享进程容量、线程池和客户端。"""
+        access = await claim.recover(self.identity_provider, self.policy, self.limits.execution_seconds)
+        if access is None:
+            return
+        executor = copy(self)
+        executor.sessions = access.sessions()
+        if claim.poll:
+            await executor._poll(claim.task_id)
+        elif self.tracing:
+            from app.observability import execute_task
+            task = await executor._load(claim.task_id)
+            if task is not None:
+                await execute_task(self.tracing, task, executor._execute)
+        else:
+            await executor._execute(claim.task_id)
 
     async def _recover_chat(self, session_id, turn_id):
         try:
@@ -328,7 +349,7 @@ class TaskWorker:
         """读取最新活动任务并裁决取消，返回脱离数据库会话的任务数据。"""
         async with self.sessions() as db:
             task = await db.get(Task, task_id)
-            if task is None or task.status != TaskStatus.running:
+            if task is None or task.status != TaskStatus.running or task.worker_instance_id != self.worker_id:
                 return None
             if task.cancel_requested_at and not (handle_remote_cancel and task.provider_task_id):
                 await TaskService(db).finish(task_id, cancelled=True)
@@ -357,11 +378,14 @@ class TaskWorker:
                                 raise ValueError('迟到回执已结算，原执行已停止')
 
                         async def verify():
-                            async with self.sessions() as db:
+                            """核验后返回当前执行范围，补查工具只用该范围重开短会话。"""
+                            access = await verify_execution(self, task)
+                            async with access.session() as db:
                                 await resolve_chapter_model(db, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
                                 if budget.source_agent:
                                     from app.services.chapters.analysis import verify_analysis_basis
                                     await verify_analysis_basis(db, task)
+                            return access
 
                         budget.worker_id = self.worker_id
                         budget.verify = verify
@@ -379,7 +403,7 @@ class TaskWorker:
                     else:
                         await self._text(task)
                     return
-                cfg = await restore_media_config(self.sessions, task)
+                await restore_media_config(self.sessions, task)
                 async with self.sessions() as db:
                     snapshot, files = await load_media_inputs(db, task)
                 inp = await build_media_input(task, snapshot, files)
@@ -388,6 +412,15 @@ class TaskWorker:
                 if task.target_type == "directing_unit":
                     async with self.sessions() as db:
                         await DirectingStore(db, task.project_id).validate_task_continuity(task)
+                access = await verify_execution(self, task)
+                async with access.session() as db:
+                    actual, current_files = await load_media_inputs(db, task)
+                    if actual != snapshot or any(
+                        (current_files[key].storage_key, current_files[key].content_hash) != (file.storage_key, file.content_hash)
+                        for key, file in files.items()
+                    ):
+                        raise DispatchDenied("task_basis_changed", "原始素材已变化")
+                cfg = await restore_media_config(self.sessions, task)
                 tracks_external_id = _tracks_kling_external_id(task)
                 if task.target_type == 'canvas_node' and not (_tracks_kling_submission(task) or tracks_external_id):
                     async with self.sessions.begin() as db:
@@ -432,6 +465,8 @@ class TaskWorker:
                         await service.finish(task_id, error_code="execution_interrupted", error="执行进程已停止，请重新提交")
                     await db.commit()
             raise
+        except DispatchDenied as error:
+            await self._fail(task_id, error.code, str(error))
         except SourceQuestion as error:
             async with self.sessions.begin() as db:
                 await TaskService(db).pause_source(task_id, self.worker_id, error.args[0])
@@ -661,6 +696,7 @@ class TaskWorker:
                 cfg = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
                 if cfg.provider_key != task.input_snapshot.get("provider_key"):
                     raise ProviderDataError("provider_route_changed")
+                basis = freeze_model_execution(model, provider, cfg)
                 params, model_name, profile = dict(model.params or {}), task.input_snapshot["model_name"], model.capability_profile
             params.update(model=model_name, api_key=cfg.api_key, base_url=cfg.base_url,
                           max_retries=0, timeout=self.limits.request_seconds)
@@ -681,7 +717,8 @@ class TaskWorker:
             capability = describe_operation(cfg.provider_key, model_name, ModelCapabilityProfile.model_validate(
                 profile or {},
             ), operation="chat").features
-            llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results, **params)
+            llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results,
+                                       authorize=text_dispatch(self, task, basis, cfg, budget), **params)
             if budget:
                 budget.provider, budget.model = cfg.provider_key, model_name
                 budget.configure_output(params, capability)
@@ -1689,7 +1726,8 @@ class TaskWorker:
         capability = describe_operation(frozen.provider_key, frozen.model_name, ModelCapabilityProfile.model_validate(
             frozen.capability_profile or {},
         ), operation="chat").features
-        return build_langchain_chat(provider_key=frozen.provider_key, tools_available=capability.tool_results, **params)
+        return build_langchain_chat(provider_key=frozen.provider_key, tools_available=capability.tool_results,
+                                    authorize=text_dispatch(self, task, frozen_model_basis(frozen), config), **params)
 
     async def _canvas_check(self, task: Task) -> None:
         """Execute one semantic item and publish only its validated observation."""

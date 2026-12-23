@@ -51,7 +51,7 @@ def test_upgrade_requires_known_origin_and_preserves_original_records(legacy):
     assert "old" in warnings
     assert "approval_subjects" in warnings
     run(MIGRATE)
-    assert db.execute("SELECT * FROM tasks").fetchone() == (*task, "default", "admin", 1)
+    assert db.execute("SELECT * FROM tasks").fetchone() == (*task, "default", "admin", 1, None)
     assert db.execute("SELECT * FROM approval_requests").fetchone() == (*approval, "admin")
     assert db.execute("SELECT tenant_id FROM approval_subjects").fetchone() == ("default",)
     with db:
@@ -73,3 +73,45 @@ def test_unsafe_upgrade_stops_before_ownership_ddl(legacy, statement, diagnostic
         db.execute(statement)
     assert diagnostic in run(MIGRATE, CONFIRM, success=False)
     assert "tenant_id" not in {row[1] for row in db.execute("PRAGMA table_info(projects)")}
+
+
+def test_workbench_receipts_keep_original_content(legacy):
+    db, run = legacy
+    with db:
+        db.execute("""INSERT INTO projects
+            (id,name,description,style,visual_style,seed,unify_style,progress,stats,created_at,updated_at)
+            VALUES ('p','Old','','真人都市','',1,0,0,'{}','2024-01-01','2024-01-02')""")
+        db.execute("""INSERT INTO chapters
+            (id,project_id,"index",title,summary,raw_text,condensed_text,status,created_at,updated_at)
+            VALUES ('ch','p',1,'Chapter','','text','','draft','2024-01-01','2024-01-02')""")
+        db.execute("""INSERT INTO directing_division_commits
+            (chapter_id,request_id,request_hash,response,created_at,updated_at)
+            VALUES ('ch','saved','hash','{"scenes":[]}', '2024-01-01','2024-01-02')""")
+        db.execute("""INSERT INTO directing_chapter_shooting_explanations
+            (chapter_id,source_version,raw_text,version,preparation,last_request_id,last_request_hash,created_at,updated_at)
+            VALUES ('ch','v1','text',1,'{}','saved','notes','2024-01-01','2024-01-02')""")
+        db.execute("""INSERT INTO storyboard_drafts
+            (id,chapter_id,revision,stage,name,raw_text,scenes,authorization_receipts,adoption_receipt)
+            VALUES ('draft','ch',1,'division','Plan','text','[]','{"sync:x":"hash:1"}','digest')""")
+    tables = ["directing_division_commits", "directing_chapter_shooting_explanations"]
+    before = [db.execute(f"SELECT * FROM {name}").fetchone() for name in tables]
+    run(MIGRATE, CONFIRM)
+    assert db.execute("""SELECT authorization_receipts,adoption_receipt,
+                       json_extract(receipt_initiators, '$."sync:x"'),json_extract(receipt_initiators,'$.adoption')
+                       FROM storyboard_drafts""").fetchone() == ('{"sync:x":"hash:1"}', "digest", "admin", "admin")
+    for name, old in zip(tables, before):
+        assert db.execute(f"SELECT * FROM {name}").fetchone() == (*old, "admin")
+
+
+def test_canvas_receipt_keeps_saved_document_and_request(legacy):
+    db, run = legacy
+    with db:
+        db.execute("""INSERT INTO generation_canvases
+            (id,kind,revision,document,card_types,created_at,updated_at)
+            VALUES ('canvas','free',1,'{}','{}','2024-01-01','2024-01-02')""")
+        db.execute("""INSERT INTO generation_canvas_save_receipts
+            (canvas_id,request_id,request_hash,response)
+            VALUES ('canvas','save','digest','{"revision":1}')""")
+    run(MIGRATE, CONFIRM)
+    assert db.execute("SELECT * FROM generation_canvas_save_receipts").fetchone() == (
+        "canvas", "save", "digest", '{"revision":1}', "admin")

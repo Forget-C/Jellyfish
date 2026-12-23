@@ -1460,7 +1460,17 @@ async def lifespan(_app):
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(media_provider))
     # A held provider request occupies the one real submit slot, leaving another task queued.
-    worker = TaskWorker(sessions, client=client, limits=WorkerLimits(submit=1) if storyboard_video_fixture else None)
+    def create_worker():
+        options = {}
+        if os.getenv("CHAPTER_IDENTITY_TEST"):
+            from app.api.identity import get_identity_provider
+            from app.api.permissions import get_permission_policy
+            options.update(identity_provider=_app.dependency_overrides[get_identity_provider](),
+                           policy=_app.dependency_overrides[get_permission_policy]())
+        return TaskWorker(sessions, client=client, limits=WorkerLimits(submit=1) if storyboard_video_fixture else None,
+                          **options)
+
+    worker = create_worker()
     # 在真实回执事务提交后、同步线程拿回响应前注入退出，浏览器只通过公开任务结果验收。
     from sqlalchemy import event
     from sqlalchemy.orm import Session
@@ -1497,7 +1507,7 @@ async def lifespan(_app):
                     job.cancel()
                 await asyncio.gather(*jobs, return_exceptions=True)
                 worker.text_pool.shutdown(wait=False)
-                worker = TaskWorker(sessions, client=client)
+                worker = create_worker()
                 async with sessions.begin() as db:
                     await TaskService(db).interrupt_previous_workers(worker_id=worker.worker_id)
                 control['restarts'] = control.get('restarts', 0) + 1
@@ -1530,9 +1540,9 @@ async def prepare():
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     async with sessions.begin() as db:
-        db.add(Project(id=project_id, name='文本流画布项目', style='真人都市'))
+        db.add(Project(tenant_id='default', id=project_id, name='文本流画布项目', style='真人都市'))
         assistant = os.environ.get('CANVAS_BROWSER_ASSISTANT_PROVIDER')
-        db.add(Provider(id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
+        db.add(Provider(tenant_id='default', id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
                         base_url=assistant or 'https://fixture.test/v1'))
         await db.flush()
         if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS"):
@@ -1584,7 +1594,7 @@ async def prepare():
                 db.add(Provider(id='scope-browser-vidu', provider_key='vidu', name='Scope video', api_key='fixture', base_url='https://fixture.test/v1'))
                 await db.flush()
                 db.add(Model(id='scope-browser-video', name='viduq2', provider_id='scope-browser-vidu', category='video'))
-            db.add(ModelSettings(id=1, default_text_model_id=model_id, default_image_model_id=image_model))
+            db.add(ModelSettings(tenant_id='default', id=1, default_text_model_id=model_id, default_image_model_id=image_model))
             db.add(Character(id='object-browser-character', project_id=project_id, name='已有角色', style='真人都市'))
             db.add(FileItem(id='object-browser-image', type='image', name='已有角色图片', storage_key='fixture/asset.png',
                             content_type='image/png'))
@@ -1661,7 +1671,7 @@ if __name__ == '__main__':
                     raise IdentityUnavailable
                 tenant, user = subject
                 return Principal(user=UserIdentity(user_id=user, display_name=user.title()),
-                                 membership=TenantMembership(tenant_id=tenant, is_tenant_admin=True))
+                                 membership=TenantMembership(tenant_id=tenant, is_tenant_admin=user == "admin"))
 
             async def resolve(self, *, tenant_id, user_id):
                 principal = await self.current()
@@ -1669,15 +1679,27 @@ if __name__ == '__main__':
                     raise UnknownUser
                 return principal
 
+        from app.api.permissions import get_permission_policy
+        from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+
+        class BrowserPolicy(ProjectPermissionPolicy):
+            async def access_for(self, principal, project_id):
+                if principal.user.user_id == "reader":
+                    return ProjectAccess.READ
+                return ProjectAccess.OPERATE
+
+        app.dependency_overrides[get_permission_policy] = BrowserPolicy
         app.dependency_overrides[get_identity_provider] = BrowserIdentity
     if os.getenv('STORY_ACCESS_TEST'):
-        from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
+        from app.api.permissions import get_permission_policy
+        from app.core.permissions import SingleUserPermissionPolicy
 
-        def authorized_story(project_id: str):
-            if project_id == control.get('denied_story_project'):
-                return StoryAccess(project_id, read=False)
-            return story_access(project_id)
+        class StoryPolicy(SingleUserPermissionPolicy):
+            async def allows(self, principal, action, resource):
+                if resource.kind == 'story' and resource.project_id == control.get('denied_story_project'):
+                    return False
+                return await super().allows(principal, action, resource)
 
-        app.dependency_overrides[story_access] = authorized_story
+        app.dependency_overrides[get_permission_policy] = StoryPolicy
     uvicorn.run(app, host='127.0.0.1', port=int(os.environ.get('CANVAS_BROWSER_PORT', '8276')),
                 timeout_graceful_shutdown=5)

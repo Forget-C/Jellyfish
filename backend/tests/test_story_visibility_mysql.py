@@ -126,3 +126,52 @@ async def test_restricted_and_withdrawn_intermediates(studio):
                 await db.commit()
                 await post(client, source + '/source', toggle(fact, False, 1))
                 assert (await compare(route, 2))['paths'] == original['paths']
+
+
+async def test_story_policy_rechecked_on_every_read(studio, monkeypatch):
+    """Changing project grants take effect even with an existing selection and cursor."""
+    from app.api.permissions import get_permission_policy
+    from app.core.permissions import PermissionUnavailable, ProjectPermissionPolicy, ProjectAccess
+    from app.main import app
+
+    client, _ = studio
+    url, change = await setup_relation(client)
+    foreign, _ = await setup_relation(client)
+    people = url.replace('story-relations', 'story-identities')
+    a, b = change['source_id'], change['target_id']
+    edge = await post(client, url, change)
+    await post(client, url, change | dict(request_id=str(uuid4()), scope='少年'))
+    page = await post(client, url + '/query', dict(identity=a, limit=1))
+    assert page['next_cursor']
+
+    class Policy(ProjectPermissionPolicy):
+        grant = ProjectAccess.READ
+
+        async def access_for(self, principal, project_id):
+            if project_id != url.split('/')[1]:
+                return ProjectAccess.NONE
+            if self.grant is None:
+                raise PermissionUnavailable
+            return self.grant
+
+    policy = Policy()
+    monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: policy)
+    assert (await client.get(foreign.replace('story-relations', 'story-identities'))).status_code == 403
+    assert (await client.post(url, json=change)).status_code == 403
+    for path, body in [
+        (people, None), (people + '/' + b, None),
+        (people + '/search', dict(queries=[dict(name='林渡')])),
+        (url.replace('story-relations', 'story-evidence/relation/') + edge['id'], None),
+        (url + '/' + a, None),
+        (url + '/query', dict(identity=a, cursor=page['next_cursor'], limit=1)),
+        (url + '/query', dict(identity=b, direction='reverse')),
+        (url + '/paths', dict(identity=a, peer=b)),
+        (url + '/common', dict(left=dict(identity=a), right=dict(identity=b))),
+    ]:
+        for policy.grant, expected in [(ProjectAccess.READ, 200), (ProjectAccess.NONE, 403),
+                                       (None, 503), (ProjectAccess.OPERATE, 200)]:
+            response = await client.get(path) if body is None else await client.post(path, json=body)
+            assert response.status_code == expected, response.text
+            if expected != 200:
+                for secret in ('林渡', '江涛', edge['id'], a, b, 'items', 'total'):
+                    assert secret not in response.text

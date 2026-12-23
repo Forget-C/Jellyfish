@@ -42,7 +42,7 @@ async def test_upload_and_download_keep_identity_ranges_and_storage_error_respon
         await connection.run_sync(Base.metadata.create_all)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions.begin() as db:
-        db.add(Project(id="files-project", name="文件项目", style="真人都市"))
+        db.add(Project(tenant_id="default", id="files-project", name="文件项目", style="真人都市"))
 
     async def database():
         async with sessions.begin() as db:
@@ -101,6 +101,7 @@ async def test_upload_and_download_keep_identity_ranges_and_storage_error_respon
             for header in ("bytes=10-", "bytes=-0", "bytes=5-2", "bytes=-", "bytes=0-1,4-5"):
                 response = await client.get(download, headers={"Range": header})
                 assert response.status_code == 416
+                assert response.headers["content-range"] == "bytes */10"
                 assert "byte range" in response.json()["message"].lower()
             backend.read_error = "AccessDenied"
             assert (await client.get(download)).status_code == 500

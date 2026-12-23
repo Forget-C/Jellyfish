@@ -7,6 +7,11 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.identity import IdentityUnavailable
+from app.core.permissions import PermissionUnavailable
+from app.core.tenant_access import request_initiator
+from app.services.generation_canvas.approval_access import authorized_canvas, recover_approval
+from app.services.task_claim import scheduler_session
 from app.models.canvas_assistant import CanvasAssistantGeneration, CanvasAssistantSession, CanvasAssistantTurn
 from app.models.generation_canvas import CanvasRun, CanvasRunNode, CanvasRunReceipt, GenerationCanvas
 from app.schemas.canvas_assistant_edit import CanvasAssistantProposalResult
@@ -100,6 +105,7 @@ async def freeze_generation_basis(db: AsyncSession, project_id: str | None, entr
     """Bind the exact input and original explicit instruction to a durable decision."""
     if entry.state == 'queued' and entry.basis_hash is None:
         await stage_generation(db, project_id, entry, ordinal=1)
+        await db.flush()
 
 
 async def advance_waiting_assistant_generation(db, project_id, canvas_id, source_id, result, group_ids) -> None:
@@ -169,23 +175,43 @@ async def read_generation(db: AsyncSession, canvas_id: str, source_id: str) -> C
         omitted_parameters=shown_input.get('omitted_parameters', []))
 
 
-async def publish_generation_changes(sessions):
+async def publish_generation_changes(sessions, *, identities=None, policy=None):
     """Publish durable Worker receipts once, including completion after browser exit."""
     async with sessions() as db:
         rows = list(await db.execute(select(
             CanvasAssistantGeneration.canvas_id, CanvasAssistantGeneration.source_id,
-        ).where(~CanvasAssistantGeneration.events_closed,
+            GenerationCanvas.tenant_id, CanvasAssistantGeneration.initiator_user_id,
+        ).join(GenerationCanvas, CanvasAssistantGeneration.canvas_id == GenerationCanvas.id)
+          .where(~CanvasAssistantGeneration.events_closed, GenerationCanvas.tenant_id.is_not(None),
             CanvasAssistantGeneration.state.in_(('queued', 'submitted', 'failed', 'reapproval_required', 'stopped', 'rejected')),
         ).order_by(CanvasAssistantGeneration.event_checked_at, CanvasAssistantGeneration.created_at,
                    CanvasAssistantGeneration.canvas_id, CanvasAssistantGeneration.source_id).limit(64)))
-    for canvas_id, source_id in rows:
-        async with sessions() as db:
+    for canvas_id, source_id, tenant_id, user_id in rows:
+        try:
+            access = await recover_approval(sessions, tenant_id, user_id, identities, policy)
+        except IdentityUnavailable:
+            continue
+        if access is None:
+            async with scheduler_session(sessions.kw['bind'], tenant_id) as db, db.begin():
+                entry = await db.get(CanvasAssistantGeneration, (canvas_id, source_id), with_for_update=True)
+                if entry:
+                    if entry.state == 'queued':
+                        entry.state, entry.error = 'failed', '原生成授权已失效'
+                    entry.events_closed = True
+            continue
+        async with access.session() as db:
             canvas = await db.get(GenerationCanvas, canvas_id, with_for_update=True)
             entry = await db.get(CanvasAssistantGeneration, (canvas_id, source_id), with_for_update=True)
             if not canvas or not entry or entry.events_closed:
                 continue
             entry.event_checked_at = utcnow()
-            await reconcile_generation(db, canvas.project_id, entry)
+            try:
+                if entry.state == 'queued' and not await authorized_canvas(db, canvas.project_id, canvas_id, 'execute'):
+                    entry.state, entry.error = 'failed', '原生成授权已失效'
+                else:
+                    await reconcile_generation(db, canvas.project_id, entry)
+            except PermissionUnavailable:
+                continue
             await db.flush()
             generation = await read_generation(db, canvas_id, source_id)
             digest = sha256(generation.model_dump_json().encode()).hexdigest()
@@ -218,7 +244,7 @@ async def reapprove_generation(db, project_id, canvas_id, source_id, command: Ca
     await require_canvas_conversation(db, canvas_id, conversation_generation)
     require_unexpired_approval(await db.get(CanvasAssistantTurn, (canvas_id, source_id)), 'generation')
     entry = await db.get(CanvasAssistantGeneration, (canvas_id, source_id), with_for_update=True, populate_existing=True)
-    if entry is None:
+    if entry is None or entry.initiator_user_id != request_initiator(db):
         raise HTTPException(404, 'Canvas generation authorization not found')
     approval = entry.input_approval or {}
     known = approval.get('decisions', {})

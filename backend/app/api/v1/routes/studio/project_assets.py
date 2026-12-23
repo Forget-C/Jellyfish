@@ -2,7 +2,7 @@
 from typing import Any
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
 from app.services.studio.project_assets import (
     create_project_asset_link as create_project_asset_link_service,
     list_project_asset_links_paginated,
@@ -23,7 +23,7 @@ LINK_ORDER_FIELDS = {"id", "created_at", "updated_at"}
 )
 async def list_project_entity_links(
     entity_type: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
     project_id: str | None = Query(None),
     chapter_id: str | None = Query(None),
     asset_id: str | None = Query(None),
@@ -54,7 +54,7 @@ async def list_project_entity_links(
 )
 async def create_project_actor_link(
     body: ProjectAssetLinkCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ProjectActorLinkRead]:
     obj = await create_project_asset_link_service(db, entity_type="actor", body=body)
     return created_response(ProjectActorLinkRead.model_validate(obj))
@@ -71,7 +71,7 @@ async def create_project_actor_link(
 )
 async def create_project_scene_link(
     body: ProjectAssetLinkCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ProjectSceneLinkRead]:
     obj = await create_project_asset_link_service(db, entity_type="scene", body=body)
     return created_response(ProjectSceneLinkRead.model_validate(obj))
@@ -88,7 +88,7 @@ async def create_project_scene_link(
 )
 async def create_project_prop_link(
     body: ProjectAssetLinkCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ProjectPropLinkRead]:
     obj = await create_project_asset_link_service(db, entity_type="prop", body=body)
     return created_response(ProjectPropLinkRead.model_validate(obj))
@@ -105,7 +105,7 @@ async def create_project_prop_link(
 )
 async def create_project_costume_link(
     body: ProjectAssetLinkCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ProjectCostumeLinkRead]:
     obj = await create_project_asset_link_service(db, entity_type="costume", body=body)
     return created_response(ProjectCostumeLinkRead.model_validate(obj))

@@ -101,7 +101,7 @@ class Scene(StructuredAssetMixin, Base, TimestampMixin):
 
     __table_args__ = (
         Index("ix_scenes_name", "name"),
-        UniqueConstraint("name_scope", "name", name="uq_scenes_scope_name"),
+        UniqueConstraint("tenant_id", "name_scope", "name", name="uq_scenes_scope_name"),
     )
 
 
@@ -150,7 +150,7 @@ class Prop(StructuredAssetMixin, Base, TimestampMixin):
 
     __table_args__ = (
         Index("ix_props_name", "name"),
-        UniqueConstraint("name_scope", "name", name="uq_props_scope_name"),
+        UniqueConstraint("tenant_id", "name_scope", "name", name="uq_props_scope_name"),
     )
 
 
@@ -199,7 +199,7 @@ class Costume(StructuredAssetMixin, Base, TimestampMixin):
 
     __table_args__ = (
         Index("ix_costumes_name", "name"),
-        UniqueConstraint("name_scope", "name", name="uq_costumes_scope_name"),
+        UniqueConstraint("tenant_id", "name_scope", "name", name="uq_costumes_scope_name"),
     )
 
 
@@ -265,7 +265,7 @@ class Actor(StructuredAssetMixin, Base, TimestampMixin):
 
     __table_args__ = (
         Index("ix_actors_name", "name"),
-        UniqueConstraint("name_scope", "name", name="uq_actors_scope_name"),
+        UniqueConstraint("tenant_id", "name_scope", "name", name="uq_actors_scope_name"),
     )
 
 

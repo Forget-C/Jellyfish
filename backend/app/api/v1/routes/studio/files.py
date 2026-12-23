@@ -14,10 +14,11 @@ from app.core.contracts.file_service import (
     FileConflict, FileDeleted, FileListQuery, FileNotFound, FilePatch, FileUpload, FileUploadError,
     FileUsageUpdate, InvalidFileRange,
 )
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
 from app.models.types import FileType
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate, FileUsageRead
+from app.services.studio.file_access import require_file_project
 from app.services.studio.files import build_file_service
 router = APIRouter()
 
@@ -28,7 +29,7 @@ router = APIRouter()
     summary="文件列表（分页）",
 )
 async def list_files_api(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
     q: str | None = Query(None, description="关键字，过滤 name"),
     order: str | None = Query(None),
     is_desc: bool = Query(False),
@@ -46,6 +47,7 @@ async def list_files_api(
                 detail="project_id is required when chapter_title or shot_title is set",
             )
 
+    await require_file_project(db, project_id, "read")
     items, total = await build_file_service(db).list_files(FileListQuery(
         q=q, order=order, is_desc=is_desc, page=page, page_size=page_size,
         project_id=project_id, file_type=file_type, chapter_title=chapter_title,
@@ -72,7 +74,7 @@ def _reject_canvas_origin_ref(usage_kind: str | None, source_ref: str | None) ->
 async def upload_file_api(
     file: UploadFile = File(..., description="要上传的二进制文件"),
     name: str | None = None,
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
     project_id: str | None = Form(None, description="可选：写入 file_usages 的项目 ID"),
     chapter_id: str | None = Form(None),
 
@@ -80,6 +82,7 @@ async def upload_file_api(
     source_ref: str | None = Form(None),
 ) -> ApiResponse[FileRead]:
     _reject_canvas_origin_ref(usage_kind, source_ref)
+    await require_file_project(db, project_id, "create", chapter_id)
     try:
         view = await build_file_service(db).upload_file(FileUpload(
             filename=file.filename, data=file.file, content_type=file.content_type, size=file.size,
@@ -102,17 +105,31 @@ async def upload_file_api(
 async def download_file_api(
     file_id: str,
     range_header: str | None = Header(default=None, alias="Range"),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ):
     """返回整文件或浏览器请求的单段字节。"""
     return await file_download_response(db, file_id, range_header)
 
 
+@router.get(
+    "/{file_id}/thumbnail",
+    summary="读取文件的登记缩略图",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"image/*": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+async def file_thumbnail_api(
+    file_id: str,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+):
+    """重新核实原件访问依据，不接受客户端指定派生路径。"""
+    return await file_download_response(db, file_id, None, inline=True, thumbnail=True)
+
+
 async def file_download_response(db: AsyncSession, file_id: str, range_header: str | None,
-                                 *, inline: bool = False) -> StreamingResponse:
+                                 *, inline: bool = False, thumbnail: bool = False) -> StreamingResponse:
     """Project the file service download with consistent HTTP and byte range semantics."""
     try:
-        download = await build_file_service(db).download_file(file_id, range_header)
+        download = await build_file_service(db).download_file(file_id, range_header, thumbnail=thumbnail)
     except FileNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except FileDeleted as error:
@@ -125,7 +142,8 @@ async def file_download_response(db: AsyncSession, file_id: str, range_header: s
     disposition = "inline" if inline else "attachment"
     headers = {
         "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(download.filename)}",
-        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, no-store",
+        "Accept-Ranges": "none" if thumbnail else "bytes",
         "Content-Length": str(len(download.content)),
     }
     status_code = 200
@@ -144,8 +162,10 @@ async def file_download_response(db: AsyncSession, file_id: str, range_header: s
 )
 async def get_file_storage_info_api(
     file_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[dict]:
+    if not db.access.principal.membership.is_tenant_admin:
+        raise HTTPException(403, "仅租户管理员可诊断存储")
     try:
         info = await build_file_service(db).get_storage_info(file_id)
     except FileNotFound as error:
@@ -162,7 +182,7 @@ async def get_file_storage_info_api(
 )
 async def get_file_detail(
     file_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[FileDetailRead]:
     try:
         view, usages = await build_file_service(db).get_file(file_id)
@@ -181,12 +201,15 @@ async def get_file_detail(
 async def update_file_meta(
     file_id: str,
     body: FileUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[FileRead]:
     changes = cast(FilePatch, body.model_dump(exclude_unset=True, exclude={"usage"}))
+    if changes and not db.access.principal.membership.is_tenant_admin:
+        raise HTTPException(403, "仅租户管理员可修改文件信息")
     usage = FileUsageUpdate(**body.usage.model_dump()) if body.usage is not None else None
     if usage:
         _reject_canvas_origin_ref(usage.usage_kind, usage.source_ref)
+        await require_file_project(db, usage.project_id, "create", usage.chapter_id)
     try:
         view = await build_file_service(db).update_file(file_id, changes, usage=usage)
     except FileNotFound as error:
@@ -204,8 +227,10 @@ async def update_file_meta(
 )
 async def delete_file_api(
     file_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
+    if not db.access.principal.membership.is_tenant_admin:
+        raise HTTPException(403, "仅租户管理员可删除文件")
     try:
         await build_file_service(db).request_delete(file_id)
     except FileConflict as error:
@@ -219,9 +244,10 @@ async def delete_file_api(
     operation_id="release_upload_retention", summary="显式清理画布上传保留关系",
 )
 async def release_upload_retention_api(
-    file_id: str, project_id: str = Query(...), db: AsyncSession = Depends(get_db, scope="function"),
+    file_id: str, project_id: str = Query(...), db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     """仅清理指定项目的上传保留；有其他使用者时拒绝，不删除文件字节。"""
+    await require_file_project(db, project_id, "delete")
     try:
         await build_file_service(db).release_upload_retention(file_id, project_id)
     except FileNotFound as error:

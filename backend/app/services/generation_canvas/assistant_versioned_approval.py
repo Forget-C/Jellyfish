@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn
 from app.schemas.canvas_assistant import CanvasAssistantConflictRetry, CanvasAssistantExchange, CanvasAssistantMessage
@@ -201,6 +201,10 @@ async def _locked_turn(db, project_id, canvas_id, source_id):
     require_unexpired_approval(turn, 'edit')
     if not (turn.approval_requests or {}).get('edit'):
         raise expired_approval()
+    try:
+        await ApprovalService(db).require_initiator(turn.approval_requests['edit'])
+    except ApprovalError as error:
+        raise _http_error(error) from error
     return canvas, session, turn
 
 
@@ -514,7 +518,7 @@ async def decide_confirmation_choices(db, project_id, canvas_id, source_id, body
     """Record the user's choices once and apply exactly the chosen groups."""
     from app.services.generation_canvas.assistant_generation import advance_waiting_assistant_generation, read_generation
 
-    sessions = async_sessionmaker(bind=db.bind, expire_on_commit=False)
+    sessions = db.access.sessions()
     canvas, session, turn = await _locked_turn(db, project_id, canvas_id, source_id)
     actions = {choice.group_id: choice for choice in body.confirmation_choices}
     if (body.action != 'approve' or body.approval_mode != 'manual' or not body.decision_id
@@ -620,7 +624,7 @@ async def decide_proposal_version(
     """Sign a decision for one linked version and execute it through the Worker receipt path."""
     from app.services.generation_canvas.assistant_generation import advance_waiting_assistant_generation, read_generation
 
-    sessions = async_sessionmaker(bind=db.bind, expire_on_commit=False)
+    sessions = db.access.sessions()
     canvas, session, turn = await _locked_turn(db, project_id, canvas_id, source_id)
     if body.expected_revision > canvas.revision:
         raise expired_approval()

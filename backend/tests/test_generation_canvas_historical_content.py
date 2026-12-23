@@ -103,7 +103,7 @@ async def test_media_withdrawal_after_preparation_preserves_save_state(runtime):
     run, node = await finished_history(runtime)
     # Seed an archived media fact; preparation and saving use the real HTTP paths.
     async with runtime.sessions.begin() as db:
-        db.add(FileItem(id='history-file', name='history', type='image', storage_key='history', content_type='image/png'))
+        db.add(FileItem(tenant_id='default', owner_user_id='admin', id='history-file', name='history', type='image', storage_key='history', content_type='image/png'))
         stored = await db.get(CanvasRunNode, node['id'])
         stored.outputs = [{'modality': 'image', 'file_id': 'history-file'}]
         await db.flush()

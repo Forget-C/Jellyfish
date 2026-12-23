@@ -42,7 +42,7 @@ async def test_history_query_count_and_order(baseline_client):
         return rows, len(statements)
 
     async with sessions.begin() as db:
-        db.add(ExperimentSession(id=sid, lab_type="image"))
+        db.add(ExperimentSession(tenant_id="default", owner_user_id="admin", id=sid, lab_type="image"))
         await db.flush()
         db.add(ExperimentMessage(id=uuid4().hex, session_id=sid, sequence=1, role="user",
                                  payload={"input_snapshot": {"prompt": "saved"}}))
@@ -51,11 +51,11 @@ async def test_history_query_count_and_order(baseline_client):
 
     async with sessions.begin() as db:
         task_ids = [uuid4().hex for _ in range(100)]
-        files = [FileItem(id=uuid4().hex, type="image", name="out", storage_key=uuid4().hex,
+        files = [FileItem(tenant_id="default", owner_user_id="admin", id=uuid4().hex, type="image", name="out", storage_key=uuid4().hex,
                           deleted_at=datetime.now() if i == 1 else None) for i in range(3)]
         db.add_all(files)
         for i, tid in enumerate(task_ids):
-            db.add(Task(id=tid, kind="text_chat" if i == 0 else "image_generation",
+            db.add(Task(tenant_id="default", initiator_user_id="admin", id=tid, kind="text_chat" if i == 0 else "image_generation",
                         status="succeeded" if i == 0 else "failed", stage="finished", progress=100,
                         error_code=None if i == 0 else "download_failed",
                         target_type="experiment_session", target_id=sid, error_message=None if i == 0 else "partial",
