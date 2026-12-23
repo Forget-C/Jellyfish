@@ -145,8 +145,9 @@ class CanvasGraphSnapshot(InMemorySaver):
 class CanvasCheckpointer(CanvasGraphSnapshot):
     """Flush the pinned LangGraph saver state before releasing each step."""
 
-    def __init__(self, db, canvas_id, request_id, token, snapshot, content, *, execution_budget=None):
+    def __init__(self, db, canvas_id, request_id, token, snapshot, content, *, access, execution_budget=None):
         super().__init__(request_id, snapshot, content)
+        self.access = access
         self._sessions = db.access.sessions()
         self._canvas_id, self._token = canvas_id, token
         self._lock = asyncio.Lock()

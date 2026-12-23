@@ -16,7 +16,7 @@ from app.core.contracts.storage import StorageBackend
 from app.core.db import Base, engine
 from app.core.tenant_cascade import guard_delete
 from app.core.tenant_models import loader_criterion, tenant_criterion
-from app.core.identity import Principal
+from app.core.identity import IdentityProvider, InvalidMembership, MissingIdentity, Principal
 from app.core.permissions import PermissionPolicy
 from app.core.storage import storage_backend
 from app.core.tenant_storage import TenantStorageBackend
@@ -186,6 +186,17 @@ class TenantAccess:
     _storage: StorageBackend = storage_backend
     policy: PermissionPolicy | None = None
     execution: tuple[str, str] | None = None
+    identity_provider: IdentityProvider | None = None
+
+    async def verify_member(self) -> None:
+        """延迟工作按原绑定重核，资格变化后不能沿用旧会话或改用其他成员。"""
+        if self.identity_provider is None:
+            raise MissingIdentity
+        current = await self.identity_provider.resolve(
+            tenant_id=self.principal.membership.tenant_id, user_id=self.principal.user.user_id,
+        )
+        if current.user.user_id != self.principal.user.user_id or current.membership != self.principal.membership:
+            raise InvalidMembership
 
     @property
     def storage(self) -> TenantStorageBackend:

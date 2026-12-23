@@ -40,6 +40,7 @@ from app.schemas.canvas_assistant_edit import CanvasAssistantProposal, CanvasAss
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
 from app.schemas.generation_canvas import CanvasDocument, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
+from app.services.generation_canvas.assistant_access import CanvasAgentAccess, reusable_history
 from app.services.generation_canvas.assistant_checks import QUALITY_GUIDANCE, assistant_check_tool
 from app.services.generation_canvas.assistant_checkpoint import (
     CanvasCheckpointer, CheckpointMediaUnavailable, assistant_lease_heartbeat, assistant_lease_now,
@@ -203,10 +204,12 @@ class _NativeCanvasReadOptions(CanvasReadOptions):
     read_reference: CanvasReadReference | None = Field(default=None, description='已返回的历史依据引用。')
 
 
-def canvas_tools_only(allowed: set[str], max_input_tokens: int | None = None):
+def canvas_tools_only(allowed: set[str], max_input_tokens: int | None = None, access=None):
     """Expose explicitly selected turn tools and reject unbound calls."""
     @wrap_model_call
     async def restrict_canvas_tools(request, handler):
+        if access:
+            await access.verify()
         tools = [entry for entry in request.tools if getattr(entry, 'name', '') in allowed]
         messages = messages_within_budget(request.messages, request.system_message, tools, max_input_tokens)
         response = await handler(request.override(tools=tools, tool_choice=None, messages=messages))
@@ -236,7 +239,11 @@ class CanvasAssistant:
         require_conversation_generation(session.conversation_generation, conversation_generation)
         await self._require_compaction_idle(session)
         previous = session.compaction or {}
-        complete = [turn for turn in await self._turns(canvas_id) if compactable_exchange(turn)]
+        turns = await self._turns(canvas_id)
+        history, _, _ = await reusable_history(self.store, turns)
+        if len(history) != len(turns):
+            return False
+        complete = [turn for turn in history if compactable_exchange(turn)]
         older = [turn for turn in complete[:-RECENT_COMPLETE_TURNS] if turn.sequence > previous.get('through', 0)]
         if not older:
             return False
@@ -768,6 +775,8 @@ class CanvasAssistant:
         require_conversation_generation(session.conversation_generation, conversation_generation)
         pending = session.pending_request
         resuming = pending is not None and pending['command']['request_id'] == command.request_id
+        if resuming and pending.get('initiator_user_id') != self.db.access.principal.user.user_id:
+            raise HTTPException(403, 'Cannot resume another user’s assistant turn')
         if resuming and pending.get('confirmation_child'):
             confirmation_child = True
         if answer is None:
@@ -867,10 +876,14 @@ class CanvasAssistant:
         messages = []
         read_history = {}
         readable_approvals = []
-        compaction = session.compaction if explanation is None else None
+        # 已压缩的历史无法安全拆出被排除的卡片。收窄选择时只沿用原范围内的对话和回读凭据。
+        selected = {card['id'] for card in scoped.cards} if context and scoped.scope == 'selection' else None
+        turns = await self._turns(canvas_id) if explanation is None else []
+        history, dependencies, history_media = await reusable_history(self.store, turns, selected)
+        compaction = session.compaction if turns and len(turns) == len(history) and selected is None else None
         if compaction:
             messages.append(compacted_history_message(compaction['summary']))
-        for turn in await self._turns(canvas_id) if explanation is None else ():
+        for turn in history:
             if turn.tool_results:
                 read_history[turn.request_id] = (turn.context, turn.tool_results,
                                                  {task['id']: task for task in turn.subtasks or ()}, turn.layout)
@@ -920,7 +933,16 @@ class CanvasAssistant:
         token = uuid4().hex
         session.pending_token = token
         session.pending_until = started_at + timedelta(seconds=TURN_LEASE_SECONDS)
-        session.pending_request = {'command': request, 'model_id': model_id, 'context': context, 'referenced': referenced,
+        history_ids = [turn.request_id for turn in history]
+        if resuming and pending.get('history_ids') != history_ids:
+            raise HTTPException(409, 'Canvas assistant history is no longer available')
+        dependencies.update((item['canvas_id'], item['revision']) for item in reference_evidence)
+        access = CanvasAgentAccess(
+            self.db.access, self.store.project_id, canvas_id, token,
+            tuple(dependencies), tuple((history_media | sources).values()),
+        )
+        session.pending_request = {'initiator_user_id': self.db.access.principal.user.user_id, 'history_ids': history_ids,
+                                   'command': request, 'model_id': model_id, 'context': context, 'referenced': referenced,
                                    'referenced_cards': referenced_cards,
                                    'reference_evidence': reference_evidence,
                                    'execution_budget': {'used_seconds': used, 'active_since': started_at.isoformat()},
@@ -994,12 +1016,13 @@ class CanvasAssistant:
                         text += '\n\n' + PROPOSAL_RETRY_GUIDANCE
                         if answers:
                             text += '\n本轮已确认的创作答复：' + json.dumps(answers, ensure_ascii=False)
+                    await access.verify()
                     content, attachments = await describe_assistant_media(
                         text, command.attachment_file_ids, sources, capability=capability,
                     )
                     messages.append(HumanMessage(content=content))
                     checkpoint = CanvasCheckpointer(self.db, canvas_id, command.request_id, token, snapshot, content,
-                                                   execution_budget=budget)
+                                                   execution_budget=budget, access=access)
                     if referenced_cards:
                         await checkpoint.report_custom_event(CARDS_READ, {'cards': referenced_cards})
                     scoped = CanvasAssistantReadContext.model_validate(context) if context else None
@@ -1709,7 +1732,8 @@ class CanvasAssistant:
                          '等待用户确认和编辑器回执，禁止提议期间声称已完成。')
         if checkpoint and (context or used_skills):
             await checkpoint.report_progress(skills=list(used_skills.values()))
-        middleware = [canvas_tools_only({entry.name for entry in tools}, max_input_tokens)]
+        middleware = [canvas_tools_only({entry.name for entry in tools}, max_input_tokens,
+                                        checkpoint.access if checkpoint else None)]
         if on_reply and supports_tools:
             @wrap_model_call
             async def retain_design_before_tools(request, handler):
@@ -1767,6 +1791,8 @@ class CanvasAssistant:
             middleware.append(observe_proposal_validation)
         @wrap_tool_call
         async def project_canvas_tool_result(request, handler):
+            if checkpoint:
+                await checkpoint.access.verify()
             name, call_id = request.tool_call['name'], request.tool_call['id']
             saved = tool_results.get(call_id)
             if (layout_draft and name == 'preview_canvas_layout' and isinstance(saved, dict) and saved['name'] == name):

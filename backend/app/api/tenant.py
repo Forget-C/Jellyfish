@@ -5,10 +5,10 @@ from collections.abc import AsyncGenerator
 from fastapi import Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.identity import current_principal
+from app.api.identity import current_principal, get_identity_provider
 from app.api.permissions import get_permission_policy
 from app.core import storage
-from app.core.identity import Principal
+from app.core.identity import IdentityProvider, Principal
 from app.core.permissions import PermissionPolicy, PermissionUnavailable
 from app.core.tenant_access import TenantAccess, TenantAsyncSession
 from app.dependencies import get_db
@@ -17,6 +17,7 @@ from app.dependencies import get_db
 async def get_tenant_db(
     principal: Principal = Depends(current_principal),
     policy: PermissionPolicy = Depends(get_permission_policy),
+    identities: IdentityProvider = Depends(get_identity_provider),
     source: AsyncSession = Depends(get_db, scope="function"),
 ) -> AsyncGenerator[TenantAsyncSession, None]:
     """已绑定的请求共享原事务。过渡期间旧依赖只提供引擎，不用它查询。"""
@@ -26,7 +27,7 @@ async def get_tenant_db(
                 raise PermissionUnavailable
             yield source
             return
-        access = TenantAccess(principal, source.bind, storage.storage_backend, policy)
+        access = TenantAccess(principal, source.bind, storage.storage_backend, policy, identity_provider=identities)
         async with access.session() as db:
             yield db
             await db.commit()

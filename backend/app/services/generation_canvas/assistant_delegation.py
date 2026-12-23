@@ -73,6 +73,7 @@ class CanvasDelegation:
         return waves
 
     async def _execute(self, task):
+        await self._checkpoint.access.verify()
         prerequisites = [self.results[key] for key in task.depends_on]
         digest = CanvasStore.command_digest({'task': task.model_dump(), 'requires': [item.result for item in prerequisites]})
         if task.id in self._completed:
@@ -110,7 +111,8 @@ class CanvasDelegation:
         if len(payload) > 16000:
             result.status, result.result = 'failed', '所选卡片超出专项任务读取上限'
             return
-        media = self._content if result.role == 'footage-continuity-review' and isinstance(self._content, list) else None
+        media = self._content[1:] if result.role == 'footage-continuity-review' and isinstance(self._content, list) else None
+        await self._checkpoint.access.verify()
         try:
             async with asyncio.timeout(20):
                 agent = create_deep_agent(model=self._client, tools=[], middleware=[review_without_tools], system_prompt=system)
