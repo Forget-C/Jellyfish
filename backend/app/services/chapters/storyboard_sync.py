@@ -38,11 +38,16 @@ def position(span, before, after):
     """复用章节改稿的唯一摘录和上下文消歧规则。"""
     if before == after:
         return span
-    anchor = dict(start=span.start, end=span.end, excerpt=before[span.start:span.end])
-    moved = revision.relocate({'features': [anchor]}, before, after)['features'][0]
-    if moved.get('needs_review'):
-        return None
-    return SourceSpan(start=moved['start'], end=moved['end'])
+    # 场次区间允许包含新插入的空白；只映射两端，旧任务复用仍要求逐字一致。
+    if ''.join(before.split()) == ''.join(after.split()):
+        positions = dict(zip((i for i, char in enumerate(before) if not char.isspace()),
+                             (i for i, char in enumerate(after) if not char.isspace()), strict=True))
+        if span.start in positions and span.end - 1 in positions:
+            return SourceSpan(start=positions[span.start], end=positions[span.end - 1] + 1)
+    # 同步预演只需要原句的位置，语义影响由场次同步单独核对。
+    quote = before[span.start:span.end]
+    start = revision.locate_quote(after, quote, revision.quote_context(before, span.start, span.end))
+    return None if start is None else SourceSpan(start=start, end=start + len(quote))
 
 
 def unchanged_text(before, source, after, dest):

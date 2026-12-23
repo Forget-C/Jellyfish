@@ -76,7 +76,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
     {rows.map(({ item, span, confirmed, location, canConfirm }, index) => {
       const open = expanded === item.id
       const status = confirmed ? '已确认' : version && item.source_version === version && typeof item.policy_version === 'number'
-        ? '需按文字表达边界复核' : '待复核'
+        ? '需按文字表达边界复核' : span && item.policy_version === SOURCE_POLICY_VERSION ? '含义待核对' : '待复核'
       const remove = () => { onChange(items.filter(row => row.id !== item.id)); onExpand(undefined) }
       const saved = savedItems.find(row => row.id === item.id)
       const comparison = saved && !confirmed && <dl className="chapter-explanation-comparison">
@@ -101,7 +101,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
         {open && <div className="chapter-explanation-details chapter-explanation-reading">
           <div className="chapter-explanation-excerpt">
             {comparison || <blockquote>{item.excerpt || uiText("全章")}</blockquote>}
-            <Tooltip title={uiText("重新选段")} trigger={['hover', 'focus']}>
+            <Tooltip placement="bottom" title={uiText("重新选段")} trigger={['hover', 'focus']}>
               <Button type="text" className="chapter-editor-icon" aria-label={uiText("重新选段 {{value1}}", { value1: index + 1 })}
                 data-reselect-id={item.id} icon={<SelectOutlined aria-hidden />}
                 disabled={disabled || !rawText.trim()} onClick={() => onReselect(item.id, span)} />
