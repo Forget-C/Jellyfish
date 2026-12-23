@@ -2186,3 +2186,46 @@ async def test_role_edits_require_same_identity_and_confirmed_links(chapter_task
     assert created.is_success, created.text
     assert created.json()['data']['understanding']['story_roles']['a']['roles'][0]['name'] == '少年'
     assert (await client.get(path)).json()['data']['understanding'] == appended.json()['data']['understanding']
+
+
+@pytest.mark.asyncio
+async def test_confirm_only_selected_chapter_assignments(chapter_task_client):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    people = [dict(id=name, name=name, start=i, end=i+1, excerpt=name, source='manual', mentioned_only=False)
+              for i, name in enumerate('甲乙')]
+    saved = await save_chapter(client, path, json=dict(raw_text='甲乙', source_identities=people))
+    assert saved.is_success, saved.text
+
+    async def preview(keys):
+        return await client.post(path + '/identity-preview', json=dict(role_changes=dict(edits={}, selections=keys)))
+
+    options = await preview([])
+    assert options.is_success, options.text
+    rows = options.json()['data']['evidence']
+    assert [row['kind'] for row in rows] == ['identity', 'identity']
+    keys = [row['key'] for row in rows]
+    assert (await preview(['missing'])).status_code == 422
+    assert (await preview(keys[:1] * 2)).status_code == 422
+    token = (await preview(keys[:1])).json()['data']['confirmation']
+    changes = dict(edits={}, selections=keys, confirmation=token)
+    assert (await save_chapter(client, path, json=dict(role_changes=changes))).status_code == 409
+    changes['selections'] = keys[:1]
+    saved = await save_chapter(client, path, json=dict(role_changes=changes))
+    assert saved.is_success, saved.text
+    data = (await client.get(path)).json()['data']
+    assert [row['owner'] for row in data['understanding']['confirmations']] == ['甲']
+    assert data['source_identities'] == people
+    assert [row['confirmed'] for row in (await preview([])).json()['data']['evidence']] == [True, False]
+    assert all(row['effective'] for row in rows)
+    changed = [people[0], dict(people[1], name='乙二')]
+    query = dict(source_identities=changed, role_changes=dict(edits={}, selections=[]))
+    draft = await client.post(path + '/identity-preview', json=query)
+    pending = draft.json()['data']['evidence']
+    assert [row['effective'] for row in pending] == [True, False]
+    assert [row['confirmed'] for row in pending] == [True, False]
+    assert (await save_chapter(client, path, json=dict(role_changes=dict(edits={}, selections=[])))).status_code == 422
+    both = dict(edits={}, selections=keys, confirmation=(await preview(keys)).json()['data']['confirmation'])
+    assert (await save_chapter(client, path, json=dict(role_changes=both, source_identities=changed))).status_code == 422
+    assert (await save_chapter(client, path, json=dict(role_changes=both))).is_success
+    assert [row['owner'] for row in (await client.get(path)).json()['data']['understanding']['confirmations']] == ['甲', '乙']

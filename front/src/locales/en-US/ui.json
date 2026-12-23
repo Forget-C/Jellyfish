@@ -6786,5 +6786,16 @@
   "关闭角色": "Close roles",
   "撤销角色调整": "Undo role edits",
   "隐含默认角色": "Implicit default role",
-  "阶段特征须来自角色出处": "Stage traits must appear in the excerpt"
+  "阶段特征须来自角色出处": "Stage traits must appear in the excerpt",
+  "确认本章": "Confirm for this chapter",
+  "撤销待保存确认": "Undo pending confirmations",
+  "保留阶段未定": "Keep stage undecided",
+  "保留未决": "Keep unresolved",
+  "人工确认": "Manually confirmed",
+  "确认所选到草稿": "Confirm selected items in draft",
+  "仅确认所选归属，保存章节后生效。身份与阶段分别确认，未选项保持原状。": "Save the chapter to confirm your selection. Identities and stages are independent. Other items stay unchanged.",
+  "已提交的候选通过核验并采用后才在本章生效。保留未决不确定所指或阶段，只限制依赖该判断的工作。": "Submitted candidates take effect only after validation and adoption. Unresolved references and stages only affect work that requires them.",
+  "暂无可确认的有效依据": "No valid evidence available to confirm",
+  "已核验 · 章内生效": "Verified · Active in chapter",
+  "已提交 · 核验通过 · 待保存": "Submitted · Verified · Pending save"
 }
