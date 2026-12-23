@@ -12,6 +12,7 @@ import { TextComparison } from '../../../../components/TextComparison'
 export type IdeaWork = {
   suggestion?: string
   candidates?: { taskId?: string; text: string; edited?: string; basis: IdeaRequest }[]
+  failed?: { id: string; basis: IdeaRequest }
   pending?: IdeaRequest
   taskId?: string
 }
@@ -25,14 +26,15 @@ export function useIdeaGeneration(enabled: boolean, projectId: string, draftId: 
   const settle = async (id: string, status?: string) => {
     if (status !== 'succeeded') {
       setError(uiText(status === 'cancelled' ? '已取消生成' : '候选稿生成失败'))
-      setWork(old => ({ ...old, pending: undefined, taskId: undefined }))
+      setWork(old => old.taskId === id && old.pending ? { ...old, pending: undefined, taskId: undefined,
+        failed: status === 'failed' ? { id, basis: old.pending } : undefined } : old)
       return
     }
     try {
       const result = await loadTaskResult(id)
       const text = (result?.result as { candidate?: unknown })?.candidate
       if (result?.metadata?.draft_id !== draftId || result.metadata.project_id !== projectId || typeof text !== 'string') throw new Error()
-      setWork(old => old.pending ? { ...old, pending: undefined, taskId: undefined,
+      setWork(old => old.pending && old.taskId === id ? { ...old, failed: undefined, pending: undefined, taskId: undefined,
         candidates: [...(old.candidates ?? []), { taskId: id, text, basis: old.pending }] } : old)
     } catch {
       setError(uiText('无法读取候选稿'))
@@ -54,10 +56,11 @@ export function useIdeaGeneration(enabled: boolean, projectId: string, draftId: 
     }).catch(() => { if (!request.isCancelled) setError(uiText('无法读取候选稿')) })
     return () => request.cancel()
   }, [enabled, initial, draftId, projectId, trackTaskData, uiText])
-  const generate = async (idea: string, draft: string) => {
+  const generate = async (idea: string, draft: string, retry?: IdeaWork['failed']) => {
     if (submitting || task) return
-    const requestBody = work.pending ?? { idea, draft, suggestion: work.suggestion ?? '', project_id: projectId,
-      draft_id: draftId, request_id: crypto.randomUUID() }
+    const requestBody = work.pending ?? (retry ? { ...retry.basis, retry_of_task_id: retry.id,
+      request_id: crypto.randomUUID() } : { idea, draft, suggestion: work.suggestion ?? '', project_id: projectId,
+      draft_id: draftId, request_id: crypto.randomUUID() })
     setSubmitting(true)
     setError('')
     setWork(old => ({ ...old, pending: requestBody }))
@@ -65,7 +68,7 @@ export function useIdeaGeneration(enabled: boolean, projectId: string, draftId: 
       const { data } = await TextService.createIdeaTask({ requestBody })
       if (!data) throw new Error()
       setWork(old => ({ ...old, taskId: data.task_id }))
-      if (data.reused && data.status === 'succeeded') await settle(data.task_id, data.status)
+      if (data.reused && data.status !== 'queued' && data.status !== 'running') await settle(data.task_id, data.status)
       else trackTaskData(data)
     } catch (cause) {
       if (cause instanceof ApiError && cause.status < 500 && cause.status !== 408) {
@@ -98,8 +101,11 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
   const [preview, setPreview] = useState(false)
   const [undo, setUndo] = useState<{ before: string; after: string }>()
   const candidate = work.candidates?.find(row => row.basis.request_id === reviewId)
+  const staleRetry = !!candidate?.basis.retry_of_task_id &&
+    (candidate.basis.draft !== draft || candidate.basis.idea !== idea || candidate.basis.suggestion !== (work.suggestion ?? ''))
   const edited = candidate?.edited ?? candidate?.text ?? ''
   const close = () => { setReviewId(undefined); setPartial(false); setPreview(false) }
+  const action = uiText(work.pending ? '核实生成回执' : work.candidates?.length ? '再次生成' : '生成候选稿')
   const confirm = !work.pending && hasDecisions && !!work.suggestion?.trim()
   return <>
     <label className="chapter-editor-field">{uiText('本次生成建议')}
@@ -115,12 +121,18 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
         {uiText(task.cancelRequested ? '正在取消' : '取消生成')}
       </Button> : <Popconfirm disabled={!confirm} title={uiText('请核对建议与已有决定，冲突时请先调整建议')}
         okText={uiText('保留已有决定并生成')} cancelText={uiText('返回编辑')} onConfirm={() => generate(idea, draft)}>
-        <Button loading={submitting} disabled={disabled || (!work.pending && !idea.trim())}
+        <Button aria-label={action} loading={submitting} disabled={disabled || (!work.pending && !idea.trim())}
           onClick={() => { if (!confirm) void generate(idea, draft) }}>
-          {uiText(work.pending ? '核实生成回执' : work.candidates?.length ? '再次生成' : '生成候选稿')}
+          {action}
         </Button>
       </Popconfirm>}
     </Space>
+    {work.failed && !work.pending && !task && <Alert type="warning"
+      message={uiText('重试将使用失败任务的原稿和原建议，可能再次计费。')}
+      action={<Button disabled={disabled || submitting}
+        onClick={() => void generate(idea, draft, work.failed)}>{uiText('按原输入重试')}</Button>} />}
+    {work.pending && !task && !submitting && <Alert type="warning"
+      message={uiText('生成回执待核实。将按原请求查询，若未受理将提交原输入。另行生成可能重复调用并计费。')} />}
     {error && <Alert type="warning" message={error} />}
     {undo && draft === undo.after && <Button disabled={disabled} onClick={() => {
       applyDraft(undo.before)
@@ -147,16 +159,17 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
     })}
     {candidate && <Modal open width={960} title={uiText('核对候选稿')} onCancel={close} footer={partial ? null : <Space wrap>
       <Button onClick={close}>{uiText('关闭核对')}</Button>
-      {!preview && <Button disabled={disabled || !edited.trim()} onClick={() => setPartial(true)}>{uiText('局部取用')}</Button>}
+      {!preview && <Button disabled={disabled || staleRetry || !edited.trim()} onClick={() => setPartial(true)}>{uiText('局部取用')}</Button>}
       {preview && <Button onClick={() => setPreview(false)}>{uiText('返回修改')}</Button>}
-      <Button type="primary" disabled={disabled || !edited.trim() || edited === draft} onClick={() => {
+      <Button type="primary" disabled={disabled || staleRetry || !edited.trim() || edited === draft} onClick={() => {
         if (!preview) return setPreview(true)
         setUndo({ before: draft, after: edited })
         applyDraft(edited)
         close()
       }}>{uiText(preview ? '整篇应用' : '预览整篇替换')}</Button>
     </Space>}>
-      {partial ? <PartialAdoption key={JSON.stringify([reviewId, draft, edited])}
+      {staleRetry && <Alert type="warning" message={uiText('输入已变化，原任务重试结果仅供比较。')} />}
+      {partial && !staleRetry ? <PartialAdoption key={JSON.stringify([reviewId, draft, edited])}
         draft={draft} edited={edited} disabled={disabled} back={() => setPartial(false)}
         apply={value => { setUndo(undefined); applyDraft(value); close() }} /> : preview ? <>
         <Alert type="warning" message={uiText('整篇应用会覆盖当前编辑中的全部正文，不会创建章节。')} />
