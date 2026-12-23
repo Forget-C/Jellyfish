@@ -2661,6 +2661,8 @@
   "已上传 {{value1}} / {{value2}} 张": "Uploaded {{value1}} / {{value2}}",
   "已上传，尚未应用": "Uploaded, pending application",
   "已不可用": "Unavailable",
+  "未保存": "Unsaved",
+  "提交结果待核实": "Submission status unverified",
   "已保存": "Saved",
   "已保存 revision": "Saved revision",
   "已保存准备没有对象，可以继续生成。": "No objects in the saved preparation. You can continue generation.",
