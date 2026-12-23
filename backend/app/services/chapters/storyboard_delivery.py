@@ -9,12 +9,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chapters.storyboard_candidates import confirm_loss
-from app.services.studio.project_access import allows_chapter
+from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
+from app.core.permissions import PermissionUnavailable
+from app.services.generation_canvas.approval_access import recover_approval
+from app.services.task_claim import scheduler_session
+from app.services.studio.project_access import require_chapter
 from app.services.chapters import storyboard_corrections
 from app.services.chapters.storyboard_consolidation import consolidate, delivery_members
 from app.core.contracts.directing.common import Contract
 from app.models.directing import StoryboardDraft
-from app.models.studio import Chapter
+from app.models.studio import Chapter, Project
 from app.models.generation_canvas import GenerationCanvas
 from app.models.task import Task
 from app.models.llm import Model
@@ -24,8 +28,8 @@ from app.schemas.generation_canvas import (
     CanvasStoryboardScene, TextContentCard, CanvasFixedSource, DeliveredScene, DeliveredShot, CanvasDelivery,
 )
 from app.services.chapters.canvases import DELIVERY_RECEIPT, canvas_reading
-from app.services.chapters.storyboard_generation import lock_draft, progress
-from app.services.chapters.storyboards import without_legacy_choices, DELIVERY_STAGES, DraftRead, DraftScene, check_editor, check_window, missing_continuity, read_draft, review_status
+from app.services.chapters.storyboard_generation import lock_draft, progress, record_initiator, verify_receipt
+from app.services.chapters.storyboards import without_legacy_choices, DELIVERY_STAGES, DraftRead, DraftScene, load_draft, check_window, missing_continuity, read_draft, review_status
 from app.services.generation_canvas.graph_edit import remove_card
 from app.services.generation_canvas.store import CanvasStore
 from app.services.directing.storyboard_assembly import StoryboardAssembly, record_production_basis
@@ -300,25 +304,21 @@ def record_failure(row: StoryboardDraft, revision: int, task_ids: list[str]) -> 
 async def check_delivery(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
                          body: DeliveryRequest) -> DraftRead:
     """核对原请求与首次保存回执，不重新发起交付。"""
-    row = await lock_draft(db, project_id, chapter_id, draft_id, opening=True)
+    row = await load_draft(db, project_id, chapter_id, draft_id)
     if not body.canvas_id or row.canvas_id != body.canvas_id:
         raise HTTPException(409, '目标画布已变化')
     if row.stage == 'delivered':
-        await deliver(db, project_id, chapter_id, draft_id, body)
-    elif not await allows_chapter(db, await db.get(Chapter, chapter_id), "update"):
-        # 只读核实不能把交付推入核验状态或记作失败。
-        return await progress(db, row, project_id)
+        if row.revision != body.revision or sorted((row.task_ids or {}).values()) != sorted(body.task_ids):
+            raise HTTPException(409, '交付请求已变化')
+        if not await CanvasStore(db, project_id).save_receipt(row.canvas_id, DELIVERY_RECEIPT):
+            raise HTTPException(404, '画布不存在')
     elif row.stage in DELIVERY_STAGES:
+        verify_receipt(db, row, 'delivery')
         check_window(db, row)
         if without_legacy_choices(row.delivery_request) != body.model_dump(mode='json', exclude={'defer'}):
             raise HTTPException(409, '交付请求已变化')
-        row.stage = 'verifying'
-    elif row.stage == 'configure' and row.revision == body.revision:
-        check_editor(db, row)
-        selected = [(row.task_ids or {}).get(scene['id']) for scene in row.scenes if scene.get('selected', True)]
-        if not selected or None in selected or sorted(selected) != sorted(body.task_ids):
-            raise HTTPException(409, '请核对最新场次任务')
-        record_failure(row, body.revision, body.task_ids)
+    elif (row.delivery_request or {}).get('failed'):
+        verify_receipt(db, row, 'delivery')
     return await progress(db, row, project_id)
 
 
@@ -353,7 +353,9 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise HTTPException(409, '请核对承接依据')
     if not selected or {scene.id for scene in selected} != set(active):
         raise HTTPException(409, '仍有场次待生成')
-    tasks = {task.id: task for task in (await db.scalars(select(Task).where(Task.id.in_(body.task_ids)))).all()}
+    tasks = {task.id: task for task in (await db.scalars(select(Task).where(
+        Task.id.in_(body.task_ids), Task.status == 'succeeded', Task.project_id == project_id,
+        Task.target_type == 'storyboard_draft', Task.target_id == row.id).with_for_update())).all()}
     if len(tasks) != len(selected):
         raise HTTPException(409, '场次任务已变化')
     if expired := await expired_references(db, project_id, draft):
@@ -388,6 +390,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         if review_status(task) != 'passed':
             raise SceneDeliveryError(scene, task.id, '请先核对分镜审查问题')
     if body.defer:
+        record_initiator(db, row, 'delivery')
         row.stage = 'delivering'
         row.delivery_request = body.model_dump(mode='json', exclude={'defer'})
         row.record_action()
@@ -433,6 +436,14 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
                 if card_id and any(card['id'] == card_id for card in task.result['document']['cards']):
                     raise SceneDeliveryError(scene, task.id, exc.detail['message']) from exc
         raise
+    # 保存、实际引用及首次回执仍在同一事务。晚到的失权会回滚整个交付。
+    try:
+        await db.access.verify_member()
+    except IdentityUnavailable as error:
+        raise PermissionUnavailable from error
+    except (MissingIdentity, UnknownUser, InvalidMembership) as error:
+        raise HTTPException(403, '原交付成员已失效') from error
+    await require_chapter(db, chapter_id, 'update')
     row.organization_state = None
     row.waiting_authorizations = None
     row.receipt_initiators = None
@@ -452,22 +463,56 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     return CanvasSaved.model_validate(receipt)
 
 
-async def advance_delivery(sessions) -> None:
-    """领取一份已授权草稿。崩溃时事务回滚，下一次轮询仍可领取原请求。"""
-    async with sessions.begin() as db:
+async def advance_delivery(sessions, *, identities, policy) -> None:
+    """调度只取归属线索。原成员暂时无法核实时保留原请求，其他租户仍可交付。"""
+    async with sessions() as db:
+        pending = list(await db.execute(select(StoryboardDraft.id, Project.tenant_id)
+            .join(Chapter, Chapter.id == StoryboardDraft.chapter_id)
+            .join(Project, Project.id == Chapter.project_id)
+            .where(StoryboardDraft.stage.in_(DELIVERY_STAGES), Project.tenant_id.is_not(None))
+            .order_by(StoryboardDraft.last_action_at)))
+    for draft_id, tenant in pending:
+        try:
+            await _advance_one(sessions, draft_id, tenant, identities, policy)
+            return
+        except (IdentityUnavailable, PermissionUnavailable):
+            continue
+
+
+async def _advance_one(sessions, draft_id, tenant, identities, policy):
+    """按原交付人恢复，行锁内再次比对归属和修订，不能消费另一次交付。"""
+    engine = sessions.kw['bind']
+    async with scheduler_session(engine, tenant) as queue:
+        observed = (await queue.execute(select(StoryboardDraft.revision, StoryboardDraft.receipt_initiators)
+            .where(StoryboardDraft.id == draft_id, StoryboardDraft.stage.in_(DELIVERY_STAGES)))).first()
+    if not observed:
+        return
+    revision, owners = observed
+    owner = (owners or {}).get('delivery')
+    access = await recover_approval(sessions, tenant, owner, identities, policy)
+    session = access.session() if access else scheduler_session(engine, tenant)
+    async with session as db, db.begin():
         pending = (await db.execute(select(StoryboardDraft, Chapter.project_id).join(Chapter)
-            .where(StoryboardDraft.stage.in_(DELIVERY_STAGES)).order_by(StoryboardDraft.last_action_at)
-            .limit(1).with_for_update(skip_locked=True))).first()
+            .where(StoryboardDraft.id == draft_id, StoryboardDraft.revision == revision,
+                   StoryboardDraft.stage.in_(DELIVERY_STAGES)).with_for_update(skip_locked=True))).first()
         if not pending:
             return
         row, project_id = pending
+        if (row.receipt_initiators or {}).get('delivery') != owner:
+            return
+        if not access:
+            record_failure(row, revision, list((row.task_ids or {}).values()))
+            return
         request = without_legacy_choices(row.delivery_request)
         try:
             async with db.begin_nested():
+                await require_chapter(db, row.chapter_id, 'update', lock=True)
                 body = DeliveryRequest.model_validate(request)
                 row.stage = 'configure'
                 await db.flush()
                 await deliver(db, project_id, row.chapter_id, UUID(row.id), body)
+        except (IdentityUnavailable, PermissionUnavailable):
+            raise
         except HTTPException as exc:
             record_failure(row, request['revision'], request['task_ids'])
             if isinstance(exc, SceneDeliveryError):
