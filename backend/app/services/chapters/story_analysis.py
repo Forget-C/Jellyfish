@@ -26,6 +26,7 @@ class Participant(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     identity_id: str
     role: str = Field(pattern=r'\S')
+    additional_roles: list[str] = []
     start: int = Field(ge=0)
     excerpt: str = Field(pattern=r'\S')
 
@@ -46,6 +47,11 @@ def _participant(chapter, item, span, waits):
     if targets != {candidate.identity_id}:
         raise ValueError('所指尚未确定或不匹配')
     person = next(p for p in identities if p['id'] == candidate.identity_id)
+    # 只采用本次指代明确支持的故事角色，不从作用或身份名称推测阶段。
+    if not use.concealed and person.get('roles'):
+        stage, _ = check_reference(chapter, row, '具体阶段')
+        if stage.role_id:
+            row['role_id'] = stage.role_id
     return dict(row, name=row['excerpt'] if use.concealed else person['name'])
 
 
