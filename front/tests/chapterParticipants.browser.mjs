@@ -115,7 +115,7 @@ try {
   assert.equal(younger.role_id, refs.find(r => r.start === 2).role_id)
   assert.notEqual(younger.role_id, older.role_id)
   const controls = await (await page.request.get(api + '/test/runtime-controls')).json()
-  const payload = JSON.parse(controls.analysis_calls.at(-1))
+  const payload = controls.analysis_calls.map(JSON.parse).findLast(call => 'resolved_waits' in call)
   assert.equal(payload.suggestion, '追踪老年林渡雨天不戴帽的细节')
   assert.equal(payload.source_mentions[0].excerpt, '左镜腿')
   assert.equal(payload.source_mentions[0].candidates[0].target, roster[13].id)
@@ -157,6 +157,56 @@ try {
   await button('老年 · 习惯 · 不戴帽 · 阶段性 · 否定 · 雨天 · 连续性').click({ timeout: 5000 })
   const rawBox = page.getByRole('textbox', { name: '章节原文', exact: true })
   assert.equal(await rawBox.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), events[0].excerpt)
+  const [record] = await send(chapter + '/history')
+  const adjust = async (change) => {
+    const preview = await send(chapter + '/identity-preview', { identity_changes: [change] })
+    assert.ok(preview.confirmation, JSON.stringify(preview.conflicts))
+    await send(chapter, { identity_changes: [{ ...change, confirmation: preview.confirmation }] }, 'PATCH')
+    return (await send(chapter)).understanding
+  }
+  const merged = await adjust({ source: roster[9].id, target: roster[8].id, reason: '工程师就是小陈' })
+  assert.equal(merged.events[3].participants[3].identity_id, roster[8].id)
+  assert.equal(merged.relations[0].source, roster[8].id)
+  assert.deepEqual(merged.events.slice(0, 3), saved.events.slice(0, 3))
+  const engineer = { start: raw.indexOf('工程师'), end: raw.indexOf('工程师') + 3, excerpt: '工程师' }
+  const split = await adjust({ source: roster[8].id, target: 'engineer', move: [engineer], reason: '两人分别出现' })
+  assert.deepEqual(split.events[3].participants.slice(2, 4).map(p => [p.identity_id, p.name]),
+    [[roster[8].id, '小陈'], ['engineer', '工程师']])
+  assert.equal(split.relations[0].source, 'engineer')
+  assert.equal(split.relations[0].target, roster[10].id)
+  assert.deepEqual(split.events.slice(0, 3), saved.events.slice(0, 3))
+  const { id, name, scope, reason, start: at, end, excerpt: words } = roster[0].roles.find(r => r.id === older.role_id)
+  const role = { id, name, scope, reason, start: at, end, excerpt: words }
+  const change = { reassignment: id, edits: { [roster[6].id]: [role] } }
+  const preview = await send(chapter + '/identity-preview', { role_changes: change })
+  assert.ok(preview.understanding.events[0].participants[0].needs_review)
+  await send(chapter, { role_changes: { ...change, confirmation: preview.confirmation } }, 'PATCH')
+  const moved = (await send(chapter)).understanding
+  assert.deepEqual(moved.events, preview.understanding.events)
+  assert.deepEqual(moved.events.slice(1), split.events.slice(1))
+  const [pending, , stillYoung] = moved.events[0].participants
+  assert.equal(pending.identity_id, roster[0].id)
+  assert.equal(pending.excerpt, '林渡')
+  assert.match(pending.reference_issue, /阶段/)
+  assert.deepEqual(pending.features, older.features)
+  assert.deepEqual(stillYoung, younger)
+  assert.equal(moved.references.find(r => r.start === at + 2).role_id, null)
+  assert.equal((await (await page.request.get(api + '/test/runtime-controls')).json()).analysis_calls.length,
+    controls.analysis_calls.length)
+  await open()
+  await button('剧情事实').click()
+  await page.getByText(/阶段.*待核对/).first().waitFor()
+  assert.equal(await button(/^老年 ·/).count(), 0)
+  await send(chapter, { restore_record_id: record.id }, 'PATCH')
+  const decision = { action: '暂缓', reason: '交接不能证明拥有' }
+  await send(chapter, { relation_decisions: [{ ...decision, evidence: saved.relations }] }, 'PATCH')
+  const protectedState = await adjust({ source: roster[9].id, target: roster[8].id, reason: '工程师就是小陈' })
+  assert.equal(protectedState.relations[0].source, roster[9].id)
+  assert.equal(protectedState.relations[0].needs_review, true)
+  assert.deepEqual(protectedState.relations[0].decision, decision)
+  await open()
+  await button('剧情事实').click()
+  await page.getByText(/关系两端待核对.*工程师.*眼镜/).first().waitFor({ timeout: 5000 })
 } finally {
   await cleanup()
 }

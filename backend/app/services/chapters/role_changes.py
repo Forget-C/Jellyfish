@@ -11,6 +11,7 @@ from app.models.directing import StoryboardDraft
 
 from app.schemas.studio.story_identities import StoryDetails
 from app.services.studio.story_identities import ProjectStoryGraph
+from app.services.chapters.fact_migration import migrate_facts
 from app.services.chapters.confirmation_review import digest, field_options, review_options, review_question
 
 
@@ -147,6 +148,7 @@ def apply_roles(update, chapter=None, preview=False, choices=()):
     if not changes['edits']:
         raise HTTPException(422, '角色编辑不能为空')
     basis = [text, changes['edits'], source, state, choices]
+    previous = state
     state = deepcopy(state)
     groups = state.setdefault('story_roles', {})
     people = [*state.get('identities', []), *state.get('identity_reading', {}).get('identities', [])]
@@ -188,6 +190,7 @@ def apply_roles(update, chapter=None, preview=False, choices=()):
         if key in affected:
             group = groups[key]
             group['links'] = role_links(state, person, group['roles'])
+    migrate_facts(previous, state, text)
     if source and state.get('confirmations'):
         valid = {row['key'] for row in assignment_options(state, text)}
         state['confirmations'] = [row for row in state['confirmations']

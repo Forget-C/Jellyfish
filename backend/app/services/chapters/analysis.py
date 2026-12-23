@@ -12,6 +12,7 @@ from app.models.task import Task
 from app.schemas.studio.projects import ChapterRead
 from app.schemas.source_explanations import PRONOUNS, SourceClassification, SourceUse
 from app.services.chapters.explanations import storyboard_explanations
+from app.services.chapters.fact_migration import migrate_facts
 from app.services.chapters.history import propagate_uncertainty, validate_targets
 from app.services.chapters.source_lookup import summarize
 from app.services.chapters.analysis_scope import automatic_classification, covered, gaps, restrict, retain, withdrawal_conflict
@@ -558,7 +559,10 @@ async def _deliver_draft(db, task, result, scoped):
             if inputs.get('identity_only') and kept.get('classification_progress'):
                 result['classification_progress'] = kept['classification_progress']
         if inputs.get('references_only'):
-            kept['references'] = result['references']
+            before = dict(kept, identities=inputs['identities'])
+            kept.update(references=result['references'], identities=inputs['identities'],
+                        source_mentions=result.get('source_mentions', []))
+            migrate_facts(before, kept, inputs['raw_text'])
             for key in ('fact_waits', 'relations'):
                 if key in kept:
                     result[key] = kept[key]
@@ -638,7 +642,8 @@ async def deliver_analysis(db, task, result):
         understanding['source_mentions'] = result.get('source_mentions', [])
         understanding['reference_progress'] = result.get('reference_progress')
         understanding['mention_issues'] = result.get('mention_issues', [])
-        chapter.understanding = understanding
+        migrate_facts(chapter.understanding or {}, understanding, chapter.raw_text)
+        chapter.understanding = summarize(understanding, chapter.raw_text)
         return
     if task.input_snapshot['agent_input'].get('identity_only'):
         understanding.setdefault('_pending', {'original': chapter.understanding})

@@ -49,6 +49,8 @@ for (const word of ['另一位林先生', '雨伞']) {
 references[3].explanation_ids = ['camera']
 const corrected = references.map((row, i) => i === 3
   ? { ...row, certainty: '已确定', targets: [0], evidence: ['林渡扶着周宁'], reason: '承接林渡松手' } : row)
+corrected[0] = { ...references[0], targets: [0, 1], certainty: '多候选', reason: '首个他不能确定' }
+corrected[2] = { ...references[2], targets: [1], reason: '松手的是被扶者' }
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-fact-refs-', port: 15308, apiPort: 18308,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
@@ -108,14 +110,14 @@ try {
   for (const key of ['identity_reading', 'story_roles', 'source_mentions', 'references']) {
     assert.deepEqual(after.understanding[key], before.understanding[key])
   }
-  assert.deepEqual(first.events.map(row => row.action), ['扶起', '松', '亮着', '推门', '转身', '扶着'])
-  assert.deepEqual(first.events[0].participants.map(p => p.name), ['林渡', '周宁'])
-  assert.equal(first.events[1].participants[0].name, '林渡')
-  assert.equal(first.events[4].participants[0].name, '黑衣人')
+  assert.deepEqual(first.events.map(row => row.action), ['扶着', '扶起', '松', '亮着', '推门', '转身'])
+  assert.deepEqual(first.events[1].participants.map(p => p.name), ['林渡', '周宁'])
+  assert.equal(first.events[2].participants[0].name, '林渡')
+  assert.equal(first.events[5].participants[0].name, '黑衣人')
   assert.equal(first.fact_waits[0].excerpt, '他拿走自己的手机')
   assert.match(first.fact_waits[0].reason, /两人都可能拿手机/)
   assert.deepEqual(first.relations ?? [], [])
-  assert.deepEqual(first.fact_waits.map(row => row.status), ['多候选', '无法判断', '有意留白', '未处理', '待核对', '身份线索', '身份线索', '多候选'])
+  assert.deepEqual(first.fact_waits.map(row => row.status), ['多候选', '待核对', '无法判断', '有意留白', '未处理', '身份线索', '身份线索', '多候选'])
   assert.equal(first.fact_waits[7].need, '关系')
   assert.deepEqual((await send(chapter)).understanding.fact_waits, first.fact_waits)
   await button('剧情事实').click()
@@ -147,6 +149,12 @@ try {
     node.value.slice(node.selectionStart, node.selectionEnd)), '另一位林先生')
   const updated = (await analyze('逐处指代')).references
   assert.equal(updated.find(row => row.start === events[2].start).certainty, '已确定')
+  const revised = (await send(chapter)).understanding
+  assert.equal(revised.events[2].participants[0].name, '周宁')
+  assert.equal(revised.events[2].participants[0].identity_id, first.events[1].participants[1].identity_id)
+  // 较弱的多候选不能冲掉已确定的指代。
+  assert.deepEqual(revised.events[1], first.events[1])
+  assert.deepEqual(revised.events.slice(3), first.events.slice(3))
   await page.getByRole('textbox', { name: '章节原文', exact: true }).evaluate((node, start) => {
     node.focus()
     node.setSelectionRange(0, start + 8)
@@ -154,7 +162,7 @@ try {
   if (!await button('分析剧情事实').isVisible()) await button('分析设置').click()
   await page.getByLabel('剧情事实目标').selectOption('update')
   const next = await analyze('分析剧情事实')
-  assert.deepEqual(next.adopted_events, [[events[2].start, events[2].start + 8], [0, 6]])
+  assert.deepEqual(next.adopted_events, [[0, 6], [events[2].start, events[2].start + 8]])
   const controls = await (await page.request.get(api + '/test/runtime-controls')).json()
   assert.deepEqual(JSON.parse(controls.analysis_calls.at(-1)).resolved_waits, [first.fact_waits[0], first.fact_waits[7]])
   await button('保存').click()
@@ -162,12 +170,21 @@ try {
   const saved = await send(chapter)
   assert.equal(saved.raw_text, raw)
   assert.deepEqual(saved.understanding.relations ?? [], [])
-  assert.deepEqual(saved.understanding.events, [...first.events.slice(0, -1), next.events[1], next.events[0]])
-  assert.deepEqual(next.events[1].participants.map(p => p.name), ['林渡', '周宁'])
+  assert.deepEqual(saved.understanding.events, [next.events[0], ...revised.events.slice(1), next.events[1]])
+  assert.deepEqual(next.events[0].participants.map(p => p.name), ['林渡', '周宁'])
   assert.deepEqual(saved.understanding.identity_reading, before.understanding.identity_reading)
   assert.deepEqual(saved.understanding.fact_waits.slice(0, 6), first.fact_waits.slice(1, 7))
   assert.equal(saved.understanding.fact_waits.length, 7)
   assert.match(saved.understanding.fact_waits.at(-1).reason, /仍需独立关系依据/)
+  const change = { source: first.events[2].participants[0].identity_id, target: 'other',
+    move: [{ start: raw.indexOf('林工'), end: raw.indexOf('林工') + 2, excerpt: '林工' }], reason: '林工另有其人' }
+  const preview = await send(chapter + '/identity-preview', { identity_changes: [change] })
+  const concealed = preview.understanding.events.find(row => row.action === '转身')
+  assert.equal(concealed.participants.length, 1)
+  assert.equal(concealed.participants[0].needs_review, true)
+  assert.equal(concealed.participants[0].reference_issue, '归属待核对')
+  assert.equal(concealed.participants[0].excerpt, '黑衣人')
+  assert.deepEqual(preview.understanding.events[2], revised.events[2])
 } finally {
   await cleanup()
 }
