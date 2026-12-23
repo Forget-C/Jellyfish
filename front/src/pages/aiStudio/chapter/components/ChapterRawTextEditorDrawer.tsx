@@ -1,3 +1,4 @@
+import { undoReferenceBatch } from './ReferenceDecision'
 import type { ClassificationReceipt } from './ClassificationProgress'
 import { TaskResultDialog } from '../../components/TaskResultDialog'
 import { useSearchParams } from 'react-router-dom'
@@ -2231,10 +2232,14 @@ function ChapterEditor({
                 }
                 setDraftReading(undefined)
                 setClassifications(undoChange.before)
-              } else if (rawText !== undoChange.raw || JSON.stringify(identities) !== JSON.stringify(undoChange.after)) {
-                message.warning(uiText('后续修改涉及身份或指向，已保留当前决定。请逐项纠正。'))
-                return
-              } else setIdentities(undoChange.before)
+              } else {
+                const restored = rawText === undoChange.raw && undoReferenceBatch(undoChange.before, undoChange.after, identities)
+                if (!restored) {
+                  message.warning(uiText('后续修改涉及身份或指向，已保留当前决定。请逐项纠正。'))
+                  return
+                }
+                setIdentities(restored)
+              }
               setUndoChange(undefined)
             }}>{uiText(undoChange.kind === 'analysis' ? '撤销分析结果'
               : undoChange.kind === 'classification' ? '撤销批量分类' : '撤销指向调整')}</Button>}
@@ -2314,7 +2319,7 @@ function ChapterEditor({
               setExplanations(items => [...items, { id, text, ...explanationBinding() }])
               setExpandedExplanation(id)
             }} identities={identityDraft?.impact.understanding.identities ?? identities} onIdentities={(next, batch) => {
-              if (!canWrite()) return
+              if (!canWrite() || (batch && (conflict || pending || analysisBusy || identityDraft || roleDraft))) return
               if (batch) setUndoChange({ kind: 'references', raw: rawText, before: identities, after: next })
               setIdentities(next)
             }} items={classifications} raw={rawText} span={selectedRaw?.span}

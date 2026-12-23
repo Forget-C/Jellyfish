@@ -123,3 +123,31 @@ export function propagateUncertainty(items: SourceIdentity[]) {
     ...item, references: item.references.map(ref => changed.has(ref) ? { ...ref, certainty: '有倾向' as const } : ref),
   } : item)
 }
+
+/** 批量操作只替换或追加注解。按位置核对被替换的注解，避免回滚无关的后续输入。 */
+export function undoReferenceBatch(before: SourceIdentity[], after: SourceIdentity[], current: SourceIdentity[]) {
+  const restored = new Map<SourceReference, SourceReference | undefined>()
+  const added = new Set<string>()
+  const location = (ref: SourceReference) => ref.start + ':' + ref.end
+  for (const item of after) {
+    const previous = before.find(row => row.id === item.id)
+    const latest = current.find(row => row.id === item.id)
+    if (!previous && latest === item) added.add(item.id)
+    const originals = new Map(previous?.references?.map(ref => [location(ref), ref]))
+    for (const ref of item.references ?? []) {
+      const original = originals.get(location(ref))
+      if (original === ref) continue
+      if (!latest?.references?.includes(ref)) return
+      restored.set(ref, original)
+    }
+  }
+  const result = current.map(item => {
+    if (!item.references?.some(ref => restored.has(ref))) return item
+    const references = item.references.flatMap(ref => restored.has(ref) ? restored.get(ref) ?? [] : ref)
+    return { ...item, references }
+  })
+  // 后加的决定可能使用了这次从自动结果带入的身份。
+  const needed = new Set(result.flatMap(item => (item.references ?? []).flatMap(ref =>
+    [item.id, ...(ref.targets ?? []), ...(ref.excluded ?? [])])))
+  return result.filter(item => !added.has(item.id) || needed.has(item.id))
+}
