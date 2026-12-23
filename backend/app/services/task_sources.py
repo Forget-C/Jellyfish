@@ -48,6 +48,13 @@ async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
     for kind, identities in grouped.items():
         ids = set(identities.values())
         found = {}
+        if kind in {"chapter_idea", "text_consistency_check", "text_optimization", "text_simplification"}:
+            query = select(Task.id, Task.project_id, Task.target_id).join(
+                Project, Project.id == Task.project_id).where(Task.id.in_(identities.keys()))
+            for row in await db.execute(query):
+                result[row.id] = TaskSourceRead(kind="chapter_draft", id=row.target_id,
+                    title=f"新建稿 · {row.target_id[-6:]}", project_id=row.project_id)
+            continue
         if kind in ('storyboard_draft', 'storyboard_division', 'storyboard_objects'):
             metadata = Task.input_snapshot['task_public_metadata']
             generating = kind == 'storyboard_draft'

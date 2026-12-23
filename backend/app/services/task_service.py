@@ -26,6 +26,7 @@ from app.core.contracts.source_analysis import SourceDecision
 from app.schemas.task import TaskCreatedRead
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.directing import task_budget
+from app.services.chapters.editor_usage import active_editor_usage
 from app.services.directing.task_budget import ChapterBudget, save_usage
 from app.schemas.interaction import ChatToolCall
 from app.services.llm.model_capabilities import require_storyboard_tools
@@ -820,6 +821,8 @@ class TaskService:
                 await deliver(self.db, row)
             status = TaskStatus.succeeded
         save_usage(row)
+        if editor_usage := active_editor_usage.get():
+            editor_usage.save(row)
         await self._settle_operation_time(row)
         if status in (TaskStatus.cancelled, TaskStatus.succeeded) and (row.storyboard_interaction or {}).get('organization'):
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}

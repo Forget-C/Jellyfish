@@ -137,6 +137,8 @@ class ControlledModel:
             key = "repair" if prompt.startswith("## 一致性检查结果") else "check"
             if prompt.startswith('{') and 'idea' in json.loads(prompt):
                 key = 'idea'
+            elif 'ScriptSimplificationResult' in messages[0].content:
+                key = 'simplify'
             return AIMessage(content=json.dumps(json.loads(fixture)[key], ensure_ascii=False))
         if os.getenv('CANVAS_BROWSER_ANALYSIS'):
             control.setdefault('analysis_calls', []).append(messages[1].content)
@@ -1253,10 +1255,12 @@ class ConfirmationFeedbackProvider:
 class HarnessProvider(BaseChatModel):
     """Respond to the real harness at the model boundary."""
 
+    # 原文夹具只接受纯文本，不能先向分镜工具通道发送一次会被拒的请求。
+    tools_available: bool = not bool(os.getenv("CANVAS_TEST_SOURCE_REVIEW"))
     _controlled: ControlledModel = PrivateAttr()
 
     def __init__(self, **params):
-        super().__init__()
+        super().__init__(callbacks=params.get('callbacks') if os.getenv('CANVAS_TEST_SOURCE_REVIEW') else None)
         self._controlled = ControlledModel(**params, interactive_fixture=True)
 
     @property
@@ -1322,6 +1326,8 @@ class HarnessProvider(BaseChatModel):
             return ChatResult(generations=[ChatGeneration(message=message)])
         response = self._controlled.invoke(messages, **kwargs)
         usage = control.get('budget_usage') if control.get('budget_usage') and 'prompt_unit' in json.loads(messages[1].content) else None
+        if fixture := os.getenv('CANVAS_TEST_SOURCE_USAGE'):
+            usage = json.loads(fixture)
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=response.content, usage_metadata=usage))])
 
 

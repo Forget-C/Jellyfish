@@ -24,7 +24,7 @@ from app.services.chapters.script_operations import validate_repair_input
 from app.services.common import entity_not_found
 from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import (
-    CHAPTER_IDEA, ChapterConsistencyInput, ChapterConsistencyRequest, ChapterRepairInput, ChapterRepairRequest, OneShotAgent,
+    CHAPTER_IDEA, EditorTarget, ChapterConsistencyInput, ChapterConsistencyRequest, ChapterRepairInput, ChapterRepairRequest, OneShotAgent,
     TextSimplificationRequest, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, SCRIPT_SIMPLIFICATION,
     SimplificationInput,
 )
@@ -44,11 +44,18 @@ async def _lock_task_chapter(db: AsyncSession, chapter_id: str) -> Chapter:
 
 
 async def _submit_editor_task(
-    db: AsyncSession, *, operation: OneShotAgent, inputs: BaseModel, request_id: str, chapter_id: str | None,
+    db: AsyncSession, *, operation: OneShotAgent, inputs: BaseModel, body: EditorTarget,
     relation_type: str, draft_type: str, metadata: dict | None = None,
 ) -> TaskCreatedRead:
     """Serialize submission by chapter, or replay a draft task by its request ID."""
     metadata = metadata or {}
+    chapter_id, request_id = body.chapter_id, body.request_id
+    if body.project_id or body.draft_id:
+        if chapter_id or not body.project_id or not body.draft_id:
+            raise HTTPException(422, detail="新建稿需同时提供项目和草稿标识，不能指定正式章节")
+        if await db.get(Project, body.project_id, with_for_update=True) is None:
+            raise HTTPException(404, detail=entity_not_found("Project"))
+        metadata.update(project_id=body.project_id, draft_id=body.draft_id)
     if chapter_id is not None:
         chapter = await _lock_task_chapter(db, chapter_id)
         return await submit_one_shot_task(
@@ -64,7 +71,9 @@ async def _submit_editor_task(
         raise HTTPException(400, detail="model_unavailable")
     return await submit_one_shot_task(
         db, operation=operation, request_id=request_id, inputs=inputs, target_type=draft_type,
-        target_id=request_id, project_id=None, metadata=metadata, reject_active=False,
+        target_id=body.draft_id or request_id, project_id=body.project_id, metadata=metadata,
+        request_payload=body.model_dump(mode="json") if body.draft_id else None,
+        reject_active=bool(body.draft_id),
     )
 
 
@@ -90,7 +99,7 @@ async def create_text_simplification_task(db: AsyncSession, body: TextSimplifica
     script_text = str(body.script_text)
     return await _submit_editor_task(
         db, operation=SCRIPT_SIMPLIFICATION, inputs=SimplificationInput(script_text=script_text),
-        request_id=body.request_id, chapter_id=body.chapter_id, relation_type=SCRIPT_SIMPLIFICATION_RELATION_TYPE,
+        body=body, relation_type=SCRIPT_SIMPLIFICATION_RELATION_TYPE,
         draft_type="text_simplification", metadata={"source_version": sha256(script_text.encode()).hexdigest()},
     )
 
@@ -119,7 +128,7 @@ async def create_text_consistency_check_task(db: AsyncSession, body: ChapterCons
     """检查当前原文和补充解释，章节身份可选。"""
     validate_explanations(_source_explanations(body.source_explanations), body.script_text)
     return await _submit_editor_task(
-        db, operation=SCRIPT_CONSISTENCY, request_id=body.request_id, chapter_id=body.chapter_id,
+        db, operation=SCRIPT_CONSISTENCY, body=body,
         inputs=ChapterConsistencyInput(script_text=body.script_text, source_explanations=body.source_explanations),
         relation_type=CONSISTENCY_CHECK_RELATION_TYPE, draft_type="text_consistency_check",
     )
@@ -130,7 +139,7 @@ async def create_text_optimization_task(db: AsyncSession, body: ChapterRepairReq
     validate_repair_input(body.script_text, body.consistency.model_dump(mode="json"),
                           _source_explanations(body.source_explanations))
     return await _submit_editor_task(
-        db, operation=SCRIPT_REPAIR, request_id=body.request_id, chapter_id=body.chapter_id,
+        db, operation=SCRIPT_REPAIR, body=body,
         inputs=ChapterRepairInput(script_text=body.script_text, source_explanations=body.source_explanations,
                                  consistency=body.consistency),
         relation_type=SCRIPT_OPTIMIZATION_RELATION_TYPE, draft_type="text_optimization",
