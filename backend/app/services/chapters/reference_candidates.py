@@ -58,10 +58,15 @@ def _locate(inputs, ids, item, span):
     row = rows[0]
     if _span(row) != span or any(not covered(r, inputs.authorized) for r in [row, *row['evidence']]):
         return None, 'outside_scope'
-    return _check_disclosure(row, span)
+    return _check_scope_and_disclosure(row, span, inputs.identities)
 
 
-def _check_disclosure(row, span):
+def _check_scope_and_disclosure(row, span, identities):
+    if row['scope'] == '群体本身':
+        # 目标数量已经过校验，单个已知人物也不能替代群体。
+        target = next(candidate for candidate in identities if candidate['id'] == row['targets'][0])
+        if (target.get('attributes') or {}).get('kind') != 'group':
+            return None, 'group_identity_required'
     if row['concealed']:
         support, restriction = row['evidence'][:-1], row['evidence'][-1]
         if restriction in support or not any(_span(e) != span for e in support):

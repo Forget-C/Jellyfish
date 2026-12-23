@@ -4,12 +4,23 @@ import { uiText, useUiText } from '../../../../uiText'
 
 type Decision = { identity: SourceIdentity; reference: SourceReference; identities: SourceIdentity[] }
 
+type NamedIdentity = Pick<SourceIdentity, 'id' | 'name' | 'start' | 'end'>
+
+function identityLabel(row: NamedIdentity, identities: NamedIdentity[]) {
+  return identities.some(other => other.id !== row.id && other.name === row.name)
+    ? row.name + ' · ' + uiText('第 {{start}}–{{end}} 字', { start: row.start + 1, end: row.end })
+    : row.name
+}
+
 export function referenceLabel({ identity, reference, identities }: {
   identity?: { id: string }
   reference: SourceReference
-  identities: { id: string; name: string }[]
+  identities: NamedIdentity[]
 }) {
-  const names = (reference.targets ?? (identity ? [identity.id] : [])).map(id => identities.find(row => row.id === id)?.name)
+  const names = (reference.targets ?? (identity ? [identity.id] : [])).map(id => {
+    const row = identities.find(item => item.id === id)
+    return row && identityLabel(row, identities)
+  })
   const certainty = reference.certainty ?? '已确定'
   const scope = reference.scope ?? '成员'
   return [certainty !== '已确定' && uiText(certainty), scope !== '成员' && uiText(scope),
@@ -26,9 +37,6 @@ export function ReferenceDecision({ identity, reference, identities, disabled, u
   const excluded = reference.excluded ?? []
   const certainty = reference.certainty ?? '已确定'
   const scope = reference.scope ?? '成员'
-  const optionName = (row: SourceIdentity) => identities.some(other => other !== row && other.name === row.name)
-    ? row.name + ' · ' + t('第 {{start}}–{{end}} 字', { start: row.start + 1, end: row.end })
-    : row.name
   const decide = (change: Partial<SourceReference>) => update({ origin: '人工决定', ...change })
   const setTargets = (next: string[], omit = excluded) => {
     const status = !next.length ? (certainty === '有意留白' ? certainty : '未知') : !targets.length || (certainty === '多候选' && next.length < 2)
@@ -72,13 +80,13 @@ export function ReferenceDecision({ identity, reference, identities, disabled, u
       {identities.map(row => <div key={row.id}>
         <Checkbox disabled={disabled || excluded.includes(row.id)} checked={targets.includes(row.id)}
           onChange={event => setTargets(event.target.checked ? [...targets, row.id] : targets.filter(id => id !== row.id))}>
-          {optionName(row)}
+          {identityLabel(row, identities)}
         </Checkbox>
         <Checkbox disabled={disabled} checked={excluded.includes(row.id)}
           onChange={event => event.target.checked
             ? setTargets(targets.filter(id => id !== row.id), [...excluded, row.id])
             : decide({ excluded: excluded.filter(id => id !== row.id) })}>
-          {t('排除{{name}}', { name: optionName(row) })}
+          {t('排除{{name}}', { name: identityLabel(row, identities) })}
         </Checkbox>
       </div>)}
     </details>
