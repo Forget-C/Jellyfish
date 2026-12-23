@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-csu39-', port: 4939, apiPort: 8939,
   env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
     { excerpt: '林渡走来，他坐下。', category: '剧情正文', keep: ['故事身份'],
@@ -16,7 +16,7 @@ try {
   const endpoint = studio + '/chapters/history-analysis'
   const read = async (path = '') => (await (await page.request.get(endpoint + path)).json()).data
   const created = await page.request.post(studio + '/chapters', { data: {
-    id: 'history-analysis', index: 98, project_id: 'canvas-project', title: '夜景', raw_text: '林渡走来，他坐下。',
+    id: 'history-analysis', index: 98, project_id: 'canvas-project', title: '夜景', summary: '旧摘要', condensed_text: '夜里坐下。', raw_text: '林渡走来，他坐下。',
   } })
   assert.ok(created.ok(), await created.text())
   const open = async () => {
@@ -32,6 +32,34 @@ try {
   await page.getByText('章节已保存').waitFor()
   const [record] = await read('/history')
   assert.equal(record.understanding.references[0].reason, '动作延续')
+  const canvasQuery = '/canvases?project_id=canvas-project'
+  const canvas = await page.request.post(endpoint + canvasQuery + '&request_id=' + crypto.randomUUID(), { data: {} })
+  assert.ok(canvas.ok(), await canvas.text())
+  const accepted = await read()
+  assert.equal(accepted.summary, '旧摘要')
+  assert.equal(accepted.condensed_text, '夜里坐下。')
+  assert.equal(accepted.understanding.references[0].reason, '动作延续')
+  const canvases = await read(canvasQuery)
+  assert.equal(canvases.items.length, 1)
+  const readCanvas = async () => {
+    const response = await page.request.get(studio + '/generation-canvases/' + canvases.items[0].id + '?project_id=canvas-project')
+    assert.ok(response.ok(), await response.text())
+    return (await response.json()).data
+  }
+  const original = await readCanvas()
+  assert.ok(original.document)
+  const calls = async () => (await (await page.request.get(api + '/test/runtime-controls')).json()).analysis_calls.length
+  assert.equal(await calls(), 1)
+  await open()
+  await button('原文理解').click()
+  await button('故事身份').click()
+  await button('展开指代注解').waitFor()
+  assert.deepEqual(await read(), accepted)
+  assert.deepEqual(await read('/history'), [record, ...initial])
+  assert.deepEqual(await read(canvasQuery), canvases)
+  assert.deepEqual(await readCanvas(), original)
+  assert.equal(await calls(), 1)
+  await page.goto(origin + '/projects/canvas-project?tab=chapters')
   const later = await page.request.patch(endpoint, { data: { expected_basis_version: (await (await page.request.get(endpoint)).json()).data.basis_version,
     source_identities: [{ id: 'visitor', source: 'manual', name: '来客', mentioned_only: false,
       start: 0, end: 2, excerpt: '林渡', references: [{ start: 5, end: 6, excerpt: '他',
