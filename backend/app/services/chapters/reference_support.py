@@ -18,7 +18,7 @@ def retain_support(row, invalid):
     return True
 
 
-def disputed_reference(row, questions):
+def disputed_reference(row, questions) -> str | None:
     """作用于单次候选或读取副本，排除只限于已纠正的目标与位置。"""
     def disputed(cite):
         for item in questions:
@@ -31,4 +31,9 @@ def disputed_reference(row, questions):
                 return True
         return False
 
-    return disputed(row) or not retain_support(row, disputed)
+    # 直接命中身份疑问时禁止改判。只有依据失效时，允许改用独立出处修正该处指代。
+    if disputed(row):
+        return 'identity_question'
+    if not retain_support(row, disputed):
+        return 'dependency'
+    return None

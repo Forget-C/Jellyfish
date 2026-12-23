@@ -145,8 +145,8 @@ def _check(inputs, items, reading, deviations, withdrawn):
         row, error = _locate(inputs, ids, item, span)
         if error:
             errors[span] = error
-        elif disputed_reference(row, questions):
-            errors[span] = 'identity_question'
+        elif dispute := disputed_reference(row, questions):
+            errors[span] = dispute
         elif span in candidates and row != candidates[span]:
             errors[span] = 'conflict'
         elif previous.get(span, {}).get('certainty') == '已确定' and row['certainty'] != '已确定':
