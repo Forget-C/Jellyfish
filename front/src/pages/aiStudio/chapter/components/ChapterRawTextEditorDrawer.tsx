@@ -54,6 +54,7 @@ import { ResourceEditorFrame } from '../../assets/components/ResourceEditorFrame
 import '../../assets/components/resourceEditor.css'
 import './chapter-editor.css'
 
+type CreationReceipt = { requestId: string; data?: ChapterRead }
 type PendingSave = { requestId: string; input: string; index?: number; sourceOnly?: boolean; rejected?: boolean }
 // 手工补充身份或逐处指向时保留独立注解。草稿回执还须保留任务输入中的原决定。
 function retainsReferenceBasis(before: SourceIdentity[], after: SourceIdentity[], keepReferences = true) {
@@ -280,6 +281,7 @@ type ChapterWindowProps = IdentifiedProps & { draftKey: string; setDraftKey: (ke
 
 /** 复用画布的浏览器锁交接协议。拿到锁后重新读取暂存和正式章节，避免把只读快照写回。 */
 function ChapterWindow(props: ChapterWindowProps) {
+  const [takeoverReceipt, setTakeoverReceipt] = useState<CreationReceipt>()
   const { prefix, projectId, chapterId, draftKey } = props
   const verifyTakeover = useCallback(async () => {
     const user = await loadCurrentUser(true)
@@ -289,23 +291,24 @@ function ChapterWindow(props: ChapterWindowProps) {
       const draft = readChapterDraft(draftKey)
       if (!draft) return false
       if (draft.pending) {
-        // 请求可能仍在途中。接管只核对归属，保留原凭据，由本人确认如何继续。
+        // 原请求可能还在途中。接管后交给新编辑器处理这次只读查询。
         const id = draftKey.slice((prefix + 'new:').length)
         const { data } = await StudioChaptersService.chapterSaveReceipt({ chapterId: id, requestId: draft.pending.requestId })
         if (data && (data.id !== id || data.project_id !== projectId)) return false
+        setTakeoverReceipt({ requestId: draft.pending.requestId, data: data ?? undefined })
       }
     }
     return true
   }, [prefix, projectId, chapterId, draftKey])
   const ownership = useCanvasEditOwnership(draftKey, verifyTakeover)
   if (ownership.state === 'checking') return null
-  return <ChapterEditor key={String(ownership.editable)} {...props} ownership={ownership} />
+  return <ChapterEditor key={String(ownership.editable)} {...props} ownership={ownership} takeoverReceipt={takeoverReceipt} />
 }
 
 function ChapterEditor({
   open, onClose, chapterId, projectId, sourceTask, onSaved, onCreate, onReviewCanvases,
-  prefix, simplifySessionKey, draftKey, setDraftKey, ownership,
-}: ChapterWindowProps & { ownership: CanvasEditOwnership }) {
+  prefix, simplifySessionKey, draftKey, setDraftKey, ownership, takeoverReceipt,
+}: ChapterWindowProps & { ownership: CanvasEditOwnership; takeoverReceipt?: CreationReceipt }) {
   const uiText = useUiText()
   const creating = !!onCreate
   const [{ local, available, warning }] = useState(() => {
@@ -1668,22 +1671,17 @@ function ChapterEditor({
     return data
   }, [projectId, uiText])
 
-  const createChapter = useCallback(async (enter: boolean): Promise<boolean> => {
+  const createChapter = useCallback(async (enter: boolean, recovering = false): Promise<boolean> => {
     if (!canWrite() || !onCreate || actionsLoading || analysisBusy) return false
     if (!pending && !chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
+    if (recovering && !pending) return false
     setSaving(true); setSaveError('')
+    let submitting = false
     try {
       // 同一份新建稿始终对应同一章节，即使提交后页面意外关闭。
       const id = draftKey.slice((prefix + 'new:').length)
-      let created = pending && (await StudioChaptersService.chapterSaveReceipt({
-        chapterId: id, requestId: pending.requestId,
-      })).data
-      if (pending && !created) {
-        setPending(undefined)
-        setSaveError(uiText("未查到创建回执，请重新创建。"))
-        return false
-      }
-      if (!created) {
+      let requestId = pending?.requestId
+      if (!pending) {
         const project = await StudioProjectsService.getProjectApiV1StudioProjectsProjectIdGet({ projectId })
         if (project.data?.id !== projectId) {
           setSaveError(uiText("原项目不可用，请复制本机输入后返回项目列表。"))
@@ -1706,11 +1704,29 @@ function ChapterEditor({
           id, project_id: projectId, index: request.index, request_id: request.requestId, summary: '', status: 'draft',
         }
         flushSync(() => setPending(request))
-        created = (await StudioChaptersService.createChapterApiV1StudioChaptersPost({ requestBody: body })).data
+        submitting = true
+        await StudioChaptersService.createChapterApiV1StudioChaptersPost({ requestBody: body })
+        submitting = false
+        if (!canWrite()) return false
+        requestId = request.requestId
       }
-      if (!created || !canWrite() || created.project_id !== projectId) return false
+      // 即使收到创建成功，迟到的响应也不能证明当前用户仍能读取原回执。
+      if (!requestId) return false
+      const created = recovering && takeoverReceipt?.requestId === requestId
+        ? takeoverReceipt.data
+        : (await StudioChaptersService.chapterSaveReceipt({ chapterId: id, requestId })).data
+      if (!canWrite()) return false
+      if (!created) {
+        // 自动核对未命中时，旧窗口的请求可能尚未抵达。仅由本人再次核实后决定是否重发。
+        if (pending && !recovering) {
+          setPending(undefined)
+          setSaveError(uiText("未查到创建回执，请重新创建。"))
+        }
+        return false
+      }
+      if (created.id !== id || created.project_id !== projectId) return false
       // 回执记录提交当时的章节，核实期间可能已有后续正式修改。
-      const latest = pending ? await readLatest(id) : created
+      const latest = await readLatest(id)
       if (!canWrite()) return false
       const continued = currentText.current !== (pending?.input ?? input) || latest.basis_version !== created.basis_version
       if (continued) {
@@ -1723,7 +1739,7 @@ function ChapterEditor({
       onCreate(latest, enter, continued)
       return !continued
     } catch (cause) {
-      if (!pending && cause instanceof ApiError && cause.status < 500 && cause.status !== 408) {
+      if (submitting && cause instanceof ApiError && cause.status < 500 && cause.status !== 408) {
         setPending(request => request && { ...request, rejected: true })
       }
       if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
@@ -1735,7 +1751,15 @@ function ChapterEditor({
     }
   }, [actionsLoading, analysisBusy, canWrite, chapterTitle, classifications, condensedText, draftKey,
     explanations, identities, roleDraft, identityDraft, input, onCreate, pending, prefix, projectId, rawText,
-    readLatest, receipt, uiText])
+    readLatest, receipt, takeoverReceipt, uiText])
+
+  // 每次重开或取得编辑权仅自动核实一次，后续输入及失败不会触发重试。
+  const resumeCreation = useRef(creating && !!local?.pending)
+  useEffect(() => {
+    if (!resumeCreation.current || !canWrite() || loading || loadError || actionsLoading || analysisBusy) return
+    resumeCreation.current = false
+    void createChapter(true, true)
+  }, [actionsLoading, analysisBusy, canWrite, createChapter, loading, loadError])
 
   const rawChanged = rawText !== savedRawText
   const identitiesChanged = JSON.stringify(identities) !== JSON.stringify(savedIdentities)

@@ -60,6 +60,34 @@ try {
   const shared = await send(studio + '/chapters/' + chapter.id)
   assert.equal(shared.raw_text, '正式候选从创意开始')
   assert.doesNotMatch(JSON.stringify(shared), /未采用创意/)
+  // 服务端已创建，响应尚未抵达时撤权。恢复资格后原新建稿仍能按原回执续写。
+  await subject('other')
+  await page.goto(url)
+  await start()
+  await textbox('章节名称').fill('晚归')
+  await raw.fill('登船。')
+  const committed = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route('**/studio/chapters', async route => {
+    const response = await route.fetch()
+    committed.resolve(response)
+    await release.promise
+    await route.fulfill({ response })
+  }, { times: 1 })
+  await page.getByRole('button', { name: '创建并继续' }).click()
+  const response201 = await committed.promise
+  assert.equal(response201.status(), 201)
+  const id = (await response201.json()).data.id
+  await raw.fill('登船。离岸。')
+  await send(controls, { subject: ['default', 'other'], denied_projects: ['canvas-project'] })
+  release.resolve()
+  await page.getByText('提交结果待核实', { exact: true }).first().waitFor({ timeout: 5000 })
+  assert.equal(await raw.inputValue(), '登船。离岸。')
+  await subject('other')
+  await page.goto(url + '&newDraft=' + id)
+  await page.waitForURL(path => path.searchParams.get('edit') === id)
+  assert.equal(await raw.inputValue(), '登船。离岸。')
+  assert.deepEqual((await send(studio + '/chapters/' + id + '/history')).map(row => row.raw_text), ['登船。'])
 } finally {
   await cleanup()
 }
