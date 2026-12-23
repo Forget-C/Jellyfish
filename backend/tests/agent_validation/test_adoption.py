@@ -28,7 +28,13 @@ def test_omitted_and_unknown():
         assert len(events) == 4 and events[-1]['action'] == '林渡澄清所属'
         result = run.result['result']
         assert result['applied'] and result['events'] == events[3:]
-        assert result['stages'][0]['complete'] and not result['goal']['complete']
+        stage, = result['stages']
+        assert not stage['complete'] and not result['goal']['complete']
+        assert stage['missing_actions'] == [[0, 8]]
+        assert not stage['remaining'] and not result['goal']['remaining']
+        assert events[0]['action'] == '工程师在车间外'
+        assert events[1]['relations'][-1] == candidate()['classifications'][1]['events'][0]['relations'][-1]
+        assert events[2]['nature'] == '实际发生'
         assert result['goal']['adopted_events'] == [[34, 46]]
         assert result['deferred_ranges'] == [[0, 8], [8, 22], [22, 34]]
 
