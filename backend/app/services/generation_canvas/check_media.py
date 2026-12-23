@@ -13,7 +13,8 @@ from botocore.exceptions import ClientError
 from PIL import Image
 from sqlalchemy import select
 
-from app.core import storage
+from app.core.contracts.storage import StorageBackend
+from app.services.studio.file_access import file_condition
 from app.models.studio import FileItem, FileUsage
 from app.services.directing.media import extract_boundary_frame, probe_duration
 
@@ -32,7 +33,7 @@ async def owned_check_files(db, project_id, file_ids, *, lock=False, content_ref
     owned = select(FileUsage.id).where(FileUsage.file_id == FileItem.id, FileUsage.project_id == project_id)
     if content_ref is not None:
         owned = owned.where(FileUsage.usage_kind == 'canvas_content', FileUsage.source_ref == content_ref)
-    query = select(FileItem).where(FileItem.id.in_(file_ids), owned.exists(), FileItem.deleted_at.is_(None),
+    query = select(FileItem).where(FileItem.id.in_(file_ids), owned.exists(), await file_condition(db), FileItem.deleted_at.is_(None),
                                    FileItem.delete_requested_at.is_(None)).order_by(FileItem.id)
     if lock:
         query = query.with_for_update()
@@ -46,17 +47,18 @@ async def _load_check_content(sessions, project_id, file_id, modality, mime_type
         if file is None or file.type != modality:
             return None
         key = file.storage_key
-    return await _load_private_content(key, mime_types, max_bytes)
+        backend = db.access.storage
+    return await _load_private_content(backend, key, mime_types, max_bytes)
 
 
-async def _load_private_content(key, mime_types, max_bytes):
+async def _load_private_content(backend, key, mime_types, max_bytes):
     """Read bytes by an already authorized storage key with fixed media bounds."""
     try:
-        info = await storage.storage_backend.get_file_info(key=key)
+        info = await backend.get_file_info(key=key)
         mime = info.content_type
         if not info.size or info.size > max_bytes or mime not in mime_types:
             return None
-        content = await storage.storage_backend.download_file(key=key)
+        content = await backend.download_file(key=key)
     except (OSError, RuntimeError, KeyError, ClientError):
         return None
     return (mime, content) if len(content) == info.size else None
@@ -76,9 +78,9 @@ async def load_check_image(sessions, project_id: str, file_id: str) -> str | Non
     return _image_url(*media) if media else None
 
 
-async def load_private_image(key: str) -> str | None:
+async def load_private_image(backend: StorageBackend, key: str) -> str | None:
     """Fetch a bounded image from an authorized file record."""
-    media = await _load_private_content(key, _IMAGE_PREFIX, _MAX_IMAGE_BYTES)
+    media = await _load_private_content(backend, key, _IMAGE_PREFIX, _MAX_IMAGE_BYTES)
     return await asyncio.to_thread(_verified_image_url, *media) if media else None
 
 
@@ -111,9 +113,9 @@ async def load_check_video_frame(sessions, project_id: str, file_id: str, edge: 
     return await _decode_video_frame(media[1], edge) if media else None
 
 
-async def load_private_video_frame(key: str, edge: str) -> tuple[str, int] | None:
+async def load_private_video_frame(backend: StorageBackend, key: str, edge: str) -> tuple[str, int] | None:
     """Decode one static frame from an authorized stored video."""
-    media = await _load_private_content(key, _VIDEO_MIME, _MAX_VIDEO_BYTES)
+    media = await _load_private_content(backend, key, _VIDEO_MIME, _MAX_VIDEO_BYTES)
     return await _decode_video_frame(media[1], edge) if media else None
 
 
@@ -196,9 +198,9 @@ async def load_check_video_sequence(sessions, project_id: str, file_id: str) -> 
     return await _decode_video_sequence(media, include_audio=False)
 
 
-async def load_private_video_sequence(key: str, *, include_audio: bool) -> CheckVideoSequence | None:
+async def load_private_video_sequence(backend: StorageBackend, key: str, *, include_audio: bool) -> CheckVideoSequence | None:
     """Read a previously authorized file and retain audio only when its timing can be verified."""
-    media = await _load_private_content(key, _VIDEO_MIME, _MAX_VIDEO_BYTES)
+    media = await _load_private_content(backend, key, _VIDEO_MIME, _MAX_VIDEO_BYTES)
     sequence = await _decode_video_sequence(media, include_audio=include_audio)
     if sequence is None and include_audio:
         return await _decode_video_sequence(media, include_audio=False)

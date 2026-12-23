@@ -1,3 +1,4 @@
+import { accessDenied } from './eventAccess'
 import type { ChatEvent } from './generated'
 
 type ObserveSession = {
@@ -41,6 +42,7 @@ export async function observeChatSession(observer: ObserveSession) {
       if (!signal.aborted) observer.disconnected?.()
     } catch (error) {
       if (!signal.aborted) observer.disconnected?.(error)
+      if (accessDenied(error)) return
     }
     await retryDelay(signal)
   }

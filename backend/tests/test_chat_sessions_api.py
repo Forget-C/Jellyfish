@@ -582,6 +582,7 @@ async def test_slow_canvas_turn_keeps_its_lease_and_can_be_stopped(canvas_client
     base = '/api/v1/studio'
     created = await canvas_client.post(base + '/generation-canvases', json={'name': '长轮次续租'})
     url = f"{base}/chat/sessions/canvas/{created.json()['data']['id']}"
+    existing = asyncio.all_tasks()
     receipt = await canvas_client.post(url + '/turns', json={'request_id': 'slow', 'text': '你好'})
     assert receipt.status_code == 202, receipt.text
     try:
@@ -600,6 +601,10 @@ async def test_slow_canvas_turn_keeps_its_lease_and_can_be_stopped(canvas_client
         await asyncio.wait_for(cancelled.wait(), 3)
     finally:
         released.set()
+        # HTTP 中断先于后台会话和续租事务释放，避免事件循环关闭时再次取消清理。
+        if closing := asyncio.all_tasks() - existing:
+            _, pending = await asyncio.wait(closing, timeout=3)
+            assert not pending
 
 
 @pytest.mark.asyncio

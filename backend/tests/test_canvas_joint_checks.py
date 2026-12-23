@@ -26,7 +26,7 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
         model = await db.get(Model, runtime.model_id)
         model.category, model.name, model.params = 'video', 'doubao-seedance', {}
         (await db.get(Provider, runtime.provider_id)).provider_key = 'volcengine'
-        db.add(Provider(id='vl', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='test',
+        db.add(Provider(tenant_id='default', id='vl', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='test',
                         base_url='https://vision.test/compatible-mode/v1'))
         await db.flush()
         db.add(Model(id='joint', name='qwen3-vl-plus', provider_id='vl', category='text'))
@@ -186,7 +186,7 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             async with runtime.sessions.begin() as db:
                 assistant = await db.get(Model, 'joint')
                 assistant.capability_profile = {'tool_calling': {'declaration': 'supported'}}
-                db.add(ModelSettings(id=1, default_text_model_id='joint', default_check_model_id='joint'))
+                db.add(ModelSettings(tenant_id='default', id=1, default_text_model_id='joint', default_check_model_id='joint'))
             original_send = httpx.AsyncClient.send
 
             arguments = {'card_id': 'review', 'joint': True, 'materials': [

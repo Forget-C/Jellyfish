@@ -3,6 +3,8 @@
 from hashlib import sha256
 
 import httpx
+from app.core.identity import SingleUserIdentityProvider
+from app.core.tenant_access import TenantAccess
 import pytest
 from botocore.exceptions import ClientError
 from sqlalchemy import event, select, text
@@ -208,7 +210,7 @@ async def test_reference_type_is_resolved_without_assuming_png(monkeypatch, key,
     file = FileItem(id="file", type="image", storage_key=key, content_type="application/octet-stream")
     if expected is None:
         with pytest.raises(ProviderDataError, match="input_file_type_mismatch"):
-            await build_media_input(task, snapshot, {file.id: file})
+            await build_media_input(task, snapshot, {file.id: file}, access=TenantAccess(await SingleUserIdentityProvider().current()))
     else:
-        result = await build_media_input(task, snapshot, {file.id: file})
+        result = await build_media_input(task, snapshot, {file.id: file}, access=TenantAccess(await SingleUserIdentityProvider().current()))
         assert result.images[0].image_url.startswith(f"data:{expected};base64,")

@@ -528,7 +528,6 @@ class CanvasAssistant:
         streaming_disabled = not capability.native_streaming
 
         def configure(params):
-            params['authorize'] = authorize
             if streaming_disabled:
                 params.update(streaming=False, disable_streaming=True)
             elif stream_reply:
@@ -539,7 +538,7 @@ class CanvasAssistant:
                 extra_body.update(modalities=['text'], reasoning_effort='none')
                 params.update(streaming=not streaming_disabled, extra_body=extra_body)
 
-        return await build_text_chat_model(self.db, model_id=model.id, thinking=False, configure=configure)
+        return await build_text_chat_model(self.db, model_id=model.id, thinking=False, authorize=authorize, configure=configure)
 
     async def _ensure_session(self, canvas_id: str) -> None:
         await self.store.get(canvas_id)

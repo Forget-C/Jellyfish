@@ -12,7 +12,7 @@ from app.models.llm import ModelCategoryKey
 from app.models.task import Task
 from app.services.chapters.editor_usage import active_editor_usage
 from app.services.llm.task_execution import resolve_task_model_execution, without_model_credentials
-from app.services.task_service import require_task_access, utcnow
+from app.services.task_service import TaskService, require_task_access, utcnow
 
 
 class DispatchDenied(Exception):
@@ -23,7 +23,35 @@ class DispatchDenied(Exception):
         self.code = code
 
 
-async def verify_execution(worker, task):
+async def verify_execution(worker, task, check=None):
+    """保留在途结果，仅重查资格。等待期间无数据库事务，不重发或延长原期限。"""
+    previous = None
+    while True:
+        try:
+            access = await _verify_current(worker, task)
+            value = access
+            if check is not None:
+                async with access.session() as db:
+                    value = await check(db)
+        except (IdentityUnavailable, PermissionUnavailable):
+            async with worker.sessions.begin() as db:
+                stage = await TaskService(db).check_access_stage(task.id)
+                if stage is None:
+                    raise DispatchDenied() from None
+                if previous is None:
+                    previous = stage
+            if task.deadline_at and task.deadline_at <= utcnow():
+                raise TimeoutError from None
+            await asyncio.sleep(1)
+            continue
+        if previous is not None:
+            async with access.session() as db, db.begin():
+                if await TaskService(db).check_access_stage(task.id, previous) is None:
+                    raise DispatchDenied()
+        return value
+
+
+async def _verify_current(worker, task):
     """短会话使用重新解析的当前成员资格，旧执行者不得继续调用。"""
     try:
         principal = await worker.identity_provider.resolve(
@@ -47,8 +75,6 @@ async def verify_execution(worker, task):
         return access
     except (InvalidMembership, MissingIdentity, UnknownUser, HTTPException) as error:
         raise DispatchDenied() from error
-    except (IdentityUnavailable, PermissionUnavailable) as error:
-        raise DispatchDenied("task_access_unavailable", "暂时无法核实执行资格，请稍后重试") from error
 
 
 def text_dispatch(worker, task, basis, config, budget=None):

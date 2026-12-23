@@ -7,10 +7,10 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.task import TaskStatus
-from app.dependencies import get_db
 from app.api.tenant import get_tenant_db
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.task import TaskCancelRead, TaskCancelRequest, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputPageRead, ActorImageParametersRead, TaskEventRead
+from app.services.event_access import guarded_events
 from app.services.task_events import stream_task_events
 from app.services.task_queries import TaskQueries, remote_cancellation_view, timestamp
 from app.services.task_service import TaskService
@@ -90,8 +90,7 @@ async def task_events(
     after = cursor if cursor is not None else last_event_id
     if after is not None and after > head:
         raise HTTPException(status_code=422, detail="invalid_task_event_cursor")
-    sessions = db.access.sessions()
-    return TaskEventStream(stream_task_events(sessions, task_id, after),
+    return TaskEventStream(guarded_events(stream_task_events(db.access, task_id, after)),
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
@@ -103,9 +102,9 @@ async def get_task_result(task_id: str, db: AsyncSession = Depends(get_tenant_db
 
 @router.post("/tasks/{task_id}/cancel", response_model=ApiResponse[TaskCancelRead], summary="请求取消任务")
 async def cancel_task(
-    task_id: str, body: TaskCancelRequest, db: AsyncSession = Depends(get_db),
+    task_id: str, body: TaskCancelRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskCancelRead]:
-    """仅调用统一维护入口；排队任务可立即取消，运行任务登记取消意图。"""
+    """原发起人具备当前任务取消资格时，排队任务立即取消，运行任务登记取消意图。"""
     task = await TaskService(db).request_cancel(task_id, reason=body.reason)
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")

@@ -663,7 +663,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {actions && createPortal(<>
       {progress && <StoryboardSecondary actions={[
           ...(nextTodo && starting.length ? [{ label: generateLabel, disabled: toolsBlocked || busy || localChanged || !!unknown, onClick: () => generate() }] : []),
-          ...(authorized.length || draft.runs?.some(item => item.status === 'queued')
+          ...(authorized.length
             ? [{ label: uiText("停止后续生成"), disabled: busy, onClick: () => stop(null) }] : []),
         ]} />}
       {!!unstarted.length && <Popover trigger="click" onOpenChange={setDetailsOpen} placement="bottomRight" content={submission}>

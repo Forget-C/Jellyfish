@@ -3,19 +3,25 @@
 import asyncio
 import base64
 import os
-from datetime import datetime, timedelta, timezone
+import json
 from uuid import uuid4
 
 import httpx
 import pytest
-import botocore.auth
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from tests.test_generation_canvas_runs import runtime
+from tests.test_kling_canvas_recovery import upload_reference, tick, submit
+from app.task_worker import TaskWorker
+from app.core.permissions import SingleUserPermissionPolicy, ProjectAccess
 from app.config import settings
 from app.core import storage
+from app.core.contracts.storage import StorageFailure
+from app.core.identity import TenantMembership
+from app.core.tenant_storage import TenantStorageBackend
 from app.core.db import Base
 from app.core.integrations.media_provider import MediaResult
 from app.models.studio_prompts_files_timeline import FileItem
@@ -29,39 +35,107 @@ from app.services.task_service import TaskService
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
-async def test_signed_provider_get_reads_original_and_expires(monkeypatch):
-    """Validate signing, download and expiration against an isolated local S3 prefix."""
+async def authorized():
+    """受控接收方测试的当前资格。"""
+
+
+DEFAULT = TenantMembership(tenant_id="default", is_tenant_admin=True)
+
+
+@pytest.fixture
+def delivery(monkeypatch):
     if os.environ.get("JELLYFISH_TEST_STORAGE") != "1":
-        pytest.skip("Set JELLYFISH_TEST_STORAGE=1 to test configured storage in an isolated prefix")
+        pytest.skip("Requires isolated storage")
     endpoint = httpx.URL(settings.s3_endpoint_url or "")
     if endpoint.host not in {"localhost", "127.0.0.1", "::1"}:
-        pytest.skip("Signed GET integration requires local S3 and path addressing")
-    prefix = f"{settings.s3_base_path.strip('/')}/validation/{uuid4().hex}".strip("/")
-    monkeypatch.setattr(settings, "s3_base_path", prefix)
-    monkeypatch.setattr(settings, "s3_addressing_style", "path")
-    key = "files/signed clip.mp4"
-    original = b"real S3 original"
+        pytest.skip("Requires isolated local storage")
+    bucket = f"s02d-delivery-{uuid4().hex}"
+    monkeypatch.setattr(settings, "s3_base_path", f"validation/{uuid4().hex}")
+    monkeypatch.setattr(settings, "s3_external_bucket_name", bucket)
+    monkeypatch.setattr(settings, "s3_external_endpoint_url", str(endpoint))
+    monkeypatch.setattr(settings, "s3_external_access_key_id", settings.s3_access_key_id)
+    monkeypatch.setattr(settings, "s3_external_secret_access_key", SecretStr(settings.s3_secret_access_key))
+    monkeypatch.setattr(settings, "s3_external_addressing_style", "path")
+    monkeypatch.setattr(storage, "_require_provider_endpoint", lambda _: None)
+    client = storage._build_s3_client()
+    client.create_bucket(Bucket=bucket)
     try:
-        await storage.upload_file(key=key, data=original, content_type="video/mp4")
-        monkeypatch.setattr(storage, "_require_provider_endpoint", lambda _: None)
-        with monkeypatch.context() as clock:
-            clock.setattr(botocore.auth, "get_current_datetime", lambda: (
-                datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=1, minutes=1)
-            ))
-            expired = await storage.prepare_provider_media_url(key=key)
-        active = await storage.prepare_provider_media_url(key=key)
-
-        async with httpx.AsyncClient() as http:
-            response = await http.get(active)
-            assert response.status_code == 200
-            assert response.content == original
-            assert response.headers["content-type"] == "video/mp4"
-            assert (await http.get(expired)).status_code == 403
-        objects, cursor = await storage.list_files_page(prefix="files/")
-        assert [obj.key for obj in objects] == [key]
-        assert cursor is None
+        yield client, bucket
     finally:
-        await storage.delete_file(key=key)
+        for item in client.list_objects_v2(Bucket=bucket).get("Contents", []):
+            client.delete_object(Bucket=bucket, Key=item["Key"])
+        client.delete_bucket(Bucket=bucket)
+        for item in client.list_objects_v2(Bucket=settings.s3_bucket_name, Prefix=settings.s3_base_path + "/").get("Contents", []):
+            client.delete_object(Bucket=settings.s3_bucket_name, Key=item["Key"])
+
+
+async def test_signed_provider_get_reads_copy_and_expires(delivery, monkeypatch):
+    """只缩短 GET 有效期，HEAD 和 PUT 使用真实时间。"""
+    _, bucket = delivery
+    monkeypatch.setattr(storage, "PROVIDER_MEDIA_URL_TTL", 3)
+    key = "files/signed clip.mp4"
+    other = TenantMembership(tenant_id="other", is_tenant_admin=True)
+    scopes = [TenantStorageBackend(storage.storage_backend, m) for m in (DEFAULT, other)]
+    for scope in scopes:
+        await scope.upload_file(key=key, data=b"same", content_type="video/mp4")
+    urls = [await storage.prepare_provider_media_url(key=key, membership=m, authorize=authorized)
+            for m in (DEFAULT, other)]
+    assert httpx.URL(urls[0]).path != httpx.URL(urls[1]).path
+    async with httpx.AsyncClient() as http:
+        for url in urls:
+            assert httpx.URL(url).path.startswith(f"/{bucket}/")
+            assert (await http.get(url)).content == b"same"
+
+        allowed = True
+
+        async def revoked():
+            nonlocal allowed
+            if not allowed:
+                raise PermissionError
+            allowed = False
+
+        with pytest.raises(PermissionError):
+            await storage.prepare_provider_media_url(key=key, membership=DEFAULT, authorize=revoked)
+        assert (await http.get(urls[0])).status_code == 200
+        await asyncio.sleep(4)
+        assert (await http.get(urls[0])).status_code == 403
+
+
+
+@pytest.mark.parametrize("revoke", [False, True])
+async def test_worker_signs_only_while_authorized(delivery, runtime, tmp_path, revoke):
+    """从画布上传实际视频，交付副本完成后撤权，观察本地提供方实收。"""
+    client, bucket = delivery
+    preview = await upload_reference(runtime, tmp_path)
+    await submit(runtime, preview)
+    received = []
+    checks = []
+
+    class Policy(SingleUserPermissionPolicy):
+        async def access_for(self, principal, project_id):
+            if client.list_objects_v2(Bucket=bucket)["KeyCount"]:
+                checks.append(project_id)
+                if revoke:
+                    return ProjectAccess.READ
+            return await super().access_for(principal, project_id)
+
+    async def receive(request):
+        signed = json.loads(request.content)["contents"][-1]["url"]
+        assert httpx.URL(signed).path.startswith(f"/{bucket}/")
+        async with httpx.AsyncClient() as http:
+            response = await http.get(signed)
+            response.raise_for_status()
+            received.append(response.content)
+        return httpx.Response(200, json={"code": 0, "data": {"id": "controlled"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(receive)) as http:
+        worker = TaskWorker(runtime.sessions, client=http, policy=Policy())
+        try:
+            await tick(worker)
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    assert runtime.project_id in checks
+    assert received == ([] if revoke else [(tmp_path / "input.mp4").read_bytes()])
 
 
 async def test_real_storage_output_history_and_deletion(monkeypatch):
@@ -153,7 +227,7 @@ async def test_external_provider_copy_is_shared_and_independently_deleted(monkey
         client.put_bucket_versioning(Bucket=target_bucket, VersioningConfiguration={"Status": "Enabled"})
         await storage.upload_file(key=first, data=payload, content_type="video/mp4")
         await storage.upload_file(key=renamed, data=payload, content_type="application/octet-stream")
-        left, right = await asyncio.gather(*(storage.prepare_provider_media_url(key=k, content_type="video/mp4") for k in (first, renamed)))
+        left, right = await asyncio.gather(*(storage.prepare_provider_media_url(membership=DEFAULT, authorize=authorized, key=k, content_type="video/mp4") for k in (first, renamed)))
         assert httpx.URL(left).path == httpx.URL(right).path == f"/{target_bucket}/{expected}"
         versions = client.list_object_versions(Bucket=target_bucket).get("Versions", [])
         assert [v["Key"] for v in versions] == [expected]
@@ -167,12 +241,17 @@ async def test_external_provider_copy_is_shared_and_independently_deleted(monkey
             assert (await http.get(left)).content == payload
             client.delete_object(Bucket=target_bucket, Key=expected)
             assert await storage.download_file(key=renamed) == payload
-            assert (await http.get(await storage.prepare_provider_media_url(key=renamed, content_type="video/mp4"))).content == payload
+            assert (await http.get(await storage.prepare_provider_media_url(membership=DEFAULT, authorize=authorized, key=renamed, content_type="video/mp4"))).content == payload
             await storage.upload_file(key=renamed, data=changed, content_type="video/mp4")
-            changed_url = await storage.prepare_provider_media_url(key=renamed, content_type="video/mp4")
+            changed_url = await storage.prepare_provider_media_url(membership=DEFAULT, authorize=authorized, key=renamed, content_type="video/mp4")
             assert httpx.URL(changed_url).path != httpx.URL(left).path
             assert (await http.get(changed_url)).content == changed
             assert (await http.get(left)).content == payload
+            client.put_object(Bucket=target_bucket, Key=expected, Body=b"bad", ContentType="video/mp4",
+                              Metadata={"sha256": expected.split("/")[-1].split(".")[0]})
+            await storage.upload_file(key=first, data=payload, content_type="video/mp4")
+            with pytest.raises(StorageFailure, match="副本"):
+                await storage.prepare_provider_media_url(membership=DEFAULT, authorize=authorized, key=first)
     finally:
         for key in (first, renamed):
             await storage.delete_file(key=key)

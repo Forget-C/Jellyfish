@@ -4,6 +4,7 @@ import asyncio
 from fastapi.responses import StreamingResponse
 
 from app.services.chat.public_events import public_event
+from app.services.event_access import guarded_events
 
 
 async def session_event_stream(read_page, after, *, follow):
@@ -28,5 +29,5 @@ async def session_event_stream(read_page, after, *, follow):
                 await asyncio.sleep(.5)
             page = await read_page(cursor)
 
-    return StreamingResponse(frames(), media_type='text/event-stream',
+    return StreamingResponse(guarded_events(frames()), media_type='text/event-stream',
                              headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})

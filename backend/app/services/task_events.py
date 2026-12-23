@@ -5,11 +5,13 @@ from collections.abc import AsyncIterator
 
 from anyio import CancelScope
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.task import TASK_STATUS_EVENT, TERMINAL_TASK_STATUSES
+from app.core.tenant_access import TenantAccess
 from app.models.task import Task, TaskEvent
 from app.schemas.task import TaskEventRead
+from app.services.event_access import event_reader
 from app.services.task_queries import TaskQueries, status_view
 
 PAGE_SIZE = 64
@@ -32,7 +34,7 @@ def _encode(event: TaskEventRead) -> str:
 
 
 async def stream_task_events(
-    sessions: async_sessionmaker[AsyncSession], task_id: str, cursor: int | None,
+    access: TenantAccess, task_id: str, cursor: int | None,
 ) -> AsyncIterator[str]:
     """Release each read transaction before delivering events to the client."""
     initial = cursor is None
@@ -40,7 +42,7 @@ async def stream_task_events(
     while True:
         # An SSE disconnect can cancel the request while the connection is being acquired.
         with CancelScope(shield=True):
-            async with sessions() as db:
+            async with event_reader(access) as db:
                 status, head = await TaskQueries(db).event_head(task_id)
                 rows = list(await db.scalars(select(TaskEvent).where(
                     TaskEvent.task_id == task_id, TaskEvent.cursor > cursor, TaskEvent.cursor <= head,

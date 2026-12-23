@@ -2416,3 +2416,68 @@ async def test_standalone_text_has_no_project_authority(chapter_task_client, mon
     assert (await client.get(status)).status_code == 200
     members.tenant = "other"
     assert (await client.get(status)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_division_retry_requires_original_charge_confirmation(chapter_task_client, monkeypatch):
+    """超时后先查回原任务，只接受针对该次未核实请求的重复付费决定。"""
+    from httpx import ReadTimeout
+
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    raw = '雨停。'
+    await save_chapter(client, path, json={'raw_text': raw})
+    sent = []
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            if 'raw_text' in json.loads(prompts[-1].content):
+                self._response = json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')]))
+            else:
+                sent.append(prompts[0].content)
+                if len(sent) == 1:
+                    raise ReadTimeout('controlled division failure')
+                self._response = json.dumps(dict(scenes=[dict(title='雨停', excerpt=raw, purpose='天气变化')]))
+            return super()._generate(prompts, **kwargs)
+
+    url = f'{path}/storyboard-drafts/{uuid4()}/analysis?project_id=project'
+    command = dict(stage='division', revision=0, scenes=[], source_version=sha256(raw.encode()).hexdigest())
+    first = (await client.post(url, json=command)).raise_for_status().json()['data']
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(''))
+    assert (await client.post(url, json=command)).json()['data']['task_id'] == first['task_id']
+    retry = dict(command, revision=1)
+    assert (await client.post(url, json=retry)).status_code == 409
+    assert (await client.post(url + '&accept_duplicate_charge_for=wrong', json=retry)).status_code == 409
+    accepted = url + '&accept_duplicate_charge_for=' + first['task_id']
+    second = (await client.post(accepted, json=retry)).raise_for_status().json()['data']
+    assert (await client.post(accepted, json=retry)).json()['data']['task_id'] == second['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(''))
+    assert len(sent) == 2 and '模型请求 2/6' in sent[-1]
+    assert (await client.get(url)).json()['data']['candidates'][0]['title'] == '雨停'
+
+
+@pytest.mark.asyncio
+async def test_analysis_timeout_cannot_restart_without_approval(chapter_task_client, monkeypatch):
+    """未启用增强 Agent 的普通分析也必须核实先前的请求。"""
+    monkeypatch.delenv('JELLYFISH_SOURCE_AGENT', raising=False)
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    await save_chapter(client, path, json={'raw_text': '雨停。'})
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            raise httpx.ReadTimeout('controlled analysis failure')
+
+    endpoint = path + '/analysis/tasks'
+    accepted = (await client.post(endpoint, json={'request_id': 'first'})).raise_for_status().json()['data']
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(''))
+    result = (await client.get('/api/v1/film/tasks/' + accepted['task_id'] + '/result')).json()['data']
+    assert result['error_code'] == 'chapter_request_unknown'
+    body = {'request_id': 'again'}
+    rejection = await client.post(endpoint, json=body)
+    assert rejection.status_code == 409
+    assert rejection.json()['data']['target']['task_id'] == accepted['task_id']
+    body['followup'] = dict(task_id=accepted['task_id'], intent='retry')
+    assert (await client.post(endpoint, json=body)).status_code == 409
+    body['followup']['accept_duplicate_charge'] = True
+    assert (await client.post(endpoint, json=body)).status_code == 201

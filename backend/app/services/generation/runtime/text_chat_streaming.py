@@ -26,7 +26,9 @@ from app.core.contracts.streaming import (
     StreamEventType,
 )
 from app.core.contracts.model_provider import TextModelProvider
-from app.core.db import async_session_maker
+from app.core.tenant_access import TenantAccess
+from app.services.chat.lab_access import text_authorization, verify_member
+from app.services.studio.experiment_access import require_experiment
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
 from app.services.generation.runtime.text_streaming import TextStreamRunNotFoundError, TextStreamRunState, TextStreamingRuntime
 from app.services.llm.resolver import build_laboratory_chat
@@ -46,6 +48,8 @@ _stream_inputs_lock = asyncio.Lock()
 class _TextStreamInput:
     """单个同步 SSE run 的短生命周期输入，不持久化为 GenerationTask。"""
 
+    access: TenantAccess
+    model: TextModelProvider
     session_id: str
     model_id: str
     content: str
@@ -78,7 +82,11 @@ async def create_text_stream_run(
 ) -> tuple[str, GenerationStreamEvent]:
     """持久化用户消息并创建内存 SSE run，不写入异步任务表。"""
     session = await _require_text_session(db, session_id=session_id)
-    await build_laboratory_chat(db, model_id=model_id, streaming=True)
+    access = db.access
+    model = await build_laboratory_chat(
+        db, model_id=model_id, streaming=True,
+        authorization_factory=lambda selected, source: text_authorization(access, session_id, selected, source, kind='text'),
+    )
     run_id = uuid4().hex
     draft = experiment_user_message(prompt=content, model_id=model_id)
     draft.payload['accepted_at_ms'] = epoch_ms(datetime.now(UTC))
@@ -90,7 +98,10 @@ async def create_text_stream_run(
     await db.flush()
     await db.refresh(user_message)
     async with _stream_inputs_lock:
-        _stream_inputs[run_id] = _TextStreamInput(session_id=session_id, model_id=model_id, content=content, request_id=request_id, user_message_id=user_message.id, publish_events=publish_events)
+        _stream_inputs[run_id] = _TextStreamInput(
+            access=access, model=model, session_id=session_id, model_id=model_id, content=content,
+            request_id=request_id, user_message_id=user_message.id, publish_events=publish_events,
+        )
     accepted = await _runtime.create_run(StreamAcceptedData(task_id=run_id, user_message=_as_message_data(user_message)))
     if publish_events:
         await append_session_event(db, session_id, run_id, "turn.accepted", accepted.data.model_dump(mode="json"))
@@ -203,10 +214,8 @@ async def stream_text_run(run_id: str) -> None:
     """运行同步 SSE 文本调用，完成后将助手回答写入 ExperimentMessage。"""
     try:
         stream_input = await _get_stream_input(run_id)
-        async with async_session_maker() as db:
-            model = await build_laboratory_chat(db, model_id=stream_input.model_id, streaming=True)
         deltas = []
-        async with aclosing(_stream_chat(model, stream_input.content)) as chunks:
+        async with aclosing(_stream_chat(stream_input.model, stream_input.content)) as chunks:
             async for text in chunks:
                 if await _runtime.is_cancel_requested(run_id):
                     await _cancel(run_id, "cancel_requested")
@@ -224,6 +233,8 @@ async def stream_text_run(run_id: str) -> None:
         raise
     except TextStreamRunNotFoundError:
         return
+    except HTTPException:
+        await _fail_stream(run_id, 'lab_access_changed', '试验资格已变化')
     except Exception:  # Provider 原始异常不得泄漏给 SSE 客户端。
         await _fail_stream(run_id, "provider_failed", "Text model invocation failed")
 
@@ -265,7 +276,9 @@ async def _complete_stream(run_id: str, stream_input: _TextStreamInput) -> None:
 
 async def _checkpoint_text(stream_input, deltas):
     """Save each indexed prefix before exposing it through SSE."""
-    async with async_session_maker() as db:
+    await verify_member(stream_input.access)
+    async with stream_input.access.session() as db:
+        await require_experiment(db, stream_input.session_id, 'text')
         message = await db.get(ExperimentMessage, stream_input.user_message_id)
         if message is None:
             raise TextStreamRunNotFoundError('The originating message was removed')
@@ -283,7 +296,10 @@ async def _persist_stream_message(run_id, stream_input, events, body, state, det
         payload.update(interaction_run_id=run_id, stream_deltas=[
             [event.sequence, event.data.text_delta] for event in events if isinstance(event.data, StreamDeltaData)
         ])
-    async with async_session_maker() as db:
+    async with stream_input.access.session() as db:
+        if body or state == 'succeeded':
+            await verify_member(stream_input.access)
+            await require_experiment(db, stream_input.session_id, 'text')
         if stream_input.request_id:
             await _lock_text_interaction(db, stream_input.session_id)
             if settled := await text_stream_result(db, stream_input.session_id, run_id):
@@ -339,7 +355,15 @@ async def _fail_stream(run_id: str, code: str, message: str) -> None:
     """Publish one failed result with any text already delivered."""
     try:
         detail = StreamErrorDetail(code=code, message=message)
-        await _save_partial_stream(run_id, 'failed', {'error': detail.model_dump(mode='json')})
+        if code != 'lab_access_changed':
+            try:
+                await _save_partial_stream(run_id, 'failed', {'error': detail.model_dump(mode='json')})
+            except HTTPException:
+                code = 'lab_access_changed'
+        if code == 'lab_access_changed':
+            source = await _get_stream_input(run_id)
+            if source.request_id:
+                await _persist_stream_message(run_id, source, [], '', 'failed', {'error': detail.model_dump(mode='json')})
         await _runtime.fail(run_id, StreamErrorData(task_id=run_id, error=detail))
         await _discard_stream_input(run_id)
     except TextStreamRunNotFoundError:

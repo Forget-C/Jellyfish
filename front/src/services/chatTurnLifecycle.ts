@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { ApiError, type CancelablePromise, type ChatEvent, type ChatTurnReceipt } from './generated'
+import { accessDenied } from './eventAccess'
 import { observeChatSession, waitForChatReconnect } from './chatSessionObservation'
 
 type Snapshot = { session_id: string; cursor: number; conversation_generation?: number | null }
@@ -149,7 +150,12 @@ function createLifecycle<S extends Snapshot>(adapter: ChatTurnAdapter<S>) {
       connected: () => {
         if (state.reconnecting) publish({reconnecting: false, error: undefined})
       },
-      disconnected: error => publish({reconnecting: true, error}),
+      disconnected: error => {
+        if (accessDenied(error)) {
+          close()
+          publish({error})
+        } else publish({reconnecting: true, error})
+      },
     })
   }
 
@@ -205,7 +211,13 @@ function createLifecycle<S extends Snapshot>(adapter: ChatTurnAdapter<S>) {
               return
             }
             break
-          } catch {
+          } catch (failure) {
+            if (signal.aborted || pending !== command) return
+            if (accessDenied(failure)) {
+              close()
+              publish({error: failure})
+              return
+            }
             await waitForChatReconnect(signal)
           }
         }

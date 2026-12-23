@@ -21,6 +21,8 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.schemas.studio.lab_chat import ArtifactAnswer, LabChatCommand
 from app.schemas.studio.text_lab import TextLabRunRequest
 from app.services.chat import commands
+from app.services.event_access import event_reader
+from app.services.task_queries import TaskQueries
 from app.services.chat.snapshots import session_snapshot
 from app.services.chat.stream import session_event_stream
 from app.services.directing.storyboard_dialogue import storyboard_event_page, storyboard_session
@@ -49,6 +51,8 @@ async def typed_session_owner(db, kind, session_id, action='read'):
             await require_project(db, canvas.project_id, action)
         return kind, canvas.project_id
     if kind == 'storyboard':
+        if action == 'read':
+            await TaskQueries(db).event_head(session_id)
         return kind, (await storyboard_session(db, session_id)).project_id
     await require_experiment(db, session_id, kind)
     return kind, None
@@ -127,11 +131,13 @@ async def subscribe_bound(kind: ChatSessionKind, session_id: str, db: Database,
     owner = await typed_session_owner(db, kind, session_id)
     cursor = max(after, last_event_id)
     kind, project = owner
-    sessions = db.access.sessions()
+    access = db.access
     await db.rollback()  # Release the lookup connection before opening a page reader.
 
     async def read_page(cursor):
-        async with sessions() as reader:
+        async with event_reader(access) as reader:
+            if await typed_session_owner(reader, kind, session_id) != owner:
+                raise HTTPException(404, 'Chat session not found')
             if kind == 'storyboard':
                 return await storyboard_event_page(reader, session_id, cursor)
             if kind == 'canvas':
