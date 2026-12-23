@@ -5,6 +5,7 @@ import json
 import logging
 from typing import Literal
 
+from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from openai import APIError
 from pydantic import BaseModel, ConfigDict, Field
@@ -29,7 +30,7 @@ class StoryboardFeedback(BaseModel):
     retry: Literal['regenerate'] | None = None
 
 
-async def interpret_storyboard_feedback(db, model_basis, evidence, text):
+async def interpret_storyboard_feedback(db, model_basis, evidence, text, authorize):
     """Use only authoritative card evidence to distinguish a question from an edit."""
     default = StoryboardFeedback(intent='clarify', reply='请说明你想了解哪些细节，或希望这张卡内的方案怎么修改。')
     try:
@@ -41,7 +42,14 @@ async def interpret_storyboard_feedback(db, model_basis, evidence, text):
         if not params.get('use_responses_api'):
             params['extra_body'] = {**params.get('extra_body', {}), 'enable_thinking': False}
         await db.rollback()
-        model = build_langchain_chat(provider_key=config.provider_key, **params)
+        async def authorize_request(body):
+            await authorize()
+            current = await resolve_task_model_execution(db, basis, ModelCategoryKey.text)
+            if current != config or body.get("model") != basis.model_name:
+                raise HTTPException(409, "原模型接入已变化")
+            await db.rollback()
+
+        model = build_langchain_chat(provider_key=config.provider_key, authorize=authorize_request, **params)
         prompt = (
             '解释分镜确认卡输入，只做意图判断和只读答复。'
             '询问原因、影响、依据、为什么、怎么做用 answer，简洁回答 reply。'

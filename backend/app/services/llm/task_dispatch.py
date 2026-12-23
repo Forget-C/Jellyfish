@@ -1,0 +1,94 @@
+"""按任务绑定在实际发送前重验原成员、执行权和模型，不向提供方传递主体。"""
+
+import asyncio
+from dataclasses import replace
+
+from fastapi import HTTPException
+
+from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
+from app.core.integrations.media_provider import ProviderDataError
+from app.core.permissions import PermissionUnavailable
+from app.models.llm import ModelCategoryKey
+from app.models.task import Task
+from app.services.chapters.editor_usage import active_editor_usage
+from app.services.llm.task_execution import resolve_task_model_execution, without_model_credentials
+from app.services.task_service import require_task_access, utcnow
+
+
+class DispatchDenied(Exception):
+    """外发前明确阻止，区别于已发出但无响应。"""
+
+    def __init__(self, code="task_access_denied", message="任务执行资格已失效"):
+        super().__init__(message)
+        self.code = code
+
+
+async def verify_execution(worker, task):
+    """短会话使用重新解析的当前成员资格，旧执行者不得继续调用。"""
+    try:
+        principal = await worker.identity_provider.resolve(
+            tenant_id=task.tenant_id, user_id=task.initiator_user_id,
+        )
+        if principal.membership.tenant_id != task.tenant_id or principal.user.user_id != task.initiator_user_id:
+            raise InvalidMembership
+        async with worker.sessions() as original:
+            access = replace(original.access, principal=principal)
+        async with access.session() as db:
+            await require_task_access(db, task.project_id, task_id=task.id)
+            current = await db.get(Task, task.id)
+            if (current is None or current.status != 'running' or current.worker_instance_id != worker.worker_id
+                    or current.cancel_requested_at or current.initiator_user_id != task.initiator_user_id):
+                raise DispatchDenied()
+            if current.deadline_at and current.deadline_at <= utcnow():
+                raise TimeoutError
+            if (current.kind, current.operation_source, current.target_type, current.target_id, current.input_snapshot) != (
+                    task.kind, task.operation_source, task.target_type, task.target_id, task.input_snapshot):
+                raise DispatchDenied("task_basis_changed", "原任务依据已变化，请核实后重新提交")
+        return access
+    except (InvalidMembership, MissingIdentity, UnknownUser, HTTPException) as error:
+        raise DispatchDenied() from error
+    except (IdentityUnavailable, PermissionUnavailable) as error:
+        raise DispatchDenied("task_access_unavailable", "暂时无法核实执行资格，请稍后重试") from error
+
+
+def text_dispatch(worker, task, basis, config, budget=None):
+    """同步 Agent 使用自己的事件循环，所有数据库操作仍在 Worker 的循环执行。"""
+    loop = asyncio.get_running_loop()
+
+    editor = active_editor_usage.get()
+
+    async def check(body):
+        access = await verify_execution(worker, task)
+        if body.get("model") != basis.model_name or without_model_credentials(body) != body:
+            raise DispatchDenied("task_input_denied", "外发模型或输入不符合原授权")
+        async with access.session() as db:
+            try:
+                current = await resolve_task_model_execution(db, basis, ModelCategoryKey.text)
+            except ProviderDataError as error:
+                raise DispatchDenied("task_model_unavailable", "原模型已停用或接入已变化") from error
+            if config != current:
+                raise DispatchDenied("task_model_unavailable", "原模型接入已变化")
+        if budget:
+            budget.check()
+            limits = [body[key] for key in ("max_tokens", "max_completion_tokens", "max_output_tokens") if key in body]
+            if len(limits) != 1 or type(limits[0]) is not int or not 0 < limits[0] <= budget.options[budget.output_key]:
+                raise DispatchDenied("task_limit_exceeded", "实际请求超出已批准额度")
+
+    async def verify(body):
+        try:
+            await check(body)
+        except (DispatchDenied, TimeoutError):
+            if budget:
+                await budget.unsent()
+            if editor:
+                editor.stage.requests -= 1
+                editor.stage.unavailable -= 1
+            raise
+
+    async def authorize(body):
+        if asyncio.get_running_loop() is loop:
+            await verify(body)
+        else:
+            await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(verify(body), loop))
+
+    return authorize

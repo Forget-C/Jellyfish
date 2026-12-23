@@ -102,6 +102,8 @@ class OpenAIResponses(OpenAIConnection):
             for attempt in range(self._max_retries + 1):
                 try:
                     request = client.build_request("POST", self._url, headers=self._headers, params=self._query, json=body)
+                    if self._authorize:
+                        await self._authorize(body)
                     response = await client.send(request, stream=True)
                 except httpx.TransportError:
                     if attempt >= self._max_retries:

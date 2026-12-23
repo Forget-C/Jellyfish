@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Any, Literal, Protocol, TypedDict, NotRequired, runtime_checkable
 
 from app.core.contracts.model_catalog import ProviderModelCatalog
@@ -16,6 +16,7 @@ class ModelProviderConfig:
     provider: str
     api_key: str = field(repr=False)
     base_url: str | None = None
+    authorize: Callable[[dict[str, Any]], Awaitable[None]] | None = field(default=None, repr=False)
 
 
 class ModelProviderConfigurationError(ValueError):
