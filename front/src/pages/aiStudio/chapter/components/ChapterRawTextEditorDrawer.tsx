@@ -2576,8 +2576,6 @@ function ChapterEditor({
                 {protectedLocally && <span role="status"> · {uiText("已暂存到本浏览器，清除数据或换设备后无法恢复。")}</span>}
               </div>
             </section>
-            {!!relationDrafts.length && <Button disabled={actionsLoading || !!pending || !ownership.editable}
-              onClick={() => setRelationDrafts([])}>{uiText('撤回全部待保存事实决定')}</Button>}
             {understanding && <SourceClassifications
               relationActions={{
                 unsubmitted, drafts: relationDrafts,
@@ -2630,6 +2628,8 @@ function ChapterEditor({
                 }}
                 onReselect={(id, span) => { setLocationTrigger(undefined); setSelectingFor(id); selectInRaw(span, true) }} />
             </aside>}
+            {!!relationDrafts.length && <Button disabled={actionsLoading || !!pending || !ownership.editable}
+              onClick={() => setRelationDrafts([])}>{uiText('撤回全部待保存事实决定')}</Button>}
           </div>
           </>
         )}

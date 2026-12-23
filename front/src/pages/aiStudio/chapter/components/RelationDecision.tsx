@@ -1,5 +1,5 @@
 import { Button, Input, Space } from 'antd'
-import { useId, useLayoutEffect, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
 import type { ChapterRelationDecision, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -37,6 +37,11 @@ export function RelationDecision(props: ({ subject: Subject; evidence: [Event] }
   const saved = props.subject ? props.evidence[0].judgments?.[props.subject] : undefined
   const draft = actions.drafts.find(change => change.subject === subject && JSON.stringify(change.evidence) === JSON.stringify(evidence))
   const decision = saved ?? relation?.decision ?? draft
+  const undo = useRef<HTMLButtonElement>(null)
+  // 只在本次提交替换表单时接续焦点，重开已有草稿不抢焦点。
+  useLayoutEffect(() => {
+    if (draft && opened) undo.current?.focus()
+  }, [draft, opened])
   const id = useId()
   const unsubmitted = actions.unsubmitted
   useLayoutEffect(() => {
@@ -52,7 +57,7 @@ export function RelationDecision(props: ({ subject: Subject; evidence: [Event] }
   if (decision) return <div>
     <strong>{[subject && t(eventSubjects[subject]), t('人工决定'), t(decision.action), decision.reason].filter(Boolean).join(' · ')}</strong>
     {pending && <div>{t('暂停原判自动使用')}</div>}
-    {draft && <Button disabled={actions.disabled} type="link"
+    {draft && <Button ref={undo} disabled={actions.disabled} type="link"
       onClick={() => actions.stage(actions.drafts.filter(change => change !== draft))}>{t('撤回待保存决定')}</Button>}
   </div>
   return <details onToggle={e => show(e.currentTarget.open)}>

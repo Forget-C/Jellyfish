@@ -67,7 +67,7 @@ export function ChapterStoryFacts({ notes, factActions, receipt, review, identit
     </Button></div>
   const overlaps = (item: SourceSpan) => !span || item.start < span.end && span.start < item.end
   // 各引用分别命中，不能把最早与最晚引用之间的间隔算作依据。
-  const actions = (reading?.events ?? []).map(row => {
+  const events = (reading?.events ?? []).map(row => {
     const current = valid(row)
     const participants = row.participants.map(person => {
       const active = !!person.identity_id && current && valid(person) && row.start <= person.start && person.end <= row.end
@@ -116,7 +116,8 @@ export function ChapterStoryFacts({ notes, factActions, receipt, review, identit
       ...(row.accounts ?? []).map(q => ({ ...q, label: [q.viewpoint, q.told_at].filter(Boolean).join(' · ') })),
     ]
     return { row, current, participants, details, holding }
-  }).filter(({ row, participants }) => overlaps(row)
+  })
+  const actions = events.filter(({ row, participants }) => overlaps(row)
     || row.causes?.some(link => valid(link) && link.sources.every(valid) && overlaps(link))
     || row.time_links?.some(item => valid(item) && overlaps(item))
     || row.accounts?.some(item => valid(item) && overlaps(item))
@@ -140,6 +141,7 @@ export function ChapterStoryFacts({ notes, factActions, receipt, review, identit
     !choice || (owner === choice.owner && (!choice.role || choice.role === role))
   const rows = choice ? actions.filter(({ participants }) =>
     participants.some(({ person, active }) => active && person.identity_id && matches(person.identity_id, person.role_id))) : actions
+  const visible = new Set(rows.map(({ row }) => row))
   // 只展示同一对象、同一角色在正文中的观察间隔。叙述顺序不保证剧情先后。
   const states = choice ? rows.flatMap(({ row, participants }) =>
     participants.flatMap(({ person, active, stage }) =>
@@ -191,7 +193,9 @@ export function ChapterStoryFacts({ notes, factActions, receipt, review, identit
         {uiText('两处观察不能证明中间如何变化')}
       </div>
     })}
-    {rows.map(({ row, current, participants, details, holding }, i) => <section className="chapter-classification" key={i}>
+    {/* 定位依据会临时改变选区。保留同一事件的未提交意见，禁止按过滤后的序号复用到另一事件。 */}
+    {events.map(({ row, current, participants, details, holding }) => <section className="chapter-classification"
+      key={JSON.stringify(row)} hidden={!visible.has(row)}>
       <Button type="link" disabled={!current} onClick={() => locate(row)}>{row.action}</Button>
       <span>{current ? uiText(row.nature) : uiText(row.reference_issue ?? '待核对')} · {uiText(row.layer)} · {row.story_time}</span>
       {current && reading?.fact_waits?.filter(wait => valid(wait) && sameSpan(wait, row)).map((wait, index) =>
