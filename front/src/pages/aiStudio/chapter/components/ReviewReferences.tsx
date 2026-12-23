@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Button, Checkbox, Input, Popconfirm, Space } from 'antd'
+import { TextComparison } from '../../../../components/TextComparison'
 import type { ReferenceEvidence, SourceIdentity, SourceReference, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { identityLabel, ReferenceDecision, propagateUncertainty, referenceLabel } from './ReferenceDecision'
@@ -21,6 +22,8 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
   const [opened, setOpened] = useState<string[]>([])
   const [checked, setChecked] = useState<string[]>([])
   const [deferred, setDeferred] = useState<string[]>([])
+  const [preview, setPreview] = useState<{ target?: string; exclude?: boolean }>()
+  const [feedback, setFeedback] = useState<{ items: SourceIdentity[]; lines: string[] }>()
   const text = Array.from(raw)
   const valid = (ref: ReferenceEvidence) => !ref.needs_review && text.slice(ref.start, ref.end).join('') === ref.excerpt
   const mentions = reading?.mentions ?? []
@@ -46,18 +49,20 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
     return identity && !manual.some(row => row.ref.start === ref.start && row.ref.end === ref.end)
       ? [{ identity, ref, role }] : []
   })
+  const candidateRevision = JSON.stringify(candidates.map(({ id, name, start, end, excerpt, attributes, needs_review }) =>
+    [id, name, start, end, excerpt, attributes, needs_review]))
   const rows = [...manual, ...automatic].map(row => {
     const { identity, ref } = row
     const targets = ref.targets ?? [identity.id]
     const clues = mentions.filter(m => targets.includes(m.identity_id) || (m.target && targets.includes(m.target)))
       .flatMap(m => m.clues ?? [])
     const stale = !valid(ref) || !valid(identity) || (ref.evidence ?? []).some(item => !valid(item))
-      || targets.some(id => !candidates.some(item => id === item.id && valid(item)))
+      || [...targets, ...(ref.excluded ?? [])].some(id => !candidates.some(item => id === item.id && valid(item)))
     const status = stale ? '依据失效' : ref.certainty === '有意留白' ? '保持独立'
       : ref.certainty === '未知' || ref.certainty === '多候选' ? '等待人工决定'
       : ref.certainty === '有倾向' ? '未处理' : '已确定'
     const key = JSON.stringify([identity.id, ref.start, ref.end, ref.excerpt])
-    const revision = JSON.stringify([identity.id, ref, clues])
+    const revision = JSON.stringify([identity.id, ref, clues, 'role' in row ? row.role : null]) + candidateRevision
     const active = span && [ref, ...(ref.evidence ?? [])].some(item => item.start < span.end && item.end > span.start)
     return { identity, ref, key, revision, stale, status, clues, active, role: 'role' in row ? String(row.role) : '' }
   })
@@ -65,7 +70,7 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
   const rank = (row: typeof rows[number]) => deferred.includes(row.revision) ? priority.length : row.active ? -1 : priority.indexOf(row.status)
   rows.sort((a, b) => rank(a) - rank(b) || a.ref.start - b.ref.start)
   const selected = rows.filter(row => !row.stale && opened.includes(row.key) && checked.includes(row.revision))
-  const update = (refs: SourceReference[], change: Partial<SourceReference> | 'exclude', batch = false) => {
+  const adjusted = (refs: SourceReference[], change: Partial<SourceReference> | 'exclude') => {
     const patch = (ref: SourceReference, identity: SourceIdentity): Partial<SourceReference> =>
       change === 'exclude' ? {
         targets: [], certainty: '未知', concealed: false, scope: '成员', origin: '人工决定',
@@ -75,20 +80,75 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
     const added = automatic.filter(row => refs.includes(row.ref))
     const needed = new Set(rows.filter(row => refs.includes(row.ref)).flatMap(({ identity, ref }) =>
       [identity.id, ...(patch(ref, identity).targets ?? ref.targets ?? []), ...(patch(ref, identity).excluded ?? ref.excluded ?? [])]))
-    onIdentities(propagateUncertainty(candidates.filter(item => identities.includes(item) || needed.has(item.id))
+    return propagateUncertainty(candidates.filter(item => identities.includes(item) || needed.has(item.id))
       .map(item => {
         const references = [...(item.references ?? []), ...added.filter(row => row.identity === item).map(row => row.ref)]
         return references.some(ref => refs.includes(ref))
           ? { ...item, references: references.map(ref => refs.includes(ref) ? { ...ref, ...patch(ref, item) } : ref) } : item
-      })), batch)
+      }))
+  }
+  const update = (refs: SourceReference[], change: Partial<SourceReference>) => {
+    onIdentities(adjusted(refs, change))
+    setPreview(undefined)
+    setFeedback(undefined)
     setChecked([])
   }
   if (!rows.length) return empty ? <p>{t('暂无待核对事项')}</p> : null
+  const position = (ref: SourceReference) => t('第 {{start}}–{{end}} 字', { start: ref.start + 1, end: ref.end })
+  const plan = selected.map(({ identity, ref }) => {
+    const blocked = preview?.target ? !candidates.some(item => item.id === preview.target && valid(item))
+      : !(ref.targets ?? [identity.id]).length || (!preview?.exclude && ref.certainty === '多候选')
+    const protectedRef = (preview?.target && ref.excluded?.includes(preview.target)) || identity.references?.includes(ref) && ((ref.origin ?? '人工决定') === '人工决定'
+      || !!ref.excluded?.length || ref.certainty === '有意留白')
+    return { ref, status: blocked ? '不可处理' : protectedRef ? '需要取舍' : '可处理' }
+  })
+  const applicable = plan.filter(item => item.status === '可处理').map(item => item.ref)
+  const next = preview && applicable.length ? adjusted(applicable, preview.exclude ? 'exclude' : {
+    origin: '人工决定', certainty: '已确定',
+    ...(preview.target && { targets: [preview.target], scope: '成员', concealed: false }),
+  }) : []
+  // 仅按原位置比较，连同依赖未决依据而降级的注解一起呈现和提交。
+  const keyOf = (id: string, ref: SourceReference) => JSON.stringify([id, ref.start, ref.end])
+  const originals = new Map(rows.map(row => [keyOf(row.identity.id, row.ref), row.ref]))
+  const changes = next.flatMap(identity => (identity.references ?? []).flatMap(after => {
+    const before = originals.get(keyOf(identity.id, after))
+    if (!before || before === after) return []
+    const describe = (reference: SourceReference) => [
+      referenceLabel({ identity, reference, identities: candidates }), t(reference.origin ?? '人工决定'),
+      ...(reference.excluded ?? []).map(id => t('排除{{name}}', { name: candidates.find(item => item.id === id)?.name ?? id })),
+    ].join(' · ')
+    return [{ before, linked: !applicable.includes(before), state: { before: describe(before), after: describe(after) } }]
+  }))
   return <>
-    <Button disabled={disabled || !selected.length} onClick={() =>
-      update(selected.map(row => row.ref), { certainty: '已确定', origin: '人工决定' }, true)}>{t('确认已选位置')}</Button>
-    <Button disabled={disabled || !selected.length} onClick={() =>
-      update(selected.map(row => row.ref), 'exclude', true)}>{t('排除已选指向')}</Button>
+    <Space wrap>
+      <Button disabled={disabled || !selected.length} onClick={() => setPreview({})}>{t('确认已选位置')}</Button>
+      <Button disabled={disabled || !selected.length} onClick={() => setPreview({ exclude: true })}>{t('排除已选指向')}</Button>
+      <label>{t('批量指定指向')}
+        <select disabled={disabled || !selected.length} value={preview?.target ?? ''}
+          onChange={event => setPreview({ target: event.target.value })}>
+          <option value="" disabled>{t('故事身份')}</option>
+          {candidates.filter(valid).map(item => <option key={item.id} value={item.id}>{identityLabel(item, candidates)}</option>)}
+        </select>
+      </label>
+    </Space>
+    {preview && !!selected.length && <div role="group" aria-label={t('批量核对')}>
+      {plan.filter(item => item.status !== '可处理').map(({ ref, status }) =>
+        <p key={position(ref)}>{position(ref)} · {ref.excerpt} · {t(status)} · {t('保留原决定')}</p>)}
+      {rows.filter(row => row.stale && opened.includes(row.key)).map(({ ref, key }) =>
+        <p key={key}>{position(ref)} · {ref.excerpt} · {t('不可处理')} · {t('依据失效')}</p>)}
+      {changes.map(({ before, linked, state }) => <TextComparison compact key={position(before)}
+        title={t('批量核对')} subject={position(before) + ' · ' + before.excerpt + ' · ' + t(linked ? '联动影响' : '可处理')}
+        beforeLabel={t('调整前内容')} afterLabel={t('调整后内容')} state={state} />)}
+      <Button disabled={disabled || !changes.length} onClick={() => {
+        onIdentities(next, true)
+        setFeedback({ items: next, lines: [...changes.map(({ before, state }) => position(before) + ' · ' + state.after),
+          ...plan.filter(item => item.status !== '可处理').map(item => position(item.ref) + ' · ' + t('保留原决定'))] })
+        setChecked([])
+        setPreview(undefined)
+      }}>{t('提交批量调整')}</Button>
+      <Button onClick={() => setPreview(undefined)}>{t('取消预览')}</Button>
+    </div>}
+    {!preview && feedback?.items === identities && <div role="status">{feedback.lines.map(line => <p key={line}>{line}</p>)}</div>}
     {rows.map(({ identity, ref, key, revision, stale, status, clues, role, active }) =>
       <section key={key} className="chapter-classification">
         {active && <span>{t('影响当前选段')}</span>}
@@ -109,7 +169,7 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
             </div>)}
             <Space wrap>{(ref.evidence ?? []).map((citation, index) =>
               <Button key={index} disabled={!valid(citation)} onClick={() => locate(citation)}>{citation.excerpt}</Button>)}</Space>
-            <Checkbox disabled={disabled || stale || status === '等待人工决定' || status === '保持独立'}
+            <Checkbox disabled={disabled || stale}
               checked={checked.includes(revision)} onChange={e => setChecked(e.target.checked
                 ? [...checked, revision] : checked.filter(id => id !== revision))}>{t('已核对此处')}</Checkbox>
             <label>{t('仅此处指向')}
