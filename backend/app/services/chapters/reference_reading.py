@@ -1,9 +1,7 @@
 """指代只读取当前有效身份。保持原文坐标，不产生上游身份或剧情事件。"""
-from app.core.contracts.source_analysis import AnalysisResult, Passage, ReferenceReading
-from app.services.chapters.analysis import locate_references
+from app.services.chapters.reference_candidates import ReferenceSubmissions
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.identity_reading import readable, reading_agent
-from app.services.chapters.source_mentions import locate_mentions
 from app.services.directing.errors import DirectingOutputError
 from app.services.story_facts.source_units import source_units
 
@@ -45,28 +43,12 @@ def read_references(llm, inputs):
                 and r['certainty'] == '已确定' and set(r['targets']) <= ids]
     units = [dict(unit=i, text=text[a:b]) for i, (a, b) in enumerate(source_units(text).values(), 1)
              if text[a:b].strip()]
-    _, _, ask = reading_agent(llm, inputs, 'reference-reading')
+    submissions = ReferenceSubmissions(inputs)
+    _, _, ask = reading_agent(llm, inputs, 'reference-reading', submissions=submissions)
     reply = ask(dict(units=units, identities=candidates, explanations=inputs.explanations, references=reliable,
                      participants=list(filter(valid, inputs.prior.get('participants', []))),
                      counterevidence=list(filter(valid, inputs.prior.get('counterevidence', [])))))
     try:
-        reading = ReferenceReading.model_validate_json(reply)
-        if any(not r.occurrence and text.find(r.excerpt) != text.rfind(r.excerpt) for r in reading.references):
-            raise ValueError('重复表达需标明出现次序')
-        passage = Passage(category='剧情正文', excerpt=text, references=reading.references)
-        refs = locate_references([(passage, 0)], [], inputs, 0, len(text))
-        mentions, issues = locate_mentions(text, inputs.authorized, reading.mentions, ids,
-                                           inputs.prior.get('source_mentions', []))
-        if not (refs or reading.mentions) or not all(valid(r) and all(map(valid, r['evidence'])) for r in refs):
-            raise ValueError('没有可用的指代位置')
+        return submissions.submit(reply, final=True)
     except ValueError as error:
         raise DirectingOutputError('请核对指代位置、目标与依据') from error
-    kept = {(r['start'], r['end']): r for r in previous}
-    for row in refs:
-        key = row['start'], row['end']
-        old = kept.get(key)
-        if old and not old.get('needs_review') and old['certainty'] == '已确定' and row['certainty'] != '已确定':
-            continue
-        kept[key] = row
-    return AnalysisResult(classifications=[], source_mentions=mentions, mention_issues=issues,
-                          references=[kept[key] for key in sorted(kept)])

@@ -10,3 +10,5 @@ version: 1.0.0
 origin 为原文明示或模型推断。只有明确无冲突或语境充分支持唯一所指时 certainty 为已确定，弱线索用有倾向，互斥备选用多候选，未知或有意留白用空目标。不要把候选当共同所指。
 
 mentions 逐次列出有辨识意义的姓名、稳定称谓与临时描述，孤立代词不列入。每项含 kind（姓名、称谓或描述）、unit（输入的单元编号）、excerpt（逐字表达）和单元内从 1 开始的 occurrence（重复时必填）。candidates 可为空，各项含 target（身份 id）、evidence（含 unit、excerpt 和可选 occurrence 的出处）、reason 和 uncertainty（不确定原因）。核对称谓适用条件，同词或唯一已知人均不能直接确定所指，不将临时描述提升为称谓。
+
+可一次返回，也可单独调用 submit_references 分批递交同结构 JSON 字符串。工具核验不等于章节已采用。verified 是已核验起点，issues 指明问题，revisable 是本任务可共同修正的从零开始的原文起点。更正时在 revise 数组列出这些起点，同时递交各处替代判断。不得改写人工决定、删除必要项或降为未知来回避问题。最后返回剩余部分，已全部递交只返回 {}。
