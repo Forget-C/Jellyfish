@@ -132,8 +132,11 @@ def test_before_adoption(change):
             assert run.before['basis_version'] != run.after['basis_version']
 
 
-@pytest.mark.parametrize('fault', ['diagnosis', 'missing', 'reference', 'counter', 'review'])
-def test_worker_stops(fault):
+@pytest.mark.parametrize('fault,cap', [
+    *((fault, cap) for fault in ('diagnosis', 'missing', 'reference', 'counter') for cap in (3, 8)),
+    ('review', 8),  # 第四次请求才收到复核结果。
+])
+def test_worker_stops(fault, cap):
     rounds = [(call('submit_events', request='first', body=dict(classifications=initial())), 'tool_calls')]
     if fault != 'diagnosis':
         rounds.append((lookup, 'tool_calls'))
@@ -156,6 +159,6 @@ def test_worker_stops(fault):
         return '{}'
 
     with analyze(sample(OWNER), {}, shared=True, staged=f'staged-{len(PREFIX)}', variant='C',
-                 candidate_requests=8, rounds=rounds, final_reply=fault_response) as run:
+                 candidate_requests=cap, rounds=rounds, final_reply=fault_response) as run:
         assert run.result['status'] == 'failed'
         assert not run.after['understanding'].get('events')

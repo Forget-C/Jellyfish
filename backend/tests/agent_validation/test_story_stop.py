@@ -21,27 +21,29 @@ def stopped(run, reason, count):
     assert result['budget']['task']['used']['requests'] == len(run.requests) == count
 
 
-def run_steps(*steps, basis=None, **kwargs):
+def run_steps(*steps, cap, basis=None, **kwargs):
     rounds = [(call('submit_events', request='first', body=transfer()[0]), 'tool_calls')]
     rounds.extend((step, 'tool_calls') for step in steps[:-1])
     return analyze(basis or inputs(True), {}, shared=True, merge_owner=True, verify_scope=True,
-                   variant='C', candidate_requests=8, rounds=rounds, delivery='tool_calls',
+                   variant='C', candidate_requests=cap, rounds=rounds, delivery='tool_calls',
                    final_reply=steps[-1], **kwargs)
 
 
 @pytest.mark.parametrize('query', ['厂房', '车间', None])
-def test_idle(query):
+@pytest.mark.parametrize('cap', [3, 8])
+def test_idle(cap, query):
     def step(index, word):
         return [search(index, query=word)] if query else call('event_progress')
 
-    with run_steps(step('a', query), lambda _: step('b', '仓库')) as run:
+    with run_steps(step('a', query), lambda _: step('b', '仓库'), cap=cap) as run:
         stopped(run, '无进展', 3)
 
 
 @pytest.mark.parametrize('change,reason', [
     ('repeat', '无进展'), ('reverse', '判断往返'), ('remove', '未决关系不可直接删除'),
 ])
-def test_same_issue(change, reason):
+@pytest.mark.parametrize('cap', [3, 8])
+def test_same_issue(cap, change, reason):
     def attempt(request):
         receipt = feedback(request, 'submit_events') or feedback(request, 'edit_event')
         ref = next(k for k, v in receipt['refs'].items() if v == [1, 0, 'relations', 0])
@@ -54,7 +56,7 @@ def test_same_issue(change, reason):
         return call('edit_event', request=key, ref=ref, value=value)
 
     count = 3 if change == 'reverse' else 2
-    with run_steps(*([attempt] * (count - 1))) as run:
+    with run_steps(*([attempt] * (count - 1)), cap=cap) as run:
         stopped(run, reason, count)
 
 
@@ -72,20 +74,22 @@ def test_boundary(cap):
     ({'tools': 1}, '剩余额度不足以复核'),
     ({'input': 30000}, '任务输入 Token 额度不足'),
 ])
-def test_limit(limit, reason):
+@pytest.mark.parametrize('cap', [3, 8])
+def test_limit(cap, limit, reason):
     with analyze(inputs(True), {}, shared=True, merge_owner=True, verify_scope=True,
-                 variant='C', candidate_requests=8, limits={'task': limit},
+                 variant='C', candidate_requests=cap, limits={'task': limit},
                  final_reply=lambda _: call('submit_events', request='one', body=transfer()[0]),
                  delivery='tool_calls') as run:
         stopped(run, reason, 1)
         assert run.result['result']['budget']['task']['used']['tools'] == 1
 
 
-def test_denied():
+@pytest.mark.parametrize('cap', [3, 8])
+def test_denied(cap):
     basis = inputs(True)
     basis.authorized = [[0, 46]]
     basis.raw_text += '窗外有雨。'
-    with run_steps(lambda _: [search('outside', query='雨', offset=47)], basis=basis) as run:
+    with run_steps(lambda _: [search('outside', query='雨', offset=47)], basis=basis, cap=cap) as run:
         stopped(run, '无权访问', 2)
         assert '窗外有雨' not in str(run.requests)
 
@@ -103,10 +107,11 @@ def test_cancel_refresh():
         assert run.result['result']['budget']['task']['used']['requests'] == 1
 
 
-def test_done_with_pending_issue():
+@pytest.mark.parametrize('cap', [3, 8])
+def test_done_with_pending_issue(cap):
     submit = call('submit_events', request='one', body=transfer()[0])
     with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True, verify_scope=True,
-                 variant='C', candidate_requests=8, rounds=[(submit, 'tool_calls')],
+                 variant='C', candidate_requests=cap, rounds=[(submit, 'tool_calls')],
                  final_reply=lambda _: '{"done": true}') as run:
         assert feedback(run.requests[-1], 'submit_events')['issues']
         result = run.result['result']
@@ -129,20 +134,22 @@ def test_original_silence_requires_verified_scope():
     ('stop', '', '末次回复缺失或截断，尚未完成必要复核'),
     ('length', '{"done": true', '后续响应截断，请复核未决范围后重试'),
 ])
-def test_missing_review(delivery, reply, reason):
+@pytest.mark.parametrize('cap', [3, 8])
+def test_missing_review(cap, delivery, reply, reason):
     submit = call('submit_events', request='one', body=transfer()[0])
     with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True, verify_scope=True,
-                 variant='C', candidate_requests=8, rounds=[(submit, 'tool_calls')],
+                 variant='C', candidate_requests=cap, rounds=[(submit, 'tool_calls')],
                  delivery=delivery, final_reply=lambda _: reply,
                  raw_response=reply if delivery == 'stop' else None) as run:
         assert feedback(run.requests[-1], 'submit_events')['issues']
         stopped(run, reason, 2)
 
 
-def test_empty_review_keeps_previous_handover():
+@pytest.mark.parametrize('cap', [3, 8])
+def test_empty_review_keeps_previous_handover(cap):
     submit = call('submit_events', request='one', body=transfer()[0])
     with analyze(inputs(True), {}, shared=True, merge_owner=True, prior_answer=complete_transfer(),
-                 variant='C', candidate_requests=8, rounds=[(submit, 'tool_calls')],
+                 variant='C', candidate_requests=cap, rounds=[(submit, 'tool_calls')],
                  final_reply=lambda _: '', raw_response='') as run:
         result = run.result['result']
         assert result['applied'] and not result['goal']['complete']
