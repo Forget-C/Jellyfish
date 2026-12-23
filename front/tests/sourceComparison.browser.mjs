@@ -5,7 +5,8 @@ const cancel = process.argv.includes('--cancel-repair')
 const interrupted = cancel || process.argv.includes('--truncated')
 const incomplete = process.argv.includes('--incomplete')
 const large = process.argv.includes('--large-rejection')
-const outside = large || process.argv.includes('--outside')
+const replay = process.argv.includes('--replay')
+const outside = replay || large || process.argv.includes('--outside')
 const long = '雨落在窗上。'.repeat(300)
 const first = '旧站。灯已坏却发光。\n弃用车票。\n别走。\n' + long + '天亮了。'
 const last = '他走到另一侧。'
@@ -17,7 +18,7 @@ const issues = [first, last, '李哥好。', '她沉默。'].map((excerpt, i) =>
   excerpt, issue_type: 'fact', classification: ['contradiction', 'ambiguity', 'optional', 'optional'][i],
   description: '核实' + excerpt, suggestion: '核实原意',
 }))
-const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
+const { api, studio, origin, browser, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'source-review-', port: Number(process.env.SOURCE_REVIEW_PORT || 4933), apiPort: Number(process.env.SOURCE_REVIEW_API_PORT || 8933),
   env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
     check: { has_issues: true, issues }, repair: incomplete ? { change_summary: '不可展示原始输出' } : { optimized_script_text: repaired, change_summary: '修正两处' },
@@ -25,13 +26,18 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
 })
 console.log(output)
 async function check(creating = false) {
-  const page = await device({ hasTouch: outside, viewport: { width: 1440, height: 900 } })
+  const context = await browser.newContext({ hasTouch: outside, viewport: { width: 1440, height: 900 } })
+  context.setDefaultTimeout(15000)
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
+  const page = await context.newPage()
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
+  const initialCalls = (await send(controls)).source_calls?.length ?? 0
   if (!creating) await send(studio + '/chapters', { id: 'review', project_id: 'canvas-project', index: 0, title: '灯下', raw_text: source })
   const chapter = studio + '/chapters/review'
   const history = await send(chapter + '/history')
-  const original = (await send(chapter)).raw_text
+  const formal = await send(chapter)
+  const original = formal.raw_text
   const chapters = studio + '/chapters?project_id=canvas-project'
   const count = (await send(chapters)).pagination.total
   const raw = page.getByLabel('章节原文', { exact: true })
@@ -39,7 +45,8 @@ async function check(creating = false) {
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
   if (creating) {
     await button(/新建章节/).click()
-    await page.getByRole('radio', { name: '已有章节内容' }).check()
+    await page.getByRole('radio', { name: creating === 'idea' ? '从创意开始' : '已有章节内容' }).check()
+    if (creating === 'idea') await page.getByLabel('最初创意', { exact: true }).fill('夜雨')
     await page.getByRole('textbox', { name: '章节名称', exact: true }).fill('灯下')
     await raw.fill(source)
     await raw.selectText()
@@ -67,6 +74,11 @@ async function check(creating = false) {
   await intent.fill('指车尾')
   await report.getByLabel('问题3处理意见').fill('沿用称呼')
   const drafts = () => page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('jellyfish:chapter:')))
+  const draftContent = async () => (await drafts()).map(([key, value]) => {
+    const { raw, condensed, notes, draftReading, analysisId, identities, classifications, ideaWork } = JSON.parse(value)
+    return { key, raw, condensed, notes, draftReading, analysisId, identities, classifications, ideaWork }
+  })
+  const editing = replay ? await draftContent() : undefined
   const receipt = page.waitForResponse(r => r.url().endsWith('/text/optimization/tasks') && r.request().method() === 'POST')
   if (interrupted) await send(controls, { report_mode: 'hold-repair' })
   await button('生成修复建议').click()
@@ -122,7 +134,12 @@ async function check(creating = false) {
     return
   }
   await preview.waitFor({ timeout: 15000 })
-  const before = await drafts()
+  const work = async () => (await drafts()).map(([key, value]) => {
+    const draft = JSON.parse(value)
+    if (draft.receipts?.rejection) delete draft.receipts.rejection.position
+    return [key, draft]
+  })
+  const before = await work()
   if (outside) assert.ok(!JSON.stringify(before).includes("她开口。"))
   const verify = async () => {
     assert.equal(await preview.getByLabel('修改前').textContent(), source)
@@ -148,6 +165,153 @@ async function check(creating = false) {
     await verify()
     await report.getByText(/修改超出所选范围，整份建议未应用且不可应用/).waitFor()
     assert.equal(await report.getByRole('button', { name: /应用/ }).count(), 0)
+  }
+  if (replay) {
+    const reopen = async () => {
+      await page.reload()
+      if (creating) {
+        await button(/新建章节/).click()
+        await button(/续写 · 灯下/).click()
+      }
+      await button('检查结果').click()
+    }
+    const close = async () => {
+      await report.getByRole('button', { name: '关闭', exact: true }).last().click()
+      await report.waitFor({ state: 'hidden' })
+    }
+    assert.deepEqual(await draftContent(), editing)
+    await button('上一处').press('Enter')
+    const selected = () => preview.getByLabel('修改后').locator('mark[aria-current=true]').textContent()
+    assert.equal(await selected(), '开口')
+    await close()
+    await reopen()
+    await verify()
+    assert.equal(await selected(), '开口')
+    const path = response.url()
+    const result = id => send(api + '/api/v1/film/tasks/' + id + '/result')
+    const unchanged = async () => {
+      assert.equal(await raw.inputValue(), source)
+      assert.deepEqual(await draftContent(), editing)
+      const current = await send(chapter)
+      for (const key of ['raw_text', 'condensed_text', 'source_explanations', 'understanding']) {
+        assert.deepEqual(current[key], formal[key])
+      }
+      assert.deepEqual(await send(chapter + '/history'), history)
+      assert.equal((await send(chapters)).pagination.total, count)
+      assert.ok(!JSON.stringify(await drafts()).includes('她开口。'))
+      assert.deepEqual((await result(task)).result, { rejection_reason: 'outside_selection', applicable: false })
+    }
+    await unchanged()
+    await preview.getByLabel('修改后').press('ControlOrMeta+Enter')
+    await preview.getByLabel('修改前').press('ControlOrMeta+s')
+    assert.equal((await send(path, submitted)).task_id, task)
+    for (const variant of ['partial', 'expanded', 'intent']) {
+      const data = structuredClone(submitted)
+      if (variant === 'partial') data.consistency.issues.pop()
+      if (variant === 'expanded') data.consistency.issues.push({ ...issues[3], resolution: 'repair', instruction: '' })
+      if (variant === 'intent') data.consistency.issues[1].instruction = '改成车头'
+      const res = await page.request.post(path, { data })
+      assert.equal(res.status(), 409, await res.text())
+    }
+    await unchanged()
+    assert.deepEqual(await work(), before)
+    await button('返回报告').click()
+    assert.equal(await intent.inputValue(), '指车尾')
+    const choose = async name => {
+      await report.getByRole('combobox', { name: '问题4性质' }).click()
+      await page.locator('.ant-select-dropdown:visible').getByText(name, { exact: true }).last().click()
+      await page.locator('.ant-select-dropdown:visible').first().waitFor({ state: 'hidden' })
+    }
+    await choose('原文异常，需要修复')
+    await intent.fill('改为车尾')
+    await button('查看修复预览').click()
+    assert.equal(await report.getByRole('button', { name: /应用/ }).count(), 0)
+    await close()
+    await raw.fill(source + '手写')
+    await raw.fill(source)
+    await button('检查结果').click()
+    await verify()
+    assert.equal(await report.getByRole('button', { name: /应用/ }).count(), 0)
+    await unchanged()
+    await close()
+    const other = await context.newPage()
+    await other.goto(origin + '/projects/canvas-project?tab=chapters')
+    const action = name => other.getByRole('button', { name, exact: true }).last()
+    if (creating) {
+      await action(/新建章节/).click()
+      await action(/续写 · 灯下/).click()
+    } else await action(/灯下 · 编辑章节/).click()
+    await action('接管编辑').click()
+    await button('接管编辑').waitFor()
+    assert.equal(await raw.isEditable(), false)
+    await action('检查结果').click()
+    assert.equal(await other.getByLabel('修改后', { exact: true }).textContent(), repaired)
+    assert.equal(await other.getByRole('button', { name: /应用修复稿/ }).count(), 0)
+    await button('接管编辑').click()
+    await action('接管编辑').waitFor()
+    await button('接管编辑').waitFor({ state: 'hidden' })
+    await page.waitForFunction(() => document.querySelector('textarea[aria-label="章节原文"]')?.disabled === false)
+    assert.ok(await raw.isEditable())
+    await other.close()
+    await button('检查结果').click()
+    await verify()
+    await unchanged()
+    const calls = (await send(controls)).source_calls.slice(initialCalls)
+    assert.equal(calls.length, 2)
+    assert.ok(calls.every(text => text.includes(source)))
+    assert.ok(calls[1].includes('指车尾'))
+    console.log(creating || 'edit', task, 'replay protected')
+    await button('返回报告').click()
+    await send(controls, { fail_next: true })
+    await report.getByRole('button', { name: '重新检查', exact: true }).click()
+    await page.getByText('重查成功后将替换原报告、问题选择、处理意见和未应用的修复稿').waitFor()
+    await button('重新检查').click()
+    await report.locator('.ant-alert-error').waitFor()
+    await send(controls, { fail_next: false })
+    assert.equal(await intent.inputValue(), '改为车尾')
+    await unchanged()
+    const generate = async () => {
+      const pending = page.waitForResponse(r => r.url() === path && r.request().method() === 'POST')
+      await button('生成修复建议').click()
+      return (await (await pending).json()).data.task_id
+    }
+    const valid = await generate()
+    await button('应用修复稿').waitFor()
+    assert.equal((await result(valid)).result.optimized_script_text, repaired)
+    await button('返回报告').click()
+    await choose('暂不确定')
+    const rejected = await generate()
+    await preview.getByText(/选中范围内/).waitFor()
+    await button('返回报告').click()
+    await choose('原文异常，需要修复')
+    await close()
+    await reopen()
+    await button('返回报告').click()
+    await button('查看被拒稿').click()
+    await verify()
+    assert.equal(await report.getByRole('button', { name: /应用/ }).count(), 0)
+    await button('返回报告').click()
+    await button('查看另一份修复稿').click()
+    assert.ok(await button('应用修复稿').isEnabled())
+    assert.equal((await result(rejected)).result.applicable, false)
+    await unchanged()
+    await close()
+    const manual = source + '手写续稿。'
+    await raw.fill(manual)
+    let final = chapter
+    if (creating) {
+      const created = page.waitForResponse(r => r.url().endsWith('/studio/chapters') && r.request().method() === 'POST')
+      await button('创建并继续').click()
+      if (creating === 'idea') await button('确认创建').click()
+      final = studio + '/chapters/' + (await (await created).json()).data.id
+    } else {
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+    }
+    assert.equal((await send(final)).raw_text, manual)
+    assert.deepEqual((await send(final + '/history')).map(item => item.raw_text), creating ? [manual] : [manual, source])
+    console.log(creating || 'edit', valid, rejected, 'manual saved')
+    return
   }
   if (large) {
     await preview.getByText('无法可靠定位变化，请对照两侧全文').waitFor()
@@ -230,7 +394,7 @@ async function check(creating = false) {
   if (outside) {
     await report.getByRole('button', { name: '关闭', exact: true }).last().click()
     await report.waitFor({ state: 'hidden' })
-    assert.deepEqual(await drafts(), before)
+    assert.deepEqual(await work(), before)
     assert.deepEqual(await send(chapter + '/history'), history)
     assert.equal((await send(chapters)).pagination.total, count)
     if (creating) {
@@ -305,6 +469,7 @@ async function check(creating = false) {
 try {
   await check()
   if (!incomplete && !process.argv.includes('--layouts')) await check(true)
+  if (replay) await check('idea')
 } finally {
   await cleanup()
 }

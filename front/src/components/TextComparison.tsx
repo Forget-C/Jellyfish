@@ -5,6 +5,8 @@ import { useUiText } from '../uiText'
 import './TextComparison.css'
 
 type Props = {
+  initialChange?: number
+  onLocate?: (index: number) => void
   selectedRanges?: { start: number; end: number }[]
   compact?: boolean
   navigate?: boolean
@@ -17,7 +19,7 @@ type Props = {
 }
 
 /** Read-only comparison. Empty strings represent actual insertions or deletions. */
-export function TextComparison({ selectedRanges, navigate, compact, title, subject, beforeLabel, afterLabel, state }: Props) {
+export function TextComparison({ initialChange, onLocate, selectedRanges, navigate, compact, title, subject, beforeLabel, afterLabel, state }: Props) {
   const t = useUiText()
   return <section aria-label={[subject, title].filter(Boolean).join(" · ")}>
     {!compact && <h3>{title}</h3>}
@@ -30,7 +32,7 @@ export function TextComparison({ selectedRanges, navigate, compact, title, subje
         <p>{beforeLabel} · {state.before || t("空值")}</p>
         <p>{afterLabel} · {state.after || t("清空")}</p>
       </div> : navigate && state.before !== state.after
-        ? <Reading selectedRanges={selectedRanges} key={JSON.stringify(state)} {...state} beforeLabel={beforeLabel} afterLabel={afterLabel} /> : <>
+        ? <Reading initialChange={initialChange} onLocate={onLocate} selectedRanges={selectedRanges} key={JSON.stringify(state)} {...state} beforeLabel={beforeLabel} afterLabel={afterLabel} /> : <>
         {state.before === state.after && <p role="status">{t('两侧内容相同')}</p>}
         <div className="text-comparison">
           <label>{beforeLabel}<Input.TextArea readOnly value={state.before} /></label>
@@ -40,8 +42,8 @@ export function TextComparison({ selectedRanges, navigate, compact, title, subje
   </section>
 }
 
-function Reading({ selectedRanges, before, after, beforeLabel, afterLabel }: {
-  selectedRanges?: Props['selectedRanges']
+function Reading({ initialChange, onLocate, selectedRanges, before, after, beforeLabel, afterLabel }: {
+  initialChange?: number; onLocate?: Props['onLocate']; selectedRanges?: Props['selectedRanges']
   before: string; after: string; beforeLabel: string; afterLabel: string
 }) {
   const t = useUiText()
@@ -57,11 +59,18 @@ function Reading({ selectedRanges, before, after, beforeLabel, afterLabel }: {
       pane.scrollTop += mark.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientHeight / 3
     })
   }
-  useLayoutEffect(() => { if (runs) locate(0) }, [runs])
+  useLayoutEffect(() => {
+    if (changes.length) locate(initialChange !== undefined && changes[initialChange] ? initialChange : 0)
+  }, [runs, initialChange])
+  function move(offset: number) {
+    const target = (index + changes.length + offset) % changes.length
+    locate(target)
+    onLocate?.(target)
+  }
   return <>
     {current ? <div className="reading-controls">
-      <Button onClick={() => locate((index + changes.length - 1) % changes.length)}>{t('上一处')}</Button>
-      <Button onClick={() => locate((index + 1) % changes.length)}>{t('下一处')}</Button>
+      <Button onClick={() => move(-1)}>{t('上一处')}</Button>
+      <Button onClick={() => move(1)}>{t('下一处')}</Button>
       <span role="status">{index + 1} / {changes.length} · {t(!current.before ? '新增文字' : !current.after ? '删去文字' : '替换文字')}
         {' · '}{beforeLabel} {t('段落')} {current.left} → {afterLabel} {t('段落')} {current.right}
         {selectedRanges && <> · {t(current.outside ? '越界：修改了未选中的内容' : '选中范围内')}</>}</span>
