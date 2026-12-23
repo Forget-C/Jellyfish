@@ -460,7 +460,7 @@ async def test_mysql_task_subscribers_resume_while_worker_is_running(monkeypatch
                          base_url="https://provider.invalid/v1"),
             ])
             await db.flush()
-            db.add_all([Chapter(id=chapter_id, project_id=project_id, index=1, title="章节", raw_text="旧文" if getattr(request, "param", None) == "legacy" else ""),
+            db.add_all([Chapter(id=chapter_id, project_id=project_id, index=1, title="章节", raw_text=""),
                         Model(id=model_id, provider_id=provider_id, name="gpt-4o", category="text")])
             await db.flush()
             settings = await db.get(ModelSettings, 1)
