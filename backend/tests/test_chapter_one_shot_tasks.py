@@ -2104,3 +2104,40 @@ async def test_classification_only_preserves_independent_reading_before_and_afte
     chapter = (await client.get(path)).json()['data']
     assert chapter['source_classifications'][0]['scope'] == '本章'
     assert chapter['understanding']['mentions'] == initial['mentions']
+    removed = await save_chapter(client, path, json={'source_classifications': []})
+    assert removed.is_success, removed.text
+    current = (await client.get(path)).json()['data']
+    assert current['source_classifications'] == []
+    assert current['understanding']['mentions'] == initial['mentions']
+
+
+@pytest.mark.asyncio
+async def test_classification_sparse_update_keeps_reliable_rows_and_real_gap(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    raw = '镜01｜近景｜4秒\n林渡不是医生。\n结尾？'
+    await save_chapter(client, path, json={'raw_text': raw, 'source_classifications': [
+        dict(id='auto-0-3', start=0, end=3, excerpt='镜01', category='剧本结构', marker='镜号'),
+        dict(id='human', start=12, end=14, excerpt='不是', category='剧情正文', exclude=['分镜设计'])]})
+    before = (await client.get(path)).json()['data']
+    response = await client.post(path + '/analysis/tasks', json={
+        'request_id': 'sparse', 'scope': 'classification', 'basis_version': before['basis_version']})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(start=10, excerpt='林渡不是医生。', category='剧情正文', keep=['故事身份'])]})
+    result = (await client.get(task + '/result')).json()['data']
+    assert result['status'] == 'succeeded', result
+    saved = (await client.get(path)).json()['data']
+    rows = saved['source_classifications']
+    assert [row['excerpt'] for row in rows] == ['镜01', '林渡', '不是', '医生。']
+    assert [rows[0], rows[2]] == before['source_classifications']
+    assert saved['understanding']['needs_update']
+
+    next_task = await client.post(path + '/analysis/tasks', json={
+        'request_id': 'again', 'scope': 'classification', 'basis_version': saved['basis_version']})
+    task = '/api/v1/film/tasks/' + next_task.json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(start=0, excerpt='镜01', category='剧本结构', marker='镜号')]})
+    result = (await client.get(task + '/result')).json()['data']['result']
+    assert result['classification_progress']['unchanged'] == [{'start': 0, 'end': 3}]
+    assert (await client.get(path)).json()['data']['source_classifications'] == rows

@@ -49,7 +49,8 @@ def authorized_ranges(chapter, body):
 
 def gaps(text, rows, spans):
     """跳过仍有效的已覆盖片段。"""
-    valid = sorted((r['start'], r['end']) for r in rows if not r.get('needs_review'))
+    valid = sorted((r['start'], r['end']) for r in rows if not r.get('needs_review')
+                   and not r.get('question') and text[r['start']:r['end']] == r['excerpt'])
     for start, end in spans:
         for left, right in [*valid, (end, end)]:
             if start >= end:
