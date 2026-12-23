@@ -71,6 +71,7 @@ def test_clue_boundaries():
     row = dict(name='医生', unit=1, excerpt='医生', attributes=dict(kind='person'), reason='在诊室')
     replies = [lookup(query, dict(name='禁止', project=True), dict(query, cursor='1-'+'0'*64),
                       dict(query, cursor='broken'), dict(query, summary_index=2)),
+               lookup(dict(query, summary_index=2, summary_line=3), dict(query, summary_index=2, summary_line=2)),
                (json.dumps(dict(identities=[row])), 'stop')]
     with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
                   provider_handler=provider) as (client, _, receipts, launch):
@@ -78,7 +79,7 @@ def test_clue_boundaries():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
         client.post('/api/v1/studio/chapters', json=dict(id='other', project_id='project', index=2, title='后文',
-                    summary='医生其实是哥哥。\n其他摘要。', raw_text='别章全文禁止传送')).raise_for_status()
+                    summary='医生其实是哥哥。\n其他摘要。\n医生也可能是弟弟。', raw_text='别章全文禁止传送')).raise_for_status()
         client.patch(CHAPTER, json=dict(raw_text='医生在诊室。', expected_basis_version=read()['basis_version'])).raise_for_status()
         accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
             request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version']))
@@ -86,7 +87,41 @@ def test_clue_boundaries():
         assert task['status'] == 'succeeded', task
         data = json.loads(receipts[1]['request']['messages'][-1]['content'])['results']
         assert [entry['project']['status'] for entry in data] == [
-            '资料未建立', '无权访问', '引用失效', '查询失败', '完整']
+            '资料未建立', '无权访问', '引用失效', '查询失败', '仍有剩余']
         assert data[-1]['project']['summary'] == '医生其实是哥哥。'
+        assert data[-1]['project']['next_line'] == 3
+        assert '弟弟' not in receipts[1]['request']['messages'][-1]['content']
+        more, denied = json.loads(receipts[2]['request']['messages'][-1]['content'])['results']
+        assert more['project']['status'] == '完整' and more['project']['summary'] == '医生也可能是弟弟。'
+        assert denied['project']['status'] == '无权访问'
         assert all(term not in json.dumps(receipts, ensure_ascii=False) for term in ['别章全文', '其他摘要'])
         assert read()['understanding']['identity_reading']['identities'][0]['name'] == '医生'
+
+
+def test_prior_local_candidates_and_incomplete_page():
+    assert not (BACKEND / '.env').exists()
+    raw = '医生叫他林工。\n' + '他。' * 23
+    item = dict(name='林渡', unit=1, excerpt='林工', attributes=dict(kind='person'), reason='被称作林工',
+                aliases=[dict(unit=1, excerpt='林工', conditions=dict(speaker='医生'))])
+    reply = (json.dumps(dict(identities=[item])), 'stop')
+    replies = [reply, lookup(dict(name='林工'), dict(name='他')), reply]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
+        worker = launch()
+        followup = {}
+        for _ in range(2):
+            accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version'], **followup))
+            task = execute(client, worker, accepted)
+            assert task['status'] == 'succeeded' and task['result']['applied']
+            followup = dict(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id']))
+        local, repeated = json.loads(receipts[-1]['request']['messages'][-1]['content'])['results']
+        identity, = read()['understanding']['identity_reading']['identities']
+        assert local['prior'][0]['id'] == identity['id']
+        assert local['prior'][0]['aliases'][0]['conditions'] == dict(speaker='医生')
+        assert repeated['status'] == '仍有剩余' and len(repeated['positions']) == 20
+        assert raw[repeated['next_offset']] == '他'

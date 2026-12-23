@@ -14,6 +14,8 @@ from app.core.db import async_session_maker
 from app.models.studio import Chapter
 from app.schemas.studio.story_evidence import EvidenceQuery
 from app.schemas.studio.story_search import CandidateQuery, StorySearchBatch
+from app.schemas.studio.story_identities import StoryIdentity
+from app.services.chapters.analysis_scope import covered
 from app.services.studio.story_identities import ProjectStoryGraph
 
 
@@ -22,8 +24,10 @@ class Question(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=128)
     project: bool = False
+    offset: int = Field(0, ge=0)
     source_id: str | None = Field(None, min_length=1, max_length=64)
-    summary_index: int | None = Field(None, ge=1)
+    summary_index: int | None = Field(None, ge=1, le=2147483647)
+    summary_line: int | None = Field(None, ge=1)
     cursor: str | None = Field(None, max_length=80)
 
 
@@ -33,24 +37,49 @@ class Batch(BaseModel):
     queries: list[Question] = Field(min_length=1, max_length=10)
 
 
+def cited_source(facts, decisions, key):
+    """仅可沿命中事实的依据组查看指定决定，类别和出处须同时匹配。"""
+    sources = {(('identity' if isinstance(row, StoryIdentity) else 'relation'), str(row.request_id)): row
+               for row in decisions}
+    for fact in facts:
+        for group in fact['groups']:
+            for ref in group['sources']:
+                decision = sources.get((ref['kind'], key))
+                if ref['request_id'] == key and decision:
+                    name = decision.attributes['display_name'] if ref['kind'] == 'identity' else decision.semantic
+                    return dict(**ref, name=name, stance=group['stance'], fact_id=fact['id'])
+    return None
+
+
+async def summary_clue(db, project_id, query):
+    """多行摘要压缩到一个命中和下一行引用。补取必须重新核对项目与命中范围。"""
+    summary = await db.scalar(select(Chapter.summary).where(
+        Chapter.project_id == project_id, Chapter.index == query.summary_index))
+    if summary is None:
+        return dict(status='引用失效')
+    if not summary.strip():
+        return dict(status='资料未建立')
+    lines = summary.splitlines()
+    if query.summary_line:
+        if query.summary_line > len(lines):
+            return dict(status='引用失效')
+        if query.name not in lines[query.summary_line - 1]:
+            return dict(status='无权访问')
+    hits = (i for i in range(query.summary_line or 1, len(lines) + 1) if query.name in lines[i - 1])
+    if not (number := next(hits, None)):
+        return dict(status='范围内无匹配')
+    more = next(hits, None)
+    return dict(status='仍有剩余' if more else '完整', index=query.summary_index,
+                line=number, next_line=more, summary=lines[number - 1])
+
+
 async def project_matches(project_id, query):
     """仅取命中的称谓条件及其正反证据，不返回整份项目档案。"""
     async with async_session_maker() as db:
-        if query.summary_index and (query.source_id or query.cursor):
+        if (query.summary_index and (query.source_id or query.cursor)) or (query.summary_line and not query.summary_index):
             return dict(status='查询失败')
         if query.summary_index:
-            summary = await db.scalar(select(Chapter.summary).where(
-                Chapter.project_id == project_id, Chapter.index == query.summary_index))
-            if summary is None:
-                return dict(status='引用失效')
-            if not summary.strip():
-                return dict(status='资料未建立')
-            lines = [(i, line) for i, line in enumerate(summary.splitlines(), 1) if query.name in line]
-            if not lines:
-                return dict(status='范围内无匹配')
-            number, line = lines[0]
-            return dict(status='完整' if len(lines) == 1 else '仍有剩余',
-                        index=query.summary_index, line=number, summary=line)
+            return await summary_clue(db, project_id, query)
         graph = ProjectStoryGraph(db, project_id)
         search = CandidateQuery(name=query.name, exact=True, cursor=query.cursor)
         results = await graph.search(StorySearchBatch(queries=[search]))
@@ -63,17 +92,8 @@ async def project_matches(project_id, query):
             keys = {hit.id for hit in hits}
             facts = [fact.model_dump(mode='json', exclude_none=True) for fact in evidence.items if fact.id in keys]
             if query.source_id:
-                for fact in facts:
-                    for group in fact['groups']:
-                        for ref in group['sources']:
-                            if ref['request_id'] != query.source_id:
-                                continue
-                            for decision in evidence.decisions:
-                                if str(decision.request_id) == query.source_id:
-                                    name = (decision.attributes['display_name'] if ref['kind'] == 'identity'
-                                            else decision.semantic)
-                                    return dict(status='完整', source=dict(**ref, name=name, stance=group['stance'],
-                                                                         fact_id=fact['id']))
+                if source := cited_source(facts, evidence.decisions, query.source_id):
+                    return dict(status='完整', source=source)
                 continue
             items.append(dict(id=item.id, name=item.attributes['display_name'], facts=facts))
         if query.source_id and page.status not in ('more', 'limited'):
@@ -90,27 +110,55 @@ class IdentityClues:
         self.inputs = inputs
         self.spans = spans
         self.visible = []
+        self.prior = set()
         self.lock = Lock()
 
     def observe(self, messages):
         """压缩后按实际可见的工具消息重新计算。"""
-        self.visible = [row['project'] for msg in messages
-                        if isinstance(msg, ToolMessage) and msg.name == 'identity_clues' and msg.status == 'success'
-                        for row in json.loads(msg.content).get('results', []) if 'project' in row]
+        rows = [row for msg in messages
+                if isinstance(msg, ToolMessage) and msg.name == 'identity_clues' and msg.status == 'success'
+                for row in json.loads(msg.content).get('results', [])]
+        self.visible = [row['project'] for row in rows if 'project' in row]
+        self.prior = {item['id'] for row in rows for item in row.get('prior', [])}
+
+    def _positions(self, question):
+        for unit, (left, right) in enumerate(self.spans, 1):
+            start = self.inputs.raw_text.find(question.name, max(left, question.offset), right)
+            while start >= 0:
+                yield dict(unit=unit, start=start, end=start + len(question.name))
+                start = self.inputs.raw_text.find(question.name, start + 1, right)
 
     def _lookup(self, question):
+        def matches_name(row):
+            return (row['name'] == question.name
+                    or any(alias['excerpt'] == question.name for alias in row.get('aliases', [])))
+
+        local = [row['id'] for row in self.inputs.identities if matches_name(row)]
+        prior = []
+        for row in self.inputs.prior.get('identity_reading', []):
+            locations = [row, *row.get('aliases', []), *row.get('evidence', [])]
+            if not matches_name(row) or any(
+                ref.get('needs_review') or not covered(ref, self.inputs.authorized)
+                or self.inputs.raw_text[ref['start']:ref['end']] != ref['excerpt'] for ref in locations
+            ):
+                continue
+            if row['id'] in self.prior:
+                local.append(row['id'])
+            else:
+                prior.append(row)
+                self.prior.add(row['id'])
         positions = []
-        for unit, (left, right) in enumerate(self.spans, 1):
-            start = self.inputs.raw_text.find(question.name, left, right)
-            while start >= 0:
-                positions.append(dict(unit=unit, start=start, end=start + len(question.name)))
-                start = self.inputs.raw_text.find(question.name, start + 1, right)
-        local = [row['id'] for row in self.inputs.identities if row['name'] == question.name
-                 or any(alias['excerpt'] == question.name for alias in row.get('aliases', []))]
-        result = dict(positions=positions, candidates=local, status='已提供' if positions or local else '范围内无匹配')
+        result = dict(positions=positions, candidates=local, prior=prior)
+        for position in self._positions(question):
+            if len(positions) == 20:
+                result.update(status='仍有剩余', next_offset=position['start'])
+                break
+            positions.append(position)
+        else:
+            result['status'] = '完整' if prior else '已提供' if positions or local else '范围内无匹配'
         if not question.project:
             return result
-        if not self.inputs.clue_project or not (positions or local):
+        if not self.inputs.clue_project or not (positions or local or prior):
             result['project'] = dict(status='无权访问')
             return result
         try:
