@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.dependencies import get_db
@@ -542,14 +543,16 @@ async def analysis_retry_db(x_storyboard_model: str | None = Header(default=None
 @router.post("/drafts/analysis/tasks", operation_id="analyze_chapter_draft", status_code=201)
 async def analyze_chapter_draft(
     body: chapter_tasks.DraftAnalysisRequest, db: AsyncSession = Depends(analysis_retry_db),
+    access: StoryAccess = Depends(story_access),
 ) -> ApiResponse[TaskCreatedRead]:
     """分析未保存的章节内容，成果仅归本次草稿。"""
-    return created_response(await chapter_tasks.submit_draft_analysis(db, body))
+    return created_response(await chapter_tasks.submit_draft_analysis(db, body, clue_project=access.project_id if access.read else None))
 
 
 @router.post("/{chapter_id}/analysis/tasks", operation_id="analyze_chapter_source", status_code=201)
 async def analyze_chapter_source(
     chapter_id: str, body: chapter_tasks.SourceAnalysisRequest, db: AsyncSession = Depends(analysis_retry_db),
+    access: StoryAccess = Depends(story_access),
 ) -> ApiResponse[TaskCreatedRead]:
     """主动分析已保存的原文，按授权范围更新。"""
-    return created_response(await chapter_tasks.submit_analysis(db, chapter_id, body))
+    return created_response(await chapter_tasks.submit_analysis(db, chapter_id, body, clue_project=access.project_id if access.read else None))

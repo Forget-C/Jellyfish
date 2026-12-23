@@ -1,4 +1,4 @@
-"""全文身份初判。只向模型开放本次授权的原文查询。"""
+"""全文身份初判。仅开放授权的查证工具。"""
 import json
 from pathlib import Path
 import re
@@ -15,6 +15,7 @@ from app.core.contracts.source_analysis import AnalysisResult
 from app.core.story_attributes import validate
 from app.schemas.source_explanations import PRONOUNS
 from app.services.chapters.analysis_scope import automatic_classification, covered, restrict
+from app.services.chapters.identity_clues import IdentityClues
 from app.services.chapters.source_agent import SearchArgs
 from app.services.chapters.source_evidence import Evidence
 from app.services.chat.harness import build_chat_agent
@@ -163,18 +164,21 @@ def read_identities(llm, inputs):
 
     skill = skill_catalog(Path(__file__).with_name('skills'))['identity-reading']
     system = SystemMessage(content=skill.instructions())
-    schemas = [convert_to_openai_tool(search_source)]
+    clues = IdentityClues(llm, inputs, spans)
+    tools = [search_source, clues.as_tool()]
+    schemas = [convert_to_openai_tool(item) for item in tools]
 
     @wrap_model_call
     def decide(request, _handler):
+        clues.observe(request.messages)
         response = llm.invoke([system, *request.messages], tools=schemas)
         expected = 'tool_calls' if response.tool_calls else 'stop'
         if (response.response_metadata.get('finish_reason', expected) != expected or response.invalid_tool_calls
-                or any(call['name'] != 'search_source' for call in response.tool_calls)):
+                or any(call['name'] not in ('search_source', 'identity_clues') for call in response.tool_calls)):
             raise DirectingOutputError('身份分析输出截断或工具调用无效')
         return ModelResponse(result=[response])
 
-    agent = build_chat_agent(llm.model, tools=[search_source], middleware=[decide], system_prompt=system.content)
+    agent = build_chat_agent(llm.model, tools=tools, middleware=[decide], system_prompt=system.content)
     message = HumanMessage(content=json.dumps(payload, ensure_ascii=False))
     final = agent.invoke({'messages': [message]})['messages'][-1]
     try:
