@@ -47,8 +47,8 @@ async def chapter_task_client(request, tmp_path, monkeypatch):
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         async with sessions.begin() as db:
             db.add_all([
-                Project(id=project_id, name="项目", style="真人都市"),
-                Provider(id=provider_id, provider_key="openai", name=f"测试供应商{suffix}", api_key="test-secret",
+                Project(tenant_id="default", id=project_id, name="项目", style="真人都市"),
+                Provider(tenant_id="default", id=provider_id, provider_key="openai", name=f"测试供应商{suffix}", api_key="test-secret",
                          base_url="https://provider.invalid/v1"),
             ])
             await db.flush()
@@ -59,7 +59,7 @@ async def chapter_task_client(request, tmp_path, monkeypatch):
             await db.flush()
             settings = await db.get(ModelSettings, 1)
             if settings is None:
-                db.add(ModelSettings(id=1, default_text_model_id=model_id))
+                db.add(ModelSettings(tenant_id="default", id=1, default_text_model_id=model_id))
             else:
                 previous_model_id = settings.default_text_model_id
                 settings.default_text_model_id = model_id
@@ -475,8 +475,8 @@ async def test_mysql_task_subscribers_resume_while_worker_is_running(monkeypatch
     try:
         async with sessions.begin() as db:
             db.add_all([
-                Project(id=project_id, name="项目", style="真人都市"),
-                Provider(id=provider_id, provider_key="openai", name=f"测试供应商-{suffix}", api_key="test-secret",
+                Project(tenant_id="default", id=project_id, name="项目", style="真人都市"),
+                Provider(tenant_id="default", id=provider_id, provider_key="openai", name=f"测试供应商-{suffix}", api_key="test-secret",
                          base_url="https://provider.invalid/v1"),
             ])
             await db.flush()
@@ -486,7 +486,7 @@ async def test_mysql_task_subscribers_resume_while_worker_is_running(monkeypatch
             settings = await db.get(ModelSettings, 1)
             previous_model_id = settings.default_text_model_id if settings else None
             if settings is None:
-                db.add(ModelSettings(id=1, default_text_model_id=model_id))
+                db.add(ModelSettings(tenant_id="default", id=1, default_text_model_id=model_id))
             else:
                 settings.default_text_model_id = model_id
 
@@ -602,6 +602,9 @@ async def test_source_analysis_updates_only_current_understanding_until_saved(ch
     before = (await client.get(path + '/history')).json()['data']
     response = await client.post(path + '/analysis/tasks', json={'request_id': 'first'})
     assert response.status_code == 201, response.text
+    same = await client.post(path + '/analysis/tasks', json={'request_id': 'first', 'project_id': 'project'})
+    assert same.status_code == 201, same.text
+    assert same.json()['data']['task_id'] == response.json()['data']['task_id']
     task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
     assert (await client.get(task + '/status')).json()['data']['status'] == 'queued'
     messages = []
