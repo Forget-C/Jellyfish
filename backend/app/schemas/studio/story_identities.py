@@ -143,3 +143,10 @@ class StoryQuery(BaseModel):
     """Read the current project list or one specific identity."""
 
     identity_id: UUID | None = None
+
+
+class StoryDetails(BaseModel):
+    """One bounded batch of active project identities, in caller order."""
+
+    model_config = ConfigDict(extra="forbid")
+    ids: tuple[UUID, ...] = Field(min_length=1, max_length=10)

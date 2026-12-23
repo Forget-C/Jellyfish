@@ -13,7 +13,7 @@ from app.services.studio.story_search import candidates
 from app.core.story_attributes import attributes
 from app.models import Project, StoryDecision
 from app.schemas.studio.story_identities import (
-    AliasCondition, RoleWrite, StoryFact, StoryIdentity, StoryList, StoryQuery, StoryRole, StoryWrite,
+    AliasCondition, RoleWrite, StoryDetails, StoryFact, StoryIdentity, StoryList, StoryQuery, StoryRole, StoryWrite,
 )
 from app.schemas.studio.common_neighbors import CommonNeighbors, NeighborQuery
 from app.schemas.studio.relation_paths import PathQuery, StoryPaths
@@ -29,6 +29,8 @@ class ProjectStoryGraphReader(Protocol):
     """A reader bound to a single project."""
 
     async def identities(self, request: StoryQuery) -> StoryList: ...
+
+    async def details(self, request: StoryDetails) -> StoryList: ...
 
     async def search(self, batch: StorySearchBatch) -> CandidateResults: ...
     async def relations(self, identity: UUID) -> DirectRelations: ...
@@ -86,6 +88,16 @@ class _ProjectReader:
         if identity_id and not items:
             raise HTTPException(404, "故事身份不存在")
         return StoryList(project_id=self.project_id, items=items)
+
+    async def details(self, request: StoryDetails) -> StoryList:
+        """Resolve the whole batch or fail without returning a partial set."""
+        await self.project()
+        keys = [str(identity) for identity in request.ids]
+        query = self.current_receipts().where(StoryDecision.identity_id.in_(keys))
+        rows = {row["id"]: row for row in await self.db.scalars(query)}
+        if not rows.keys() >= set(keys):
+            raise HTTPException(404, "故事身份不存在")
+        return StoryList(project_id=self.project_id, items=[rows[key] for key in keys])
 
     async def search(self, batch: StorySearchBatch) -> CandidateResults:
         """Resolve project access again before interpreting a continuation."""
