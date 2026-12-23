@@ -5,7 +5,7 @@ from uuid import uuid4
 from http.server import ThreadingHTTPServer
 from threading import Event, Thread
 from app.api.permissions import get_permission_policy
-from app.core.permissions import ProjectAccess
+from app.core.permissions import PermissionUnavailable, ProjectAccess
 from app.models.llm import Provider
 from app.task_worker import TaskWorker
 from tests.agent_validation.controlled import provider
@@ -15,14 +15,28 @@ from tests.test_task_admission import Policy
 from tests.test_task_worker_access import drain
 
 
-@pytest.mark.parametrize("change", ["none", "tool", "final"])
+@pytest.mark.parametrize("change", ["none", "tool", "final", "temporary", "temporary_revoke"])
 async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, monkeypatch, change):
     monkeypatch.setenv("JELLYFISH_SOURCE_AGENT", "1")
     client, sessions = chapter_task_client
     path = client.chapter_path
-    policy = Policy()
-    raw = "林渡拥有眼镜。"
     receipts = []
+
+    class DeliveryPolicy(Policy):
+        checks = 0
+
+        async def allows(self, principal, action, resource):
+            if change.startswith("temporary") and action == "execute" and len(receipts) == 5:
+                # 权限服务间歇不可用，恢复期间只重查资格，不能重发模型请求。
+                self.checks += 1
+                if self.checks % 2:
+                    raise PermissionUnavailable
+                if change == "temporary_revoke":
+                    self.level = ProjectAccess.READ
+            return await super().allows(principal, action, resource)
+
+    policy = DeliveryPolicy()
+    raw = "林渡拥有眼镜。"
     cases = [
         (json.dumps({"classifications": [{"excerpt": raw, "category": "剧情正文"}]}), "stop"),
         (
@@ -99,11 +113,16 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
             )
             before = await read()
             result = await analyze("story_facts")
-            if change == "none":
+            if change.startswith("temporary"):
+                assert policy.checks >= 2 and len(receipts) == 5
+            if change in ("none", "temporary"):
                 assert result["status"] == "succeeded", result
                 delivered = await read()
                 evidence = delivered["understanding"]["relations"]
                 assert not evidence[0].get("pending_review")
+                if change == "temporary":
+                    assert len(evidence) == 1
+                    return
                 undo = dict(request_id=str(uuid4()), expected_basis_version=delivered["basis_version"],
                             undo_fact_task_id=result["task_id"])
                 monkeypatch.setitem(client._transport.app.dependency_overrides, get_permission_policy, lambda: policy)
