@@ -17,3 +17,4 @@
 - T12 在 front 运行 `CANVAS_TEST_PYTHON=$PWD/../backend/.venv/bin/python node tests/chapterRelations.browser.mjs`。已有章节编辑进入故事理解，使用隔离库、实际 Worker 和本地受控提供方，经内容分类、全文身份、逐处指代后提交两次剧情事实。正式保存重开，林渡在甲厂为成员兼外聘顾问，在乙厂任技师。两厂隶属、电机管理、控制、组织拥有与一次启动分别读回。拥有仍待语义复核。电机以大门为参照保留左侧，仓库相邻、齿轮组成和临时连接分别可查。
 - 按两端、含义、范围、限定、分期与核对状态展示一次并参与日期核对。公开数据仍逐处保存 12 条引文记录，便于证据独立失效。两段支持同一任职，修复前显示两次，修复后只显示一次且原文选区逐一正确。
 - backend 运行 `UV_NO_SYNC=1 uv run pytest -q tests/agent_validation/test_{chapter_relations,independent_relations,reference_use,chapter_story_facts}.py tests/test_chapter_history_api.py`，94 项通过。V1 对照待定类型、待定范围、无据职务与空间限定，排除明确标记为画面的方向。结构校验不能识别所有被错标成故事事实的画面要求，也不证明真实模型语义判断质量。
+- 合入 30 号票 42cb294fa 后单跑上述浏览器 T12 场景通过。从大门反查依旧显示「电机 · 位于 · 大门」与「左侧」，不把相对位置反读成容纳。前端 typecheck 通过。前述 94 项与 Pylint 10.00/10 为合入 30 前结果。
