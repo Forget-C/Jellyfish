@@ -3,7 +3,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 const raw = '蒙面人进门，他一直守在门边。林渡在屋内。来者没看清。另一个人是谁故意不说明。黑衣人是林渡，此时不能露脸。'
 const identities = ['蒙面人', '林渡'].map(name => ({
-  unit: 1, name, excerpt: name, attributes: { kind: 'person' }, reason: '人物',
+  unit: 1, name, excerpt: name === '林渡' ? '林渡在屋内' : name, attributes: { kind: 'person' }, reason: '人物',
 }))
 const references = [
   { excerpt: '他', role: '主体', reason: '连续动作', targets: [0], evidence: ['蒙面人进门'], certainty: '已确定' },
