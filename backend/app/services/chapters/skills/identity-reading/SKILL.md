@@ -18,4 +18,4 @@ basis 限以下值。充分独立支持才报「明示同一」「独有连续�
 batch 仅返回本段候选，reason 保留同称谓、罕见反证和解释。单元沿用全章号，comparisons 用段内序号。
 收到 candidates 后核对首尾、同称谓、反证及遗漏，按需回查。返回 {"groups":[{"members":[1,2],"primary":2,"reason":"合并或区分依据"}]}。每组一个身份，primary 指主出处。全局序号从 1 起，每候选恰归一组。遗漏或无法裁定则返回疑问，禁止拼接。存疑、三人以上合并、涉及人工决定或已有逐对依据时，groups 同级补 comparisons（全局序号）。保留反证，逐对核对优先。
 身份有独立叙事阶段或形态才列 roles，每项写 name、scope（适用剧情）、reason（辨识依据）、unit、excerpt，可列 traits（引文内逐字特征）。仅年龄数字、职业、换装、短伤或演员变化不拆分，默认角色省略。身份已知而阶段不明在该身份 role_questions 列 unit、excerpt、reason，不猜阶段或套默认。
-通读后需回溯时用 recheck 数组列疑问（left、right、unit、excerpt、reason）。收到 correction 只返回关联新增 comparisons 和未决 recheck，沿用初判序号与反证，最多两轮，解决即停。
+回溯列 recheck（left、right、unit、excerpt、reason，需取舍加 creator_choice:true）。correction 只返新增 comparisons 和未决 recheck，保留序号、反证，最多两轮，解决即停。
