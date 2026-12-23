@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await storyRuntime({
-  prefix: 'jellyfish-withdrawal-', port: 4913, apiPort: 8913,
+const { api, studio, origin, device, cleanup } = await storyRuntime({
+  prefix: 'jellyfish-withdrawal-', port: 4913, apiPort: 8913, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const page = await device()
@@ -65,6 +65,47 @@ try {
   const period = await send(path + '/query', { identity: worker.id, year_from: 4, year_to: 4 })
   assert.equal(period.time_status[edge.id], 'unknown')
   assert.equal(await reopened.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+  // 同一读者换租户后不能沿用旧路径。移除预演也要核实操作资格。
+  const switchReader = async (tenant, denied = false) => {
+    const control = await page.request.post(api + '/test/runtime-controls', {
+      data: { subject: [tenant, 'reader'], denied_projects: denied ? [id] : [] },
+    })
+    assert.ok(control.ok())
+    const response = await page.request.get(api + '/api/v1/users/me')
+    assert.ok(response.ok())
+    const { data: me } = await response.json()
+    assert.equal(me.user_id, 'reader')
+    assert.equal(me.tenant_id, tenant)
+    assert.equal(me.is_tenant_admin, false)
+  }
+  await switchReader('default')
+  const current = await send(url)
+  const route = { identity: worker.id, peer: team.id }
+  const permitted = await send(path + '/paths', route)
+  assert.equal(permitted.paths[0][0].relation.id, edge.id)
+  const deepLink = origin + '/projects/' + id + '?tab=story&identity=' + worker.id
+  await reopened.goto(deepLink)
+  await reopened.getByText(worker.id, { exact: true }).first().waitFor()
+  const removal = await page.request.post(studio + '/projects/' + id + '/story-identities/remove/preview', {
+    data: { identity_id: worker.id },
+  })
+  assert.equal(removal.status(), 403)
+  for (const [tenant, status] of [['default', 403], ['other', 404]]) {
+    await switchReader(tenant, tenant === 'default')
+    const evidence = await page.request.get(studio + url)
+    const paths = await page.request.post(studio + path + '/paths', { data: route })
+    for (const denied of [evidence, paths]) {
+      assert.equal(denied.status(), status)
+      assert.doesNotMatch(await denied.text(), /江涛|行动队|聘书|工程师|items|total/)
+    }
+  }
+  await switchReader('default')
+  assert.deepEqual(await send(url), current)
+  assert.deepEqual(await send(path + '/paths', route), permitted)
+  const control = await page.request.get(api + '/test/runtime-controls')
+  assert.deepEqual((await control.json()).calls, [])
+  await reopened.goto(deepLink)
+  await reopened.getByText(worker.id, { exact: true }).first().waitFor()
   console.log('Source withdrawal and recovery passed')
 } finally {
   await cleanup()
