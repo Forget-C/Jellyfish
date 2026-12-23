@@ -21,3 +21,4 @@
 - 同请求重放取回同一任务。保留标识改为仅取第一处、增加「她沉默。」或改车尾意见，公开接口均为 409。快捷键、改选、改意见、正文改动再还原后仍读到 outside_selection 和 applicable=false。每个入口主动重试前提供方各实收两次，检查和修复均含合成原文，修复含车尾意见。新请求单独计数，重查失败保留意见，明确授权第三处后重新生成得到有效稿，再缩小授权产生另一份被拒稿。
 - source-review-oQA17t 通过。已有章节 a07cc0556a454e1295b44018dc7aa3fa、已有内容新建 ac7bfec7b60d4b38927fd0d61060e5ec、创意新建 2c10a0ea250543e79599857432e6d9c3。跨标签接管、再接管，刷新后分开查阅被拒稿和可用稿。核对本机暂存、正式原文、章节数和历史。三处手写续稿均成功，编辑保留两条记录，新建各一条。未使用真实模型、业务数据或跨设备并发。
 - front 执行 `corepack pnpm@9.15.9 run typecheck` 通过。根目录 `node --test front/tests/rejectedRepair.test.mjs front/tests/sourceSelection.test.mjs` 五项通过。未改接口或后端应用。
+- 合入 a8c079044 后，typecheck 通过。相同命令 `--replay` 在 source-review-iAuhVL 复验三入口通过，逐项比对暂存的正文、精简稿、解释、理解及候选状态和正式章节对应字段，精简稿与理解为未生成状态。改用 `--outside` 在 source-review-NJBw0U 复验两入口原定位、报告往返、窄屏触控模拟和保存通过。浏览器和本票服务退出，git diff --check 通过。未模拟真机、跨账户撤权或网络异常。
