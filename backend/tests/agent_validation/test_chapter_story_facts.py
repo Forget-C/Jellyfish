@@ -113,3 +113,9 @@ def test_action_requires_current_source_identity_and_exact_mention():
             replies.append((json.dumps(dict(events=[dict(event, **invalid)])), 'stop'))
             assert analyze('story_facts')['status'] == 'failed'
             assert read()['understanding'] == current
+
+        followup['fact_target'] = dict(mode='selection', span=dict(start=0, end=4))
+        partial = dict(event, excerpt='林渡看向', accounts=[dict(start=0, excerpt=line, viewpoint='周宁')])
+        replies.append((json.dumps(dict(events=[partial])), 'stop'))
+        assert analyze('story_facts')['status'] == 'failed'
+        assert read()['understanding'] == current

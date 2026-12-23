@@ -73,8 +73,9 @@ def _details(inputs, item, span):
             raise ValueError('事件叙述字段不符')
         quote = Anchor(start=account['start'], excerpt=account['excerpt']).locate(inputs.raw_text)
         target = inputs.fact_target
+        if target and target.span and not covered(quote, [(target.span.start, target.span.end)]):
+            raise ValueError('事件叙述超出事实目标')
         if (account['viewpoint'] not in quote['excerpt'] or not covered(quote, inputs.authorized)
-                or (target and target.span and not covered(quote, [(target.span.start, target.span.end)]))
                 or not any(row['start'] <= quote['start'] and quote['end'] <= row['end']
                            and row['category'] == '剧情正文' and not row.get('question')
                            and not row.get('needs_review') for row in inputs.classifications)):

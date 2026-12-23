@@ -120,6 +120,23 @@ def relocate(data, before, after):
     def event(row):
         linked = re.search(r'随后|接着|次日|翌日|之后|此前|紧接|承接|^(他|她|它)', row['excerpt'] + row['story_time'])
         item = move(row, contextual=bool(linked))
+        # 主句完整移动时，句内重复的动词和人名保持相对位置。另处回忆按自身出处定位。
+        delta = item['start'] - row['start']
+
+        def within(quote):
+            if 'start' not in quote:
+                return quote
+            return dict(quote, start=quote['start'] + delta, end=quote['end'] + delta)
+
+        for key in ('steps', 'participants'):
+            if row.get(key):
+                item[key] = [within(quote) for quote in row[key]]
+        if row.get('outcome'):
+            item['outcome'] = within(row['outcome'])
+        if row.get('accounts'):
+            item['accounts'] = [local_fact(quote) for quote in row['accounts']]
+            if any(quote.get('needs_review') for quote in item['accounts']):
+                item['needs_review'] = True
         # 明确写出的人名从事件后移到事件前，或其揭示出处消失，原限制需要重新核对。
         if row.get('restriction'):
             for person in data.get('identities', []) + data.get('mentions', []):

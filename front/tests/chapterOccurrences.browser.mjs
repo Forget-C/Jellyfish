@@ -102,6 +102,14 @@ try {
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   assert.deepEqual((await send(chapter)).understanding.events, rows)
+  await send(chapter, { raw_text: '序。' + raw }, 'PATCH')
+  const shifted = (await send(chapter)).understanding.events
+  assert.equal(shifted[8].participants[2].start, raw.lastIndexOf('周宁') + 2)
+  assert.equal(shifted[8].steps[0].start, raw.lastIndexOf('伸手') + 2)
+  assert.equal(shifted[8].outcome.start, raw.lastIndexOf('接住') + 2)
+  assert.equal(shifted[2].accounts[0].start, raw.indexOf('林渡回忆') + 2)
+  await send(chapter, { raw_text: '序。' + raw.replace('林渡回忆', '林渡否认') }, 'PATCH')
+  assert.equal((await send(chapter)).understanding.events[2].needs_review, true)
 } finally {
   await cleanup()
 }
