@@ -32,3 +32,5 @@ story_time 保留剧情发生时间原词（如十年前、三天后、很久以
 关系分期逐段填独立 relations，任职用 employed、qualifiers.position。scope 标明共同剧情层次和条件。period.change 填 observed、started、continued、changed、ended 或 denied，when 填同一引文中的完整时间原词。仅有连续成立且明确结束、互斥或实际替换的依据时，给被结束的那一段填 until 原词（不含结束日）。新职不默认结束旧职，离职后再次入职另列。后文沉默不补期限，相对时间缺参照时保留原词，禁止换算为猜测日期。
 
 对象关系涉及本批具体事件时，在关系内用 event_links 数组列出每次事件的 start、excerpt、action，以及 source_start、target_start（分别对应 source、target 在这次事件内的参与者全章起点）。仅因归属有关的缺席者填「仅关联」，不补行动或在场。独立依据无需事件，省略 event_links。
+
+拥有须有独立依据。亲递不重复记拥有，委托者和受托者均不当然拥有。持有 holds、保管 keeps、使用 uses、管理 manages、控制 controls 各自核对。共有按每位有据所有者分别提交 owns，qualifiers.share 逐字引用其明示份额或排他限定（如 100%、独有），未写省略，不补余数。借用、约定赠与或买卖、实际交付不推出所有权转移。只在原文支持权利生效的剧情时间记录新的拥有，不倒推较早归属，不默认结束其他共有人的权利。

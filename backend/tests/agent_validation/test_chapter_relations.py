@@ -248,3 +248,27 @@ def test_missing_identity_reports_the_affected_event_endpoint():
     ref = dict(start=0, excerpt=LINK['excerpt'], action='拥有', source_start=0, target_start=4)
     with pytest.raises(ValueError, match='target'):
         read_relations(dict(relations=[dict(LINK, target='gone', event_links=[ref])]), chapter())
+
+
+def test_ownership_share_requires_quoted_detail():
+    with pytest.raises(ValueError, match='份额'):
+        read_relations(dict(relations=[dict(LINK, qualifiers=dict(share='一半'))]), chapter())
+
+
+@pytest.mark.parametrize('share,day,scope,conflict', [
+    ('四成', 2, '现实', False), ('100%', 2, '现实', True),
+    ('100%', 3, '现实', False), ('100%', 1, '梦境', False),
+])
+def test_only_exclusive_overlapping_ownership_conflicts(share, day, scope, conflict):
+    text = f'林渡从2024年1月1日至2024年1月3日拥有铜表{share}，阿旧于2024年1月{day}日也拥有它。'
+    inputs = chapter(text)
+    start = text.index('阿旧')
+    inputs.identities.append(dict(inputs.identities[0], id='j', name='阿旧', excerpt='阿旧',
+                                  start=start, end=start+2))
+    first = dict(LINK, excerpt=text, scope='现实', qualifiers=dict(share=share),
+                 period=dict(change='started', when='2024年1月1日', until='2024年1月3日'))
+    second = dict(LINK, excerpt=text, source='j', scope=scope,
+                  period=dict(change='started', when=f'2024年1月{day}日'))
+    a, b = read_relations(dict(relations=[first, second]), inputs)
+    assert a['qualifiers'] == {'share': share} and not b['qualifiers']
+    assert [r.get('review_reason') for r in (a, b)] == ['exclusive' if conflict else None] * 2

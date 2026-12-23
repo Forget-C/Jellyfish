@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+await verifyRelations(false, false, true)
+
 for (const family of [false, true]) await verifyRelations(family)
 
 await verifyRelations(false, true)
 
-async function verifyRelations(family, jobs = false) {
-  const raw = jobs ? '林渡2024年1月1日任甲厂厂长，2024年1月4日离职，2024年1月7日再入职任顾问，同时从2024年1月2日至2024年1月9日任乙厂技师，三天后另任讲师。' : family ? '林渡是江涛的养父、导师兼合伙人。' : '林渡拥有铜表。'
+async function verifyRelations(family, jobs = false, rights = false) {
+  const raw = rights ? '2024年1月1日至2024年1月3日工程师与江涛共有眼镜，前者拥有四成并亲递给林渡受托保管至该日。2024年1月2日借用并接过，次日买下生效。' : jobs ? '林渡2024年1月1日任甲厂厂长，2024年1月4日离职，2024年1月7日再入职任顾问，同时从2024年1月2日至2024年1月9日任乙厂技师，三天后另任讲师。' : family ? '林渡是江涛的养父、导师兼合伙人。' : '林渡拥有铜表。'
   const other = family ? '江涛' : '铜表'
-  const identities = (jobs ? ['林渡', '甲厂', '乙厂'] : ['林渡', other]).map((name, i) => ({
-    unit: 1, name, excerpt: name, attributes: { kind: i && jobs ? 'group' : i && !family ? 'object' : 'person' }, reason: '原文明确',
+  const identities = (rights ? ['工程师', '眼镜', '江涛', '林渡'] : jobs ? ['林渡', '甲厂', '乙厂'] : ['林渡', other]).map((name, i) => ({
+    unit: 1, name, excerpt: name, attributes: { kind: i && jobs ? 'group' : i === 1 && !family ? 'object' : 'person' }, reason: '原文明确',
   }))
   const mentions = identities.map(({ name }, target) => ({
     unit: 1, excerpt: name, kind: target && !family ? '称谓' : '姓名', candidates: [
@@ -21,7 +23,16 @@ async function verifyRelations(family, jobs = false) {
     ...link, code: 'employed', scope: '现实', restriction: '', qualifiers: { position }, target,
     period: { change: 'started', when, until },
   })
-  const relations = jobs ? [
+  const transfer = (source, code, day, until, qualifiers = {}) => ({
+    ...link, source, code, scope: '现实', restriction: '', qualifiers,
+    period: { change: 'started', when: '2024年1月' + day + '日', until },
+  })
+  const end = '2024年1月3日'
+  const part = transfer(0, 'owns', 1, end, { share: '四成' })
+  const relations = rights ? [
+    part, { ...part, source: 1, target: 0, reverse: true }, transfer(2, 'owns', 1, end),
+    transfer(3, 'keeps', 1, end), transfer(3, 'holds', 2), transfer(3, 'owns', 3),
+  ] : jobs ? [
     job(1, '厂长', '2024年1月1日', '2024年1月4日'), job(1, '顾问', '2024年1月7日'),
     job(2, '技师', '2024年1月2日', '2024年1月9日'), job(2, '讲师', '三天后'),
   ] : family ? ['parent', 'mentor', 'partner'].flatMap(code => {
@@ -76,7 +87,7 @@ async function verifyRelations(family, jobs = false) {
     assert.equal(refs.source_mentions.length, identities.length)
     const facts = await analyze('分析剧情事实')
     assert.equal(facts.events?.length ?? 0, 0)
-    assert.equal(facts.relations.length, jobs ? 4 : family ? 3 : 1)
+    assert.equal(facts.relations.length, rights ? 5 : jobs ? 4 : family ? 3 : 1)
     const [record] = facts.relations
     assert.deepEqual([record.source, record.target], people.slice(0, 2).map(item => item.id))
     assert.deepEqual((await read()).understanding.relations, facts.relations)
@@ -87,6 +98,19 @@ async function verifyRelations(family, jobs = false) {
     await button('故事身份').click()
     assert.deepEqual((await read()).understanding.relations, facts.relations)
     const group = page.getByRole('region', { name: '对象关系' })
+    if (rights) {
+      await group.getByRole('button', { name: '眼镜', exact: true }).click()
+      const date = group.getByLabel('剧情日期')
+      await date.fill('2024-01-02')
+      const rows = () => group.locator('p').allTextContents()
+      assert.deepEqual(await rows(), ['眼镜 · 归…所有 · 工程师', '现实 · 四成', '眼镜 · 归…所有 · 江涛', '现实',
+        '眼镜 · 由…保管 · 林渡', '现实', '眼镜 · 由…持有 · 林渡', '现实'])
+      assert.equal(await group.getByText('待语义复核').count(), 2)
+      await date.fill('2024-01-03')
+      assert.deepEqual(await rows(), ['眼镜 · 归…所有 · 林渡', '现实'])
+      await group.getByText('待语义复核').waitFor()
+      return
+    }
     if (jobs) {
       const date = group.getByLabel('剧情日期')
       const day = async value => {

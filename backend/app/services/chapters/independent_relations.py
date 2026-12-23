@@ -112,6 +112,22 @@ def _event_links(claim, link, events):
     return sorted(result, key=lambda item: tuple(item.values()))
 
 
+def _exclusive_conflicts(rows):
+    """仅比较同范围、明示全部归属与另一方有共同剧情日期的主张。"""
+    owners = [row for row in rows if row['code'] == 'owns' and not row.get('review_reason')
+              and row.get('on_date') and row['period']['change'] not in ('ended', 'denied')]
+    for owner in owners:
+        if owner['qualifiers'].get('share') not in ('100%', '100％', '全部', '独有', '独占', '十成'):
+            continue
+        for other in owners:
+            if owner['source'] == other['source'] or any(
+                    owner[k] != other[k] for k in ('target', 'scope', 'restriction')):
+                continue
+            early, late = sorted((owner, other), key=lambda r: r['on_date'])
+            if early['on_date'] == late['on_date'] or (early.get('until_date') or '') > late['on_date']:
+                owner['review_reason'] = other['review_reason'] = 'exclusive'
+
+
 def read_relations(body, inputs, waits=None, *, events=()):
     """按共用定义统一方向，保留不同出处与适用范围。"""
     rows = []
@@ -144,6 +160,10 @@ def read_relations(body, inputs, waits=None, *, events=()):
             raise ValueError('请核对关系两端的故事身份与逐处所指')
         link = chapter_relation(claim.code, endpoints[claim.source], endpoints[claim.target],
                                 basis=claim.basis or "story", reverse=claim.reverse, qualifiers=claim.qualifiers)
+        if link.code == "owns" and "share" in claim.qualifiers:
+            share = claim.qualifiers["share"]
+            if not share.strip() or share not in claim.excerpt:
+                raise ValueError("请核对拥有份额的原文依据")
         if link.status == 'unknown_relation' or (link.code == 'owns' and link.status == 'review'):
             raise ValueError('请核对关系含义、方向及身份类型')
         row = dict(claim.model_dump(exclude_none=True, exclude={'reverse'}), source=link.source, target=link.target,
@@ -160,6 +180,7 @@ def read_relations(body, inputs, waits=None, *, events=()):
             row["pending_review"] = True
         if row not in rows:
             rows.append(row)
+    _exclusive_conflicts(rows)
     # 同批互相矛盾时两项均待核对。既有待核对项不能反过来污染已成立的原判。
     known = [old for old in inputs.prior.get('relations', [])
              if not old.get('needs_review') and not old.get('pending_review')]
