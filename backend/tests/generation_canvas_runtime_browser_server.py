@@ -156,6 +156,12 @@ class ControlledModel:
                 return AIMessage(content=fixture, response_metadata={'finish_reason': 'stop'})
             if fixture := os.getenv('CANVAS_BROWSER_FACTS'):
                 payload = json.loads(messages[1].content)
+                if 'review_objects' in payload:
+                    review = json.loads(os.getenv('CANVAS_BROWSER_OWNER_REVIEW', '{"findings":[]}'))
+                    for finding in review['findings']:
+                        for key in ('source', 'target'):
+                            finding['claim'][key] = payload['identities'][finding['claim'][key]]['id']
+                    return AIMessage(content=json.dumps(review), response_metadata={'finish_reason': 'stop'})
                 if 'source_mentions' in payload:
                     if control.get('facts_sent'):
                         fixture = os.getenv('CANVAS_BROWSER_RECHECK_FACTS', fixture)

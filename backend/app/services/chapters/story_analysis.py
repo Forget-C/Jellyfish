@@ -10,8 +10,9 @@ from app.core.story_relations import Endpoint
 from app.models.task import Task
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.event_causes import check_causes, locate_causes
-from app.services.chapters.identity_reading import reading_agent
+from app.services.chapters.identity_reading import can_recheck, reading_agent
 from app.services.chapters.independent_relations import read_relations, review_ownership
+from app.services.chapters.ownership_evidence import review_candidates
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_coverage import fact_stage, source_units
 from app.services.chapters.fact_references import (
@@ -295,11 +296,22 @@ def read_facts(llm, inputs):
                    resolved_waits=resolved, suggestion=inputs.suggestion)
     try:
         reply = ask(payload)
-        return batches.submit(reply)
+        result = batches.submit(reply)
     except DirectingOutputError as error:
         if isinstance(error, BudgetExceeded) or not batches.result:
             raise
         return batches.partial(str(error))
+    objects = sorted({row['target'] for row in result.relations
+                      if row['code'] == 'owns' and not row.get('review_reason')})
+    if objects:
+        llm.budget.verified_batch = (0, result)
+        if not llm.budget.recovering and not can_recheck(llm.budget.report(), []):
+            result.stages[0]['review_stop'] = '复核额度不足，尚缺客观归属依据'
+            return result
+        _, _, reread = reading_agent(llm, inputs, 'story-facts', ownership_review=True)
+        evidence = {k: v for k, v in payload.items() if k not in ('suggestion', 'resolved_waits')}
+        review_candidates(inputs, result, reread(dict(evidence, review_objects=objects)))
+    return result
 
 
 class FactBatches:

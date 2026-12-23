@@ -592,7 +592,7 @@ def reconsider(budget, ask, inputs, spans, roster):
     return dict(reading, rounds_used=rounds_used(budget), end_reason=reason, corrections=history)
 
 
-def reading_agent(llm, inputs, method, clues=None, submissions=None):
+def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownership_review=False):
     """共用受控查证和计量。只有全文身份阶段可携带项目查证工具。"""
     evidence = Evidence(inputs)
 
@@ -624,7 +624,8 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None):
             if not clues.current():
                 raise DirectingOutputError('身份查证依据已变化，请核对后再继续')
         response = llm.invoke([system, *request.messages], tools=active,
-                              semantic=bool(submissions and submissions.correcting),
+                              semantic=bool(submissions and submissions.correcting)
+                              or (ownership_review and len(request.messages) == 1),
                               identity_round=correcting and len(request.messages) == 1)
         if len(response.tool_calls) > 1 and any(c['name'] in ('submit_references', 'submit_facts') for c in response.tool_calls):
             raise DirectingOutputError('候选需按顺序递交')

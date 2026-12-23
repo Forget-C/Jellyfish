@@ -1,0 +1,63 @@
+"""按物件独立回读。不向复核请求泄露首判或让复核者直接写入关系。"""
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.core.contracts.chapter_relations import RelationClaim
+from app.services.chapters.fact_references import Anchor, fact_source
+from app.services.chapters.independent_relations import read_relations
+
+
+class Finding(BaseModel):
+    """claim 标出判断所指的双方、原句、适用范围和时间，kind 区分原句实际能证明什么。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    claim: RelationClaim
+    kind: Literal['客观归属', '转交', '持有', '代管', '自称', '转述', '相信', '误认', '待辨']
+    reason: str = Field(pattern=r'\S')
+    counter: list[Anchor]
+
+
+class Findings(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    findings: list[Finding]
+
+
+def _canonical(row):
+    return dict(row, basis=row.get('basis', 'story'))
+
+
+def review_candidates(inputs, result, reply):
+    """只有独立定位的同一判断有直接支持且无反证时才能解除暂缓。"""
+    stage = result.stages[0]
+    evidence = []
+    try:
+        findings = Findings.model_validate_json(reply).findings
+        for finding in findings:
+            claim = finding.claim
+            if claim.code != 'owns':
+                raise ValueError('复核仅接受归属')
+            row, = read_relations(dict(relations=[claim]), inputs,
+                                  events=[event.model_dump() for event in result.events])
+            counter = [anchor.locate(inputs.raw_text) for anchor in finding.counter]
+            if not all(fact_source(inputs, span) for span in counter):
+                raise ValueError('反证不可用')
+            evidence.append((row, dict(kind=finding.kind, reason=finding.reason, counter=counter)))
+    except ValueError:
+        # 不能跳过无法定位的反证后仅凭其余支持放行。
+        evidence.clear()
+    reviews = []
+    for index, row in enumerate(result.relations):
+        if row['code'] != 'owns' or row.get('review_reason'):
+            continue
+        matches = [basis for claim, basis in evidence if _canonical(claim) == _canonical(row)]
+        detail = matches[0] if len(matches) == 1 else dict(kind='待辨', reason='缺少唯一对应的归属依据')
+        adopted = detail['kind'] == '客观归属' and not detail.get('counter')
+        if adopted:
+            row.pop('pending_review')
+        else:
+            stage['questions'].append(dict(start=row['start'], excerpt=row['excerpt'], need='核实真实归属'))
+        reviews.append(dict(index=index, **detail, adopted=adopted))
+    stage['ownership_reviews'] = reviews
+    stage['semantic_checked'] = bool(reviews) and all(r['kind'] != '待辨' for r in reviews)
+    stage['pending_review'] = [i for i, row in enumerate(result.relations) if row.get('pending_review')]
+    stage['complete'] = not (stage['questions'] or stage['pending_review'] or result.fact_waits)
