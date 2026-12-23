@@ -16,16 +16,21 @@ type Reading = AutomaticReading & {
 }
 
 /** 逐项对照原归属与保留身份。只以章节接口返回的编号关联，不按姓名推测项目对应。 */
-export function MergeImpact({ impact, reading, locate }: {
-  impact: IdentityImpact; reading?: Reading | null; locate: (row: ReferenceEvidence) => void
+export function MergeImpact({ impact, reading: original, splitTarget, locate }: {
+  splitTarget?: string; impact: IdentityImpact; reading?: Reading | null; locate: (row: ReferenceEvidence) => void
 }) {
   const t = useUiText()
-  const people = impact.evidence as Person[]
-  const [, target] = people
+  const reading: Reading = splitTarget ? impact.understanding : original ?? {}
+  const first = impact.evidence[0] as Person
+  const people: Person[] = splitTarget
+    ? [...impact.understanding.identities ?? [], ...reading.identity_reading?.identities ?? []]
+      .filter(row => row.id === first.id || row.id === splitTarget)
+    : impact.evidence
+  const target = people[1] ?? first
   const rows: Detail[] = []
   for (const person of people) {
     const add = (row: ReferenceEvidence, kind: string, detail = '') =>
-      rows.push({ ...row, owner: person.name, kind, detail })
+      rows.push({ ...row, owner: splitTarget ? person.name + ' #' + (person.start + 1) : person.name, kind, detail })
     add(person, t('故事身份'))
     for (const item of person.aliases ?? []) {
       const conditions = item.conditions
@@ -38,7 +43,7 @@ export function MergeImpact({ impact, reading, locate }: {
     for (const item of reading?.mentions ?? []) if (item.identity_id === person.id) add(item, t('原文提及'))
     for (const item of reading?.source_mentions ?? []) {
       for (const candidate of item.candidates.filter(c => c.target === person.id)) {
-        add(item, t('原文提及'), candidate.reason)
+        add(item, t('原文提及'), [candidate.reason, item.question?.impact].filter(Boolean).join(' · '))
         add(candidate.evidence, t('原文依据'), candidate.uncertainty)
       }
     }
@@ -59,16 +64,22 @@ export function MergeImpact({ impact, reading, locate }: {
       if (feature) add(feature, t('特征'), feature.detail)
     }
   }
+  if (splitTarget) {
+    for (const row of [...reading.references?.filter(r => r.needs_review) ?? [],
+      ...reading.identity_reading?.questions ?? [], ...impact.understanding.split_questions ?? []]) {
+      rows.push({ ...row, owner: t('待核对'), kind: t('待核对'), detail: row.reason })
+    }
+  }
   const entries = (after: boolean) => rows.map(row => ({
-    location: [row.kind, after ? target.name : row.owner, '#' + (row.start + 1)].join(' · '),
+    location: [row.kind, splitTarget ? (after ? row.owner : first.name) : (after ? target.name : row.owner), '#' + (row.start + 1)].join(' · '),
     content: [row.excerpt, row.detail].filter(Boolean).join(' · '),
   }))
   return <>
-    <ListComparison scope={t('合并身份')} beforeLabel={t('调整前')} afterLabel={t('调整后')}
+    <ListComparison scope={t(splitTarget ? '拆分身份' : '合并身份')} beforeLabel={t('调整前')} afterLabel={t('调整后')}
       groups={[{ id: target.id, subject: people.map(p => p.name).join(' → '), change: impact.reason,
         before: entries(false), after: entries(true) }]} />
     <p>{t('仅调整本章归属，项目身份、制作对象与已有方案保持不变。')}</p>
-    {rows.map((row, i) => <p key={i}>{row.kind} · {row.detail}
+    {rows.map((row, i) => <p key={i}>{row.owner} · {row.kind} · {row.detail}
       <Button type="link" disabled={row.needs_review} onClick={() => locate(row)}>#{row.start + 1}「{row.excerpt}」</Button>
     </p>)}
     {reading?.identity_reading?.comparisons?.map((row, i) => <p key={i}>{row.basis} · {row.reason}
