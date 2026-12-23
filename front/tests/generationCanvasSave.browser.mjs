@@ -291,9 +291,13 @@ try {
   const external = (await (await fetch(`${base}/${firstId}`)).json()).data
   const externalSave = await fetch(`${base}/${firstId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: crypto.randomUUID(), expected_revision: external.revision, document: { ...external.document, name: '服务器外部修改' } }) })
   assert.equal(externalSave.status, 200)
+  // 自动保存可能先于点击返回冲突，此时保存按钮应已禁用。直接核对这次真实保存。
+  const conflict = page.waitForResponse(response => response.request().method() === 'PUT'
+    && new URL(response.url()).pathname.endsWith('/generation-canvases/' + firstId))
   await page.getByRole('textbox', { name: '文本内容', exact: true }).fill('冲突仍保留')
-  await page.getByRole('button', { name: '保存画布' }).click()
+  assert.equal((await conflict).status(), 409)
   await page.getByText('修订冲突，本地内容已保留。核对后选择处理方式').waitFor()
+  assert.ok(await page.getByRole('button', { name: '保存画布' }).isDisabled())
   assert.equal(await page.getByRole('textbox', { name: '文本内容', exact: true }).inputValue(), '冲突仍保留')
   await page.getByRole('button', { name: '保留本地并以最新修订保存' }).click()
   await page.getByRole('button', { name: '保存画布' }).click()
