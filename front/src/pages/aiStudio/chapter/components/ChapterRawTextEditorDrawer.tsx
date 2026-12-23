@@ -1294,7 +1294,7 @@ function ChapterEditor({
   }
 
   const handleCancelConsistencyTask = async () => {
-    if (!consistencyTask?.taskId) return
+    if (!canWrite() || !consistencyTask?.taskId) return
     try {
       await executeTaskCancel({
         taskId: consistencyTask.taskId,
@@ -1363,7 +1363,7 @@ function ChapterEditor({
   }
 
   const handleCancelSimplifyTask = async () => {
-    if (!simplifyTask?.taskId) return
+    if (!canWrite() || !simplifyTask?.taskId) return
     try {
       await executeTaskCancel({
         taskId: simplifyTask.taskId,
@@ -1379,7 +1379,7 @@ function ChapterEditor({
   }
 
   const handleCancelOptimizeTask = async () => {
-    if (!optimizeTask?.taskId) return
+    if (!canWrite() || !optimizeTask?.taskId) return
     try {
       await executeTaskCancel({
         taskId: optimizeTask.taskId,
@@ -1940,7 +1940,7 @@ function ChapterEditor({
                 {consistencyBusy ? uiText("检查中") : hasCheckResult ? uiText("检查结果") : uiText("原文一致性检查")}
               </Button>
             </Space>
-            {!checkOpen && consistencyTask && <Button danger disabled={consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
+            {!checkOpen && consistencyTask && <Button danger disabled={!ownership.editable || consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
               {consistencyTask.cancelRequested ? uiText("正在取消") : uiText("取消检查")}
             </Button>}
             <Button ref={simplifyTrigger} icon={<ThunderboltOutlined aria-hidden />} loading={simplifyBusy}
@@ -1948,7 +1948,7 @@ function ChapterEditor({
               onClick={() => simplifyResult ? setSimplifyOpen(true) : void submitSimplification()}>
               {simplifyBusy ? uiText("精简中") : simplifyResult ? uiText("精简结果") : simplifyCanRunAgain ? uiText("再次发起") : uiText("智能精简")}
             </Button>
-            {!simplifyOpen && simplifyTask && <Button danger disabled={simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
+            {!simplifyOpen && simplifyTask && <Button danger disabled={!ownership.editable || simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
               {simplifyTask.cancelRequested ? uiText("正在取消") : uiText("取消精简")}
             </Button>}
             {!simplifyOpen && unverifiedSimplify && <Button disabled={actionsLoading}
@@ -2146,7 +2146,7 @@ function ChapterEditor({
           restoreResultFocus(checkTrigger.current)
         }}
         footer={<div className="chapter-result-actions">
-          {consistencyTask ? <Button danger disabled={consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
+          {consistencyTask ? <Button danger disabled={!ownership.editable || consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
             {consistencyTask.cancelRequested ? uiText("正在取消") : uiText("取消检查")}
           </Button> : <Popconfirm title={uiText("重查成功后将替换原报告、问题选择、处理意见和未应用的修复稿")} okText={uiText("重新检查")} cancelText={uiText("取消")}
             onConfirm={() => void handleCheckConsistency()}>
@@ -2170,7 +2170,7 @@ function ChapterEditor({
             setViewValid(false)
             setShowRepairPreview(true)
           }}>{uiText(repairPreview && rejectedRepair ? "查看被拒稿" : "查看修复预览")}</Button>}
-          {optimizeTask && <Button danger disabled={optimizeTask.cancelRequested} onClick={() => void handleCancelOptimizeTask()}>
+          {optimizeTask && <Button danger disabled={!ownership.editable || optimizeTask.cancelRequested} onClick={() => void handleCancelOptimizeTask()}>
             {optimizeTask.cancelRequested ? uiText("正在取消") : uiText("取消优化")}
           </Button>}
           <Button onClick={() => setCheckOpen(false)}>{uiText("关闭")}</Button>
@@ -2311,7 +2311,7 @@ function ChapterEditor({
             setSimplifyResult(undefined)
             setSimplifyOpen(false)
           }}>{uiText("放弃精简结果")}</Button>
-          {simplifyTask ? <Button danger disabled={simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
+          {simplifyTask ? <Button danger disabled={!ownership.editable || simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
             {simplifyTask.cancelRequested ? uiText("正在取消") : uiText("取消精简")}
           </Button> : <Popconfirm title={uiText("重新精简将替换右侧精简内容")} okText={uiText("再次发起")} cancelText={uiText("取消")}
             disabled={!condensedText.trim()} onConfirm={() => void submitSimplification()}>
