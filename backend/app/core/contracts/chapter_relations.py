@@ -1,4 +1,6 @@
 """独立对象关系的模型提交与规范方向记录。"""
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -8,6 +10,7 @@ class RelationClaim(BaseModel):
     code: str
     source: str
     target: str
+    basis: Literal['story', 'address', 'uncertain'] | None = None
     reverse: bool = False
     start: int = Field(ge=0)
     excerpt: str = Field(pattern=r'\S')

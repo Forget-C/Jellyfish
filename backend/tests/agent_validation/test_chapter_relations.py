@@ -89,3 +89,83 @@ def test_reverse_wording_has_same_canonical_direction():
     reverse = dict(LINK, excerpt=text, source='w', target='p', reverse=True)
     link, = read_relations(dict(relations=[reverse]), chapter(text))
     assert (link['source'], link['target'], link['excerpt']) == ('p', 'w', text)
+
+
+def family(text, kind='person'):
+    inputs = chapter(text)
+    inputs.identities[1]['attributes'] = {} if kind is None else dict(kind=kind)
+    return inputs
+
+
+def test_address_cannot_promote_to_kinship():
+    inputs = family('铜表称林渡为林叔。')
+    claim = dict(LINK, code='unspecified_kin', excerpt=inputs.raw_text, basis='address')
+    link, = read_relations(dict(relations=[claim]), inputs)
+    assert link['pending_review']
+    assert link['basis'] == 'address'
+
+
+@pytest.mark.parametrize('kind,reason', [(None, 'kind_pending'), ('other', 'review'), ('object', 'review'),
+                                         ('place', 'review'), ('group', 'review'), ('creature', None), ('person', None)])
+def test_unusual_mentor_retains_source_for_review(kind, reason):
+    inputs = family('有意识的铜表收林渡为徒。', kind)
+    claim = dict(LINK, code='mentor', excerpt=inputs.raw_text, reverse=True, basis='story')
+    link, = read_relations(dict(relations=[claim]), inputs)
+    assert link.get('review_reason') == reason
+    assert bool(link.get('pending_review')) == bool(reason)
+    assert (link['source'], link['backward'], link['excerpt']) == ('w', '师从', inputs.raw_text)
+
+
+def test_kinship_precision_needs_support_and_survives_coarse_restatement():
+    inputs = family('林渡是铜表的养父。')
+    parent = dict(LINK, code='parent', excerpt=inputs.raw_text, basis='story', qualifiers={'term': '养父'})
+    kin = dict(LINK, code='unspecified_kin', excerpt=inputs.raw_text, basis='story')
+    detailed, = read_relations(dict(relations=[parent, kin]), inputs)
+    assert detailed['qualifiers'] == {'term': '养父'}
+    assert not detailed.get('pending_review')
+    generic, = read_relations(dict(relations=[kin]), inputs)
+    assert not generic.get('pending_review')
+    for unsupported in [dict(parent, qualifiers={'term': '生父'}), dict(parent, basis=None)]:
+        row, = read_relations(dict(relations=[unsupported]), inputs)
+        assert row['pending_review']
+
+
+def test_partner_and_mentor_canonicalization_and_reversed_claim_review():
+    inputs = family('林渡指导铜表，两人也是合伙人。')
+    mentor = dict(LINK, code='mentor', excerpt=inputs.raw_text, basis='story')
+    partner = dict(mentor, code='partner')
+    inverse = dict(mentor, target='p', source='w')
+    rows = read_relations(dict(relations=[mentor, dict(inverse, reverse=True), partner,
+                                          dict(partner, target='p', source='w')]), inputs)
+    assert [row['code'] for row in rows] == ['mentor', 'partner']
+    inputs.prior['relations'] = rows
+    swapped, = read_relations(dict(relations=[inverse]), inputs)
+    assert swapped['review_reason'] == 'direction'
+    assert swapped['pending_review']
+
+
+def test_changed_type_requires_rechecking_a_previously_ordinary_pair():
+    from app.services.chapters.source_lookup import summarize
+    inputs = family('林渡指导铜表。')
+    claim = dict(LINK, code='mentor', excerpt=inputs.raw_text)
+    data = dict(relations=read_relations(dict(relations=[claim]), inputs),
+                identity_reading=dict(identities=inputs.identities), classifications=inputs.classifications)
+    inputs.identities[1]['attributes']['kind'] = 'object'
+    assert summarize(data, inputs.raw_text)['relations'][0]['needs_review']
+
+
+def test_shared_neighbor_and_repeated_evidence_do_not_create_another_edge():
+    inputs = family('林渡与铜表是亲属，江涛也是铜表的亲属。')
+    start = inputs.raw_text.index('江涛')
+    inputs.identities.append(dict(inputs.identities[0], id='j', name='江涛', excerpt='江涛',
+                                  start=start, end=start + 2))
+    kin = dict(LINK, code='unspecified_kin', excerpt=inputs.raw_text, basis='story')
+    rows = read_relations(dict(relations=[kin, dict(kin, source='j'), kin]), inputs)
+    assert [(row['source'], row['target']) for row in rows] == [('p', 'w'), ('j', 'w')]
+    assert all(not row.get('pending_review') for row in rows)
+
+
+def test_uncertain_affiliation_cannot_confirm_ownership():
+    inputs = chapter('铜表所属与林渡有关。')
+    row, = read_relations(dict(relations=[dict(LINK, excerpt=inputs.raw_text, basis='uncertain')]), inputs)
+    assert row['pending_review']
