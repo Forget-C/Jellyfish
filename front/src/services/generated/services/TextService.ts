@@ -98,20 +98,22 @@ export class TextService {
     }
     /**
      * Read Rejected Repair
-     * 按原章节和本次提交凭据读取越界修复稿，仅供对照。
+     * 按原章节或新建稿和本次提交凭据读取越界修复稿，仅供对照。
      * @returns ApiResponse_RejectedRepairRead_ Successful Response
      * @throws ApiError
      */
     public static readRejectedRepair({
         taskId,
         projectId,
-        chapterId,
         requestId,
+        chapterId,
+        draftId,
     }: {
         taskId: string,
         projectId: string,
-        chapterId: string,
         requestId: string,
+        chapterId?: (string | null),
+        draftId?: (string | null),
     }): CancelablePromise<ApiResponse_RejectedRepairRead_> {
         return __request(OpenAPI, {
             method: 'GET',
@@ -125,6 +127,7 @@ export class TextService {
             query: {
                 'project_id': projectId,
                 'chapter_id': chapterId,
+                'draft_id': draftId,
             },
             errors: {
                 422: `Validation Error`,

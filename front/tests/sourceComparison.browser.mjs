@@ -2,14 +2,15 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const incomplete = process.argv.includes('--incomplete')
-const outside = process.argv.includes('--outside')
+const large = process.argv.includes('--large-rejection')
+const outside = large || process.argv.includes('--outside')
 const long = '雨落在窗上。'.repeat(300)
 const first = '旧站。灯已坏却发光。\n弃用车票。\n别走。\n' + long + '天亮了。'
 const last = '他走到另一侧。'
 const source = ['李哥好。', '', first, '站台。', '别走。', last, '她沉默。'].join('\n')
 const repaired = source.replace('旧站', '新站').replace('却', '不再').replace('弃用车票。\n', '')
   .replace('天亮了。', '天亮。\n汽笛响。').replace(last, '他走到车尾。')
-  .replace('她沉默。', outside ? '她开口。' : '她沉默。')
+  .replace('她沉默。', large ? '她开口。' + '风'.repeat(600) : outside ? '她开口。' : '她沉默。')
 const issues = [first, last, '李哥好。', '她沉默。'].map((excerpt, i) => ({
   excerpt, issue_type: 'fact', classification: ['contradiction', 'ambiguity', 'optional', 'optional'][i],
   description: '核实' + excerpt, suggestion: '核实原意',
@@ -22,7 +23,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
 })
 console.log(output)
 async function check(creating = false) {
-  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const page = await device({ hasTouch: outside, viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   if (!creating) await send(studio + '/chapters', { id: 'review', project_id: 'canvas-project', index: 0, title: '灯下', raw_text: source })
@@ -64,7 +65,6 @@ async function check(creating = false) {
   await intent.fill('指车尾')
   await report.getByLabel('问题3处理意见').fill('沿用称呼')
   const drafts = () => page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('jellyfish:chapter:')))
-  const before = await drafts()
   const receipt = page.waitForResponse(r => r.url().endsWith('/text/optimization/tasks') && r.request().method() === 'POST')
   await button('生成修复建议').click()
   const response = await receipt
@@ -84,6 +84,8 @@ async function check(creating = false) {
     return
   }
   await preview.waitFor({ timeout: 15000 })
+  const before = await drafts()
+  if (outside) assert.ok(!JSON.stringify(before).includes("她开口。"))
   const verify = async () => {
     assert.equal(await preview.getByLabel('修改前').textContent(), source)
     assert.equal(await preview.getByLabel('修改后').textContent(), repaired)
@@ -94,7 +96,7 @@ async function check(creating = false) {
     assert.equal(result.status, 'succeeded')
     assert.deepEqual(result.result, { rejection_reason: 'outside_selection', applicable: false })
     const url = api + '/api/v1/text/optimization/tasks/' + task + '/rejection'
-    const params = { project_id: 'canvas-project', chapter_id: 'review' }
+    const params = { project_id: 'canvas-project', ...(creating ? { draft_id: submitted.draft_id } : { chapter_id: 'review' }) }
     const headers = { 'request-id': submitted.request_id }
     for (const options of [
       { params, headers: { 'request-id': 'wrong' } },
@@ -108,6 +110,14 @@ async function check(creating = false) {
     await verify()
     await report.getByText(/修改超出所选范围，整份建议未应用且不可应用/).waitFor()
     assert.equal(await report.getByRole('button', { name: /应用/ }).count(), 0)
+  }
+  if (large) {
+    await preview.getByText('无法可靠定位变化，请对照两侧全文').waitFor()
+    assert.equal(await preview.locator('mark').count(), 0)
+    assert.equal((await send(controls)).source_calls.length, creating ? 4 : 2)
+    assert.deepEqual(await send(chapter + '/history'), history)
+    assert.equal((await send(chapters)).pagination.total, count)
+    return
   }
   const next = preview.getByRole('button', { name: '下一处' })
   await next.waitFor({ timeout: 3000 })
@@ -129,7 +139,9 @@ async function check(creating = false) {
     await scrollEnd
   }
   if (outside) {
+    assert.match(await preview.getByRole('status').innerText(), /选中范围内/)
     await next.press('Enter')
+    assert.match(await preview.getByRole('status').innerText(), /越界：修改了未选中的内容/)
     assert.equal(await right.locator('mark[aria-current=true]').textContent(), '开口')
   }
   await preview.getByRole("button", { name: "上一处" }).press("Enter")
@@ -138,6 +150,10 @@ async function check(creating = false) {
   const selected = await right.locator('mark[aria-current=true]').textContent()
   await button('返回报告').press('Enter')
   assert.equal(await intent.inputValue(), '指车尾')
+  if (outside) {
+    assert.ok(await report.evaluate(el => el.contains(document.activeElement)))
+    await report.getByText(/修改超出所选范围，整份建议未应用且不可应用/).waitFor()
+  }
   await button('查看修复预览').click()
   assert.equal(await right.locator('mark[aria-current=true]').textContent(), selected)
   assert.equal(await right.evaluate(el => el.scrollTop), position)
@@ -158,6 +174,18 @@ async function check(creating = false) {
     await preview.getByLabel('修改后').scrollIntoViewIfNeeded()
     const left = await preview.getByLabel('修改前').boundingBox()
     const right = await preview.getByLabel('修改后').boundingBox()
+    if (outside && width === 375) {
+      await next.tap()
+      assert.equal(await preview.getByLabel('修改后').locator('mark[aria-current=true]').textContent(), '开口')
+      await preview.getByLabel('修改前').tap()
+      await preview.getByLabel('修改后').tap()
+      assert.equal(await preview.getByLabel('修改前').locator('mark[aria-current=true]').textContent(), '沉默')
+      await preview.getByRole('button', { name: '上一处' }).tap()
+      await button('返回报告').tap()
+      assert.equal(await intent.inputValue(), '指车尾')
+      await button('查看修复预览').tap()
+      assert.equal(await preview.getByLabel('修改后').locator('mark[aria-current=true]').textContent(), '车尾')
+    }
     assert.equal(right.y > left.y + 20, width === 375)
     assert.ok(right.x + right.width <= width, JSON.stringify({ width, left, right }))
   }
@@ -166,6 +194,11 @@ async function check(creating = false) {
     await report.waitFor({ state: 'hidden' })
     assert.deepEqual(await drafts(), before)
     assert.deepEqual(await send(chapter + '/history'), history)
+    assert.equal((await send(chapters)).pagination.total, count)
+    if (creating) {
+      assert.equal((await send(controls)).source_calls.length, 4)
+      return
+    }
     const manual = source + '手写续稿。'
     await page.getByLabel('章节原文', { exact: true }).fill(manual)
     await button('保存').click()
@@ -233,7 +266,7 @@ async function check(creating = false) {
 }
 try {
   await check()
-  if (!outside && !incomplete && !process.argv.includes('--layouts')) await check(true)
+  if (!incomplete && !process.argv.includes('--layouts')) await check(true)
 } finally {
   await cleanup()
 }
