@@ -268,3 +268,11 @@
 - 30.4 sourceComparison 分别用 `--legacy`、`--deleted`，均无旧稿泄漏、替代或重发。删章后中文页面仍显示英文 Chapter not found，返回入口可用。旧库情形仅在本轮临时库移除被拒正文模拟，未用真实旧库。
 - 42.1 sourceComparison 用 `--takeover` 核对实际运行时的接管和意见锁定，返回后单改意见不再套用旧稿。42.4 chapterStopAnalysis 用 `--lost` 模拟取消和查询同时失联，复现并修复重试成功后仍无法编辑，连续查询失败时保护未解除。不带开关的正常停止并创建流程也通过，任务 28d16da600fc44dbadfc74e5430f7760。详见 42 票末。根目录 `corepack pnpm@9.15.9 --dir front run typecheck` 通过。
 - 原阶段统计保留，索引按累计证据更新。前 45 票共 174/195 项通过，含 46 为 179/201。故事 45、48、70、76 补齐，有据 82/95，缺证 13。故事 18 的 31.2 仍缺无权目标。真实账号撤权等仍未验证。
+
+### 修复版 43～45 同版复验
+
+独立树 `8953e34dd`，按 43、44、45 票末命令，使用独立存储及合成数据。以下三组均通过。其后生产代码只拆分 R0916 判断条件、修复 42 新建稿查询重试后未清除旧错误，另有测试及验收记录变化。此处矩阵和独立后端全量结果均不归入后续提交。
+
+- 43 在 MySQL 8.0.39 独立库完成迁移，test_chapter_save_mysql 五项通过，另一库 test_mysql_save_source 一项通过。核实两个线程实际等待锁，回读以应用接口判定，成功响应丢失由传输层模拟。
+- 44 在六个独立 MySQL 空库通过。sourceComparison --replay 三入口均拒绝越界、保护重放，最后手写保存。chapterTaskReceipts 请求 1f9d7f8a 得到同任务 9e2917bb，新受理与复用各一次，实收 8 次。chapterStopAnalysis、chapterLateAnalysis、chapterAnalysis、chapterLocalDrafts 均退出 0。未模拟物理断网、外发后 Worker 崩溃，未取得分析组逐次用量。
+- 45 的 chapter-source-layouts-3Gt3Aw 使用 SQLite 与 Chrome，一轮 40 种布局全部通过。纯色使用模拟触控，渐变使用键盘。已有内容切到创意后创建，未逐格另建已有内容新章，未使用真机。
