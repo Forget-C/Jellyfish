@@ -87,7 +87,10 @@ try {
   const after = await save()
   assert.equal(after.raw_text, raw)
   assert.deepEqual(after.source_identities, [{ ...before.source_identities[0], name: '林工程师' }, before.source_identities[1]])
-  assert.deepEqual(after.understanding.identity_reading, saved.understanding.identity_reading)
+  // 人工增补使全文覆盖待复核，原有自动身份及其称谓仍完整保留。
+  assert.equal(saved.understanding.identity_reading.complete, true)
+  assert.deepEqual(before.understanding.identity_reading, { ...saved.understanding.identity_reading, complete: false })
+  assert.deepEqual(after.understanding.identity_reading, before.understanding.identity_reading)
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
   await button(/初判短章 · 编辑章节/).click()
   await button('故事理解').click()

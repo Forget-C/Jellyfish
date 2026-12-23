@@ -30,7 +30,11 @@ try {
   await button('分析设置').click()
   const accepted = page.waitForResponse(r => r.url().endsWith('/identity-update/analysis/tasks'))
   await button('重新分析全文身份').click({ timeout: 4000 })
-  assert.equal((await accepted).status(), 201)
+  const response = await accepted
+  assert.equal(response.status(), 201)
+  const { task_id } = (await response.json()).data
+  await button('取消分析').waitFor({ state: 'hidden', timeout: 12000 })
+  assert.equal((await send(api + '/api/v1/film/tasks/' + task_id + '/result')).status, 'succeeded')
   await button('分析设置').waitFor({ timeout: 12000 })
   assert.deepEqual(JSON.parse((await calls())[1]).units.map(row => row.text), raw.split('\n'))
   const field = page.getByRole('textbox', { name: '章节原文', exact: true })
