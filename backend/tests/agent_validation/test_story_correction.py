@@ -19,7 +19,7 @@ def transfer():
     return body, owner
 
 
-def edit(request, participant):
+def edit(request, participant, **options):
     receipt = feedback(request, 'submit_events')
     issue, = receipt['issues']
     assert issue['position'] == [1, 0, 0] and issue['source'] == [8, 22]
@@ -28,7 +28,7 @@ def edit(request, participant):
     assert issue['allowed'] == ['关系', '有依据的事件角色']
     assert receipt['events'][1]['excerpt'] == '林渡把工程师的眼镜递给阿旧。'
     ref = next(k for k, v in receipt['refs'].items() if v == [1, 0, 'event'])
-    return call('edit_event', request='owner', ref=ref, add='participants', value=participant)
+    return call('edit_event', request='owner', ref=ref, add='participants', value=participant, **options)
 
 
 def correct_story(change=None, extra=(), basis=None):
