@@ -588,6 +588,7 @@ try {
   await create.getByRole('alert').getByText('章节创建失败').waitFor()
   assert.equal(await create.getByRole('textbox', { name: '章节名称', exact: true }).inputValue(), '核对后的新章节')
   assert.equal(await source.inputValue(), '她推开门。')
+  await page.getByRole('button', { name: '核实创建结果', exact: true }).click()
   failCreate = false
   await create.getByRole('button', { name: '创建并继续', exact: true }).click()
   await page.waitForURL(url => url.searchParams.get('canvases') === writes.at(-1).id)

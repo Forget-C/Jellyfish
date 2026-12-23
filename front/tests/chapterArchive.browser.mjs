@@ -130,6 +130,7 @@ try {
   assert.ok(!final.items.some(item => item.title === '后记'))
   assert.deepEqual(await history(), fourth)
 
+  await page.getByRole('button', { name: '核实创建结果', exact: true }).click()
   const retry = await submit(true, 201)
   const created = (await retry.json()).data
   assert.equal(created.id, failed.request().postDataJSON().id)
