@@ -120,6 +120,7 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
     return [{ before, linked: !applicable.includes(before), state: { before: describe(before), after: describe(after) } }]
   }))
   return <>
+    <strong>{t('全部指代')} · {rows.length}</strong>
     <Space wrap>
       <Button disabled={disabled || !selected.length} onClick={() => setPreview({})}>{t('确认已选位置')}</Button>
       <Button disabled={disabled || !selected.length} onClick={() => setPreview({ exclude: true })}>{t('排除已选指向')}</Button>
