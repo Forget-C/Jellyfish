@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'early-creation-', port: 16106, apiPort: 17106, env: {},
 })
 try {
-  const page = await device()
+  const page = await device({ hasTouch: true })
   const { send } = storyboardRequests(page)
+  await send(api + '/api/v1/llm/model-settings', { default_text_model_id: null }, 'PUT')
   const project = 'canvas-project'
   const url = origin + '/projects/' + project + '?tab=chapters'
   const button = name => page.getByRole('button', { name, exact: true })
@@ -34,12 +35,12 @@ try {
     await choose(creative ? '已有章节内容' : '从创意开始')
     assert.equal(await textbox('章节原文').inputValue(), body)
     await choose(mode)
-    await button('原文理解').click()
+    await button('故事理解').click()
     await page.reload()
     await start()
     await button('续写 · ' + title).click()
     await textbox('章节名称').waitFor()
-    assert.equal(await button('原文理解').getAttribute('aria-pressed'), 'true')
+    assert.equal(await button('故事理解').getAttribute('aria-pressed'), 'true')
     if (compact) assert.equal(await button('结果').getAttribute('aria-pressed'), 'true')
     await button('编辑原文').click()
     assert.equal(await textbox('章节原文').inputValue(), body)
@@ -52,7 +53,26 @@ try {
       assert.equal(await textbox('最初创意').inputValue(), '雨夜')
       assert.equal(await textbox('章节原文').inputValue(), body)
     }
-    if (body) await button('原文理解').click()
+    if (compact) {
+      const raw = textbox('章节原文')
+      const draft = body + '\n他来了。'.repeat(120)
+      await raw.fill(draft)
+      await raw.evaluate(field => {
+        field.setSelectionRange(250, 254)
+        field.scrollTop = 1000
+      })
+      const position = () => raw.evaluate(field => [field.selectionStart, field.selectionEnd, field.scrollTop])
+      const before = await position()
+      assert.ok(before[2] > 0)
+      await button('故事理解').tap()
+      await button('原文').tap()
+      assert.equal(await raw.inputValue(), draft)
+      assert.deepEqual(await position(), before)
+      await button('编辑原文').tap()
+      assert.deepEqual(await position(), before)
+      await raw.fill(body)
+    }
+    if (body) await button('故事理解').click()
     if (compact) await button('原文').click()
     assert.equal(await textbox('章节名称').inputValue(), title)
     assert.equal(await textbox('章节原文').inputValue(), body)

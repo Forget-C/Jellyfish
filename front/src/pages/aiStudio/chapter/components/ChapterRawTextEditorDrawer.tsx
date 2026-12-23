@@ -508,6 +508,7 @@ function ChapterEditor({
 
   const [savedRawText, setSavedRawText] = useState('')
   const [savedCondensedText, setSavedCondensedText] = useState('')
+  const [showHelp, setShowHelp] = useState(false)
   const [showMarks, setShowMarks] = useState(false)
   const marks = useRef<HTMLSpanElement>(null)
   const syncMarks = useCallback(() => {
@@ -2000,7 +2001,10 @@ function ChapterEditor({
             <Button aria-pressed={!understanding} type={understanding ? 'text' : 'primary'}
               onClick={() => { setUnderstanding(false); switchPane('body') }}>{uiText("编辑原文")}</Button>
             <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
-              onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("原文理解")}</Button>
+              onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("故事理解")}</Button>
+            <Button type="link" aria-expanded={showHelp} onClick={() => setShowHelp(value => !value)}>
+              {uiText("功能说明")}
+            </Button>
             <span role="status">{saveStatus}</span>
             {understanding && undoChange && <Button disabled={actionsLoading || analysisBusy || !!conflict || !!pending} onClick={() => {
               if (undoChange.kind !== 'references') {
@@ -2021,6 +2025,11 @@ function ChapterEditor({
               {uiText("显示分类标记")}
             </Checkbox>}
           </Space>
+          {showHelp && <div className="chapter-editor-meta">
+            <p>{uiText("分析原文会标注内容用途、故事身份和指代，不改写正文。")}</p>
+            <p>{uiText("一致性检查会查找原文中的矛盾。异常修复会为选中的问题生成修改建议。")}</p>
+            <p>{uiText("智能精简会生成更短的候选稿。修复稿和精简稿都要由你决定是否应用。")}</p>
+          </div>}
           <div ref={layout} className="chapter-editor-layout" data-pane={pane}>
             {understanding && <div className="chapter-editor-pane-switch">
               <Button aria-label={uiText("原文")} aria-pressed={pane === 'body'} onClick={() => switchPane('body')}>{uiText("原文")}</Button>

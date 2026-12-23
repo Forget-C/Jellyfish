@@ -34,7 +34,7 @@ try {
   await page.getByRole('button', { name: /面具 · 编辑章节/ }).click()
   await button('分析原文').click()
   await page.getByText('理解尚未保存').waitFor()
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('故事身份').click()
   const summary = page.locator('details').filter({ hasText: '戴面具' }).first()
   await summary.getByText('林渡 · 制服男 · 窗边人').waitFor()

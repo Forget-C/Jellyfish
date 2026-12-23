@@ -110,7 +110,7 @@ try {
   assert.ok(visitor.ok(), await visitor.text())
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
   await button(/访客 · 编辑章节/).click()
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('故事身份').click()
   await button('合并身份').first().click()
   await field('调整理由').fill('确认是同一位访客')
