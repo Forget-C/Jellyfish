@@ -8,6 +8,7 @@ import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { WorkspaceDrafts, useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { ProjectContentToolbar } from '../ProjectContentToolbar'
 import { AliasContext, conditions, StoryAliases } from './StoryAliases'
+import { StoryRoles } from './StoryRoles'
 import { StorySearch } from './StorySearch'
 import { KindPreview, StoryAttributes, statements, type Definitions } from './StoryAttributes'
 import './story.css'
@@ -104,7 +105,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
     }
   }
 
-  const dirty = !!draft && (JSON.stringify(draft.alias_conditions) !== JSON.stringify(conditions(selected))
+  const dirty = !!draft && (!!draft.role || JSON.stringify(draft.alias_conditions) !== JSON.stringify(conditions(selected))
     || JSON.stringify(values) !== JSON.stringify(selected?.attributes ?? { display_name: '', kind: null })
     || JSON.stringify(draft.statements ?? {}) !== JSON.stringify(selected?.statements ?? {}))
   const transition = useWorkspaceDraft({ name: t('故事资料'), dirty, busy: saving, save, discard: () => open(selected) })
@@ -164,6 +165,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
         })}
         <StoryAliases draft={draft} change={setDraft} />
         <StoryAttributes key={draft.identity_id + kind} draft={draft} definitions={definitions} update={setDraft} />
+        {selected && <StoryRoles identity={selected} draft={draft} change={setDraft} />}
         <Button type="primary" aria-label={t('保存设定')} loading={saving} disabled={!dirty} onClick={() => void save()}>{t('保存设定')}</Button>
         {selected && <details><summary>{t('已保存的创作者决定')}</summary>
           {selected.facts.map(fact => <p key={fact.id}>{t(labels[fact.field] ?? definitions[fact.field]?.label ?? fact.field)} · {

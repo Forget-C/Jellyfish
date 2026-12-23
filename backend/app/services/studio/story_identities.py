@@ -11,9 +11,11 @@ from app.schemas.studio.story_search import StorySearchBatch, CandidateResults
 from app.services.studio.story_search import candidates
 from app.core.story_attributes import attributes
 from app.models import Project, StoryDecision
-from app.schemas.studio.story_identities import AliasCondition, StoryFact, StoryIdentity, StoryList, StoryQuery, StoryWrite
 from app.schemas.studio.story_relations import DirectRelations, RelationWrite, StoryRelation
 from app.services.studio.story_relations import direct, write_relation
+from app.schemas.studio.story_identities import (
+    AliasCondition, RoleWrite, StoryFact, StoryIdentity, StoryList, StoryQuery, StoryRole, StoryWrite,
+)
 
 
 class ProjectStoryGraphReader(Protocol):
@@ -110,8 +112,8 @@ class ProjectStoryGraph:
             target = original.id if original.revision > 1 else None
             conditions = change.alias_conditions or [AliasCondition()] * len(change.attributes.get("aliases", []))
             same_values = original.attributes == change.attributes and original.statements == change.statements
-            if (alias_conditions(original) != conditions or not same_values
-                    or original.dispositions != change.dispositions
+            same_edits = original_role_change(original) == change.role and original.dispositions == change.dispositions
+            if (alias_conditions(original) != conditions or not same_values or not same_edits
                     or original.revision != change.expected_revision + 1
                     or target != (str(change.identity_id) if change.identity_id else None)):
                 raise HTTPException(409, "请求标识已用于其他设定")
@@ -132,6 +134,17 @@ class ProjectStoryGraph:
                                   identity_id=identity_id, revision=receipt.revision, receipt=receipt.model_dump()))
         await self.db.flush()
         return receipt
+
+
+def original_role_change(receipt: StoryIdentity) -> RoleWrite | None:
+    """Recover the submitted edit for replay, excluding the generated id on creation."""
+    for role in receipt.roles:
+        if role.decision_id == receipt.request_id:
+            fields = role.model_dump(include=set(RoleWrite.model_fields))
+            if role.created_by_decision == receipt.request_id:
+                fields.pop("id")
+            return RoleWrite(**fields)
+    return None
 
 
 def alias_conditions(item: StoryIdentity):
@@ -199,4 +212,21 @@ def build_receipt(project_id: str, identity_id: str, change: StoryWrite, previou
             ))
     return StoryIdentity(project_id=project_id, id=identity_id, revision=change.expected_revision + 1,
                          request_id=decision_id, attributes=change.attributes, facts=facts,
-                         statements=change.statements, dispositions=change.dispositions)
+                         statements=change.statements, dispositions=change.dispositions,
+                         roles=updated_roles(identity_id, change, previous))
+
+
+def updated_roles(identity_id: str, change: StoryWrite, previous: StoryIdentity | None):
+    """An identity edit never infers a stage or changes an existing stage decision."""
+    roles = list(previous.roles) if previous else []
+    if change.role:
+        decision = str(change.request_id)
+        if change.role.id:
+            for index, existing in enumerate(roles):
+                if existing.id == change.role.id:
+                    roles[index] = existing.model_copy(update={**change.role.model_dump(), "decision_id": decision})
+                    return roles
+            raise HTTPException(404, "该身份下不存在此故事角色")
+        roles.append(StoryRole(**change.role.model_dump(exclude={"id"}), id=str(uuid4()),
+                               identity_id=identity_id, decision_id=decision, created_by_decision=decision))
+    return roles

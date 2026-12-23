@@ -23,6 +23,29 @@ class AliasCondition(BaseModel):
     note: ShortText | None = None
 
 
+class RoleWrite(BaseModel):
+    """Omit id to make the implicit stage explicit or add a further stage."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: ShortText | None = None
+    name: ShortText
+    identification: ShortText | None = None
+    stage: ShortText
+    plot_scope: ShortText | None = None
+    traits: list[ShortText] = Field(default_factory=list)
+    evidence: ShortText
+    confirmation: Literal["pending", "confirmed"]
+
+
+class StoryRole(RoleWrite):
+    """A stage is owned by one identity. Its confirmation covers only this stage."""
+
+    id: str
+    identity_id: str
+    decision_id: str
+    created_by_decision: str
+
+
 class StoryWrite(BaseModel):
     """Create with revision zero, or submit the complete edited setting."""
 
@@ -32,6 +55,7 @@ class StoryWrite(BaseModel):
     identity_id: UUID | None = None
     attributes: dict[str, str | list[str] | None]
 
+    role: RoleWrite | None = None
     alias_conditions: list[AliasCondition] | None = None
     dispositions: dict[str, str] = Field(default_factory=dict)
     statements: dict[str, list[Statement]] = Field(default_factory=dict)
@@ -91,6 +115,7 @@ class StoryIdentity(BaseModel):
     facts: list[StoryFact]
     dispositions: dict[str, str] = Field(default_factory=dict)
     statements: dict[str, list[Statement]] = Field(default_factory=dict)
+    roles: list[StoryRole] = Field(default_factory=list)
 
 
 class StoryList(BaseModel):

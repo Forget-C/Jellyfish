@@ -244,3 +244,49 @@ async def test_append_identification_keeps_original_decisions(studio):
     after = (await client.post(path, json=change)).raise_for_status().json()['data']
     assert set(next(f for f in after['facts'] if f['field'] == 'identification')['sources']) == {
         first['request_id'], add['request_id']}
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_story_roles_share_identity_but_confirm_independently(studio):
+    client, _ = studio
+    path = await project(client)
+    identity = (await client.post(path, json=create())).raise_for_status().json()['data']
+    assert identity['roles'] == []
+    youth = {'name': '青年林渡', 'stage': '青年', 'evidence': '渡口设定', 'confirmation': 'confirmed'}
+    command = {**create(), 'identity_id': identity['id'], 'expected_revision': 1, 'role': youth}
+    first = (await client.post(path, json=command)).raise_for_status().json()['data']
+    assert first['facts'] == identity['facts']
+    role = first['roles'][0]
+    assert role['identity_id'] == identity['id']
+    assert role['decision_id'] == command['request_id']
+    elder = {**youth, 'name': '老年林渡', 'stage': '老年', 'confirmation': 'pending'}
+    second = {**command, 'request_id': str(uuid4()), 'expected_revision': 2, 'role': elder}
+    current = (await client.post(path, json=second)).raise_for_status().json()['data']
+    assert current['roles'][0] == role
+    assert current['roles'][1]['confirmation'] == 'pending'
+    assert (await client.get(path)).json()['data']['items'] == [current]
+    assert (await client.post(path, json=command)).json()['data'] == first
+    assert (await client.post(path, json={**command, 'role': elder})).status_code == 409
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_role_edit_keeps_reference_and_rejects_foreign_owner(studio):
+    client, _ = studio
+    path = await project(client)
+    role = {'name': '青年林渡', 'stage': '青年', 'evidence': '渡口设定', 'confirmation': 'pending'}
+    original = (await client.post(path, json={**create(), 'role': role})).raise_for_status().json()['data']
+    reference = original['roles'][0]['id']
+    edit = {**role, 'id': reference, 'name': '小林', 'confirmation': 'confirmed'}
+    command = {**create(), 'expected_revision': 1, 'identity_id': original['id'], 'role': edit}
+    renamed = (await client.post(path, json=command)).raise_for_status().json()['data']
+    assert [(r['id'], r['name']) for r in renamed['roles']] == [(reference, '小林')]
+    assert (await client.post(path, json=command)).json()['data'] == renamed
+    for target in (path, await project(client)):
+        other = (await client.post(target, json=create())).raise_for_status().json()['data']
+        invalid = {**command, 'request_id': str(uuid4()), 'identity_id': other['id']}
+        assert (await client.post(target, json=invalid)).status_code == 404
+        assert (await client.get(target + '/' + other['id'])).json()['data'] == other
+    for invalid in ({'stage': ' '}, {'identity_id': original['id']}, {'confirmation': 'default'}, {'traits': ['']}):
+        assert (await client.post(path, json={**create(), 'role': {**role, **invalid}})).status_code == 422

@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { StoryFact } from './StoryFact';
+import type { StoryRole } from './StoryRole';
 /**
  * The receipt also serves as the detail read model.
  */
@@ -15,4 +16,5 @@ export type StoryIdentity = {
     facts: Array<StoryFact>;
     dispositions?: Record<string, string>;
     statements?: Record<string, Array<'affirmed' | 'denied' | 'disputed'>>;
+    roles?: Array<StoryRole>;
 };
