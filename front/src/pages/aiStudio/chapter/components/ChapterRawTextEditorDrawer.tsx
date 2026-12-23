@@ -664,7 +664,7 @@ function ChapterEditor({
   const applyOptimizeResult = useCallback(async (taskId: string) => {
     setReadingOptimize(true)
     await handleTaskResultSafely(taskId, {
-      readErrorMessage: uiText("无法读取完整修复稿，建议未应用"),
+      readErrorMessage: uiText("无法读取完整修复稿，建议未应用。请返回原检查报告核对。"),
       failedFallbackMessage: uiText("一键优化失败"),
       onSucceeded: async (resultValue) => {
         const result = resultValue as Record<string, any>
@@ -696,8 +696,8 @@ function ChapterEditor({
         message.error(errorMessage)
       },
       onReadError: () => {
-        setSourceTaskError(uiText("无法读取完整修复稿，建议未应用"))
-        message.error(uiText("无法读取完整修复稿，建议未应用"))
+        setSourceTaskError(uiText("无法读取完整修复稿，建议未应用。请返回原检查报告核对。"))
+        message.error(uiText("无法读取完整修复稿，建议未应用。请返回原检查报告核对。"))
       },
     }).finally(() => setReadingOptimize(false))
   }, [uiText, chapterId, draftId, projectId, local, sourceTask])

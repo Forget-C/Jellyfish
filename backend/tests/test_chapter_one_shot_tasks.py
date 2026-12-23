@@ -18,6 +18,7 @@ from app.core.db import Base
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio import Chapter, Project
+from app.models.task import Task
 from app.task_worker import TaskWorker
 from tests.chapter_save import save_chapter
 from tests.one_shot_cutover import cutover_client
@@ -268,6 +269,40 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
                   {"draft_id": "chapter"} if chapter_id else {"chapter_id": "chapter"}]:
         response = await client.get(path, params={"project_id": "project", **wrong}, headers=headers)
         assert response.status_code == 404
+
+    # 模拟旧任务丢失冻结依据。无法还原本轮范围时，即使持有原凭据也不得下发正文。
+    async with sessions.begin() as db:
+        row = await db.get(Task, invalid_id)
+        old_result = row.result
+        row.result = {**old_result, "rejection_reason": None}
+    detail = await client.get(f"/api/v1/film/tasks/{invalid_id}/result")
+    assert detail.status_code == 200
+    assert text not in detail.text and "天晴了" not in detail.text
+    async with sessions.begin() as db:
+        row = await db.get(Task, invalid_id)
+        row.result = old_result
+        snapshot = row.input_snapshot
+        inputs = snapshot["agent_input"]
+        row.input_snapshot = {**snapshot, "agent_input": {
+            **inputs, "consistency": {**inputs["consistency"], "source_version": "lost"}}}
+
+    async def assert_unavailable():
+        unavailable = await client.get(path, params={"project_id": "project", **owner}, headers=headers)
+        assert unavailable.status_code == 404
+        assert text not in unavailable.text and "天晴了" not in unavailable.text
+
+    await assert_unavailable()
+    async with sessions.begin() as db:
+        row = await db.get(Task, invalid_id)
+        row.input_snapshot = snapshot
+        row.result = {**old_result, "rejected_text": None}
+    await assert_unavailable()
+    if chapter_id:
+        async with sessions.begin() as db:
+            row = await db.get(Task, invalid_id)
+            row.result = old_result
+            await db.delete(await db.get(Chapter, chapter_id))
+        await assert_unavailable()
 
 
 @pytest.mark.asyncio

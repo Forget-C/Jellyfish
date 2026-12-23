@@ -1325,10 +1325,17 @@ class HarnessProvider(BaseChatModel):
                     'args': {'issue': 0, 'question': '前门的镜头使用固定机位吗？', 'suggestion': '保持原地，固定机位切近'}}])
             return ChatResult(generations=[ChatGeneration(message=message)])
         response = self._controlled.invoke(messages, **kwargs)
+        metadata = {}
+        if os.getenv("CANVAS_TEST_SOURCE_REVIEW") and messages[1].content.startswith("## 一致性检查结果"):
+            deadline = monotonic() + 20
+            while control.get("report_mode") == "hold-repair" and monotonic() < deadline:
+                sleep(.03)
+            if control.get("report_mode") == "truncate-repair":
+                metadata["finish_reason"] = "length"
         usage = control.get('budget_usage') if control.get('budget_usage') and 'prompt_unit' in json.loads(messages[1].content) else None
         if fixture := os.getenv('CANVAS_TEST_SOURCE_USAGE'):
             usage = json.loads(fixture)
-        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=response.content, usage_metadata=usage))])
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=response.content, usage_metadata=usage, response_metadata=metadata))])
 
 
 def controlled_model(**params):

@@ -17,7 +17,7 @@ from app.models.llm import ModelSettings
 from app.models.studio import Chapter, Project
 from app.models.task import Task
 from app.schemas.source_explanations import SourceExplanation, SourceClassification, SourceIdentity
-from app.schemas.skills.script_processing import RejectedRepairRead
+from app.schemas.skills.script_processing import CheckedRepair, RejectedRepairRead
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.services.chapters.explanations import validate_explanations
 from app.services.chapters.script_operations import repair_scope, validate_repair_input
@@ -195,17 +195,22 @@ async def rejected_repair(
     task = await db.scalar(query)
     if not task or task.input_snapshot.get("agent_request_id") != request_id:
         raise HTTPException(404, detail="Task not found")
-    result = task.result or {}
-    source = task.input_snapshot.get("agent_input", {}).get("script_text")
-    if (not source or result.get("rejection_reason") != "outside_selection" or result.get("source_text") != source
-            or not result.get("rejected_text") or result.get("optimized_script_text")):
-        raise HTTPException(404, detail="Task not found")
     try:
-        issues = task.input_snapshot["agent_input"]["consistency"]["issues"]
-        scope = repair_scope(source, issues)
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        inputs = ChapterRepairInput.model_validate(task.input_snapshot["agent_input"]).model_dump(mode="json")
+        result = CheckedRepair.model_validate(task.result)
+        source, basis = inputs["script_text"], inputs["consistency"]
+        validate_repair_input(source, basis, inputs["source_explanations"])
+        scope = repair_scope(source, basis["issues"])
+    except (HTTPException, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise HTTPException(404, detail="Task not found") from exc
-    return RejectedRepairRead(source_text=source, rejected_text=result["rejected_text"],
+    versions = ("review_version", "policy_version", "explanation_version")
+    if (result.rejection_reason != "outside_selection" or result.source_text != source
+            or result.optimized_script_text or any(getattr(result, key) != basis[key] for key in versions)):
+        raise HTTPException(404, detail="Task not found")
+    rejected = result.rejected_text
+    if not rejected or not rejected.strip() or "\x00" in rejected or scope.allows(rejected):
+        raise HTTPException(404, detail="Task not found")
+    return RejectedRepairRead(source_text=source, rejected_text=rejected,
                               selected_ranges=[SourceSpan(start=a, end=b) for a, b in scope.writable],
                               rejection_reason="outside_selection")
 
