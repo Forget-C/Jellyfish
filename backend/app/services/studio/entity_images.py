@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException
+
+from app.services.studio.asset_access import require_asset_image, require_asset_scope
 from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +37,7 @@ async def list_entity_images_paginated(
     if parent is None:
         raise HTTPException(status_code=404, detail=entity_not_found(spec.model.__name__))
 
+    await require_asset_scope(db, parent.project_id, "read")
     id_field = getattr(spec.image_model, spec.id_field)
     stmt = select(spec.image_model).where(id_field == entity_id)
     stmt = apply_order(
@@ -64,9 +67,10 @@ async def create_entity_image(
     if parent is None:
         raise HTTPException(status_code=404, detail=entity_not_found(spec.model.__name__))
 
+    await require_asset_scope(db, parent.project_id, "update")
     parsed = _parse_image_body(spec.image_create_model, body).model_dump()
     if parsed.get("file_id") is not None:
-        await require_available_file(db, file_id=parsed["file_id"], expected_type="image")
+        parsed["file_id"] = (await require_asset_image(db, parent.project_id, parsed["file_id"])).id
     obj = spec.image_model(**{spec.id_field: entity_id, **parsed})
     db.add(obj)
     await db.flush()
@@ -89,7 +93,10 @@ async def update_entity_image(
     """保存实体图片，锁定新增文件引用以避免采用正在删除的内容。"""
     entity_type_norm = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type_norm)
-    await db.scalar(select(spec.model).where(spec.model.id == entity_id).with_for_update())
+    parent = await db.scalar(select(spec.model).where(spec.model.id == entity_id).with_for_update())
+    if parent is None:
+        raise HTTPException(404, "对象不存在")
+    await require_asset_scope(db, parent.project_id, "update")
     obj = await db.get(spec.image_model, image_id)
     if obj is None or getattr(obj, spec.id_field) != entity_id:
         raise HTTPException(status_code=404, detail=entity_not_found(spec.image_model.__name__))
@@ -104,7 +111,7 @@ async def update_entity_image(
         await require_available_file(db, file_id=body.get("file_id", obj.file_id), expected_type="image")
     update_data = _parse_image_body(spec.image_update_model, body).model_dump(exclude_unset=True)
     if update_data.get("file_id") is not None:
-        await require_available_file(db, file_id=update_data["file_id"], expected_type="image")
+        update_data["file_id"] = (await require_asset_image(db, parent.project_id, update_data["file_id"])).id
     if obj.file_id and "file_id" in update_data and update_data["file_id"] != obj.file_id:
         await require_no_saved_references(db, {"source_kind": normalize_entity_type(entity_type), "source_id": getattr(obj, spec.id_field), "source_image_id": image_id},
                                           label="来源图片")
@@ -130,7 +137,10 @@ async def delete_entity_image(
     image_id: int,
 ) -> None:
     spec = entity_spec(entity_type)
-    await db.scalar(select(spec.model).where(spec.model.id == entity_id).with_for_update())
+    parent = await db.scalar(select(spec.model).where(spec.model.id == entity_id).with_for_update())
+    if parent is None:
+        raise HTTPException(404, "对象不存在")
+    await require_asset_scope(db, parent.project_id, "update")
     obj = await db.get(spec.image_model, image_id)
     if obj is None or getattr(obj, spec.id_field) != entity_id:
         return

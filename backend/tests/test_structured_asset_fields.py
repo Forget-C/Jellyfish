@@ -3,9 +3,11 @@
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.db import Base
+from app.core.identity import SingleUserIdentityProvider
+from app.core.tenant_access import TenantAccess
 from app.models.studio import Actor, Scene, Prop, Costume
 from app.schemas.studio.cast import ActorCreate, ActorUpdate
 from app.schemas.studio.assets import SceneCreate, PropCreate, CostumeCreate
@@ -49,7 +51,7 @@ async def test_crud_description_search_and_patch(kind, model, facts, expected):
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+        async with TenantAccess(await SingleUserIdentityProvider().current(), engine).session() as db:
             payload = await create_entity(db, entity_type=kind, body={
                 "id": "asset", "name": "测试", "supplementary_info": "不要文字", **facts,
             })

@@ -28,11 +28,11 @@ async def test_asset_library_search_and_stable_pagination(monkeypatch):
         timestamp = datetime(2026, 1, 1, tzinfo=UTC)
         async with sessions.begin() as session:
             session.add_all([
-                Actor(id="c", name="机场演员", style="真人都市", updated_at=timestamp),
-                Actor(id="b", name="其他演员", style="真人都市", updated_at=timestamp),
-                Actor(id="a", name="普通演员", style="真人都市", updated_at=timestamp,
+                Actor(tenant_id="default", id="c", name="机场演员", style="真人都市", updated_at=timestamp),
+                Actor(tenant_id="default", id="b", name="其他演员", style="真人都市", updated_at=timestamp),
+                Actor(tenant_id="default", id="a", name="普通演员", style="真人都市", updated_at=timestamp,
                       supplementary_info="机场旅客"),
-                Scene(id="scene", name="机场场景", style="真人都市"),
+                Scene(tenant_id="default", id="scene", name="机场场景", style="真人都市"),
             ])
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
