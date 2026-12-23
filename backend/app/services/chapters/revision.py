@@ -89,6 +89,9 @@ def relocate(data, before, after):
             item['evidence'] = [local_fact(cite) for cite in row['evidence']]
             if any(cite.get('needs_review') for cite in item['evidence']):
                 item['needs_review'] = True
+        for key in ('roles', 'role_questions'):
+            if row.get(key):
+                item[key] = [local_fact(cite) for cite in row[key]]
         if row.get('aliases'):
             item['aliases'] = [local_fact(alias) for alias in row['aliases']]
         if row.get('references'):

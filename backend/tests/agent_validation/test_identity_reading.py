@@ -137,3 +137,38 @@ def test_isolated_pronoun_is_a_question_even_if_model_supplies_a_name(guesses_na
         assert not reading['identities'] and not reading['complete']
         question, = reading['questions']
         assert question['excerpt'] == '他' and question['start'] == 0 and question['reason']
+
+def test_roles_keep_ids_and_reject_missing_or_invalid_sources():
+    assert not (BACKEND / '.env').exists()
+    young = dict(unit=1, excerpt='青年林渡', name='青年', scope='穿越前', reason='过去来客')
+    old = dict(unit=2, excerpt='老年林渡', name='老年', scope='穿越后', reason='未来来客')
+    lin = dict(name='林渡', unit=1, excerpt='青年林渡', attributes=dict(kind='person'), reason='跨时相见')
+    replies = [(json.dumps(dict(identities=[dict(lin, roles=roles)])), 'stop')
+               for roles in ([young, old], [young, old], [young], [young, dict(old, unit=1)], [young, young],
+                             [dict(young, traits=["手杖"]), old])]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text='青年林渡穿越。\n老年林渡迎接过去的自己。', expected_basis_version=read()['basis_version'])).raise_for_status()
+        worker = launch()
+        followup = {}
+        for index in range(len(replies)):
+            accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version'], **followup))
+            task = execute(client, worker, accepted)
+            followup = dict(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id']))
+            if index == 0:
+                assert task['status'] == 'succeeded'
+                original = read()['understanding']['identity_reading']
+                roles = original['identities'][0]['roles']
+                assert len({r['id'] for r in roles}) == 2
+                assert all(r['source'] == 'automatic' for r in roles)
+            elif index == 1:
+                assert task['status'] == 'succeeded' and task['result']['applied']
+                assert read()['understanding']['identity_reading'] == original
+            else:
+                assert task['status'] == 'failed' or not task['result']['identity_reading']['complete'], index
+                assert read()['understanding']['identity_reading'] == original
+        assert len(receipts) == len(replies)
