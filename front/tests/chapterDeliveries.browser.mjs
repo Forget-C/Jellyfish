@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+
+const raw = '林渡把钥匙交给江涛，林渡把眼镜交给阿旧。江涛把钥匙交给阿旧。阿旧把钥匙和眼镜一并交还林渡。林渡抛来钥匙，江涛接住；林渡抛来眼镜，江涛没有接住。阿旧与江涛共同搬运柜门。'
+const identities = ['林渡', '钥匙', '江涛', '眼镜', '阿旧', '柜门'].map((name, i) => ({
+  unit: 1, name, excerpt: ['林渡把钥匙交给江涛', '钥匙交给江涛', '交给江涛', '眼镜交给阿旧', '眼镜交给阿旧', '柜门'][i],
+  reason: '直接出现', attributes: { kind: [1, 3, 5].includes(i) ? 'object' : 'person' },
+}))
+const quote = excerpt => ({ start: raw.indexOf(excerpt), excerpt })
+const event = (excerpt, action, roles = {}) => ({
+  ...quote(excerpt), action, nature: '实际发生', layer: '现实', story_time: '待定', audience: '可见',
+  participants: Object.entries(roles).map(([word, role]) => ({
+    identity_id: identities.findIndex(item => item.name === word), role,
+    start: raw.indexOf(excerpt) + excerpt.indexOf(word), excerpt: word,
+  })),
+})
+const references = identities.slice(0, 5).flatMap(({ name, excerpt }, i) =>
+  Array.from(raw.matchAll(new RegExp(name, 'g')), (_, n) => ({
+    excerpt: name, occurrence: n + 1, role: '提及', targets: [i], certainty: '已确定',
+    reason: '原称谓重现', evidence: [excerpt],
+  })))
+const delivery = (excerpt, action, result, giver, recipient, ...items) => ({
+  ...event(excerpt, action, { [recipient]: '接收方', ...Object.fromEntries(items.map(name => [name, '被递交物'])), [giver]: '递交者' }),
+  outcome: { excerpt: result, start: raw.indexOf(excerpt) + excerpt.indexOf(result) },
+})
+const events = [
+  delivery('林渡把钥匙交给江涛', '交给', '交给江涛', '林渡', '江涛', '钥匙'),
+  delivery('林渡把眼镜交给阿旧', '交给', '交给阿旧', '林渡', '阿旧', '眼镜'),
+  delivery('江涛把钥匙交给阿旧', '交给', '交给阿旧', '江涛', '阿旧', '钥匙'),
+  delivery('阿旧把钥匙和眼镜一并交还林渡', '交还', '一并交还林渡', '阿旧', '林渡', '眼镜', '钥匙'),
+  delivery('林渡抛来钥匙，江涛接住', '抛来', '接住', '林渡', '江涛', '钥匙'),
+  delivery('林渡抛来眼镜，江涛没有接住', '抛来', '没有接住', '林渡', '江涛', '眼镜'),
+  event('阿旧与江涛共同搬运柜门', '搬运', { 江涛: '搬运者', 柜门: '搬运物', 阿旧: '搬运者' }),
+]
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'chapter-deliveries-', port: 15313, apiPort: 18313,
+  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+    CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
+    CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }) },
+})
+try {
+  const page = await device()
+  const { send } = storyboardRequests(page)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const url = origin + '/projects/canvas-project?tab=chapters'
+  await page.goto(url)
+  await button(/新建章节/).click()
+  await page.getByRole('radio', { name: '已有章节内容' }).check()
+  await page.getByRole('textbox', { name: '章节名称', exact: true }).fill('多物件交接')
+  await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(raw)
+  const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
+  await button('创建并继续').click()
+  const chapter = studio + '/chapters/' + (await (await created).json()).data.id
+  const open = async () => {
+    await page.goto(url)
+    await button(/多物件交接 · 编辑章节/).click()
+    await button('故事理解').click()
+  }
+  const analyze = async name => {
+    if (!await button(name).isVisible()) await button('分析设置').click()
+    const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
+    await button(name).click()
+    const task = (await (await receipt).json()).data.task_id
+    await button('取消分析').waitFor({ state: 'hidden' })
+    const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
+    assert.equal(result.status, 'succeeded', result.error)
+    return result.result
+  }
+  await open()
+  await button('内容分类').click()
+  await analyze('仅内容分类')
+  await button('故事身份').click()
+  await analyze('仅全文身份')
+  await button('自动身份 6').waitFor()
+  await analyze('逐处指代')
+  const { events: rows } = await analyze('分析剧情事实')
+  assert.equal(rows.length, 7, JSON.stringify(rows.map(row => row.excerpt)))
+  await button('剧情事实').click()
+  const recipients = rows.slice(0, 4).map(row => {
+    const names = role => row.participants.filter(person => person.role === role).map(person => person.name).sort()
+    return [names('递交者'), names('被递交物'), names('接收方')]
+  })
+  assert.deepEqual(recipients, [
+    [['林渡'], ['钥匙'], ['江涛']],
+    [['林渡'], ['眼镜'], ['阿旧']],
+    [['江涛'], ['钥匙'], ['阿旧']],
+    [['阿旧'], ['眼镜', '钥匙'], ['林渡']],
+  ])
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  assert.deepEqual((await send(chapter)).understanding.events, rows)
+  await open()
+  await button('剧情事实').click()
+  const filter = page.getByRole('combobox', { name: '按参与者查看行动' })
+  const results = page.getByRole('button', { name: /^结果 · / })
+  for (const [name, outcomes] of [
+    ['钥匙', ['交给江涛', '交给阿旧', '一并交还林渡', '接住']],
+    ['眼镜', ['交给阿旧', '一并交还林渡', '没有接住']],
+    ['柜门', []],
+  ]) {
+    await filter.click()
+    await page.locator('.ant-select-item-option-content').filter({ hasText: name }).click()
+    assert.deepEqual(await results.allTextContents(), outcomes.map(word => '结果 · ' + word))
+  }
+  await button(/江涛（搬运者）/).waitFor()
+  await button(/阿旧（搬运者）/).waitFor()
+  await button(/柜门（搬运物）/).click()
+  assert.equal(await page.getByRole('textbox', { name: '章节原文', exact: true }).evaluate(el => el.selectionStart), raw.indexOf('柜门'))
+} finally {
+  await cleanup()
+}
