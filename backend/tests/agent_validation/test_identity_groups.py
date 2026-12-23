@@ -118,3 +118,29 @@ def test_edit_relocates_both_targets_and_marks_lost_contrast():
 def test_invalid_comparison_cannot_merge_candidates(change):
     with pytest.raises(ValueError):
         review([dict(LINKS[0], **change)])
+
+
+def test_creator_cannot_merge_through_disputed_third_identity():
+    assert not (BACKEND / '.env').exists()
+    conflict = dict(left=1, right=2, unit=5, excerpt=LINES[4], reason='分别开车', basis='同时独立行动')
+    reply = json.dumps(dict(identities=PEOPLE, comparisons=[*LINKS, conflict]))
+    with workload(iter([(reply, 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=TEXT, expected_basis_version=read()['basis_version'])).raise_for_status()
+        accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version']))
+        task = execute(client, launch(), accepted)
+        assert task['status'] == 'succeeded' and task['result']['applied'], task
+        current = read()
+        first, _, third, _ = current['understanding']['identity_reading']['identities']
+        request = dict(identity_changes=[dict(source=first['id'], target=third['id'], reason='同一人')],
+                       expected_basis_version=current['basis_version'])
+        preview = client.post(CHAPTER + '/identity-preview', json=request).raise_for_status().json()['data']
+        assert not preview['confirmation']
+        assert any(c['reference']['excerpt'] == LINES[4] for c in preview['conflicts'])
+        assert client.patch(CHAPTER, json=request).status_code == 409
+        assert read()['understanding'] == current['understanding']
+        assert len(receipts) == 1

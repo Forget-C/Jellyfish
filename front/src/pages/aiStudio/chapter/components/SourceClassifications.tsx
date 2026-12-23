@@ -116,7 +116,7 @@ export function SourceClassifications({ classificationReceipt, identityActions, 
     </div>}
     {tab === '待核对' && <ReviewReferences key={raw} empty={!visible.length} {...{ span, raw, identities, reading, locate, onIdentities }}
       disabled={disabled || !!identityActions.draft} />}
-    {tab === '故事身份' && <IdentityChanges identities={identities} reading={reading} actions={identityActions} />}
+    {tab === '故事身份' && <IdentityChanges locate={locate} identities={identities} reading={reading} actions={identityActions} />}
     {tab === '故事身份' && <ReferenceReader identities={identities} raw={raw} reading={reading} />}
     {tab === '故事身份' && <SourceIdentities reading={reading} background={background} identities={identities} onChange={onIdentities}
       raw={raw} span={span} locate={locate} disabled={disabled || !!identityActions.draft} />}

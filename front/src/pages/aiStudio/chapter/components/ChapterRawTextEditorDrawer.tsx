@@ -1589,7 +1589,7 @@ function ChapterEditor({
     ? analysisSource === JSON.stringify([restore.raw_text, restore.understanding?.classifications ?? [],
       restore.source_explanations, restore.understanding?.identities ?? []])
     : !rawChanged && !identitiesChanged && !classificationsChanged && JSON.stringify(explanations) === JSON.stringify(savedExplanations)
-  const reading = receipt ? draftReading?.reading : readingMatches ? (restore ?? base)?.understanding : undefined
+  const reading = identityDraft?.impact.understanding ?? (receipt ? draftReading?.reading : readingMatches ? (restore ?? base)?.understanding : undefined)
   const identityBasis = {
     restore_record_id: restore?.id,
     role_changes: roleDraft?.changes,
@@ -2222,7 +2222,7 @@ function ChapterEditor({
               restored: !!identityDraft && identityDraft === local?.identityDraft,
               draft: identityDraft,
               stage: draft => { setUndoChange(undefined); setIdentityDraft(draft) },
-              disabled: actionsLoading || analysisBusy || !!conflict || !!roleDraft,
+              disabled: !ownership.editable || actionsLoading || analysisBusy || !!conflict || !!roleDraft || !!pending,
               preview: async change => {
                 const response = chapterId
                   ? await StudioChaptersService.chapterIdentityPreview({ chapterId, requestBody: { ...identityBasis, identity_changes: [change] } })

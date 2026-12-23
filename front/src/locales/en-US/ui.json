@@ -375,6 +375,7 @@
   "暂无待核对事项": "No pending issues",
   "撤销调整": "Undo change",
   "合并身份": "Merge identities",
+  "仅调整本章归属，项目身份、制作对象与已有方案保持不变。": "Only assignments in this chapter change. Project identities, production objects and existing plans stay intact.",
   "拆分身份": "Split identity",
   "调整理由": "Reason for change",
   "身份调整待保存": "Identity changes pending save",

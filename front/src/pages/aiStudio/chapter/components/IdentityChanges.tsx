@@ -1,3 +1,4 @@
+import { MergeImpact } from './MergeImpact'
 import { useState } from 'react'
 import { Alert, Button, Checkbox, Input, Modal, Popconfirm, Select, Space } from 'antd'
 import type { IdentityChange, IdentityImpact, ReferenceEvidence, SourceIdentity } from '../../../../services/generated'
@@ -15,7 +16,8 @@ export type IdentityActions = {
 }
 
 /** 预览保留原稿。只有确认后才把本次调整放入待保存的章节草稿。 */
-export function IdentityChanges({ identities, reading, actions }: {
+export function IdentityChanges({ identities, reading, actions, locate }: {
+  locate: (row: ReferenceEvidence) => void
   identities: SourceIdentity[]
   reading?: AutomaticReading | null
   actions: IdentityActions
@@ -36,18 +38,24 @@ export function IdentityChanges({ identities, reading, actions }: {
     if (!item) people.set(row.identity_id, { ...row, id: row.identity_id, source: 'manual', mentioned_only: true, origins: [] })
     else item.origins.push(row)
   }
-  const candidates = [...people.values()].filter(item => !item.needs_review).map(item => ({
+  const manual = [...people.values()].filter(item => !item.needs_review).map(item => ({
     value: item.id, label: item.name + ' · ' + item.excerpt + ' #' + (item.start + 1),
     origins: item.origins.filter((origin, index, all) => !origin.needs_review
       && (origin.start !== item.start || origin.end !== item.end)
       && all.findIndex(other => origin.start === other.start && origin.end === other.end) === index),
   }))
-  const split = candidates.filter(item => item.origins.length)
+  const automatic = (reading?.identity_reading?.identities ?? []).filter(item => !item.needs_review).map(item => ({
+    value: item.id, label: item.name + ' · ' + item.excerpt + ' #' + (item.start + 1), origins: [],
+  }))
+  const candidates = [...(manual.length > 1 ? manual : []), ...(automatic.length > 1 ? automatic : [])]
+  const targets = (id: string) => (automatic.some(item => item.value === id) ? automatic : manual)
+    .filter(item => item.value !== id)
+  const split = manual.filter(item => item.origins.length)
   const merging = mode === 'merge'
   function choose(id: string) {
     setSource(id)
     setSelected([])
-    setTarget(candidates.find(item => item.value !== id)?.value ?? '')
+    setTarget(targets(id)[0]?.value ?? '')
   }
   function open(next: 'merge' | 'split') {
     setMode(next)
@@ -81,7 +89,7 @@ export function IdentityChanges({ identities, reading, actions }: {
       {candidates.length > 1 && <Button disabled={actions.disabled} onClick={() => open('merge')}>{uiText("合并身份")}</Button>}
       {!!split.length && <Button disabled={actions.disabled} onClick={() => open('split')}>{uiText("拆分身份")}</Button>}
     </Space>
-    <Modal open={!!mode} title={merging ? uiText("合并身份") : uiText("拆分身份")} onCancel={() => setMode(undefined)}
+    <Modal width={760} styles={{ body: { maxHeight: '60dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }} open={!!mode} title={merging ? uiText("合并身份") : uiText("拆分身份")} onCancel={() => setMode(undefined)}
       closable={!busy} maskClosable={!busy} keyboard={!busy} footer={<Space wrap>
         <Button disabled={busy} onClick={() => setMode(undefined)}>{uiText("取消预览")}</Button>
         {result ? <Button key="confirm" type="primary" disabled={actions.disabled || !impact?.confirmation}
@@ -94,12 +102,15 @@ export function IdentityChanges({ identities, reading, actions }: {
       {impact ? <>
         <p>{impact.reason}</p>
         {impact.conflicts.map((row, index) => <Alert key={index} type="error" message={row.reason} description={row.reference?.excerpt} />)}
+        {merging && <MergeImpact impact={impact} reading={reading} locate={row => { setMode(undefined); locate(row) }} />}
+        {!merging && <>
         <strong>{uiText("原文依据")}</strong>
         {impact.evidence.map((row, index) => <p key={index}>{row.name} · {row.excerpt} · {uiText("第 {{start}}–{{end}} 字", { start: row.start + 1, end: row.end })}</p>)}
         <strong>{uiText("调整后")}</strong>
         {after.filter(item => item.id === source || item.id === result?.change.target).map(item =>
           <p key={item.id}>{item.name} · {[item.excerpt, ...item.aliases?.map(a => a.excerpt) ?? []].join(' / ')}
             {item.references?.map(ref => ' · ' + ref.excerpt)}</p>)}
+        </>}
         {impact.understanding.references?.filter((ref: { needs_review?: boolean }) => ref.needs_review)
           .map((ref: ReferenceEvidence) => <p key={ref.start}>{uiText("待核对")} · {ref.excerpt}</p>)}
         <p>{uiText("保存章节后生效，已有方案保持不变。")}</p>
@@ -108,7 +119,7 @@ export function IdentityChanges({ identities, reading, actions }: {
         <Select style={{ width: '100%' }} disabled={busy} value={source} options={merging ? candidates : split} onChange={choose} />
         {merging ? <>
           {uiText("选择保留身份")}
-          <Select style={{ width: '100%' }} disabled={busy} value={target} options={candidates.filter(item => item.value !== source)} onChange={setTarget} />
+          <Select style={{ width: '100%' }} disabled={busy} value={target} options={targets(source)} onChange={setTarget} />
         </> : split.find(item => item.value === source)?.origins.map(row =>
           <Checkbox key={row.start + '-' + row.end} disabled={busy} checked={selected.includes(row)}
             onChange={event => setSelected(event.target.checked ? [...selected, row] : selected.filter(item => item !== row))}>
