@@ -44,11 +44,13 @@ class ScriptOptimizerAgent(AgentBase[ScriptOptimizationResult]):
     def output_model(self) -> type[ScriptOptimizationResult]:
         return ScriptOptimizationResult
 
-    def _normalize(self, data: dict[str, Any]) -> dict[str, Any]:
-        data = dict(data)
-        if "optimized_script_text" not in data:
-            data["optimized_script_text"] = ""
-        if "change_summary" not in data:
-            data["change_summary"] = ""
-        return data
-
+    def extract(self, **kwargs: Any) -> ScriptOptimizationResult:
+        """只读一次完整响应。通用解析器的片段恢复和失败重发不适用于修复稿。"""
+        response = self._model.invoke([
+            ("system", self.system_prompt),
+            ("human", self._render_user_prompt(**kwargs)),
+        ])
+        if (response.response_metadata.get("finish_reason") not in (None, "stop")
+                or response.tool_calls or response.invalid_tool_calls or not isinstance(response.content, str)):
+            raise ValueError("修复结果不完整")
+        return self.output_model.model_validate_json(response.content)
