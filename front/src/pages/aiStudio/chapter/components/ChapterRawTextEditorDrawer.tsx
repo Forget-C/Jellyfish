@@ -1,3 +1,6 @@
+import { readWorkDraft, removeWorkDraft, workDraftKeys, workDraftPrefix, writeWorkDraft } from '../../../../store/workDraft'
+import { useCurrentUser } from '../../../../store/useCurrentUser'
+import { useTranslation } from 'react-i18next'
 import { reviewIndex } from './ReviewNavigation'
 import { undoReferenceBatch } from './ReferenceDecision'
 import type { ClassificationReceipt } from './ClassificationProgress'
@@ -135,12 +138,13 @@ function sameAnalysisSource(original: ChapterRead | undefined, latest: ChapterRe
 type DraftReadIssue = 'unavailable' | 'damaged'
 
 function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) => void): LocalChapter | undefined {
-  let value: string | null
-  try { value = localStorage.getItem(key) }
-  catch { warn?.('unavailable'); return }
-  if (value === null) return
   try {
-    const draft = JSON.parse(value)
+    const draft = readWorkDraft(key)
+    if (draft === null) return
+    if (draft.base && (!key.endsWith(':' + encodeURIComponent(draft.base.project_id) + ':edit:' + draft.base.id))) {
+      warn?.('damaged')
+      return
+    }
     if (typeof draft?.title === 'string' && typeof draft.raw === 'string' && typeof draft.condensed === 'string'
       && (draft.idea === undefined || typeof draft.idea === 'string')
       && (draft.fromIdea === undefined || typeof draft.fromIdea === 'boolean')
@@ -162,13 +166,15 @@ function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) => void):
           && Object.values(map).every(value => typeof value === 'string')))) delete draft.review
       return draft
     }
-  } catch { /* 解析失败与字段损坏使用同一提示。 */ }
+  } catch (error) {
+    if (error instanceof DOMException) { warn?.('unavailable'); return }
+  }
   warn?.('damaged')
 }
 
 function newChapterDrafts(prefix: string, warn: (reason: DraftReadIssue) => void) {
   try {
-    const drafts = Object.keys(localStorage).filter(key => key.startsWith(prefix)).flatMap(key => {
+    const drafts = workDraftKeys(prefix).flatMap(key => {
       const draft = readChapterDraft(key, warn)
       if (!draft) return []
       const preview = draft.raw.trim() || draft.idea?.trim() || ''
@@ -188,7 +194,7 @@ type SimplificationSubmission = { source: string; requestId: string }
 function readUnverifiedSimplification(key: string | undefined): SimplificationSubmission | undefined {
   if (!key) return undefined
   try {
-    const pending = JSON.parse(sessionStorage.getItem(key) ?? 'null')
+    const pending = readWorkDraft(key)
     if (typeof pending?.source === 'string' && typeof pending?.requestId === 'string') return pending
   } catch {
     // 浏览器禁用存储时，仍可在当前抽屉内核实。
@@ -214,17 +220,30 @@ type ChapterEditorProps = {
 }
 
 export function ChapterRawTextEditorDrawer(props: ChapterEditorProps) {
-  const prefix = 'jellyfish:chapter:' + encodeURIComponent(props.projectId) + ':'
+  const { user, label, failed, retry } = useCurrentUser()
+  const { t } = useTranslation('settings')
+  if (!user) return failed
+    ? <Alert type="warning" message={label} action={<Button onClick={retry}>{t('retry')}</Button>} />
+    : <Spin />
+  const prefix = workDraftPrefix('chapter', user, props.projectId)
+  return <IdentifiedChapter key={JSON.stringify([prefix, props.chapterId, props.newDraft])} {...props} prefix={prefix}
+    simplifySessionKey={props.chapterId ? workDraftPrefix('simplification', user, props.projectId) + 'edit:' + props.chapterId : undefined} />
+}
+
+type IdentifiedProps = ChapterEditorProps & { prefix: string; simplifySessionKey?: string }
+
+function IdentifiedChapter(props: IdentifiedProps) {
+  const { prefix } = props
   const [draftKey, setDraftKey] = useState(() => prefix + (props.chapterId ? 'edit:' + props.chapterId : 'new:' + (props.newDraft ?? crypto.randomUUID())))
   const uiText = useUiText()
   if (props.newDraft && !readChapterDraft(draftKey)) {
     return <Alert type="warning" message={uiText("本机找不到原新建稿，可能已创建或清除")}
       action={<Button onClick={props.onClose}>{uiText("返回章节列表")}</Button>} />
   }
-  return <ChapterWindow key={draftKey} {...props} prefix={prefix} draftKey={draftKey} setDraftKey={setDraftKey} />
+  return <ChapterWindow key={draftKey} {...props} draftKey={draftKey} setDraftKey={setDraftKey} />
 }
 
-type ChapterWindowProps = ChapterEditorProps & { prefix: string; draftKey: string; setDraftKey: (key: string) => void }
+type ChapterWindowProps = IdentifiedProps & { draftKey: string; setDraftKey: (key: string) => void }
 
 /** 复用画布的浏览器锁交接协议。拿到锁后重新读取暂存和正式章节，避免把只读快照写回。 */
 function ChapterWindow(props: ChapterWindowProps) {
@@ -235,7 +254,7 @@ function ChapterWindow(props: ChapterWindowProps) {
 
 function ChapterEditor({
   open, onClose, chapterId, projectId, sourceTask, onSaved, onCreate, onReviewCanvases,
-  prefix, draftKey, setDraftKey, ownership,
+  prefix, simplifySessionKey, draftKey, setDraftKey, ownership,
 }: ChapterWindowProps & { ownership: CanvasEditOwnership }) {
   const uiText = useUiText()
   const creating = !!onCreate
@@ -302,7 +321,6 @@ function ChapterEditor({
   const [simplifyResult, setSimplifyResult] = useState<{ source?: string; sourceVersion?: string; resumed?: boolean; summary?: string } | undefined>(creating && local?.condensed ? {} : undefined)
   const simplifyTrigger = useRef<HTMLButtonElement>(null)
   const simplifyInput = useRef<{ taskId: string; source: string }>()
-  const simplifySessionKey = chapterId ? `jellyfish:simplification:${projectId}:${chapterId}` : undefined
   const [unverifiedSimplify, setUnverifiedSimplify] = useState(() => readUnverifiedSimplification(simplifySessionKey))
   const appliedSimplify = useRef(false)
   const simplifySubmitting = useRef(false)
@@ -1301,8 +1319,8 @@ function ChapterEditor({
     setUnverifiedSimplify(request)
     if (!simplifySessionKey) return
     try {
-      if (request) sessionStorage.setItem(simplifySessionKey, JSON.stringify(request))
-      else sessionStorage.removeItem(simplifySessionKey)
+      if (request) writeWorkDraft(simplifySessionKey, request)
+      else removeWorkDraft(simplifySessionKey)
     } catch {
       // 缓存不可写时继续使用抽屉内的请求快照。
     }
@@ -1611,10 +1629,10 @@ function ChapterEditor({
       if (continued) {
         const [title, raw, condensed, items, notes, mentions, , roles] = JSON.parse(currentText.current)
         const key = prefix + 'edit:' + id
-        if (localStorage.getItem(key)) throw new Error(uiText("该章节已有本地修改，请先核对。"))
-        localStorage.setItem(key, JSON.stringify({ base: created, title, raw, condensed, classifications: items, identities: mentions, roleDraft: roles, notes }))
+        if (readWorkDraft(key)) throw new Error(uiText("该章节已有本地修改，请先核对。"))
+        writeWorkDraft(key, { base: created, title, raw, condensed, classifications: items, identities: mentions, roleDraft: roles, notes })
       }
-      try { localStorage.removeItem(draftKey) } catch { message.warning(uiText("未能清除浏览器暂存")) }
+      try { removeWorkDraft(draftKey) } catch { message.warning(uiText("未能清除浏览器暂存")) }
       onCreate(latest, enter, continued)
       return !continued
     } catch (cause) {
@@ -1710,9 +1728,9 @@ function ChapterEditor({
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        localStorage.setItem(draftKey, JSON.stringify({ understanding, pane, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
+        writeWorkDraft(draftKey, { understanding, pane, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
       } else if (stored.current) {
-        localStorage.removeItem(draftKey)
+        removeWorkDraft(draftKey)
       }
       stored.current = needsDraft
       setProtectedLocally(needsDraft)
@@ -1940,7 +1958,7 @@ function ChapterEditor({
       if (!canWrite()) return
       // 先确认清理成功。此后禁止晚到的回执或未采用的候选重新写回。
       if (stored.current) {
-        try { localStorage.removeItem(draftKey) }
+        try { removeWorkDraft(draftKey) }
         catch (error) {
           message.error(uiText("未能清除浏览器暂存"))
           throw error
