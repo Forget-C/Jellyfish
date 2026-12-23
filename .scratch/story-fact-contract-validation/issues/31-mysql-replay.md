@@ -20,3 +20,5 @@
 - `test_lost_edit` 在修正落库后、第三次模型调用前终止 Worker。接管后提供方收到原成功回执，两层计量同上。`test_changed_request_after_loss` 在核实该回执后再换请求编号，新增一次真实工具尝试，修正和采用均未重复。
 - `test_conflicting_edits[owner]` 和 `test_conflicting_edits[other]` 分别同编号、异编号夹带互斥的接收职责。Worker 在派发前拒绝整个并行组，任务失败，章节与初态一致。此处验证整组拒绝，实际双线程竞争由相同修正触发。不推断跨 Worker 接管竞争或真实模型表现。
 - 五个节点逐库实跑，含两次 test_replay_edit 共 6 次通过。两次到达次序分别为 other → edit_event 和 edit_event → other，均取得两条不同线程记录。
+
+- 审查后旧重放兼容复验。首次同版回归中 test_mysql_replay.py 的 same 和 lost 在第 77 行失败。两份回执相同，但把身份依赖误计入旧工具的提交完整性。恢复 complete 与 stage.complete 的区分，仍阻止缺必要动作和待复核归属宣称完成。分别在全新隔离 MySQL 重跑，两例通过（11.71 秒、14.65 秒）。无预置身份时只采用三个独立事件，未释放身份依赖。

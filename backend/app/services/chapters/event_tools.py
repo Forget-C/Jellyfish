@@ -200,7 +200,9 @@ def _progress(receipt):
     if receipt is None:
         return {'complete': False, 'pending': ['尚未提交事件']}
     report = receipt.report
-    return dict(complete=receipt.stage['complete'], stage=receipt.stage, refs=receipt.refs, changed=receipt.changed,
+    # 旧工具回执的 complete 表示候选提交完整。身份依赖仍由 stage 决定是否可交付。
+    complete = report.complete and not receipt.stage.get('review_required') and not receipt.stage.get('missing_actions')
+    return dict(complete=complete, stage=receipt.stage, refs=receipt.refs, changed=receipt.changed,
                 events=[event.model_dump(exclude_defaults=True) for event in report.verified.events],
                 issues=[asdict(issue) for issue in report.issues], pending=receipt.stage.get('pending_relations', report.pending + [i.position for i in report.issues]),
                 blocked=report.blocked, deviations=report.deviations)
