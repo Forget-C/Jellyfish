@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from app.services.chapters.reference_support import retain_support
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
+from app.core.tenant_access import flush_request, request_initiator
 from app.models.task import Task
 from app.services.chapters.analysis_scope import automatic_classification, gaps, withdrawal_conflict
 from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveReceipt, Project
@@ -547,10 +548,12 @@ def fingerprint(body) -> str:
 
 async def receipt(db, chapter_id: str, request_id: str, body=None) -> ChapterRead | None:
     """写入方先锁定项目（新建）或章节（修改），再核实原请求。"""
-    row = await db.get(ChapterSaveReceipt, request_id, with_for_update=body is not None)
+    query = select(ChapterSaveReceipt).where(ChapterSaveReceipt.request_id == request_id)
+    row = await db.scalar(query.with_for_update() if body is not None else query)
     if row is None:
         return None
-    if row.chapter_id != chapter_id or (body and row.fingerprint != fingerprint(body)):
+    if (row.initiator_user_id != request_initiator(db) or row.chapter_id != chapter_id
+            or (body and row.fingerprint != fingerprint(body))):
         raise HTTPException(409 if body else 404, '保存请求与原提交不符')
     return ChapterRead.model_validate(row.result)
 
@@ -583,9 +586,10 @@ async def record_result(db, chapter, body) -> ChapterRead:
     """同值保存也有回执，无需为此创建历史。"""
     result = ChapterRead.model_validate(chapter)
     if body.request_id:
-        db.add(ChapterSaveReceipt(request_id=body.request_id, chapter_id=chapter.id,
-                                  fingerprint=fingerprint(body), result=result.model_dump(mode='json')))
-        await db.flush()
+        row = ChapterSaveReceipt(request_id=body.request_id, chapter_id=chapter.id,
+                                 initiator_user_id=request_initiator(db),
+                                 fingerprint=fingerprint(body), result=result.model_dump(mode='json'))
+        await flush_request(db, row, HTTPException(409, '保存请求与原提交不符'))
     return result
 
 
