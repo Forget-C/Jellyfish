@@ -6,6 +6,7 @@ from .test_first_read import call as search
 from .test_owner_correction import call
 from .test_story_new_evidence import check_pair, confirm, paired, repair
 from .test_story_release import measure
+from .test_story_stop import check_cancelled_response
 from .test_story_staged import CARE, OWNER, PREFIX, complete, finish, initial, lookup, sample
 
 
@@ -71,10 +72,7 @@ def test_before_supplement(change):
         assert not run.after['understanding'].get('events')
         if change == 'cancel':
             assert run.status['status'] == 'cancelled'
-            for scope in ('task', 'operation'):
-                view = run.result['result']['budget'][scope]
-                assert view['reserved'] == view['unknown']
-                assert all(view['reserved'][key] > 0 for key in ('input', 'output'))
+            check_cancelled_response(run, 3)
         else:
             assert run.after['raw_text'] == PREFIX + CARE
             assert run.result['error'] == '原文分析依据已变化，请核对后重新提交'

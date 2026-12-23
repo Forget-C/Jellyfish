@@ -107,13 +107,23 @@ def test_cancel_refresh():
         assert run.after['understanding']['events'][1]['relations'][0]['kind'] == 'owns'
         assert run.result['status'] == 'cancelled'
         assert set(run.result['result']) == {'budget'}
-        budget = run.result['result']['budget']
-        for scope in ('task', 'operation'):
-            view = budget[scope]
-            assert view['used']['requests'] == 1
-            assert view['used']['output'] == view['reserved']['output'] > 0
-            assert view['used']['output'] <= view['limits']['output']
-            assert view['settled']['input'] == view['settled']['output'] == 0
+        check_cancelled_response(run, 1)
+
+
+def check_cancelled_response(run, count):
+    """回环提供方已返回被取消的请求。两层只结算一次，不能叠加在途预留。"""
+    budget = run.result['result']['budget']
+    stages = budget['stages'].values()
+    assert sum(stage['requests'] for stage in stages) == len(run.requests) == count
+    for scope in ('task', 'operation'):
+        view = budget[scope]
+        assert view['used']['requests'] == count
+        assert view['reserved'] == view['unknown'] == dict(input=0, output=0)
+        assert view['used'] == view['settled']
+        for key in ('input', 'output'):
+            estimate = sum(stage['estimated_' + key] for stage in stages)
+            assert view['used'][key] == estimate
+            assert 0 < estimate <= view['limits'][key]
 
 
 @pytest.mark.parametrize('cap', [3, 8])
