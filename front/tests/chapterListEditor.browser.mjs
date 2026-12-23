@@ -94,7 +94,14 @@ try {
       if (key === 'check' && holdCheckResult && taskPath[2] === 'result') await holdCheckResult
       if (key === 'simplify' && holdSimplify) return respond({ task_id: taskPath[1], status: 'running', progress: 30 })
       if (taskPath[1] === 'check1') lastChapterOneCheck = newCheckStartedAt
-      return respond({ task_id: taskPath[1], status: 'succeeded', progress: 100, started_at_ts: newCheckStartedAt, result: taskResults[key] })
+      const repair = repairs.at(-1)
+      return respond({
+        task_id: taskPath[1], status: 'succeeded', progress: 100, started_at_ts: newCheckStartedAt, result: taskResults[key],
+        ...(key === 'optimize' && {
+          operation_key: 'script_optimize',
+          metadata: { chapter_id: repair.chapter_id, project_id: repair.project_id, draft_id: repair.draft_id },
+        }),
+      })
     }
     if (path.endsWith('/projects/p1')) return respond({ id: 'p1', name: '章节管理测试', stats: {} })
     if (path.includes('/receipts/')) return respond(null)
@@ -571,6 +578,7 @@ try {
   await report.getByRole('button', { name: '生成修复建议', exact: true }).click()
   const applyDraftRepair = report.getByRole('button', { name: '应用修复稿', exact: true })
   await applyDraftRepair.click()
+  await report.waitFor({ state: 'hidden' })
   assert.equal(repairs.at(-1).chapter_id, undefined)
   assert.deepEqual(repairs.at(-1).source_explanations, [])
   assert.equal(await source.inputValue(), '她推开门。')
