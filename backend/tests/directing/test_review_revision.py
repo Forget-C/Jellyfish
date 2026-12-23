@@ -58,7 +58,7 @@ async def test_candidate_and_adoption_resume_without_duplicate_outputs(tmp_path,
     from app.models.task import Task
     from app.services.directing.review_revision import ReviewRevisionService
     from tests.directing.test_production import prepare
-    from tests.directing.test_store import database, frozen
+    from tests.directing.test_store import scoped_database as database, frozen
 
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
@@ -131,7 +131,7 @@ async def test_revision_rejects_changed_directions_source_and_wrong_project(tmp_
     from app.models.studio import Chapter
     from app.services.directing.review_revision import ReviewRevisionService
     from tests.directing.test_production import prepare
-    from tests.directing.test_store import database, frozen
+    from tests.directing.test_store import scoped_database as database, frozen
 
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
@@ -222,12 +222,13 @@ async def test_concurrent_sqlite_requests_have_one_task_and_one_adoption(tmp_pat
     from app.models.task import Task
     from app.services.directing.review_revision import ReviewRevisionService
     from tests.directing.test_production import prepare
-    from tests.directing.test_store import database, frozen
+    from tests.directing.test_store import scoped_database as database, frozen
 
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
             _, sequence_id, _, prompt_id, review_id = await prepare(db)
             db.add(Model(id='text-review', name='qwen-test', category='text', provider_id='provider1'))
+            await db.flush()
             service = ReviewRevisionService(db, 'p1')
             packet = deepcopy((await service.revision(review_id)).payload)
             packet['rows'][0]['verdict'] = 'revise'
@@ -264,7 +265,7 @@ async def test_task_source_restores_request_and_blocks_unresolved_adoption(tmp_p
     from app.services.directing.review_revision import ReviewRevisionService
     from app.services.directing.store import RevisionConflict
     from tests.directing.test_production import prepare
-    from tests.directing.test_store import database
+    from tests.directing.test_store import scoped_database as database
 
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
@@ -355,12 +356,13 @@ async def test_unsupported_unit_change_does_not_persist_versions(tmp_path):
     from app.models.llm import Model
     from app.services.directing.review_revision import ReviewRevisionService
     from tests.directing.test_production import prepare
-    from tests.directing.test_store import database, frozen
+    from tests.directing.test_store import scoped_database as database, frozen
 
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
             _, sequence_id, _, prompt_id, review_id = await prepare(db)
             db.add(Model(id='text-review', name='qwen-test', category='text', provider_id='provider1'))
+            await db.flush()
             service = ReviewRevisionService(db, 'p1')
             packet = deepcopy((await service.revision(review_id)).payload)
             packet['rows'][0]['verdict'] = 'revise'
@@ -412,12 +414,13 @@ async def test_direct_preview_is_immutable_and_matches_adopted_prompt(tmp_path):
     from app.models.llm import Model
     from app.services.directing.review_revision import ReviewRevisionService
     from tests.directing.test_production import prepare
-    from tests.directing.test_store import database
+    from tests.directing.test_store import scoped_database as database
 
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
             _, sequence_id, _, prompt_id, _ = await prepare(db)
             db.add(Model(id='text-review', name='qwen-test', category='text', provider_id='provider1'))
+            await db.flush()
             service = ReviewRevisionService(db, 'p1')
             fields = await service.editable_fields(sequence_id, prompt_id)
             duration = next(field for field in fields.fields if field.path == '/duration_ms')
@@ -462,12 +465,13 @@ async def test_proactive_input_has_no_fabricated_review_and_requires_identity(tm
     from app.models.llm import Model
     from app.services.directing.review_revision import ReviewRevisionService
     from tests.directing.test_production import prepare
-    from tests.directing.test_store import database
+    from tests.directing.test_store import scoped_database as database
 
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
             _, sequence_id, _, prompt_id, _ = await prepare(db)
             db.add(Model(id='text-review', name='qwen-test', category='text', provider_id='provider1'))
+            await db.flush()
             service = ReviewRevisionService(db, 'p1')
             body = ReviewRevisionRequest(prompt_revision_id=prompt_id, instruction='延长至八秒', request_id='proactive', model_id='text-review')
             task = await service.generate_revision(sequence_id, body)
@@ -528,7 +532,7 @@ async def test_saved_preview_survives_video_model_removal(tmp_path):
     from app.models.llm import Model
     from app.services.directing.review_revision import ReviewRevisionService
     from tests.directing.test_production import prepare
-    from tests.directing.test_store import database
+    from tests.directing.test_store import scoped_database as database
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
             _, sequence_id, _, prompt_id, _ = await prepare(db)
@@ -552,7 +556,7 @@ async def test_ai_worker_freezes_preview_before_first_read(tmp_path, monkeypatch
     from app.services.directing.review_revision import ReviewRevisionService
     from app.task_worker import TaskWorker
     from tests.directing.test_production import prepare
-    from tests.directing.test_store import database, workbench_sessions
+    from tests.directing.test_store import scoped_database as database, workbench_sessions
     async with database(tmp_path) as sessions:
         async with (await workbench_sessions(sessions)).begin() as db:
             _, sequence_id, _, prompt_id, _ = await prepare(db)
@@ -633,11 +637,12 @@ async def test_global_summary_cannot_adopt_or_create_empty_versions(tmp_path, st
     from app.models.llm import Model
     from app.services.directing.review_revision import ReviewRevisionService
     from tests.directing.test_production import prepare
-    from tests.directing.test_store import database
+    from tests.directing.test_store import scoped_database as database
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
             _, sequence_id, _, prompt_id, _ = await prepare(db)
             db.add(Model(id='text-review', name='qwen-test', category='text', provider_id='provider1'))
+            await db.flush()
             service = ReviewRevisionService(db, 'p1')
             body = ReviewRevisionRequest(prompt_revision_id=prompt_id, request_id='global-summary',
                 instruction='整体修改', model_id='text-review')
@@ -695,12 +700,13 @@ async def test_local_scope_freezes_allowed_fields_and_resumes_exact_adoption(tmp
     from app.services.directing.review_revision import ReviewRevisionService, validate_candidate
     from app.services.directing.store import RevisionConflict
     from tests.directing.test_production import prepare
-    from tests.directing.test_store import database
+    from tests.directing.test_store import scoped_database as database
 
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
             _, sequence_id, _, prompt_id, _ = await prepare(db)
             db.add(Model(id='text-review', name='qwen-test', category='text', provider_id='provider1'))
+            await db.flush()
             service = ReviewRevisionService(db, 'p1')
             scope = [{'target': 'unit', 'path': '/duration_ms'}]
             body = ReviewRevisionRequest(prompt_revision_id=prompt_id, request_id='local-preview', model_id='text-review',
@@ -736,7 +742,7 @@ async def test_local_scope_rejects_empty_duplicate_foreign_and_conflicting_input
     from app.core.contracts.directing.review_revision import ReviewRevisionRequest
     from app.services.directing.review_revision import ReviewRevisionService
     from tests.directing.test_production import prepare
-    from tests.directing.test_store import database
+    from tests.directing.test_store import scoped_database as database
 
     with pytest.raises(ValidationError):
         ReviewRevisionRequest(prompt_revision_id='prompt', request_id='empty', scope=[])

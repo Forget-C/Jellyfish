@@ -81,6 +81,8 @@ async def test_text_lab_streams_from_selected_gateway(tmp_path, monkeypatch, res
                 assert receipt['session_id'] == 'gateway-session' and 'result' not in receipt
                 retry = await client.post(url, json=body, headers={"Idempotency-Key": "gateway-trial"})
                 assert retry.json()['data'] == receipt
+                if responses == 'revoked':
+                    await identities.restore_for_replay()
                 for _ in range(100):
                     response = await client.get(base + "/events", params={"after": receipt['cursor'], "follow": False})
                     if "event: turn.completed" in response.text or "event: turn.failed" in response.text:

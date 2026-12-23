@@ -391,8 +391,12 @@ async def test_poll_and_output_collection_have_total_time_limit(monkeypatch):
         async with sessions.begin() as db:
             db.add(Provider(id="provider", provider_key="vidu", name="Vidu", api_key="test", base_url="https://provider.invalid"))
             await db.flush()
+            db.add(ExperimentSession(id="session", lab_type="image", owner_user_id=db.access.principal.user.user_id))
+            await db.flush()
             service = TaskService(db)
-            task_id = (await service.submit(kind="image_generation", execution_mode="remote", snapshot={
+            task_id = (await service.submit(kind="image_generation", execution_mode="remote",
+                                            target_type="experiment_session", target_id="session", snapshot={
+                "model_id": "model", "execution_prompt": "test", "operation_input": {"kind": "image_generation"},
                 "execution_config": {"model_name": "viduq2", "provider_id": "provider", "provider_key": "vidu",
                                      "runtime_model_id": "model", "base_url": "https://provider.invalid"},
             })).id

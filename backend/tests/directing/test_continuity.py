@@ -11,7 +11,7 @@ from app.models.directing import Take
 from app.models.task import Task
 from app.services.directing.continuity import ContinuityService
 from app.services.directing.production import ProductionService
-from tests.directing.test_store import workbench_sessions, database, frozen, output
+from tests.directing.test_store import workbench_sessions, scoped_database as database, frozen, output
 from tests.directing.test_production import prepare
 
 

@@ -11,7 +11,8 @@ from alembic.migration import MigrationContext
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import Boolean, CheckConstraint, Integer, inspect, text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
+from tests.support.tenant import business_sessions
 
 from app.core.db import Base
 from app.models.task import Task
@@ -93,7 +94,7 @@ async def test_migrated_mysql_schema_matches_application_models():
 async def test_mysql_claim_and_finish_are_serialized():
     """多个真实连接竞争领取和终态时，只有一次领取及一次业务交付。"""
     engine = create_async_engine(isolated_database_url())
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     try:
         async with sessions.begin() as db:
             task_id = (await TaskService(db).submit(kind="text_chat", snapshot={})).id
@@ -140,7 +141,7 @@ async def test_file_delete_sees_reference_committed_after_earlier_read(monkeypat
 
     monkeypatch.setattr(settings, "database_url", isolated_database_url())
     engine = _build_engine()
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     file_id = uuid4().hex
     try:
         async with sessions.begin() as db:

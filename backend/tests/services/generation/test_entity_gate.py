@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from sqlalchemy.ext.asyncio import create_async_engine
+from app.core.db import Base
+from app.models.llm import Model, Provider
+from tests.support.tenant import business_sessions
 
 import pytest
 from fastapi import HTTPException
@@ -17,28 +20,8 @@ from app.core.contracts.generation import (
     GenerationTargetKind,
     ImageGenerationOperationInput,
 )
-from app.models.studio import ActorImage
+from app.models.studio import Actor, ActorImage
 from app.services.generation.gate import GenerationEntityGate
-
-
-class _AssetImageSession:
-    """提供资产图片槽位读取的最小异步会话替身。"""
-
-    def __init__(self, *, actor_id: str) -> None:
-        """以指定所属资产构造一个可读取的资产图片槽位。"""
-
-        self.frame = SimpleNamespace(actor_id=actor_id, file_id=None)
-
-    async def scalar(self, _statement):
-        """该空槽位未被任何任务受理。"""
-        return None
-
-    async def get(self, model: object, identifier: int, **_kwargs) -> object | None:
-        """仅响应门禁对指定帧槽位的读取。"""
-
-        if model is ActorImage and identifier == 12:
-            return self.frame
-        return None
 
 
 def _asset_image_command(*, asset_id: str) -> GenerationCommand:
@@ -55,6 +38,7 @@ def _asset_image_command(*, asset_id: str) -> GenerationCommand:
             asset_type="actor",
         ),
         request=GenerationSubmitRequest(
+            model_id="image-model",
             execution_prompt="生成演员图片",
             operation_input=ImageGenerationOperationInput(),
         ),
@@ -62,23 +46,30 @@ def _asset_image_command(*, asset_id: str) -> GenerationCommand:
 
 
 @pytest.mark.asyncio
-async def test_asset_image_slot_rejects_slot_owned_by_another_asset() -> None:
-    """帧槽位虽存在但不属于 target 资产时，必须拒绝跨资产写回。"""
-
-    gate = GenerationEntityGate()
-
-    with pytest.raises(HTTPException) as error:
-        await gate._validate_target(_AssetImageSession(actor_id="actor-other"), _asset_image_command(asset_id="actor-1"))  # type: ignore[arg-type]
-
-    assert error.value.status_code == 404
-    assert error.value.detail == "target_not_found"
-
-
-@pytest.mark.asyncio
-async def test_asset_image_slot_accepts_slot_owned_by_target_asset() -> None:
-    """帧槽位归属与 target 资产一致时，目标门禁应允许后续模型与媒体校验。"""
-
-    await GenerationEntityGate()._validate_target(  # type: ignore[arg-type]
-        _AssetImageSession(actor_id="actor-1"),
-        _asset_image_command(asset_id="actor-1"),
-    )
+@pytest.mark.parametrize("parent", ["actor-1", "actor-other"])
+async def test_asset_image_slot_requires_matching_asset(parent):
+    """真实受限会话中的槽位只可由其父资产用于生成。"""
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        async with (await business_sessions(engine))() as db:
+            db.add(Provider(id="provider", name="本地", provider_key="openai",
+                            base_url="http://127.0.0.1", api_key="local"))
+            await db.flush()
+            db.add(Model(id="image-model", provider_id="provider", name="image", category="image"))
+            db.add_all([Actor(id=key, name=key, style="realistic") for key in ("actor-1", "actor-other")])
+            await db.flush()
+            db.add(ActorImage(id=12, actor_id=parent, view_angle="FRONT"))
+            await db.flush()
+            gate = GenerationEntityGate()
+            command = _asset_image_command(asset_id="actor-1")
+            if parent == "actor-1":
+                await gate.validate(db, command)
+            else:
+                with pytest.raises(HTTPException) as error:
+                    await gate.validate(db, command)
+                assert error.value.status_code == 404
+                assert error.value.detail == "target_not_found"
+    finally:
+        await engine.dispose()

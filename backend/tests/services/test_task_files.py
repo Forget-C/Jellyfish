@@ -4,9 +4,10 @@ from io import BytesIO
 
 import pytest
 from fastapi import HTTPException, UploadFile
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.db import Base
+from tests.support.tenant import business_sessions
 from app.models.studio_prompts_files_timeline import FileItem
 from app.services.studio.files import build_file_service, delete_file, require_available_file, upload_file
 from app.services.task_queries import TaskQueries
@@ -26,7 +27,7 @@ async def test_same_upload_name_gets_distinct_storage_identity(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     try:
         async with sessions() as db:
             first = await upload_file(db, file=UploadFile(filename="same.png", file=BytesIO(b"first"), size=5))
@@ -47,7 +48,7 @@ async def test_active_task_blocks_delete_but_history_survives_delete_request():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     try:
         async with sessions() as db:
             file = FileItem(id="file", type="image", name="test", storage_key="file.png")

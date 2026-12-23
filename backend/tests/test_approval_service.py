@@ -4,13 +4,14 @@ import asyncio
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
+from tests.support.tenant import business_sessions
 
 from app.schemas.generation_canvas import CanvasCreate, TextContentCard
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalScope, ApprovalService, ApprovalSubmission
 from app.services.generation_canvas.edits import CanvasEditGroup, CanvasEditPreview, canvas_edits
 from app.services.generation_canvas.lifecycle import free_canvas_lifecycle
-from tests.directing.test_store import database
+from tests.directing.test_store import scoped_database as database
 from tests.services.test_task_mysql import isolated_database_url
 
 
@@ -38,7 +39,7 @@ async def test_versioned_request_and_group_decision_survive_a_new_transaction(tm
             assert current.applicant_id == 'warehouse-clerk'
             assert current.group_states == {'zone-a': 'approved', 'zone-b': 'pending'}
             assert await service.read_decision(consumer, decision.id) == decision
-            assert decision.actor_id == 'warehouse-manager'
+            assert decision.actor_id == 'admin'  # 人工决定以可信主体署名，不能沿用业务传入的角色名。
             assert (decision.version, decision.group_ids, decision.source) == ('v1', ('zone-a',), 'human')
 
 
@@ -152,7 +153,7 @@ async def test_business_reads_exact_canvas_preview_and_decides_independent_group
 @pytest.mark.asyncio
 async def test_mysql_concurrent_replay_and_version_supersession():
     engine = create_async_engine(isolated_database_url(), isolation_level='READ COMMITTED')
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     access = ApprovalAccess(scope=ApprovalScope(kind='test', id=uuid4().hex), actor_id='manager',
                             permissions={'read', 'submit', 'decide'})
     first = ApprovalSubmission(object_type='stock-transfer', object_id='transfer', version='v1',
@@ -192,3 +193,15 @@ async def test_mysql_concurrent_replay_and_version_supersession():
             assert expired.value.code == 'superseded'
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_approval_read_requires_bound_session(tmp_path):
+    from app.core.permissions import PermissionUnavailable
+    from tests.directing.test_store import database as unbound_database
+
+    access = ApprovalAccess(scope=ApprovalScope(kind='workspace', id='warehouse'),
+                            actor_id='manager', permissions={'read'})
+    async with unbound_database(tmp_path) as sessions, sessions() as db:
+        with pytest.raises(PermissionUnavailable):
+            await ApprovalService(db).read(access, 'unknown')

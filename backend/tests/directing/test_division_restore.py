@@ -14,12 +14,13 @@ from app.models.studio import Chapter
 from app.models.task import Task
 from app.services.directing.division import DivisionService
 from app.services.directing.store import RevisionConflict
+from tests.support.tenant import business_sessions
 from tests.directing.samples import SOURCE, design_sample, plan_sample
 from tests.directing.test_division import setup_two, save
-from tests.directing.test_store import database, frozen, output
+from tests.directing.test_store import scoped_database as database, frozen, output
 
 
-async def retired_pair(service, media_reference=False):
+async def retired_pair(service, media_reference=False, legacy=None):
     original = await setup_two(service)
     source = await service.list_sequences('ch1')
     designs = [await service.save_revision(member.sequence_id, kind='design', payload=design_sample()) for member in original.members]
@@ -35,7 +36,7 @@ async def retired_pair(service, media_reference=False):
         take = await service.register_take(prompt_revision_id=prompt.id, task_id='task1', output_ordinal=0)
         cut = await service.save_revision(designs[1].sequence_id, kind='cut', payload={'items': []})
         # 模拟旧数据保留的跨场素材索引；当前恢复必须检查它，不能因两场已退出而忽略。
-        service.db.add(CutTakeReference(revision_id=cut.id, take_id=take.id))
+        await legacy.execute(CutTakeReference.__table__.insert().values(revision_id=cut.id, take_id=take.id))
         await service.db.flush()
     removed = original.model_copy(deep=True)
     removed.members = []
@@ -54,13 +55,14 @@ async def retired_pair(service, media_reference=False):
 @pytest.mark.parametrize('media_reference', [False, True])
 async def test_restore_dependencies_and_pending_delivery_are_rechecked(tmp_path, media_reference):
     async with database(tmp_path) as sessions:
-        async with sessions.begin() as db:
+        # 仅在合成历史样本里插入旧版跨场索引。现行业务会话禁止创建此类关系。
+        async with sessions.kw["bind"].connect() as legacy, (await business_sessions(legacy)).begin() as db:
             service = DivisionService(db, 'p1')
-            draft, designs = await retired_pair(service, media_reference)
+            draft, designs = await retired_pair(service, media_reference, legacy)
             left, right = designs
             takes_before = [(row.id, row.sequence_id, row.version, deepcopy(row.annotation)) for row in await db.scalars(select(Take))]
             if not media_reference:
-                db.add(RevisionDependency(revision_id=right.id, dependency_id=left.id))
+                await legacy.execute(RevisionDependency.__table__.insert().values(revision_id=right.id, dependency_id=left.id))
             await db.flush()
             partial = draft.model_copy(deep=True)
             partial.members = [draft.members[1]]
@@ -183,7 +185,8 @@ def test_restore_contract_rejects_ambiguous_or_incomplete_identity(fields):
 @pytest.mark.parametrize('target_project', ['p1', 'p2'])
 async def test_restore_checks_cross_chapter_reference_ownership_and_membership(tmp_path, target_project):
     async with database(tmp_path) as sessions:
-        async with sessions.begin() as db:
+        # 仅在合成历史样本里插入旧版跨场索引。现行业务会话禁止创建此类关系。
+        async with sessions.kw["bind"].connect() as legacy, (await business_sessions(legacy)).begin() as db:
             service = DivisionService(db, 'p1')
             draft, designs = await retired_pair(service)
             db.add(Chapter(id='reference-chapter', project_id=target_project, index=2, title='引用章', raw_text='引用原文'))
@@ -193,7 +196,7 @@ async def test_restore_checks_cross_chapter_reference_ownership_and_membership(t
             target = await target_service.write_sequence('reference-chapter', SequenceCreate(
                 title='被引用场次', position=0, source_version=target_chapter.source_version, span=SourceSpan(start=0, end=4)))
             dependency = await target_service.save_revision(target.id, kind='design', payload=design_sample())
-            db.add(RevisionDependency(revision_id=designs[0].id, dependency_id=dependency.id))
+            await legacy.execute(RevisionDependency.__table__.insert().values(revision_id=designs[0].id, dependency_id=dependency.id))
             await db.flush()
             preview = await service.preview_division('ch1', draft)
             if target_project != 'p1':

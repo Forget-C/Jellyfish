@@ -52,10 +52,9 @@ async def mcp_session():
     """部署凭据或签发的上传许可验证后，仅打开自由画布受限会话。"""
     identities = get_identity_provider()
     principal = await current_principal(identities)
-    async with asynccontextmanager(get_db)() as source:
-        async with asynccontextmanager(get_tenant_db)(principal, get_permission_policy(), identities, source) as db:
-            db.info[FREE_CANVAS_MCP] = True
-            yield db
+    async with asynccontextmanager(get_tenant_db)(principal, get_permission_policy(), identities, get_db()) as db:
+        db.info[FREE_CANVAS_MCP] = True
+        yield db
 
 
 @asynccontextmanager

@@ -71,14 +71,14 @@ async def test_cleanup_retries_preserves_rows_and_skips_active_objects(tmp_path,
     monkeypatch.setattr(storage, "delete_file", delete)
     monkeypatch.setattr(storage, "list_files_page", list_page)
     try:
-        async with sessions() as db:
+        from tests.support.tenant import business_sessions
+        async with (await business_sessions(engine))() as db:
             db.add_all([
                 FileItem(tenant_id="default", id="a", name="a", type="image", storage_key="files/a", delete_requested_at=utcnow()),
                 FileItem(tenant_id="default", id="b", name="b", type="image", storage_key="files/b", thumbnail_key="files/thumb-b", delete_requested_at=utcnow()),
                 FileItem(tenant_id="default", id="saved", name="saved", type="image", storage_key="files/saved", thumbnail_key="files/thumb-saved"),
             ])
             active = await TaskService(db).submit(kind="video_generation", execution_mode="remote", snapshot={})
-            active.tenant_id = "default"
             await TaskService(db).claim(active.id, worker_id="worker")
             await db.commit()
         pages.update({

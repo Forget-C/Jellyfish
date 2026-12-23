@@ -17,7 +17,7 @@ from app.core.db import Base, engine
 from app.core.tenant_cascade import guard_delete
 from app.core.tenant_models import loader_criterion, tenant_criterion
 from app.core.identity import IdentityProvider, InvalidMembership, MissingIdentity, Principal
-from app.core.permissions import PermissionPolicy
+from app.core.permissions import PermissionPolicy, PermissionUnavailable
 from app.core.storage import storage_backend
 from app.core.tenant_storage import TenantStorageBackend
 from app.core.tenant_writes import prepare_write, task_identity_column, validate_links
@@ -213,11 +213,11 @@ class TenantAccess:
         return TenantAsyncSession(self, self._engine)
 
 
-def request_initiator(db: AsyncSession) -> str | None:
-    """保存及制作回执的原用户。过渡期未接入的会话不能认领已有用户的请求。"""
-    if isinstance(db, TenantAsyncSession):
-        return db.access.principal.user.user_id
-    return None
+def request_initiator(db: AsyncSession) -> str:
+    """回执和任务必须来自可信的业务会话，缺少主体时不能写入或认领。"""
+    if not isinstance(db, TenantAsyncSession):
+        raise PermissionUnavailable
+    return db.access.principal.user.user_id
 
 
 async def flush_request(db: AsyncSession, request, conflict: Exception) -> None:

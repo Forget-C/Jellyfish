@@ -14,7 +14,7 @@ from app.services.generation_canvas.edits import CanvasEditGroup, canvas_edits
 from app.services.generation_canvas.approved_generation import CanvasGenerationApprovals
 from app.services.generation_canvas.lifecycle import free_canvas_lifecycle
 from app.services.generation_canvas.runs import canvas_runs
-from tests.directing.test_store import database
+from tests.directing.test_store import scoped_database as database
 from tests.test_approved_canvas_generation import change_prompt, generation_sessions, submit_video_approval  # noqa: F401
 
 
@@ -57,7 +57,7 @@ async def test_create_and_decision_tools_share_one_immutable_request_without_sel
             assert denied.value.code == 'confirmation_mismatch'
         decision = await tool.decide(choice)
         assert await tool.decide(choice) == decision
-        assert decision.actor_id == 'editor' and decision.group_ids == ('first',)
+        assert decision.actor_id == db.access.principal.user.user_id and decision.group_ids == ('first',)
         assert (await creator.query(QueryCanvasApproval(request_id=request.id))).request.group_states == {
             'first': 'approved', 'second': 'pending',
         }

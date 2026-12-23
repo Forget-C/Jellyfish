@@ -87,7 +87,7 @@ async def require_task_access(
 ) -> None:
     """真实目标由受理服务核实。项目内操作和原回执分别按执行与读取判断。"""
     if not isinstance(db, TenantAsyncSession):
-        return
+        raise PermissionUnavailable
     if task_id is not None:
         from app.services.studio.asset_task_access import verified_task_project
         project_id = await verified_task_project(db, task_id, project_id, action)
@@ -122,6 +122,16 @@ class TaskService:
         """绑定一个事务会话；实例不跨并发请求共享。"""
         self.db = db
 
+    async def retire_targets(self, condition):
+        """调用方已锁定目标。保留任务原始归属、状态、实收和最后业务更新时间。"""
+        if not isinstance(self.db, TenantAsyncSession):
+            raise PermissionUnavailable
+        await self.db.execute(
+            update(Task).where(condition, Task.target_removed.is_(False))
+            .values(target_removed=True, updated_at=Task.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+
     async def submit(
         self, *, kind: str, snapshot: dict, title: str = "", target_type: str | None = None,
         target_id: str | None = None, project_id: str | None = None,
@@ -140,7 +150,7 @@ class TaskService:
             if original is None:
                 raise ValueError("retry source task not found")
             require_task_initiator(self.db, original)
-            if isinstance(self.db, TenantAsyncSession) and original.project_id != project_id:
+            if original.project_id != project_id:
                 raise HTTPException(409, "task_request_conflict")
         if target_type in {'chapter_analysis', 'chapter_draft_analysis', 'storyboard_division', 'storyboard_notes', 'storyboard_note_extraction', 'storyboard_clues', 'storyboard_objects',
                             'storyboard_organization', 'storyboard_draft'}:
@@ -859,17 +869,18 @@ class TaskService:
 
     async def request_cancel(self, task_id: str, *, reason: str | None = None) -> Task | None:
         """排队任务立即取消，执行任务只登记意图，由统一终结规则裁决。"""
+        if not isinstance(self.db, TenantAsyncSession):
+            raise PermissionUnavailable
         row = await self._lock(task_id)
         if row is None:
             return None
-        if isinstance(self.db, TenantAsyncSession):
-            from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
+        from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 
-            # 共享进度、历史管理核查和项目只读均不授予取消原操作的资格。
-            target = (await self.db.execute(select(*TARGET_COLUMNS).where(Task.id == row.id))).one()
-            if row.id != task_id or (await task_reads(self.db, [target])).get(row.id) != TaskRead.PRIVATE:
-                raise HTTPException(404, "Task not found")
-            await require_task_access(self.db, row.project_id, task_id=row.id, action="cancel")
+        # 共享进度、历史管理核查和项目只读均不授予取消原操作的资格。
+        target = (await self.db.execute(select(*TARGET_COLUMNS).where(Task.id == row.id))).one()
+        if row.id != task_id or (await task_reads(self.db, [target])).get(row.id) != TaskRead.PRIVATE:
+            raise HTTPException(404, "Task not found")
+        await require_task_access(self.db, row.project_id, task_id=row.id, action="cancel")
         if row.status in TERMINAL_TASK_STATUSES:
             return row
         if row.cancel_requested_at is None:

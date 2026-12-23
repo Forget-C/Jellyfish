@@ -11,7 +11,7 @@ from app.services.generation_canvas.assistant_edits import CanvasAssistantEditDr
 from app.services.generation_canvas.edits import CanvasEditGroup, canvas_edits
 from app.services.generation_canvas.lifecycle import free_canvas_lifecycle
 from app.services.generation_canvas.runs import canvas_runs
-from tests.directing.test_store import database
+from tests.directing.test_store import scoped_database as database
 from tests.canvas_urls import seed_scene_canvas
 from tests.generation_canvas_reference_fixtures import reference_image_sources
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
