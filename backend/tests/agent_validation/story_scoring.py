@@ -81,3 +81,42 @@ def score_stages(rubric: Rubric, stages: dict[str, Iterable[Judgment]]) -> dict[
     if stages.keys() - set(names):
         raise ValueError("未知评分阶段")
     return {name: score(rubric, stages[name]) if name in stages else None for name in names}
+
+
+@dataclass(frozen=True)
+class Diagnosis:
+    """仅对有记录的标记和交付做比较，不从缺项反推复核动作。"""
+
+    initial: Score
+    delivered: Score
+    false_alarms: frozenset[frozenset[Judgment]]
+    detected: frozenset[Judgment]
+    missed: frozenset[Judgment]
+
+    @property
+    def new_errors(self):
+        return self.delivered.errors - self.initial.errors
+
+    @property
+    def unchanged_errors(self):
+        return self.delivered.errors & self.initial.errors
+
+    @property
+    def retained(self):
+        return self.initial.hits & self.delivered.hits
+
+    @property
+    def recovered(self):
+        return self.initial.missing & self.delivered.hits
+
+
+def diagnose(rubric: Rubric, candidates: Iterable[Judgment], *,
+             flagged: Iterable[Judgment], delivered: Iterable[Judgment]) -> Diagnosis:
+    """flagged 是本次检查拦下的首判项，delivered 是后续独立快照。"""
+    candidates, flagged = set(candidates), set(flagged)
+    if not flagged <= candidates:
+        raise ValueError("拦截项未出现在首判中")
+    initial = score(rubric, candidates)
+    alerts = score(rubric, flagged)
+    return Diagnosis(initial, score(rubric, delivered), alerts.hits,
+                     alerts.errors, initial.errors - alerts.errors)
