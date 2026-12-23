@@ -1,10 +1,11 @@
-import { ReviewCards } from './ReviewCards'
+import { LoadingOutlined } from '@ant-design/icons'
 import { Alert, Button, Checkbox, Input, Modal, Radio, Space } from 'antd'
 import { useState } from 'react'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import type { IdentityImpact, RoleChanges } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import catalog from '../../storyFields.json'
+import { ReviewCards } from './ReviewCards'
 import type { RoleDraft } from './StoryRoles'
 
 type Review = NonNullable<RoleChanges['review']>
@@ -108,7 +109,9 @@ export function ChapterConfirmations({ disabled, draft, stage, preview }: {
       footer={<Space wrap>
         <span>{t('已选')} {selected.length + decisions.length}</span>
         <Button disabled={busy} onClick={() => setOpen(false)}>{t('取消')}</Button>
-        <Button type="primary" loading={busy} disabled={disabled || !ready || (!selected.length && !decisions.length)}
+        {/* 快速失败时图标随请求直接卸载，避免退场动画残留并改变重试按钮名称。 */}
+        <Button type="primary" aria-busy={busy} icon={busy ? <LoadingOutlined aria-hidden /> : undefined}
+          disabled={busy || disabled || !ready || (!selected.length && !decisions.length)}
           onClick={() => void review(true)}>{t('确认所选到草稿')}</Button>
       </Space>}>
       <p>{t('仅确认所选归属，保存章节后生效。身份与阶段分别确认，未选项保持原状。')}</p>
