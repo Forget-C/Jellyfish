@@ -1326,6 +1326,18 @@ async def test_source_summary_groups_features_by_anchor(chapter_task_client, mon
     data = (await client.get(path)).json()['data']['understanding']
     assert data['summaries']['doctor']['features'] == {'戴面具': [0, 1]}
     assert data['features'][1]['exception'] == '午休'
+    history = (await client.get(path + '/history')).json()['data']
+    assert 'features' not in history[0]['understanding']['summaries']['doctor']
+    await save_chapter(client, path, json={'raw_text': ''.join(passages)})
+    saved = (await client.get(path + '/history')).json()['data']
+    assert saved[0]['understanding']['summaries']['doctor']['features'] == {'戴面具': [0, 1]}
+    edited = await save_chapter(client, path, json={'raw_text': '林渡摘面具。医生戴面具。'})
+    assert edited.status_code == 200, edited.text
+    records = (await client.get(path + '/history')).json()['data']
+    assert records[1:] == saved
+    latest = records[0]['understanding']
+    assert latest['features'][0]['needs_review']
+    assert latest['summaries']['doctor']['features'] == {'戴面具': [1]}
 
 
 @pytest.mark.asyncio
