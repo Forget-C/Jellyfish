@@ -13,9 +13,13 @@ def previous_references(data):
                          name=person['name'], role=person['role'])
                     for row in data.get('events', []) if not row.get('needs_review') and row.get('is_fact')
                     for person in row.get('participants', [])]
-    return dict(identity_reading=reading.get('identities', []), participants=participants,
-                counterevidence=[row for row in reading.get('comparisons', []) if row['status'] == '反证'],
-                source_mentions=data.get("source_mentions", []), references=data.get('references', []))
+    overrides = [dict(owner=key, roles=group['roles']) for key, group in data.get('story_roles', {}).items()]
+    prior = dict(identity_reading=reading.get('identities', []), participants=participants,
+                 counterevidence=[row for row in reading.get('comparisons', []) if row['status'] == '反证'],
+                 source_mentions=data.get("source_mentions", []), references=data.get('references', []))
+    if overrides:
+        prior['story_roles'] = overrides
+    return prior
 
 
 def read_references(llm, inputs):
@@ -37,6 +41,12 @@ def read_references(llm, inputs):
     ids = {row['id'] for row in candidates}
     if not ids or len(ids) != len(candidates):
         raise DirectingOutputError('请先核对指代所需的故事身份')
+    # 人工角色优先，仅传获准且出处有效的阶段，不携带制作资料。
+    roles = {row['id']: row.get('roles', []) for row in inputs.prior.get('identity_reading', [])}
+    roles.update({group['owner']: group['roles'] for group in inputs.prior.get('story_roles', [])})
+    for candidate in candidates:
+        if stages := roles.get(candidate['id']):
+            candidate['roles'] = list(filter(valid, stages))
     inputs.identities = candidates
     previous = inputs.prior.get('references', [])
     reliable = [r for r in previous if valid(r) and all(map(valid, r.get('evidence', [])))
@@ -47,7 +57,7 @@ def read_references(llm, inputs):
     _, _, ask = reading_agent(llm, inputs, 'reference-reading', submissions=submissions)
     reply = ask(dict(units=units, identities=candidates, explanations=inputs.explanations, references=reliable,
                      participants=list(filter(valid, inputs.prior.get('participants', []))),
-                     counterevidence=list(filter(valid, inputs.prior.get('counterevidence', [])))))
+                      counterevidence=list(filter(valid, inputs.prior.get('counterevidence', [])))))
     try:
         return submissions.submit(reply, final=True)
     except ValueError as error:

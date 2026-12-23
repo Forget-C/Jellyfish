@@ -6,6 +6,19 @@ import json
 from fastapi import HTTPException
 
 
+def supported_role(row, roles):
+    """阶段需要所属身份下角色的有效引文，揭示限制不能证明阶段。"""
+    if row.get('needs_review') or row['certainty'] != '已确定' or len(row['targets']) != 1:
+        return None
+    for role in roles:
+        if role['id'] != row.get('role_id') or role.get('needs_review'):
+            continue
+        if any(not c.get('purpose') and not c.get('needs_review')
+               and role['start'] <= c['start'] and c['end'] <= role['end'] for c in row['evidence']):
+            return role['id']
+    return None
+
+
 def role_links(state, person, roles):
     """不按姓名猜测归属，不把未决或多候选的指代自动落实到某一阶段。"""
     key = person['id']
@@ -20,6 +33,9 @@ def role_links(state, person, roles):
         matches = [r['id'] for r in roles if not r.get('needs_review')
                    and r['start'] <= row['start'] and row['end'] <= r['end']]
         assigned = matches[0] if len(matches) == 1 and not row.get('needs_review') else None
+        if 'role_id' in row:
+            # 同一出处可以描述两人，显式未定也不能因改名而自动落入某个阶段。
+            assigned = supported_role(row, roles)
         links.append(dict(start=row['start'], end=row['end'], excerpt=row['excerpt'], role_id=assigned))
     return links
 
@@ -94,6 +110,13 @@ def assignment_options(state, text):
                       start=row['start'], end=row['end'], excerpt=row['excerpt'],
                       reason=row.get('reason', ''), evidence=row.get('evidence', []), **details)
         key = sha256(json.dumps(option, sort_keys=True).encode()).hexdigest()
+        # 仅角色显示名称改变时沿用原确认。归属、角色标识、出处和范围仍须完全匹配。
+        if kind == 'role':
+            for prior in state.get('confirmations', []):
+                if prior.get('role_id') == row['id'] and all(
+                        prior.get(k) == v for k, v in option.items() if k != 'name'):
+                    key = prior['key']
+                    break
         options.append(dict(option, key=key, confirmed=key in confirmed))
 
     def unresolved(owner, refs):

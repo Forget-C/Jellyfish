@@ -153,6 +153,9 @@ class ControlledModel:
                 if 'references' in payload:
                     refs = json.loads(fixture)
                     for ref in refs:
+                        if 'role_index' in ref:
+                            owner = payload['identities'][ref['targets'][0]]
+                            ref['role_id'] = owner['roles'][ref.pop('role_index')]['id']
                         for key in ('targets', 'candidates'):
                             if key in ref:
                                 ref[key] = [payload['identities'][i]['id'] for i in ref[key]]
