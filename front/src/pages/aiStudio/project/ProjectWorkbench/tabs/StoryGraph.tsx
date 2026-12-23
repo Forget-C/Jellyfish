@@ -5,6 +5,8 @@ import { Alert, Button } from 'antd'
 import { StudioStoryIdentitiesService as api, StudioStoryRelationsService, type CandidatePage, type DirectQuery, type DirectRelations, type StoryIdentity, type StoryRelation } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
+export const relationTime = { match: '明确匹配', disjoint: '不重叠', unknown: '时间依据不足' }
+
 const kinds: Record<string, [string, string]> = {
   person: ['人物', 'M8 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0 M4 21a8 8 0 0 1 16 0'],
   group: ['群体或组织', 'M6 4h12v16H6z M10 8h4m-4 4h4m-2 4v4'],
@@ -24,6 +26,8 @@ type Props = {
   relation?: string
   preview: RefObject<HTMLDivElement>
   onReturn: () => void
+  onDisplay: (data?: DirectRelations) => void
+  investigating: boolean
   onRelation: (item: StoryRelation) => void
   onNode: (id: string, previewEdge?: string) => void
 }
@@ -40,6 +44,7 @@ async function expand(view: View, query: DirectQuery, anchor: string, signal: Ab
   const people = new Map(view.people.map(item => [item.id, item]))
   const edges = new Map(view.result.items.map(item => [item.id, item]))
   const names = { ...view.result.names }
+  const time_status = { ...view.result.time_status }
   let cursor
   do {
     const { data }: { data?: DirectRelations | null } = await StudioStoryRelationsService.queryStoryRelations({
@@ -49,6 +54,7 @@ async function expand(view: View, query: DirectQuery, anchor: string, signal: Ab
     if (!data || data.basis !== view.result.basis) throw new Error()
     for (const item of data.items) edges.set(item.id, item)
     Object.assign(names, data.names)
+    Object.assign(time_status, data.time_status)
     if (data.status === 'limited') throw new RangeError('query')
     if (edges.size > maxEdges) throw new RangeError()
     cursor = data.next_cursor
@@ -61,7 +67,7 @@ async function expand(view: View, query: DirectQuery, anchor: string, signal: Ab
     if (!data) throw new Error()
     people.set(data.id, data)
   }
-  return { people: [...people.values()], result: { ...view.result, items: [...edges.values()], names }, anchor }
+  return { people: [...people.values()], result: { ...view.result, items: [...edges.values()], names, time_status }, anchor }
 }
 
 /** Include disconnected identities. Never publish a partial traversal as the whole graph. */
@@ -95,6 +101,10 @@ export function StoryGraph(props: Props) {
   const [warning, setWarning] = useState('')
   const [busy, setBusy] = useState(false)
   const request = useRef<AbortController>()
+  useEffect(() => {
+    props.onDisplay(failed ? undefined : view?.result)
+    return () => props.onDisplay(undefined)
+  }, [view, failed, props.onDisplay])
   useEffect(() => {
     const result = props.result
     const peers = new Set(result.items.map(edge => edge.source_id === current.id ? edge.target_id : edge.source_id))
@@ -146,7 +156,7 @@ export function StoryGraph(props: Props) {
     if (extraEdges.includes(item)) onNode(node, item.id)
     else props.onRelation(item)
   }
-  const back = () => extra ? extraRow.current?.focus() : props.onReturn()
+  const back = () => extra && !props.investigating ? extraRow.current?.focus() : props.onReturn()
   const selected = people.find(item => item.id === node) ?? current
   const name = (person: StoryIdentity) => result.names[person.id] ?? String(person.attributes.display_name)
   const description = (person: StoryIdentity) => String(person.attributes.identification || person.id)
@@ -180,6 +190,7 @@ export function StoryGraph(props: Props) {
         <div>{endpoint(edge.source_id)} / {endpoint(edge.target_id)}</div>
         <div>{[edge.scope, edge.condition, edge.position, ...relationDetails(edge), edge.term].filter(Boolean).join(' · ')}</div>
         {(edge.start_year != null || edge.end_year != null) && <div>{edge.start_year ?? '?'} – {edge.end_year ?? '?'}</div>}
+        {result.time_status[edge.id] && <div>{t(relationTime[result.time_status[edge.id]])}</div>}
         <div>{t('独立设定依据')} · {edge.evidence}</div>
         <small>{edge.id}</small>
         <div><button type="button" className="story-source" onClick={back}>{t('返回')}</button></div>
@@ -198,6 +209,7 @@ export function StoryGraph(props: Props) {
     {extraEdges.map(item => <button type="button" key={item.id} className="story-source"
       ref={extra?.id === item.id ? extraRow : undefined} aria-pressed={extra?.id === item.id} onClick={() => selectEdge(item)}>
       {result.names[item.source_id]} {item.symmetric ? '↔' : '→'} {result.names[item.target_id]} · {(item.name || t(result.roles[item.semantic][0]))} · {item.id}
+      {result.time_status[item.id] && ' · ' + t(relationTime[result.time_status[item.id]])}
     </button>)}
   </>
 }

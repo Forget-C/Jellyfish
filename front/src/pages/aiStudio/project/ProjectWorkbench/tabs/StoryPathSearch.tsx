@@ -1,4 +1,5 @@
 import { relationDetails } from './storyRelationDetails'
+import type { LocateStep } from './StoryNeighbors'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Checkbox } from 'antd'
 import { useUiText } from '../../../../../uiText'
@@ -10,7 +11,8 @@ import {
 
 const limits = { nodes: '展开身份数', relations: '检查关系数', paths: '返回路径数' }
 
-export function StoryPathSearch({ projectId, query, roles }: {
+export function StoryPathSearch({ projectId, query, roles, locate }: {
+  locate: LocateStep
   projectId: string; query: DirectQuery; roles: Record<string, string[]>
 }) {
   const t = useUiText()
@@ -102,6 +104,7 @@ export function StoryPathSearch({ projectId, query, roles }: {
               {(simultaneous || edge.start_year != null || edge.end_year != null) && <div>{edge.start_year ?? '?'} – {edge.end_year ?? '?'}</div>}
               <small>{t('关系编号')}</small><div>{edge.id}</div>
               <small>{t('独立设定依据')}</small><div>{edge.evidence}</div>
+              {locate(result.basis, edge.id)}
             </details>
           })}
         </div>)}

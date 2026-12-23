@@ -1,5 +1,5 @@
 import { relationDetails } from './storyRelationDetails'
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { Alert, Checkbox, Input } from 'antd'
 import { WorkbenchButton } from '../../../../../components/workbench/WorkbenchButton'
 import { useUiText } from '../../../../../uiText'
@@ -9,7 +9,10 @@ import {
   StudioStoryIdentitiesService as people, StudioStoryRelationsService as relations,
 } from '../../../../../services/generated'
 
-export function StoryNeighbors({ projectId, query, roles }: {
+export type LocateStep = (basis: string, relationId: string) => ReactNode
+
+export function StoryNeighbors({ projectId, query, roles, locate }: {
+  locate: LocateStep
   projectId: string; query: DirectQuery; roles: Record<string, string[]>
 }) {
   const t = useUiText()
@@ -120,6 +123,7 @@ export function StoryNeighbors({ projectId, query, roles }: {
             <div>{edge.start_year ?? '?'} – {edge.end_year ?? '?'}</div>
             <small>{t('关系编号')}</small><div>{edge.id}</div>
             <small>{t('独立设定依据')}</small><div>{edge.evidence}</div>
+            {locate(result.basis, edge.id)}
           </details>)}
         </article>)}
         {result.next_cursor && <WorkbenchButton onClick={() => find(result.next_cursor)}>{t('下一页联系')}</WorkbenchButton>}

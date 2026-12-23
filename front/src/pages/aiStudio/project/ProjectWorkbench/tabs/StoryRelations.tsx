@@ -1,9 +1,9 @@
 import { StoryChanges } from './StoryChanges'
 import { StoryNeighbors } from './StoryNeighbors'
 import { StoryPathSearch } from './StoryPathSearch'
-import { StoryGraph } from './StoryGraph'
+import { StoryGraph, relationTime } from './StoryGraph'
 import { StoryEvidence } from './StoryEvidence'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type Dispatch, type SetStateAction, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button, Checkbox, Input } from 'antd'
 import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -19,12 +19,27 @@ const stable: Record<string, string> = {
   owns: '拥有', holds: '持有', keeps: '保管', uses: '使用', manages: '管理', controls: '控制',
   located: '位于', adjacent: '相邻', part_of: '部件组成', special: '特殊联系（有向）', special_pair: '特殊联系（对称）',
 }
-const statuses = { match: '明确匹配', disjoint: '不重叠', unknown: '时间依据不足' }
 function savedQuery(key: string, identity: string): DirectQuery {
   try {
     const { semantic, category, direction, year_from, year_to } = JSON.parse(sessionStorage.getItem(key) || '{}')
     return { identity, semantic, category, direction, year_from, year_to, limit: 5 }
   } catch { return { identity, limit: 5 } }
+}
+
+type Investigation = { button: HTMLButtonElement; relationId: string }
+
+/** A removed step can no longer own the preview or receive return focus. */
+function StepLink({ relationId, select }: {
+  relationId: string; select: Dispatch<SetStateAction<Investigation | undefined>>
+}) {
+  const t = useUiText()
+  const ref = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const button = ref.current
+    return () => select(current => current?.button === button ? undefined : current)
+  }, [select])
+  return <button ref={ref} type="button" className="story-source"
+    onClick={event => select({ button: event.currentTarget, relationId })}>{t('在图谱查看关系')}</button>
 }
 
 export function StoryRelations({ current, identities: visible, review, changed }: { changed: () => void; review: number; current: StoryIdentity; identities: StoryIdentity[] }) {
@@ -33,6 +48,8 @@ export function StoryRelations({ current, identities: visible, review, changed }
   const [paused, setPaused] = useState(false)
   const [node, setNode] = useState(id)
   const [previewEdge, setPreviewEdge] = useState<string>()
+  const [display, setDisplay] = useState<DirectRelations>()
+  const [origin, setOrigin] = useState<Investigation>()
   const [graph, setGraph] = useState(false)
   const [result, setResult] = useState<DirectRelations>()
   const [draft, setDraft] = useState<RelationWrite>()
@@ -49,6 +66,8 @@ export function StoryRelations({ current, identities: visible, review, changed }
   const [loading, setLoading] = useState(true)
   const [receipt, setReceipt] = useState<StoryRelation>()
   function filter(patch: Partial<DirectQuery> = {}) {
+    setOrigin(undefined)
+    setPreviewEdge(undefined)
     setQuery({ ...query, cursor: undefined, ...patch })
   }
   useEffect(() => {
@@ -90,6 +109,7 @@ export function StoryRelations({ current, identities: visible, review, changed }
   const identities = [current, ...visible, ...(page?.items ?? []), ...(picked ? [picked] : [])]
 
   function open(item?: StoryRelation, semantic: RelationWrite['semantic'] = 'unspecified_kin') {
+    setOrigin(undefined)
     setPreviewEdge(undefined)
     setNode(id)
     setReceipt(item)
@@ -143,6 +163,15 @@ export function StoryRelations({ current, identities: visible, review, changed }
     focusRequested.current = false
     preview.current?.focus()
   }, [draft, previewEdge])
+  function locate(basis: string, relationId: string) {
+    if (!graph || !display) return null
+    if (display.basis !== basis) return <small>{t('读取依据已变化，请重新查阅')}</small>
+    if (!display.items.some(item => item.id === relationId)) return <small>{t('关系超出当前图谱显示范围')}</small>
+    return <StepLink key={relationId} relationId={relationId} select={setOrigin} />
+  }
+  useLayoutEffect(() => {
+    if (origin) preview.current?.focus()
+  }, [origin])
   const retry = <Button disabled={loading} onClick={() => filter()}>{t('重新查阅')}</Button>
   if (!result) return readError ? <><Alert type="error" message={readError} />{retry}</> : null
   const name = (key: string) => String(result.names[key] ?? identities.find(item => item.id === key)?.attributes.display_name ?? key)
@@ -205,8 +234,8 @@ export function StoryRelations({ current, identities: visible, review, changed }
     {retry}
     <Button onClick={() => { setPaused(!paused); filter() }}>{t(paused ? '返回正式关系' : '查阅暂停关系')}</Button>
     {paused && <small>{t('暂停关系仅供核对，请检查关系事实及两端身份成立依据。')}</small>}
-    {!paused && !draft && !loading && !readError && <StoryNeighbors key={JSON.stringify(query)} projectId={projectId} query={query} roles={result.roles} />}
-    {!paused && !draft && !loading && !readError && <StoryPathSearch key={JSON.stringify(query)} projectId={projectId} query={query} roles={result.roles} />}
+    {!paused && !draft && !loading && !readError && <StoryNeighbors key={"neighbors:" + JSON.stringify(query)} projectId={projectId} query={query} roles={result.roles} locate={locate} />}
+    {!paused && !draft && !loading && !readError && <StoryPathSearch key={"paths:" + JSON.stringify(query)} projectId={projectId} query={query} roles={result.roles} locate={locate} />}
     {!paused && !draft && <StoryChanges projectId={projectId} relations={result} refresh={() => { changed(); filter() }} />}
     {loading ? <small>{t('查阅中')}</small> : readError ? <Alert type="error" message={readError} /> : <>
     <small>{t('剧情年份（含首尾）')} · {query.year_from == null ? t('不限') : query.year_from + ' – ' + query.year_to}</small>
@@ -215,16 +244,18 @@ export function StoryRelations({ current, identities: visible, review, changed }
       : result.status === 'complete' ? t('已查到 {{count}} 条关系，已全部显示', { count: result.items.length })
       : t('已查到 {{count}} 条关系', { count: result.items.length })}</small>
     {!paused && <Button aria-expanded={graph} onClick={() => setGraph(!graph)}>{t(graph ? '收起关系图谱' : '打开关系图谱')}</Button>}
-    {!paused && graph && <StoryGraph query={query} current={current} result={result} node={node} relation={receipt?.id ?? previewEdge}
+    {!paused && graph && <StoryGraph query={query} current={current} result={result} node={node} relation={origin?.relationId ?? receipt?.id ?? previewEdge}
       onNode={(key, edge) => transition(() => {
         focusRequested.current = !!edge
+        setOrigin(undefined)
         setPreviewEdge(edge)
         setNode(key)
         setReceipt(undefined)
         setDraft(undefined)
         setDirty(false)
       })}
-      onRelation={selectRelation} preview={preview} onReturn={() => selectedRow.current?.focus()} />}
+      onRelation={selectRelation} preview={preview} onDisplay={setDisplay} investigating={!!origin}
+      onReturn={() => (origin?.button ?? selectedRow.current)?.focus()} />}
     {result.items.map(item => {
       const forward = item.source_id === id
       const peer = forward ? item.target_id : item.source_id
@@ -239,7 +270,7 @@ export function StoryRelations({ current, identities: visible, review, changed }
         {item.condition && ' · ' + item.condition}
         {(item.start_year != null || item.end_year != null || query.year_from != null) &&
           ' · ' + (item.start_year ?? '?') + ' – ' + (item.end_year ?? '?')}
-        {result.time_status[item.id] && ' · ' + t(statuses[result.time_status[item.id]])}
+        {result.time_status[item.id] && ' · ' + t(relationTime[result.time_status[item.id]])}
       </button>
     })}
     {result.next_cursor && <Button onClick={() => filter({ cursor: result.next_cursor })}>{t('更多关系')}</Button>}
