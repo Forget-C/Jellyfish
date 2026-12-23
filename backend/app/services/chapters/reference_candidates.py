@@ -9,6 +9,7 @@ from app.core.contracts.source_analysis import AnalysisResult, Passage, ReadingR
 from app.services.chapters.analysis import locate_references, quote_offset
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.history import propagate_uncertainty
+from app.services.chapters.reference_support import retain_support
 from app.services.chapters.role_changes import supported_role
 from app.services.chapters.source_mentions import locate_mentions
 from app.services.story_facts.source_units import source_units
@@ -58,13 +59,25 @@ def _locate(inputs, ids, item, span):
     row = rows[0]
     if _span(row) != span or any(not covered(r, inputs.authorized) for r in [row, *row['evidence']]):
         return None, 'outside_scope'
+    for quote, located in zip(ref.evidence, row['evidence'], strict=True):
+        if not isinstance(quote, str):
+            located.update(quote.model_dump(exclude={'occurrence', 'excerpt'}, exclude_defaults=True))
+    if any(e.get('purpose') == '反证' for e in row['evidence']) and row['certainty'] == '已确定':
+        row['certainty'] = '有倾向'
     return _check_disclosure(row, span)
 
 
 def _check_disclosure(row, span):
+    groups = {}
+    for citation in row['evidence']:
+        group = citation.get('group', 1)
+        if groups.setdefault(_span(citation), group) != group:
+            return None, 'duplicate_source'
+    if any(group != 1 for group in groups.values()) and (row['concealed'] or span in groups):
+        return None, 'invalid_reference_or_evidence'
     if row['concealed']:
         support, restriction = row['evidence'][:-1], row['evidence'][-1]
-        if restriction in support or not any(_span(e) != span for e in support):
+        if row['certainty'] != '已确定' or restriction in support or not any(_span(e) != span for e in support):
             return None, 'invalid_disclosure'
         restriction['purpose'] = '暂不揭示'
     return row, None
@@ -123,14 +136,18 @@ def _check(inputs, items, reading, deviations, withdrawn):
         for span in ready:
             if span in remaining:
                 remaining.remove(span)
-                if any(_span(e) in errors for e in candidates[span]['evidence']):
+                if not retain_support(candidates[span], lambda e: _span(e) in errors):
                     errors.setdefault(span, 'dependency')
         graph.done(*ready)
     for span in remaining:
         errors.setdefault(span, 'circular_dependency')
     verified = {k: row for k, row in candidates.items() if k not in errors}
     issues.extend(dict(start=a, end=b, excerpt=text[a:b], issue=reason) for (a, b), reason in sorted(errors.items()))
-    propagate_uncertainty([*inputs.identities, {'references': list(verified.values())}])
+    # 未重新提交的旧断点不能重新变成普通原句。只传递状态，不修改旧注解。
+    pending = [dict(row, certainty='有倾向', evidence=[]) for key, row in previous.items()
+               if key not in verified and (row.get('needs_review') or row.get('certainty') != '已确定'
+                                            or row.get('scope') == '部分成员未知')]
+    propagate_uncertainty([*inputs.identities, {'references': pending + list(verified.values())}])
     stages = {person['id']: person['roles'] for person in inputs.identities if 'roles' in person}
     for (a, b), row in verified.items():
         roles = stages.get(row['targets'][0]) if len(row['targets']) == 1 else None

@@ -61,13 +61,16 @@ def relocate(data, before, after):
         return item
 
     def reference(row):
+        from app.services.chapters.reference_support import retain_support
         item = move(row)
         if row.get('evidence'):
             item['evidence'] = [move(c) for c in row['evidence']]
             # 即使两段内部没变，依据从指代之前移到之后仍需核对。
             for old, new in zip(row['evidence'], item['evidence'], strict=True):
-                if new.get('needs_review') or (old['start'] < row['start']) != (new['start'] < item['start']):
-                    item['needs_review'] = True
+                if (old['start'] < row['start']) != (new['start'] < item['start']):
+                    new['needs_review'] = True
+            if not retain_support(item, lambda c: c.get('needs_review')):
+                item['needs_review'] = True
         return item
 
     def local_fact(row, field='excerpt'):

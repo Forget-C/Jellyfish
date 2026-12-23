@@ -49,7 +49,7 @@ def read_references(llm, inputs):
             candidate['roles'] = list(filter(valid, stages))
     inputs.identities = candidates
     previous = inputs.prior.get('references', [])
-    reliable = [r for r in previous if valid(r) and all(map(valid, r.get('evidence', [])))
+    reliable = [{k: v for k, v in r.items() if k != 'withdrawn_evidence'} for r in previous if valid(r) and all(map(valid, r.get('evidence', [])))
                 and r['certainty'] == '已确定' and set(r['targets']) <= ids]
     units = [dict(unit=i, text=text[a:b]) for i, (a, b) in enumerate(source_units(text).values(), 1)
              if text[a:b].strip()]

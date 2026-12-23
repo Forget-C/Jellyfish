@@ -198,8 +198,16 @@ class Reference(BaseModel):
     explanation_ids: list[str] | None = Field(None, exclude_if=lambda value: value is None)
 
 
+class ReferenceQuote(RepeatedQuote):
+    """同组必须合读。反证仅用于显示冲突，不提供正向支持。"""
+    group: int = Field(default=1, ge=1)
+    purpose: Literal['反证'] | None = None
+    condition: str | None = Field(None, min_length=1, max_length=500)
+
+
 class ReadingReference(Reference):
     """专项分析的未知候选不作为目标，末条限制引文与真实所指分开定位。"""
+    evidence: list[str | ReferenceQuote] = []
     role_id: str | None = Field(None, min_length=1, exclude_if=lambda value: value is None)
     candidates: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
