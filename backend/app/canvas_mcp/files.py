@@ -8,7 +8,10 @@ from mcp.server.fastmcp import Context, FastMCP
 from pydantic import BaseModel, Field
 from starlette.requests import Request
 
+from app.api.identity import current_principal, get_identity_provider
+from app.api.permissions import get_permission_policy
 from app.api.v1.routes.studio.files import file_download_response
+from app.core.tenant_access import TenantAccess
 from app.canvas_mcp.tools import CanvasRef, canvas_session
 from app.dependencies import get_db
 from app.models.types import FileType
@@ -103,8 +106,15 @@ def register(server: FastMCP) -> None:
         """Prepare a single original or a ZIP. GET download_url directly once before it expires.
         Prepare the export again if the download was interrupted or expired.
         """
-        async with canvas_session() as db:
-            download_id = await prepare_canvas_export(db, '', canvas_ref.canvas_id, file_ids)
         request = ctx.request_context.request
+        async with canvas_session() as source:
+            identities = get_identity_provider()
+            principal = await current_principal(identities)
+            access = TenantAccess(principal, source.bind, policy=get_permission_policy(), identity_provider=identities)
+            async with access.session() as db:
+                db.info[FREE_CANVAS_MCP] = True
+                download_id = await prepare_canvas_export(
+                    db, '', canvas_ref.canvas_id, file_ids, mcp_scope=request.state.mcp_export_scope,
+                )
         url = request.url_for('download_canvas_files', canvas_id=canvas_ref.canvas_id, download_id=download_id)
         return CanvasMcpExportReady(download_path=url.path, download_url=str(url))

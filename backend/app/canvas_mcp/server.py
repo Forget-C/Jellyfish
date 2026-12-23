@@ -89,5 +89,6 @@ class CanvasMcpEndpoint:
                 headers={'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store'},
             )(scope, receive, send)
             return
+        scope.setdefault('state', {})['mcp_export_scope'] = scope['app'].state.mcp_export_scope
         endpoint = self._endpoint or scope['app'].state.canvas_mcp_transport
         await endpoint(scope, receive, send)
