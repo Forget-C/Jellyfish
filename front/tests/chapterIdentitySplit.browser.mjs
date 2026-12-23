@@ -1,3 +1,4 @@
+import { verifyIdentityUndo } from './identityUndo.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
@@ -85,6 +86,7 @@ try {
       await modal.getByText(new RegExp(word)).first().waitFor()
     }
   }
+  await verifyIdentityUndo({ preview, send, path, button, page, url, raw })
   await preview()
   await button('取消预览').click()
   assert.deepEqual((await send(path)).understanding, before.understanding)

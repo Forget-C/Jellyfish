@@ -1,3 +1,4 @@
+import { verifyIdentityUndo } from './identityUndo.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
@@ -92,6 +93,7 @@ try {
       await modal.getByText(new RegExp(word)).first().waitFor()
     }
   }
+  await verifyIdentityUndo({ preview, send, path, button, page, url, raw })
   await preview()
   await button('取消预览').click()
   assert.deepEqual((await send(path)).understanding, before.understanding)
@@ -131,6 +133,20 @@ try {
   await button('确认本章').click()
   await select(/角色.*旅人.*过去.*人工确认/).waitFor()
   await select(/身份.*老林.*人工确认/).waitFor()
+  await button(/取\s*消$/).click()
+  assert.equal(await button('撤销调整').count(), 0)
+  const records = await send(path + '/history')
+  await button('编辑原文').click()
+  await button('版本历史').click()
+  await button(new RegExp('比较记录 #' + records[1].id + ' ·')).click()
+  await button('整条恢复到草稿').click()
+  assert.deepEqual((await send(path)).understanding, merged.understanding)
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  const restored = await send(path)
+  assert.deepEqual(restored.understanding, before.understanding)
+  assert.deepEqual(restored.manual_decisions, before.manual_decisions)
+  assert.deepEqual((await send(path + '/history')).slice(1), records)
   assert.equal((await (await page.request.get(api + '/test/runtime-controls')).json()).analysis_calls.length, 2)
 } finally {
   await cleanup()

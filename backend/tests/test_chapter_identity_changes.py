@@ -141,3 +141,21 @@ async def test_split_moves_stage_and_suspends_ambiguous_manual_action(tmp_path):
         pending, = saved['source_identities'][0]['references']
         assert pending['targets'] == [] and pending['certainty'] == '未知' and pending['needs_review']
         assert saved['manual_decisions'][-1]['evidence'][0]['references'] == [ref]
+
+
+async def test_split_confirmation_cannot_overwrite_later_reference_or_text(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        original = (await api.get(PATH)).json()['data']
+        alias = dict(start=1, end=2, excerpt='弟')
+        ref = dict(start=4, end=5, excerpt='中', evidence=[alias], reason='明确指向弟弟')
+        change = dict(source='a', target='b', move=[alias], reason='两人同场')
+        person = dict(A, aliases=[alias], references=[ref])
+        draft = dict(source_identities=[person], identity_changes=[change])
+        impact = (await api.post(PREVIEW, json=draft)).json()['data']
+        assert impact['confirmation']
+        change['confirmation'] = impact['confirmation']
+        revised = dict(person, references=[dict(ref, reason='另有证人')])
+        for update in [dict(raw_text=original['raw_text'] + '。'), dict(source_identities=[revised])]:
+            response = await save_chapter(api, PATH, json={**draft, **update})
+            assert response.status_code == 409, response.text
+            assert (await api.get(PATH)).json()['data'] == original

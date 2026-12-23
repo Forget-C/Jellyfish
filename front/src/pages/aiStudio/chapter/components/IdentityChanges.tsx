@@ -8,9 +8,10 @@ import type { AutomaticReading } from './ReferenceReader'
 
 export type IdentityDraft = { change: IdentityChange; impact: IdentityImpact }
 export type IdentityActions = {
+  changed: boolean
   restored: boolean
   draft?: IdentityDraft
-  preview: (change: IdentityChange) => Promise<IdentityImpact>
+  preview: (change: IdentityChange, expected?: string | null) => Promise<IdentityImpact>
   stage: (draft?: IdentityDraft) => void
   disabled: boolean
 }
@@ -79,6 +80,17 @@ export function IdentityChanges({ identities, reading, actions, locate }: {
     catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
+  async function confirm(draft: IdentityDraft) {
+    setBusy(true)
+    setError('')
+    try {
+      const confirmation = draft.impact.confirmation
+      await actions.preview(draft.change, confirmation)
+      actions.stage({ ...draft, change: { ...draft.change, confirmation } })
+      setMode(undefined)
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
   const impact = result?.impact
 
   if (actions.draft) return <Space wrap>
@@ -87,6 +99,10 @@ export function IdentityChanges({ identities, reading, actions, locate }: {
       description={uiText('仅放弃本次合并或拆分，保留正文和分类修改。')}
       okText={uiText('放弃调整')} cancelText={uiText('取消')} disabled={actions.disabled} onConfirm={() => actions.stage()}>
       <Button disabled={actions.disabled}>{uiText('放弃暂存的身份调整')}</Button>
+    </Popconfirm> : actions.changed ? <Popconfirm title={uiText('正文或理解已修改')}
+      description={uiText('撤销将还原原有归属和引用，保留后续手改。请重新核对变动处的出处。')}
+      okText={uiText('仅撤销调整')} cancelText={uiText('保留调整')} disabled={actions.disabled} onConfirm={() => actions.stage()}>
+      <Button disabled={actions.disabled}>{uiText('撤销调整')}</Button>
     </Popconfirm> : <Button disabled={actions.disabled} onClick={() => actions.stage()}>{uiText("撤销调整")}</Button>}
   </Space>
   if (candidates.length < 2 && !split.length) return null
@@ -99,7 +115,7 @@ export function IdentityChanges({ identities, reading, actions, locate }: {
       closable={!busy} maskClosable={!busy} keyboard={!busy} footer={<Space wrap>
         <Button disabled={busy} onClick={() => setMode(undefined)}>{uiText("取消预览")}</Button>
         {result ? <Button key="confirm" type="primary" disabled={actions.disabled || !impact?.confirmation}
-          onClick={() => { actions.stage({ ...result, change: { ...result.change, confirmation: result.impact.confirmation } }); setMode(undefined) }}>
+          loading={busy} onClick={() => void confirm(result)}>
           {uiText("确认到草稿")}</Button> :
           <Button key="preview" type="primary" loading={busy} disabled={actions.disabled || !reason.trim() || (!merging && !selected.length)}
             onClick={() => void preview()}>{uiText("预览影响")}</Button>}

@@ -1625,6 +1625,31 @@ function ChapterEditor({
     ...(restore || rawChanged ? { raw_text: rawText } : {}),
     ...(restore || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) ? { source_explanations: explanations } : {}),
   }
+  // 暂存只保留结果。当前会话用原文与独立手改判断撤销时是否需要再次核对。
+  const [adjustmentSource, setAdjustmentSource] = useState<string>()
+  const changedAfterAdjustment = adjustmentSource !== undefined && analysisSource !== adjustmentSource
+  // 确认时重新预览，分别核对业务凭据、正式章节版本和本地输入。最终写入仍由章节服务加锁校验。
+  const previewAdjustment = async (changes: Pick<ChapterCreate, 'role_changes' | 'identity_changes'>, expected?: string | null) => {
+    const response = chapterId
+      ? await StudioChaptersService.chapterIdentityPreview({ chapterId, requestBody: { ...identityBasis, ...changes } })
+      : await StudioChaptersService.newChapterIdentityPreview({ requestBody: {
+        id: draftKey.slice((prefix + 'new:').length), project_id: projectId, index: 1,
+        title: chapterTitle, raw_text: rawText, source_explanations: explanations,
+        source_classifications: classifications, source_identities: identities,
+        draft_analysis: receipt, ...changes,
+      } })
+    if (!response.data) throw new Error(uiText("预览失败"))
+    if (expected) {
+      const current = chapterId
+        ? (await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })).data
+        : undefined
+      if (!canWrite() || currentText.current !== input || expected !== response.data.confirmation
+          || (chapterId && (!current || current.basis_version !== base?.basis_version))) {
+        throw new Error(uiText('预览已失效。以下归属与引用未采用，请关闭预览并重新核对章节。'))
+      }
+    }
+    return response.data
+  }
   const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
   const checks = reviewItems({ reading: (receipt ? draftReading?.reading : (restore ?? base)?.understanding) ?? {}, identities, classifications })
@@ -2063,20 +2088,11 @@ function ChapterEditor({
             {reading && <MentionReader data={reading} people={[...identities, ...(reading.identity_reading?.identities ?? [])]} locate={selectInRaw} />}
             {reading?.identity_reading && <IdentityRoster data={reading} reading={reading.identity_reading} locate={selectInRaw} />}
             <StoryRoles owners={[...identities, ...reading?.identity_reading?.identities ?? []]} raw={rawText}
-              groups={(restore ?? base)?.understanding?.story_roles} draft={roleDraft} stage={setRoleDraft}
+              groups={(restore ?? base)?.understanding?.story_roles} draft={roleDraft}
+              changed={changedAfterAdjustment} restored={!!roleDraft && roleDraft === local?.roleDraft}
+              stage={draft => { setAdjustmentSource(draft && analysisSource); setRoleDraft(draft) }}
               disabled={!ownership.editable || actionsLoading || analysisBusy || !!conflict || !!identityDraft || !!pending}
-              preview={async role_changes => {
-                const response = chapterId
-                  ? await StudioChaptersService.chapterIdentityPreview({ chapterId, requestBody: { ...identityBasis, role_changes } })
-                  : await StudioChaptersService.newChapterIdentityPreview({ requestBody: {
-                    id: draftKey.slice((prefix + 'new:').length), project_id: projectId, index: 1,
-                    title: chapterTitle, raw_text: rawText, source_explanations: explanations,
-                    source_classifications: classifications, source_identities: identities,
-                    draft_analysis: receipt, role_changes,
-                  } })
-                if (!response.data) throw new Error(uiText("预览失败"))
-                return response.data
-              }} />
+              preview={(role_changes, expected) => previewAdjustment({ role_changes }, expected)} />
             {!analysis.task && admission.reason && <Space>
               <span role="status">{uiText(admission.reason)}</span>
               <Button onClick={admission.retry}>{uiText("重试")}</Button>
@@ -2249,21 +2265,10 @@ function ChapterEditor({
               classificationReceipt={progress?.raw === rawText && progress?.rows === classifications ? progress.report : undefined}
               identityActions={{
               restored: !!identityDraft && identityDraft === local?.identityDraft,
-              draft: identityDraft,
-              stage: draft => { setUndoChange(undefined); setIdentityDraft(draft) },
+              draft: identityDraft, changed: changedAfterAdjustment,
+              stage: draft => { setAdjustmentSource(draft && analysisSource); setUndoChange(undefined); setIdentityDraft(draft) },
               disabled: !ownership.editable || actionsLoading || analysisBusy || !!conflict || !!roleDraft || !!pending,
-              preview: async change => {
-                const response = chapterId
-                  ? await StudioChaptersService.chapterIdentityPreview({ chapterId, requestBody: { ...identityBasis, identity_changes: [change] } })
-                  : await StudioChaptersService.newChapterIdentityPreview({ requestBody: {
-                    id: draftKey.slice((prefix + 'new:').length), project_id: projectId, index: 1,
-                    title: chapterTitle, raw_text: rawText, source_explanations: explanations,
-                    source_classifications: classifications, source_identities: identities,
-                    draft_analysis: receipt, identity_changes: [change],
-                  } })
-                if (!response.data) throw new Error(uiText("预览失败"))
-                return response.data
-              },
+              preview: (change, expected) => previewAdjustment({ identity_changes: [change] }, expected),
             }} reading={identityDraft?.impact.understanding ?? revision?.reading ?? reviewReading} background={text => {
               const id = crypto.randomUUID()
               setExplanations(items => [...items, { id, text, ...explanationBinding() }])
