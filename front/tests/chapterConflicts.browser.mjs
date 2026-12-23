@@ -1,3 +1,4 @@
+import { raceChapterWrites } from './chapterWriteGate.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
@@ -161,7 +162,15 @@ try {
   const changes = { source_identities: [primary, alias], identity_changes: [{ source: 'alias', target: 'lin', reason: '同一人' }] }
   const decision = await send('/identity-preview', 'POST', changes)
   changes.identity_changes[0].confirmation = decision.confirmation
-  await send('', 'PATCH', { ...changes, expected_basis_version: previous.basis_version })
+  const saveDecision = () => send('', 'PATCH', { ...changes, expected_basis_version: previous.basis_version })
+  if (process.env.CANVAS_BROWSER_DATABASE_URL) {
+    const [, conflict] = await raceChapterWrites('decision', saveDecision, async () => {
+      const pending = page.waitForResponse(r => r.request().method() === 'PATCH')
+      await button('保存').click()
+      return pending
+    })
+    assert.equal(conflict.status(), 409)
+  } else await saveDecision()
   const records = await send('/history')
   assert.equal(records.length, 2)
   assert.equal(records[0].manual_decisions[0].reason, '同一人')
@@ -174,7 +183,7 @@ try {
   await check('人工决定', undefined, writer)
   assert.deepEqual(await send('/history'), records)
   await writer.close()
-  await button('保存').click()
+  if (!process.env.CANVAS_BROWSER_DATABASE_URL) await button('保存').click()
   for (const refresh of [false, true]) {
     if (refresh) await page.reload()
     const toggle = page.getByText('查看差异', { exact: true })
@@ -238,6 +247,8 @@ try {
   assert.equal(committed.manual_decisions.at(-1).reason, '阿林另有其人')
   assert.deepEqual(await send('/receipts/' + body.request_id), committed)
   assert.deepEqual(await send('', 'PATCH', body), committed)
+  const mismatch = await other.request.patch(endpoint, { data: { ...body, title: '同标识不同内容' } })
+  assert.equal(mismatch.status(), 409)
   assert.deepEqual(await send('/history'), after)
   await next.reload()
   assert.equal(await nextTitle.inputValue(), '接管后继续')
