@@ -26,7 +26,8 @@ export function loadCurrentUser(recheck = false): Promise<Readonly<CurrentUser> 
     useIdentityStore.setState({ user: null, status: 'unknown' })
     return null
   }).finally(() => { pending = undefined })
-  useIdentityStore.setState({ user: null, status: 'loading' })
+  // 接管时保留已核实页面及其锁，取得新身份后再决定是否切换编辑范围。
+  if (!user) useIdentityStore.setState({ user: null, status: 'loading' })
   return pending
 }
 

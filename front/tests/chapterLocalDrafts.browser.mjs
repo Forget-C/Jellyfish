@@ -40,6 +40,50 @@ try {
   const title = page.getByRole('textbox', { name: '章节名称', exact: true })
   const edit = () => page.getByRole('button', { name: /未改动 · 编辑章节/ }).click()
   const url = origin + '/projects/' + project + '?tab=chapters'
+  // 新建稿的原请求仍在途中，接管只查回执，不得重发建章或让旧失败清除续写。
+  const author = await context.newPage()
+  const successor = await context.newPage()
+  const newDraft = async tab => {
+    await tab.goto(url)
+    await tab.getByRole('button', { name: /新建章节/ }).click()
+  }
+  const resumeDraft = async () => {
+    await newDraft(successor)
+    await successor.getByRole('button', { name: '续写 · 未决新稿' }).click()
+  }
+  await newDraft(author)
+  await author.getByRole('textbox', { name: '章节名称', exact: true }).fill('未决新稿')
+  await author.getByRole('textbox', { name: '章节原文' }).fill('已提交')
+  await resumeDraft()
+  const resumedText = successor.getByRole('textbox', { name: '章节原文' })
+  assert.equal(await resumedText.isEditable(), false)
+  const submission = Promise.withResolvers()
+  await author.route('**/studio/chapters', route => submission.resolve(route), { times: 1 })
+  await author.getByRole('button', { name: '创建并继续' }).click()
+  const route = await submission.promise
+  const body = route.request().postDataJSON()
+  const lookups = []
+  successor.on('response', r => {
+    if (r.url().endsWith('/receipts/' + body.request_id)) lookups.push(r.status())
+  })
+  await successor.getByRole('button', { name: '接管编辑' }).click()
+  await successor.getByText('提交结果待核实', { exact: true }).first().waitFor()
+  await resumedText.fill('接管后继续新稿')
+  assert.deepEqual(lookups, [200])
+  const failed = author.waitForEvent('requestfailed', req => req.url().endsWith('/studio/chapters'))
+  await route.abort('connectionreset')
+  await failed
+  assert.equal(await author.getByRole('textbox', { name: '章节原文' }).isEditable(), false)
+  await author.close()
+  await resumeDraft()
+  assert.equal(await resumedText.inputValue(), '接管后继续新稿')
+  await successor.getByRole('button', { name: '放弃草稿' }).click()
+  await successor.getByRole('button', { name: '放弃修改并继续' }).click()
+  await resumedText.waitFor({ state: 'hidden' })
+  await successor.close()
+  assert.equal(writes.length, 1)
+  assert.ok(writes.pop().endsWith('/studio/chapters'))
+
   await page.goto(url)
   await edit()
   await title.fill('仅本地')
@@ -71,8 +115,13 @@ try {
   const discard = button('放弃修改并继续')
   await discard.hover()
   await page.mouse.down()
+  const verified = []
+  other.on('response', response => {
+    if (response.url().endsWith('/users/me')) verified.push(response.status())
+  })
   await other.getByRole('button', { name: '接管编辑' }).click()
   await other.waitForFunction(() => document.querySelector('textarea[aria-label="章节原文"]')?.value === '接管前输入')
+  assert.deepEqual(verified, [200])
   await otherRaw.fill('最近输入')
   await button('接管编辑').waitFor()
   assert.equal(await raw.isEditable(), false)

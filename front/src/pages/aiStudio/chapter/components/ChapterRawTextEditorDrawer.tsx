@@ -1,5 +1,5 @@
 import { readWorkDraft, removeWorkDraft, workDraftKeys, workDraftPrefix, writeWorkDraft } from '../../../../store/workDraft'
-import { useCurrentUser } from '../../../../store/useCurrentUser'
+import { loadCurrentUser, useCurrentUser } from '../../../../store/useCurrentUser'
 import { useTranslation } from 'react-i18next'
 import { reviewIndex } from './ReviewNavigation'
 import { undoReferenceBatch } from './ReferenceDecision'
@@ -280,7 +280,24 @@ type ChapterWindowProps = IdentifiedProps & { draftKey: string; setDraftKey: (ke
 
 /** 复用画布的浏览器锁交接协议。拿到锁后重新读取暂存和正式章节，避免把只读快照写回。 */
 function ChapterWindow(props: ChapterWindowProps) {
-  const ownership = useCanvasEditOwnership(props.draftKey)
+  const { prefix, projectId, chapterId, draftKey } = props
+  const verifyTakeover = useCallback(async () => {
+    const user = await loadCurrentUser(true)
+    if (!user || workDraftPrefix('chapter', user, projectId) !== prefix) return false
+    if (!chapterId) {
+      await StudioChaptersService.checkChapterCreation({ projectId })
+      const draft = readChapterDraft(draftKey)
+      if (!draft) return false
+      if (draft.pending) {
+        // 请求可能仍在途中。接管只核对归属，保留原凭据，由本人确认如何继续。
+        const id = draftKey.slice((prefix + 'new:').length)
+        const { data } = await StudioChaptersService.chapterSaveReceipt({ chapterId: id, requestId: draft.pending.requestId })
+        if (data && (data.id !== id || data.project_id !== projectId)) return false
+      }
+    }
+    return true
+  }, [prefix, projectId, chapterId, draftKey])
+  const ownership = useCanvasEditOwnership(draftKey, verifyTakeover)
   if (ownership.state === 'checking') return null
   return <ChapterEditor key={String(ownership.editable)} {...props} ownership={ownership} />
 }
@@ -1373,7 +1390,7 @@ function ChapterEditor({
 
   const rememberSimplification = (request?: SimplificationSubmission) => {
     setUnverifiedSimplify(request)
-    if (!simplifySessionKey) return
+    if (!canWrite() || !simplifySessionKey) return
     try {
       if (!request) removeWorkDraft(simplifySessionKey)
     } catch {
@@ -1382,7 +1399,7 @@ function ChapterEditor({
   }
 
   const submitSimplification = async (previous?: SimplificationSubmission) => {
-    if (simplifySubmitting.current || (!previous && (!rawText.trim() || unverifiedSimplify))) return
+    if (!canWrite() || simplifySubmitting.current || (!previous && (!rawText.trim() || unverifiedSimplify))) return
     if (notifyExistingTask(simplifyTask, {
       cancellingMessage: uiText(simplifyTaskCopy.cancellingMessage),
       runningMessage: uiText(simplifyTaskCopy.runningMessage),
@@ -1454,6 +1471,7 @@ function ChapterEditor({
   }
 
   const handleCheckConsistency = async () => {
+    if (!canWrite()) return
     const scriptText = rawText.trim()
     if (!scriptText) {
       message.warning(uiText("请先输入原文"))
@@ -1513,6 +1531,7 @@ function ChapterEditor({
   }
 
   const handleOneClickOptimize = async () => {
+    if (!canWrite()) return
     const scriptText = rawText.trim()
     if (!scriptText) {
       message.warning(uiText("请先输入原文"))
