@@ -116,6 +116,7 @@ export function ChapterStoryFacts({ factActions, receipt, review, identities, re
     ]
     return { row, current, participants, details, holding }
   }).filter(({ row, participants }) => overlaps(row)
+    || row.causes?.some(link => valid(link) && link.sources.every(valid) && overlaps(link))
     || row.time_links?.some(item => valid(item) && overlaps(item))
     || row.accounts?.some(item => valid(item) && overlaps(item))
     || participants.some(({ sources }) => sources.some(item => valid(item) && overlaps(item))))

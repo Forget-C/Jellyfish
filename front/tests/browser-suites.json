@@ -17,6 +17,7 @@
     "chapter-fact-references": { "file": "chapterFactReferences.browser.mjs", "ports": [15308, 18308], "timeoutMs": 300000 },
     "chapter-fact-uses": { "file": "chapterFactUses.browser.mjs", "ports": [15409, 18409], "timeoutMs": 300000 },
     "chapter-occurrences": { "file": "chapterOccurrences.browser.mjs", "ports": [15311, 18311], "timeoutMs": 300000 },
+    "chapter-fact-history": { "file": "chapterFactHistory.browser.mjs", "ports": [26555, 27555], "timeoutMs": 300000 },
     "chapter-ownership": { "file": "chapterOwnership.browser.mjs", "ports": [15332, 18332], "timeoutMs": 300000 },
     "chapter-partial-adoption": { "file": "chapterPartialAdoption.browser.mjs", "ports": [15445, 18445], "timeoutMs": 300000 },
     "chapter-participants": { "file": "chapterParticipants.browser.mjs", "ports": [15312, 18312], "timeoutMs": 300000 },
