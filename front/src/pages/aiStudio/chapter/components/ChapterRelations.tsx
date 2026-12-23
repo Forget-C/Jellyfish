@@ -19,6 +19,7 @@ export type ChapterRelation = ReferenceEvidence & {
   event_links?: { start: number; excerpt: string; action: string; source_start: number; target_start: number }[]
   pending_review?: boolean
   review_reason?: string
+  conflicting_views?: ReferenceEvidence[]
   code: string
   period?: { change: string; when: string; until?: string }
   on_date?: string | null
@@ -108,6 +109,8 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
       return <div key={JSON.stringify(row)}>
         {row.pending_review && <strong>{uiText('待语义复核')}</strong>}
         {row.review_reason === 'exclusive' && <strong>{uiText('排他所有权冲突')}</strong>}
+        {!!row.conflicting_views?.length && <strong>{uiText('与误认冲突')}</strong>}
+        {row.conflicting_views?.map(view => <Button type="link" key={view.start} onClick={() => locate(view)}>{view.excerpt}</Button>)}
         <p>{[names.get(forward ? row.source : row.target), predicate, names.get(other)].join(' · ')}</p>
         <p>{[row.scope, ...Object.values(row.qualifiers), row.restriction].filter(Boolean).join(' · ')}</p>
         {row.period && <Space wrap>

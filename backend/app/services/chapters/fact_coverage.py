@@ -2,6 +2,7 @@
 import re
 from typing import Literal
 
+from .independent_relations import mistaken_ownership
 from .fact_references import Anchor, check_reference, fact_chapter, fact_source
 
 
@@ -108,7 +109,8 @@ def fact_stage(inputs, units, events, relations, waits, empty):
         if (claim.start, claim.excerpt) not in positions or claim.start in checked:
             raise ValueError('核实为空须引用目标原句并说明原因')
         checked.add(claim.start)
-    questions = []
+    questions = [dict(start=event['cognition']['start'], excerpt=event['cognition']['excerpt'], need='核实真实归属')
+                 for event, _, _ in mistaken_ownership(e.model_dump() for e in events if e.cognition)]
     for unit in units:
         start = unit['start']
         end = start + len(unit['excerpt'])
