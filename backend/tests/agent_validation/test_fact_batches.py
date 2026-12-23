@@ -6,16 +6,19 @@ from uuid import uuid4
 
 import pytest
 
-from tests.simplification_baseline import workload
+from tests.simplification_baseline import stop, workload
 from .controlled import CHAPTER, provider
 from .test_admission import execute
 
 
 @contextmanager
-def facts_task(raw, identities=None):
-    replies = [(json.dumps(value), 'stop') for value in (
-        dict(classifications=[dict(excerpt=raw, category='剧情正文')]),
-        dict(identities=identities or [dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]))]
+def facts_task(raw, identities=None, *, prepare=None, interrupt=None):
+    # 空列表表示经公开编辑准备人工身份，不再追加自动身份。
+    replies = [(json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop')]
+    if identities is None:
+        identities = [dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]
+    if identities:
+        replies.append((json.dumps(dict(identities=identities)), 'stop'))
     with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
@@ -23,19 +26,32 @@ def facts_task(raw, identities=None):
 
         note = dict(id='manual', policy_version=2, excerpt='', text='阿旧是人名',
                     source_version=sha256(raw.encode()).hexdigest())
-        client.patch(CHAPTER, json=dict(raw_text=raw, source_explanations=[note],
+        client.patch(CHAPTER, json=dict(raw_text=raw, source_explanations=[] if prepare else [note],
                                         expected_basis_version=read()['basis_version'])).raise_for_status()
+        if prepare:
+            prepare(client, read())
         worker = launch()
         followup = {}
 
         def analyze(scope):
-            task = execute(client, worker, client.post(CHAPTER + '/analysis/tasks', json=dict(
-                request_id=str(uuid4()), scope=scope, basis_version=read()['basis_version'], **followup)))
+            nonlocal worker
+            before = read()
+            resume = interrupt and scope == 'story_facts'
+            if resume:
+                stop(worker)
+            accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup))
+            if resume:
+                assert launch(interrupt=interrupt).wait(timeout=45) == 81
+                assert read() == before
+                worker = launch()
+            task = execute(client, worker, accepted)
             followup['followup'] = dict(task_id=task['task_id'], intent='reanalyze_with_new_budget')
             return task
 
         assert analyze('classification')['status'] == 'succeeded'
-        assert analyze('identity_reading')['status'] == 'succeeded'
+        if identities:
+            assert analyze('identity_reading')['status'] == 'succeeded'
 
         def event(word):
             return dict(start=raw.index(word), excerpt=word, action=word, nature='实际发生',
