@@ -15,6 +15,7 @@ class Finding(BaseModel):
     kind: Literal['客观归属', '转交', '持有', '代管', '自称', '转述', '相信', '误认', '待辨']
     reason: str = Field(pattern=r'\S')
     counter: list[Anchor]
+    owner_anchor: Anchor | None = None
 
 
 class Findings(BaseModel):
@@ -24,6 +25,60 @@ class Findings(BaseModel):
 
 def _canonical(row):
     return dict(row, basis=row.get('basis', 'story'))
+
+
+def restore_owner(batches, reply):
+    """仅替换本批同一事件中被明确否定的单一候选。补交后重跑全部核验。"""
+    result = batches.result
+    try:
+        findings = Findings.model_validate_json(reply).findings
+        positives = [f for f in findings if f.owner_anchor]
+        for support in positives:
+            if support.kind != '客观归属' or support.counter:
+                continue
+            claim = support.claim
+            if claim.code != 'owns' or claim.reverse or claim.basis not in (None, 'story'):
+                continue
+            if claim.period and claim.period.change in ('denied', 'ended'):
+                continue
+            related = [f for f in findings if f.claim.target == claim.target]
+            if len(related) != 2:
+                continue
+            rejection, = [f for f in related if f is not support]
+            if rejection.kind not in ('转交', '持有', '代管', '误认') or rejection.claim.source == claim.source:
+                continue
+            ref, = claim.event_links or []
+            previous, = rejection.claim.event_links or []
+            if (ref.model_copy(update={'source_start': previous.source_start}) != previous
+                    or claim.model_copy(update={'source': rejection.claim.source,
+                                                'event_links': [previous]}) != rejection.claim):
+                continue
+            body = batches.body
+            index, = [i for i, row in enumerate(body['relations'])
+                      if RelationClaim.model_validate(row) == rejection.claim]
+            if sum(row['code'] == 'owns' and row['target'] == claim.target
+                   for row in result.relations) != 1:
+                continue
+            event, = [e for e in body.get('events', []) if (e['start'], e['excerpt'], e['action'])
+                      == (ref.start, ref.excerpt, ref.action)]
+            anchor = support.owner_anchor
+            if anchor.start != ref.source_start or event['layer'] != '现实' or event['nature'] != '实际发生':
+                continue
+            person = dict(anchor.model_dump(), identity_id=claim.source, role='仅关联')
+            events = [dict(e, participants=[*e['participants'], person]) if e is event else e
+                      for e in body['events']]
+            relations = list(body['relations'])
+            relations[index] = claim.model_dump(exclude_none=True)
+            candidate = batches.verify_replacement(events, relations)
+            review_candidates(batches.inputs, candidate, reply)
+            if any(row['code'] == 'owns' and row['target'] == claim.target and row['source'] == claim.source
+                   and not row.get('pending_review') for row in candidate.relations):
+                candidate.stages[0]['withdrawn_ownership'] = [rejection.claim.model_dump(exclude_none=True)]
+                return candidate
+    except (ValueError, KeyError):
+        pass
+    review_candidates(batches.inputs, result, reply)
+    return result
 
 
 def review_candidates(inputs, result, reply):
