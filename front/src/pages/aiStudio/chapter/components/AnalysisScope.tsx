@@ -9,9 +9,13 @@ type Options = Pick<SourceAnalysisRequest, 'scope' | 'spans'>
 export function analysisGaps(text: string[], items: SourceClassification[]) {
   const gaps: SourceSpan[] = []
   let cursor = 0
-  for (const { start, end } of [...items.filter(row => !row.needs_review).sort((a, b) => a.start - b.start),
+  for (const { start, end } of [...items.filter(row => !row.needs_review && !row.question?.trim()
+    && text.slice(row.start, row.end).join('') === row.excerpt).sort((a, b) => a.start - b.start),
     { start: text.length, end: text.length }]) {
-    if (start > cursor && text.slice(cursor, start).join('').trim()) gaps.push({ start: cursor, end: start })
+    let endOfGap = start
+    while (cursor < endOfGap && !text[cursor].trim()) cursor++
+    while (cursor < endOfGap && !text[endOfGap - 1].trim()) endOfGap--
+    if (cursor < endOfGap) gaps.push({ start: cursor, end: endOfGap })
     cursor = Math.max(cursor, end)
   }
   return gaps
@@ -38,6 +42,11 @@ export function AnalysisScope({ raw, items, identities, reading, selected, disab
       if (!ref.needs_review) linked.push(ref, ...ref.evidence ?? [])
     }
   }
+  for (const row of reading.identity_reading?.identities ?? []) {
+    if (row.needs_review) continue
+    people.set(row.id, row.name)
+    if (row.id === person) linked.push(row, ...[...row.evidence ?? [], ...row.aliases ?? []].filter(item => !item.needs_review))
+  }
   for (const row of reading.mentions ?? []) {
     if (row.needs_review) continue
     people.set(row.identity_id, row.name)
@@ -62,6 +71,7 @@ export function AnalysisScope({ raw, items, identities, reading, selected, disab
       footer={<Button onClick={() => setOpen(false)}>{uiText('暂不分析')}</Button>}>
       <p>{uiText('仅重新判断所列范围内的自动结果，保留人工决定。全章解释会一同提供。')}</p>
       <Space direction="vertical" style={{ width: '100%', maxHeight: '55dvh', overflowY: 'auto' }}>
+        <p>{uiText('以下各项均独立分析，会新增消耗，费用未知。')}</p>
         {!!gaps.length && <>
           <strong>{uiText('未完成范围')}</strong>
           {gaps.map((row, index) => <Checkbox key={index} checked={checked.includes(index)}
@@ -75,6 +85,7 @@ export function AnalysisScope({ raw, items, identities, reading, selected, disab
         <Select style={{ width: '100%' }} value={person} placeholder={uiText('选择故事身份')} onChange={setPerson}
           options={Array.from(people, ([value, name]) => ({ value, label: name }))} />
         {linked.map((row, i) => <div key={i}>{label(row)}</div>)}
+        <p>{uiText('局部补查只读所列原文和全章解释。跨段归属需另行授权重读全文身份。')}</p>
         <Button disabled={disabled || !linked.length} onClick={() => run('identity', linked)}>{uiText('补查身份及关联依据')}</Button>
         {gaps.reduce((total, row) => total + row.end - row.start, 0) > text.length / 2 &&
           <p>{uiText('改写超过半章，建议全章重新分析。也可以只补查缺口。')}</p>}

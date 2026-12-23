@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import BaseModel, StrictBool
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -263,14 +263,15 @@ class AnalysisFollowup(BaseModel, extra='forbid'):
 class SourceAnalysisRequest(TaskRetryRequest):
     """重新分析必须显式选择范围，位置按保存版本的 Unicode 码点计数。"""
     followup: AnalysisFollowup | None = None
+    suggestion: str = Field(default='', max_length=2000)
     interactive: bool = False
     decision: SourceDecision | None = None
-    scope: Literal['first', 'update', 'selection', 'identity', 'full'] = 'first'
+    scope: Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references'] = 'first'
     spans: list[SourceSpan] = []
     basis_version: str | None = None
 
 
-async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
+async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_project=None):
     """原文分析由服务端读取正式章节，重复请求沿用原任务。"""
     from app.services.chapters.analysis import basis
     from app.services.one_shot_agents import SOURCE_ANALYSIS
@@ -279,7 +280,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
 
     chapter = await _lock_task_chapter(db, chapter_id)
     if body.decision:
-        if body.scope != 'first' or body.spans or body.basis_version or body.interactive or body.followup:
+        if any((body.suggestion, body.scope != 'first', body.spans, body.basis_version, body.interactive, body.followup)):
             raise HTTPException(422, '答复不能改变授权范围')
         return await TaskService(db).answer_source(chapter, body.decision)
     request = dict(operation=SOURCE_ANALYSIS, target_type='chapter_analysis', target_id=chapter.id,
@@ -289,6 +290,19 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
     if not chapter.raw_text.strip():
         raise HTTPException(422, '请先填写章节原文')
     inputs = basis(chapter)
+    inputs.references_only = body.scope == 'references'
+    if inputs.references_only and chapter and chapter.raw_text == inputs.raw_text:
+        from app.services.chapters.reference_reading import previous_references
+        inputs.prior = {**inputs.prior, **previous_references(chapter.understanding or {})}
+    inputs.identity_only = body.scope == 'identity_reading'
+    if inputs.identity_only and clue_project == chapter.project_id:
+        inputs.clue_project = clue_project
+    if inputs.identity_only and chapter and chapter.raw_text == inputs.raw_text:
+        inputs.prior['identity_reading'] = (chapter.understanding or {}).get('identity_reading', {}).get('identities', [])
+    if inputs.identity_only and chapter and (chapter.understanding or {}).get('confirmations'):
+        inputs.prior['confirmations'] = (chapter.understanding or {})['confirmations']
+    inputs.classification_only = body.scope == 'classification'
+    inputs.suggestion = body.suggestion
     inputs.authorized = authorize(chapter, body)
     first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')
     retry = body.followup and body.followup.intent == 'retry'
@@ -302,15 +316,19 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
                 and (parent.storyboard_interaction or {}).get('partial_basis_version') == version):
             # 仅复用同范围局部采用前的输入。当前版本和范围仍须通过本次授权校验。
             original = AnalysisInput.model_validate(parent.input_snapshot['agent_input'])
-            if original.authorized != inputs.authorized:
+            if (original.authorized != inputs.authorized or original.classification_only != inputs.classification_only
+                    or original.references_only != inputs.references_only
+                    or original.identity_only != inputs.identity_only or original.clue_project != inputs.clue_project):
                 raise HTTPException(409, '分析范围已变化，请重新确认')
+            if body.suggestion and body.suggestion != original.suggestion:
+                raise HTTPException(409, '重试不能改变本次生成建议')
             inputs = original
             request['snapshot_metadata'] = dict(partial_basis_version=version)
         elif first_done:
             raise HTTPException(409, '本章已有分析结果')
     return await submit_one_shot_task(db, **request, inputs=inputs, metadata={'chapter_id': chapter.id},
                                       project_id=chapter.project_id, reject_active=True,
-                                      title={'first': '分析原文', 'update': '更新分析'}.get(body.scope, '重新分析'))
+                                      title={'first': '分析原文', 'update': '更新分析', 'classification': '内容分类', 'identity_reading': '全文身份初判', 'references': '逐处指代'}.get(body.scope, '重新分析'))
 
 
 class DraftAnalysisRequest(TaskRetryRequest):
@@ -318,6 +336,10 @@ class DraftAnalysisRequest(TaskRetryRequest):
     followup: AnalysisFollowup | None = None
     project_id: str
     chapter_id: str | None = None
+    suggestion: str = Field(default='', max_length=2000)
+    scope: Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references'] = 'first'
+    spans: list[SourceSpan] = []
+    previous_task_id: str | None = None
     draft_id: UUID
     raw_text: str
     source_explanations: list[SourceExplanation] = []
@@ -325,7 +347,7 @@ class DraftAnalysisRequest(TaskRetryRequest):
     source_identities: list[SourceIdentity] = []
 
 
-async def submit_draft_analysis(db, body: DraftAnalysisRequest):
+async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=None):
     """仅冻结任务输入，不建立服务端编辑草稿。"""
     from app.services.chapters.analysis import basis
     from app.services.one_shot_agents import SOURCE_ANALYSIS
@@ -343,10 +365,42 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest):
                     understanding={'classifications': [row.model_dump() for row in body.source_classifications],
                                    'identities': [row.model_dump() for row in body.source_identities]},
                     manual_decisions=chapter.manual_decisions if chapter else [])
+    from app.services.chapters.analysis_scope import authorized_ranges
+    inputs = basis(draft, chapter)
+    inputs.authorized = authorized_ranges(draft, body)
+    inputs.references_only = body.scope == 'references'
+    if inputs.references_only and chapter and chapter.raw_text == inputs.raw_text:
+        from app.services.chapters.reference_reading import previous_references
+        inputs.prior = {**inputs.prior, **previous_references(chapter.understanding or {})}
+    inputs.identity_only = body.scope == 'identity_reading'
+    if inputs.identity_only and clue_project == body.project_id:
+        inputs.clue_project = clue_project
+    if inputs.identity_only and chapter:
+        from app.services.chapters.revision import relocate
+        current = relocate(chapter.understanding or {}, chapter.raw_text, inputs.raw_text)
+        inputs.prior['identity_reading'] = current.get('identity_reading', {}).get('identities', [])
+        if current.get('confirmations'):
+            inputs.prior['confirmations'] = current['confirmations']
+    inputs.classification_only = body.scope == 'classification'
+    inputs.suggestion = body.suggestion
     owner = body.model_dump(mode='json', include={'project_id', 'chapter_id', 'draft_id'})
     target = sha256(str(owner).encode()).hexdigest()
+    if body.previous_task_id:
+        previous = await db.get(Task, body.previous_task_id)
+        if (not previous or previous.target_type != 'chapter_draft_analysis' or previous.target_id != target
+                or previous.status != TaskStatus.succeeded or not inputs.authorized):
+            raise HTTPException(409, '草稿分析归属或依据不符')
+        if inputs.references_only:
+            from app.services.chapters.reference_reading import previous_references
+            inputs.prior = {**inputs.prior, **previous_references(previous.result)}
+        if inputs.identity_only and previous.result.get('identity_reading'):
+            inputs.prior['identity_reading'] = previous.result['identity_reading']['identities']
+        old = previous.input_snapshot['agent_input']
+        if any(old[key] != getattr(inputs, key) for key in ('raw_text', 'identities', 'explanations', 'decisions')):
+            raise HTTPException(409, '草稿分析归属或依据不符')
     return await submit_one_shot_task(
-        db, operation=SOURCE_ANALYSIS, inputs=basis(draft, chapter), request_id=body.request_id,
+        db, operation=SOURCE_ANALYSIS, inputs=inputs, request_id=body.request_id,
         target_type='chapter_draft_analysis', target_id=target, project_id=body.project_id,
-        request_payload=body.model_dump(mode='json', exclude_defaults=True) if body.followup else None,
-        metadata=owner, reject_active=True, title='分析原文')
+        request_payload=body.model_dump(mode='json', exclude_defaults=True) if body.followup or body.scope != 'first' else None,
+        metadata=owner, reject_active=True,
+        title={'first': '分析原文', 'update': '更新分析', 'classification': '内容分类', 'identity_reading': '全文身份初判', 'references': '逐处指代'}.get(body.scope, '重新分析'))

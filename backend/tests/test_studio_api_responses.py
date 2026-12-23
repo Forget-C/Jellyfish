@@ -54,6 +54,10 @@ class _FakeStudioDB:
     async def scalar(self, stmt):
         if stmt.column_descriptions[0]['entity'] is Task:
             return None  # No active draft tasks.
+        if stmt.column_descriptions[0]['entity'] is Chapter:
+            assert stmt.column_descriptions[0]['name'] == 'project_id'
+            chapter = self.chapters.get(stmt.whereclause.right.value)
+            return chapter.project_id if chapter else None
         assert stmt.column_descriptions[0]['entity'] is ChapterHistory
         return 1 if self.history else None
 

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
-const { origin, browser, cleanup } = await chapterDeliveryRuntime({
+const { origin, studio, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-identities-', port: 49110, apiPort: 49111, env: {},
 })
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const page = await context.newPage()
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
   page.setDefaultTimeout(10000)
   const button = name => page.getByRole('button', { name, exact: true })
@@ -18,7 +19,7 @@ try {
   const reopen = async () => {
     await page.goto(url)
     await page.getByRole('button', { name: /访客 · 编辑章节/ }).click()
-    await button('原文理解').click()
+    await button('故事理解').click()
     await button('故事身份').click()
   }
   await page.goto(url)
@@ -26,7 +27,7 @@ try {
   await field('章节名称').fill('访客')
   await raw.fill('🌙黑衣人是他自己。林先生，林医生。另一位林先生。')
   await raw.evaluate(field => field.setSelectionRange(2, 5))
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('故事身份').click()
   const add = button('以选段建立身份')
   await add.click()
@@ -95,7 +96,7 @@ try {
   await button('合并身份').first().click()
   await field('调整理由').fill('确认是同一位访客')
   await button('预览影响').click()
-  await page.getByText('确认是同一位访客', { exact: true }).waitFor()
+  await page.getByRole('heading', { name: '确认是同一位访客', exact: true }).waitFor()
   await button('取消预览').click()
   await reopen()
   assert.equal(await name.count(), 2)
@@ -103,6 +104,7 @@ try {
   await field('调整理由').fill('确认是同一位访客')
   await button('预览影响').click()
   await button('确认到草稿').click()
+  await button('撤销调整').waitFor()
   assert.equal(await name.count(), 1)
   await button('撤销调整').click()
   assert.equal(await name.count(), 2)
@@ -110,8 +112,9 @@ try {
   await field('调整理由').fill('确认是同一位访客')
   await button('预览影响').click()
   await button('确认到草稿').click()
+  await button('撤销调整').waitFor()
   await page.reload()
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('故事身份').click()
   await page.getByText(/身份调整待保存/).waitFor()
   assert.equal(await name.count(), 1)
@@ -125,11 +128,25 @@ try {
   await field('调整理由').fill('医生另有其人')
   await button('预览影响').click()
   await button('确认到草稿').click()
+  await button('撤销调整').waitFor()
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   await reopen()
   assert.equal(await name.count(), 2)
   assert.equal(await name.last().inputValue(), '林医生')
+  await button('合并身份').first().click()
+  await field('调整理由').fill('核对编辑权')
+  await button('预览影响').click()
+  await button('确认到草稿').waitFor()
+  const other = await context.newPage()
+  await other.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
+  await other.goto(page.url())
+  await other.getByRole('button', { name: '接管编辑', exact: true }).click({ timeout: 10000 })
+  await button('接管编辑').waitFor()
+  await button('确认到草稿').waitFor({ state: 'detached' })
+  const saved = await other.request.get(studio + '/chapters/' + data.id)
+  assert.deepEqual((await saved.json()).data.source_identities.map(row => row.name), ['林渡', '林医生'])
+  await other.close()
 } finally {
   await cleanup()
 }

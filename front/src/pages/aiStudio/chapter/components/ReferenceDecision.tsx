@@ -4,12 +4,23 @@ import { uiText, useUiText } from '../../../../uiText'
 
 type Decision = { identity: SourceIdentity; reference: SourceReference; identities: SourceIdentity[] }
 
+type NamedIdentity = Pick<SourceIdentity, 'id' | 'name' | 'start' | 'end'>
+
+export function identityLabel(row: NamedIdentity, identities: NamedIdentity[]) {
+  return identities.some(other => other.id !== row.id && other.name === row.name)
+    ? row.name + ' · ' + uiText('第 {{start}}–{{end}} 字', { start: row.start + 1, end: row.end })
+    : row.name
+}
+
 export function referenceLabel({ identity, reference, identities }: {
   identity?: { id: string }
   reference: SourceReference
-  identities: { id: string; name: string }[]
+  identities: NamedIdentity[]
 }) {
-  const names = (reference.targets ?? (identity ? [identity.id] : [])).map(id => identities.find(row => row.id === id)?.name)
+  const names = (reference.targets ?? (identity ? [identity.id] : [])).map(id => {
+    const row = identities.find(item => item.id === id)
+    return row && identityLabel(row, identities)
+  })
   const certainty = reference.certainty ?? '已确定'
   const scope = reference.scope ?? '成员'
   return [certainty !== '已确定' && uiText(certainty), scope !== '成员' && uiText(scope),
@@ -69,13 +80,13 @@ export function ReferenceDecision({ identity, reference, identities, disabled, u
       {identities.map(row => <div key={row.id}>
         <Checkbox disabled={disabled || excluded.includes(row.id)} checked={targets.includes(row.id)}
           onChange={event => setTargets(event.target.checked ? [...targets, row.id] : targets.filter(id => id !== row.id))}>
-          {row.name}
+          {identityLabel(row, identities)}
         </Checkbox>
         <Checkbox disabled={disabled} checked={excluded.includes(row.id)}
           onChange={event => event.target.checked
             ? setTargets(targets.filter(id => id !== row.id), [...excluded, row.id])
             : decide({ excluded: excluded.filter(id => id !== row.id) })}>
-          {t('排除{{name}}', { name: row.name })}
+          {t('排除{{name}}', { name: identityLabel(row, identities) })}
         </Checkbox>
       </div>)}
     </details>
@@ -111,4 +122,32 @@ export function propagateUncertainty(items: SourceIdentity[]) {
   return items.map(item => item.references?.some(ref => changed.has(ref)) ? {
     ...item, references: item.references.map(ref => changed.has(ref) ? { ...ref, certainty: '有倾向' as const } : ref),
   } : item)
+}
+
+/** 批量操作只替换或追加注解。按位置核对被替换的注解，避免回滚无关的后续输入。 */
+export function undoReferenceBatch(before: SourceIdentity[], after: SourceIdentity[], current: SourceIdentity[]) {
+  const restored = new Map<SourceReference, SourceReference | undefined>()
+  const added = new Set<string>()
+  const location = (ref: SourceReference) => ref.start + ':' + ref.end
+  for (const item of after) {
+    const previous = before.find(row => row.id === item.id)
+    const latest = current.find(row => row.id === item.id)
+    if (!previous && latest === item) added.add(item.id)
+    const originals = new Map(previous?.references?.map(ref => [location(ref), ref]))
+    for (const ref of item.references ?? []) {
+      const original = originals.get(location(ref))
+      if (original === ref) continue
+      if (!latest?.references?.includes(ref)) return
+      restored.set(ref, original)
+    }
+  }
+  const result = current.map(item => {
+    if (!item.references?.some(ref => restored.has(ref))) return item
+    const references = item.references.flatMap(ref => restored.has(ref) ? restored.get(ref) ?? [] : ref)
+    return { ...item, references }
+  })
+  // 后加的决定可能使用了这次从自动结果带入的身份。
+  const needed = new Set(result.flatMap(item => (item.references ?? []).flatMap(ref =>
+    [item.id, ...(ref.targets ?? []), ...(ref.excluded ?? [])])))
+  return result.filter(item => !added.has(item.id) || needed.has(item.id))
 }

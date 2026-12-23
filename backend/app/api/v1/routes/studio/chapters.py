@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.dependencies import get_db
@@ -100,9 +101,10 @@ async def list_chapters(
 
 
 @router.post("/identity-preview", operation_id="new_chapter_identity_preview")
-async def new_identity_preview(body: ChapterCreate, db: AsyncSession = Depends(get_db)) -> ApiResponse[IdentityImpact]:
+async def new_identity_preview(body: ChapterCreate, db: AsyncSession = Depends(get_db),
+                               access: StoryAccess = Depends(story_access)) -> ApiResponse[IdentityImpact]:
     """预演新章节草稿，不创建章节。"""
-    return success_response(await history.preview_creation(db, body))
+    return success_response(await history.preview_creation(db, body, access.readable_project))
 
 
 @router.post(
@@ -113,9 +115,10 @@ async def new_identity_preview(body: ChapterCreate, db: AsyncSession = Depends(g
 )
 async def create_chapter(
     body: ChapterCreate,
+    access: StoryAccess = Depends(story_access),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
-    return created_response(await history.create(db, body))
+    return created_response(await history.create(db, body, access.readable_project))
 
 
 @router.get("/{chapter_id}/receipts/{request_id}", operation_id="chapter_save_receipt")
@@ -152,9 +155,10 @@ async def chapter_history(chapter_id: str, db: AsyncSession = Depends(get_db)) -
 
 
 @router.post("/{chapter_id}/identity-preview", operation_id="chapter_identity_preview")
-async def identity_preview(chapter_id: str, body: ChapterUpdate, db: AsyncSession = Depends(get_db)) -> ApiResponse[IdentityImpact]:
+async def identity_preview(chapter_id: str, body: ChapterUpdate, db: AsyncSession = Depends(get_db),
+                           access: StoryAccess = Depends(story_access)) -> ApiResponse[IdentityImpact]:
     """仅在章节副本上预览改稿影响。指定身份调整时同时返回确认依据。"""
-    return success_response(await history.preview_update(db, chapter_id, body))
+    return success_response(await history.preview_update(db, chapter_id, body, access.readable_project))
 
 
 @router.patch(
@@ -165,9 +169,10 @@ async def identity_preview(chapter_id: str, body: ChapterUpdate, db: AsyncSessio
 async def update_chapter(
     chapter_id: str,
     body: ChapterSave,
+    access: StoryAccess = Depends(story_access),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
-    return success_response(await history.update_chapter(db, chapter_id, body))
+    return success_response(await history.update_chapter(db, chapter_id, body, access.readable_project))
 
 
 @router.delete(
@@ -542,14 +547,16 @@ async def analysis_retry_db(x_storyboard_model: str | None = Header(default=None
 @router.post("/drafts/analysis/tasks", operation_id="analyze_chapter_draft", status_code=201)
 async def analyze_chapter_draft(
     body: chapter_tasks.DraftAnalysisRequest, db: AsyncSession = Depends(analysis_retry_db),
+    access: StoryAccess = Depends(story_access),
 ) -> ApiResponse[TaskCreatedRead]:
     """分析未保存的章节内容，成果仅归本次草稿。"""
-    return created_response(await chapter_tasks.submit_draft_analysis(db, body))
+    return created_response(await chapter_tasks.submit_draft_analysis(db, body, clue_project=access.readable_project))
 
 
 @router.post("/{chapter_id}/analysis/tasks", operation_id="analyze_chapter_source", status_code=201)
 async def analyze_chapter_source(
     chapter_id: str, body: chapter_tasks.SourceAnalysisRequest, db: AsyncSession = Depends(analysis_retry_db),
+    access: StoryAccess = Depends(story_access),
 ) -> ApiResponse[TaskCreatedRead]:
     """主动分析已保存的原文，按授权范围更新。"""
-    return created_response(await chapter_tasks.submit_analysis(db, chapter_id, body))
+    return created_response(await chapter_tasks.submit_analysis(db, chapter_id, body, clue_project=access.readable_project))

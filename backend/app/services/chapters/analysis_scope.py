@@ -21,9 +21,16 @@ def authorize(chapter, body):
         return []
     if body.basis_version != ChapterRead.model_validate(chapter).basis_version:
         raise HTTPException(409, '请重新核对章节与分析范围')
-    if body.scope == 'full' and not body.spans:
+    return authorized_ranges(chapter, body)
+
+
+def authorized_ranges(chapter, body):
+    """草稿直接冻结提交正文，正式稿在调用前另核对保存版本。"""
+    if body.scope == 'first' and not body.spans:
+        return []
+    if body.scope in ('full', 'classification', 'identity_reading', 'references') and not body.spans:
         return [[0, len(chapter.raw_text)]]
-    if body.scope in ('first', 'full') or not body.spans:
+    if body.scope in ('first', 'full', 'classification', 'identity_reading') or not body.spans:
         raise HTTPException(422, '请选择分析范围')
     spans = []
     for span in sorted(body.spans, key=lambda s: s.start):
@@ -42,7 +49,8 @@ def authorize(chapter, body):
 
 def gaps(text, rows, spans):
     """跳过仍有效的已覆盖片段。"""
-    valid = sorted((r['start'], r['end']) for r in rows if not r.get('needs_review'))
+    valid = sorted((r['start'], r['end']) for r in rows if not r.get('needs_review')
+                   and not r.get('question') and text[r['start']:r['end']] == r['excerpt'])
     for start, end in spans:
         for left, right in [*valid, (end, end)]:
             if start >= end:
@@ -84,3 +92,21 @@ def retain(rows, spans, text):
             if start < stop and not row.get('needs_review') and text[start:stop].strip():
                 yield dict(row, id=f'auto-{start}-{stop}', start=start, end=stop, excerpt=text[start:stop])
             start = max(start, right)
+
+
+def withdrawal_conflict(state, reading):
+    """采用时再检查已确认身份和角色、提及、指代依赖，防止悬空引用。"""
+    removed = {row['id'] for row in reading.get('withdrawn', [])}
+    if not removed:
+        return False
+    protected = set(state.get('story_roles', {}))
+    for item in state.get('confirmations', []):
+        protected.add(item.get('owner'))
+        protected.update(item.get('candidates', []))
+    for row in state.get('source_mentions', []):
+        protected.update(candidate['target'] for candidate in row['candidates'])
+    for owner in [state, *state.get('identities', [])]:
+        for ref in owner.get('references', []):
+            for key in ('targets', 'excluded', 'candidates'):
+                protected.update(ref.get(key) or [])
+    return bool(removed & protected)

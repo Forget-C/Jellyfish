@@ -2,12 +2,13 @@ import { openCardList } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-entry-', port: 16102, apiPort: 17102, env: {},
 })
 try {
   const page = await device({ permissions: ['clipboard-read', 'clipboard-write'] })
   const { send } = storyboardRequests(page)
+  await send(api + '/api/v1/llm/model-settings', { default_text_model_id: null }, 'PUT')
   const button = name => page.getByRole('button', { name, exact: true })
   const url = origin + '/projects/canvas-project?tab='
   const chapters = studio + '/chapters'
@@ -51,17 +52,25 @@ try {
     assert.equal(await raw.inputValue(), expected)
   }
   await save(source)
+  const savedHistory = await send(endpoint + '/history')
   await raw.focus()
   await raw.evaluate(field => field.setSelectionRange(field.value.length, field.value.length))
   await page.keyboard.insertText('雨停了。')
-  await button('原文理解').click()
+  await button('故事理解').press('Enter')
+  await button('功能说明').press('Enter', { timeout: 3000 })
+  for (const purpose of ['分析原文会标注内容用途、故事身份和指代', '一致性检查会查找原文中的矛盾', '异常修复会为选中的问题生成修改建议', '智能精简会生成更短的候选稿']) {
+    await page.getByText(purpose, { exact: false }).waitFor({ timeout: 3000 })
+  }
+  await button('功能说明').press('Enter', { timeout: 3000 })
   const marks = page.getByRole('checkbox', { name: '显示分类标记' })
+  assert.equal(await marks.isChecked(), false)
   await marks.check()
   await raw.focus()
   await page.keyboard.press('ControlOrMeta+a')
   await page.keyboard.press('ControlOrMeta+c')
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), source + '雨停了。')
   await marks.uncheck()
+  assert.deepEqual(await send(endpoint + '/history'), savedHistory)
   await button('编辑原文').click()
   await raw.focus()
   await page.keyboard.press('ControlOrMeta+z')

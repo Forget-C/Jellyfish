@@ -39,7 +39,7 @@ try {
   await leave()
   await edit('旧桥')
   await raw.fill('旧桥暂存')
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('编辑原文').click()
   await leave()
   await edit('旧桥')
