@@ -13,7 +13,7 @@ from app.services.studio.story_identities import ProjectStoryGraph
 router = APIRouter(prefix="/projects/{project_id}/story-identities")
 
 
-def project_graph(project_id: str, db: AsyncSession = Depends(get_db)) -> ProjectStoryGraph:
+def project_graph(project_id: str, db: AsyncSession = Depends(get_db, scope="function")) -> ProjectStoryGraph:
     """Bind every operation to the project in the route."""
     return ProjectStoryGraph(db, project_id)
 

@@ -18,6 +18,7 @@ from app.api.v1.routes.studio import (
     generation_prompts,
     projects,
     story_identities,
+    story_relations,
     prompts,
     project_assets,
 )
@@ -32,6 +33,7 @@ router.include_router(chat_sessions.router, prefix="/chat/sessions", tags=["chat
 
 router.include_router(projects.router, prefix="/projects", tags=["studio/projects"])
 router.include_router(story_identities.router, tags=["studio/story-identities"])
+router.include_router(story_relations.router, tags=["studio/story-relations"])
 router.include_router(chapters.router, prefix="/chapters", tags=["studio/chapters"])
 
 router.include_router(project_assets.router, prefix="/project-assets", tags=["studio/project-assets"])

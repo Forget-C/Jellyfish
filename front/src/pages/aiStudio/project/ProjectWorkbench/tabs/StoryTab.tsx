@@ -1,3 +1,4 @@
+import { StoryRelations } from './StoryRelations'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Empty, Input, Spin } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
@@ -160,6 +161,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
             }<AliasContext value={fact.condition} /></div>)}
           </aside>}
         </details>}
+        {selected && <StoryRelations key={selected.id} current={selected} identities={items} />}
       </fieldset>}
     </div>
   </>

@@ -1,0 +1,61 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { ApiResponse_DirectRelations_ } from '../models/ApiResponse_DirectRelations_';
+import type { ApiResponse_StoryRelation_ } from '../models/ApiResponse_StoryRelation_';
+import type { RelationWrite } from '../models/RelationWrite';
+import type { CancelablePromise } from '../core/CancelablePromise';
+import { OpenAPI } from '../core/OpenAPI';
+import { request as __request } from '../core/request';
+export class StudioStoryRelationsService {
+    /**
+     * 从身份查阅正式关系
+     * @returns ApiResponse_DirectRelations_ Successful Response
+     * @throws ApiError
+     */
+    public static directStoryRelations({
+        identity,
+        projectId,
+    }: {
+        identity: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_DirectRelations_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/projects/{project_id}/story-relations/{identity}',
+            path: {
+                'identity': identity,
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 提交项目亲属设定
+     * @returns ApiResponse_StoryRelation_ Successful Response
+     * @throws ApiError
+     */
+    public static saveStoryRelation({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: RelationWrite,
+    }): CancelablePromise<ApiResponse_StoryRelation_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-relations',
+            path: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+}

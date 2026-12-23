@@ -1,0 +1,12 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { StoryRelation } from './StoryRelation';
+/**
+ * Current facts visible from this identity.
+ */
+export type DirectRelations = {
+    items: Array<StoryRelation>;
+    roles: Record<string, Array<string>>;
+};

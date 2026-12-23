@@ -18,3 +18,6 @@
 .story-alias { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); padding-block: 12px; border-top: 1px solid var(--app-border); }
 .story-search .ant-checkbox-wrapper { display: flex; }
 .story-grid section, .story-search > * { min-width: 0; }
+.story-grid .story-relations { border-top: 1px solid var(--app-border); padding-top: 14px; grid-template-columns: minmax(0, 1fr); }
+.story-relations select { max-width: 100%; min-width: 0; }
+.story-relations label.ant-checkbox-wrapper { display: flex; }

@@ -11,6 +11,8 @@ from app.schemas.studio.story_search import StorySearchBatch, CandidateResults
 from app.services.studio.story_search import candidates
 from app.models import Project, StoryDecision
 from app.schemas.studio.story_identities import AliasCondition, StoryFact, StoryIdentity, StoryList, StoryQuery, StoryWrite
+from app.schemas.studio.story_relations import DirectRelations, RelationWrite, StoryRelation
+from app.services.studio.story_relations import direct, write_relation
 
 
 class ProjectStoryGraphReader(Protocol):
@@ -19,6 +21,7 @@ class ProjectStoryGraphReader(Protocol):
     async def identities(self, request: StoryQuery) -> StoryList: ...
 
     async def search(self, batch: StorySearchBatch) -> CandidateResults: ...
+    async def relations(self, identity: UUID) -> DirectRelations: ...
 
     async def decision(self, request_id: UUID) -> StoryIdentity: ...
 
@@ -28,6 +31,8 @@ class ProjectStoryGraphWriter(Protocol):
 
     async def submit(self, change: StoryWrite) -> StoryIdentity: ...
 
+    async def save_relation(self, change: RelationWrite) -> StoryRelation: ...
+
 
 class ProjectStoryGraph:
     """Use the caller's session and never commit independently."""
@@ -35,6 +40,14 @@ class ProjectStoryGraph:
     def __init__(self, db: AsyncSession, project_id: str):
         self.db = db
         self.project_id = project_id
+
+    async def relations(self, identity: UUID) -> DirectRelations:
+        await self.identities(StoryQuery(identity_id=identity))
+        return await direct(self.db, self.project_id, identity)
+
+    async def save_relation(self, change: RelationWrite) -> StoryRelation:
+        await self.project(lock=True)
+        return await write_relation(self.db, self.project_id, change)
 
     async def project(self, *, lock=False):
         """Resolve the existing studio project before accessing any story data."""
