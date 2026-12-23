@@ -47,7 +47,7 @@ try {
   assert.equal(await otherRaw.isEditable(), false)
   await raw.fill('接管前输入')
   // 旧窗口已按下放弃，另一窗口在鼠标松开前接管并写入。
-  await page.keyboard.press('Escape')
+  await button('放弃草稿').click()
   const discard = button('放弃修改并继续')
   await discard.hover()
   await page.mouse.down()
@@ -67,8 +67,11 @@ try {
   assert.equal(await raw.inputValue(), '最近输入')
   assert.equal(await title.inputValue(), '仅本地')
   const leave = async action => {
-    await page.keyboard.press('Escape')
-    await button(action).click({ timeout: 3000 })
+    if (action === '暂时离开') await page.keyboard.press('Escape')
+    else {
+      await button('放弃草稿').click()
+      await button(action).click({ timeout: 3000 })
+    }
     await raw.waitFor({ state: 'hidden' })
   }
   await leave('暂时离开')
