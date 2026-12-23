@@ -3,6 +3,7 @@ from app.core.contracts.source_analysis import AnalysisResult, Passage, Referenc
 from app.services.chapters.analysis import locate_references
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.identity_reading import readable, reading_agent
+from app.services.chapters.source_mentions import locate_mentions
 from app.services.directing.errors import DirectingOutputError
 from app.services.story_facts.source_units import source_units
 
@@ -16,7 +17,7 @@ def previous_references(data):
                     for person in row.get('participants', [])]
     return dict(identity_reading=reading.get('identities', []), participants=participants,
                 counterevidence=[row for row in reading.get('comparisons', []) if row['status'] == '反证'],
-                references=data.get('references', []))
+                source_mentions=data.get("source_mentions", []), references=data.get('references', []))
 
 
 def read_references(llm, inputs):
@@ -54,7 +55,9 @@ def read_references(llm, inputs):
             raise ValueError('重复表达需标明出现次序')
         passage = Passage(category='剧情正文', excerpt=text, references=reading.references)
         refs = locate_references([(passage, 0)], [], inputs, 0, len(text))
-        if not refs or not all(valid(r) and all(map(valid, r['evidence'])) for r in refs):
+        mentions, issues = locate_mentions(text, inputs.authorized, reading.mentions, ids,
+                                           inputs.prior.get('source_mentions', []))
+        if not (refs or reading.mentions) or not all(valid(r) and all(map(valid, r['evidence'])) for r in refs):
             raise ValueError('没有可用的指代位置')
     except ValueError as error:
         raise DirectingOutputError('请核对指代位置、目标与依据') from error
@@ -65,4 +68,5 @@ def read_references(llm, inputs):
         if old and not old.get('needs_review') and old['certainty'] == '已确定' and row['certainty'] != '已确定':
             continue
         kept[key] = row
-    return AnalysisResult(classifications=[], references=[kept[key] for key in sorted(kept)])
+    return AnalysisResult(classifications=[], source_mentions=mentions, mention_issues=issues,
+                          references=[kept[key] for key in sorted(kept)])

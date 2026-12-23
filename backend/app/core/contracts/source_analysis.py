@@ -198,10 +198,32 @@ class Reference(BaseModel):
     explanation_ids: list[str] | None = Field(None, exclude_if=lambda value: value is None)
 
 
+class MentionQuote(BaseModel):
+    """提及及其依据均按原文单元内次序定位。"""
+    model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
+    unit: int = Field(ge=1)
+    excerpt: str = Field(min_length=1)
+    occurrence: int | None = Field(None, ge=1)
+
+
+class MentionCandidate(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
+    target: str = Field(min_length=1)
+    evidence: MentionQuote
+    reason: str = Field(min_length=1)
+    uncertainty: str = Field(min_length=1)
+
+
+class SourceMention(MentionQuote):
+    kind: Literal['姓名', '称谓', '描述']
+    candidates: list[MentionCandidate] = []
+
+
 class ReferenceReading(BaseModel):
     """仅解释指定原文，不提交事件、身份和分类。"""
     model_config = ConfigDict(extra='forbid', strict=True)
-    references: list[Reference] = Field(min_length=1)
+    references: list[Reference] = []
+    mentions: list[SourceMention] = []
 
 
 class ClassifiedPassage(BaseModel):
@@ -242,6 +264,8 @@ class Reading(BaseModel):
 
 class AnalysisResult(BaseModel):
     """可按原文位置逐处核对的自动分类。"""
+    source_mentions: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    mention_issues: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     identity_reading: dict | None = Field(None, exclude_if=lambda value: value is None)
     classifications: list[SourceClassification]
     references: list[dict] = []

@@ -1,0 +1,37 @@
+"""独立提及不进入制作侧已经确定的身份索引。"""
+from app.schemas.source_explanations import PRONOUNS
+from app.services.story_facts.citations import check_citations
+from app.services.story_facts.coverage import Selection
+from app.services.story_facts.source_units import source_units
+
+
+def locate_mentions(text, ranges, mentions, ids, previous=()):
+    """逐处核对候选依据。候选失效不抹掉表达，重复分析只更新实际返回的位置。"""
+    units = dict(enumerate(source_units(text), 1))
+    items = [item for item in mentions if item.excerpt not in PRONOUNS]
+    quotes = [quote for item in items for quote in [item, *(c.evidence for c in item.candidates)]]
+    selections = [Selection(units.get(q.unit, ''), q.excerpt, occurrence=q.occurrence) for q in quotes]
+    checked = check_citations(text, {'quotes': selections}, readable=ranges)
+    positions = iter(checked.parts['quotes'])
+    rows = {(r['start'], r['end']): r for r in previous}
+    issues = []
+
+    def position(quote):
+        span = next(positions)
+        if isinstance(span, str):
+            issues.append(dict(unit=quote.unit, excerpt=quote.excerpt, issue=span))
+            return None
+        return dict(start=span[0], end=span[1], excerpt=quote.excerpt)
+
+    for item in items:
+        location = position(item)
+        candidates = []
+        for candidate in item.candidates:
+            evidence = position(candidate.evidence)
+            if candidate.target not in ids:
+                issues.append(dict(unit=item.unit, excerpt=item.excerpt, issue='unknown_identity'))
+            elif evidence:
+                candidates.append(dict(candidate.model_dump(), evidence=evidence))
+        if location:
+            rows[location['start'], location['end']] = dict(location, kind=item.kind, candidates=candidates)
+    return [rows[key] for key in sorted(rows)], issues

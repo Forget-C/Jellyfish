@@ -22,13 +22,58 @@ export type IdentityReading = {
   questions?: Basis[]
 }
 
+type Quote = SourceSpan & { excerpt: string; needs_review?: boolean }
+export type MentionReading = {
+  source_mentions?: (Quote & { kind: string; candidates: {
+    target: string; evidence: Quote; reason: string; uncertainty: string
+  }[] })[]
+  mention_issues?: { unit: number; excerpt: string; issue: string }[]
+}
+
+type Person = { id: string; name: string; needs_review?: boolean }
+type MentionProps = { data: MentionReading; people: Person[]; locate: (span: SourceSpan) => void }
+
+function MentionList({ data, people, locate, person }: MentionProps & { person?: string }) {
+  const t = useUiText()
+  const link = (item: Quote) => <Button type="link" disabled={item.needs_review}
+    onClick={() => locate(item)}>{item.excerpt}</Button>
+  return <>{data.source_mentions?.map(item => {
+    const candidates = item.candidates.filter(c => !person || person === c.target)
+    if (person && !candidates.length) return null
+    return <section key={item.start + '-' + item.end}>
+      {t(item.kind)} {link(item)} {item.needs_review ? t('待更新') :
+        t('第 {{start}}–{{end}} 字', { start: item.start + 1, end: item.end })} · {t('待核对')}
+      {candidates.map((c, i) => <p key={i}>
+        {people.find(p => !p.needs_review && p.id === c.target)?.name ?? t('待更新')}
+        {link(c.evidence)} {c.evidence.needs_review && t('待更新')} · {c.reason} · {c.uncertainty}
+      </p>)}
+    </section>
+  })}</>
+}
+
+export function MentionReader({ data, people, locate }: MentionProps) {
+  const t = useUiText()
+  const [open, setOpen] = useState(false)
+  const [target, setTarget] = useState<SourceSpan>()
+  if (!data.source_mentions?.length && !data.mention_issues?.length) return null
+  return <>
+    <Button onClick={() => setOpen(true)}>{t('原文提及')} {data.source_mentions?.length ?? 0}</Button>
+    <Modal title={t('原文提及')} open={open} onCancel={() => setOpen(false)} footer={null}
+      afterClose={() => { if (target) locate(target); setTarget(undefined) }}>
+      <p>{t('仅供候选，当前位置所指待核对')}</p>
+      <MentionList data={data} people={people} locate={span => { setTarget(span); setOpen(false) }} />
+      {data.mention_issues?.map((item, i) => <p key={i}>#{item.unit}「{item.excerpt}」 · {t(item.issue === 'unknown_identity' ? '身份失效' : '定位失败')}</p>)}
+    </Modal>
+  </>
+}
+
 /** 自动判断单独查阅，不能当成人工确认。 */
-export function IdentityRoster({ reading, locate }: { reading: IdentityReading; locate: (span: SourceSpan) => void }) {
+export function IdentityRoster({ reading, data, locate }: { reading: IdentityReading; data: MentionReading; locate: (span: SourceSpan) => void }) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [conditions, setConditions] = useState('')
   const t = useUiText()
-  const [target, setTarget] = useState<Basis>()
+  const [target, setTarget] = useState<SourceSpan>()
   const citation = (row: Basis) => <>
     #{row.unit}「{row.excerpt}」 · {row.reason}
     <Button type="link" disabled={!!row.needs_review}
@@ -70,6 +115,8 @@ export function IdentityRoster({ reading, locate }: { reading: IdentityReading; 
           「{alias.excerpt}」 · {alias.needs_review ? t('待更新') :
             t('第 {{start}}–{{end}} 字', { start: alias.start + 1, end: alias.end })} {describe(alias)}
         </p>)}
+        <MentionList data={data} people={[row]} person={row.id}
+          locate={span => { setTarget(span); setOpen(false) }} />
       </article>)}
       {reading.questions?.map((row, index) => <p key={index}>{t('待核对')} · {citation(row)}</p>)}
       {reading.empty?.map(row => <p key={row.unit}>{citation(row)}</p>)}
