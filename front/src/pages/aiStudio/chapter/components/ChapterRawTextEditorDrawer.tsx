@@ -2229,7 +2229,7 @@ function ChapterEditor({
                   onClick={() => submitAnalysis({ scope: 'references' })}>{uiText('逐处指代')}</Button>
                 <p>{uiText('按已有身份独立分析指代，会新增消耗，费用未知。')}</p>
                 <FactScope span={selectedRaw?.span} people={[...identities, ...(reading?.identity_reading?.identities ?? [])]}
-                  hasFacts={!!(reading?.events?.length || reading?.relations?.length)}
+                  reading={reading}
                   disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!roleDraft || !!conflict || !!pending
                     || !ownership.editable || !rawText.trim() || !classifications.length}
                   submit={fact_target => submitAnalysis({ scope: 'story_facts', fact_target })} />

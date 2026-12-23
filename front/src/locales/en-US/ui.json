@@ -1,4 +1,11 @@
 {
+  "本次更新范围": "Update scope",
+  "可补充": "May supplement",
+  "沿用": "Reuse",
+  "可重新核实": "Eligible for revalidation",
+  "范围外保留": "Keep outside selection",
+  "保留人工决定": "Keep manual decision",
+  "只重核选区内的失效依据和补充判断。未返回的旧项保留。": "Recheck outdated support and add findings within the selection. Omitted items are retained.",
   "本次目标未完成，可补查缺口": "Goal incomplete. Check missing evidence.",
   "本次归属复核": "Ownership review for this run",
   "客观归属": "Established ownership",

@@ -196,6 +196,12 @@ def read_relations(body, inputs, waits=None, *, events=()):
         raise ValueError('对象关系须逐条提交')
     for raw in body.get('relations', []):
         claim = RelationClaim.model_validate(raw)
+        target = inputs.fact_target
+        if target and target.mode == 'update':
+            # 主句、合读依据和关联事件作为一组更新，不能借只读背景扩大替换范围。
+            sources = [claim, *(claim.joint_sources or []), *(claim.event_links or [])]
+            if any(ref.start < target.span.start or ref.start + len(ref.excerpt) > target.span.end for ref in sources):
+                raise ValueError('关系依据超出事实目标')
         end = claim.start + len(claim.excerpt)
         quote = dict(start=claim.start, end=end)
         if not fact_source(inputs, quote) or inputs.raw_text[claim.start:end] != claim.excerpt:

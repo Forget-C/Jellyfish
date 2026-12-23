@@ -512,8 +512,21 @@ def _decided_relation(items, candidate):
     return False
 
 
+def _renew_support(items, candidate):
+    """仅重核原判和整组出处完全一致的自动关系。没有返回、反证或人工决定均不解除暂停。"""
+    if candidate.get('pending_review') or candidate.get('needs_review'):
+        return False
+    for index, row in enumerate(items):
+        if not row.get('support_basis') or not row.get('needs_review') or row.get('decision'):
+            continue
+        if {k: v for k, v in row.items() if k not in ('needs_review', 'support_basis', 'support_issue')} == candidate:
+            items[index] = candidate
+            return True
+    return False
+
+
 def merge_facts(current, result):
-    """仅追加本次独立判断，遗漏不撤回，重复提交不重复写入。"""
+    """按变化更新可重核失效依据。遗漏不撤回，重复提交不重复写入。"""
     result['adopted_events'] = []
     merge_waits(current, result)
     for key in ('events', 'relations'):
@@ -524,6 +537,9 @@ def merge_facts(current, result):
                     result['adopted_events'].append([row['start'], row['end']])
                 continue
             if key == 'relations' and _decided_relation(items, row):
+                continue
+            if (key == 'relations' and (result.get('fact_target') or {}).get('mode') == 'update'
+                    and _renew_support(items, row)):
                 continue
             if row not in items:
                 items.append(row)

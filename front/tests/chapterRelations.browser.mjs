@@ -108,9 +108,11 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
     }
     const analyze = async name => {
       if (!await button(name).isVisible()) await button('分析设置').click()
-      const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
-      await button(name).click()
-      const task = (await (await receipt).json()).data.task_id
+      const [receipt] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith('/analysis/tasks')),
+        button(name).click(),
+      ])
+      const task = (await receipt.json()).data.task_id
       await button('取消分析').waitFor({ state: 'hidden' })
       const resultUrl = api + '/api/v1/film/tasks/' + task + '/result'
       let result = await send(resultUrl)
@@ -216,7 +218,6 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       const restored = await read()
       assert.deepEqual(member(restored), member(after))
       assert.ok(restored.understanding.relations.filter(row => row.decision).every(row => row.pending_review))
-      await open()
       await send(studio + '/chapters/' + id, { source_explanations: explained.source_explanations }, 'PATCH')
       await open()
       const prior = await read()
