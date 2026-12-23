@@ -242,7 +242,12 @@ class ApprovalService:
         digest = _hash(access.actor_id, access.source, request_id, version, action, selection)
         replay = await self.db.get(ApprovalDecision, decision_id, with_for_update=True)
         if replay:
-            if replay.intent_hash != digest:
+            # 旧画布人工决定按原工具署名核对，只读返回回执，不为新决定代签。
+            if (access.source == 'human' and replay.actor_id == 'canvas-operator'
+                    and subject.scope_kind == 'canvas'
+                    and subject.id == _hash(subject.scope_key, subject.object_type, subject.object_id)):
+                digest = _hash(replay.actor_id, access.source, request_id, version, action, selection)
+            if replay.request_id != request_id or replay.intent_hash != digest:
                 raise ApprovalError('idempotency_conflict', '该幂等键已用于其他审批决定')
             return _decision_view(request, replay)
         if request.version != version or subject.active_request_id != request.id:

@@ -23,7 +23,6 @@ from app.core.contracts.media import ImageMediaInput, VideoMediaInput
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.provider import ProviderConfig, ProviderKey
 from app.core.contracts.storage import StorageBackend, StorageFailure
-from app.core.contracts.task import OperationSource
 from app.core.tenant_access import TenantAccess
 from app.core.contracts.provider_media import CanvasProviderVideoInput, MediaResult, ProviderImageInput, ProviderImageReference, ProviderVideoFrames, ProviderVideoInput, ProviderVideoSubject
 from app.core.integrations.media_provider import ProviderDataError
@@ -39,7 +38,7 @@ from app.services.generation.publishers import AssetImagePublisher
 from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
 from app.services.studio.file_access import file_condition
 from app.services.studio.files import build_file_service
-from app.services.studio.file_scope import project_private_file_ids
+from app.services.studio.file_scope import project_private_file_ids, requires_private_file_filter
 
 
 class MediaPreparationFailed(ProviderDataError):
@@ -91,7 +90,7 @@ async def load_media_inputs(db: AsyncSession, task: Task) -> tuple[ResolvedGener
     relations = list(await db.scalars(select(TaskInput).where(TaskInput.task_id == task.id)))
     file_ids = {item.file_id for item in relations}
     # MCP 受理后的关联可能已改变，实际取材和每次签发前重查。
-    if task.operation_source == OperationSource.mcp and await project_private_file_ids(db, file_ids):
+    if requires_private_file_filter(task) and await project_private_file_ids(db, file_ids):
         raise ProviderDataError("input_file_missing")
     files = list(await db.scalars(select(FileItem).where(
         FileItem.id.in_(file_ids), await file_condition(db),

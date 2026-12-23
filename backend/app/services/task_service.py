@@ -316,7 +316,7 @@ class TaskService:
     async def reserve_claim(self, task_id: str, worker_id: str, *, poll: bool):
         """只取授权投影。排队占位不改动原期限、进度或预算。"""
         stmt = select(Task.initiator_user_id, Task.project_id, Task.operation_source,
-                      Task.target_type, Task.target_id, Task.worker_instance_id).where(Task.id == task_id)
+                      Task.target_type, Task.target_id, Task.worker_instance_id, Task.is_legacy).where(Task.id == task_id)
         if poll:
             stmt = stmt.where(Task.status == TaskStatus.running, Task.execution_mode == TaskExecutionMode.remote)
         else:
