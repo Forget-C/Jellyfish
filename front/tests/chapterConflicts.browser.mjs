@@ -125,6 +125,36 @@ try {
     await button('放弃本地修改并使用最新内容').click()
     assert.equal(await raw.inputValue(), text)
   }
+  // 先保存同一别名，再用相同摘录合并身份，让正式依据只改变人工决定。
+  endpoint = studio + '/chapters/decision'
+  const primary = { id: 'lin', start: 0, end: 2, excerpt: '林渡', source: 'manual', name: '林渡', mentioned_only: false }
+  const quote = { start: 3, end: 5, excerpt: '阿林' }
+  const alias = { ...primary, ...quote, id: 'alias', name: '阿林' }
+  const initial = await other.request.post(studio + '/chapters', { data: {
+    id: 'decision', project_id: 'canvas-project', index: 101, title: '相逢', raw_text: '林渡。阿林。渡口。',
+    source_identities: [{ ...primary, aliases: [quote] }],
+  } })
+  assert.ok(initial.ok(), await initial.text())
+  await page.goto(url)
+  await button(/相逢 · 编辑章节/).click()
+  await raw.fill('本地手稿。')
+  await page.getByText(/已暂存到本浏览器/).waitFor()
+  const previous = await send()
+  const changes = { source_identities: [primary, alias], identity_changes: [{ source: 'alias', target: 'lin', reason: '同一人' }] }
+  const decision = await send('/identity-preview', 'POST', changes)
+  changes.identity_changes[0].confirmation = decision.confirmation
+  await send('', 'PATCH', { ...changes, expected_basis_version: previous.basis_version })
+  const records = await send('/history')
+  assert.equal(records.length, 2)
+  assert.equal(records[0].manual_decisions[0].reason, '同一人')
+  assert.deepEqual(records[1].manual_decisions, [])
+  const content = ({ id, saved_at, manual_decisions, ...rest }) => rest
+  assert.deepEqual(content(records[0]), content(records[1]))
+  await button('保存').click()
+  await check('人工决定')
+  await page.reload()
+  await check('人工决定')
+  assert.deepEqual(await send('/history'), records)
 } finally {
   await cleanup()
 }

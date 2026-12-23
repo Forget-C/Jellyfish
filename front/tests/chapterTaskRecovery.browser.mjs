@@ -36,11 +36,13 @@ try {
   const advice = field('本次生成建议')
   await advice.fill('保留悬念', { timeout: 3000 })
   const result = id => send(api + '/api/v1/film/tasks/' + id + '/result')
+  const requests = new Map()
   const generate = async (name = '再次生成') => {
     const receipt = page.waitForResponse(r => r.url().endsWith('/text/idea/tasks') && r.request().method() === 'POST')
     await button(name).click()
     const response = await receipt
     const data = await response.json()
+    requests.set(data.data.task_id, response.request())
     console.log(response.status(), data)
     return data.data.task_id
   }
@@ -85,6 +87,7 @@ try {
     await button(action).click()
     const response = await receipt
     const { data } = await response.json()
+    requests.set(data.task_id, response.request())
     console.log(action, data)
     const task = (await tasks()).find(t => t.task_id === data.task_id)
     assert.equal(task.project_id, 'canvas-project')
@@ -134,6 +137,20 @@ try {
   await report.getByRole('combobox', { name: '问题1性质' }).waitFor({ timeout: 4000 })
   await revisit(simplify)
   assert.equal(await field('精简内容').inputValue({ timeout: 4000 }), '林渡夜里推门。')
+  const version = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body))).toString('hex')
+  assert.equal((await result(simplify)).metadata.source_version, version)
+  const checked = (await result(check)).result
+  assert.equal(checked.source_version, version)
+  const repairInput = requests.get(repair).postDataJSON()
+  assert.equal(repairInput.check_task_id, check)
+  assert.equal(repairInput.consistency.issues[0].excerpt, '林渡推开门。')
+  assert.equal(repairInput.consistency.issues[0].resolution, 'repair')
+  assert.equal((await result(repair)).result.source_text, body)
+  for (const key of ['review_version', 'policy_version', 'explanation_version']) {
+    assert.ok(checked[key])
+    assert.equal(repairInput.consistency[key], checked[key])
+    assert.equal((await result(repair)).result[key], checked[key])
+  }
   const calls = (await send(controls)).source_calls
   assert.equal(calls.length, 4)
   for (const prompt of calls.slice(1)) assert.ok(prompt.includes(body))
@@ -210,7 +227,27 @@ try {
   await report.getByText('林渡推开门。', { exact: true }).waitFor({ timeout: 3000 })
   await page.goto(target + '&sourceIssue=2')
   await page.getByText('指定问题已失效，请返回章节列表').waitFor({ timeout: 3000 })
-  const version = (await result(formal)).result.source_version
+  assert.equal((await result(formal)).result.source_version, version)
+  // 创建后重新核对原任务的受理依据，公开结果不能代替已清除的本机稿。
+  const archive = await send(studio + '/chapters/' + chapter.id + '/history')
+  for (const id of [first, check, repair, simplify]) {
+    const request = requests.get(id)
+    const input = request.postDataJSON()
+    const receipt = await result(id)
+    assert.equal(receipt.metadata.draft_id, draft)
+    assert.equal(receipt.metadata.project_id, 'canvas-project')
+    const replay = await send(request.url(), input)
+    assert.equal(replay.task_id, id)
+    assert.equal(replay.reused, true)
+    const changed = id === first ? { suggestion: '改写结尾' } : id === repair
+      ? { consistency: { ...input.consistency, issues: input.consistency.issues.map(item => ({ ...item, instruction: '另一个意见' })) } }
+      : { script_text: '另一稿' }
+    const rejected = await page.request.post(request.url(), { data: { ...input, ...changed } })
+    assert.equal(rejected.status(), 409)
+    assert.deepEqual((await result(id)).result, receipt.result)
+  }
+  assert.deepEqual(await send(studio + '/chapters/' + chapter.id + '/history'), archive)
+  assert.equal((await send(controls)).source_calls.length, 7)
   const selection = list + '&edit=' + chapter.id + '&sourceVersion=' + version + '&sourceStart=4&sourceEnd=9'
   await page.goto(selection)
   await page.waitForFunction(() => {
