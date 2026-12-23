@@ -47,6 +47,11 @@ import './chapter-editor.css'
 type PendingSave = { requestId: string; input: string; index?: number }
 type DraftReading = { reading?: AutomaticReading; id: string; source?: string; completed?: string }
 type LocalChapter = {
+  review?: {
+    report: ScriptConsistencyCheckResult
+    decisions: Record<number, string>
+    intent: Record<number, string>
+  }
   ideaWork?: IdeaWork
   idea?: string
   fromIdea?: boolean
@@ -106,6 +111,11 @@ function readChapterDraft(key: string): LocalChapter | undefined {
           && Array.isArray(item.keep) && Array.isArray(item.exclude))))
       && Array.isArray(draft.notes) && draft.notes.every((note: SourceExplanation) =>
         typeof note?.id === 'string' && typeof note.text === 'string' && typeof note.source_version === 'string')) {
+      const review = draft.review
+      if (review && (!Array.isArray(review.report?.issues)
+        || !review.report.issues.every((issue: { description: string }) => typeof issue?.description === 'string')
+        || ![review.decisions, review.intent].every(map => map && typeof map === 'object'
+          && Object.values(map).every(value => typeof value === 'string')))) delete draft.review
       return draft
     }
   } catch { /* 缺失或损坏的暂存不能阻止打开正式章节。 */ }
@@ -113,10 +123,17 @@ function readChapterDraft(key: string): LocalChapter | undefined {
 
 function newChapterDrafts(prefix: string) {
   try {
-    return Object.keys(localStorage).filter(key => key.startsWith(prefix)).flatMap(key => {
+    const drafts = Object.keys(localStorage).filter(key => key.startsWith(prefix)).flatMap(key => {
       const draft = readChapterDraft(key)
-      return draft ? [{ key, name: (draft.title.trim() || draft.raw.trim() || draft.idea?.trim() || '').slice(0, 32) }] : []
+      if (!draft) return []
+      const preview = draft.raw.trim() || draft.idea?.trim() || ''
+      return [{ key, name: (draft.title.trim() || preview).slice(0, 32), preview: preview.slice(0, 16) }]
     })
+    const counts = new Map<string, number>()
+    for (const { name } of drafts) counts.set(name, (counts.get(name) ?? 0) + 1)
+    return drafts.map(({ key, name, preview }) => ({
+      key, name: counts.get(name) === 1 ? name : [name, preview, key.slice(-6)].filter(Boolean).join(' · '),
+    }))
   } catch { return [] }
 }
 
@@ -245,8 +262,8 @@ function ChapterEditor({
   const [confirmRaw, setConfirmRaw] = useState<string>()
   const [needsReview, setNeedsReview] = useState(false)
 
-  const [understanding, setUnderstanding] = useState(creating && local?.understanding === true)
-  const [pane, setPane] = useState<EditorPane>(creating && local?.pane === 'explanations' ? 'explanations' : 'body')
+  const [understanding, setUnderstanding] = useState(local?.understanding === true)
+  const [pane, setPane] = useState<EditorPane>(local?.pane === 'explanations' ? 'explanations' : 'body')
   const layout = useRef<HTMLDivElement>(null)
   const [drawerBody, setDrawerBody] = useState<HTMLElement | null>(null)
   const [textFields, setTextFields] = useState<HTMLDivElement | null>(null)
@@ -470,8 +487,8 @@ function ChapterEditor({
   const [rawVersion, setRawVersion] = useState('')
   const [reviewVersion, setReviewVersion] = useState('')
   const [explanationVersion, setExplanationVersion] = useState('')
-  const [decisions, setDecisions] = useState<Record<number, string>>({})
-  const [intent, setIntent] = useState<Record<number, string>>({})
+  const [decisions, setDecisions] = useState<Record<number, string>>(local?.review?.decisions ?? {})
+  const [intent, setIntent] = useState<Record<number, string>>(local?.review?.intent ?? {})
   const repairInstructions = JSON.stringify(Object.entries(decisions).filter(([, decision]) => decision === "repair")
     .map(([index]) => [index, intent[Number(index)] ?? ""]))
   const repairRequestId = useRef<string | undefined>(undefined)
@@ -500,7 +517,7 @@ function ChapterEditor({
     })
     return () => { active = false }
   }, [rawText, explanations])
-  const [consistencyResult, setConsistencyResult] = useState<ScriptConsistencyCheckResult | null>(null)
+  const [consistencyResult, setConsistencyResult] = useState<ScriptConsistencyCheckResult | null>(local?.review?.report ?? null)
 
   const [readingConsistency, setReadingConsistency] = useState(false)
   const applyConsistencyTaskResult = useCallback(async (taskId: string) => {
@@ -902,7 +919,7 @@ function ChapterEditor({
         setExplanations(local?.notes ?? data.source_explanations ?? []); setSavedExplanations(data.source_explanations ?? [])
         setSavedRawText(nextRaw)
         setSavedCondensedText(nextCondensed)
-        setPane('body')
+        setPane(local?.pane === 'explanations' ? 'explanations' : 'body')
       })
       .catch(cause => {
         if (active) setLoadError(apiErrorMessage(cause))
@@ -1233,21 +1250,25 @@ function ChapterEditor({
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
   const checks = reviewItems({ reading: (receipt ? draftReading?.reading : (restore ?? base)?.understanding) ?? {}, identities, classifications })
   const hasUnsavedChanges = hasIdea || !!identityDraft || !!receipt || !!(draftReading && analysisId) || !!restore || !!pending || identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
+  // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
+  const review = useMemo(() => consistencyResult && Object.keys(decisions).length
+    ? { report: consistencyResult, decisions, intent } : undefined, [consistencyResult, decisions, intent])
+  const needsDraft = hasUnsavedChanges || !!review
   useLayoutEffect(() => {
     if (loading || loadError || !open || !canWrite()) return
     try {
-      if (hasUnsavedChanges) {
-        localStorage.setItem(draftKey, JSON.stringify({ ...(creating ? { idea, fromIdea, ideaWork, understanding, pane } : {}), identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
+      if (needsDraft) {
+        localStorage.setItem(draftKey, JSON.stringify({ understanding, pane, review, ...(creating ? { idea, fromIdea, ideaWork } : {}), identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
       } else if (stored.current) {
         localStorage.removeItem(draftKey)
       }
-      stored.current = hasUnsavedChanges
-      setProtectedLocally(hasUnsavedChanges)
+      stored.current = needsDraft
+      setProtectedLocally(needsDraft)
     } catch { setProtectedLocally(false) }
-  }, [creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [review, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
-    ownership.handoff.current = async () => hasUnsavedChanges && !protectedLocally ? 'failed' : 'ready'
-  }, [ownership.handoff, hasUnsavedChanges, protectedLocally])
+    ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
+  }, [ownership.handoff, needsDraft, protectedLocally])
   const impact = rawChanged && !!canvasCount
     ? uiText("修改章节原文不会更新本章已有的 {{count}} 张画布。", { count: canvasCount })
     : undefined
@@ -1356,6 +1377,7 @@ function ChapterEditor({
     if (!canWrite()) return
     if (!keep) {
       if (!await stopDraftAnalysis() || !canWrite()) return
+      setDecisions({}); setIntent({})
       setIdentityDraft(undefined)
       setRestore(undefined)
       setDraftReading(undefined)
@@ -1381,7 +1403,7 @@ function ChapterEditor({
     setConflict(undefined)
     setSaveError('')
   }
-  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: ownership.editable && open && !loadError && !leaving && hasUnsavedChanges,
+  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: ownership.editable && open && !loadError && !leaving && (hasUnsavedChanges || (!!review && !protectedLocally)),
     keep: protectedLocally ? () => flushSync(() => setLeaving(true)) : undefined,
     busy: ownership.editable && (actionsLoading || submittingAnalysis) && !loading && !loadError,
     saveBlockedReason: analysisBusy ? uiText("分析结束或取消生效后可保存") : undefined,
@@ -1398,6 +1420,7 @@ function ChapterEditor({
         setDraftReading(undefined)
         setAnalysisId(undefined)
         setIdentityDraft(undefined)
+        setDecisions({}); setIntent({})
         setIdea('')
         setUndoChange(undefined)
         setIdentities(savedIdentities)
@@ -1514,7 +1537,7 @@ function ChapterEditor({
               hasDecisions={!!(explanations.length || classifications.length || identities.length || Object.keys(decisions).length)}
               opinions={Object.values(intent).filter(value => value.trim())} />}
           </>}
-          {ownership.editable && hasUnsavedChanges && !protectedLocally && <Alert type="warning" showIcon
+          {ownership.editable && needsDraft && !protectedLocally && <Alert type="warning" showIcon
             message={uiText("浏览器暂存失败，最近输入未受保护。离开前请保存或复制。")} />}
           <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
             {!analysis.task && admission.reason && <Space>
