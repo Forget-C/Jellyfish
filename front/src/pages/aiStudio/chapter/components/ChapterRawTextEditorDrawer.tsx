@@ -551,7 +551,7 @@ function ChapterEditor({
   const repairInstructions = JSON.stringify(Object.entries(decisions).filter(([, decision]) => decision === "repair")
     .map(([index]) => [index, intent[opinionKey(Number(index))] ?? ""]))
   const repairRequestId = useRef(local?.receipts?.repair?.requestId)
-  const [rejectedRepair, setRejectedRepair] = useState<{ source: string; text: string; rejected: true }>()
+  const [rejectedRepair, setRejectedRepair] = useState<{ source: string; text: string; selectedRanges: SourceSpan[]; rejected: true }>()
   const requestedInstructions = useRef(local?.receipts?.repair?.instructions)
   const [repairPreview, setRepairPreview] = useState<{ taskId: string; rejected?: false; instructions?: string; text: string; source: string; explanationVersion?: string; policyVersion?: number; reviewVersion?: string }>()
   useEffect(() => {
@@ -659,14 +659,14 @@ function ChapterEditor({
         const result = resultValue as Record<string, any>
         if (result?.applicable === false || result?.rejection_reason) {
           const requestId = repairRequestId.current
-          if (!chapterId || !requestId || result.rejection_reason !== 'outside_selection') {
+          if (!requestId || result.rejection_reason !== 'outside_selection') {
             throw new Error('repair_comparison_unavailable')
           }
-          const { data } = await TextService.readRejectedRepair({ taskId, projectId, chapterId, requestId })
-          if (!data?.source_text || !data.rejected_text || data.applicable !== false) {
+          const { data } = await TextService.readRejectedRepair({ taskId, projectId, requestId, ...(chapterId ? { chapterId } : { draftId }) })
+          if (!data?.source_text || !data.rejected_text || data.rejection_reason !== 'outside_selection' || !data.selected_ranges?.length || data.applicable !== false) {
             throw new Error('repair_comparison_unavailable')
           }
-          setRejectedRepair({ source: data.source_text, text: data.rejected_text, rejected: true })
+          setRejectedRepair({ source: data.source_text, text: data.rejected_text, selectedRanges: data.selected_ranges, rejected: true })
           setShowRepairPreview(true)
           return
         }
@@ -689,7 +689,7 @@ function ChapterEditor({
         message.error(uiText("无法读取完整修复稿，建议未应用"))
       },
     }).finally(() => setReadingOptimize(false))
-  }, [uiText, chapterId, projectId, local, sourceTask])
+  }, [uiText, chapterId, draftId, projectId, local, sourceTask])
 
   const { task: consistencyTask, settledTask: consistencySettledTask, trackTaskData: trackConsistencyTaskData, applyCancelData: applyConsistencyCancelData } = useCancelableRelationTask({
     enabled: open,
@@ -2115,11 +2115,12 @@ function ChapterEditor({
       >
         {sourceTaskError && <Alert type="error" showIcon message={sourceTaskError} />}
         {(reportOutdated || (displayedRepair && repairOutdated)) && <Alert type="warning" showIcon message={uiText("原文、解释、处理意见或检查规则已变化，请重新检查后修复")} />}
+        {preview?.rejected && <Alert type="warning" showIcon message={uiText("修改超出所选范围，整份建议未应用且不可应用")} />}
         {preview && <div hidden={!showingRepair} ref={showingRepair ? checkContent : undefined} tabIndex={-1}>
-          {preview.rejected && <Alert type="warning" showIcon message={uiText("修改超出所选范围，整份建议未应用且不可应用")} />}
           {!preview.rejected && repairOutdated ? <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("原文异常修复预览")}
             basis={preview.source || null} current={rawText} result={preview.text} /> : <TextComparison navigate title={uiText("原文异常修复预览")} subject={chapterTitle.trim() || chapterId}
             beforeLabel={uiText("修改前")} afterLabel={uiText("修改后")}
+            selectedRanges={preview.rejected ? preview.selectedRanges : undefined}
             state={{ before: preview.source, after: preview.text }} />}
         </div>}
         {!showingRepair && consistencyResult && <div ref={checkContent} tabIndex={-1} className="space-y-3">

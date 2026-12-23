@@ -1,6 +1,7 @@
 """章节原文检查、优化与精简的结构化结果。"""
 from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
+from app.core.contracts.directing.workspace import SourceSpan
 from app.schemas.skills.common import EvidenceSpan
 
 
@@ -62,6 +63,7 @@ class RejectedRepairRead(BaseModel):
 
     source_text: str
     rejected_text: str
+    selected_ranges: list[SourceSpan]
     rejection_reason: Literal["outside_selection"]
     applicable: Literal[False] = False
 
