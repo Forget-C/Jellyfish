@@ -110,3 +110,55 @@ async def test_dense_parallel_paths(studio):
         assert [str(step.relation.target_id) for step in result.paths[0]] == chain[1:]
         limited = await graph.paths(query.model_copy(update={'scan_limit': 201}))
         assert limited.reason == 'relations' and len(limited.paths[0]) == 3
+
+
+async def test_whole_path_periods(studio):
+    from app.schemas.studio.relation_paths import PathQuery
+    from app.services.studio.story_identities import ProjectStoryGraph
+
+    client, sessions = studio
+    path, change = await setup_relation(client)
+    people = path.replace('story-relations', 'story-identities')
+    a, b = change['source_id'], change['target_id']
+    c, d = await identity(client, people, '白舟'), await identity(client, people, '任晴')
+
+    async def link(source, target, start=None, end=None):
+        body = change | dict(request_id=str(uuid4()), source_id=source, target_id=target,
+                             start_year=start, end_year=end, evidence=f'兄弟关系 {start} 至 {end}')
+        return (await client.post(path, json=body)).raise_for_status().json()['data']
+
+    query = dict(identity=a, peer=d, direction='forward')
+
+    async def find(**patch):
+        async with sessions() as db:
+            graph = ProjectStoryGraph(db, path.split('/')[1])
+            return await graph.paths(PathQuery(**query, simultaneous=True, **patch))
+
+    await link(a, b, 1, 2)
+    second = await link(b, c, 2, 3)
+    last = await link(c, d, 3, 4)
+    history = (await client.post(path + '/paths', json=query)).json()['data']
+    assert len(history['paths']) == 1
+    assert (await find()).status == 'no_match'
+
+    await link(a, c, 1, 2)
+    unknown = await link(a, d)
+    undecided = await find()
+    assert undecided.status == 'complete' and not undecided.paths
+    assert undecided.uncertain_paths[0][0].relation.model_dump(mode='json') == unknown
+
+    late = await link(a, b, 3, 5)
+    parallel = await link(a, b, 3, 6)
+    result = await find(year_from=3, year_to=4)
+    assert result.status == 'complete' and len(result.uncertain_paths) == 1
+    assert [(p.year_from, p.year_to) for p in result.periods] == [(3, 3), (3, 3)]
+    assert {tuple(str(step.relation.id) for step in steps) for steps in result.paths} == {
+        (edge['id'], second['id'], last['id']) for edge in (late, parallel)}
+    assert not (await find(year_from=4, year_to=5)).paths
+    limited = await find(limit=1)
+    assert limited.reason == 'paths' and len(limited.paths) == 1 and not limited.uncertain_paths
+    assert (await find(node_limit=1)).reason == 'nodes'
+    for patch in [dict(year_from=3), dict(year_from=4, year_to=3), dict(cursor='old'),
+                  dict(year_from=1, year_to=2, simultaneous=False)]:
+        body = query | dict(simultaneous=True) | patch
+        assert (await client.post(path + '/paths', json=body)).status_code == 422

@@ -11,6 +11,9 @@ export type PathQuery = {
     category?: (string | null);
     semantic?: (string | null);
     direction?: 'both' | 'forward' | 'reverse';
+    simultaneous?: boolean;
+    year_from?: (number | null);
+    year_to?: (number | null);
     hops?: number;
     limit?: number;
     node_limit?: number;

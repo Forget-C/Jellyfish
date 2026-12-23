@@ -1,10 +1,20 @@
 """Inclusive story years, independent of revision dates."""
 from collections.abc import Iterable
 
-from app.schemas.studio.story_relations import StoryRelation
+from typing import Protocol
 
 
-def common_period(edges: Iterable[StoryRelation], start: int | None = None, end: int | None = None):
+class Period(Protocol):
+    """Inclusive bounds supplied by a relation or a traversal step."""
+
+    @property
+    def start_year(self) -> int | None: ...
+
+    @property
+    def end_year(self) -> int | None: ...
+
+
+def common_period(edges: Iterable[Period], start: int | None = None, end: int | None = None):
     """Intersect possible and proven years separately across a nonempty chain.
 
     A single known endpoint proves only that year, but rules out years beyond

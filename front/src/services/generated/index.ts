@@ -561,6 +561,7 @@ export type { PaginatedData_PromptTemplateRead_ } from './models/PaginatedData_P
 export type { PaginatedData_PromptTemplateSummary_ } from './models/PaginatedData_PromptTemplateSummary_';
 export type { PaginatedData_ProviderRead_ } from './models/PaginatedData_ProviderRead_';
 export type { Pagination } from './models/Pagination';
+export type { PathPeriod } from './models/PathPeriod';
 export type { PathQuery } from './models/PathQuery';
 export type { PathStep } from './models/PathStep';
 export type { PickFrameCard } from './models/PickFrameCard';
