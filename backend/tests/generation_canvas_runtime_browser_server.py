@@ -1499,7 +1499,7 @@ async def prepare():
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     async with sessions.begin() as db:
-        db.add(Project(id=project_id, name='文本流画布项目', style='真人都市'))
+        db.add(Project(tenant_id='default', id=project_id, name='文本流画布项目', style='真人都市'))
         assistant = os.environ.get('CANVAS_BROWSER_ASSISTANT_PROVIDER')
         db.add(Provider(id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
                         base_url=assistant or 'https://fixture.test/v1'))
@@ -1630,7 +1630,7 @@ if __name__ == '__main__':
                     raise IdentityUnavailable
                 tenant, user = subject
                 return Principal(user=UserIdentity(user_id=user, display_name=user.title()),
-                                 membership=TenantMembership(tenant_id=tenant, is_tenant_admin=True))
+                                 membership=TenantMembership(tenant_id=tenant, is_tenant_admin=user == "admin"))
 
             async def resolve(self, *, tenant_id, user_id):
                 principal = await self.current()
@@ -1638,6 +1638,16 @@ if __name__ == '__main__':
                     raise UnknownUser
                 return principal
 
+        from app.api.permissions import get_permission_policy
+        from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+
+        class BrowserPolicy(ProjectPermissionPolicy):
+            async def access_for(self, principal, project_id):
+                if principal.user.user_id == "reader":
+                    return ProjectAccess.READ
+                return ProjectAccess.OPERATE
+
+        app.dependency_overrides[get_permission_policy] = BrowserPolicy
         app.dependency_overrides[get_identity_provider] = BrowserIdentity
     if os.getenv('STORY_ACCESS_TEST'):
         from app.api.v1.routes.studio.story_identities import StoryAccess, story_access

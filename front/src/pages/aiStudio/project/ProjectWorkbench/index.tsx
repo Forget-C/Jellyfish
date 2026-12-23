@@ -34,7 +34,7 @@ const ProjectWorkbench: FC = () => {
 
   const { project, loading: projectLoading, saving, saveProject } = useProject(projectId)
   usePageTitle(project?.id === projectId ? project?.name : undefined)
-  const chapterData = useChapters(projectId)
+  const chapterData = useChapters(project?.id === projectId ? projectId : undefined)
 
   // 保留旧的默认分区地址，同时以 URL 为选中状态的唯一来源。
   useEffect(() => {
@@ -63,7 +63,8 @@ const ProjectWorkbench: FC = () => {
     { key: 'newCostume', label: uiText("新建服装"), onClick: () => setTabInUrl('costumes') },
   ]
 
-  if (!project && !projectLoading) {
+  if (projectLoading) return <Card loading />
+  if (!project || project.id !== projectId) {
     return (
       <Card>
         <Empty description={uiText("项目不存在")} />

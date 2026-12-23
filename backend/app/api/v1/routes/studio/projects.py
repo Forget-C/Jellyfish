@@ -6,9 +6,11 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError
 
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
+from app.core.tenant_access import TenantAsyncSession
+from app.services.studio.project_access import require_project, require_project_creation
 from app.models.studio import Project
 from app.models.types import ProjectVisualStyle
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
@@ -22,9 +24,7 @@ from app.schemas.studio.projects import (
 from app.services.common import (
     create_and_refresh,
     entity_already_exists,
-    entity_not_found,
     ensure_not_exists,
-    get_or_404,
 )
 from app.services.studio.project_settings import (
     build_project_style_options, remove_project, save_project, validate_project_style_combo,
@@ -59,7 +59,7 @@ async def get_project_style_options(
     summary="项目列表（分页）",
 )
 async def list_projects(
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
     q: str | None = Query(None, description="关键字，过滤 name/description"),
     stage: Literal["edit_raw", "canvas", "draft", "pending"] | None = Query(None, description="按项目事实筛选"),
     order: str | None = Query(None, description="排序字段，支持 chapter_count（章节数量）"),
@@ -82,8 +82,9 @@ async def list_projects(
 )
 async def create_project(
     body: ProjectCreate,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ProjectRead]:
+    await require_project_creation(db)
     await ensure_not_exists(
         db,
         Project,
@@ -94,7 +95,13 @@ async def create_project(
         validate_project_style_combo(visual_style=body.visual_style, style=body.style)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    obj = await create_and_refresh(db, Project(**body.model_dump()))
+    try:
+        obj = await create_and_refresh(db, Project(**body.model_dump()))
+    except IntegrityError as exc:
+        # 全局主键冲突也只返回通用冲突，不暴露已有项目的内容和归属。
+        if "UNIQUE constraint failed: projects.id" in str(exc.orig) or exc.orig.args[0] == 1062:
+            raise HTTPException(400, entity_already_exists("Project")) from exc
+        raise
     return created_response(ProjectRead.model_validate(obj))
 
 
@@ -105,9 +112,9 @@ async def create_project(
 )
 async def get_project(
     project_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ProjectRead]:
-    obj = await get_or_404(db, Project, project_id, detail=entity_not_found("Project"))
+    obj = await require_project(db, project_id, "read")
     return success_response((await project_summaries(db, [obj]))[0])
 
 
@@ -119,7 +126,7 @@ async def get_project(
 async def update_project(
     project_id: str,
     body: ProjectUpdate,
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ProjectRead]:
     return success_response(ProjectRead.model_validate(await save_project(db, project_id, body)))
 
@@ -133,7 +140,7 @@ async def update_project_with_cover_upload(
     project_id: str,
     file: UploadFile = File(...),
     settings: str = Form("{}", description="ProjectUpdate 的 JSON，封面由上传文件提供"),
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ProjectRead]:
     """在单次保存中提交图片和其他项目字段。"""
     try:
@@ -152,7 +159,7 @@ async def update_project_with_cover_upload(
 )
 async def delete_project(
     project_id: str,
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     await remove_project(db, project_id)
     return empty_response()
