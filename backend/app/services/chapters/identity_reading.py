@@ -43,12 +43,21 @@ class Citation(Quote):
     reason: str = Field(min_length=1)
 
 
+class StoryRole(Citation):
+    """同一出处限定阶段、适用范围和特征。"""
+    name: str = Field(min_length=1)
+    scope: str = Field(min_length=1)
+    traits: list[str] = []
+
+
 class Candidate(Citation):
     """建立身份须有名称与共用类型。"""
     name: str = Field(min_length=1)
     attributes: dict
     evidence: list[Citation] = []
     aliases: list[Alias] = []
+    roles: list[StoryRole] = []
+    role_questions: list[Citation] = []
 
 
 class Comparison(Citation):
@@ -138,6 +147,9 @@ def verify_roster(inputs, spans, roster):
         item = locate(inputs.raw_text, spans, row)
         item['evidence'] = [locate(inputs.raw_text, spans, cite) for cite in row.evidence]
         item['aliases'] = [locate(inputs.raw_text, spans, alias) for alias in row.aliases]
+        item['roles'] = [dict(locate(inputs.raw_text, spans, role), id=str(uuid4()), source='automatic')
+                         for role in row.roles]
+        item['role_questions'] = [locate(inputs.raw_text, spans, cite) for cite in row.role_questions]
         # 孤立代词即使被起了描述性名称，也只能留下原文疑问。
         if all(cite.excerpt.strip('。！？!?，,、.「」“” ') in PRONOUNS for cite in [row, *row.evidence]):
             questions.append(dict(unit=row.unit, excerpt=row.excerpt, start=item['start'], end=item['end'],
@@ -157,6 +169,20 @@ def verify_roster(inputs, spans, roster):
         if len(matches) != 1:
             raise ValueError('已有身份遗漏或对应有歧义')
         matches[0]['id'] = previous['id']
+        for old in previous.get('roles', []):
+            if old.get('needs_review'):
+                continue
+            roles = [role for role in matches[0]['roles']
+                     if all(role[k] == old[k] for k in ('start', 'end', 'name'))]
+            if len(roles) != 1:
+                raise ValueError('已有角色遗漏或对应有歧义')
+            roles[0]['id'] = old['id']
+    for item in rows:
+        roles = item['roles']
+        if len({(r['name'], r['start'], r['end']) for r in roles}) != len(roles):
+            raise ValueError('角色重复')
+        if any(not trait or trait not in r['excerpt'] for r in roles for trait in r['traits']):
+            raise ValueError('阶段特征缺少出处')
     for manual in inputs.identities:
         if not any(row['start'] <= manual['start'] and row['end'] >= manual['end'] for row in rows):
             raise ValueError('作者指定的身份尚未核对')
@@ -285,7 +311,7 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
             raise DirectingOutputError('容量不足，身份分段阅读或首尾核对未完成')
         roster = Roster.model_validate_json(ask(dict(envelope, units=units[cursor:stop])))
         citations = [*roster.identities, *roster.comparisons, *roster.empty, *roster.questions,
-                     *(r for row in roster.identities for r in (*row.evidence, *row.aliases))]
+                     *(r for row in roster.identities for r in (*row.evidence, *row.aliases, *row.roles, *row.role_questions))]
         if any(not cursor < row.unit <= stop for row in citations):
             raise ValueError('跨段引用')
         local = inputs.model_copy(update=dict(identities=[], prior={}))
@@ -332,5 +358,7 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
         evidence.extend(Citation(unit=row.unit, excerpt=row.excerpt, reason=row.reason)
                         for row in members if row is not candidates[group.primary - 1])
         chosen.append(candidates[group.primary - 1].model_copy(update=dict(
-            reason=group.reason, evidence=evidence, aliases=[a for row in members for a in row.aliases])))
+            reason=group.reason, evidence=evidence, roles=[r for row in members for r in row.roles],
+            role_questions=[q for row in members for q in row.role_questions],
+            aliases=[a for row in members for a in row.aliases])))
     return verify_roster(inputs, spans, Roster(identities=chosen, questions=questions, empty=[] if chosen else empty))
