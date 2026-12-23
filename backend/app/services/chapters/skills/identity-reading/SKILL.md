@@ -14,3 +14,5 @@ identities 每项填写 name（名称或辨识描述）、attributes（kind 为 
 每个身份可带 aliases 数组。只填有据的稳定称谓，不填普通代词和一次性描述。每项提供 unit、逐字称谓 excerpt，同单元重复时用 occurrence 指明第几处（从 1 开始）。可在 conditions 中分别写明 speaker 说话人、relationship 人物关系、time 时间、place 地点、stage 剧情阶段，未知字段省略。称谓仅提供候选，不能因同词、资产相同或已知候选唯一确定具体指向。「另一位林先生」可构成新的独立身份，条件不足时保留未决。
 
 先在章内查证，identity_clues 的 queries 每项用 name 填章内原词或已知候选。positions 给出原文单元和字符范围，candidates 引用章内身份。必要时设 project 为 true，核对同项目候选的条件、依据组和反证。按 next_cursor 续查可填 cursor，按依据组的 request_id 查出处可填 source_id，查指定章的相关摘要行可填 summary_index。项目候选即使唯一也不自动关联。资料未建、范围内无匹配、仍有剩余、无权、引用失效和查询失败必须区分。证据不足保留疑问，不能撤销已有依据。
+batch 为分段初判时仅返回本段候选，保留同称谓、罕见反证和解释在 reason 中，沿用全章单元号。
+收到 candidates 时全部批次已读。核对首尾、同称谓、反证及遗漏，必要时用工具回查。只返回 {"groups":[{"members":[1,2],"primary":2,"reason":"合并或区分依据"}]}。数组序号从 1 开始，每个候选必须且只能出现一次。每组代表一个身份，primary 为组内主要出处。存在遗漏或无法判定则返回疑问，不能直接拼接。
