@@ -9,9 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.generation import GenerationSubmitRequest
 from app.api.tenant import get_tenant_db
+from app.services.studio.experiment_access import require_experiment
 from app.services.generation_canvas.store import CanvasStore
 from app.services.studio.project_access import require_project
-from app.models.experiment_sessions import ExperimentSession
 from app.models.generation_canvas import GenerationCanvas
 from app.schemas.chat import ChatEvent, ChatSessionKind, ChatSessionSnapshot, ChatTurnReceipt
 from app.schemas.canvas_assistant import CanvasAssistantMessage, CanvasAssistantQuestionAnswer
@@ -50,9 +50,7 @@ async def typed_session_owner(db, kind, session_id, action='read'):
         return kind, canvas.project_id
     if kind == 'storyboard':
         return kind, (await storyboard_session(db, session_id)).project_id
-    experiment = await db.get(ExperimentSession, session_id)
-    if not experiment or experiment.lab_type != kind:
-        raise HTTPException(404, 'Chat session not found')
+    await require_experiment(db, session_id, kind)
     return kind, None
 
 
