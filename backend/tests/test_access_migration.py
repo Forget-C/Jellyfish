@@ -134,3 +134,28 @@ def test_final_upgrade_rejects_incomplete_ownership_before_changing_tables(legac
             (tenant_id,id,kind,title,status,stage,execution_mode,input_snapshot,created_at,updated_at)
             VALUES ('test','orphan','unknown','New','queued','queued','direct','{}',
                     '2026-01-01','2026-01-01')""")
+
+
+def test_upgrade_preserves_saved_chapter_request_and_history(legacy):
+    """A replacement receipt key must preserve historical IDs and the response exactly."""
+    db, run = legacy
+    with db:
+        db.execute("""INSERT INTO projects
+            (id,name,description,style,visual_style,seed,unify_style,progress,stats,created_at,updated_at)
+            VALUES ('p','Old','','真人都市','',1,0,0,'{}','2024-01-01','2024-01-02')""")
+        db.execute("""INSERT INTO chapters
+            (id,project_id,"index",title,summary,raw_text,condensed_text,status,created_at,updated_at)
+            VALUES ('ch','p',1,'Chapter','','text','','draft','2024-01-01','2024-01-02')""")
+        db.execute("""INSERT INTO chapter_history (id,chapter_id,content,created_at,updated_at)
+            VALUES (8,'ch','{"author":"writer","text":"text"}','2024-01-01','2024-01-02')""")
+        db.execute("""INSERT INTO chapter_save_receipts
+            (request_id,chapter_id,fingerprint,result,created_at,updated_at)
+            VALUES ('save','ch','digest','{"history":8}','2024-01-01','2024-01-02')""")
+    history = db.execute("SELECT * FROM chapter_history").fetchall()
+    receipt = db.execute("SELECT * FROM chapter_save_receipts").fetchone()
+    run(MIGRATE, CONFIRM)
+    assert db.execute("SELECT * FROM chapter_history").fetchall() == history
+    assert db.execute("""SELECT request_id,chapter_id,fingerprint,result,created_at,updated_at,
+                         tenant_id,initiator_user_id FROM chapter_save_receipts""").fetchall() == [
+        (*receipt, "default", "admin")
+    ]

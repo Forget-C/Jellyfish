@@ -246,3 +246,24 @@ async def test_each_independent_basis_change():
                 assert records[0][key][0]['text'] == note['text']
             else:
                 assert records[0][key] == changes[key]
+
+
+async def test_recreated_chapter_rejects_waiting_save_from_previous_instance():
+    """同标题、同号、同正文重建。先到的旧保存不得抢在新实例前生效。"""
+    async with devices() as (engine, a, b, project):
+        body = dict(id=uid(), project_id=project, request_id=uid(), index=1, title='初遇', raw_text='相见。')
+        path = 'chapters/' + body['id']
+        before = (await a.post('chapters', json=body)).raise_for_status().json()['data']
+        old_save = patch(before, raw_text='旧稿迟到')
+        (await b.delete(path)).raise_for_status()
+        replacement = (await b.post('chapters', json=dict(body, request_id=uid()))).raise_for_status().json()['data']
+        new_save = patch(replacement, raw_text='新稿续写')
+        stale, accepted = await race(engine, project, lambda: a.patch(path, json=old_save),
+                                     lambda: b.patch(path, json=new_save), chapter=body['id'])
+        assert stale.status_code == 409, stale.text
+        saved = accepted.raise_for_status().json()['data']
+        assert saved['raw_text'] == '新稿续写'
+        for request in (body, old_save):
+            assert await read(a, path + '/receipts/' + request['request_id']) is None
+        assert await read(a, path + '/receipts/' + new_save['request_id']) == saved
+        await check(a, path, saved, [content(saved), content(replacement)])
