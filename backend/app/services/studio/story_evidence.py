@@ -18,7 +18,7 @@ async def _facts(graph, kind, subject_id):
     row = await graph.db.scalar(select(model.receipt).where(
         model.project_id == graph.project_id, key == str(subject_id),
     ).order_by(model.revision.desc()).limit(1))
-    if not row:
+    if not row or (kind == "relation" and not row["confirmed_setting"]):
         raise HTTPException(404, "未找到本项目的设定")
     if kind == "identity":
         facts = [StoryFact.model_validate(item) for item in row["facts"]]
@@ -54,7 +54,7 @@ async def _decisions(graph, refs):
         rows = (await graph.db.scalars(select(model.receipt).where(
             model.project_id == graph.project_id, model.request_id.in_(ids),
         ).order_by(model.request_id))).all()
-        if len(rows) != len(ids):
+        if len(rows) != len(ids) or any(not row.get("confirmed_setting", True) for row in rows):
             raise HTTPException(404, "无法查证本项目的原始决定，请核对出处")
         result.extend(rows)
     return result

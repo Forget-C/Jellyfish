@@ -99,11 +99,12 @@ async def write_relation(db: AsyncSession, project: str, change: RelationWrite) 
     await protect_relation(db, project, change)
     revision = 0
     if change.relation_id:
-        revision = await db.scalar(select(Decision.revision).where(
+        latest = await db.scalar(select(Decision.receipt).where(
             Decision.project_id == project, Decision.relation_id == str(change.relation_id),
         ).order_by(Decision.revision.desc()).limit(1).with_for_update())
-        if revision is None:
+        if not latest or not latest["confirmed_setting"]:
             raise HTTPException(404, "关系不存在")
+        revision = latest["revision"]
     if revision != change.expected_revision:
         raise HTTPException(409, "关系已变化，请重新核对")
     existing = await _equivalent(db, project, values, change.relation_id)
