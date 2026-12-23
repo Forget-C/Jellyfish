@@ -1453,7 +1453,7 @@ function ChapterEditor({
             setIdentities(data.source_identities ?? [])
           }
           message.success(uiText("上次提交已保存，后续输入仍保留在编辑器中。"))
-          onSaved?.({ title: latest.title, rawText: latest.raw_text ?? '', condensedText: latest.condensed_text ?? '' })
+          onSaved?.({ title: latest.title, rawText: historyOpen ? undefined : latest.raw_text ?? '', condensedText: latest.condensed_text ?? '' })
           if (latest.basis_version !== data.basis_version) {
             setConflict(latest)
             return false
@@ -2144,7 +2144,7 @@ function ChapterEditor({
             {selected && hasUnsavedChanges && <Button type="primary" disabled={analysisBusy || actionsLoading || !!conflict} loading={saving}
               onClick={async () => {
                 if (await handleSave(true)) restoreDraft(selected)
-              }}>{uiText("先保存再恢复到草稿")}</Button>}
+              }}>{uiText(pending ? "核实保存结果并恢复到草稿" : "先保存再恢复到草稿")}</Button>}
           </Space>
         </>}
         styles={{ body: { maxHeight: '65vh', overflow: 'auto' } }}
@@ -2163,7 +2163,7 @@ function ChapterEditor({
             </Button>)}
           </Space>}
         {selected && <>
-          <Alert type="info" message={uiText("可选中文字复制。整条恢复将替换本地草稿，正式保存后才更新章节。")} />
+          <Alert type="info" message={uiText("可选中文字复制。整条恢复将替换本机的标题、原文、精简稿、补充解释、原文理解和人工决定。再次保存才更新章节，不会回滚项目资料、画布或文件。")} />
           {rawText !== selected.raw_text && <Button aria-pressed={locateHistory}
             onClick={() => setLocateHistory(value => !value)}>
             {uiText(locateHistory ? "返回全文" : "定位原文变化")}
