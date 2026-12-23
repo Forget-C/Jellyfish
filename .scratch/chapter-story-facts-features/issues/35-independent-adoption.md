@@ -27,3 +27,7 @@
 ### 7c23073e0 审查后补验
 
 test_replay_does_not_merge_distinct_occurrences 中补交上集回顾后，仅第一处行动计为新增，重交不再计数。test_story_fact_access 的 remove 分组实际移除并重交，任务正常结束，protected_relations 标记第 0 条，applied 为假，章节未变化，未建立新的撤回记录。
+
+### 47bef4925 无增量重放复验
+
+Chrome 运行 `chapterPartialAdoption.browser.mjs`，从已有章节经隔离 SQLite、实际 Worker 和受控提供方完成上游分析、事实采用及保存。取消排队的重查后重放相同结果，原脚本点击禁用的保存按钮超时。复验公开回执 `applied=false`、`unchanged=true`、无新增事件，页面显示「本次未改变剧情事实」，保存禁用。重读未产生待保存理解，版本、历史列表、已有事件与待核对记录不变，未新增关系。

@@ -21,3 +21,7 @@
 - 故事 16、17。`front/tests/chapterFactReferences.browser.mjs` 复现逐处指代纠正后「松了手」仍指林渡。显式重新分析指代后改指周宁，较弱的多候选不能覆盖另一处原有确定所指，后续选段分析和保存保留结果。预览拆出林工时，「黑衣人」缺少能区分两人的依据，保留原词和一个待核对参与者。事实专项未反向修改身份或指代。
 - `front/tests/chapterDeliveries.browser.mjs` 核对合并时两次交接的持有起止共同迁移。若交接双方合为同一身份则原组待核对，不产生自环或推导所有权。上述三项通过。原有测试按 38 的原文顺序和独立所有权复核请求调整，保留原意与建议实收断言。
 - 合入时首次跨版本后端运行有 11 项受控请求返回 404，重新启动完整环境后 `tests/test_chapter_history_api.py` 和 `tests/agent_validation/test_{chapter_story_facts,chapter_relations,reference_reading,reference_use,context_features}.py` 共 113 项通过。前端类型检查通过，全应用 Pylint 10.00/10。沿用现有章节预览、保存和指代任务授权，无新路由。未验证真实模型、实际撤权及 MySQL 交错。
+
+### 47bef4925 身份变更后的最新理解复验
+
+Chrome 在原文选区已暂存时从同一会话经公开接口提交角色改归属。重开出现「他处已更新」，本地稿仍展示老年特征，「最新」的隐藏文本框包含新理解，旧脚本首先命中该文本框而超时。通过冲突入口选择最新内容后，限定到「理解结果」核实「阶段待核对 · 林渡」，原七项特征逐一带「待核对」，没有老年阶段特征按钮。恢复后暂缓再合并的原关系也从同一界面的待核对按钮查到。隔离 SQLite、实际 Worker 和本地受控提供方运行 `chapterParticipants.browser.mjs` 通过，前端类型检查通过。

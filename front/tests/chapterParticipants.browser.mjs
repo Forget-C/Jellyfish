@@ -193,9 +193,23 @@ try {
   assert.equal(moved.references.find(r => r.start === at + 2).role_id, null)
   assert.equal((await (await page.request.get(api + '/test/runtime-controls')).json()).analysis_calls.length,
     controls.analysis_calls.length)
-  await open()
-  await button('剧情事实').click()
-  await page.getByText(/阶段.*待核对/).first().waitFor()
+  // 前一次原文选区可能已暂存。外部 PATCH 后须先切换到最新理解。
+  const openLatest = async () => {
+    await open()
+    const latest = button('放弃本地修改并使用最新内容')
+    if (await latest.isVisible()) {
+      await latest.click()
+      await latest.waitFor({ state: 'hidden' })
+    }
+    await button('剧情事实').click()
+  }
+  await openLatest()
+  const reading = page.getByRole('complementary', { name: '理解结果' })
+  await reading.getByText(/^阶段待核对 · 林渡/).waitFor()
+  const uncertain = reading.getByRole('button', { name: /^待核对 ·/ })
+  for (const feature of older.features) {
+    await uncertain.filter({ hasText: ' · ' + feature.kind + ' · ' + feature.detail + ' · ' }).waitFor()
+  }
   assert.equal(await button(/^老年 ·/).count(), 0)
   await send(chapter, { restore_record_id: record.id }, 'PATCH')
   const decision = { action: '暂缓', reason: '交接不能证明拥有' }
@@ -204,9 +218,8 @@ try {
   assert.equal(protectedState.relations[0].source, roster[9].id)
   assert.equal(protectedState.relations[0].needs_review, true)
   assert.deepEqual(protectedState.relations[0].decision, decision)
-  await open()
-  await button('剧情事实').click()
-  await page.getByText(/关系两端待核对.*工程师.*眼镜/).first().waitFor({ timeout: 5000 })
+  await openLatest()
+  await reading.getByRole('button', { name: /关系两端待核对.*工程师.*眼镜/ }).waitFor({ timeout: 5000 })
 } finally {
   await cleanup()
 }
