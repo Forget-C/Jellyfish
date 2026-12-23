@@ -29,7 +29,8 @@ try {
     if (mode === '从创意开始') await textbox('最初创意').fill('未采用创意')
     await raw.fill('正式候选' + mode)
     await page.getByText(/已暂存到本浏览器/).waitFor()
-    await subject('reader')
+    // 同一发起人降为只读时可复制自己的输入，换人由 pageAccess 覆盖。
+    await send(controls, { subject: ['default', 'admin'], read_only: true })
     const response = submit()
     await page.getByRole('button', { name: '创建并继续' }).click()
     if (mode === '从创意开始') await page.getByRole('button', { name: '确认创建' }).click()
@@ -41,6 +42,7 @@ try {
     assert.equal(await raw.inputValue(), '正式候选' + mode)
   }
   assert.equal(drafts.size, 2)
+  await subject('reader')
   await page.goto(url + '&newDraft=' + [...drafts][0])
   await page.getByText('无权新建章节').waitFor()
   assert.equal(await raw.count(), 0)
@@ -81,8 +83,8 @@ try {
   await raw.fill('登船。离岸。')
   await send(controls, { subject: ['default', 'other'], denied_projects: ['canvas-project'] })
   release.resolve()
-  await page.getByText('提交结果待核实', { exact: true }).first().waitFor({ timeout: 5000 })
-  assert.equal(await raw.inputValue(), '登船。离岸。')
+  await raw.waitFor({ state: 'hidden', timeout: 5000 })
+  await page.getByText('当前项目不可访问，已保留本机稿。').waitFor()
   await subject('other')
   await page.goto(url + '&newDraft=' + id)
   await page.waitForURL(path => path.searchParams.get('edit') === id)

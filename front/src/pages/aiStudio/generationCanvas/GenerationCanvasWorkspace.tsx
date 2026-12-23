@@ -306,7 +306,7 @@ function OwnedCanvasWorkspace({
     {(hostError || (!editor.recovery && editor.error)) && <Alert type="error" showIcon message={hostError || editor.error} action={hostErrorAction} />}
     {renderFeedback?.(current)}
     {editor.storageError && <Alert type="warning" message={editor.storageError} />}
-    {canvasId && !ownership.editable && <Alert type="warning" message={ownership.message || (ownership.state === 'unsupported' ? uiText("浏览器不支持编辑所有权保护，当前只读") : uiText("此画布当前只读"))} action={<Space><Button onClick={ownership.takeEditing}>{uiText("取得编辑权")}</Button>{ownership.state === 'choice' && <><Button onClick={() => ownership.chooseHandoff('save')}>{uiText("保存后交接")}</Button><Button onClick={() => ownership.chooseHandoff('discard')}>{uiText("放弃后交接")}</Button></>}</Space>} />}
+    {canvasId && !ownership.editable && <Alert type="warning" message={ownership.message || (ownership.state === 'unsupported' ? uiText("浏览器不支持编辑所有权保护，当前只读") : uiText("此画布当前只读"))} action={!ownership.readOnly && <Space><Button onClick={ownership.takeEditing}>{uiText("取得编辑权")}</Button>{ownership.state === 'choice' && <><Button onClick={() => ownership.chooseHandoff('save')}>{uiText("保存后交接")}</Button><Button onClick={() => ownership.chooseHandoff('discard')}>{uiText("放弃后交接")}</Button></>}</Space>} />}
 
       {runtime.pending && runtime.unconfirmed && <Alert type="warning" message={uiText("尚未查到运行回执。再次提交可能首次开始生成并计费。")}
         action={<Button disabled={!ownership.editable || runtime.submitting} onClick={() => void runtime.submit(true)}>{uiText("确认提交原运行请求")}</Button>} />}

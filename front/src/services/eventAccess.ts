@@ -2,7 +2,10 @@
 export const accessDeniedFrame = ': access-denied'
 
 export class EventAccessDenied extends Error {
-  constructor() { super('Event access denied') }
+  constructor() {
+    super('Event access denied')
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('jellyfish-access-denied'))
+  }
 }
 
 /** Includes generated API errors and direct fetch responses for canvas events. */

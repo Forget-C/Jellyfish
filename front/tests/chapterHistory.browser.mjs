@@ -46,8 +46,8 @@ try {
   }
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
-  const subject = user => send(controls, { subject: ['default', user] })
-  await subject('reader')
+  const permissions = read_only => send(controls, { subject: ['default', 'admin'], read_only })
+  await permissions(true)
   await compare()
   const prior = page.getByRole('textbox', { name: '记录 · 章节原文' })
   assert.equal(await prior.inputValue(), '原始章节')
@@ -62,7 +62,10 @@ try {
   await button('放弃修改并恢复到草稿').click()
   assert.equal((await denied).status(), 403)
   assert.equal(await raw.inputValue(), '本地改稿')
-  await subject('admin')
+  await page.getByText('项目只读，可复制自己的输入。').waitFor()
+  await permissions(false)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.getByText('项目只读，可复制自己的输入。').waitFor({ state: 'hidden' })
   await button('取消恢复').click()
   assert.equal(await raw.inputValue(), '本地改稿')
   await title.fill('')

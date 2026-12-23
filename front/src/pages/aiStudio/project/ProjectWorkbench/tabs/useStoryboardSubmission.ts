@@ -1,31 +1,44 @@
-import { useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { StudioChaptersService, type GenerationRequest } from '../../../../../services/generated'
+import { useIdentityStore } from '../../../../../store/useCurrentUser'
+import { ProjectReadOnly } from '../../../../../store/usePageAccess'
+import { readWorkDraft, removeWorkDraft, workDraftPrefix, writeWorkDraft } from '../../../../../store/workDraft'
 import { storyboardWriteRejected, xStoryboardWindow } from '../../../directing/storyboardWindow'
 
 /** 超时或页面被关闭时保留原始请求，核实不能扩大到后来才就绪的场次。 */
 export function useStoryboardSubmission(projectId: string, chapterId: string, draftId: string) {
-  const key = 'storyboard-submit:' + JSON.stringify([projectId, chapterId, draftId])
-  const [unknown, setUnknown] = useState<GenerationRequest | undefined>(() => {
-    try { return JSON.parse(sessionStorage.getItem(key) || 'null') ?? undefined } catch { return undefined }
-  })
-  const clear = () => {
-    setUnknown(undefined)
-    try { sessionStorage.removeItem(key) } catch { /* 存储不可用时只在本页保留。 */ }
+  const user = useIdentityStore(state => state.user)
+  const readOnly = useContext(ProjectReadOnly)
+  const key = user ? workDraftPrefix('storyboard', user, projectId) + JSON.stringify([chapterId, draftId]) : ''
+  const [pending, setPending] = useState<{ key: string; body: GenerationRequest }>()
+  useEffect(() => {
+    if (!key) return
+    try {
+      const body = readWorkDraft(key)?.body
+      if (body?.request_id && Number.isInteger(body.revision)) setPending({ key, body })
+    } catch { /* 暂存不可用时仍可从正式方案核对进度。 */ }
+  }, [key])
+  const clear = (request: GenerationRequest) => {
+    setPending(current => current?.key === key && current.body.request_id === request.request_id ? undefined : current)
+    try {
+      if (readWorkDraft(key)?.body?.request_id === request.request_id) removeWorkDraft(key)
+    } catch { /* 存储不可用时只在本页保留。 */ }
   }
   const send = async (requestBody: GenerationRequest, xStoryboardModel?: string) => {
-    try { sessionStorage.setItem(key, JSON.stringify(requestBody)) } catch { /* 不阻断发起。 */ }
+    if (!key || readOnly) throw new Error('当前项目不可编辑')
+    try { writeWorkDraft(key, { body: requestBody }) } catch { /* 不阻断发起。 */ }
     try {
       const response = await StudioChaptersService.generateChapterStoryboard({
         projectId, chapterId, draftId, xStoryboardWindow, xStoryboardModel, requestBody,
       })
-      if (response.data) clear()
-      else setUnknown(requestBody)
+      if (response.data) clear(requestBody)
+      else setPending({ key, body: requestBody })
       return response
     } catch (error) {
-      if (storyboardWriteRejected(error)) clear()
-      else setUnknown(requestBody)
+      if (storyboardWriteRejected(error) && ![401, 403, 404].includes(error.status)) clear(requestBody)
+      else setPending({ key, body: requestBody })
       throw error
     }
   }
-  return { unknown, send }
+  return { unknown: pending?.key === key ? pending.body : undefined, send }
 }

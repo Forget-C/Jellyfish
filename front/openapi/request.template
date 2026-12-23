@@ -320,6 +320,11 @@ export const request = <T>(config: OpenAPIConfig, options: ApiRequestOptions): C
                     body: responseHeader ?? responseBody,
                 };
 
+                // A resource refusal is only a signal. The page must recheck its own identity and project.
+                if ((response.status === 401 || response.status === 403) && options.url !== '/api/v1/users/me'
+                    && typeof window !== 'undefined') {
+                    window.dispatchEvent(new Event('jellyfish-access-denied'));
+                }
                 catchErrorCodes(options, result);
 
                 resolve(result.body);

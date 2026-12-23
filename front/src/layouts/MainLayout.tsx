@@ -4,7 +4,9 @@ import { CheckOutlined, UserOutlined } from '@ant-design/icons'
 import { Link, Outlet, useLocation, useMatches, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import brandLogo from '../../logo.svg'
-import { useCurrentUser } from '../store/useCurrentUser'
+import { useUiText } from '../uiText'
+import { ProjectReadOnly, usePageAccess } from '../store/usePageAccess'
+import { useCurrentUser, useIdentityStore } from '../store/useCurrentUser'
 import { appearances, useAppStore } from '../store/useAppStore'
 import { TaskCenter } from '../pages/aiStudio/components/TaskCenter'
 import { TaskRuntimeProvider } from '../pages/aiStudio/components/TaskRuntimeProvider'
@@ -128,6 +130,20 @@ function StandaloneCanvas() {
 /** 路由切换时保留同一个任务运行时，包括进出独立画布。 */
 export default function MainLayout() {
   const { pathname } = useLocation()
+  const uiText = useUiText()
+  const matches = useMatches()
+  const page = usePageAccess(matches[matches.length - 1]?.params.projectId)
+  const status = useIdentityStore(state => state.status)
+  if (status === 'changed' || status === 'invalid') return <Alert type="warning"
+    message={status === 'changed' ? uiText("当前身份已改变，请重新进入工作区。") : uiText("当前身份已失效。")}
+    action={<Button onClick={() => window.location.replace('/')}>{uiText("重新进入工作区")}</Button>} />
+  if (page.hidden) return <Alert type="warning" message={uiText("当前项目不可访问，已保留本机稿。")}
+    action={<><Button onClick={page.retry}>{uiText("重试")}</Button> <Link to="/projects">{uiText("返回项目列表")}</Link></>} />
   const standaloneCanvas = /^(?:\/projects\/[^/]+\/chapters\/[^/]+)?\/canvases\/[^/]+\/?$/.test(pathname) || /^\/projects\/[^/]+\/chapters\/[^/]+\/sequences\/[^/]+(?:\/canvas-workbench)?\/?$/.test(pathname)
-  return <TaskRuntimeProvider>{standaloneCanvas ? <StandaloneCanvas /> : <OrdinaryLayout />}</TaskRuntimeProvider>
+  return <ProjectReadOnly.Provider value={page.readOnly}>
+    {page.unavailable && <Alert className="app-identity-warning" type="warning"
+      message={uiText("暂时无法核实资格，本机输入已保留。")}
+      action={<Button onClick={page.retry}>{uiText("重试")}</Button>} />}
+    <TaskRuntimeProvider>{standaloneCanvas ? <StandaloneCanvas /> : <OrdinaryLayout />}</TaskRuntimeProvider>
+  </ProjectReadOnly.Provider>
 }

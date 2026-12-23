@@ -76,19 +76,22 @@ try {
   await target.selectOption('zhou')
   await button('提交批量调整').click()
   await page.getByText('第 6–6 字 · 周宁 · 人工决定', { exact: true }).waitFor()
-  const subject = async user => {
-    const response = await page.request.post(api + '/test/runtime-controls', { data: { subject: ['default', user] } })
+  const subject = async (user, read_only = false) => {
+    const response = await page.request.post(api + '/test/runtime-controls', { data: { subject: ['default', user], read_only } })
     assert.ok(response.ok())
   }
   const chapterUrl = studio + '/chapters/batch'
   const before = (await (await page.request.get(chapterUrl)).json()).data
-  await subject('reader')
+  await subject('admin', true)
   const saving = () => page.waitForResponse(r => r.url().endsWith('/chapters/batch') && r.request().method() === 'PATCH')
   const denied = saving()
   await button('保存').click()
   assert.equal((await denied).status(), 403)
   assert.deepEqual((await (await page.request.get(chapterUrl)).json()).data, before)
+  await page.getByText('项目只读，可复制自己的输入。').waitFor()
   await subject('admin')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.getByText('项目只读，可复制自己的输入。').waitFor({ state: 'hidden' })
   await button('核实保存结果').click()
   const accepted = saving()
   await button('保存').click()
