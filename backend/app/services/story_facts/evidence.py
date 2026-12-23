@@ -1,8 +1,23 @@
 """按预先核对的语义关系复查剧情事实的依据。"""
 
 from collections.abc import Container
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
+
+from .citations import Citations
+from .coverage import Span
+
+Strength = Literal['直接', '间接', '弱线索']
+_STRENGTHS = ('直接', '间接', '弱线索')
+
+
+@dataclass(frozen=True)
+class EvidenceScope:
+    """时期与条件参与精确匹配，证明限定的出处仍须列入组内必要材料。"""
+
+    scope: str
+    period: str
+    condition: str
 
 
 @dataclass
@@ -10,14 +25,14 @@ class EvidenceGroup:
     """origins 引用原始资料标识，转述沿用原标识。"""
 
     claim: str
-    scope: str
+    scope: str | EvidenceScope
     source: str
-    strength: Literal['直接', '间接', '弱线索']
+    strength: Strength
     origins: set[str]
     refutes: bool = False
 
     def __post_init__(self):
-        if self.strength not in ('直接', '间接', '弱线索'):
+        if self.strength not in _STRENGTHS:
             raise ValueError('未知依据力度')
 
 
@@ -30,10 +45,12 @@ class EvidenceReview:
     clues: list[EvidenceGroup] = field(default_factory=list)
     recognitions: list[EvidenceGroup] = field(default_factory=list)
     incomplete: list[tuple[EvidenceGroup, set[str]]] = field(default_factory=list)
+    breaks: dict[str, tuple[str, str]] = field(default_factory=dict)
+    verified: dict[str, list[Span]] = field(default_factory=dict)
 
 
-def review_evidence(claim: str, scope: str, groups: list[EvidenceGroup],
-                    available: Container[str]) -> EvidenceReview:
+def review_evidence(claim: str, scope: str | EvidenceScope, groups: list[EvidenceGroup],
+                    available: Container[str], *, roots: dict[str, str] | None = None) -> EvidenceReview:
     """仅复核给定判断和适用范围，位置本身不表示支持。"""
     result = EvidenceReview()
     for group in groups:
@@ -49,5 +66,69 @@ def review_evidence(claim: str, scope: str, groups: list[EvidenceGroup],
             result.clues.append(group)
         else:
             index = result.counter if group.refutes else result.support
-            index.setdefault(frozenset(group.origins), []).append(group)
+            keys = group.origins if roots is None else (roots[key] for key in group.origins)
+            index.setdefault(frozenset(keys), []).append(group)
     return result
+
+
+@dataclass(frozen=True)
+class EvidenceLink:
+    """转述沿用上游判断，链尾必须引用本次核对的出处。"""
+
+    parent: str | None = None
+    target: str | None = None
+    expected: str | None = None
+    pending: bool = False
+    strength: Strength = '直接'
+
+    def __post_init__(self):
+        if self.strength not in _STRENGTHS:
+            raise ValueError('未知依据力度')
+
+
+def review_chapter_evidence(claim: str, scope: str | EvidenceScope, groups: list[EvidenceGroup],
+                            citations: Citations, links: dict[str, EvidenceLink]) -> EvidenceReview:
+    """按实际原文位置归并同源判断，保留各次表述以供回读。"""
+    canonical = {}
+    roots = {}
+    for key, spans in citations.locations.items():
+        roots[key] = canonical.setdefault(tuple(sorted(set(spans))), key)
+    resolved = {}
+    breaks = {}
+    checked = []
+    for group in groups:
+        if (group.claim, group.scope) != (claim, scope):
+            continue
+        weakest = group.strength
+        for key in group.origins:
+            root, reason, strength = _trace_origin(key, links, roots)
+            if reason:
+                breaks[key] = (root, reason)
+            else:
+                resolved[key] = roots[root]
+                weakest = max(weakest, strength, key=_STRENGTHS.index)
+        checked.append(replace(group, strength=weakest))
+    result = review_evidence(claim, scope, checked, resolved, roots=resolved)
+    result.breaks = breaks
+    result.verified = citations.locations
+    return result
+
+
+def _trace_origin(key, links, roots):
+    """只沿证明依赖回溯，对象之间的剧情关系不参与环检查。"""
+    seen = set()
+    strength = '直接'
+    while key not in seen:
+        seen.add(key)
+        link = links.get(key)
+        if link is None:
+            return key, 'missing', strength
+        if link.target != link.expected:
+            return key, 'wrong_target', strength
+        if link.pending:
+            return key, 'pending', strength
+        strength = max(strength, link.strength, key=_STRENGTHS.index)
+        if link.parent is None:
+            return key, None if key in roots else 'invalid_citation', strength
+        key = link.parent
+    return key, 'cycle', strength
