@@ -10,12 +10,13 @@ from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenant_access import TenantAsyncSession, request_initiator
 from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_STATUS_EVENT, TASK_TEXT_DELTA_EVENT, TERMINAL_TASK_STATUSES
 from app.core.contracts.task_presentation import default_task_presentation
 from app.core.contracts.generation_delivery import DeliveredArtifact, GenerationDeliveryResult
 from app.models.task import Task, TaskEvent, TaskOutput
 from app.services.task_sources import resolve_task_sources
-from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS
+from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS, require_task_access
 from app.models.studio_prompts_files_timeline import FileItem
 from app.schemas.task import StageUsage, RemoteCancellationStatus, TaskListItemRead, TaskOutputRead, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputHistoryRead, TaskOutputPageRead, ActorImageParametersRead, TaskPartialResultRead
 
@@ -222,9 +223,10 @@ class TaskQueries:
 
     async def status(self, task_id: str) -> TaskStatusRead:
         """单任务轮询同样只读取轻量字段。"""
-        row = (await self.db.execute(select(*_VIEW_COLUMNS).where(Task.id == task_id))).first()
-        if row is None:
+        row = (await self.db.execute(select(*_VIEW_COLUMNS, Task.initiator_user_id).where(Task.id == task_id))).first()
+        if row is None or (isinstance(self.db, TenantAsyncSession) and row.initiator_user_id != request_initiator(self.db)):
             raise HTTPException(status_code=404, detail="Task not found")
+        await require_task_access(self.db, row.project_id, task_id=row.id, action="read")
         return status_view(row)
 
     async def event_head(self, task_id: str) -> tuple[TaskStatusRead, int]:

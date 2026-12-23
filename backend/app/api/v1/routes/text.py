@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Header, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.chapter_idea import IdeaRequest
+from app.api.tenant import get_tenant_db
 from app.dependencies import get_db
 from app.schemas.common import ApiResponse, created_response, success_response
 from app.schemas.skills.script_processing import RejectedRepairRead
@@ -16,7 +17,7 @@ router = APIRouter()
 
 @router.post("/idea/tasks", status_code=status.HTTP_201_CREATED, operation_id="create_idea_task")
 async def create_idea_task(
-    body: IdeaRequest, db: AsyncSession = Depends(get_db, scope="function"),
+    body: IdeaRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskCreatedRead]:
     """仅为项目的新建草稿生成一份候选，不执行章节写入。"""
     return created_response(await tasks.create_idea_task(db, body))

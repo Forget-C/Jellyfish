@@ -151,7 +151,14 @@ async def test_mysql_rollback_before_receipt_and_concurrent_retry(engine):
             finally:
                 await conn.exec_driver_sql(f"DROP TRIGGER {trigger}")
 
+    from app.core.permissions import ProjectPermissionPolicy, ProjectAccess
+
+    class Operator(ProjectPermissionPolicy):
+        async def access_for(self, principal, project_id):
+            return ProjectAccess.OPERATE
+
     async with shared(engine) as (first, second):
+        first = replace(first, policy=Operator())
         async with fail_insert("chapter_save_receipts") as request:
             body = await draft(first, request)
             await save(first, body)

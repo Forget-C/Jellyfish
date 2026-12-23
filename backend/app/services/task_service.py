@@ -15,13 +15,16 @@ from fastapi import HTTPException
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.permissions import Action, PermissionResource, PermissionUnavailable
+from app.core.tenant_access import TenantAsyncSession, request_initiator
+from app.core.contracts.task import OperationSource
 from app.core.contracts.task_presentation import default_task_presentation
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_TEXT_DELTA_EVENT, TASK_TRACKING_INTERRUPTED, TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
 from app.core.contracts.provider_media import RemoteCancellation
 from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
 from app.models.generation_canvas import GenerationCanvas
-from app.models.studio import Chapter, FileItem
+from app.models.studio import Chapter, FileItem, Project
 from app.core.contracts.source_analysis import SourceDecision
 from app.schemas.task import TaskCreatedRead
 from app.models.task import Task, TaskInput, TaskOutput
@@ -78,6 +81,34 @@ def retryable_analysis(task, snapshot):
     )
 
 
+async def require_task_access(
+    db: AsyncSession, project_id: str | None, *, task_id: str | None = None, action: Action = "execute",
+) -> None:
+    """真实目标由受理服务核实。项目内操作和原回执分别按执行与读取判断。"""
+    if not isinstance(db, TenantAsyncSession) or project_id is None:
+        return
+    access = db.access
+    if access.policy is None:
+        raise PermissionUnavailable
+    project = await db.get(Project, project_id)
+    if project is None or project.id != project_id:
+        raise HTTPException(404, "Project not found")
+    resource = PermissionResource(
+        kind="task" if task_id else "project", tenant_id=project.tenant_id,
+        project_id=project.id, resource_id=task_id or project.id,
+    )
+    if not await access.policy.allows(access.principal, action, resource):
+        if action == "read":
+            raise HTTPException(404, "Task not found")
+        raise HTTPException(403, "无权执行此任务")
+
+
+def require_task_initiator(db: AsyncSession, task: Task) -> None:
+    """私有请求查回不能返回同租户另一位发起人的操作回执。"""
+    if task.initiator_user_id != request_initiator(db):
+        raise HTTPException(409, detail="task_request_conflict")
+
+
 class TaskService:
     """统一管理创建、领取、远端观察、取消、结果与终态。"""
 
@@ -91,16 +122,24 @@ class TaskService:
         expected_target_version: int | None = None, provider_id: str | None = None,
         execution_mode: str = TaskExecutionMode.direct, retry_of_task_id: str | None = None,
         inputs: Sequence[tuple[str, int, str]] = (), queue_timeout_seconds: int = 86400,
-        public_text_field: str | None = None,
+        public_text_field: str | None = None, operation_source: OperationSource = OperationSource.user,
     ) -> Task:
         """在提交业务事务中冻结一份输入，并登记受删除保护的参考文件。"""
         if kind not in TASK_KINDS:
             raise ValueError(f"unsupported task kind: {kind}")
+        await require_task_access(self.db, project_id)
         previous = None
+        if parent := retry_of_task_id or snapshot.get("source_revision_from"):
+            original = await self.db.get(Task, parent)
+            if original is None:
+                raise ValueError("retry source task not found")
+            require_task_initiator(self.db, original)
+            if isinstance(self.db, TenantAsyncSession) and original.project_id != project_id:
+                raise HTTPException(409, "task_request_conflict")
         if target_type in {'chapter_analysis', 'chapter_draft_analysis', 'storyboard_division', 'storyboard_notes', 'storyboard_note_extraction', 'storyboard_clues', 'storyboard_objects',
                             'storyboard_organization', 'storyboard_draft'}:
-            if parent := retry_of_task_id or snapshot.get('source_revision_from'):
-                previous = await self.db.get(Task, parent)
+            if parent:
+                previous = original
                 if previous and (previous.error_code == 'chapter_model_changed' or (previous.result or {}).get('model_changed')
                                  or (kind == 'chapter_analysis' and previous.input_snapshot['model_execution_basis']
                                      != snapshot['model_execution_basis'])):
@@ -113,8 +152,6 @@ class TaskService:
         mode = TaskExecutionMode(execution_mode)
         if mode is TaskExecutionMode.remote and kind not in MEDIA_KINDS:
             raise ValueError("only media tasks support remote execution")
-        if retry_of_task_id and await self.db.get(Task, retry_of_task_id) is None:
-            raise ValueError("retry source task not found")
         positions = {(role, ordinal) for role, ordinal, _ in inputs}
         if len(positions) != len(inputs) or any(not role or ordinal < 0 for role, ordinal, _ in inputs):
             raise ValueError("task input positions must be unique and non-negative")
@@ -132,6 +169,7 @@ class TaskService:
         if snapshot.get('await_clues'):
             stage = WAITING_CLUES
         row = Task(
+            initiator_user_id=request_initiator(self.db), operation_source=OperationSource(operation_source).value,
             id=uuid4().hex, kind=kind, title=title[:255], target_type=target_type, target_id=target_id,
             project_id=project_id, expected_target_version=expected_target_version,
             provider_id=provider_id, execution_mode=mode, input_snapshot=frozen_snapshot,
@@ -205,6 +243,8 @@ class TaskService:
         source = await self._lock(task_id)
         if source is None:
             raise HTTPException(404, detail="Task not found")
+        require_task_initiator(self.db, source)
+        await require_task_access(self.db, source.project_id, task_id=source.id)
         from app.services.generation_canvas.retirement_upgrade import EXPIRED_REASON, RETIRED_STAGE
         if source.stage == RETIRED_STAGE:
             raise HTTPException(409, detail=EXPIRED_REASON)
@@ -213,6 +253,7 @@ class TaskService:
             Task.input_snapshot["retry_request_id"].as_string() == request_id,
         ))
         if existing is not None:
+            require_task_initiator(self.db, existing)
             if agent_request is not None and existing.input_snapshot.get("agent_request") != agent_request:
                 raise HTTPException(409, detail="task_request_conflict")
             if trace_receipt:

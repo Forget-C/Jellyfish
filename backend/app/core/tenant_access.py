@@ -20,7 +20,7 @@ from app.core.identity import Principal
 from app.core.permissions import PermissionPolicy
 from app.core.storage import storage_backend
 from app.core.tenant_storage import TenantStorageBackend
-from app.core.tenant_writes import prepare_write, validate_links
+from app.core.tenant_writes import prepare_write, task_identity_column, validate_links
 
 
 class DataAccess(Protocol):
@@ -110,7 +110,7 @@ def _check_assignments(statement, table):
     for column, value in statement._values.items():
         if not isinstance(column, Column) or table.corresponding_column(column) is None:
             raise ValueError("仅允许更新当前模型")
-        if column.primary_key or column.key == "tenant_id" or column.foreign_keys:
+        if column.primary_key or column.key == "tenant_id" or column.foreign_keys or task_identity_column(column):
             if not isinstance(value, Column) or not value.shares_lineage(column):
                 raise ValueError("不能批量修改标识或关联")
 

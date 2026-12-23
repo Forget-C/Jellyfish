@@ -17,6 +17,15 @@ def validate_public_text_field(output: type[BaseModel], field: str | None) -> No
         raise ValueError(f"{output.__name__}.{field} is not a text output field")
 
 
+class OperationSource(str, Enum):
+    """受理入口指定的原始来源，与 Worker 执行者及审批人分开。"""
+
+    user = "user"
+    assistant = "assistant"
+    mcp = "mcp"
+    system = "system"
+
+
 class TaskStatus(str, Enum):
     """本地任务唯一主状态；终态不允许重新进入执行。"""
 
