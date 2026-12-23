@@ -219,3 +219,26 @@ async def test_membership_lost_after_claim_prevents_first_request(engine, monkey
             assert result["error_code"] == "task_access_denied"
         finally:
             worker.text_pool.shutdown()
+
+
+async def test_cancel_requires_current_operator_and_keeps_independent_admission(engine, monkeypatch, loopback):
+    async with shared(engine) as (a, _), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        policy = Policy()
+        owner = replace(a, policy=policy)
+        path = await enqueue(client, owner, monkeypatch, loopback[0])
+        independent = await enqueue(client, owner, monkeypatch, loopback[0])
+        policy.level = ProjectAccess.READ
+        denied = await client.post(path + "/cancel", json={})
+        assert denied.status_code == 403, denied.text
+        assert (await client.get(path + "/status")).json()["data"]["status"] == "queued"
+        policy.level = ProjectAccess.OPERATE
+        stopped = await client.post(path + "/cancel", json={})
+        assert stopped.json()["data"]["effective_immediately"]
+        worker = TaskWorker(async_sessionmaker(engine, expire_on_commit=False), identity_provider=Members(a), policy=policy)
+        try:
+            await drain(worker)
+        finally:
+            worker.text_pool.shutdown()
+        assert (await client.get(path + "/status")).json()["data"]["status"] == "cancelled"
+        assert (await client.get(independent + "/status")).json()["data"]["status"] == "succeeded"
+        assert len(loopback[1]) == 1

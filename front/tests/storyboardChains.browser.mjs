@@ -121,7 +121,12 @@ try {
   await send(controls, { pause_worker: true })
   await button('生成分镜（6 场）').click()
   await button('停止后续生成').click()
-  await wait(last, d => !d.waiting_scene_ids.length && !d.runs.length)
+  const remaining = await wait(last, d => !d.waiting_scene_ids.length && d.runs.length === 3)
+  assert.ok(remaining.runs.every(run => run.status === 'queued'))
+  for (const run of remaining.runs) {
+    await send(last + '/stop' + query, { revision: remaining.revision, task_id: run.task_id })
+  }
+  await wait(last, d => d.runs.every(run => run.status === 'cancelled'))
   await send(controls, { pause_worker: false })
   // 只授权后场时也固定模型。原接入被停用后不能借用前场的新授权。
   const changed = await open()
