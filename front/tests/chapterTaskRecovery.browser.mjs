@@ -78,6 +78,8 @@ try {
   await field('候选稿').waitFor({ timeout: 4000 })
   assert.equal(await field('章节原文').inputValue(), body)
   const run = async (action, path) => {
+    const blocker = { 'consistency-check': '原文一致性检查', optimization: '修复建议生成' }[path]
+    if (blocker) await send(controls, { pause_worker: true })
     const receipt = page.waitForResponse(r => r.url().endsWith('/text/' + path + '/tasks') && r.request().method() === 'POST')
     await button(action).click()
     const response = await receipt
@@ -87,6 +89,16 @@ try {
     assert.equal(task.project_id, 'canvas-project')
     assert.equal(task.target_id, draft)
     assert.equal(task.source.kind, 'chapter_draft')
+    if (blocker) {
+      assert.equal(task.status, 'queued')
+      await page.getByText('请等待' + blocker + '结束或取消后创建', { exact: true }).waitFor()
+      const rejected = await page.request.post(studio + '/chapters', { data: {
+        id: draft, project_id: task.project_id, index: 99, title: '夜归', raw_text: body,
+      } })
+      assert.equal(rejected.status(), 409)
+      assert.ok((await rejected.text()).includes(blocker))
+      await send(controls, { pause_worker: false })
+    }
     return data.task_id
   }
   const check = await run('原文一致性检查', 'consistency-check')
