@@ -129,7 +129,8 @@ class ControlledModel:
 
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
-        if fixture := os.getenv("CANVAS_TEST_SOURCE_REVIEW"):
+        if (fixture := os.getenv("CANVAS_TEST_SOURCE_REVIEW")) and (
+                not os.getenv('CANVAS_BROWSER_ANALYSIS') or 'idea' in json.loads(messages[1].content)):
             prompt = messages[1].content
             control.setdefault("source_calls", []).append(prompt)
             if control["fail_next"]:
@@ -151,6 +152,8 @@ class ControlledModel:
                     if monotonic() >= deadline:
                         raise TimeoutError('analysis gate')
                     sleep(.03)
+            if (fixture := os.getenv('CANVAS_BROWSER_CLASSIFICATIONS')) and 'structure' in json.loads(messages[1].content):
+                return AIMessage(content=fixture, response_metadata={'finish_reason': 'stop'})
             if fixture := os.getenv('CANVAS_BROWSER_REFERENCES'):
                 payload = json.loads(messages[1].content)
                 if 'references' in payload:
