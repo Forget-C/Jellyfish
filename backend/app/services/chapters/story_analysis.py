@@ -8,6 +8,7 @@ from app.core.contracts.source_analysis import AnalysisResult, ContextFeature, L
 from app.core.story_relations import Endpoint
 from app.models.task import Task
 from app.services.chapters.analysis_scope import covered
+from app.services.chapters.event_causes import check_causes, locate_causes
 from app.services.chapters.identity_reading import reading_agent
 from app.services.chapters.independent_relations import read_relations
 from app.services.chapters.reference_reading import previous_references, reading_identities
@@ -117,6 +118,7 @@ def _details(inputs, item, span):
         details['steps'] = [local(value) for value in item['steps']]
     if 'outcome' in item:
         details['outcome'] = local(item['outcome'])
+    details['causes'] = locate_causes(inputs, item.get('causes', []))
     links = item.get('time_links', [])
     if not isinstance(links, list):
         raise ValueError('时间参照须为列表')
@@ -216,7 +218,7 @@ def _transfer(item, participants, identities):
 
 def _event(inputs, item, waits):
     if not isinstance(item, dict) or set(item) - {
-            'features', 'reception', 'cognition', 'statement', 'transfer', 'steps', 'outcome', 'accounts', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
+            'features', 'reception', 'cognition', 'statement', 'transfer', 'steps', 'outcome', 'accounts', 'causes', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
         raise ValueError('行动字段不符')
     start, excerpt = item['start'], item['excerpt']
     if not isinstance(start, int) or isinstance(start, bool) or start < 0 or not isinstance(excerpt, str) or not excerpt.strip():
@@ -315,9 +317,14 @@ def read_facts(llm, inputs):
                 settled.append(row)
             else:
                 waits.append(dict(row, status='待核对', reason='所指已明确，仍需独立关系依据'))
+        deferred = check_causes(events, inputs.prior.get('events', []))
+        stage = fact_stage(inputs, units, events, relations, waits, empty)
+        if deferred:
+            stage['questions'].extend(deferred)
+            stage['complete'] = False
         return AnalysisResult(classifications=[], events=events, relations=relations, fact_target=target,
                               fact_waits=waits, settled_waits=settled,
-                              stages=[fact_stage(inputs, units, events, relations, waits, empty)])
+                              stages=[stage])
     except DirectingOutputError:
         raise
     except (KeyError, TypeError, ValueError) as error:
@@ -325,9 +332,9 @@ def read_facts(llm, inputs):
 
 
 def _merge_event(events, candidate):
-    """只允许同一行动补全有据参与者或叙述，不撤回或改写已有作用。"""
+    """只允许同一行动补全有据参与者、叙述或因果，不撤回或改写已有作用。"""
     def occurrence(event):
-        return {k: value for k, value in event.items() if k not in ('accounts', 'participants')}
+        return {k: value for k, value in event.items() if k not in ('accounts', 'causes', 'participants')}
 
     key = occurrence(candidate)
     for index, event in enumerate(events):
@@ -336,17 +343,18 @@ def _merge_event(events, candidate):
         old, new = event['participants'], candidate['participants']
         if not all(p in new for p in old) and not all(p in old for p in new):
             continue
-        if len(new) > len(old):
-            event = events[index] = dict(event, participants=new)
-            adopted = True
-        else:
-            adopted = False
-        accounts = list(event.get('accounts', []))
-        for account in candidate.get('accounts', []):
-            if account not in accounts:
-                accounts.append(account)
-        if accounts:
-            events[index] = dict(event, accounts=accounts)
+        adopted = len(new) > len(old)
+        combined = dict(event)
+        if adopted:
+            combined['participants'] = new
+        for field in ('accounts', 'causes'):
+            entries = list(event.get(field, []))
+            for entry in candidate.get(field, []):
+                if entry not in entries:
+                    entries.append(entry)
+            if entries:
+                combined[field] = entries
+        events[index] = combined
         return adopted
     return None
 

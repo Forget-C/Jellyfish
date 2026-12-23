@@ -148,6 +148,14 @@ def relocate(data, before, after):
         for key in ('steps', 'participants'):
             if row.get(key):
                 item[key] = [within(quote) for quote in row[key]]
+        if row.get('causes'):
+            item['causes'] = []
+            for cause in row['causes']:
+                basis = local_fact(cause)
+                basis['sources'] = [local_fact(ref) for ref in cause['sources']]
+                if any(ref.get('needs_review') for ref in basis['sources']):
+                    basis['needs_review'] = True
+                item['causes'].append(basis)
         if heard := row.get('reception'):
             item['reception'] = dict(within(heard), basis=within(heard['basis']))
             if proof := heard.get('understanding'):
