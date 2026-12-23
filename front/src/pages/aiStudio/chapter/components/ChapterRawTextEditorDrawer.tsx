@@ -1234,6 +1234,10 @@ function ChapterEditor({
     setClassifications(rows => keepInput ? reconcileClassifications(rows, data) : data.source_classifications ?? [])
   }
 
+  const saveStatus = saving ? uiText(creating ? '创建中' : '保存中')
+    : pending ? uiText('提交结果待核实')
+    : saveError ? uiText(creating ? '创建失败' : '保存失败')
+    : creating || hasUnsavedChanges || base?.understanding_unsaved ? uiText('未保存') : uiText('已保存')
   const saveLabel = uiText(pending && !saving ? "核实保存结果" : "保存")
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
   const handleSave = async (confirmed = false): Promise<boolean> => {
@@ -1547,6 +1551,7 @@ function ChapterEditor({
               onClick={() => { setUnderstanding(false); switchPane('body') }}>{uiText("编辑原文")}</Button>
             <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("原文理解")}</Button>
+            <span role="status">{saveStatus}</span>
             {understanding && undoChange && <Button disabled={actionsLoading || analysisBusy || !!conflict || !!pending} onClick={() => {
               if (undoChange.kind !== 'references') {
                 if (rawText !== undoChange.raw || !sameClassifications(classifications, undoChange.after)) {
