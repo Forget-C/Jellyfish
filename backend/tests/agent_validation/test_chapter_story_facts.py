@@ -219,3 +219,43 @@ def test_delivery_mismatch_reports_the_specific_mention_and_preserves_other_deli
             replies.append((json.dumps(dict(events=[dict(second, **invalid)])), 'stop'))
             assert analyze('story_facts')['status'] == 'failed'
             assert read()['understanding']['events'] == events
+
+
+def test_reporting_does_not_certify_truth_or_supply_its_own_evidence_of_lying():
+    line = '阿旧说钥匙丢了。'
+    raw = line + '这是误会。'
+    replies = [(json.dumps(value), 'stop') for value in (
+        dict(classifications=[dict(excerpt=raw, category='剧情正文')]),
+        dict(identities=[dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]))]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, _, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
+        worker = launch()
+        followup = {}
+
+        def analyze(scope):
+            task = execute(client, worker, client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope=scope, basis_version=read()['basis_version'], **followup)))
+            followup['followup'] = dict(task_id=task['task_id'], intent='reanalyze_with_new_budget')
+            return task
+
+        assert analyze('classification')['status'] == 'succeeded'
+        actor = analyze('identity_reading')['result']['identity_reading']['identities'][0]['id']
+        quote = dict(start=3, excerpt='钥匙丢了')
+        words = dict(quote, scope='本章', channel='对话', stance='肯定')
+        event = dict(start=0, excerpt=line, action='说', nature='实际发生', layer='现实', story_time='待定',
+                     audience='可见', participants=[dict(start=0, excerpt='阿旧', identity_id=actor, role='原说话者')])
+        replies.append((json.dumps(dict(events=[dict(event, statement=words)])), 'stop'))
+        assert analyze('story_facts')['status'] == 'succeeded'
+        saved = read()['understanding']['events']
+        assert saved[0]['statement'] == dict(words, end=7)
+        followup['fact_target'] = dict(mode='full')
+        for extra in (dict(established=True), dict(intent='谎言'), dict(start=4),
+                      dict(intent='谎言', intent_basis=dict(start=len(line), excerpt='这是误会')),
+                      dict(intent='谎言', intent_basis=quote)):
+            replies.append((json.dumps(dict(events=[dict(event, statement=dict(words, **extra))])), 'stop'))
+            assert analyze('story_facts')['status'] == 'failed', extra
+            assert read()['understanding']['events'] == saved
