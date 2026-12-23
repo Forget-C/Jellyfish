@@ -77,7 +77,8 @@ def validate_links(session, obj, cache):
     """after_flush 时关系已同步，事务内新增的父对象也可查。任一端失败则整次刷新回滚。"""
     state = inspect(obj)
     table = state.mapper.local_table
-    if state.persistent:
+    # 非 RETURNING 方言为 eager_defaults 提前设置 identity，新增行仍在 session.new 中。
+    if obj not in session.new:
         _check_stable_keys(state, table)
     scope = {}
     for key in table.foreign_key_constraints:
