@@ -611,9 +611,14 @@ async def deliver_analysis(db, task, result):
     understanding = dict(chapter.understanding or {})
     if task.input_snapshot['agent_input'].get('facts_only'):
         from app.services.chapters.story_analysis import merge_facts
-        understanding.setdefault('_pending', {'original': chapter.understanding})
-        merge_facts(understanding, result)
-        chapter.understanding = summarize(understanding, chapter.raw_text)
+        if result.get('correction_stop') and not (result['events'] or result.get('fact_waits')):
+            # 仅有分批核验进度，没有可独立采用的事实或待辨项。
+            result.update(applied=False, adopted_events=[], goal=dict(complete=False, adopted_events=[]),
+                          not_applied_reason=result['correction_stop'])
+        else:
+            understanding.setdefault('_pending', {'original': chapter.understanding})
+            merge_facts(understanding, result)
+            chapter.understanding = summarize(understanding, chapter.raw_text)
         return
     if task.input_snapshot['agent_input'].get('references_only'):
         understanding.setdefault('_pending', {'original': chapter.understanding})

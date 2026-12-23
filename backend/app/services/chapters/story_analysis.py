@@ -2,6 +2,7 @@
 import json
 from collections import Counter
 
+from langchain_core.tools import tool
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.source_analysis import AnalysisResult, ContextFeature, LocatedEvent, StateEvidence
@@ -17,6 +18,7 @@ from app.services.chapters.fact_references import (
     Anchor, check_reference, declared_wait, defer_identity_clues, fact_chapter, fact_source, in_scope, merge_waits, resolved_waits, wait_for,
 )
 from app.services.directing.errors import DirectingOutputError
+from app.services.directing.task_budget import BudgetExceeded
 from app.services.story_facts.events import Event
 from app.services.story_facts.handover import handover
 from app.services.story_facts.information import Judgment, Listener
@@ -283,16 +285,101 @@ def _check_time_links(events):
 def read_facts(llm, inputs):
     """与上游共用查证工具、预算和停止规则，不启动身份重读。"""
     inputs.identities = reading_identities(inputs)
-    _, _, ask = reading_agent(llm, inputs, 'story-facts')
+    batches = FactBatches(inputs)
+    _, _, ask = reading_agent(llm, inputs, 'story-facts', submissions=batches)
+    resolved = list(resolved_waits(inputs))
+    payload = dict(raw_text=inputs.raw_text, classifications=inputs.classifications,
+                   identities=inputs.identities, references=inputs.prior.get('references', []),
+                   source_mentions=inputs.prior.get('source_mentions', []), explanations=inputs.explanations,
+                   fact_target=inputs.fact_target.model_dump() if inputs.fact_target else None,
+                   resolved_waits=resolved, suggestion=inputs.suggestion)
+    try:
+        reply = ask(payload)
+        return batches.submit(reply)
+    except DirectingOutputError as error:
+        if isinstance(error, BudgetExceeded) or not batches.result:
+            raise
+        return batches.partial(str(error))
+
+
+class FactBatches:
+    """每次按同一份原文重新核对累计候选。未完成的批次不得改写此前进度。"""
+    correcting = False
+
+    def __init__(self, inputs):
+        self.inputs = inputs
+        self.body = {}
+        self.result = None
+        self.rejected = None
+
+    def as_tool(self, llm):
+        """按已保存的响应计量，恢复重放只重建候选。"""
+        @tool
+        def submit_facts(body: str) -> dict:
+            """提交一批剧情事实 JSON 字符串，返回累计核验进度，尚未采用。"""
+            response = llm.budget.current_response
+            if not response.get('facts_metered'):
+                response['facts_metered'] = True
+                llm.tool()
+            try:
+                result = self.submit(body)
+            except DirectingOutputError as error:
+                self.rejected = str(error)
+                return dict(issue=self.rejected)
+            llm.budget.verified_batch = (0, result)
+            return result.stages[0]
+        return submit_facts
+
+    def submit(self, reply):
+        """只在完整校验通过后替换进度。"""
+        try:
+            batch = json.loads(reply)
+        except ValueError as error:
+            raise DirectingOutputError('剧情事实无法解析') from error
+        if not isinstance(batch, dict) or any(not isinstance(rows, list) for rows in batch.values()):
+            raise DirectingOutputError('剧情事实须按类别提交列表')
+        if self.rejected and not any(batch.values()):
+            raise DirectingOutputError(self.rejected)
+        combined = {key: list(rows) for key, rows in self.body.items()}
+        for key, rows in batch.items():
+            combined[key] = [*combined.get(key, []), *rows]
+        if self.body:
+            # 取原文次序，不能让先交哪一段改变同一目标的核验及写入顺序。
+            for rows in combined.values():
+                if all(isinstance(row, dict) and isinstance(row.get('start'), int) for row in rows):
+                    rows.sort(key=lambda row: row['start'])
+        result = _verify(self.inputs, combined)
+        self.body, self.result = combined, result
+        self.rejected = None
+        return result
+
+    def partial(self, reason):
+        """末批失败时只接纳与完整原句一致且无其他依赖的现场动作。"""
+        result = self.result.model_copy(deep=True)
+        stage = result.stages[0]
+        stage.update(complete=False, deferred_events=[], deferred_relations=len(result.relations),
+                     deferred_reason='末批未通过，仍需核对依赖和反证',
+                     verified=self.result.model_dump(mode='json', include={'events', 'relations', 'fact_waits'}))
+        result.relations = []
+        result.settled_waits = []
+        result.events = []
+        units = {(r['start'], r['excerpt'].rstrip('。！？')) for r in source_units(self.inputs)}
+        for event in self.result.events:
+            if ((event.start, event.action) in units and event.is_fact and event.story_time == '待定'
+                    and not any((event.participants, event.features, event.accounts, event.causes, event.steps,
+                                 event.outcome, event.time_links, event.restriction, event.cognition, event.reception,
+                                 event.statement, event.transfer))):
+                result.events.append(event)
+            else:
+                stage['deferred_events'].append([event.start, event.end])
+        result.correction_stop = reason
+        return result
+
+
+def _verify(inputs, body):
     resolved = list(resolved_waits(inputs))
     units = source_units(inputs)
-    reply = ask(dict(raw_text=inputs.raw_text, classifications=inputs.classifications,
-                     identities=inputs.identities, references=inputs.prior.get('references', []),
-                     source_mentions=inputs.prior.get('source_mentions', []), explanations=inputs.explanations,
-                     fact_target=inputs.fact_target.model_dump() if inputs.fact_target else None,
-                     resolved_waits=resolved, suggestion=inputs.suggestion))
     try:
-        body = json.loads(reply)
         if not isinstance(body, dict) or set(body) - {'events', 'relations', 'waits', 'no_additions'}:
             raise ValueError('返回格式错误')
         waits = []

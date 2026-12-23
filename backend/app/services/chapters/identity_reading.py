@@ -626,8 +626,8 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None):
         response = llm.invoke([system, *request.messages], tools=active,
                               semantic=bool(submissions and submissions.correcting),
                               identity_round=correcting and len(request.messages) == 1)
-        if len(response.tool_calls) > 1 and any(c['name'] == 'submit_references' for c in response.tool_calls):
-            raise DirectingOutputError('逐处指代需按顺序递交')
+        if len(response.tool_calls) > 1 and any(c['name'] in ('submit_references', 'submit_facts') for c in response.tool_calls):
+            raise DirectingOutputError('候选需按顺序递交')
         expected = 'tool_calls' if response.tool_calls else 'stop'
         if (response.response_metadata.get('finish_reason', expected) != expected or response.invalid_tool_calls
                 or any(call['name'] not in {item['function']['name'] for item in active} for call in response.tool_calls)):
