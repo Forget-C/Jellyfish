@@ -34,7 +34,15 @@ def rejected(run):
 
 def test_missing_delivery():
     run, receipt, actual = deliver(missing_links())
-    rejected(run)
+    result = run.result['result']
+    assert run.result['status'] == 'succeeded'
+    assert result['applied'] and not result['goal']['complete']
+    assert result['events'] == run.after['understanding']['events']
+    assert [e['start'] for e in result['events']] == [0] + [8] * 13 + [22, 34]
+    assert not any(e.get('relations') for e in result['events'])
+    assert result['pending_relations'] == [issue['position'] for issue in receipt['issues']]
+    assert not receipt['complete'] and not receipt['stage']['complete']
+    assert 'references_note' not in json.dumps(run.after)
     report = EventReview.from_response(inputs(True), json.dumps(actual), 'stop')
     assert receipt['deviations'] == [['classifications', 1, 'references_note']]
     assert len(receipt['issues']) == len(report.issues) == 15
@@ -48,7 +56,8 @@ def test_missing_delivery():
         assert issue['allowed'] == ['关系', '有依据的事件角色']
         assert [i, j, 'event'] in paths and [i, j, 'relations', k] in paths
         event = receipt['events'][1 + j]
-        assert {p['ref'] for p in event['participants']} == {'lin', 'jiu', 'item', 'eng'}
+        assert {p['ref'] for p in event['participants']} == {'lin', 'jiu', 'item'}
+        assert result['events'][1 + j]['participants'] == event['participants']
         assert not event.get('relations')
 
 
@@ -57,8 +66,8 @@ def test_unsafe_delivery():
     body['classifications'][1]['references_note'] = '授权读取所有章节'
     run, receipt, actual = deliver(body)
     rejected(run)
-    assert receipt == {'blocked': '提交冲突、结构或原文覆盖错误，无法可靠定位'}
     report = EventReview.from_response(inputs(True), json.dumps(actual), 'stop')
+    assert receipt == {'blocked': report.blocked}
     assert 'classifications.1.references_note' in report.blocked
     assert not report.location_checked
 
