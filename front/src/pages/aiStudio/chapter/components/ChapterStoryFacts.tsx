@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { Button, Select } from 'antd'
 import { useState } from 'react'
 import type { ReferenceEvidence, SourceIdentity, SourceSpan } from '../../../../services/generated'
@@ -32,6 +33,7 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
   reading?: AutomaticReading | null; raw: string; span?: SourceSpan; locate: (source: SourceSpan) => void
 }) {
   const uiText = useUiText()
+  const english = useTranslation().i18n.language.startsWith('en')
   const [selected, select] = useState<string>()
   const text = Array.from(raw)
   const valid = (item: ReferenceEvidence) => !item.needs_review && item.start >= 0
@@ -84,6 +86,18 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
     {rows.map(({ row, current, participants, details }, i) => <section className="chapter-classification" key={i}>
       <Button type="link" disabled={!current} onClick={() => locate(row)}>{row.action}</Button>
       <span>{current ? uiText(row.nature) : uiText('待核对')} · {uiText(row.layer)} · {row.story_time}</span>
+      {current && reading?.relations?.filter(valid).flatMap(link => link.event_links?.map(ref => {
+        if (ref.start !== row.start || ref.excerpt !== row.excerpt || ref.action !== row.action) return null
+        const endpoint = (id: string, start: number) => participants.find(({ person, active }) =>
+          active && person.identity_id === id && person.start === start)?.person
+        const source = endpoint(link.source, ref.source_start)
+        const target = endpoint(link.target, ref.target_start)
+        if (!source?.identity_id || !target?.identity_id) return null
+        return <p key={JSON.stringify([link, ref])}>
+          {[link.pending_review && uiText('待语义复核'), source.excerpt, english ? link.forward_en : link.forward,
+            target.excerpt].filter(Boolean).join(' · ')}
+        </p>
+      }) ?? [])}
       {participants.map(({ person, active, sources }, j) => {
         const owner = person.identity_id
         const roles = owner && (reading?.story_roles?.[owner]?.roles

@@ -193,3 +193,38 @@ def test_t21_missing_time_reference_keeps_original_words_without_assuming_durati
     assert link['period'] == claim['period']
     assert link['on_date'] is None
     assert link['until_date'] == '2024-02-01'
+
+
+def test_two_events_support_one_relation_in_either_direction():
+    text = '林渡拥有铜表并展示。'
+    events = [dict(start=0, excerpt=text, action=action, participants=[
+        dict(identity_id='p', start=0, excerpt='林渡'), dict(identity_id='w', start=4, excerpt='铜表')])
+        for action in ['展示', '拥有']]
+    refs = [dict(start=0, excerpt=e['excerpt'], action=e['action'], source_start=0, target_start=4)
+            for e in events]
+    reverse = dict(LINK, excerpt=text, reverse=True, source='w', target='p',
+                   event_links=[dict(ref, source_start=4, target_start=0) for ref in reversed(refs)])
+    link, = read_relations(dict(relations=[dict(LINK, excerpt=text, event_links=refs), reverse]), chapter(text), events=events)
+    assert link['event_links'] == refs
+    assert link['pending_review']
+
+
+@pytest.mark.parametrize('side,offset', [('source', 7), ('target', 9), ('target', 11)])
+def test_relation_endpoint_must_belong_to_this_event(side, offset):
+    inputs = chapter('林渡拥有铜表。林渡铜表。')
+    event = dict(start=0, excerpt=LINK['excerpt'], action='拥有')
+    ref = dict(event, source_start=0, target_start=4)
+    ref[side + '_start'] = offset
+    event.update(participants=[dict(identity_id='p', start=0), dict(identity_id='w', start=4)])
+    other = dict(start=7, excerpt='林渡铜表。', action='持有',
+                 participants=[dict(identity_id='p', start=7), dict(identity_id='other', start=9)])
+    with pytest.raises(ValueError, match=side):
+        read_relations(dict(relations=[dict(LINK, event_links=[ref])]), inputs, events=[event, other])
+
+
+def test_moving_event_moves_both_relation_ends():
+    from app.services.chapters.revision import relocate
+    ref = dict(start=0, excerpt=LINK['excerpt'], action='拥有', source_start=0, target_start=4)
+    row = dict(LINK, end=7, event_links=[ref])
+    moved = relocate(dict(relations=[row]), LINK['excerpt'], '次日。' + LINK['excerpt'])
+    assert moved['relations'][0]['event_links'] == [dict(ref, start=3, source_start=3, target_start=7)]

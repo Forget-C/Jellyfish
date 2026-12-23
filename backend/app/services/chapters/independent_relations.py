@@ -8,6 +8,7 @@ from app.core.story_relations import Endpoint, relations
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.fact_references import fact_chapter, wait_for
 from app.services.chapters.reference_use import reference_use
+from app.services.directing.errors import DirectingOutputError
 from app.services.story_facts.relations import chapter_relation
 
 
@@ -90,7 +91,28 @@ def _coarse_duplicate(row, other):
             and all(row[key] == other.get(key) for key in ('start', 'excerpt', 'scope', 'restriction')))
 
 
-def read_relations(body, inputs, waits=None):
+def _event_links(claim, link, events):
+    """按事件位置和动作唯一定位，交换读法时同时交换实际端点。"""
+    result = []
+    for ref in claim.event_links:
+        matches = [event for event in events if not event.get('needs_review')
+                   and (event['start'], event['excerpt'], event['action']) == (ref.start, ref.excerpt, ref.action)]
+        if len(matches) != 1:
+            raise DirectingOutputError('请核对关系关联的事件及 source、target 两端')
+        for side, start, identity in [('source', ref.source_start, claim.source),
+                                      ('target', ref.target_start, claim.target)]:
+            people = [p for p in matches[0]['participants'] if p.get('start') == start]
+            if len(people) != 1 or people[0].get('identity_id') != identity or people[0].get('needs_review'):
+                raise DirectingOutputError(f'请核对事件 [{ref.start}] 的关系端点 {side} [{start}]')
+        item = ref.model_dump()
+        if claim.source != link.source:
+            item.update(source_start=ref.target_start, target_start=ref.source_start)
+        if item not in result:
+            result.append(item)
+    return sorted(result, key=lambda item: tuple(item.values()))
+
+
+def read_relations(body, inputs, waits=None, *, events=()):
     """按共用定义统一方向，保留不同出处与适用范围。"""
     rows = []
     if not isinstance(body.get('relations', []), list):
@@ -124,6 +146,8 @@ def read_relations(body, inputs, waits=None):
         row = dict(claim.model_dump(exclude_none=True, exclude={'reverse'}), source=link.source, target=link.target,
                    end=end, forward=link.read(link.source)[0], backward=link.read(link.target)[0],
                    forward_en=link.read(link.source, 'en')[0], backward_en=link.read(link.target, 'en')[0])
+        if claim.event_links:
+            row['event_links'] = _event_links(claim, link, events)
         if claim.period:
             row.update(_period_dates(link, claim.period, claim.excerpt))
         # 两端与引文核实不等于拥有，待后续独立语义复核，不能从动作直接认定所有权。
@@ -160,7 +184,7 @@ def review_relations(data, text):
             continue
         claim = RelationClaim.model_validate(row, extra='ignore')
         try:
-            checked, = read_relations(dict(relations=[claim]), inputs)
+            checked, = read_relations(dict(relations=[claim]), inputs, events=data.get('events', []))
         except ValueError:
             yield dict(row, needs_review=True)
         else:
