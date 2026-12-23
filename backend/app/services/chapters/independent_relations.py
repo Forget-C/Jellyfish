@@ -69,12 +69,15 @@ def _review_reason(link, claim):
     """类型和逐字限定只能筛查结构，称呼或未说明依据不能确认亲属。"""
     if link.status != 'confirmed':
         return link.status
+    if claim.scope.strip() in {'待定', '待查', '不明', '未知'}:
+        return 'pending'
     if relations()[link.code].category == 'kinship':
         if claim.basis != 'story':
             return 'pending'
-        if any(value not in claim.excerpt for key, value in link.qualifiers
-               if key in ('term', 'kinship_type')):
-            return 'unsupported_detail'
+    if any(value not in claim.excerpt for key, value in link.qualifiers
+           if key in ('term', 'kinship_type', 'position')
+           or (key == 'condition' and link.code in ('located', 'adjacent'))):
+        return 'unsupported_detail'
     return None
 
 
@@ -156,6 +159,8 @@ def read_relations(body, inputs, waits=None, *, events=()):
             raise ValueError('请核对关系两端的故事身份与逐处所指')
         link = chapter_relation(claim.code, endpoints[claim.source], endpoints[claim.target],
                                 basis=claim.basis or "story", reverse=claim.reverse, qualifiers=claim.qualifiers)
+        if link.status == 'outside_story':
+            continue
         if link.code == "owns" and "share" in claim.qualifiers:
             share = claim.qualifiers["share"]
             if not share.strip() or share not in claim.excerpt:

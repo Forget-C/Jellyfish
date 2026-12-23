@@ -37,6 +37,19 @@ function sharedDay(rows: ChapterRelation[]) {
     && !row.pending_review && datedOn(row, day)) ? day : null
 }
 
+// 每处出处单独失效，同一判断只展示和参与日期核对一次。
+function groupEvidence(rows: ChapterRelation[]) {
+  const groups = new Map<string, ChapterRelation[]>()
+  for (const row of rows) {
+    const key = JSON.stringify([row.code, row.source, row.target, row.scope, row.restriction,
+      Object.entries(row.qualifiers).sort(), row.period, row.pending_review, row.review_reason])
+    const evidence = groups.get(key) ?? []
+    if (!evidence.some(item => item.start === row.start && item.end === row.end)) evidence.push(row)
+    groups.set(key, evidence)
+  }
+  return Array.from(groups.values())
+}
+
 /** 正反读法共享一条判断，姓名只作展示。同名身份标出各自原文位置。 */
 export function ChapterRelations({ identities, reading, raw, locate }: {
   identities: SourceIdentity[]
@@ -67,7 +80,8 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
   const current = selected && ids.includes(selected) ? selected : ids[0]
   const related = filtered.filter(row => row.source === current || row.target === current)
   const visible = related.filter(row => !day || ((!row.pending_review || row.code === 'owns') && datedOn(row, day)))
-  const comparing = visible.filter(row => checked.includes(JSON.stringify(row)))
+  const grouped = groupEvidence(visible)
+  const comparing = grouped.map(([row]) => row).filter(row => checked.includes(JSON.stringify(row)))
   const common = sharedDay(comparing)
   return <section aria-label={uiText('对象关系')}>
     <strong>{uiText('对象关系')}</strong>
@@ -84,14 +98,17 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
       {day && !visible.some(row => !row.pending_review) && <span>{uiText('当日无已证实的关系')}</span>}
       {comparing.length > 1 && <div>{common ? uiText('共同有效日期') + ' · ' + common : uiText('未证实共同有效日期')}</div>}
     </div>}
-    {visible.map(row => {
-      const forward = row.source === current
-      const predicate = forward ? (english ? row.forward_en : row.forward) : (english ? row.backward_en : row.backward)
+    {grouped.map(evidence => {
+      const row = evidence[0]
+      // 有参照方向时固定按原方向读，避免把“门左侧”反读为门内。
+      const relative = row.code === 'located' && !!row.qualifiers.condition
+      const forward = row.source === current || relative
+      const predicate = relative && english ? 'relative to' : forward ? (english ? row.forward_en : row.forward) : (english ? row.backward_en : row.backward)
       const other = forward ? row.target : row.source
       return <div key={JSON.stringify(row)}>
         {row.pending_review && <strong>{uiText('待语义复核')}</strong>}
         {row.review_reason === 'exclusive' && <strong>{uiText('排他所有权冲突')}</strong>}
-        <p>{[names.get(current), predicate, names.get(other)].join(' · ')}</p>
+        <p>{[names.get(forward ? row.source : row.target), predicate, names.get(other)].join(' · ')}</p>
         <p>{[row.scope, ...Object.values(row.qualifiers), row.restriction].filter(Boolean).join(' · ')}</p>
         {row.period && <Space wrap>
           <Checkbox checked={checked.includes(JSON.stringify(row))} disabled={row.pending_review}
@@ -104,7 +121,7 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
           {(!row.on_date || (row.period.until && !row.until_date)) ? <span>{uiText('时间不确定')}</span>
             : !row.period.until && !['ended', 'denied'].includes(row.period.change) && <span>{uiText('结束时间不明')}</span>}
         </Space>}
-        <Button style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }} type="link" onClick={() => locate({ start: row.start, end: row.end })}>{row.excerpt}</Button>
+        {evidence.map(span => <Button key={span.start + '-' + span.end} style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }} type="link" onClick={() => locate({ start: span.start, end: span.end })}>{span.excerpt}</Button>)}
       </div>
     })}
   </section>

@@ -30,7 +30,7 @@ class RelationClaim(BaseModel):
     code: str
     source: str
     target: str
-    basis: Literal['story', 'address', 'uncertain'] | None = None
+    basis: Literal['story', 'address', 'uncertain', 'frame'] | None = None
     reverse: bool = False
     start: int = Field(ge=0)
     excerpt: str = Field(pattern=r'\S')

@@ -309,3 +309,25 @@ def test_background_setting_can_support_relation_unless_fact_use_explicitly_excl
     detail['exclude'].append('剧情事实')
     with pytest.raises(ValueError, match='关系的原文及分类'):
         read_relations(dict(relations=[LINK]), inputs)
+
+
+@pytest.mark.parametrize('code,kind,qualifiers', [
+    ('employed', 'group', {'position': '厂长'}),
+    ('located', 'place', {'condition': '右侧'}),
+])
+def test_t12_detail_must_come_from_its_own_quote(code, kind, qualifiers):
+    inputs = family('林渡在铜表左侧。', kind)
+    claim = dict(LINK, code=code, excerpt=inputs.raw_text, qualifiers=qualifiers)
+    row, = read_relations(dict(relations=[claim]), inputs)
+    assert row['pending_review'] and row['review_reason'] == 'unsupported_detail'
+
+
+def test_t12_screen_direction_never_changes_story_position():
+    inputs = chapter('林渡在铜表左侧，画面右侧。')
+    position = dict(LINK, code='located', excerpt=inputs.raw_text, qualifiers={'condition': '左侧'})
+    frame = dict(position, basis='frame', qualifiers={'condition': '右侧'})
+    unknown = dict(position, scope='待定')
+    story, pending = read_relations(dict(relations=[position, frame, unknown]), inputs)
+    assert story['qualifiers'] == {'condition': '左侧'}
+    assert not story.get('pending_review')
+    assert pending['pending_review']

@@ -42,6 +42,8 @@ story_time 保留剧情发生时间原词（如十年前、三天后、很久以
 
 拥有须有独立依据。亲递不重复记拥有，委托者和受托者均不当然拥有。持有 holds、保管 keeps、使用 uses、管理 manages、控制 controls 各自核对。共有按每位有据所有者分别提交 owns，qualifiers.share 逐字引用其明示份额或排他限定（如 100%、独有），未写省略，不补余数。借用、约定赠与或买卖、实际交付不推出所有权转移。只在原文支持权利生效的剧情时间记录新的拥有，不倒推较早归属，不默认结束其他共有人的权利。
 
+成员 member、外聘或内部任职 employed 均从个人指向组织，逐职逐机构引用 qualifiers.position 原词。组织隶属 subordinate 从下级指向上级。管理 manages、控制 controls、拥有 owns 分开，只操作一次记录为行动。机构与场所分开。located 从定位对象指向故事中的参照物，「门左侧」以门为 target，qualifiers.condition 逐字写「左侧」。画面方向不提交为故事关系，basis 为 frame 的内容不进入故事关系。相邻 adjacent 与临时连接 connected 各自对称，part_of 从部件指向整体。范围不明填待定，basis 填 uncertain。多处出处分别引用，保留相同的两端、限定和范围。
+
 从本轮目标内有效剧情正文逐句查漏，独立读原文再与交付核对。交接逐次核对动作、每件物品及其归属限定。缺少所有权依据时保留疑问。读过原文不等于已交付。确无新增或原文明示刻意留白的整句，可在 no_additions 中逐条写 start、excerpt（含句末标点）和 reason（无新增、有意留白）。不得把失败、未读或待辨填为空。只含拍法的段落无需补事件。
 
 因果另附在结果事件的 causes 数组。每项提供 start、excerpt（包含本次结果与各项条件的最短完整原文）、meaning、sources。每个来源用 start、excerpt、action 精确引用同批 events 中的另一件事，状态或条件也作为具体发生记录。共同必要条件用 joint 一次列齐，不能拆作各自充分。其余每项只引用一次发生，区分 cause 明示原因、inferred 推断原因、motive 动机、purpose 目的、necessary 必要条件、possible 可能原因。只有先后填 time_links，不从可达性、结果本身或循环转引证明因果。缺少共同条件时保留独立事件，暂缓因果。
