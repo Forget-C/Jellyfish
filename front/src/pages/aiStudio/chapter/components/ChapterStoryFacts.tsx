@@ -10,13 +10,16 @@ import type { AutomaticReading } from './ReferenceReader'
 
 export type FactReceipt = {
   budget?: { search_results?: string[] }
-  goal?: { complete: boolean }
+  unchanged?: boolean
+  goal?: { complete: boolean; protected_relations?: number[]; unchanged_relations?: number[] }
   relations?: AutomaticReading['relations']
   draft_id?: string
   stages?: { ownership_reviews?: {
     index: number; kind: string; reason: string; counter?: ReferenceEvidence[]; adopted: boolean
   }[] }[]
 }
+
+export const evidenceButtonStyle = { whiteSpace: 'normal', height: 'auto', maxWidth: '100%' } as const
 
 export const changes: Record<string, string> = {
   observed: '观察', started: '开始', continued: '持续', changed: '变化', ended: '结束', denied: '否定',
@@ -61,7 +64,7 @@ export function ChapterStoryFacts({ notes, factActions, receipt, review, identit
     && item.start < item.end && item.end <= text.length && text.slice(item.start, item.end).join('') === item.excerpt
   const feature = (item: Feature, row: ReferenceEvidence, index: number, subject: string) =>
     <div key={index}><Button type="link" disabled={!valid(row)} onClick={() => locate(row)}
-      style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>
+      style={evidenceButtonStyle}>
       {[subject, item.kind, item.detail, uiText(item.duration), item.change && uiText(item.change), item.condition,
         item.exception && uiText('例外') + ' · ' + item.exception, uiText(item.purpose)].filter(Boolean).join(' · ')}
     </Button></div>
@@ -151,6 +154,7 @@ export function ChapterStoryFacts({ notes, factActions, receipt, review, identit
   return <>
     {receipt?.budget?.search_results?.includes('查询失败') && <p>{uiText('查询失败，请重新查阅')}</p>}
     {receipt?.budget?.search_results?.includes('无权访问') && <p>{uiText('无权查证，出处状态未变')}</p>}
+    {receipt?.unchanged && <p>{uiText('本次未改变剧情事实')}</p>}
     {receipt?.goal?.complete === false && <p>{uiText('本次目标未完成，可补查缺口')}</p>}
     {/* 草稿回执的关系已并入历史，不能用本批索引去猜对应的旧判断。 */}
     {!receipt?.draft_id && receipt?.stages?.length === 1 && receipt.stages[0].ownership_reviews?.map(result => {
@@ -160,9 +164,11 @@ export function ChapterStoryFacts({ notes, factActions, receipt, review, identit
         <Button type="link" onClick={() => locate(claim)}>
           {uiText('本次归属复核')} · {claim.start + 1}–{claim.end}
         </Button>
-        <p>{uiText(result.kind)} · {result.reason} · {uiText(result.adopted ? '已采用' : '待核对')}</p>
+        <p>{uiText(result.kind)} · {result.reason} · {uiText(receipt.goal?.protected_relations?.includes(result.index) ? '保留人工决定'
+          : receipt.goal?.unchanged_relations?.includes(result.index) ? '本次未改变剧情事实'
+          : result.adopted ? '已采用' : '待核对')}</p>
         {result.counter?.map((item, index) => <Button key={index} type="link" disabled={!valid(item)}
-          style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }} onClick={() => locate(item)}>
+          style={evidenceButtonStyle} onClick={() => locate(item)}>
           {uiText('反证')} · {item.excerpt}
         </Button>)}
       </div>
@@ -218,7 +224,7 @@ export function ChapterStoryFacts({ notes, factActions, receipt, review, identit
         </p>
       }) ?? [])}
       {holding && row.outcome && <Button type="link" onClick={() => locate(row.outcome!)}
-        style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>{holding}</Button>}
+        style={evidenceButtonStyle}>{holding}</Button>}
       {row.features?.map((item, k) => feature(item, row, k, uiText('待核对')))}
       {participants.map(({ person, active, stage, reference, sources }, j) => {
         const owner = person.identity_id
@@ -236,7 +242,7 @@ export function ChapterStoryFacts({ notes, factActions, receipt, review, identit
             feature(item, row, k, person.role_id && !stage ? uiText('待核对') : stage || person.name))}
           {person.states?.map((state, k) => <div key={k}>
             <Button type="link" disabled={!active || !valid(state)} onClick={() => locate(state)}
-              style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>
+              style={evidenceButtonStyle}>
               {person.name} · {uiText(changes[state.change])} · {state.value} · {state.excerpt}
             </Button>
             {active && valid(state) && state.change === 'ended' && uiText('结束前曾成立，起点未定')}
@@ -249,7 +255,7 @@ export function ChapterStoryFacts({ notes, factActions, receipt, review, identit
             {item.group && uiText('依据组 {{group}}', { group: item.group }) + ' · '}
             {item.purpose && uiText(item.purpose) + ' · '}
             {uiText('引用依据：')} <Button type="link" disabled={!valid(item)} onClick={() => locate(item)}
-              style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>
+              style={evidenceButtonStyle}>
               {item.excerpt} · {item.start + 1}–{item.end}
             </Button>
           </div>)}
@@ -265,7 +271,7 @@ export function ChapterStoryFacts({ notes, factActions, receipt, review, identit
         return <RelationDecision key={subject} subject={subject} actions={factActions} evidence={[row]} label={label} />
       })}
       {details.map((q, index) => <Button key={index} type="link" disabled={!current || !valid(q)}
-        style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}
+        style={evidenceButtonStyle}
         onClick={() => locate(q)}>{q.label} · {q.excerpt}</Button>)}
     </section>)}
   </>

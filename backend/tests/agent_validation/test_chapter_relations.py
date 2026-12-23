@@ -401,10 +401,13 @@ def test_t21_employment_end_requires_its_own_complete_source():
         read_relations(dict(relations=[dict(claim, joint_sources=None)]), inputs)
 
 
-def test_update_cannot_revalidate_a_group_across_the_selection():
+@pytest.mark.parametrize('mode', ['update', 'selection', 'handoff'])
+def test_update_cannot_revalidate_a_group_across_the_selection(mode):
     from app.core.contracts.source_analysis import FactTarget
     inputs = chapter('林渡拥有铜表。登记已核实。')
-    inputs.fact_target = FactTarget(mode='update', span=dict(start=0, end=7))
+    inputs.fact_target = FactTarget(mode=mode, span=dict(start=0, end=7))
     claim = dict(LINK, joint_sources=[dict(start=7, excerpt='登记已核实。')])
     with pytest.raises(ValueError, match='超出事实目标'):
         read_relations(dict(relations=[claim]), inputs)
+    inputs.fact_target = FactTarget(mode=mode, span=dict(start=0, end=len(inputs.raw_text)))
+    assert len(read_relations(dict(relations=[claim]), inputs)) == 1

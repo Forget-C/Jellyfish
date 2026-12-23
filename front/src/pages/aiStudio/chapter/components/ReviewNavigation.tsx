@@ -1,3 +1,4 @@
+import { evidenceButtonStyle } from './ChapterStoryFacts'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Button } from 'antd'
 import { useState } from 'react'
@@ -147,7 +148,7 @@ export function ReviewNavigation({ target, rows, span, locate, visible, reviewId
     return { row, key, rank: later.includes(key) ? 2 : row.subject === target ? -1 : active(row) ? 0 : 1 }
   }).sort((a, b) => a.rank - b.rank || a.row.subject.start - b.row.subject.start)
   const link = (quote: Citation) => quote.needs_review ? <span>{t('依据失效')}</span>
-    : <Button style={{ whiteSpace: "normal", height: "auto", maxWidth: "100%" }} type="link" onClick={() => locate(quote)}>
+    : <Button style={evidenceButtonStyle} type="link" onClick={() => locate(quote)}>
       {quote.purpose && t(quote.purpose) + ' · '}{quote.excerpt}{quote.condition && ' · ' + quote.condition}
     </Button>
   return <>

@@ -76,7 +76,7 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       { identity_id: 3, role: '设备', start: raw.lastIndexOf('电机'), excerpt: '电机' },
     ],
   }] : []
-  const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-relations-', port: 15262, apiPort: 18262,
     env: { ...(family ? { CHAPTER_IDENTITY_TEST: '1' } : {}), JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
       CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations: settingText
@@ -88,7 +88,10 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       CANVAS_BROWSER_REFERENCES: JSON.stringify(references), ...(settingText ? {} : { CANVAS_BROWSER_MENTIONS: JSON.stringify(mentions) }) },
   })
   try {
-    const page = await device()
+    const context = await browser.newContext()
+    context.setDefaultTimeout(15000)
+    await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+    const page = await context.newPage()
     const { send } = storyboardRequests(page)
     const button = name => page.getByRole('button', { name, exact: true })
     const field = name => page.getByRole('textbox', { name, exact: true })
@@ -323,6 +326,35 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
         return (await group.locator('p').allTextContents()).join(' ')
       }
       await date.waitFor({ timeout: 5000 })
+      const decision = group.getByText('处理判断', { exact: true }).first()
+      const note = group.getByLabel('决定理由')
+      await decision.click()
+      await group.getByLabel('处理方式').selectOption('暂缓')
+      await note.fill('尚需确认离职时间')
+      await button('返回').click()
+      await button('取消，继续编辑').click()
+      assert.equal(await note.inputValue(), '尚需确认离职时间')
+      await day(5)
+      await date.fill('')
+      await decision.click()
+      assert.equal(await note.inputValue(), '尚需确认离职时间')
+      await button('内容分类').click()
+      await button('剧情事实').click()
+      await decision.click()
+      assert.equal(await note.inputValue(), '尚需确认离职时间')
+      assert.equal(await group.getByLabel('处理方式').inputValue(), '暂缓')
+      const otherPage = await page.context().newPage()
+      await otherPage.goto(url)
+      await otherPage.getByRole('button', { name: /归属 · 编辑章节/ }).click()
+      await otherPage.getByRole('button', { name: '接管编辑' }).click()
+      await button('接管编辑').waitFor()
+      assert.equal(await field('决定理由').first().inputValue(), '尚需确认离职时间')
+      assert.equal(await field('决定理由').first().isEditable(), false)
+      await button('接管编辑').click()
+      await otherPage.getByRole('button', { name: '接管编辑' }).waitFor()
+      await otherPage.close()
+      await button('故事理解').click()
+      await button('剧情事实').click()
       assert.match(await day(2), /厂长/)
       assert.match(await day(2), /技师/)
       assert.doesNotMatch(await day(4), /厂长/)
@@ -345,7 +377,15 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       }
       const patch = change => send(studio + '/chapters/' + id, { relation_decisions: [change] }, 'PATCH')
       await assert.rejects(patch({ action: '暂缓', reason: '  ', evidence: [record] }), /422/)
-      await assert.rejects(patch({ action: '暂缓', reason: '与现值不符', evidence: [{ ...record, scope: '过去' }] }), /409/)
+      // 界面按整组原判提交。任何一项分组依据不同都不能改到本组。
+      for (const change of [
+        { code: 'member' }, { source: people[1].id }, { target: people[2].id }, { scope: '过去' },
+        { restriction: '限于白天' }, { qualifiers: { position: '经理' } },
+        { period: { ...record.period, when: '2024年1月3日' } }, { basis: 'address' },
+        { pending_review: true }, { review_reason: 'pending' },
+      ]) {
+        await assert.rejects(patch({ action: '暂缓', reason: '与现值不符', evidence: [{ ...record, ...change }] }), /409/)
+      }
       await decide(0, '分期保留', '离职后另聘')
       await button('保存').click()
       await page.getByText('章节已保存').waitFor()

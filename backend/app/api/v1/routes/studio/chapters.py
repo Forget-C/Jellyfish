@@ -240,10 +240,7 @@ async def delete_chapter(
     chapter_id: str,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
-    if await db.get(Chapter, chapter_id) is not None:
-        chapter = await require_chapter(db, chapter_id, "delete", lock=True)
-        await db.delete(chapter)
-        await db.flush()
+    await history.delete_chapter(db, chapter_id)
     return empty_response()
 
 

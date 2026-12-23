@@ -315,7 +315,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     inputs.suggestion = body.suggestion
     inputs.authorized = authorize(chapter, body)
     if inputs.facts_only:
-        require_fact_sources(inputs, body.fact_target)
+        require_fact_sources(inputs, body.fact_target, chapter.project_id, clue_project)
     first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')
     retry = body.followup and body.followup.intent == 'retry'
     if first_done or retry:
@@ -343,8 +343,12 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
                                       title={'first': '分析原文', 'update': '更新分析', 'classification': '内容分类', 'identity_reading': '全文身份初判', 'references': '逐处指代', 'story_facts': '剧情事实'}.get(body.scope, '重新分析'))
 
 
-def require_fact_sources(inputs, target):
+def require_fact_sources(inputs, target, project_id, clue_project):
     """不替用户追加分类或身份任务。缺上游时在受理前说明原因。"""
+    if inputs.prior.get('project_checks'):
+        if clue_project != project_id:
+            raise HTTPException(403, '无权读取故事资料')
+        inputs.clue_project = clue_project
     inputs.fact_target = target
     if target and target.span:
         span = target.span
@@ -446,7 +450,7 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
             inputs.prior = fact_basis(chapter.understanding or {})
         else:
             inputs.prior = {}
-        require_fact_sources(inputs, body.fact_target)
+        require_fact_sources(inputs, body.fact_target, body.project_id, clue_project)
     return await submit_one_shot_task(
         db, operation=SOURCE_ANALYSIS, inputs=inputs, request_id=body.request_id,
         target_type='chapter_draft_analysis', target_id=target, project_id=body.project_id,

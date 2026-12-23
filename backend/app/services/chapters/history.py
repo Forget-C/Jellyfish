@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.services.studio.project_access import require_chapter
 from app.services.chapters.legacy_facts import recover_facts
 from app.services.chapters.fact_migration import migrate_facts
 from app.services.chapters.reference_support import retain_support
@@ -325,8 +326,11 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
             or task.result['chapter_id'] != (chapter.id if chapter else None)
             or (not chapter and values['id'] != draft_id)):
         raise HTTPException(409, '草稿分析归属不符')
-    await verify_reading(db, project_id, readable_project, task.result.get('identity_reading') or {})
     inputs = task.input_snapshot['agent_input']
+    reading = task.result.get('identity_reading') or {}
+    if inputs.get('facts_only'):
+        reading = inputs.get('prior', {})
+    await verify_reading(db, project_id, readable_project, reading)
     candidate = Chapter(raw_text=values.get('raw_text', chapter.raw_text if chapter else ''),
                         source_explanations=values.get('source_explanations', chapter.source_explanations if chapter else []),
                         manual_decisions=chapter.manual_decisions if chapter else [],
@@ -357,7 +361,7 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         for key in ('identity_reading', 'references', 'counterevidence', 'participants', 'source_mentions'):
             if key in inputs.get('prior', {}):
                 expected.prior[key] = inputs['prior'][key]
-    if inputs.get('identity_only') and inputs.get('clue_project'):
+    if (inputs.get('identity_only') or inputs.get('facts_only')) and inputs.get('clue_project'):
         expected.clue_project = project_id
     if inputs.get('identity_only') and 'identity_reading' in inputs.get('prior', {}):
         expected.prior['identity_reading'] = inputs['prior']['identity_reading']
@@ -831,3 +835,11 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
         return await record_result(db, obj, body)
     await save(db, obj, update, readable_project=readable_project)
     return await record_result(db, obj, body)
+
+
+async def delete_chapter(db, chapter_id: str):
+    """已删除时幂等返回。存在时按精确章节编号持锁重查删除权限。"""
+    if await db.get(Chapter, chapter_id) is not None:
+        chapter = await require_chapter(db, chapter_id, "delete", lock=True)
+        await db.delete(chapter)
+        await db.flush()

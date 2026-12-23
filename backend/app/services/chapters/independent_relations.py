@@ -121,16 +121,22 @@ def _event_links(claim, link, events):
     return sorted(result, key=lambda item: tuple(item.values()))
 
 
-def _exclusive_conflicts(rows):
-    """仅比较同范围、明示全部归属与另一方有共同剧情日期的主张。"""
-    owners = [row for row in rows if row['code'] == 'owns' and not row.get('review_reason')
-              and row.get('on_date') and row['period']['change'] not in ('ended', 'denied')]
+def mark_ownership_conflicts(rows):
+    """同一时段内，否定同一归属或其他人同时独占才构成冲突。"""
+    owners = [row for row in rows if row['code'] == 'owns' and row.get('review_reason') in (None, 'exclusive')
+              and row.get('on_date') and row['period']['change'] != 'ended']
     for owner in owners:
-        if owner['qualifiers'].get('share') not in ('100%', '100％', '全部', '独有', '独占', '十成'):
+        if owner['period']['change'] == 'denied':
             continue
+        exclusive = owner['qualifiers'].get('share') in ('100%', '100％', '全部', '独有', '独占', '十成')
         for other in owners:
-            if owner['source'] == other['source'] or any(
-                    owner[k] != other[k] for k in ('target', 'scope', 'restriction')):
+            if any(owner[k] != other[k] for k in ('target', 'scope', 'restriction')):
+                continue
+            same = owner['source'] == other['source']
+            if other['period']['change'] == 'denied':
+                if not same:
+                    continue
+            elif same or not exclusive:
                 continue
             early, late = sorted((owner, other), key=lambda r: r['on_date'])
             if early['on_date'] == late['on_date'] or (early.get('until_date') or '') > late['on_date']:
@@ -189,6 +195,16 @@ def review_ownership(rows, events):
                 row['conflicting_views'].append(span)
 
 
+def same_relation_evidence(row, candidate):
+    """同一判断和整组出处只计一次。亲属必须明示剧情依据。"""
+    fields = ('code', 'source', 'target', 'scope', 'restriction', 'qualifiers', 'period',
+              'start', 'end', 'excerpt', 'joint_sources', 'event_links')
+    if any(row.get(key) != candidate.get(key) for key in fields):
+        return False
+    default = None if relations()[candidate['code']].category == 'kinship' else 'story'
+    return row.get('basis', default) == candidate.get('basis', default)
+
+
 def read_relations(body, inputs, waits=None, *, events=()):
     """按共用定义统一方向，保留不同出处与适用范围。"""
     rows = []
@@ -197,7 +213,7 @@ def read_relations(body, inputs, waits=None, *, events=()):
     for raw in body.get('relations', []):
         claim = RelationClaim.model_validate(raw)
         target = inputs.fact_target
-        if target and target.mode == 'update':
+        if target and target.span:
             # 主句、合读依据和关联事件作为一组更新，不能借只读背景扩大替换范围。
             sources = [claim, *(claim.joint_sources or []), *(claim.event_links or [])]
             if any(ref.start < target.span.start or ref.start + len(ref.excerpt) > target.span.end for ref in sources):
@@ -254,12 +270,12 @@ def read_relations(body, inputs, waits=None, *, events=()):
             row['review_reason'] = reason
         if link.code == "owns" or reason:
             row["pending_review"] = True
-        if row not in rows:
+        if not any(same_relation_evidence(old, row) for old in rows):
             rows.append(row)
     # 本批补回的物主也要核对已有独占依据。用副本保护此前已采用的决定。
     prior = [dict(row) for row in inputs.prior.get('relations', [])
              if not row.get('pending_review') and not row.get('needs_review')]
-    _exclusive_conflicts([*rows, *prior])
+    mark_ownership_conflicts([*rows, *prior])
     review_ownership(rows, [*inputs.prior.get("events", []), *events])
     # 同批互相矛盾时两项均待核对。既有待核对项不能反过来污染已成立的原判。
     known = [old for old in inputs.prior.get('relations', [])

@@ -304,3 +304,24 @@ def test_targeted_repair_and_repeated_error(case):
             assert relation['source'] == ids['工程师'] and not relation.get('pending_review')
         else:
             assert relation['pending_review'] and not task['result']['goal']['complete']
+
+
+@pytest.mark.parametrize('ending,outcome,accepted', [
+    ('接住了', '接住', True), ('没有接住', '没有接住', False),
+    ('未接住', '接住', False), ('拒收', '拒收', False), ('转身', '转身', False),
+])
+def test_transfer_needs_a_positive_result(ending, outcome, accepted):
+    from app.services.chapters.story_analysis import FactBatches
+    from .test_chapter_relations import chapter
+
+    raw = '林渡递出铜表，阿旧' + ending + '。'
+    basis = chapter(raw)
+    basis.identities.append(dict(id='a', name='阿旧', start=7, end=9, excerpt='阿旧', attributes=dict(kind='person')))
+    event = dict(start=0, excerpt=raw, action='递出', nature='实际发生', layer='现实',
+                 story_time='待定', audience='可见', outcome=dict(start=raw.index(outcome), excerpt=outcome),
+                 participants=[dict(start=p['start'], excerpt=p['name'], identity_id=p['id'], role=role)
+                               for p, role in zip(basis.identities, ['递交者', '被递交物', '接收方'])],
+                 transfer=dict(giver=0, item=4, recipient=7))
+    delivery, = FactBatches(basis).submit(json.dumps(dict(events=[event]))).events
+    assert delivery.action == '递出'
+    assert bool(delivery.transfer) == accepted

@@ -214,3 +214,33 @@ def test_recover_only_confirmed_owner(case):
     assert relation['source'] == ('e' if case == '正例' else 'p')
     assert bool(relation.get('pending_review')) == (case != '正例')
     assert len(result.events[0].participants) == (3 if case == '正例' else 2)
+
+
+@pytest.mark.parametrize('denied', [True, False])
+def test_independent_review_must_compare_other_claims(denied):
+    from app.services.chapters.story_analysis import FactBatches
+    from app.services.chapters.ownership_evidence import review_candidates
+    from .test_chapter_relations import chapter, LINK
+
+    day = '2024年1月1日'
+    first = day + '林渡独占铜表。'
+    other = day + ('林渡不拥有铜表。' if denied else '阿旧独占铜表。')
+    inputs = chapter(first + other)
+    start = len(first) + len(day)
+    if denied:
+        inputs.identities[0]['aliases'] = [dict(start=start, end=start+2, excerpt='林渡')]
+    else:
+        inputs.identities.append(dict(inputs.identities[0], id='a', start=start, end=start+2, excerpt='阿旧', name='阿旧'))
+    pos = start + other.index('铜表') - len(day)
+    inputs.identities[1]['aliases'] = [dict(start=pos, end=pos+2, excerpt='铜表')]
+    claim = dict(LINK, excerpt=first, qualifiers=dict(share='独占'), period=dict(change='observed', when=day))
+    second = dict(LINK, excerpt=other, start=len(first), source='p' if denied else 'a',
+                  period=dict(change='denied' if denied else 'observed', when=day))
+    result = FactBatches(inputs).submit(json.dumps(dict(relations=[claim])))
+    findings = [dict(claim=row, kind='客观归属', reason=row['excerpt'], counter=[]) for row in (claim, second)]
+    review_candidates(inputs, result, json.dumps(dict(findings=findings)))
+    assert result.relations[0].get('pending_review')
+    assert not result.stages[0]['complete']
+    assert len(result.relations) == 1
+    both = FactBatches(inputs).submit(json.dumps(dict(relations=[claim, second])))
+    assert all(row.get('review_reason') == 'exclusive' for row in both.relations)

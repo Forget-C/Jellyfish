@@ -138,7 +138,12 @@ def test_replay_does_not_merge_distinct_occurrences():
     recap = dict(start=13, excerpt='上集回顾灯开了。', viewpoint='上集回顾')
     amended = batches.submit(json.dumps(dict(events=[dict(light, accounts=[recap])])))
     current = {}
-    merge_facts(current, amended.model_dump())
+    merge_facts(current, result.model_dump())
+    delta = amended.model_dump()
+    merge_facts(current, delta)
+    assert delta['goal']['adopted_events'] == [[7, 10]]
+    merge_facts(current, delta)
+    assert not delta['goal']['adopted_events']
     first, second = current['events']
     assert first['accounts'] == [dict(recap, end=21)] and not second.get('accounts')
 
@@ -153,3 +158,28 @@ def test_reanalysis_keeps_single_event_with_independent_cognition_decision():
     merge_facts(current, result)
     assert current['events'] == [decided]
     assert result['adopted_events'] == []
+
+
+def test_review_promotes_the_same_automatic_evidence_once():
+    from app.services.chapters.ownership_evidence import review_candidates
+    from .test_chapter_relations import LINK
+
+    inputs = chapter()
+    current = {}
+    pending = FactBatches(inputs).submit(json.dumps(dict(relations=[LINK])))
+    merge_facts(current, pending.model_dump())
+    assert current['relations'][0]['pending_review']
+    explicit = dict(LINK, basis='story')
+    checked = FactBatches(inputs).submit(json.dumps(dict(relations=[explicit, LINK])))
+    support = dict(claim=explicit, kind='客观归属', reason='原文明确', counter=[])
+    review_candidates(inputs, checked, json.dumps(dict(findings=[support])))
+    assert len(checked.relations) == 1
+    merge_facts(current, checked.model_dump())
+    merge_facts(current, pending.model_dump())
+    owner, = current['relations']
+    assert not owner.get('pending_review')
+
+    conflict = dict(owner, pending_review=True, review_reason='exclusive')
+    current['relations'] = [conflict]
+    merge_facts(current, checked.model_dump())
+    assert current['relations'] == [conflict]

@@ -35,7 +35,8 @@ const events = [
   { ...event('林渡把眼镜暂放桌上', '暂放', { 林渡: '放置者', 眼镜: '放置物' }), outcome: quote('暂放桌上') },
   delivery('林渡把工程师的眼镜递给阿旧', '递给', '递给阿旧', '林渡', '阿旧', '眼镜'),
 ]
-for (const i of [0, 4, 9]) {
+// 同时递交“没有接住”和“拒收”的错误转移，只有实际交付的三件可以生效。
+for (const i of [0, 4, 5, 7, 9]) {
   const [recipient, item, giver] = events[i].participants
   events[i].transfer = { giver: giver.start, recipient: recipient.start, item: item.start }
 }

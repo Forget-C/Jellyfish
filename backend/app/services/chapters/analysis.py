@@ -591,8 +591,12 @@ async def deliver_analysis(db, task, result):
     """终态事务内核对依据，保留已有人工分类，不覆盖期间发生的编辑。"""
     from app.services.chapters.identity_clues import current_clues
 
-    if checks := (result.get('identity_reading') or {}).get('project_checks'):
-        project = task.input_snapshot['agent_input'].get('clue_project')
+    inputs = task.input_snapshot['agent_input']
+    checks = (result.get('identity_reading') or {}).get('project_checks')
+    if inputs.get('facts_only'):
+        checks = inputs.get('prior', {}).get('project_checks')
+    if checks:
+        project = inputs.get('clue_project')
         if project != task.project_id or not await current_clues(db, project, checks, lock=True):
             raise DirectingOutputError('身份查证依据已变化，请核对后重新提交')
     scoped = task.input_snapshot.get("source_agent", False)
@@ -634,7 +638,11 @@ async def deliver_analysis(db, task, result):
             pending['undo_facts'] = dict(task_id=task.id, initiators=previous_initiators, before={
                 key: understanding[key] for key in ('events', 'relations', 'fact_waits') if key in understanding})
             merge_facts(understanding, result, chapter.manual_decisions or [])
-            chapter.understanding = summarize(understanding, chapter.raw_text)
+            before = pending['undo_facts']['before']
+            if all(before.get(key, []) == understanding.get(key, []) for key in ('events', 'relations', 'fact_waits')):
+                result.update(applied=False, unchanged=True)
+            else:
+                chapter.understanding = summarize(understanding, chapter.raw_text)
         return
     if task.input_snapshot['agent_input'].get('references_only'):
         understanding['references'] = result['references']

@@ -21,3 +21,7 @@
 - 节点一同步后 `tests/agent_validation/test_{chapter_relations,fact_coverage,story_conflicts,story_information}.py` 76 项通过，修改模块 Pylint 10.00/10，前端类型检查通过。沿用既有章节任务与保存权限，没有新权限入口，不代表撤权、真实模型或自主修正通过。
 - 补充回归时合入节点一，旧测试进程建库与新服务的 tasks.tenant_id 列不一致，test_chapter_story_facts 的 first_delivery 和 causes 两项失败。同步后新进程独立重跑这两项均通过。
 - 第 33 票补验。chapterOwnership.browser.mjs 加入「阿旧相信林渡拥有眼镜」及独立原句「2024年1月1日眼镜归林渡所有」。复核后同日拥有无 pending_review，普通相信仍可重读。重复执行后只保留一条拥有，保存重开仍成立。第二轮只提交关系，未重交认知句，整轮仍未完成。另一副眼镜、跨日及共有沿用上述 V1 对照。
+
+### 7c23073e0 审查后补验
+
+V1 test_independent_review_must_compare_other_claims 复现独立复核同时给出另一人同日拥有或同一人同日不拥有，原独占判断仍被通过。修后两组均待核对，复核输出不能自行新增关系。同批对照和原有份额、不同日期、不同范围对照通过。

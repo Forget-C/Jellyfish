@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.chapter_relations import RelationClaim
 from app.services.chapters.fact_references import Anchor, fact_source
-from app.services.chapters.independent_relations import read_relations
+from app.services.chapters.independent_relations import mark_ownership_conflicts, read_relations
 
 
 class Finding(BaseModel):
@@ -100,6 +100,9 @@ def review_candidates(inputs, result, reply):
     except ValueError:
         # 不能跳过无法定位的反证后仅凭其余支持放行。
         evidence.clear()
+    # 逐条定位保留独立证据，合并检查互斥。复核中的新判断不能直接写入章节。
+    objective = [claim for claim, basis in evidence if basis['kind'] == '客观归属']
+    mark_ownership_conflicts([*result.relations, *objective])
     reviews = []
     for index, row in enumerate(result.relations):
         if row['code'] != 'owns' or row.get('review_reason'):

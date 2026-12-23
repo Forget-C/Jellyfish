@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChapterRelationDecision, ReferenceEvidence, SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
-import { changes } from './ChapterStoryFacts'
+import { changes, evidenceButtonStyle } from './ChapterStoryFacts'
 import type { AutomaticReading } from './ReferenceReader'
 
 export type ChapterRelation = ReferenceEvidence & {
@@ -107,7 +107,7 @@ export function ChapterRelations({ actions, review, identities, reading, raw, lo
       <div key={index}>{uiText(row.support_issue!)} · {english ? row.forward_en : row.forward} · {row.excerpt}</div>)}
     {reading.relations.filter(row => row.reference_issue).map((row, index) =>
       <Button key={index} type="link" disabled={text.slice(row.start, row.end).join('') !== row.excerpt}
-        style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}
+        style={evidenceButtonStyle}
         onClick={() => locate(row)}>{uiText(row.reference_issue!)} · {row.excerpt}</Button>)}
     {reading.relations.filter(row => row.joint_sources?.length && (!valid(row) || !jointSources(row).every(valid)))
       .map((row, index) => <div key={index}>{uiText('合读依据待核对')} · {english ? row.forward_en : row.forward}
@@ -151,7 +151,7 @@ export function ChapterRelations({ actions, review, identities, reading, raw, lo
         {evidence.map((item, index) => <div key={index}>
           {item.joint_sources?.length && <span>{uiText('需合读')}</span>}
           {[item, ...jointSources(item)].map(span => <Button key={span.start + '-' + span.end}
-            style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }} type="link"
+            style={evidenceButtonStyle} type="link"
             onClick={() => locate({ start: span.start, end: span.end })}>{span.excerpt}</Button>)}
         </div>)}
         <RelationDecision actions={actions} evidence={evidence}

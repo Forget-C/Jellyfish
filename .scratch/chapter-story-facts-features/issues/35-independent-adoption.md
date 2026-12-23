@@ -23,3 +23,7 @@
 - 此处验证单批和排队取消。运行中断与恢复归 42，单次分析撤销归 46，未覆盖真实模型、撤权或 MySQL 并发。受控提供方提交的语义不能据此认定自主判断正确。
 - 后端 `tests/agent_validation/test_{chapter_story_facts,chapter_relations,story_adoption,reference_use,story_events,handover_periods}.py` 81 项通过。Pylint 10.00/10，前端类型检查通过。
 - 与 32 合并后在 dbf8acc6e 同版复验 `chapterPartialAdoption.browser.mjs` 和 `chapterOwnership.browser.mjs` 均通过。后端 `test_{chapter_relations,fact_coverage,story_conflicts,story_information,story_adoption,handover_periods,chapter_story_facts}.py` 93 项通过，最后一文件仅选交接端点与首次交付两例。
+
+### 7c23073e0 审查后补验
+
+test_replay_does_not_merge_distinct_occurrences 中补交上集回顾后，仅第一处行动计为新增，重交不再计数。test_story_fact_access 的 remove 分组实际移除并重交，任务正常结束，protected_relations 标记第 0 条，applied 为假，章节未变化，未建立新的撤回记录。

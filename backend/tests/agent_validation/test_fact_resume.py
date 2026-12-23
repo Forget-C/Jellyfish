@@ -199,3 +199,59 @@ def test_redirected_subject_stops_resume_after_lookup():
         task = execute(client, launch(), accepted)
         assert task['status'] == 'failed' and '依据' in task['error'], task
         assert len(receipts) == 4 and read() == before
+
+
+@pytest.mark.parametrize('resume', [True, False])
+def test_fact_draft_rechecks_inherited_clues(resume):
+    from .test_identity_clues import lookup
+
+    raw = '医生走进诊室。'
+    note = '医生名叫林渡。'
+    url = '/api/v1/studio/chapters'
+    draft_id = str(uuid4())
+    row = dict(unit=1, name='林渡', excerpt='医生', reason=note, attributes=dict(kind='person'))
+    replies = [(json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop'),
+               lookup(dict(name='医生', project=True, summary_index=2)),
+               (json.dumps(dict(identities=[row])), 'stop')]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        source = client.post(url, json=dict(id='other', project_id='project', index=2, title='前情',
+                             summary=note, raw_text='资料正文')).raise_for_status().json()['data']
+        body = dict(project_id='project', raw_text=raw, draft_id=draft_id)
+
+        def submit(scope):
+            return client.post(url + '/drafts/analysis/tasks', json=dict(body, scope=scope, request_id=str(uuid4())))
+
+        worker = launch()
+        for scope in ('classification', 'identity_reading'):
+            previous = execute(client, worker, submit(scope))
+            assert previous['status'] == 'succeeded', previous
+            body.update(previous_task_id=previous['task_id'], source_classifications=previous['result']['classifications'],
+                        followup=dict(task_id=previous['task_id'], intent='reanalyze_with_new_budget'))
+        identity = previous['result']['identity_reading']['identities'][0]
+        event = dict(start=0, excerpt=raw, action='走进', nature='实际发生', layer='现实', story_time='待定',
+                     audience='可见', participants=[dict(start=0, excerpt='医生', identity_id=identity['id'], role='主体')])
+        if resume:
+            stop(worker)
+            replies.append((call('search_source', query='走进'), 'tool_calls'))
+        replies.append((json.dumps(dict(events=[event])), 'stop'))
+        accepted = submit('story_facts')
+        if resume:
+            assert launch(interrupt='return-1').wait(timeout=45) == 81
+        else:
+            result = execute(client, worker, accepted)
+            assert result['status'] == 'succeeded', result
+            assert result['result']['events'][0]['action'] == '走进'
+        client.patch(url + '/other', json=dict(summary='医生名叫林宁。',
+                     expected_basis_version=source['basis_version'])).raise_for_status()
+        if resume:
+            task = execute(client, launch(), accepted)
+            assert task['status'] == 'failed', task
+        else:
+            create = dict(project_id='project', raw_text=raw, id=draft_id, index=3, title='诊室',
+                          source_classifications=body['source_classifications'],
+                          draft_analysis=dict(task_id=result['task_id'], draft_id=draft_id))
+            response = client.post(url, json=create)
+            assert response.status_code == 409 and '身份查证依据' in response.text
+        assert len(receipts) == 4
+        assert client.get(url + '/' + draft_id).status_code == 404

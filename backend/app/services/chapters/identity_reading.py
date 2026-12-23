@@ -617,6 +617,11 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
         tools.append(submissions.as_tool(llm))
     schemas = [convert_to_openai_tool(item) for item in tools]
 
+    # 继承身份依据只用于外发前复核，不开放新的项目查证工具。
+    dependencies = clues
+    if checks := inputs.prior.get('project_checks'):
+        dependencies = IdentityClues(llm, inputs, [])
+        dependencies.checks = checks
     active = schemas
     correcting = False
 
@@ -624,8 +629,8 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
     def decide(request, _handler):
         if clues:
             clues.observe(request.messages)
-            if not clues.current():
-                raise DirectingOutputError('身份查证依据已变化，请核对后再继续')
+        if dependencies and not dependencies.current():
+            raise DirectingOutputError('身份查证依据已变化，请核对后再继续')
         response = llm.invoke([system, *request.messages], tools=active,
                               semantic=bool(submissions and submissions.correcting)
                               or (ownership_review and len(request.messages) == 1),

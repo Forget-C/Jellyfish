@@ -11,7 +11,7 @@ from app.models.task import Task
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.event_causes import check_causes, locate_causes
 from app.services.chapters.identity_reading import can_recheck, reading_agent
-from app.services.chapters.independent_relations import read_relations, review_ownership
+from app.services.chapters.independent_relations import read_relations, review_ownership, same_relation_evidence
 from app.services.chapters.ownership_evidence import restore_owner
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_coverage import fact_stage, source_units
@@ -28,7 +28,10 @@ from app.services.story_facts.periods import StoryTime
 
 def fact_basis(data):
     """已有事实参与迟到核对，不能被另一批结果覆盖。"""
-    return dict(previous_references(data), fact_waits=data.get('fact_waits', []),
+    prior = previous_references(data)
+    if checks := (data.get('identity_reading') or {}).get('project_checks'):
+        prior['project_checks'] = checks
+    return dict(prior, fact_waits=data.get('fact_waits', []),
                 events=data.get('events', []), relations=data.get('relations', []))
 
 
@@ -219,6 +222,20 @@ def _transfer(item, participants, identities):
         endpoints[key] = Endpoint(identity, kinds[identity])
     if len(set(endpoints.values())) != 3:
         raise ValueError('持有转移须区分三方')
+    # 不能断取“没接住”中的“接住”。只认可定位到本接收方的直接交付或明确接收。
+    recipient = next(p for p in participants if p['start'] == claim['recipient'])
+    outcome = item['outcome']
+    word = recipient['excerpt']
+    line = item['excerpt']
+    local = recipient['start'] - item['start']
+    received = any(line.startswith(word + verb, local) and verb in outcome['excerpt']
+                   and outcome['start'] <= recipient['end'] < outcome['end']
+                   for verb in ('接住', '接过', '收下', '收到', '签收'))
+    delivered = any(outcome['excerpt'] == verb + word and outcome['end'] == recipient['end']
+                    for verb in ('交给', '递给', '交还'))
+    if (not (received or delivered)
+            or any(term in line for term in ('拒', '未', '没', '不接', '不收', '差点', '险些', '打算', '准备', '试图'))):
+        return None
     old, new = handover('交接完成', StoryTime(None), **endpoints).periods
     if any(period.relation.status != 'confirmed' for period in (old, new)):
         raise ValueError('持有转移的参与者类型待核对')
@@ -486,7 +503,6 @@ def _merge_event(events, candidate):
             combined['participants'] = new
         if candidate.get('transfer') and not event.get('transfer'):
             combined['transfer'] = candidate['transfer']
-            adopted = True
         for field in ('accounts', 'causes'):
             entries = list(event.get(field, []))
             for entry in candidate.get(field, []):
@@ -495,55 +511,50 @@ def _merge_event(events, candidate):
             if entries:
                 combined[field] = entries
         events[index] = combined
-        return adopted
+        return combined != event
     return None
 
 
-def _decided_relation(items, candidate):
-    """以身份、范围和原文定位，不用呈现文案或复核状态区分人工判过的同一条依据。"""
-    fields = ('code', 'source', 'target', 'scope', 'restriction', 'qualifiers', 'period')
-    for row in items:
-        if not row.get('decision') or any(row.get(k) != candidate.get(k) for k in fields):
-            continue
-        if row.get('basis', 'story') != candidate.get('basis', 'story'):
-            continue
-        if all(row.get(k) == candidate.get(k) for k in ('start', 'end', 'excerpt', 'joint_sources', 'event_links')):
-            return True
-    return False
-
-
-def _renew_support(items, candidate):
-    """仅重核原判和整组出处完全一致的自动关系。没有返回、反证或人工决定均不解除暂停。"""
-    if candidate.get('pending_review') or candidate.get('needs_review'):
-        return False
+def _merge_relation(items, candidate, removed, update):
+    """人工决定优先。复核可补齐缺少的依据，不能覆盖已知矛盾或失效出处。"""
+    if any(same_relation_evidence(old, candidate) for old in removed):
+        return 'protected'
     for index, row in enumerate(items):
-        if not row.get('support_basis') or not row.get('needs_review') or row.get('decision'):
+        if not same_relation_evidence(row, candidate):
             continue
-        if {k: v for k, v in row.items() if k not in ('needs_review', 'support_basis', 'support_issue')} == candidate:
-            items[index] = candidate
-            return True
-    return False
+        if row.get('decision'):
+            return 'protected'
+        if row.get('needs_review'):
+            if not update or not row.get('support_basis') or candidate.get('pending_review'):
+                return 'unchanged'
+        elif row.get('review_reason') or not row.get('pending_review') or (
+                candidate.get('pending_review') and not candidate.get('review_reason')):
+            return 'unchanged'
+        items[index] = candidate
+        return 'adopted'
+    items.append(candidate)
+    return 'adopted'
 
 
 def merge_facts(current, result, decisions=()):
     """按变化更新可重核失效依据。遗漏不撤回，重复提交不重复写入。"""
     result['adopted_events'] = []
+    changes = {}
     merge_waits(current, result)
     # 只保护本章人工核实已不存在的原判。不同出处、时段或身份须另行判断。
-    removed = [dict(row, decision=True) for choice in decisions
+    removed = [row for choice in decisions
                if choice.get('kind') == 'chapter_relation' and choice.get('action') == '核实不存在并移除'
                for row in choice['evidence']]
     for key in ('events', 'relations'):
         items = list(current.get(key, []))
-        for row in result.get(key, []):
+        for index, row in enumerate(result.get(key, [])):
             if key == 'events' and (added := _merge_event(items, row)) is not None:
                 if added:
                     result['adopted_events'].append([row['start'], row['end']])
                 continue
-            if key == 'relations' and (_decided_relation(items, row) or _decided_relation(removed, row)):
-                continue
-            if (key == 'relations' and (result.get('fact_target') or {}).get('mode') == 'update'
-                    and _renew_support(items, row)):
+            if key == 'relations':
+                status = _merge_relation(items, row, removed, (result.get('fact_target') or {}).get('mode') == 'update')
+                changes.setdefault(status + '_relations', []).append(index)
                 continue
             if row not in items:
                 items.append(row)
@@ -559,7 +570,7 @@ def merge_facts(current, result, decisions=()):
             current[key] = items
     if result.get('stages'):
         result['goal'] = dict(complete=all(stage['complete'] for stage in result['stages']),
-                              adopted_events=result['adopted_events'])
+                              adopted_events=result['adopted_events'], **changes)
 
 
 async def deliver_draft_facts(db, task, inputs, result):

@@ -15,7 +15,7 @@ from tests.test_task_admission import Policy
 from tests.test_task_worker_access import drain
 
 
-@pytest.mark.parametrize("change", ["none", "tool", "final", "temporary", "temporary_revoke", "remove", "clue", "recheck"])
+@pytest.mark.parametrize("change", ["none", "tool", "final", "temporary", "temporary_revoke", "remove", "clue", "clue_before", "clue_after", "clue_changed", "recheck"])
 async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, monkeypatch, change):
     monkeypatch.setenv("JELLYFISH_SOURCE_AGENT", "1")
     client, sessions = chapter_task_client
@@ -39,7 +39,7 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
             return await super().allows(principal, action, resource)
 
     policy = DeliveryPolicy()
-    raw = "林渡擦拭眼镜。" if change == "clue" else "林渡拥有眼镜。"
+    raw = "林渡擦拭眼镜。" if change.startswith("clue") else "林渡拥有眼镜。"
     cases = [
         (json.dumps({"classifications": [{"excerpt": raw, "category": "剧情正文"}]}), "stop"),
         (
@@ -86,7 +86,7 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
                     .json()["data"]
                 )
 
-            if change == "clue":
+            if change.startswith("clue"):
                 from tests.agent_validation.test_identity_clues import lookup
 
                 note = "林渡此前是钟表匠。"
@@ -97,13 +97,29 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
             assert (await analyze("classification"))["status"] == "succeeded"
             people = (await analyze("identity_reading"))["result"]["identity_reading"]["identities"]
             ids = {i["name"]: i["id"] for i in people}
-            if change == "clue":
+            if change.startswith("clue"):
                 assert note in receipts[-1]["request"]["messages"][-1]["content"]
                 event = dict(start=0, excerpt=raw, action="擦拭", nature="实际发生", layer="现实",
                              story_time="待定", audience="可见", participants=[
                                  dict(start=0, excerpt="林渡", role="主体", identity_id=ids["林渡"]),
                                  dict(start=4, excerpt="眼镜", role="物件", identity_id=ids["眼镜"])])
-                cases.append((json.dumps(dict(events=[event])), "stop"))
+                def reply(_):
+                    if change == "clue_after":
+                        policy.deny_story = True
+                    return json.dumps(dict(events=[event]))
+
+                cases.append((reply, "stop"))
+                if change != "clue":
+                    before = await read()
+                    policy.deny_story = change == "clue_before"
+                    if change == "clue_changed":
+                        other = "/api/v1/studio/chapters/" + body["id"]
+                        (await save_chapter(client, other, json={"summary": "前情已改"})).raise_for_status()
+                    task = await analyze("story_facts")
+                    assert task["status"] == "failed", task
+                    assert len(receipts) == (4 if change == "clue_after" else 3)
+                    assert await read() == before
+                    return
                 assert (await analyze("story_facts"))["status"] == "succeeded"
                 (await save_chapter(client, path, json={})).raise_for_status()
                 monkeypatch.setitem(client._transport.app.dependency_overrides, get_permission_policy, lambda: policy)
@@ -183,7 +199,12 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
                     assert removed["manual_decisions"][-1]["evidence"] == evidence
                     assert (await save_chapter(client, path, json=body)).status_code == 409
                     cases.extend([(json.dumps(dict(relations=[claim])), "stop"), (answer, "stop")])
-                    assert (await analyze("story_facts"))["status"] == "succeeded"
+                    prior = await read()
+                    repeated = await analyze("story_facts")
+                    assert repeated["status"] == "succeeded"
+                    assert not repeated["result"]["applied"]
+                    assert repeated["result"]["goal"]["protected_relations"] == [0]
+                    assert await read() == prior
                     assert not (await read())["understanding"].get("relations")
                     return
                 policy.level = ProjectAccess.OPERATE

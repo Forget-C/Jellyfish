@@ -28,3 +28,7 @@
 - 复跑时在同一工作树 front/tests 下建临时副本，保留原 import 与 verify 函数体，仅把顶层五组调用换成 `await verify('相信')`，替换为两枚本轮独占端口。使用 Node 24，设 CANVAS_TEST_PYTHON 为后端解释器、CANVAS_BROWSER_DATABASE_URL 为独立新建的回环 mysql+aiomysql 连接（库名前缀 jellyfish_check_）、CANVAS_BROWSER_MYSQL_STARTUP_MS=120000 及 JELLYFISH_BROWSER_OUTPUT 为本轮临时目录，运行副本后移除。
 
 - 0081d485d 补验第二项。chapterOwnership.browser.mjs 的「相信」组（27753/28753），Chrome 两个独立存储上下文，隔离 SQLite、实际 Worker 和本地受控提供方。同租户两个受控主体依据同一段正文分别纠正和确认认知。admin 保存后，撤销 other 的 update，旧提交 403，界面提示章节无权，标题和正式历史不变。恢复后核实原回执再提交，409 展示双方实际理由，核对后保留本机标题及 admin 的决定。随后 other 保存另一判断并在同浏览器接管，晚到回执未清续写，历史只增加一条，署名为 other。首次仅切换主体无法模拟单项撤权，已为隔离测试策略增加按动作拒绝。此前按项目提示断言失败，改核对应章节提示。同步 63 时的热更新中断不计，通过来自同步后重新启动的完整分组。结合 60 的 MySQL 排队证据判断，浏览器使用测试接口按步骤切换可信主体，未验证同时登录的真实多账号或外部权限服务。
+
+### 7c23073e0 审查后补验
+
+Chrome 任职组 chapterRelations.browser.mjs 复现只填理由时返回直接退出。修后取消退出、按日筛除再恢复、内容分类往返均保留理由与方式，接管后旧窗口只读。chapterOwnership.browser.mjs「相信」组另验迟到保存与未采用解释并存。意见以整组原判和处理对象关联，仅留在该窗口，不与已采用待保存决定混用。使用隔离 SQLite、实际 Worker 与受控提供方。

@@ -289,7 +289,7 @@ type ChapterWindowProps = IdentifiedProps & { draftKey: string; setDraftKey: (ke
 
 /** 复用画布的浏览器锁交接协议。拿到锁后重新读取暂存和正式章节，避免把只读快照写回。 */
 function ChapterWindow(props: ChapterWindowProps) {
-  const [unsubmitted] = useState<UnsubmittedReasons>(() => new Map())
+  const [unsubmitted, updateReasons] = useState<UnsubmittedReasons>(() => new Map())
   const [takeoverReceipt, setTakeoverReceipt] = useState<CreationReceipt>()
   const { prefix, projectId, chapterId, draftKey } = props
   const verifyTakeover = useCallback(async () => {
@@ -311,14 +311,15 @@ function ChapterWindow(props: ChapterWindowProps) {
   }, [prefix, projectId, chapterId, draftKey])
   const ownership = useCanvasEditOwnership(draftKey, verifyTakeover)
   if (ownership.state === 'checking') return null
-  return <ChapterEditor key={String(ownership.editable)} unsubmitted={unsubmitted} {...props} ownership={ownership} takeoverReceipt={takeoverReceipt} />
+  return <ChapterEditor key={String(ownership.editable)} unsubmitted={unsubmitted} updateReasons={updateReasons} {...props} ownership={ownership} takeoverReceipt={takeoverReceipt} />
 }
 
 function ChapterEditor({
   open, onClose, chapterId, projectId, sourceTask, onSaved, onCreate, onReviewCanvases, onReadDenied,
-  prefix, simplifySessionKey, draftKey, setDraftKey, ownership, takeoverReceipt, unsubmitted,
-}: ChapterWindowProps & { ownership: CanvasEditOwnership; takeoverReceipt?: CreationReceipt; unsubmitted: UnsubmittedReasons }) {
-  // 只读窗口在原表单卸载前取快照。尚未采用的理由仅供本窗口核对，不进入暂存或下一次编辑。
+  prefix, simplifySessionKey, draftKey, setDraftKey, ownership, takeoverReceipt, unsubmitted, updateReasons,
+}: ChapterWindowProps & { ownership: CanvasEditOwnership; takeoverReceipt?: CreationReceipt; unsubmitted: UnsubmittedReasons; updateReasons: (next: UnsubmittedReasons) => void }) {
+  // 尚未采用的理由仅在本窗口保留，不进入暂存或正式记录。
+  const hasReasons = unsubmitted.size > 0
   const [heldReasons] = useState(() => ownership.editable ? [] : [...unsubmitted.entries()])
   const uiText = useUiText()
   const creating = !!onCreate
@@ -953,6 +954,11 @@ function ChapterEditor({
             const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
             if (!data || !mounted.current) return
             const [, raw, , items, notes, mentions] = JSON.parse(currentText.current)
+            if (facts?.unchanged && data.basis_version === base?.basis_version) {
+              setProgress({ raw, rows: classifications, facts })
+              setAnalysisId(undefined)
+              return
+            }
             if (!reading.applied || !data.understanding_unsaved || !sameAnalysisSource(base, data)) {
               setOldAnalysis(reading)
               if (data.basis_version !== base?.basis_version) setConflict(data)
@@ -1709,6 +1715,7 @@ function ChapterEditor({
 
   const createChapter = useCallback(async (enter: boolean, recovering = false): Promise<boolean> => {
     if (!canWrite() || !onCreate || actionsLoading || analysisBusy) return false
+    if (hasReasons) { setSaveError(uiText('决定理由尚未采用，请先采用或清空。')); return false }
     if (!pending && !chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
     if (recovering && !pending) return false
     setSaving(true); setSaveError('')
@@ -1786,7 +1793,7 @@ function ChapterEditor({
     } finally {
       setSaving(false)
     }
-  }, [actionsLoading, analysisBusy, canWrite, chapterTitle, classifications, condensedText, draftKey,
+  }, [hasReasons, actionsLoading, analysisBusy, canWrite, chapterTitle, classifications, condensedText, draftKey,
     explanations, identities, roleDraft, identityDraft, relationDrafts, input, onCreate, pending, prefix, projectId, rawText,
     readLatest, receipt, takeoverReceipt, uiText])
 
@@ -2096,15 +2103,15 @@ function ChapterEditor({
     setConflict(undefined)
     setSaveError('')
   }
-  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: ownership.editable && open && !loadError && !leaving && (reviewExit || !!conflict || (needsDraft && !protectedLocally)),
+  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: ownership.editable && open && !loadError && !leaving && (hasReasons || reviewExit || !!conflict || (needsDraft && !protectedLocally)),
     exitLabels: {
       title: uiText("有未保存的修改"), cancel: uiText("取消，继续编辑"), confirm: uiText("放弃修改并继续"),
       description: (conflict ? uiText("正式章节已更新，请先核对差异。") : "") +
         uiText("放弃将清除本稿的输入和本机暂存，不影响其他草稿或正式章节。"),
     },
-    keep: protectedLocally ? () => flushSync(() => setLeaving(true)) : undefined,
+    keep: protectedLocally && !hasReasons ? () => flushSync(() => setLeaving(true)) : undefined,
     busy: ownership.editable && (actionsLoading || submittingAnalysis) && !loading && !loadError,
-    saveBlockedReason: analysisBusy ? uiText("分析结束或取消生效后可保存") : undefined,
+    saveBlockedReason: hasReasons ? uiText('决定理由尚未采用，请先采用或清空。') : analysisBusy ? uiText("分析结束或取消生效后可保存") : undefined,
     saveWarning: ideaWarning ?? impact, save: async () => {
       const saved = await (creating ? createChapter(false) : handleSave(true))
       // 先解除主动放弃触发的确认，否则随后的路由退出会再次拦截。
@@ -2580,7 +2587,7 @@ function ChapterEditor({
             </section>
             {understanding && <SourceClassifications
               relationActions={{
-                unsubmitted, drafts: relationDrafts,
+                unsubmitted, updateReasons: next => { if (canWrite()) updateReasons(next) }, drafts: relationDrafts,
                 stage: next => { if (canWrite()) setRelationDrafts(next) },
                 disabled: !ownership.editable || actionsLoading || analysisBusy || !!conflict || !!identityDraft || !!roleDraft || !!pending || previewRevision,
                 explain: row => { if (canWrite()) { setUnderstanding(false); addExplanation(row) } },
