@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.core.permissions import PermissionUnavailable
 from app.core.tenant_access import TenantAccess, TenantAsyncSession
-from app.models.approval import ApprovalRequest, ApprovalSubject
+from app.models.approval import ApprovalDecision, ApprovalRequest, ApprovalSubject
 from app.services.generation_canvas.store import CanvasStore
 from app.services.studio.project_access import require_project
 from app.services.task_claim import scheduler_session
@@ -22,19 +22,29 @@ async def recover_approval(sessions, tenant_id, user_id, identities, policy):
     if not tenant_id or not user_id:
         return None
     if identities is None:
-        access = sessions.kw.get('access')
-        if not access:
-            raise MissingIdentity
-        principal = access.principal
-    else:
-        try:
-            principal = await identities.resolve(tenant_id=tenant_id, user_id=user_id)
-        except (MissingIdentity, InvalidMembership, UnknownUser):
-            return None
-        access = TenantAccess(principal, sessions.kw['bind'], policy=policy, identity_provider=identities)
+        raise MissingIdentity
+    if policy is None:
+        raise PermissionUnavailable
+    try:
+        principal = await identities.resolve(tenant_id=tenant_id, user_id=user_id)
+    except (MissingIdentity, InvalidMembership, UnknownUser):
+        return None
     if principal.membership.tenant_id != tenant_id or principal.user.user_id != user_id:
         return None
-    return access
+    return TenantAccess(principal, sessions.kw['bind'], policy=policy, identity_provider=identities)
+
+
+async def denied_decisions(db, request_id, canvas_id):
+    """无成员资格时仅核对原画布的决定编号及分组，用于关闭执行回执。"""
+    rows = (await db.execute(select(
+        ApprovalSubject.active_request_id, ApprovalRequest.group_states,
+        ApprovalDecision.id, ApprovalDecision.action, ApprovalDecision.group_ids,
+    ).select_from(ApprovalRequest).join(ApprovalSubject, ApprovalSubject.id == ApprovalRequest.subject_id)
+     .outerjoin(ApprovalDecision, ApprovalRequest.id == ApprovalDecision.request_id)
+     .where(ApprovalRequest.id == request_id, ApprovalSubject.scope_kind == 'canvas',
+            ApprovalSubject.scope_id == canvas_id))).all()
+    pending = bool(rows and rows[0].active_request_id == request_id and 'pending' in rows[0].group_states.values())
+    return [row for row in rows if row.id], pending
 
 
 async def advance_due_approvals(sessions, model, advance, now, limit, identities, policy):

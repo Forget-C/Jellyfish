@@ -13,7 +13,7 @@ from app.core.identity import (
 from app.core.permissions import PermissionPolicy, PermissionUnavailable
 from app.core.tenant_access import TenantAccess, TenantSession
 from app.models.directing import StoryboardDraft
-from app.models.generation_canvas import GenerationCanvas
+from app.models.generation_canvas import CanvasCheckReport, CanvasRunNode, GenerationCanvas
 from app.models.studio import Chapter, Project
 from app.services.studio.asset_task_access import ANALYSIS_TARGETS, SLOT_TARGETS
 from app.services.task_sources import resolve_task_sources
@@ -48,10 +48,15 @@ async def maintain_queue(sessions, *, restart: str | None = None):
                 await TaskService(queue).expire_tasks()
 
 
-async def _legacy_target(db, task_id):
-    """旧版未记操作来源。保留空值，只有原目标仍可定位时才沿用原请求。"""
-    task = await db.get(Task, task_id)
-    if not task or not task.target_id or not isinstance(task.input_snapshot, dict):
+async def _execution_target(db, task_id):
+    """任务列中的类型和编号只用于定位。新旧请求均核实真正目标，不能仅凭项目导航开始执行。"""
+    task = (await db.execute(select(
+        Task.id, Task.target_id, Task.target_type, Task.project_id, Task.created_at, Task.initiator_user_id,
+        Task.input_snapshot["task_public_metadata"].label("metadata"),
+        Task.input_snapshot["agent_request_id"].as_string().label("request_id"),
+        Task.input_snapshot["canvas_id"].as_string().label("canvas_id"),
+    ).where(Task.id == task_id))).one_or_none()
+    if not task or not task.target_id or not task.target_type:
         return False
     if task.project_id:
         project = await db.get(Project, task.project_id)
@@ -61,6 +66,9 @@ async def _legacy_target(db, task_id):
     if kind in SLOT_TARGETS or kind in ANALYSIS_TARGETS or kind == "experiment_session":
         # require_task_access 已逐项核实槽位、父资产、实验室及创建时间。
         return True
+    if kind.endswith("_image_slot"):
+        # 未登记的槽位没有可信的父资产映射，不能按普通导航解析。
+        return False
     if kind in {"storyboard_clues", "storyboard_notes", "storyboard_note_extraction", "storyboard_organization"}:
         return bool(await db.scalar(select(StoryboardDraft.id).join(Chapter).where(
             StoryboardDraft.id == task.target_id, Chapter.project_id == task.project_id,
@@ -68,16 +76,19 @@ async def _legacy_target(db, task_id):
         )))
     if kind in {"text_simplification", "text_consistency_check", "text_optimization"} and not task.project_id:
         # 独立文本入口以请求号为目标，不能把缺项目导航的新建稿当成独立请求。
-        metadata = task.input_snapshot.get("task_public_metadata") or {}
+        metadata = task.metadata or {}
         return (isinstance(metadata, dict) and not metadata.get("project_id") and not metadata.get("draft_id")
-                and task.input_snapshot.get("agent_request_id") == task.target_id)
-    return await _legacy_source(db, task)
+                and task.request_id == task.target_id)
+    return await _execution_source(db, task)
 
 
-async def _legacy_source(db, task):
+async def _execution_source(db, task):
     """沿现有任务来源复核项目、章节、草稿及画布，不按相同标题恢复。"""
-    if task.target_type == "canvas_processor":
-        canvas_id = task.input_snapshot.get("canvas_id")
+    if task.target_type in {"canvas_node", "canvas_check_report"}:
+        target = CanvasRunNode if task.target_type == "canvas_node" else CanvasCheckReport
+        canvas_id = await db.scalar(select(target.canvas_id).where(target.id == task.target_id))
+    elif task.target_type == "canvas_processor":
+        canvas_id = task.canvas_id
     else:
         source = (await resolve_task_sources(db, [task])).get(task.id)
         if not source or source.project_id != task.project_id or source.kind in {
@@ -87,10 +98,10 @@ async def _legacy_source(db, task):
             chapter = await db.get(Chapter, source.chapter_id)
             if not chapter or chapter.project_id != task.project_id or chapter.created_at > task.created_at:
                 return False
-        if source.kind != "generation_canvas":
-            return bool(task.project_id)
-        canvas_id = source.canvas_id
-    canvas = await db.get(GenerationCanvas, canvas_id) if canvas_id else None
+        return bool(task.project_id)
+    canvas = (await db.execute(select(
+        GenerationCanvas.project_id, GenerationCanvas.created_at, GenerationCanvas.owner_user_id,
+    ).where(GenerationCanvas.id == canvas_id))).one_or_none()
     return bool(canvas and canvas.project_id == task.project_id and canvas.created_at <= task.created_at
                 and (task.project_id or canvas.owner_user_id == task.initiator_user_id))
 
@@ -120,10 +131,11 @@ class TaskClaim:
         if (principal.membership.tenant_id != self.tenant_id or
                 principal.user.user_id != owner.initiator_user_id):
             raise InvalidMembership
-        access = TenantAccess(principal, self.engine, policy=policy, execution=(self.task_id, self.worker_id))
+        access = TenantAccess(principal, self.engine, policy=policy, identity_provider=identities,
+                              execution=(self.task_id, self.worker_id))
         async with access.session() as db:
             await require_task_access(db, owner.project_id, task_id=self.task_id)
-            if owner.is_legacy and not await _legacy_target(db, self.task_id):
+            if not await _execution_target(db, self.task_id):
                 raise InvalidMembership
             if owner.target_type == "chapter_idea" and (
                 not owner.project_id or not owner.target_id or await db.scalar(select(Chapter.id).where(Chapter.id == owner.target_id))

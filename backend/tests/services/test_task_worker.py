@@ -310,7 +310,10 @@ async def test_cancelled_script_retains_capacity_until_thread_finishes(monkeypat
         monkeypatch.setattr(worker, "_execute", execute)
         try:
             async with sessions.begin() as db:
-                queued_id = (await TaskService(db).submit(kind="text_chat", snapshot={})).id
+                db.add(ExperimentSession(id="queued", lab_type="text", owner_user_id=db.access.principal.user.user_id))
+                await db.flush()
+                queued_id = (await TaskService(db).submit(kind="text_chat", snapshot={},
+                                                         target_type="experiment_session", target_id="queued")).id
             task = SimpleNamespace(id="blocked-script", kind="script_extract")
             job = asyncio.create_task(worker._run_script(task, None, {}, stopped))
             await asyncio.wait_for(started.wait(), 1)
@@ -513,7 +516,10 @@ async def test_worker_keeps_remote_cancellation_separate_from_local_stop(provide
             db.add(Provider(id="test", provider_key=provider_key, name=provider_key, api_key="test-key", base_url="https://provider.invalid"))
             await db.flush()
             service = TaskService(db)
-            task = await service.submit(kind="video_generation", execution_mode="remote", snapshot={
+            db.add(ExperimentSession(id="video", lab_type="video", owner_user_id=db.access.principal.user.user_id))
+            await db.flush()
+            task = await service.submit(kind="video_generation", execution_mode="remote",
+                                        target_type="experiment_session", target_id="video", snapshot={
                 "execution_config": {"provider_key": provider_key, "provider_id": "test", "model_name": "test",
                                      "base_url": "https://provider.invalid", "runtime_model_id": "model"},
             })

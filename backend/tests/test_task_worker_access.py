@@ -327,3 +327,24 @@ async def test_temporary_failure_rechecks_delivery_without_repeating_request(eng
             restored.set()
             await job
             worker.text_pool.shutdown()
+
+
+@pytest.mark.parametrize("target_type", [None, "missing_image_slot", "unknown"])
+async def test_worker_rejects_missing_target_before_loading_model(engine, target_type):
+    """未完成归属的任务不能使用后台执行者的会话补齐业务目标。"""
+    from app.models.task import Task
+    from app.services.task_service import TaskService
+
+    async with shared(engine) as (a, _):
+        async with a.session() as db, db.begin():
+            task = await TaskService(db).submit(kind="text_chat", snapshot={}, target_type=target_type,
+                                                target_id="unknown" if target_type else None)
+        worker = TaskWorker(async_sessionmaker(engine, expire_on_commit=False), identity_provider=Members(a), policy=Policy())
+        try:
+            await drain(worker)
+            async with a.session() as db:
+                row = await db.get(Task, task.id)
+                assert row.error_code == "task_access_denied"
+                assert row.started_at is None
+        finally:
+            worker.text_pool.shutdown()

@@ -5,10 +5,11 @@ from typing import Literal
 
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
-from app.services.generation_canvas.approval_access import advance_due_approvals, authorized_canvas
+from app.services.generation_canvas.approval_access import advance_due_approvals, authorized_canvas, denied_decisions
 from app.models.canvas_edit_approval import CanvasEditApprovalExecution, CanvasEditApprovalSnapshot
 from app.schemas.generation_canvas import CanvasDiagnostic
 from app.services.approval import (
@@ -106,7 +107,7 @@ class CanvasEditApprovals:
 
 
 async def advance_approved_canvas_edits(sessions: async_sessionmaker[AsyncSession], *, limit: int = 16,
-                                               identities=None, policy=None) -> None:
+                                               identities, policy) -> None:
     """每轮从到期申请中执行少量获批改动，待人工决定的申请轮流复查。"""
     await advance_due_approvals(sessions, CanvasEditApprovalSnapshot, _advance, _utcnow(), limit, identities, policy)
 
@@ -132,8 +133,23 @@ async def _advance(db: AsyncSession, request_id: str, canvas_id: str, project_id
                    now: datetime, *, force: bool = False, denied=False) -> bool:
     # Keep the same lock order as document saves that also update workflow state.
     canvas = None if denied else await authorized_canvas(db, project_id, canvas_id, 'update')
-    snapshot = await db.get(CanvasEditApprovalSnapshot, request_id, with_for_update=True, populate_existing=True)
+    snapshot = await db.get(CanvasEditApprovalSnapshot, request_id, with_for_update=True, populate_existing=True,
+                           options=[defer(CanvasEditApprovalSnapshot.plan, raiseload=True)] if denied else None)
     if not snapshot or snapshot.next_scan_at is None or (not force and snapshot.next_scan_at > now):
+        return False
+    if denied:
+        decisions, pending = await denied_decisions(db, request_id, canvas_id)
+        for decision in decisions:
+            if decision.action != 'approve':
+                continue
+            for group in decision.group_ids:
+                key = CanvasStore.command_digest({'group': group})
+                if not await db.get(CanvasEditApprovalExecution, (decision.id, key)):
+                    failed = CanvasEditExecutionReceipt(request_id=request_id, decision_id=decision.id,
+                                                        group_id=group, state='failed')
+                    db.add(CanvasEditApprovalExecution(request_id=request_id, decision_id=decision.id,
+                        group_key=key, group_id=group, receipt=failed.model_dump(mode='json')))
+        snapshot.next_scan_at = now + WAIT_FOR_DECISION if pending else None
         return False
     access = ApprovalAccess(scope=_scope(canvas_id), actor_id='canvas-edit-worker', permissions={'read'}, source='service')
     approvals = ApprovalService(db)

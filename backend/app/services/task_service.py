@@ -12,7 +12,7 @@ from time import time_ns
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import LargeBinary, cast, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -354,6 +354,7 @@ class TaskService:
         """只允许接管刚才核实的同一远端执行。"""
         taken = await self.db.execute(update(Task).where(
             Task.id == task_id, Task.status == TaskStatus.running, Task.worker_instance_id == previous,
+            cast(Task.initiator_user_id, LargeBinary) == request_initiator(self.db).encode(),
             Task.execution_mode == TaskExecutionMode.remote,
         ).values(worker_instance_id=worker_id))
         return bool(taken.rowcount)
@@ -364,6 +365,7 @@ class TaskService:
         now = utcnow()
         result = await self.db.execute(
             update(Task).where(
+                cast(Task.initiator_user_id, LargeBinary) == request_initiator(self.db).encode(),
                 Task.id == task_id, Task.status == TaskStatus.queued, Task.stage.not_in(WAITING_TASK_STAGES),
                 Task.worker_instance_id == (worker_id if reserved else None),
                 Task.cancel_requested_at.is_(None),
@@ -380,18 +382,6 @@ class TaskService:
             await self._sync_target(row)
             await self.db.flush()
         return bool(result.rowcount)
-
-    async def claim_next(self, *, worker_id: str, kinds: Sequence[str], timeout_seconds: int = 1800) -> Task | None:
-        """有容量时才从相应任务类型领取一条，行锁在短事务提交后释放。"""
-        row = await self.db.scalar(select(Task).where(
-            Task.status == TaskStatus.queued, Task.worker_instance_id.is_(None), Task.kind.in_(kinds), Task.stage.not_in(WAITING_TASK_STAGES),
-            Task.cancel_requested_at.is_(None),
-            or_(Task.deadline_at.is_(None), Task.deadline_at > utcnow()),
-        ).order_by(Task.created_at, Task.id).limit(1).with_for_update(skip_locked=True))
-        if row is None or not await self.claim(row.id, worker_id=worker_id, timeout_seconds=timeout_seconds):
-            return None
-        await self.db.refresh(row)
-        return row
 
     async def record_submission(
         self, task_id: str, *, provider_task_id: str | None, tracking_seconds: int = 86400,

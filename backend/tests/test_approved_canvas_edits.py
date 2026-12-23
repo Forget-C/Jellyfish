@@ -7,6 +7,9 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.api.identity import get_identity_provider
+from app.api.permissions import get_permission_policy
+from app.core.identity import InvalidMembership, MissingIdentity
 from app.schemas.generation_canvas import CanvasCreate, CanvasSave, TextContentCard
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalScope, ApprovalService
 from app.services.generation_canvas.approved_edits import CanvasEditApprovals, advance_approved_canvas_edits
@@ -18,7 +21,8 @@ from tests.services.test_task_mysql import isolated_database_url
 
 
 @pytest.mark.asyncio
-async def test_worker_restarts_after_approval_and_recovers_original_receipt(tmp_path):
+@pytest.mark.parametrize('revoked', [True, False])
+async def test_worker_restarts_after_approval_and_recovers_original_receipt(tmp_path, revoked):
     async with database(tmp_path) as sessions:
         sessions = await workbench_sessions(sessions)
         async with sessions.begin() as db:
@@ -38,7 +42,18 @@ async def test_worker_restarts_after_approval_and_recovers_original_receipt(tmp_
                                              action='approve', idempotency_key='approve-first')
             assert not await CanvasEditApprovals(db).read_receipts(access, decision.id)
 
-        worker = TaskWorker(sessions)
+        # 受理时的业务会话不能代替后台恢复时重核原成员。
+        with pytest.raises(MissingIdentity):
+            await advance_approved_canvas_edits(sessions, identities=None, policy=get_permission_policy())
+        async with sessions() as db:
+            assert not await CanvasEditApprovals(db).read_receipts(access, decision.id)
+            assert (await free_canvas_lifecycle(db).read(canvas.id)).revision == canvas.revision
+
+        class Removed:
+            async def resolve(self, **binding):
+                raise InvalidMembership
+
+        worker = TaskWorker(sessions, identity_provider=Removed() if revoked else get_identity_provider())
         try:
             await worker.tick()
         finally:
@@ -47,7 +62,7 @@ async def test_worker_restarts_after_approval_and_recovers_original_receipt(tmp_
             edits = CanvasEditApprovals(db)
             assert await edits.read_snapshot(access, request.id) == plan
             result, = await edits.read_receipts(access, decision.id)
-            assert result.group_id == 'first' and result.state == 'applied'
+            assert result.group_id == 'first' and result.state == ('failed' if revoked else 'applied')
 
         restarted_worker = TaskWorker(sessions)
         try:
@@ -59,8 +74,8 @@ async def test_worker_restarts_after_approval_and_recovers_original_receipt(tmp_
             status = await approval.read(access, request.id)
             assert status.group_states == {'first': 'approved', 'second': 'pending'}
             stored = await free_canvas_lifecycle(db).read(canvas.id)
-            assert [card.id for card in stored.document.cards] == ['first-shot']
-            assert stored.revision == canvas.revision + 1
+            assert [card.id for card in stored.document.cards] == ([] if revoked else ['first-shot'])
+            assert stored.revision == canvas.revision + (0 if revoked else 1)
             assert await CanvasEditApprovals(db).read_receipts(access, decision.id) == (result,)
 
 
@@ -91,8 +106,8 @@ async def test_stale_source_keeps_original_decision_and_other_approved_group_exe
             current.document.cards[0].text = '晴天'
             await edits.save(canvas.id, CanvasSave(request_id='editor', expected_revision=current.revision,
                                                    document=current.document.model_dump(mode='json')))
-        await advance_approved_canvas_edits(sessions)
-        await advance_approved_canvas_edits(sessions)
+        await advance_approved_canvas_edits(sessions, identities=get_identity_provider(), policy=get_permission_policy())
+        await advance_approved_canvas_edits(sessions, identities=get_identity_provider(), policy=get_permission_policy())
         async with sessions.begin() as db:
             approvals = CanvasEditApprovals(db)
             stale, applied = await approvals.read_receipts(access, decision.id)
@@ -113,7 +128,7 @@ async def test_stale_source_keeps_original_decision_and_other_approved_group_exe
                 supersedes_request_id=request.id, idempotency_key='submit-v2')
             confirmed = await ApprovalService(db).decide(access, replacement.id, version='v2',
                 group_ids=('based-on-source',), action='approve', idempotency_key='approve-v2')
-        await advance_approved_canvas_edits(sessions)
+        await advance_approved_canvas_edits(sessions, identities=get_identity_provider(), policy=get_permission_policy())
         async with sessions() as db:
             assert (await CanvasEditApprovals(db).read_receipts(access, confirmed.id))[0].state == 'applied'
             assert (await CanvasEditApprovals(db).read_receipts(access, decision.id))[0] == stale
@@ -140,7 +155,7 @@ async def test_canvas_deletion_waits_for_approved_edit_and_preserves_its_receipt
                 await lifecycle.delete(canvas.id, expected_revision=canvas.revision)
             assert refused.value.status_code == 409
             assert refused.value.detail['code'] == 'CANVAS_APPROVED_EDIT_PENDING'
-        await advance_approved_canvas_edits(sessions)
+        await advance_approved_canvas_edits(sessions, identities=get_identity_provider(), policy=get_permission_policy())
         async with sessions.begin() as db:
             lifecycle = free_canvas_lifecycle(db)
             current = await lifecycle.read(canvas.id)
@@ -175,14 +190,17 @@ async def test_mysql_concurrent_workers_execute_group_at_most_once():
                                                             idempotency_key='submit')
             decision = await ApprovalService(db).decide(access, request.id, version='v1', group_ids=('first',),
                                                         action='approve', idempotency_key='approve')
-        await asyncio.gather(advance_approved_canvas_edits(sessions), advance_approved_canvas_edits(sessions))
+        await asyncio.gather(
+            advance_approved_canvas_edits(sessions, identities=get_identity_provider(), policy=get_permission_policy()),
+            advance_approved_canvas_edits(sessions, identities=get_identity_provider(), policy=get_permission_policy()),
+        )
         async with sessions() as db:
             lifecycle = free_canvas_lifecycle(db)
             assert (await lifecycle.read(canvas.id)).revision == canvas.revision + 1
             result, = await CanvasEditApprovals(db).read_receipts(access, decision.id)
             assert result.group_id == 'first' and result.state == 'applied'
             assert (await ApprovalService(db).read(access, request.id)).group_states['second'] == 'pending'
-        await advance_approved_canvas_edits(sessions)
+        await advance_approved_canvas_edits(sessions, identities=get_identity_provider(), policy=get_permission_policy())
         async with sessions() as db:
             assert await CanvasEditApprovals(db).read_receipts(access, decision.id) == (result,)
     finally:

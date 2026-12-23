@@ -5,6 +5,8 @@ import json
 import httpx
 import pytest
 
+from app.api.identity import get_identity_provider
+from app.api.permissions import get_permission_policy
 from app.models.canvas_assistant import (
     CanvasAssistantPreview, CanvasAssistantQueuedMessage, CanvasAssistantSession, CanvasAssistantTurn,
 )
@@ -252,7 +254,7 @@ async def test_reset_waits_for_approved_edits_and_retires_undecided_groups(canva
     refused = await canvas_client.post(session + '/reset')
     assert refused.status_code == 409, refused.text
     assert refused.json()['detail']['code'] == 'CANVAS_APPROVED_EDIT_PENDING'
-    await advance_approved_canvas_edits(canvas_client.canvas_sessions)
+    await advance_approved_canvas_edits(canvas_client.canvas_sessions, identities=get_identity_provider(), policy=get_permission_policy())
     result = await canvas_client.post(session + '/reset')
     assert result.is_success, result.text
     document = (await canvas_client.get(url)).json()['data']['document']

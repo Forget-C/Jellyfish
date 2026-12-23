@@ -219,3 +219,20 @@ async def test_same_request_concurrent_admission(engine):
         first, second = await asyncio.gather(submit(owner, body), submit(owner, body))
         assert first.task_id == second.task_id
         assert first.reused != second.reused
+
+
+async def test_claim_needs_original_member_or_explicit_scheduler_restoration(engine):
+    from app.core.permissions import PermissionUnavailable
+    from app.services.task_claim import scheduler_session
+    from app.services.task_service import TaskService
+
+    async with shared(engine) as (tenant, _):
+        owner = replace(tenant, policy=Policy())
+        receipt = await submit(owner, await setup_idea(owner, uuid4().hex))
+        async with colleague(owner).session() as db, db.begin():
+            assert not await TaskService(db).claim(receipt.task_id, worker_id="other")
+        async with scheduler_session(engine, owner.principal.membership.tenant_id) as db, db.begin():
+            with pytest.raises(PermissionUnavailable):
+                await TaskService(db).claim(receipt.task_id, worker_id="scheduler")
+        async with owner.session() as db, db.begin():
+            assert await TaskService(db).claim(receipt.task_id, worker_id="owner")

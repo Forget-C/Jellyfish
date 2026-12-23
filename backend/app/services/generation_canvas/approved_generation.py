@@ -6,10 +6,11 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.contracts.task import OperationSource
-from app.services.generation_canvas.approval_access import advance_due_approvals, authorized_canvas
+from app.services.generation_canvas.approval_access import advance_due_approvals, authorized_canvas, denied_decisions
 from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.models.generation_canvas import CanvasPreview
 from app.models.task import Task
@@ -238,7 +239,7 @@ class CanvasGenerationApprovals:
 
 
 async def advance_approved_canvas_generations(sessions: async_sessionmaker[AsyncSession], *, limit: int = 16,
-                                               identities=None, policy=None) -> None:
+                                               identities, policy) -> None:
     """小批次接续已存在的申请，每个已授权的原请求最多受理一次。"""
     await advance_due_approvals(sessions, CanvasGenerationApproval, _advance, utcnow(), limit, identities, policy)
 
@@ -246,8 +247,20 @@ async def advance_approved_canvas_generations(sessions: async_sessionmaker[Async
 async def _advance(db: AsyncSession, request_id: str, canvas_id: str, project_id: str | None,
                    now: datetime, *, denied=False) -> None:
     exists = not denied and await authorized_canvas(db, project_id, canvas_id, 'execute')
-    entry = await db.get(CanvasGenerationApproval, request_id, with_for_update=True, populate_existing=True)
+    entry = await db.get(CanvasGenerationApproval, request_id, with_for_update=True, populate_existing=True,
+                           options=[defer(CanvasGenerationApproval.preview, raiseload=True)] if denied else None)
     if entry is None or entry.next_scan_at is None or entry.next_scan_at > now:
+        return
+    if denied:
+        # 调度维护不能调用审批业务服务；已受理的工作保留其原回执。
+        decisions, pending = await denied_decisions(db, request_id, canvas_id)
+        if decisions:
+            decision, = decisions
+            entry.decision_id, entry.next_scan_at = decision.id, None
+            if not entry.admission:
+                entry.state = 'rejected' if decision.action == 'reject' else 'failed'
+        else:
+            entry.next_scan_at = now + _RECHECK if pending else None
         return
     access = ApprovalAccess(scope=_scope(canvas_id), actor_id='canvas-generation-worker',
                             permissions={'read'}, source='service')

@@ -175,7 +175,7 @@ async def read_generation(db: AsyncSession, canvas_id: str, source_id: str) -> C
         omitted_parameters=shown_input.get('omitted_parameters', []))
 
 
-async def publish_generation_changes(sessions, *, identities=None, policy=None):
+async def publish_generation_changes(sessions, *, identities, policy):
     """Publish durable Worker receipts once, including completion after browser exit."""
     async with sessions() as db:
         rows = list(await db.execute(select(

@@ -16,7 +16,7 @@ Vidu 的 `created`、`queueing`、`processing` 均属于远端处理中，继续
 
 | 生命周期操作 | 维护方法 |
 | --- | --- |
-| 创建与领取 | submit、claim / claim_next |
+| 创建与领取 | submit、reserve_claim、TaskClaim.recover、claim / claim_poll |
 | 登记供应商 ID | record_submission |
 | 保存轮询观察 | record_poll_result |
 | 更新进度 | report_progress |
