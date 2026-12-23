@@ -35,6 +35,7 @@ import type { ApiResponse_list_CanvasCheckReportRead__ } from '../models/ApiResp
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_CanvasSummary__ } from '../models/ApiResponse_PaginatedData_CanvasSummary__';
 import type { ApiResponse_Union_CanvasDraftSaved__NoneType__ } from '../models/ApiResponse_Union_CanvasDraftSaved__NoneType__';
+import type { ApiResponse_Union_CanvasRunAccepted__NoneType__ } from '../models/ApiResponse_Union_CanvasRunAccepted__NoneType__';
 import type { ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__ } from '../models/ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__';
 import type { CanvasAssistantApprovalSetting } from '../models/CanvasAssistantApprovalSetting';
 import type { CanvasAssistantModelSelection } from '../models/CanvasAssistantModelSelection';
@@ -697,6 +698,38 @@ export class StudioGenerationCanvasesService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Canvas Run Receipt
+     * 只读核对本人原运行命令，查无回执时不会受理或重新生成。
+     * @returns ApiResponse_Union_CanvasRunAccepted__NoneType__ Successful Response
+     * @throws ApiError
+     */
+    public static canvasRunReceipt({
+        canvasId,
+        requestBody,
+        projectId = '',
+    }: {
+        canvasId: string,
+        requestBody: CanvasRunSubmit,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_Union_CanvasRunAccepted__NoneType__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/run-receipt',
+            path: {
+                'canvas_id': canvasId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                409: `Conflict`,
                 422: `Validation Error`,
             },
         });

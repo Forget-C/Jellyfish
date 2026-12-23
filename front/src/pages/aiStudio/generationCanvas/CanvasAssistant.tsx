@@ -24,7 +24,7 @@ import { AssistantConfirmationResult } from './AssistantConfirmationResult'
 import type { ConfirmationFeedbackState, SubmitConfirmationFeedback } from './AssistantConfirmationOptions'
 import type { ConflictBatchSelection, ConflictReviewScope } from './AssistantWriteConflicts'
 import { readConflictSubmission, writeConflictSubmission, type ConflictSubmission } from './assistantConflictSubmission'
-import { clearRetiredConfirmationDrafts, writeConfirmationDraft } from './assistantConfirmationDraft'
+import { clearRetiredConfirmationDrafts, reviewKey, writeConfirmationDraft } from './assistantConfirmationDraft'
 import { AssistantLayout } from './AssistantLayout'
 import type { AssistantLayoutOutcome } from './assistantLayoutEditor'
 import { AssistantGeneration } from './AssistantGeneration'
@@ -307,7 +307,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
     if (previous?.canvasId === canvasId && previous.generation === conversationGeneration) return
     if (conversationGeneration) {
       const turnIds = snapshot.turns.map(turn => turn.request_id)
-      clearRetiredConfirmationDrafts(canvasId, turnIds)
+      clearRetiredConfirmationDrafts(projectId, canvasId, turnIds)
       onConversationReset(conversationGeneration, turnIds)
     }
     if (previous?.canvasId !== canvasId) return
@@ -573,7 +573,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
         if (!isCurrentConversation()) return
         if (accepted) {
           completedSubmissions.current.add(recoverApproval.submissionId)
-          writeConfirmationDraft('jellyfish:assistant-card-review:' + canvasId + ':' + recoverApproval.sourceId + ':forward',
+          writeConfirmationDraft(reviewKey(projectId, canvasId, 'card', recoverApproval.sourceId) + ':forward',
             { choices: {}, reviewed: [] })
           approvalBatch?.complete()
           setApprovalBatch(undefined)
@@ -581,12 +581,17 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
         }
       } else if (attempt) {
         const { sourceId, requestBody } = attempt
-        const { data } = await chatClient.canvasDecide({ canvasId, projectId, sourceId, xConversationGeneration: conversationGeneration, requestBody })
-        accepted = !!data && await refresh() && !data.confirmation_in_progress
+        const params = { canvasId, projectId, sourceId, xConversationGeneration: conversationGeneration, requestBody }
+        const submitted = recoveryBatch && (await chatClient.canvasConfirmationReceipt(params)).data
+        if (submitted) accepted = await refresh()
+        else {
+          const { data } = await chatClient.canvasDecide(params)
+          accepted = !!data && await refresh() && !data.confirmation_in_progress
+        }
         if (!isCurrentConversation()) return
         if (accepted) {
           completedSubmissions.current.add(requestBody.decision_id)
-          writeConfirmationDraft('jellyfish:assistant-conflict-review:' + canvasId + ':' + sourceId + ':forward',
+          writeConfirmationDraft(reviewKey(projectId, canvasId, 'conflict', sourceId) + ':forward',
             { choices: {}, reviewed: [] })
           writeConflictSubmission(canvasId, projectId)
           setRecoveryBatch(undefined)
@@ -616,7 +621,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
       if (!isCurrentConversation()) return
       if (attempt && error instanceof ApiError && [403, 404, 409, 422].includes(error.status)) {
         completedSubmissions.current.add(attempt.requestBody.decision_id)
-        writeConfirmationDraft('jellyfish:assistant-conflict-review:' + canvasId + ':' + attempt.sourceId + ':forward',
+        writeConfirmationDraft(reviewKey(projectId, canvasId, 'conflict', attempt.sourceId) + ':forward',
           { choices: {}, reviewed: [] })
         writeConflictSubmission(canvasId, projectId)
         setRecoveryBatch(undefined)
@@ -926,7 +931,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
     return <section aria-label={uiText('重新预演审批')}>
       <AssistantEditGroups groups={entries.map(([id, { group }]) => ({ ...group, id }))} undone={[]}
         placement={decisionPlacement('preview:' + turn.request_id, true)}
-        reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}
+        reviewStorageKey={reviewKey(projectId, canvasId, 'card', turn.request_id)}
         cardTitles={cardTitles}
         current={() => readDraft().draft} editDisabled={approvalDisabled || sending}
         feedbackState={feedbackState} onFeedback={(cardId, groupIds, text, requestId) => submitConfirmationFeedback({ card_id: cardId,
@@ -1141,7 +1146,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
           {proposalActions(turn)}
           {previewBatches.has(turn.request_id) ? null : turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
             placement={decisionPlacement('approval:' + turn.request_id, true)}
-            reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}
+            reviewStorageKey={reviewKey(projectId, canvasId, 'card', turn.request_id)}
             onReviewScopeChange={scope => {
               if (scope) cardReviewScopes.current.set(turn.request_id, scope)
               else cardReviewScopes.current.delete(turn.request_id)
@@ -1155,7 +1160,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
             editDisabled={approvalDisabled || sending && !activeRequestId} /> : turn.proposal && <AssistantProposal proposal={turn.proposal} undone={assistantUndone.includes(turn.request_id + ':')} current={() => readDraft().draft} editDisabled={approvalDisabled || sending && !activeRequestId}
             placement={turn.approval_audit?.some(entry => entry.outcome !== 'manual_required')
               ? undefined : decisionPlacement('approval:' + turn.request_id, true)}
-            reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id + ':legacy'}
+            reviewStorageKey={reviewKey(projectId, canvasId, 'card', turn.request_id) + ':legacy'}
             feedbackState={feedbackState} onFeedback={(text, requestId) => submitConfirmationFeedback({ card_id: turn.proposal!.card_id,
               groups: [{ source_id: turn.request_id }] }, text, requestId)}
             revise={async text => { await send(reviseCardMessage(turn, turn.proposal!.card_id, text)) }} decide={async action => {

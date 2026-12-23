@@ -1,3 +1,4 @@
+import { canvasDraftKey, readCanvasItem, storeCanvasItem } from './canvasDraft'
 import type { CanvasAssistantConflictConfirmationChoice, CanvasAssistantProposalDecision } from '../../../services/generated'
 
 type ConflictBatchBody = CanvasAssistantProposalDecision & {
@@ -15,12 +16,14 @@ export type ConflictSubmission = {
 }
 
 function key(canvasId: string, projectId: string) {
-  return 'jellyfish:assistant-conflict-submission:' + JSON.stringify([projectId, canvasId])
+  return canvasDraftKey(projectId, canvasId, 'assistant-conflict-submission')
 }
 
 export function readConflictSubmission(canvasId: string, projectId: string): ConflictSubmission | undefined {
   try {
-    const value = JSON.parse(localStorage.getItem(key(canvasId, projectId)) ?? 'null')
+    const value = readCanvasItem<ConflictSubmission & { rejected?: boolean }>(key(canvasId, projectId),
+      'jellyfish:assistant-conflict-submission:' + JSON.stringify([projectId, canvasId]), item =>
+        !item?.rejected && typeof item?.sourceId === 'string' && !!item.requestBody)
     const body = value?.requestBody
     if (!value?.rejected && typeof value?.sourceId === 'string' && (body?.action === 'resolve_conflicts' || body?.action === 'repreview_conflicts')
       && typeof body.decision_id === 'string' && Number.isSafeInteger(body.expected_revision)
@@ -34,7 +37,6 @@ export function readConflictSubmission(canvasId: string, projectId: string): Con
 export function writeConflictSubmission(canvasId: string, projectId: string, submission?: ConflictSubmission) {
   try {
     const storageKey = key(canvasId, projectId)
-    if (submission) localStorage.setItem(storageKey, JSON.stringify(submission))
-    else localStorage.removeItem(storageKey)
+    storeCanvasItem(storageKey, submission)
   } catch { /* Keep the current submission in memory. */ }
 }

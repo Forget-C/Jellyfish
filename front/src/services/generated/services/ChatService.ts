@@ -12,6 +12,7 @@ import type { ApiResponse_ChatTurnReceipt_ } from '../models/ApiResponse_ChatTur
 import type { ApiResponse_LabChatSnapshot_ } from '../models/ApiResponse_LabChatSnapshot_';
 import type { ApiResponse_LabModels_ } from '../models/ApiResponse_LabModels_';
 import type { ApiResponse_TextLabRunStatus_ } from '../models/ApiResponse_TextLabRunStatus_';
+import type { ApiResponse_Union_list_str___NoneType__ } from '../models/ApiResponse_Union_list_str___NoneType__';
 import type { ArtifactAnswer } from '../models/ArtifactAnswer';
 import type { CanvasAssistantGenerationApproval } from '../models/CanvasAssistantGenerationApproval';
 import type { CanvasAssistantLayoutDecision } from '../models/CanvasAssistantLayoutDecision';
@@ -379,6 +380,45 @@ export class ChatService {
             query: {
                 'project_id': projectId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Confirmation Receipt
+     * 只读核实原审批批次是否已提交，不批准、续跑或重放任何选择。
+     * @returns ApiResponse_Union_list_str___NoneType__ Successful Response
+     * @throws ApiError
+     */
+    public static chatCanvasConfirmationReceipt({
+        canvasId,
+        sourceId,
+        requestBody,
+        projectId = '',
+        xConversationGeneration,
+    }: {
+        canvasId: string,
+        sourceId: string,
+        requestBody: CanvasAssistantProposalDecision,
+        projectId?: string,
+        xConversationGeneration?: number,
+    }): CancelablePromise<ApiResponse_Union_list_str___NoneType__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chat/sessions/canvas/{canvas_id}/confirmation-receipts/{source_id}',
+            path: {
+                'canvas_id': canvasId,
+                'source_id': sourceId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

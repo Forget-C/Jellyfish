@@ -23,7 +23,11 @@ export function useConfirmationBatch<Choice extends ChoiceWithFeedback, Group>({
   onReady: (batch: ReadyConfirmationBatch<Choice>) => void
 }) {
   const key = storageKey && storageKey + ':forward'
-  const [draft, setDraft] = useState(() => readConfirmationDraft<Choice>(key))
+  const [draft, setDraft] = useState(() => {
+    const saved = readConfirmationDraft<Choice>(key)
+    // 勾选完成仅是本机状态。重新打开须再次确认最后一项，已提交批次另查回执。
+    return saved.summary ? { ...saved, summary: false } : saved
+  })
   const presented = useRef(false)
   const { choices, reviewed, scope, summary, submissionId } = draft
   const groups = scope ? pendingGroups.filter(group => scope.includes(groupId(group))) : pendingGroups

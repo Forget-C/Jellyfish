@@ -178,10 +178,13 @@ export type { ApiResponse_UndoPreview_ } from './models/ApiResponse_UndoPreview_
 export type { ApiResponse_UndoReceipt_ } from './models/ApiResponse_UndoReceipt_';
 export type { ApiResponse_Union_ActorImageParametersRead__NoneType__ } from './models/ApiResponse_Union_ActorImageParametersRead__NoneType__';
 export type { ApiResponse_Union_CanvasDraftSaved__NoneType__ } from './models/ApiResponse_Union_CanvasDraftSaved__NoneType__';
+export type { ApiResponse_Union_CanvasRead__NoneType__ } from './models/ApiResponse_Union_CanvasRead__NoneType__';
+export type { ApiResponse_Union_CanvasRunAccepted__NoneType__ } from './models/ApiResponse_Union_CanvasRunAccepted__NoneType__';
 export type { ApiResponse_Union_CanvasSaved__NoneType__ } from './models/ApiResponse_Union_CanvasSaved__NoneType__';
 export type { ApiResponse_Union_ChapterRead__NoneType__ } from './models/ApiResponse_Union_ChapterRead__NoneType__';
 export type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from './models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 export type { ApiResponse_Union_DivisionSaved__NoneType__ } from './models/ApiResponse_Union_DivisionSaved__NoneType__';
+export type { ApiResponse_Union_list_str___NoneType__ } from './models/ApiResponse_Union_list_str___NoneType__';
 export type { ApiResponse_Union_ShootingCheckRead__NoneType__ } from './models/ApiResponse_Union_ShootingCheckRead__NoneType__';
 export type { ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__ } from './models/ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__';
 export type { ApiResponse_VideoGenerationOptionsRead_ } from './models/ApiResponse_VideoGenerationOptionsRead_';
