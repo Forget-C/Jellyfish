@@ -92,3 +92,21 @@ def retain(rows, spans, text):
             if start < stop and not row.get('needs_review') and text[start:stop].strip():
                 yield dict(row, id=f'auto-{start}-{stop}', start=start, end=stop, excerpt=text[start:stop])
             start = max(start, right)
+
+
+def withdrawal_conflict(state, reading):
+    """采用时再检查已确认身份和角色、提及、指代依赖，防止悬空引用。"""
+    removed = {row['id'] for row in reading.get('withdrawn', [])}
+    if not removed:
+        return False
+    protected = set(state.get('story_roles', {}))
+    for item in state.get('confirmations', []):
+        protected.add(item.get('owner'))
+        protected.update(item.get('candidates', []))
+    for row in state.get('source_mentions', []):
+        protected.update(candidate['target'] for candidate in row['candidates'])
+    for owner in [state, *state.get('identities', [])]:
+        for ref in owner.get('references', []):
+            for key in ('targets', 'excluded', 'candidates'):
+                protected.update(ref.get(key) or [])
+    return bool(removed & protected)

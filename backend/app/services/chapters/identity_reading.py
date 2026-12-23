@@ -79,10 +79,16 @@ class Comparison(Doubt):
     condition: str | None = Field(None, min_length=1)
 
 
+class Withdrawal(Citation):
+    """仅可指向本轮获准核对的旧自动身份。"""
+    previous: int = Field(ge=1)
+
+
 class Roster(BaseModel):
     """一次通读的候选清单。"""
     model_config = ConfigDict(extra='forbid')
     identities: list[Candidate]
+    withdrawn: list[Withdrawal] = []
     recheck: list[Recheck] = []
     comparisons: list[Comparison] = []
     empty: list[Citation] = []
@@ -130,10 +136,40 @@ def readable(inputs):
     return masked
 
 
+def previous_rows(inputs):
+    """只披露许可内、仍可定位的旧主出处。"""
+    return [row for row in inputs.prior.get('identity_reading', []) if not row.get('needs_review')
+            and covered(row, inputs.authorized) and inputs.raw_text[row['start']:row['end']] == row['excerpt']
+            and all(covered(c, inputs.authorized) for k in ('evidence', 'aliases', 'roles', 'role_questions')
+                    for c in row.get(k, []))]
+
+
 def verify_roster(inputs, spans, roster):
+    """撤回必须逐项举证，且不能在未决、重复或仍保留同一判断时撤回。"""
+    prior = previous_rows(inputs)
+    withdrawn = {}
+    if roster.withdrawn and (roster.questions or roster.recheck):
+        raise ValueError('存在未决问题时不能撤回')
+    for cite in roster.withdrawn:
+        row = prior[cite.previous - 1]
+        if (row['source'] != 'automatic' or row['id'] in withdrawn
+                or inputs.decisions or row.get('roles')
+                or any(m['start'] < row['end'] and row['start'] < m['end'] for m in inputs.identities)):
+            raise ValueError('不能撤回待核对或已有人工决定的身份')
+        withdrawn[row['id']] = dict(locate(inputs.raw_text, spans, cite), id=row['id'], name=row['name'])
+    kept = [row for row in prior if row['id'] not in withdrawn]
+    reading = _verify_remaining(inputs, spans, roster, kept)
+    if withdrawn:
+        if (not reading['complete'] or reading['questions']
+                or any(all(item[k] == old[k] for k in ('start', 'end', 'name'))
+                       for old in prior if old['id'] in withdrawn for item in reading['identities'])):
+            raise ValueError('撤回与核对结果冲突')
+        reading['withdrawn'] = list(withdrawn.values())
+    return reading
+
+
+def _verify_remaining(inputs, spans, roster, prior):
     """空清单逐单元说明，人工指定的必要身份不可用空结论覆盖。"""
-    prior = [row for row in inputs.prior.get('identity_reading', []) if not row.get('needs_review')
-             and covered(row, inputs.authorized) and inputs.raw_text[row['start']:row['end']] == row['excerpt']]
     questions = [locate(inputs.raw_text, spans, row) for row in roster.questions]
     if roster.comparisons and not roster.identities:
         raise ValueError('同异判断缺少身份')
@@ -222,6 +258,8 @@ def read_identities(llm, inputs):
     units = [dict(unit=i, text=inputs.raw_text[a:b]) for i, (a, b) in enumerate(spans, 1)]
     payload = dict(identities=inputs.identities, explanations=compact_explanations(inputs.explanations),
                    decisions=inputs.decisions, suggestion=inputs.suggestion)
+    if previous := previous_rows(inputs):
+        payload['previous'] = [{key: row[key] for key in ('name', 'start', 'end', 'excerpt')} for row in previous]
     clues = IdentityClues(llm, inputs, spans)
     system, schemas, ask = reading_agent(llm, inputs, 'identity-reading', clues)
     try:
@@ -230,6 +268,14 @@ def read_identities(llm, inputs):
         raise
     except (ValidationError, ValueError, IndexError) as error:
         raise DirectingOutputError('身份初判未完成，请检查类型、成立依据及原文出处') from error
+    # 未授权或无法定位的旧摘录只留作回查，不参与模型输入、候选分组或本次撤回。
+    visible = {row['id'] for row in previous_rows(inputs)}
+    for row in inputs.prior.get('identity_reading', []):
+        if row['id'] not in visible:
+            reading['identities'].append(dict(row, needs_review=True))
+            reading['complete'] = False
+            reading['questions'].append(dict(unit=row['unit'], excerpt=row['excerpt'], start=row['start'],
+                                             end=row['end'], needs_review=True, reason='旧出处已变化或超出授权，请重新核对'))
     reading.setdefault('corrections', [])
     reading.setdefault('rounds_used', rounds_used(llm.budget))
     reading.setdefault('end_reason', 'pending' if reading['questions'] else 'resolved')
@@ -291,7 +337,7 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
         if stop == cursor or remaining['requests'] < 2:
             raise DirectingOutputError('容量不足，身份分段阅读或首尾核对未完成')
         roster = Roster.model_validate_json(ask(dict(envelope, units=units[cursor:stop])))
-        if roster.recheck:
+        if roster.recheck or roster.withdrawn:
             raise ValueError("分段初判不能单独修正")
         citations = [*roster.identities, *roster.comparisons, *roster.empty, *roster.questions,
                      *(r for row in roster.identities for r in (*row.evidence, *row.aliases, *row.roles, *row.role_questions))]
@@ -536,7 +582,10 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None):
         return evidence.query(query, reference, offset)
 
     skill = skill_catalog(Path(__file__).with_name('skills'))[method]
-    system = SystemMessage(content=skill.instructions())
+    instructions = skill.instructions()
+    if method == 'identity-reading' and previous_rows(inputs):
+        instructions += '\n' + 'previous 是旧自动判断，仅供核对。重读全文及结尾，不沿用旧归属。通读后核实旧判断不成立才可在 withdrawn 列 previous（旧清单序号从 1 起）、unit、excerpt、reason。分批、遗漏、未定或人工决定不可撤回。'
+    system = SystemMessage(content=instructions)
     tools = [search_source, clues.as_tool()] if clues else [search_source]
     if submissions:
         tools.append(submissions.as_tool(llm))

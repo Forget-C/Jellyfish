@@ -87,7 +87,7 @@ try {
   assert.ok(!(await send(path + '/history'))[0].understanding?.identity_reading)
   assert.equal((await send(path + '/history')).length, 1)
   await send(controls, { pause_worker: true })
-  const unsaved = await analyze('仅全文身份')
+  const unsaved = await analyze('更新全文身份')
   await button('取消分析').waitFor()
   await field('章节原文').selectText()
   await button('选段添加解释').click()
