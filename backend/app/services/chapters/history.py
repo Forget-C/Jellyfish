@@ -229,6 +229,8 @@ async def adopt_draft_analysis(db, values, chapter=None):
                                        'identities': values.get('source_identities', chapter.source_identities if chapter else []) or []})
     # 建议和授权范围只约束本次执行，不进入章节事实。
     expected = basis(candidate, chapter)
+    if inputs.get('identity_only') and inputs.get('clue_project'):
+        expected.clue_project = project_id
     if inputs.get('identity_only') and 'identity_reading' in inputs.get('prior', {}):
         expected.prior['identity_reading'] = inputs['prior']['identity_reading']
     if (expected.model_dump(mode='json') != {
@@ -236,9 +238,11 @@ async def adopt_draft_analysis(db, values, chapter=None):
             or task.result['classifications'] != values.get('source_classifications')):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
-    if inputs.get('identity_only'):
-        values['understanding'] = {**(current or {}), 'identity_reading': task.result['identity_reading']}
-        return
+    if reading := task.result.get('identity_reading'):
+        current = {**(current or {}), 'identity_reading': reading}
+        if inputs.get('identity_only') and not task.result.get('classification_progress'):
+            values['understanding'] = current
+            return
     values['understanding'] = {**(current or {}), 'analyzed': True}
     if any(gaps(inputs['raw_text'], task.result['classifications'], [[0, len(inputs['raw_text'])]])):
         values['understanding']['needs_update'] = True
