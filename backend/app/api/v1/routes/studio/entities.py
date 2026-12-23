@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
+from app.api.tenant import get_tenant_db
 from app.dependencies import get_db
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio.entity_existence import (
@@ -42,7 +43,9 @@ async def create_asset_analysis_task(
 
 @router.post("/{entity_type}/image-source", response_model=ApiResponse[dict[str, Any]], status_code=201,
              summary="从上传图片或资产库创建独立图片来源对象")
-async def create_image_source_entity(entity_type: str, body: ImageSourceRequest, db: AsyncSession = Depends(get_db)):
+async def create_image_source_entity(
+    entity_type: str, body: ImageSourceRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+):
     from app.services.studio.image_sources import create_image_source
     return created_response(await create_image_source(db, entity_type=entity_type, request=body))
 

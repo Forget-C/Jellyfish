@@ -10,11 +10,13 @@ from sqlalchemy.orm import selectinload
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.file_service import (
-    FileConflict, FileListQuery, FileNotFound, FilePatch, FileRecord, FileUsageRecord, PendingFileDeletion,
+    FileConflict, FileListQuery, FileNotFound, FilePatch, FileRecord, FileUpload, FileUsageRecord, PendingFileDeletion,
 )
+from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import ActorImage, CharacterImage, CostumeImage, FileItem, FileUsage, Project, PropImage, SceneImage
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.common import entity_not_found, flush_and_refresh, patch_model
+from app.services.studio.file_access import file_condition, readable_projects, visible_file
 from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_PREFIX, mcp_upload_origin
 from app.services.studio.file_usages import list_files_by_scope_paginated, remove_upload_retention, upsert_file_usage
 from app.services.task_service import TaskService, utcnow
@@ -54,7 +56,10 @@ class SqlAlchemyFileMetadataRepository:
 
     async def get(self, file_id: str, *, for_update: bool = False) -> FileRecord | None:
         """读取文件身份和状态，可与引用检查、删除操作共享同一行锁。"""
-        item = await self._db.get(FileItem, file_id, with_for_update=for_update, populate_existing=True)
+        stmt = select(FileItem).where(FileItem.id == file_id, await file_condition(self._db))
+        if for_update:
+            stmt = stmt.with_for_update()
+        item = await self._db.scalar(stmt.execution_options(populate_existing=True))
         return _file_record(item) if item is not None else None
 
     async def list_files(self, query: FileListQuery) -> tuple[list[FileRecord], int]:
@@ -68,7 +73,7 @@ class SqlAlchemyFileMetadataRepository:
         else:
             stmt = select(FileItem).where(
                 FileItem.delete_requested_at.is_(None), FileItem.deleted_at.is_(None),
-                FileItem.is_project_cover.is_(False),
+                FileItem.is_project_cover.is_(False), await file_condition(self._db),
             )
             if query.file_type is not None:
                 stmt = stmt.where(FileItem.type == query.file_type)
@@ -84,7 +89,16 @@ class SqlAlchemyFileMetadataRepository:
 
     async def get_with_usages(self, file_id: str) -> tuple[FileRecord, list[FileUsageRecord]] | None:
         """使用同一会话读取文件详情及用途，避免懒加载逃离事务。"""
-        item = await self._db.get(FileItem, file_id, options=(selectinload(FileItem.usages),), populate_existing=True)
+        stmt = select(FileItem).where(FileItem.id == file_id)
+        usages = FileItem.usages
+        if isinstance(self._db, TenantAsyncSession):
+            projects = await readable_projects(self._db)
+            stmt = stmt.where(visible_file(self._db, projects))
+            allowed = FileUsage.project_id.in_(projects)
+            if self._db.access.principal.membership.is_tenant_admin:
+                allowed = or_(allowed, FileUsage.project_id.is_(None))
+            usages = usages.and_(allowed)
+        item = await self._db.scalar(stmt.options(selectinload(usages)).execution_options(populate_existing=True))
         if item is None:
             return None
         return _file_record(item), [
@@ -103,9 +117,18 @@ class SqlAlchemyFileMetadataRepository:
         patch_model(item, dict(changes))
         return _file_record(await flush_and_refresh(self._db, item))
 
-    async def add(self, record: FileRecord) -> None:
-        """在现有事务中登记记录，使随后写入的文件用途能取得该记录。"""
-        self._db.add(FileItem(**asdict(record)))
+    async def add(self, record: FileRecord, *, upload: FileUpload | None = None) -> None:
+        """新上传的首次登记与归属同时写入。只有独立上传能保留个人读取依据。"""
+        item = FileItem(**asdict(record))
+        if upload is not None:
+            if upload.project_id:
+                item.usages.append(FileUsage(
+                    project_id=upload.project_id, chapter_id=upload.chapter_id,
+                    usage_kind=upload.usage_kind or "upload", source_ref=(upload.source_ref or "")[:128],
+                ))
+            elif isinstance(self._db, TenantAsyncSession):
+                item.owner_user_id = self._db.access.principal.user.user_id
+        self._db.add(item)
         await self._db.flush()
 
     async def project_exists(self, project_id: str) -> bool:

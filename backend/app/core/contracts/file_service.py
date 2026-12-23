@@ -201,7 +201,7 @@ class FileMetadataRepository(Protocol):
     async def update(self, file_id: str, changes: FilePatch) -> FileRecord:
         """在持有文件行锁的事务中更新业务字段。"""
 
-    async def add(self, record: FileRecord) -> None:
+    async def add(self, record: FileRecord, *, upload: FileUpload | None = None) -> None:
         """登记已完整存储的文件。"""
 
     async def project_exists(self, project_id: str) -> bool:
