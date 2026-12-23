@@ -147,3 +147,59 @@ async def test_missing_or_contradictory_target_never_becomes_library_task(asset_
             await db.delete(await db.get(SceneImage, int(task.target_id)))
     assert (await client.get(f"/api/v1/film/tasks/{task_id}/status")).status_code == 404
     assert (await client.post(path, json=BODY, headers=KEY)).status_code == (409 if change == "wrong_project" else 404)
+
+
+@pytest.mark.asyncio
+async def test_center_hides_restricted_items_before_pagination(asset_api):
+    client, policy, _ = asset_api
+    path = await image_path(client, "actor", "home")
+    accepted = await client.post(path, json=BODY, headers=KEY)
+    task_id = accepted.json()["data"]["task_id"]
+    center = "/api/v1/film/tasks"
+    policy.level = ProjectAccess.NONE
+    assert (await client.get(center, params={"limit": 1})).json()["data"] == {"items": [], "next_cursor": None}
+    policy.level = ProjectAccess.READ
+    item, = (await client.get(center)).json()["data"]["items"]
+    assert item["task_id"] == task_id
+    assert item["source"]["project_id"] == "home"
+
+
+@pytest.mark.asyncio
+async def test_shared_progress_keeps_original_request_and_events_private(asset_api):
+    from app.api.identity import current_principal
+    from app.core.identity import Principal, UserIdentity, TenantMembership
+
+    client, policy, _ = asset_api
+    path = await image_path(client, "prop", "home")
+    task = (await client.post(path, json=BODY, headers=KEY)).json()["data"]["task_id"]
+    center = "/api/v1/film/tasks"
+    detail = f"{center}/{task}"
+    overrides = client._transport.app.dependency_overrides
+    overrides[current_principal] = lambda: Principal(
+        user=UserIdentity(user_id="reader", display_name="Reader"),
+        membership=TenantMembership(tenant_id="default", is_tenant_admin=False),
+    )
+    policy.level = ProjectAccess.READ
+    item, = (await client.get(center)).json()["data"]["items"]
+    assert item["task_id"] == task and item["status"] == "queued"
+    assert (await client.get(detail + "/status")).status_code == 200
+    assert (await client.get(detail + "/events")).status_code == 404
+    detail_body = (await client.get(detail + "/result")).json()["data"]
+    assert detail_body["initiator_user_id"] == "admin"
+    assert detail_body["operation_source"] == "user"
+    assert detail_body["decision_user_id"] is None
+    assert not any(detail_body[key] for key in ("result", "metadata", "error", "outputs", "generation_delivery"))
+    assert "室内" not in str(detail_body)
+    policy.level = ProjectAccess.NONE
+    assert (await client.get(detail + "/result")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_restricted_slot_cannot_probe_original_parameters(asset_api):
+    client, policy, _ = asset_api
+    path = await image_path(client, "actor", "home")
+    slot = path.split("/")[-2]
+    url = f"/api/v1/film/tasks/asset-images/actor/asset/{slot}/parameters"
+    assert (await client.get(url)).status_code == 200
+    policy.level = ProjectAccess.NONE
+    assert (await client.get(url)).status_code == 404

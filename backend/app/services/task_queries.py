@@ -10,14 +10,17 @@ from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.tenant_access import TenantAsyncSession, request_initiator
+from app.core.tenant_access import TenantAsyncSession
 from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_STATUS_EVENT, TASK_TEXT_DELTA_EVENT, TERMINAL_TASK_STATUSES
 from app.core.contracts.task_presentation import default_task_presentation
 from app.core.contracts.generation_delivery import DeliveredArtifact, GenerationDeliveryResult
 from app.models.task import Task, TaskEvent, TaskOutput
-from app.services.studio.asset_task_access import ANALYSIS_TARGETS, SLOT_TARGETS
+from app.services.studio.asset_access import require_asset_scope
+from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
+from app.models.approval import ApprovalDecision
+from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.services.task_sources import resolve_task_sources
-from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS, require_task_access
+from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS
 from app.models.studio_prompts_files_timeline import FileItem
 from app.schemas.task import StageUsage, RemoteCancellationStatus, TaskListItemRead, TaskOutputRead, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputHistoryRead, TaskOutputPageRead, ActorImageParametersRead, TaskPartialResultRead
 
@@ -128,11 +131,17 @@ class TaskQueries:
             created_at, task_id = _decode_cursor(cursor)
             stmt = stmt.where(or_(Task.created_at < created_at,
                                   and_(Task.created_at == created_at, Task.id < task_id)))
+        reads = await self._reads(stmt)
+        if reads is not None:
+            stmt = stmt.where(Task.id.in_(reads))
         rows = (await self.db.execute(stmt.order_by(Task.created_at.desc(), Task.id.desc()).limit(limit + 1))).all()
-        sources = await resolve_task_sources(self.db, rows[:limit])
+        sources = await resolve_task_sources(self.db, [
+            row for row in rows[:limit] if not reads or reads[row.id] != TaskRead.LEGACY
+        ])
         items = [TaskListItemRead(
             source=sources.get(row.id),
-            **status_view(row).model_dump(), task_kind=row.kind, title=row.title,
+            **self._status(row, reads).model_dump(), task_kind=row.kind,
+            title=row.title if not reads or reads[row.id] == TaskRead.PRIVATE else row.kind,
             target_type=row.target_type, target_id=row.target_id, project_id=row.project_id,
             created_at_ts=timestamp(row.created_at), updated_at_ts=timestamp(row.updated_at),
         ) for row in rows[:limit]]
@@ -142,6 +151,21 @@ class TaskQueries:
             next_cursor = urlsafe_b64encode(json.dumps([last.created_at.isoformat(), last.id]).encode()).decode()
         return TaskPageRead(items=items, next_cursor=next_cursor)
 
+    async def _reads(self, stmt):
+        """受限会话先核真实目标。过渡中的内部非请求查询沿用原事务。"""
+        if isinstance(self.db, TenantAsyncSession):
+            candidates = stmt.with_only_columns(*TARGET_COLUMNS, maintain_column_froms=True)
+            return await task_reads(self.db, (await self.db.execute(candidates)).unique().all())
+        return None
+
+    @staticmethod
+    def _status(row, reads):
+        view = status_view(row)
+        if reads and reads[row.id] != TaskRead.PRIVATE:
+            view.retry_of_task_id = None
+            view.supported_events = []
+        return view
+
     async def asset_image_parameters(self, entity_type: str, entity_id: str, image_id: int) -> ActorImageParametersRead | None:
         """只读匹配同类别、同对象的当前文件来源，不补齐历史参数。"""
         from app.services.studio.entity_specs import entity_spec  # pylint: disable=import-outside-toplevel
@@ -149,6 +173,16 @@ class TaskQueries:
         if entity_type not in {"actor", "character", "scene", "prop", "costume"}:
             raise HTTPException(status_code=422, detail="Unsupported asset type")
         spec = entity_spec(entity_type)
+        if isinstance(self.db, TenantAsyncSession):
+            asset = await self.db.get(spec.model, entity_id)
+            if asset is None or asset.id != entity_id:
+                raise HTTPException(404, "Asset image not found")
+            try:
+                await require_asset_scope(self.db, asset.project_id, "read")
+            except HTTPException as exc:
+                if exc.status_code not in {403, 404}:
+                    raise
+                raise HTTPException(404, "Asset image not found") from exc
         image = await self.db.get(spec.image_model, image_id)
         if image is None or getattr(image, spec.id_field) != entity_id:
             raise HTTPException(status_code=404, detail="Asset image not found")
@@ -160,6 +194,9 @@ class TaskQueries:
             Task.input_snapshot["target_parent_id"].as_string() == entity_id,
         ).order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
         if task is None:
+            return None
+        reads = await self._reads(select(Task.id).where(Task.id == task.id))
+        if reads is not None and reads.get(task.id) != TaskRead.PRIVATE:
             return None
         snapshot = task.input_snapshot or {}
         audit = snapshot.get("asset_prompt_audit")
@@ -208,13 +245,20 @@ class TaskQueries:
                 and_(Task.created_at == date, Task.id < task_id),
                 and_(Task.created_at == date, Task.id == task_id, TaskOutput.ordinal > ordinal),
             ))
+        reads = await self._reads(stmt)
+        if reads is not None:
+            stmt = stmt.where(or_(
+                Task.id.in_([key for key, level in reads.items() if level == TaskRead.PRIVATE]),
+                and_(Task.id.in_([key for key, level in reads.items() if level == TaskRead.SHARED]),
+                     TaskOutput.delivery_status == "published"),
+            ))
         rows = (await self.db.execute(stmt.order_by(
             Task.created_at.desc(), Task.id.desc(), TaskOutput.ordinal,
         ).limit(limit + 1))).all()
         items = [TaskOutputHistoryRead(
             task_id=output.task_id, ordinal=output.ordinal, file_id=output.file_id, media_type=media_type,
             created_at_ts=timestamp(created_at), delivery_status=output.delivery_status,
-            delivery_reason=output.delivery_reason,
+            delivery_reason=output.delivery_reason if not reads or reads[output.task_id] == TaskRead.PRIVATE else None,
         ) for output, media_type, created_at in rows[:limit]]
         next_cursor = None
         if len(rows) > limit:
@@ -222,29 +266,21 @@ class TaskQueries:
             next_cursor = urlsafe_b64encode(json.dumps([created_at.isoformat(), output.task_id, output.ordinal]).encode()).decode()
         return TaskOutputPageRead(items=items, next_cursor=next_cursor)
 
-    async def _require_read(self, row) -> None:
-        """私稿由原发起人读取，资产即使没有项目导航也须回查真实父级。"""
-        if not isinstance(self.db, TenantAsyncSession):
-            return
-        if row.initiator_user_id != request_initiator(self.db):
-            raise HTTPException(404, "Task not found")
-        if row.project_id is not None or row.target_type in SLOT_TARGETS or row.target_type in ANALYSIS_TARGETS:
-            await require_task_access(self.db, row.project_id, task_id=row.id, action="read")
-
     async def status(self, task_id: str) -> TaskStatusRead:
-        """单任务轮询同样只读取轻量字段。"""
-        status, _ = await self.event_head(task_id)
+        """共享进度不授予事件订阅权。"""
+        status, _ = await self.event_head(task_id, progress_only=True)
         return status
 
-    async def event_head(self, task_id: str) -> tuple[TaskStatusRead, int]:
-        """单次读取状态与事件游标，核实原发起人及当前项目读权。"""
-        row = (await self.db.execute(select(
-            *_VIEW_COLUMNS, Task.initiator_user_id, Task.event_cursor,
-        ).where(Task.id == task_id))).first()
+    async def event_head(self, task_id: str, *, progress_only=False) -> tuple[TaskStatusRead, int]:
+        """文本和媒体事件可能包含未采用内容，限原发起人。"""
+        stmt = select(*_VIEW_COLUMNS, Task.event_cursor).where(Task.id == task_id)
+        reads = await self._reads(stmt)
+        if reads is not None and (task_id not in reads or not progress_only and reads[task_id] != TaskRead.PRIVATE):
+            raise HTTPException(404, "Task not found")
+        row = (await self.db.execute(stmt)).first()
         if row is None or row.id != task_id:
-            raise HTTPException(status_code=404, detail="Task not found")
-        await self._require_read(row)
-        return status_view(row), row.event_cursor
+            raise HTTPException(404, "Task not found")
+        return self._status(row, reads), row.event_cursor
 
     async def result(self, task_id: str) -> TaskResultRead:
         """返回文本结果及已保存媒体；失败或取消也能查看部分输出。"""
@@ -272,8 +308,8 @@ class TaskQueries:
         """批量投影消息关联任务，查询次数不随消息数增加。"""
         if not task_ids:
             return {}
-        tasks = (await self.db.execute(select(
-            Task.id, Task.initiator_user_id, Task.project_id, Task.target_type,
+        candidates = (await self.db.execute(select(
+            *TARGET_COLUMNS, Task.operation_source,
             Task.status, Task.stage, Task.progress, Task.cancel_requested_at,
             Task.started_at, Task.finished_at, Task.kind, Task.result, Task.provider_task_id, Task.remote_status,
             Task.error_code, Task.error_message, Task.public_text_field, Task.retry_of_task_id,
@@ -282,14 +318,20 @@ class TaskQueries:
             Task.input_snapshot["task_public_metadata"].label("public_metadata"),
             Task.input_snapshot["task_result_presentation"].label("presentation"),
         ).where(Task.id.in_(task_ids)))).all()
-        for task in tasks:
-            await self._require_read(task)
+        reads = await task_reads(self.db, candidates) if isinstance(self.db, TenantAsyncSession) else None
+        tasks = [row for row in candidates if row.id in task_ids and (reads is None or reads.get(row.id) == TaskRead.PRIVATE)]
+        summaries = [row for row in candidates if row.id in task_ids and reads and reads.get(row.id) in {TaskRead.SHARED, TaskRead.LEGACY}]
+        private = [row.id for row in tasks]
+        shared = [row.id for row in summaries if reads[row.id] == TaskRead.SHARED]
         rows = (await self.db.execute(select(
             TaskOutput.task_id, TaskOutput.ordinal, FileItem.id.label("file_id"), FileItem.type,
             FileItem.deleted_at, TaskOutput.delivery_status, TaskOutput.delivery_reason,
         ).join(
             FileItem, FileItem.id == TaskOutput.file_id,
-        ).where(TaskOutput.task_id.in_(task_ids)).order_by(TaskOutput.ordinal))).all()
+        ).where(or_(
+            TaskOutput.task_id.in_(private),
+            and_(TaskOutput.task_id.in_(shared), TaskOutput.delivery_status == "published"),
+        )).order_by(TaskOutput.ordinal))).all()
         grouped: dict[str, list] = {}
         for row in rows:
             grouped.setdefault(row.task_id, []).append(row)
@@ -305,7 +347,24 @@ class TaskQueries:
                 pieces.setdefault(task_id, []).append(payload["delta"])
             partial = {task_id: TaskPartialResultRead(field=interrupted[task_id], text="".join(text))
                        for task_id, text in pieces.items()}
-        return {task.id: _result_view(task, grouped.get(task.id, []), partial.get(task.id)) for task in tasks}
+        results = {task.id: _result_view(task, grouped.get(task.id, []), partial.get(task.id)) for task in tasks}
+        for row in summaries:
+            results[row.id] = TaskResultRead(
+                **self._status(row, reads).model_dump(), initiator_user_id=row.initiator_user_id,
+                operation_source=row.operation_source, outputs=[TaskOutputRead(
+                    ordinal=item.ordinal, file_id=item.file_id, media_type=item.type, deleted=item.deleted_at is not None,
+                    delivery_status=item.delivery_status,
+                ) for item in grouped.get(row.id, [])],
+            )
+        canvas_tasks = [row.id for row in [*tasks, *summaries] if row.target_type == "canvas_node"]
+        if canvas_tasks:
+            decisions = await self.db.execute(select(CanvasGenerationApproval.task_id, ApprovalDecision.actor_id).join(
+                ApprovalDecision, and_(ApprovalDecision.id == CanvasGenerationApproval.decision_id,
+                                       ApprovalDecision.request_id == CanvasGenerationApproval.request_id),
+            ).where(CanvasGenerationApproval.task_id.in_(canvas_tasks)))
+            for task_id, actor in decisions:
+                results[task_id].decision_user_id = actor
+        return results
 
 
 def _result_view(task, rows: list, partial: TaskPartialResultRead | None) -> TaskResultRead:
@@ -338,7 +397,8 @@ def _result_view(task, rows: list, partial: TaskPartialResultRead | None) -> Tas
         elif not result or result.get("rejection_reason") or result.get("rejected_text") or not result.get("optimized_script_text"):
             result = {"applicable": False}
     return TaskResultRead(
-        **status_view(task).model_dump(), result=result, partial_result=partial, outputs=outputs,
+        **status_view(task).model_dump(), initiator_user_id=task.initiator_user_id,
+        operation_source=task.operation_source, result=result, partial_result=partial, outputs=outputs,
         operation_key=task.kind if task.agent_output_version is not None else None,
         usage=task.usage, output_version=task.agent_output_version, metadata=task.public_metadata,
         presentation=task.presentation if task.presentation is not None else default_task_presentation(task.kind),

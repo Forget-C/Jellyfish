@@ -1501,7 +1501,7 @@ async def prepare():
     async with sessions.begin() as db:
         db.add(Project(tenant_id='default', id=project_id, name='文本流画布项目', style='真人都市'))
         assistant = os.environ.get('CANVAS_BROWSER_ASSISTANT_PROVIDER')
-        db.add(Provider(id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
+        db.add(Provider(tenant_id='default', id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
                         base_url=assistant or 'https://fixture.test/v1'))
         await db.flush()
         if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS"):
@@ -1553,7 +1553,7 @@ async def prepare():
                 db.add(Provider(id='scope-browser-vidu', provider_key='vidu', name='Scope video', api_key='fixture', base_url='https://fixture.test/v1'))
                 await db.flush()
                 db.add(Model(id='scope-browser-video', name='viduq2', provider_id='scope-browser-vidu', category='video'))
-            db.add(ModelSettings(id=1, default_text_model_id=model_id, default_image_model_id=image_model))
+            db.add(ModelSettings(tenant_id='default', id=1, default_text_model_id=model_id, default_image_model_id=image_model))
             db.add(Character(id='object-browser-character', project_id=project_id, name='已有角色', style='真人都市'))
             db.add(FileItem(id='object-browser-image', type='image', name='已有角色图片', storage_key='fixture/asset.png',
                             content_type='image/png'))
