@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.chains.agents import ConsistencyCheckerAgent, ScriptOptimizerAgent
+from app.core.integrations.media_provider import ProviderDataError
 from app.schemas.skills.script_processing import CheckedRepair, ScriptConsistencyCheckResult
 from app.schemas.source_explanations import SOURCE_POLICY_VERSION
 from app.services.story_facts.coverage import Selection, Span, locate_selections
@@ -85,14 +86,17 @@ def repair_scope(source: str, issues: list[dict]) -> RepairScope:
 def optimize_source(llm, run_args: dict[str, Any]) -> CheckedRepair:
     """执行 optimize 的冻结输入，只返回生成结果。"""
     agent = ScriptOptimizerAgent(llm)
-    result = agent.extract(
-        script_text=str(run_args.get("script_text") or ""),
-        consistency_json=json.dumps(dict(run_args.get("consistency") or {}), ensure_ascii=False),
-        explanations=json.dumps(run_args.get("source_explanations") or [], ensure_ascii=False),
-    )
+    try:
+        result = agent.extract(
+            script_text=str(run_args.get("script_text") or ""),
+            consistency_json=json.dumps(dict(run_args.get("consistency") or {}), ensure_ascii=False),
+            explanations=json.dumps(run_args.get("source_explanations") or [], ensure_ascii=False),
+        )
 
-    if not result.optimized_script_text.strip() or '\x00' in result.optimized_script_text:
-        raise ValueError('修复稿不可用')
+        if not result.optimized_script_text.strip() or '\x00' in result.optimized_script_text:
+            raise ValueError('修复稿不可用')
+    except ValueError as exc:
+        raise ProviderDataError("任务处理失败，无法读取完整修复稿。请返回原检查报告核对，建议未应用。") from exc
     result = CheckedRepair(**result.model_dump())
     consistency = run_args.get('consistency') or {}
     source = run_args['script_text']

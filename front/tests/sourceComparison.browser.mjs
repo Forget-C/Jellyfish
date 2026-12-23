@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const cancel = process.argv.includes('--cancel-repair')
+const interrupted = cancel || process.argv.includes('--truncated')
 const incomplete = process.argv.includes('--incomplete')
 const large = process.argv.includes('--large-rejection')
 const outside = large || process.argv.includes('--outside')
@@ -66,12 +68,48 @@ async function check(creating = false) {
   await report.getByLabel('问题3处理意见').fill('沿用称呼')
   const drafts = () => page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('jellyfish:chapter:')))
   const receipt = page.waitForResponse(r => r.url().endsWith('/text/optimization/tasks') && r.request().method() === 'POST')
+  if (interrupted) await send(controls, { report_mode: 'hold-repair' })
   await button('生成修复建议').click()
   const response = await receipt
   const task = (await response.json()).data.task_id
   const submitted = response.request().postDataJSON()
   assert.equal(submitted.script_text, source)
   const preview = report.getByRole('region', { name: '灯下 · 原文异常修复预览' })
+  if (interrupted) {
+    const calls = creating ? 4 : 2
+    const base = api + '/api/v1/film/tasks/' + task
+    const deadline = Date.now() + 15000
+    while ((await send(controls)).source_calls.length < calls && Date.now() < deadline) await page.waitForTimeout(50)
+    assert.ok((await send(controls)).source_calls.at(-1).includes('指车尾'))
+    assert.equal((await send(base + '/status')).status, 'running')
+    const publicReads = async () => {
+      for (const url of [base + '/status', base + '/result', api + '/api/v1/film/tasks']) {
+        const body = JSON.stringify(await send(url))
+        assert.ok(body.includes(task))
+        assert.doesNotMatch(body, /李哥好|他走到车尾|修正两处|Traceback|指车尾/)
+        assert.ok(!body.includes(submitted.request_id))
+      }
+    }
+    await publicReads()
+    if (cancel) await send(base + '/cancel', {})
+    await send(controls, { report_mode: 'truncate-repair' })
+    const events = await page.request.get(base + '/events?cursor=0')
+    assert.ok(events.ok())
+    assert.doesNotMatch(await events.text(), /李哥好|他走到车尾|修正两处|text_delta|Traceback/)
+    await publicReads()
+    const result = await send(base + '/result')
+    console.log(task, result.status, result.usage)
+    assert.equal(result.status, cancel ? 'cancelled' : 'failed')
+    if (!cancel) assert.match(result.error, /无法读取完整修复稿/)
+    assert.ok(!result.result && !result.partial_result)
+    assert.equal(await preview.count(), 0)
+    assert.equal(await intent.inputValue(), '指车尾')
+    assert.equal(await raw.inputValue(), source)
+    assert.equal((await send(chapter)).raw_text, original)
+    assert.deepEqual(await send(chapter + '/history'), history)
+    assert.equal((await send(controls)).source_calls.length, calls)
+    return
+  }
   if (incomplete) {
     await page.getByText(/任务处理失败/).first().waitFor()
     const failed = await send(api + '/api/v1/film/tasks/' + task + '/result')
