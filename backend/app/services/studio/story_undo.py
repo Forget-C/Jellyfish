@@ -17,6 +17,9 @@ def _entry(row):
     if row.operation == "relations":
         edits = sum(item["confirmed_setting"] for item in row.receipt["results"])
         title = f"批量修订 {edits} 条 · 解除关联 {len(row.receipt['results']) - edits} 条"
+    elif row.operation == "roles":
+        title = "改派角色 · " + row.receipt["owner"]["attributes"]["display_name"] + " → " + (
+            row.receipt["destination"]["attributes"]["display_name"])
     elif row.operation == "merge":
         title = "合并身份 · " + row.receipt["result"]["attributes"]["display_name"]
     else:

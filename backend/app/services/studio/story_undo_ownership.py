@@ -18,7 +18,11 @@ from app.services.studio.story_splits import preview
 async def ownership_item(graph, row, dependencies):
     """A changed owner cannot be separated safely from its roles, evidence or redirects."""
     data = row.receipt
-    if row.operation == "merge":
+    if row.operation == "roles":
+        people = [row.restore["owner"], row.restore["destination"]]
+        results = [data["owner"], data["destination"]]
+        edges = []
+    elif row.operation == "merge":
         plan = row.restore
         people = [plan["keep"], plan["absorb"], *plan["previous"]]
         results = [data["result"]]
@@ -31,7 +35,7 @@ async def ownership_item(graph, row, dependencies):
     current = list(await graph.db.scalars(graph.current_receipts().where(StoryDecision.identity_id.in_(ids))))
     owners = {person["id"]: StoryIdentity.model_validate(person) for person in current}
     item = UndoItem(id=row.request_id, identities=people, results=current, originals=edges,
-                    current=data["relations"], status="ready", reason="身份、角色、出处与迁移关系共同恢复")
+                    current=data.get("relations", []), status="ready", reason="身份、角色、出处与迁移关系共同恢复")
     if len(owners) != len(ids) or not row.restore.get("ownership"):
         item.status, item.reason = "blocked", "身份已合并或缺少原始核对记录，请手工纠正"
         return item

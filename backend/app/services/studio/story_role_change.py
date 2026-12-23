@@ -11,6 +11,7 @@ from app.schemas.studio.story_role_change import RoleItem, RolePreview, RoleRece
 from app.services.studio.relation_query import matching
 from app.services.studio.story_change_log import fingerprint, record, replay
 from app.services.studio.story_evidence import report
+from app.services.studio.story_splits import ownership_state
 
 
 def _role(person, key):
@@ -158,11 +159,12 @@ async def commit(graph, command):
     if set(command.choices) != {item.key for item in plan.items} or any(
             command.choices[item.key] not in item.options for item in plan.items):
         raise HTTPException(422, "请逐项核对阶段归属")
-    restore = plan.model_dump(mode="json")
+    restore = plan.model_dump(mode="json", include={"owner", "destination"}) if plan.destination else None
     _apply(plan, command)
     _save(graph, plan.owner)
     if plan.destination:
         _save(graph, plan.destination)
+        restore["ownership"] = await ownership_state(graph, [plan.owner, plan.destination])
     receipt = RoleReceipt(request_id=command.request_id, owner=plan.owner, destination=plan.destination)
     await record(graph, "roles", command, receipt, restore)
     return receipt

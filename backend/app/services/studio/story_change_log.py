@@ -9,7 +9,7 @@ from app.models import StoryChange
 
 
 UNDO_LIMIT = 30
-UNDO_OPERATIONS = ("relations", "merge", "split")
+UNDO_OPERATIONS = ("relations", "merge", "split", "roles")
 
 
 def undo_candidates(graph):
@@ -17,6 +17,8 @@ def undo_candidates(graph):
     return select(StoryChange).where(
         StoryChange.project_id == graph.project_id, StoryChange.operation.in_(UNDO_OPERATIONS),
         StoryChange.restore.is_not(None),
+        # Older role edits lacked a verified post-write ownership basis.
+        (StoryChange.operation != "roles") | StoryChange.restore["ownership"].is_not(None),
     ).order_by(StoryChange.sequence.desc())
 
 
