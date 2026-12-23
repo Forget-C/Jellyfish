@@ -2,6 +2,7 @@ import { Alert, Descriptions, Empty, Modal, Spin, Typography } from 'antd'
 import { useEffect, useState } from 'react'
 import { FilmService, type TaskDisplayField, type TaskDisplaySection, type StageUsage, type TaskUsage, type TaskResultRead } from '../../../services/generated'
 import { uiText, useUiText } from '../../../uiText'
+import { GenerationComparison } from '../../../components/GenerationComparison'
 import { MediaPreview } from '../generationCanvas/MediaContentEditor'
 
 function scalarText(value: unknown, labels?: Record<string, string>): string | undefined {
@@ -104,7 +105,11 @@ function UsageReceipt({ usage }: { usage: TaskUsage }) {
 }
 
 /** 查看任务的历史结果，按受理时冻结的声明读取用户可见字段。 */
-export function TaskResultDialog({ taskId, onClose }: { taskId: string; onClose: () => void }) {
+export function TaskResultDialog({ taskId, onClose, simplification }: {
+  taskId: string
+  onClose: () => void
+  simplification?: { current: string; basis: string | null }
+}) {
   const uiText = useUiText()
   const [result, setResult] = useState<TaskResultRead>()
   const [failed, setFailed] = useState(false)
@@ -139,6 +144,8 @@ export function TaskResultDialog({ taskId, onClose }: { taskId: string; onClose:
         {uiText('复用已完成批次')} × {result.result.reused_batches} · {uiText('请求')} 0
       </Typography.Paragraph>}
       {result.usage ? <UsageReceipt usage={result.usage} /> : null}
+      {simplification && result.operation_key === 'script_simplify' && typeof result.result?.simplified_script_text === 'string' &&
+        <GenerationComparison targetId={taskId} subject={uiText('精简结果')} {...simplification} result={result.result.simplified_script_text} />}
       {sections}
       {!sections.length && !result.partial_result && !result.usage ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("暂无可读结果")} /> : null}
     </div> : null}

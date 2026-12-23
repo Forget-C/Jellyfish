@@ -48,6 +48,23 @@ async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
     for kind, identities in grouped.items():
         ids = set(identities.values())
         found = {}
+        if kind == "chapter_draft_analysis":
+            # target_id 是判重摘要，只有受理时核实的定位信息能用于任务返回。
+            metadata = Task.input_snapshot["task_public_metadata"]
+            query = select(Task.id, Task.project_id, metadata.label("source")).join(
+                Project, Project.id == Task.project_id).where(Task.id.in_(identities))
+            for row in await db.execute(query):
+                if not row.source or row.source.get("project_id") != row.project_id:
+                    continue
+                chapter = row.source.get("chapter_id")
+                draft = row.source.get("draft_id")
+                if chapter:
+                    result[row.id] = TaskSourceRead(kind="chapter", id=chapter, chapter_id=chapter,
+                        title="章节原文", project_id=row.project_id)
+                elif draft:
+                    result[row.id] = TaskSourceRead(kind="chapter_draft", id=draft,
+                        title=f"新建稿 · {draft[-6:]}", project_id=row.project_id)
+            continue
         if kind in {"chapter_idea", "text_consistency_check", "text_optimization", "text_simplification"}:
             query = select(Task.id, Task.project_id, Task.target_id).join(
                 Project, Project.id == Task.project_id).where(Task.id.in_(identities.keys()))

@@ -3,7 +3,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 const candidate = '门后是空荡荡的走廊。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 'chapter-tasks-', port: 16131, apiPort: 17131,
+  prefix: 'chapter-tasks-', port: 19664, apiPort: 18664,
   env: { CANVAS_TEST_SOURCE_USAGE: JSON.stringify({ input_tokens: 177, output_tokens: 23,
     total_tokens: 200, input_token_details: { cache_read: 15 } }), CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
     idea: { candidate },
@@ -278,6 +278,18 @@ try {
   await revisit(failed)
   assert.equal(await field('章节原文').inputValue(), other)
   await page.getByText('候选稿生成失败', { exact: true }).first().waitFor({ timeout: 3000 })
+  assert.equal((await send(controls)).source_calls.length, 8)
+  const deepLink = page.url()
+  const alternate = await device()
+  await alternate.goto(deepLink)
+  await alternate.getByText('本机没有这份新建稿，请在原设备核对').waitFor()
+  assert.equal(await alternate.getByRole('textbox', { name: '章节原文' }).count(), 0)
+  await button('放弃草稿').click()
+  await button('放弃修改并继续').click()
+  await field('章节原文').waitFor({ state: 'hidden' })
+  await page.goto(deepLink)
+  await page.getByText('本机已放弃这份新建稿').waitFor()
+  assert.equal(await field('章节原文').count(), 0)
   assert.equal((await send(controls)).source_calls.length, 8)
   for (const target of [{ draft_id: draft }, { project_id: 'canvas-project' },
     { project_id: 'canvas-project', draft_id: draft, chapter_id: chapter.id }]) {
