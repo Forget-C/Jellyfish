@@ -33,9 +33,17 @@ try {
     assert.equal(response.request().postDataJSON().chapter_id ?? undefined, chapterId)
     return (await response.json()).data.task_id
   }
-  const chapter = await send(studio + '/chapters', {
-    id: 'whole', project_id: 'canvas-project', index: 9, title: '雨夜', raw_text: '别章内容',
-  })
+  await page.goto(url)
+  await button(/新建章节/).click()
+  await page.getByRole('radio', { name: '已有章节内容' }).check()
+  await page.getByRole('textbox', { name: '章节名称', exact: true }).fill('雨夜')
+  await raw.fill('别章内容')
+  const creation = page.waitForResponse(r => r.url().endsWith('/studio/chapters') && r.request().method() === 'POST')
+  await button('创建并继续').click()
+  const chapter = (await (await creation).json()).data
+  await page.waitForURL(url => url.searchParams.has('edit') || url.searchParams.has('canvases'))
+  assert.equal((await send(studio + '/chapters/' + chapter.id)).raw_text, '别章内容')
+  assert.equal((await send(controls)).source_calls?.length ?? 0, 0)
   for (const editing of [false, true]) {
     await page.goto(url)
     await button(editing ? /雨夜 · 编辑章节/ : /新建章节/).click()
@@ -66,6 +74,9 @@ try {
     await button('检查结果').waitFor({ timeout: 15000 })
     const receipt = await task(id)
     assert.equal(receipt.task_id, id)
+    assert.equal(receipt.operation_key, 'script_consistency')
+    assert.equal(receipt.metadata.chapter_id ?? undefined, chapterId)
+    if (!editing) assert.ok(receipt.metadata.draft_id)
     assert.equal(receipt.status, 'succeeded')
     const { result } = receipt
     assert.equal(result.check_scope, 'source_consistency')
