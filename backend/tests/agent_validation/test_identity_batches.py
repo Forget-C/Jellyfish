@@ -65,6 +65,10 @@ def test_reconcile(same, profile):
 
 @pytest.mark.parametrize('failure', ['length', 'capacity', 'omission', 'empty_links', 'unknown', 'retry', 'return-2', 'return-3'])
 def test_batch_gap(failure):
+    check_batch_gap(failure)
+
+
+def check_batch_gap(failure, *, mysql=False, handler=provider):
     assert not (BACKEND / '.env').exists()
     first = '黑衣人离开。' + '雨落。' * 680
     last = '风停。' * (1300 if failure == 'capacity' else 680) + '场记：黑衣人是林渡。'
@@ -90,7 +94,7 @@ def test_batch_gap(failure):
                                       comparisons=[dict(left=1, right=2, unit=1, excerpt='黑衣人',
                                                         basis='同名', reason='没有对应身份')])), 'stop')
     with workload(iter(answers), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
-                  provider_handler=provider) as (client, _, receipts, launch):
+                  provider_handler=handler, mysql=mysql) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 

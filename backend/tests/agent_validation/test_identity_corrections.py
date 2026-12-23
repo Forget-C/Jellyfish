@@ -88,13 +88,17 @@ def correction_sample(mode):
 
 @pytest.mark.parametrize('mode', ['limit', 'resume', 'tool', 'extend', 'unrelated'])
 def test_stage_end(mode):
+    check_stage_end(mode)
+
+
+def check_stage_end(mode, *, mysql=False, handler=provider):
     assert not (BACKEND / '.env').exists()
     raw, replies = correction_sample(mode)
     env = {'JELLYFISH_SOURCE_AGENT': '1'}
     if mode == 'extend':
         env['JELLYFISH_SOURCE_LIMITS'] = '{"task":{"requests":2}}'
     with workload(iter(replies), worker_env=env,
-                  provider_handler=provider) as (client, _, receipts, launch):
+                  provider_handler=handler, mysql=mysql) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -152,7 +156,7 @@ def test_stage_end(mode):
         assert saved['corrections'][1]['moves'][0]['current'] == 2
         assert submit(followup=dict(intent='revise', task_id=task['task_id']), suggestion='分组再核对').status_code == 409
         assert len(receipts) == 3
-        replies.append((json.dumps(dict(identities=people)), 'stop'))
+        replies.append((json.dumps(dict(identities=json.loads(replies[0][0])['identities'])), 'stop'))
         later = execute(client, worker, submit(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id'])))
         assert later['status'] == 'succeeded' and len(receipts) == 4
         assert read()['understanding']['identity_reading']['rounds_used'] == 0
