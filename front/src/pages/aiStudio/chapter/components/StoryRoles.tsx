@@ -43,12 +43,15 @@ export function StoryRoles({ owners, groups, draft, stage, disabled, raw, previe
   const [open, setOpen] = useState(false)
   const [owner, setOwner] = useState<Owner>()
   const [rows, setRows] = useState<RoleEdit[]>([])
+  const [source, setSource] = useState<RoleEdit>()
+  const [target, setTarget] = useState<Owner>()
+  const [evidence, setEvidence] = useState<IdentityImpact['evidence']>([])
   const [result, setResult] = useState<RoleDraft>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const current = (item: Owner) => draft?.groups[item.id] ?? groups?.[item.id]
   const roles = (item: Owner) => current(item)?.roles ?? item.roles ?? []
-  const cancel = () => { setOwner(undefined); setResult(undefined); setError('') }
+  const cancel = () => { setSource(undefined); setTarget(undefined); setOwner(undefined); setResult(undefined); setError('') }
   const edit = (item: Owner, role?: RoleEdit) => {
     setOwner(item)
     setRows([role ?? blank(item)])
@@ -61,23 +64,28 @@ export function StoryRoles({ owners, groups, draft, stage, disabled, raw, previe
     setBusy(true)
     setError('')
     try {
-      const { confirmation, understanding } = await preview({ edits })
+      const changes = { edits, reassignment: source?.id }
+      const { confirmation, understanding, evidence } = await preview(changes)
+      setEvidence(evidence)
       if (!confirmation) throw new Error(t('预览失败'))
-      setResult({ changes: { edits, confirmation }, groups: understanding.story_roles })
+      setResult({ changes: { ...changes, confirmation }, groups: understanding.story_roles })
     } catch (cause) {
       setError(apiErrorMessage(cause) || t('预览失败'))
     } finally { setBusy(false) }
   }
-  const entries = (items: RoleEdit[]) => items.length ? items.map(row => ({
+  const entries = (items: RoleEdit[], item: Owner) => items.length ? items.map(row => ({
     location: row.name + ' · ' + row.scope,
     content: [row.reason, row.traits?.join('、'), row.excerpt].filter(Boolean).join(' · '),
-  })) : [{ location: t('隐含默认角色'), content: owner?.excerpt ?? '' }]
+  })) : [{ location: t('隐含默认角色'), content: item.excerpt }]
   const links = (group: Group, before?: Group) => group.links.map((link, index) => {
     const old = before?.links.find(row => row.start === link.start && row.excerpt === link.excerpt)
     return <p key={index}>#{link.start + 1}「{link.excerpt}」 · {before &&
       (before.roles.find(role => role.id === old?.role_id)?.name ?? t(before.roles.length ? '待核对' : '隐含默认角色'))}
       {before && ' → '}{group.roles.find(role => role.id === link.role_id)?.name ?? t('待核对')}</p>
   })
+  const original = owner && roles(owner).find(row => row.id === rows[0]?.id)
+  const affected = target ? [owner!, target] : owner ? [owner] : []
+  const locked = disabled || !!draft?.changes.reassignment
   if (!owners.length && !draft) return null
   return <>
     <ChapterConfirmations disabled={disabled} draft={draft} stage={stage} preview={preview} />
@@ -88,7 +96,7 @@ export function StoryRoles({ owners, groups, draft, stage, disabled, raw, previe
         {result ? <Button key="confirm" type="primary" disabled={disabled} onClick={() => { stage(result); cancel() }}>{t('确认到草稿')}</Button>
           : <Button key="preview" type="primary" disabled={disabled || rows.some(row => row.start < 0 ||
             ![row.name, row.reason, row.scope, row.excerpt].every(value => value.trim()))}
-            loading={busy} onClick={() => void compare(owner)}>{t('预览影响')}</Button>}
+            loading={busy} onClick={() => void compare(target ?? owner)}>{t('预览影响')}</Button>}
       </Space> : <Space wrap>
         {draft && <Button disabled={disabled} onClick={() => stage()}>{t('撤销角色调整')}</Button>}
         <Button onClick={() => setOpen(false)}>{t('关闭角色')}</Button>
@@ -101,23 +109,45 @@ export function StoryRoles({ owners, groups, draft, stage, disabled, raw, previe
         {roles(item).map(row => <p key={row.id}>
           {row.name} · {row.reason} · {row.scope} · {row.traits?.join('、')}「{row.excerpt}」
           {row.needs_review && t('待更新')}
-          <Button disabled={disabled || item.needs_review} onClick={() => edit(item, row)}>{t('编辑{{name}}', { name: row.name })}</Button>
+          <Button disabled={locked || item.needs_review} onClick={() => edit(item, row)}>{t('编辑{{name}}', { name: row.name })}</Button>
         </p>)}
         {current(item) && links(current(item)!)}
-        <Button disabled={disabled || item.needs_review} onClick={() => edit(item)}>{t('细化{{name}}', { name: item.name })}</Button>
+        <Button disabled={locked || item.needs_review} onClick={() => edit(item)}>{t('细化{{name}}', { name: item.name })}</Button>
       </article>) : result ? <>
-        <ListComparison scope={owner.name} beforeLabel={t('调整前')} afterLabel={t('调整后')} groups={[{
-          id: owner.id, subject: owner.name + ' · ' + rows.map(row => row.name).join('、'), change: t('故事角色'),
-          before: entries(roles(owner)), after: entries(result.groups[owner.id].roles),
-        }]} />
-        {links(result.groups[owner.id], current(owner) ?? { roles: roles(owner), links: [] })}
+        <ListComparison scope={owner.name} beforeLabel={t('调整前')} afterLabel={t('调整后')} groups={affected.map(item => ({
+          id: item.id, subject: item.name + ' · ' + rows.map(row => row.name).join('、'), change: t('故事角色'),
+          before: entries(roles(item), item), after: entries(result.groups[item.id].roles, item),
+        }))} />
+        {affected.map(item => <section key={item.id}>
+          <h4>{item.name} · #{item.start + 1}</h4>
+          {links(result.groups[item.id], current(item) ?? { roles: roles(item), links: [] })}
+          {evidence.filter(row => row.owner === item.id).map((row, i) => <p key={i}>{t(row.kind)}
+            · #{row.start + 1}「{row.excerpt}」 {row.action ?? row.detail ?? row.project_identity_id}</p>)}
+        </section>)}
+        {evidence.filter(row => row.kind === '已有方案').map((row, i) =>
+          <p key={i}>{[t('已有方案'), row.plan, row.scene, row.asset_id, row.image_file_id].filter(Boolean).join(' · ')}</p>)}
+        <p>{t('仅调整本章阶段，项目对应、制作角色、定妆照与已有方案保持不变。')}</p>
       </> : <>
-        <h4>{owner.name} · #{owner.start + 1}「{owner.excerpt}」</h4>
+        <h4>{owner.name} · #{owner.start + 1}「{owner.excerpt}」{target && ' → ' + target.name}</h4>
+        {original && !draft && !source && rows.length === 1 && !original.needs_review && <Space wrap>
+          <Button disabled={busy} onClick={() => { setSource(original); setRows([...rows, blank(owner)]) }}>{t('拆分角色')}</Button>
+          {roles(owner).filter(row => row !== original && !row.needs_review).map(row =>
+            <Button key={row.id} disabled={busy} title={row.scope + ' · ' + row.excerpt}
+              onClick={() => { setSource(original); setRows([row]) }}>{t('合并到{{name}}', { name: row.name })}</Button>)}
+          <Select disabled={busy} style={{ minWidth: 200 }} aria-label={t('纠正所属身份')} placeholder={t('纠正所属身份')}
+            options={owners.filter(item => item.id !== owner.id && !item.needs_review).map(item => ({
+              value: item.id, label: t('改归{{name}}', { name: item.name }) + ' · #' + (item.start + 1) + '「' + item.excerpt + '」',
+            }))} onChange={id => {
+              setSource(original)
+              setTarget(owners.find(item => item.id === id))
+              setRows([original])
+            }} />
+        </Space>}
         {rows.map(row => {
           const patch = (value: Partial<RoleEdit>) => setRows(rows.map(item => item === row ? { ...item, ...value } : item))
           const starts = positions(raw, row.excerpt)
           const characters = starts.length > 1 ? Array.from(raw) : []
-          return <fieldset key={row.id} disabled={busy}>
+          return <fieldset key={row.id} disabled={busy || !!target}>
             {([['name', '角色名称'], ['reason', '阶段描述'], ['scope', '适用剧情范围']] as const).map(([key, label]) =>
               <label key={key}>{t(label)}<Input value={row[key]} onChange={e => patch({ [key]: e.target.value })} /></label>)}
             <label>{t('角色出处')}<Input.TextArea value={row.excerpt} onChange={e => {
@@ -133,10 +163,10 @@ export function StoryRoles({ owners, groups, draft, stage, disabled, raw, previe
               onChange={start => patch({ start, end: start + Array.from(row.excerpt).length })} />}
             <label>{t('阶段特征')}<Input value={row.traits?.join('、')} placeholder={t('填写出处中的原词，用顿号分隔')}
               onChange={e => patch({ traits: e.target.value ? e.target.value.split('、') : [] })} /></label>
-            {rows.length > 1 && <Button onClick={() => setRows(rows.filter(item => item !== row))}>{t('移除')}</Button>}
+            {rows.length > 1 && (!source || (row.id !== source.id && rows.length > 2)) && <Button onClick={() => setRows(rows.filter(item => item !== row))}>{t('移除')}</Button>}
           </fieldset>
         })}
-        <Button disabled={busy} onClick={() => setRows([...rows, blank(owner)])}>{t('新增阶段')}</Button>
+        {(!source || rows.length > 1) && <Button disabled={busy} onClick={() => setRows([...rows, blank(owner)])}>{t('新增阶段')}</Button>}
       </>}
     </Modal>
   </>
