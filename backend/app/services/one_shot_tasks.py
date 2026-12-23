@@ -30,6 +30,7 @@ async def find_one_shot_request(
     ))
     if existing is None:
         return None
+    task_service.require_task_initiator(db, existing)
     return one_shot_replay_receipt(existing, request_payload)
 
 

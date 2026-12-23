@@ -54,9 +54,18 @@ def prepare_write(session, obj):
         _lookup(session.connection(), session.tenant_id, table, zip(state.mapper.primary_key, state.identity), lock=True)
 
 
+def task_identity_column(column):
+    """受理后连执行者也不能转让目标或把新任务改为升级记录。"""
+    return column.table.name == "tasks" and column.key in {
+        "kind", "project_id", "target_id", "target_type", "expected_target_version",
+        "initiator_user_id", "operation_source", "is_legacy", "retry_of_task_id",
+    }
+
+
 def _check_stable_keys(state, table):
     """业务主键和父链固定。供应商内的模型可按原业务改挂到同租户供应商。"""
     fixed = set(table.primary_key.columns)
+    fixed.update(column for column in table.c if task_identity_column(column))
     if table.name in PARENTS and table.name != "models":
         fixed.update(parent_key(table).columns)
     fixed.update(column for column in table.c if column.key == "project_id" and column.foreign_keys)

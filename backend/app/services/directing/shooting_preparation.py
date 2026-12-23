@@ -15,6 +15,7 @@ from app.services.chapters.explanations import explanation_basis
 from app.services.directing.division import DivisionService, digest
 from app.services.directing.shooting_explanations import inherited_preparation, source_text
 from app.services.directing.store import RevisionConflict
+from app.services.task_service import require_task_initiator
 from app.services.one_shot_tasks import create_one_shot_task, one_shot_replay_receipt
 from app.services.one_shot_agents import CHAPTER_SHOOTING_CHECK
 
@@ -135,6 +136,7 @@ class ShootingPreparationService(DivisionService):
             func.coalesce(agent_id, Task.input_snapshot['request']['request_id'].as_string()) == body.request_id)
             .order_by(agent_id.is_not(None).desc()).limit(1))
         if existing is not None:
+            require_task_initiator(self.db, existing)
             snapshot = existing.input_snapshot
             if 'agent_request_id' in snapshot:
                 return one_shot_replay_receipt(existing, request)

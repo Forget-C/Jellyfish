@@ -15,6 +15,8 @@ from fastapi import HTTPException
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenant_access import request_initiator
+from app.core.contracts.task import OperationSource
 from app.core.contracts.task_presentation import default_task_presentation
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_TEXT_DELTA_EVENT, TASK_TRACKING_INTERRUPTED, TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
@@ -78,6 +80,12 @@ def retryable_analysis(task, snapshot):
     )
 
 
+def require_task_initiator(db: AsyncSession, task: Task) -> None:
+    """私有请求查回不能返回同租户另一位发起人的操作回执。"""
+    if task.initiator_user_id != request_initiator(db):
+        raise HTTPException(409, detail="task_request_conflict")
+
+
 class TaskService:
     """统一管理创建、领取、远端观察、取消、结果与终态。"""
 
@@ -91,7 +99,7 @@ class TaskService:
         expected_target_version: int | None = None, provider_id: str | None = None,
         execution_mode: str = TaskExecutionMode.direct, retry_of_task_id: str | None = None,
         inputs: Sequence[tuple[str, int, str]] = (), queue_timeout_seconds: int = 86400,
-        public_text_field: str | None = None,
+        public_text_field: str | None = None, operation_source: OperationSource = OperationSource.user,
     ) -> Task:
         """在提交业务事务中冻结一份输入，并登记受删除保护的参考文件。"""
         if kind not in TASK_KINDS:
@@ -132,6 +140,7 @@ class TaskService:
         if snapshot.get('await_clues'):
             stage = WAITING_CLUES
         row = Task(
+            initiator_user_id=request_initiator(self.db), operation_source=OperationSource(operation_source).value,
             id=uuid4().hex, kind=kind, title=title[:255], target_type=target_type, target_id=target_id,
             project_id=project_id, expected_target_version=expected_target_version,
             provider_id=provider_id, execution_mode=mode, input_snapshot=frozen_snapshot,
