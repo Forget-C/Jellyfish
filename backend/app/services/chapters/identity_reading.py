@@ -66,6 +66,11 @@ class Doubt(Citation):
     right: int = Field(ge=1)
 
 
+class Recheck(Doubt):
+    """需创作者选择的问题不交给模型继续裁定。"""
+    creator_choice: bool = Field(False, exclude_if=lambda value: not value)
+
+
 class Comparison(Doubt):
     """同异依据。"""
     basis: Literal['明示同一', '独有连续动作', '明确不同', '同时独立行动',
@@ -77,7 +82,7 @@ class Roster(BaseModel):
     """一次通读的候选清单。"""
     model_config = ConfigDict(extra='forbid')
     identities: list[Candidate]
-    recheck: list[Doubt] = []
+    recheck: list[Recheck] = []
     comparisons: list[Comparison] = []
     empty: list[Citation] = []
     questions: list[Citation] = []
@@ -345,7 +350,7 @@ class Correction(BaseModel):
     """修正只允许递交同异依据，不能替换身份清单。"""
     model_config = ConfigDict(extra='forbid')
     comparisons: list[Comparison]
-    recheck: list[Doubt] = []
+    recheck: list[Recheck] = []
 
 
 def owners(roster, reading):
@@ -364,27 +369,84 @@ def locate_issues(inputs, spans, roster):
     return issues
 
 
-def apply_correction(inputs, spans, roster, reading, issues, reply):
+def pair(row):
+    return frozenset((row['left'], row['right']))
+
+
+def new_comparisons(inputs, spans, roster, reply):
+    """同一对身份重读同一出处不产生独立证据。不同判断保留原判并停止。"""
+    origins = {}
+    additions = []
+    cycles = set()
+    for link in roster.comparisons:
+        row = locate(inputs.raw_text, spans, link)
+        origins[pair(row), row['start'], row['end']] = link.basis
+    for link in reply.comparisons:
+        row = locate(inputs.raw_text, spans, link)
+        key = pair(row), row['start'], row['end']
+        if key not in origins:
+            additions.append(link)
+            origins[key] = link.basis
+        elif origins[key] != link.basis:
+            cycles.add(pair(row))
+    return additions, cycles
+
+
+def split_issues(inputs, spans, roster, reading, issues):
+    """逐对识别已排除和合并的疑问，人工决定及创作取舍独立暂停。"""
+    groups = owners(roster, reading)
+    different = {frozenset((link.left, link.right)) for link in roster.comparisons
+                 if link.basis in ('明确不同', '同时独立行动')}
+    protected = set()
+    if inputs.identities:
+        for index, candidate in enumerate(roster.identities, 1):
+            row = locate(inputs.raw_text, spans, candidate)
+            if any(row['start'] <= item['start'] and row['end'] >= item['end'] for item in inputs.identities):
+                protected.add(index)
+    pending = {}
+    resolved = {}
+    for q in issues:
+        key = pair(q)
+        if key & protected:
+            q['stop_reason'] = 'manual_conflict'
+        elif q.get('creator_choice'):
+            q['stop_reason'] = 'creator_choice'
+        elif groups[q['left']] == groups[q['right']] or key in different:
+            resolved.setdefault(key, q)
+            continue
+        if key not in pending or q.get('stop_reason'):
+            pending[key] = q
+    return list(resolved.values()), list(pending.values())
+
+
+def apply_correction(inputs, spans, roster, reading, issues, reply, held):
     """关联的多个判断共同核验。原有反证始终参与整组复查。"""
     affected = {issue[key] for issue in issues for key in ('left', 'right')}
     for link in (*reply.comparisons, *reply.recheck):
         if not affected.intersection((link.left, link.right)):
             raise ValueError('不能重判无关身份')
-    updated = roster.model_copy(update=dict(comparisons=roster.comparisons + reply.comparisons,
+    additions, cycles = new_comparisons(inputs, spans, roster, reply)
+    updated = roster.model_copy(update=dict(comparisons=roster.comparisons + additions,
                                             recheck=reply.recheck))
     result = verify_roster(inputs, spans, updated)
     before, after = owners(roster, reading), owners(updated, result)
+    if any(after[q['left']] == after[q['right']] and before[q['left']] != before[q['right']]
+           for q in held):
+        raise ValueError('不能通过其他身份绕过已停止的疑问')
     moves = [dict(unit=row.unit, excerpt=row.excerpt, previous=before[i], current=after[i],
                   start=location['start'], end=location['end'])
              for i, row in enumerate(roster.identities, 1) if after[i] != before[i]
              for location in [locate(inputs.raw_text, spans, row)]]
     evidence = result.get('comparisons', [])[len(roster.comparisons):]
-    different = {frozenset((link.left, link.right)) for link in reply.comparisons
-                 if link.basis in ('明确不同', '同时独立行动')}
-    resolved = [q for q in issues if after[q['left']] == after[q['right']]
-                or frozenset((q['left'], q['right'])) in different]
-    remaining = [q for q in issues if q not in resolved]
-    remaining.extend(q for q in locate_issues(inputs, spans, updated) if q not in remaining)
+    resolved, remaining = split_issues(inputs, spans, updated, result, issues + locate_issues(inputs, spans, updated))
+    changed = {frozenset((link.left, link.right)) for link in additions if link.basis != '依据不足'}
+    # 只有实际拆并才向同组传播，排除另一位候选不延长当前问题的尝试。
+    moved_groups = {owner for move in moves for owner in (move['previous'], move['current'])}
+    for q in remaining:
+        if pair(q) in cycles:
+            q.setdefault('stop_reason', 'cycle')
+        elif pair(q) not in changed and not any(after[i] in moved_groups for i in pair(q)):
+            q.setdefault('stop_reason', 'no_progress')
     changes = dict(resolved=resolved, moves=moves, evidence=evidence, remaining=remaining,
                    conflicts=[row for row in result['questions'] if row not in reading['questions']])
     return updated, result, changes
@@ -398,9 +460,15 @@ def rounds_used(budget):
 def reconsider(budget, ask, inputs, spans, roster):
     """按初判序号集中处理未决归属，每轮可在同一 Agent 调用中使用工具。"""
     reading = verify_roster(inputs, spans, roster)
-    issues = locate_issues(inputs, spans, roster)
+    _, issues = split_issues(inputs, spans, roster, reading, locate_issues(inputs, spans, roster))
     history = []
+    held = []
     while issues:
+        held.extend(q for q in issues if q.get('stop_reason'))
+        issues = [q for q in issues if not q.get('stop_reason')]
+        if not issues:
+            reason = held[0]['stop_reason']
+            break
         if not budget.recovering and rounds_used(budget) >= 2:
             reason = 'round_limit'
             break
@@ -409,11 +477,15 @@ def reconsider(budget, ask, inputs, spans, roster):
                                          for scope in ('task', 'operation') for key in ('requests', 'corrections')):
             reason = 'budget_limit'
             break
+        # 回溯中断只能报告已核验的初判和剩余疑问，不写成已采用的整章结论。
+        progress = dict(reading, complete=False, questions=reading['questions'] + held + issues,
+                        corrections=history, rounds_used=rounds_used(budget))
+        budget.verified_batch = (spans[-1][1], AnalysisResult(classifications=[], identity_reading=progress))
         data = dict(correction=issues, identities=[r.model_dump(exclude_defaults=True) for r in roster.identities],
                     comparisons=[r.model_dump(exclude_defaults=True) for r in roster.comparisons])
         try:
             reply = Correction.model_validate_json(ask(data))
-            roster, reading, changes = apply_correction(inputs, spans, roster, reading, issues, reply)
+            roster, reading, changes = apply_correction(inputs, spans, roster, reading, issues, reply, held)
         except DirectingOutputError:
             raise
         except (ValueError, IndexError):
@@ -421,11 +493,9 @@ def reconsider(budget, ask, inputs, spans, roster):
             break
         history.append(changes)
         issues = changes['remaining']
-        if not changes['resolved'] and not changes['moves']:
-            reason = 'no_progress'
-            break
     else:
-        reason = 'pending' if reading['questions'] else 'resolved'
+        reason = held[0]['stop_reason'] if held else ('pending' if reading['questions'] else 'resolved')
+    issues = held + issues
     if issues:
         reading['complete'] = False
         reading['questions'].extend(issues)
