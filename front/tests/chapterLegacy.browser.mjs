@@ -69,11 +69,16 @@ try {
     await page.goto(url)
     await button(/正式章节 · 编辑章节/).click()
   }
+  const simplify = 'jellyfish:simplification:' + project + ':' + chapterId
+  const requestId = crypto.randomUUID()
+  await page.evaluate(([key, requestId]) => sessionStorage.setItem(key, JSON.stringify({ source: '已有章本机修改', requestId })), [simplify, requestId])
   await seed(old + key, formal)
   await edit()
   await page.waitForFunction(() => document.querySelector('textarea[aria-label="章节原文"]')?.value === '已有章本机修改', null, { timeout: 3000 })
   assert.equal(await read(old + key), null)
   assert.equal((await read(current + key)).base.basis_version, base.basis_version)
+  assert.equal(await page.evaluate(k => sessionStorage.getItem(k), simplify), null)
+  assert.equal((await read(current + key)).unverifiedSimplify.requestId, requestId)
   assert.equal((await send(chapters + '/' + chapterId)).raw_text, '正式稿')
 
   // 有效旧项遇到空间不足不可清除，重开后可重试。损坏项只取回可识别文字。
@@ -106,6 +111,22 @@ try {
   await button('继续打开章节').click()
   assert.equal(await raw.inputValue(), formal.raw)
   assert.deepEqual(await read(old + key), damaged)
+
+  // 升级前的正式基线已过期，编辑入口须先核对，不因打开旧稿发生正式写入。
+  const mismatch = { ...formal, base: { ...base, id: crypto.randomUUID() }, raw: '其他章节内容' }
+  await seed(old + key, mismatch)
+  await edit()
+  assert.equal(await raw.inputValue(), formal.raw)
+  assert.deepEqual(await read(old + key), mismatch)
+  const another = crypto.randomUUID()
+  await send(chapters, { id: another, project_id: project, title: '正式改动', raw_text: '初稿', index: 2 })
+  const original = await send(chapters + '/' + another)
+  await seed(old + 'edit:' + another, { ...formal, title: original.title, base: original })
+  await send(chapters + '/' + another, { raw_text: '异端已改' }, 'PATCH')
+  await page.goto(url)
+  await button(/正式改动 · 编辑章节/).click()
+  await page.getByText('他处已更新 · 待核对', { exact: true }).waitFor()
+  assert.equal((await send(chapters + '/' + another)).raw_text, '异端已改')
 } finally {
   await cleanup()
 }
