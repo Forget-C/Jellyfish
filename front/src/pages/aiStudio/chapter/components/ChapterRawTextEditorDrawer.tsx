@@ -46,7 +46,7 @@ import { ResourceEditorFrame } from '../../assets/components/ResourceEditorFrame
 import '../../assets/components/resourceEditor.css'
 import './chapter-editor.css'
 
-type PendingSave = { requestId: string; input: string; index?: number; sourceOnly?: boolean }
+type PendingSave = { requestId: string; input: string; index?: number; sourceOnly?: boolean; rejected?: boolean }
 type DraftReading = { reading?: AutomaticReading; id: string; source?: string; completed?: string }
 type SourceReceipts = {
   check?: string
@@ -1277,9 +1277,15 @@ function ChapterEditor({
     onCancel: optimizeTask ? () => void handleCancelOptimizeTask() : null,
   })
 
+  const readLatest = async (id: string) => {
+    const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId: id })
+    if (!data || data.project_id !== projectId) throw new Error(uiText("章节不存在或不属于当前项目"))
+    return data
+  }
+
   const createChapter = async (enter: boolean): Promise<boolean> => {
     if (!canWrite() || !onCreate || actionsLoading || analysisBusy) return false
-    if (!chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
+    if (!pending && !chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
     setSaving(true); setSaveError('')
     try {
       // 同一份新建稿始终对应同一章节，即使提交后页面意外关闭。
@@ -1287,16 +1293,17 @@ function ChapterEditor({
       let created = pending && (await StudioChaptersService.chapterSaveReceipt({
         chapterId: id, requestId: pending.requestId,
       })).data
-      let submitted = pending?.input
+      if (pending && !created) {
+        setPending(undefined)
+        setSaveError(uiText("未查到创建回执，请重新创建。"))
+        return false
+      }
       if (!created) {
-        let request = pending?.input === input && pending.index !== undefined ? pending : undefined
-        if (!request) {
-          const last = await StudioChaptersService.listChaptersApiV1StudioChaptersGet({
-            projectId, page: 1, pageSize: 1, order: 'index', isDesc: true,
-          })
-          if (!last.data) throw new Error(uiText("章节顺序读取失败，请重试"))
-          request = { input, requestId: crypto.randomUUID(), index: (last.data.items[0]?.index || 0) + 1 }
-        }
+        const last = await StudioChaptersService.listChaptersApiV1StudioChaptersGet({
+          projectId, page: 1, pageSize: 1, order: 'index', isDesc: true,
+        })
+        if (!last.data) throw new Error(uiText("章节顺序读取失败，请重试"))
+        const request = { input, requestId: crypto.randomUUID(), index: (last.data.items[0]?.index || 0) + 1 }
         if (!canWrite()) return false
         const body: ChapterCreate = {
           title: chapterTitle.trim(), raw_text: rawText, condensed_text: condensedText,
@@ -1305,14 +1312,16 @@ function ChapterEditor({
           identity_changes: identityDraft && [identityDraft.change],
           draft_analysis: receipt,
           ...(receipt || classifications.length ? { source_classifications: classifications } : {}),
-          id, project_id: projectId, index: request.index!, request_id: request.requestId, summary: '', status: 'draft',
+          id, project_id: projectId, index: request.index, request_id: request.requestId, summary: '', status: 'draft',
         }
-        submitted = input
         flushSync(() => setPending(request))
         created = (await StudioChaptersService.createChapterApiV1StudioChaptersPost({ requestBody: body })).data
       }
       if (!created || !canWrite() || created.project_id !== projectId) return false
-      const continued = currentText.current !== submitted
+      // 回执记录提交当时的章节，核实期间可能已有后续正式修改。
+      const latest = pending ? await readLatest(id) : created
+      if (!canWrite()) return false
+      const continued = currentText.current !== (pending?.input ?? input) || latest.basis_version !== created.basis_version
       if (continued) {
         const [title, raw, condensed, items, notes, mentions] = JSON.parse(currentText.current)
         const key = prefix + 'edit:' + id
@@ -1320,10 +1329,12 @@ function ChapterEditor({
         localStorage.setItem(key, JSON.stringify({ base: created, title, raw, condensed, classifications: items, identities: mentions, notes }))
       }
       try { localStorage.removeItem(draftKey) } catch { message.warning(uiText("未能清除浏览器暂存")) }
-      onCreate(created, enter, continued)
+      onCreate(latest, enter, continued)
       return !continued
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status < 500) setPending(undefined)
+      if (!pending && cause instanceof ApiError && cause.status < 500 && cause.status !== 408) {
+        setPending(request => request && { ...request, rejected: true })
+      }
       setSaveError(apiErrorMessage(cause))
       return false
     } finally {
@@ -1395,14 +1406,15 @@ function ChapterEditor({
   }
 
   const saveStatus = saving ? uiText(creating ? '创建中' : '保存中')
-    : pending ? uiText('提交结果待核实')
-    : saveError ? uiText(creating ? '创建失败' : '保存失败')
+    : pending && !pending.rejected ? uiText('提交结果待核实')
+    : saveError || pending?.rejected ? uiText(creating ? '创建失败' : '保存失败')
     : creating || hasUnsavedChanges || base?.understanding_unsaved ? uiText('未保存') : uiText('已保存')
+  const createLabel = uiText(pending && !saving ? "核实创建结果" : "创建并继续")
   const saveLabel = uiText(pending && !saving ? "核实保存结果" : "保存")
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
   const handleSave = async (confirmed = false, sourceOnly = false): Promise<boolean> => {
     if (!canWrite() || !chapterId || actionsLoading || canvasCount === undefined) return false
-    if (analysisBusy || conflict || !base) return false
+    if (analysisBusy || (conflict && !pending) || !base) return false
     if (!hasUnsavedChanges && !base.understanding_unsaved) return true
     if (!sourceOnly && !pending && !chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
     if (!pending && impact && !confirmed) { setConfirmRaw({ raw: rawText, sourceOnly }); return false }
@@ -1412,8 +1424,13 @@ function ChapterEditor({
         const { data } = await StudioChaptersService.chapterSaveReceipt({ chapterId, requestId: pending.requestId })
         if (!canWrite()) return false
         if (data) {
+          const latest = await readLatest(chapterId)
+          if (!canWrite()) return false
           setPending(undefined)
           setRestore(undefined)
+          setDraftReading(undefined)
+          setAnalysisId(undefined)
+          setOldAnalysis(undefined)
           setUndoChange(undefined)
           acceptBaseline(data, currentText.current !== pending.input)
           if (identityDraft) {
@@ -1421,7 +1438,11 @@ function ChapterEditor({
             setIdentities(data.source_identities ?? [])
           }
           message.success(uiText("上次提交已保存，后续输入仍保留在编辑器中。"))
-          onSaved?.({ title: data.title, rawText: data.raw_text ?? '', condensedText: data.condensed_text ?? '' })
+          onSaved?.({ title: latest.title, rawText: latest.raw_text ?? '', condensedText: latest.condensed_text ?? '' })
+          if (latest.basis_version !== data.basis_version) {
+            setConflict(latest)
+            return false
+          }
           return !pending.sourceOnly && currentText.current === pending.input
         }
         // 核实只读回执，未找到时由作者决定是否重新保存。
@@ -1474,7 +1495,7 @@ function ChapterEditor({
       }
       const rejected = cause instanceof ApiError && cause.status < 500 && cause.status !== 408
       setSaveError(rejected ? apiErrorMessage(cause) : uiText("保存结果未知"))
-      if (rejected) setPending(undefined)
+      if (rejected) setPending(request => request && { ...request, rejected: true })
       if (cause instanceof ApiError && cause.status === 409) {
         try {
           const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
@@ -1590,8 +1611,8 @@ function ChapterEditor({
         titleExtra={!!canvasCount && <span className="chapter-editor-title-note">{uiText("修改原文不会同步已有画布")}</span>}
         backLabel={uiText("返回")} onClose={checkOpen ? () => setCheckOpen(false) : simplifyOpen ? () => setSimplifyOpen(false) : historyOpen ? () => { if (!saving) setHistoryOpen(false) } : handleRequestClose}
         actions={creating
-          ? <Button aria-label={uiText("创建并继续")} type="primary" loading={saving} disabled={analysisBusy || actionsLoading}
-            onClick={() => ideaWarning && chapterTitle.trim() ? setConfirmCreation(true) : void createChapter(true)}>{uiText("创建并继续")}</Button>
+          ? <Button aria-label={createLabel} type="primary" loading={saving} disabled={analysisBusy || actionsLoading}
+            onClick={() => !pending && ideaWarning && chapterTitle.trim() ? setConfirmCreation(true) : void createChapter(true)}>{createLabel}</Button>
           : <Space wrap>
           <Button ref={historyTrigger} icon={<HistoryOutlined aria-hidden />} disabled={actionsLoading}
             onClick={() => setHistoryOpen(true)}>{uiText("版本历史")}</Button>
@@ -1599,7 +1620,7 @@ function ChapterEditor({
             <Button disabled={analysisBusy || actionsLoading || !!conflict}
               onClick={() => void handleSave(false, true)}>{uiText("只保存原文与理解")}</Button>}
           <Button aria-label={saveLabel} type="primary" icon={<SaveOutlined aria-hidden />} loading={saving}
-            disabled={analysisBusy || actionsLoading || !!conflict || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{saveLabel}</Button>
+            disabled={analysisBusy || actionsLoading || (!!conflict && !pending) || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{saveLabel}</Button>
         </Space>}
       >
         {historicalTask && <TaskResultDialog taskId={historicalTask} onClose={() => setHistoricalTask(undefined)} />}
