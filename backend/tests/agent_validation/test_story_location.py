@@ -69,4 +69,4 @@ def test_explanation_needs_no_event():
                  final_reply=lambda _: submit, delivery='tool_calls') as run:
         result = run.result['result']
         assert result['goal']['complete'] and result['applied']
-        assert not result['events'] and not run.after['understanding']['events']
+        assert not result['events'] and not run.after['understanding'].get('events')
