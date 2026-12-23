@@ -11,8 +11,8 @@ for (const port of [4834, 8834]) {
   await once(server, 'listening')
   await new Promise(resolve => server.close(resolve))
 }
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'jellyfish-navigation-', port: 4834, apiPort: 8834,
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'jellyfish-navigation-', port: 4834, apiPort: 8834, env: { STORY_ACCESS_TEST: '1' },
 })
 try {
   const page = await device()
@@ -85,6 +85,40 @@ try {
   await other.goto(link.replace(id, elsewhere))
   await other.getByText('未找到该身份，请返回列表重新选择').waitFor()
   assert.equal(await other.getByLabel('显示名称', { exact: true }).count(), 0)
+  const access = async denied => {
+    const response = await page.request.post(api + '/test/runtime-controls', {
+      data: { denied_story_project: denied ? id : null },
+    })
+    assert.ok(response.ok())
+  }
+  await other.goto(link)
+  await edit.fill('撤权后的输入')
+  const evidence = path.replace('story-identities', 'story-evidence/identity/') + identity
+  const beforeDenial = await send(evidence)
+  await access(true)
+  const blocked = await page.request.get(studio + evidence)
+  assert.equal(blocked.status(), 403)
+  assert.doesNotMatch(await blocked.text(), /林渡|旅客|外部更新/)
+  const rejected = other.waitForResponse(response => response.url().endsWith(path) && response.request().method() === 'POST')
+  await other.getByRole('button', { name: '保存设定' }).tap()
+  assert.equal((await rejected).status(), 403)
+  const checkDenied = async tab => {
+    await tab.getByText('无权读取故事资料', { exact: true }).first().waitFor()
+    assert.doesNotMatch(await tab.locator('body').innerText(), /林渡|旅客|外部更新|撤权后的输入/)
+    assert.equal(await tab.getByRole('region', { name: '身份列表' }).count(), 0)
+    assert.equal(await tab.getByRole('button', { name: /待核对/ }).count(), 0)
+    assert.equal(await tab.locator('.story-evidence').count(), 0)
+    assert.equal(await tab.getByLabel('显示名称', { exact: true }).count(), 0)
+  }
+  await checkDenied(other)
+  await page.goto(link)
+  await checkDenied(page)
+  assert.equal((await send(path.replace(id, elsewhere))).items.length, 1)
+  await access(false)
+  assert.deepEqual(await send(evidence), beforeDenial)
+  await button('重试').press('Enter')
+  assert.equal(await field('辨识说明').inputValue(), '外部更新')
+  assert.equal((await send(path + '/' + identity)).revision, original.revision + 1)
   const people = (await send(path)).items
   const [kept, old, removed, split] = people
   const pair = { keep: kept.id, absorb: old.id }

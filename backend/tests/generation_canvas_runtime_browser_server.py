@@ -1187,6 +1187,8 @@ async def read_control():
 
 @app.post('/test/runtime-controls')
 async def set_control(body: dict = Body(...)):
+    if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
+        control['denied_story_project'] = body['denied_story_project']
     if body.get('disconnect'):
         control['disconnect_epoch'] += 1
     if 'reject_canvas_receipts' in body and not database_url:
@@ -1567,5 +1569,15 @@ if __name__ == '__main__':
     asyncio.run(prepare())
     app.router.lifespan_context = lifespan
     app.dependency_overrides[get_db] = database
+    if os.getenv('STORY_ACCESS_TEST'):
+        from fastapi import Depends, HTTPException
+        from app.api.v1.routes.studio.story_identities import project_graph
+
+        def authorized_graph(project_id: str, db=Depends(get_db, scope='function')):
+            if project_id == control.get('denied_story_project'):
+                raise HTTPException(403, '无权读取故事资料')
+            return project_graph(project_id, db)
+
+        app.dependency_overrides[project_graph] = authorized_graph
     uvicorn.run(app, host='127.0.0.1', port=int(os.environ.get('CANVAS_BROWSER_PORT', '8276')),
                 timeout_graceful_shutdown=5)
