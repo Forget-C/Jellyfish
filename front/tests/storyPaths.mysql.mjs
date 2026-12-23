@@ -41,7 +41,7 @@ try {
   const fifth = await person('程晓', '律师')
   await link(lin.id, fifth.id, '林渡是程晓的哥哥')
   for (const view of [page, await device({ viewport: { width: 390, height: 844 } })]) {
-    await view.goto(view === page ? origin + '/projects/' + id : page.url())
+    await view.goto(view === page ? origin + '/projects/' + id : origin + '/projects/' + id + '?tab=story')
     if (view === page) await view.getByText('故事资料', { exact: true }).first().click()
     await view.getByRole('button', { name: /江涛.*剧作家/ }).click()
     await view.getByText('最短路径', { exact: true }).click()

@@ -111,7 +111,7 @@ try {
   assert.deepEqual(rows.map(row => row.scope).sort(), ['少年', '后续修订', '成年', '无关新值', '暮年'].sort())
   assert.ok(rows.some(row => row.id === unlink.id))
   const reopened = await device({ viewport: { width: 390, height: 844 } })
-  await reopened.goto(page.url())
+  await reopened.goto(origin + '/projects/' + id + '?tab=story')
   await reopened.getByRole('button', { name: /江涛.*剧作家/ }).click()
   await reopened.getByRole('button', { name: /林渡.*少年/ }).waitFor()
   await reopened.getByRole('button', { name: '撤销操作' }).press('Enter')

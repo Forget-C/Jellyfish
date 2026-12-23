@@ -3,18 +3,19 @@ import { Button, Checkbox, Input, Space } from 'antd'
 import type { CandidateQuery } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
-export function StorySearch({ fields, kinds, search }: {
+export function StorySearch({ fields, kinds, search, initial }: {
+  initial: CandidateQuery
   fields: Record<string, string>
   kinds: Record<string, string>
   search: (query: CandidateQuery) => void
 }) {
   const t = useUiText()
-  const [form, set] = useState<CandidateQuery>({})
-  const [field, select] = useState('identifying_traits')
-  const [value, change] = useState('')
+  const [form, set] = useState<CandidateQuery>(initial)
+  const [field, select] = useState(Object.keys(initial.filters ?? {})[0] ?? 'identifying_traits')
+  const [value, change] = useState(Object.values(initial.filters ?? {})[0] ?? '')
   return <form className="story-search" onSubmit={e => {
     e.preventDefault()
-    search({ ...form, filters: value ? { [field]: value } : {} })
+    search({ ...form, cursor: undefined, filters: value ? { [field]: value } : {} })
   }}>
     <Input aria-label={t('姓名或称谓')} placeholder={t('姓名或称谓')} value={form.name ?? ''} maxLength={255}
       onChange={e => set({ ...form, name: e.target.value || undefined })} />

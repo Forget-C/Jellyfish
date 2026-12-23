@@ -123,6 +123,8 @@ export function StorySplits({ identity, definitions, dirty, refresh }: {
   return <>
     <Button aria-label={t('拆分身份')} disabled={dirty} loading={!plan && busy} onClick={() => load()}>{t('拆分身份')}</Button>
     {!plan && alert}
+    {history.some(entry => Object.values(entry.assignments).includes(null)) &&
+      <Alert type="warning" message={t('拆分后仍有资料归属待核对，请展开拆分记录')} />}
     {history.map(entry => <details key={entry.request_id}>
       <summary>{t('拆分记录')}</summary>
       <p>{entry.plan.original.attributes.display_name} · {entry.request_id}</p>

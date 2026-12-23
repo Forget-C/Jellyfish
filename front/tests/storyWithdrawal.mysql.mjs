@@ -35,7 +35,7 @@ try {
     request_id: crypto.randomUUID(),
   })
   const open = async view => {
-    await view.goto(view === page ? origin + '/projects/' + id : page.url())
+    await view.goto(view === page ? origin + '/projects/' + id : origin + '/projects/' + id + '?tab=story')
     if (view === page) await view.getByText('故事资料', { exact: true }).first().click()
     await view.getByRole('button', { name: /江涛.*工程师/ }).click()
     await view.getByText('身份事实依据', { exact: true }).click()

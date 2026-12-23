@@ -98,7 +98,7 @@ try {
   assert.equal((await send(path)).items.length, 2)
   assert.deepEqual((await send(path.replace('story-identities', 'story-relations') + '/' + a.id)).items, [edge])
   const mobile = await device({ viewport: { width: 390, height: 844 } })
-  await mobile.goto(page.url())
+  await mobile.goto(origin + '/projects/' + id + '?tab=story')
   await mobile.getByRole('button', { name: /工程师/ }).first().click()
   await mobile.getByText('老林 · 阶段待核对').waitFor()
   await mobile.getByText(/晚年 · 眼镜 · 长发/).waitFor()

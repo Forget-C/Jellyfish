@@ -43,7 +43,7 @@ try {
     semantic: 'employed', position: '记者', start_year: 1998, scope: '入职', evidence: '聘书', confirmed_setting: true,
   })
   const open = async view => {
-    await view.goto(view === page ? origin + '/projects/' + id : page.url())
+    await view.goto(view === page ? origin + '/projects/' + id : origin + '/projects/' + id + '?tab=story')
     if (view === page) await view.getByText('故事资料', { exact: true }).first().click()
   }
   await open(page)

@@ -75,7 +75,7 @@ try {
   assert.equal(added.attributes.origin, undefined)
   assert.deepEqual((await send(path + '/' + added.id)).items.map(row => row.scope), ['幼年'])
   const reopened = await device({ viewport: { width: 390, height: 844 } })
-  await reopened.goto(page.url())
+  await reopened.goto(origin + '/projects/' + id + '?tab=story')
   await reopened.getByRole('button', { name: /林甲/ }).first().click()
   for (const item of [kept, added]) {
     await reopened.getByText('追查合并去向', { exact: true }).click()

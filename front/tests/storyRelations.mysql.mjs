@@ -63,7 +63,7 @@ try {
   assert.equal(receipt.source_id, jiang.id)
   assert.equal(receipt.target_id, lin.id)
   const reopened = await device({ viewport: { width: 390, height: 844 } })
-  await reopened.goto(page.url())
+  await reopened.goto(origin + '/projects/' + id + '?tab=story')
   await reopened.getByRole('button', { name: /林渡.*工程师/ }).click()
   await reopened.getByRole('button', { name: /江涛.*年长手足/ }).click()
   assert.equal(await reopened.getByLabel('原始称呼').inputValue(), '哥哥')

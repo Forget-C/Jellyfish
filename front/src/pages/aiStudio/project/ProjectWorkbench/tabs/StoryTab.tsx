@@ -1,3 +1,5 @@
+import { useLocation } from 'react-router-dom'
+import { useStoryNavigation } from './useStoryNavigation'
 import { StoryRemoval } from './StoryRemoval'
 import { StoryQueue } from './StoryQueue'
 import { StoryUndo } from './StoryUndo'
@@ -8,7 +10,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Empty, Input, Spin } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import { useUiText } from '../../../../../uiText'
-import { StudioStoryIdentitiesService as api, type StoryIdentity, type CandidateQuery, type CandidateResults, type StoryWrite } from '../../../../../services/generated'
+import { ApiError, StudioStoryIdentitiesService as api, type StoryIdentity, type CandidateQuery, type CandidateResults, type StoryWrite } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { WorkspaceDrafts, useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { ProjectContentToolbar } from '../ProjectContentToolbar'
@@ -29,18 +31,22 @@ const labels: Record<string, string> = {
 }
 
 export function StoryTab({ projectId }: { projectId: string }) {
-  return <WorkspaceDrafts><StoryEditor key={projectId} projectId={projectId} /></WorkspaceDrafts>
+  const location = useLocation()
+  return <WorkspaceDrafts><StoryEditor key={location.key} projectId={projectId} /></WorkspaceDrafts>
 }
 
 function StoryEditor({ projectId }: { projectId: string }) {
   const t = useUiText()
-  const [removed, setRemoved] = useState('')
   const [definitions, setDefinitions] = useState<Definitions>({})
   const [results, setResults] = useState<CandidateResults>()
-  const [query, setQuery] = useState<CandidateQuery>({})
+  const [selected, select] = useState<StoryIdentity>()
+  const navigation = useStoryNavigation(projectId, !!results, selected?.id)
+  const [query, setQuery] = useState<CandidateQuery>(navigation.query)
+  const [denied, setDenied] = useState(false)
+  const [merged, setMerged] = useState('')
+  const [notice, setNotice] = useState('')
   const page = results?.pages[0]
   const items = page?.items ?? []
-  const [selected, select] = useState<StoryIdentity>()
   const [draft, setDraft] = useState<StoryWrite>()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -59,21 +65,58 @@ function StoryEditor({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     const request = api.searchStoryIdentities({ projectId, requestBody: { queries: [query] } })
-    void request.then(({ data }) => {
-      if (!data || data.project_id !== projectId) throw new Error(t('读取故事资料失败'))
+    let active = true
+    const id = navigation.identity
+    const targetRequest = id !== null && (!draft || denied) ? api.getStoryIdentity({ projectId, identityId: id }) : undefined
+    void Promise.all([request, targetRequest]).then(([{ data }, response]) => {
+      if (!active) return
+      if (!data || data.project_id !== projectId) throw new Error()
+      const items = data.pages[0]?.items ?? []
+      const item = response?.data
+      if (targetRequest && (!item || item.project_id !== projectId || item.id !== id)) throw new Error()
       setDefinitions(data.definitions ?? {})
       setResults(data)
-      const first = data.pages[0]?.items?.[0]
-      if (!draft && first) open(first)
+      setDenied(false)
+      if (draft) { setError(''); return }
+      if (item?.removed) setNotice(t('该身份已移除，请返回列表重新选择'))
+      else if (item?.merged_into) setMerged(item.merged_into)
+      else if (item) { open(item); showDetail(true) }
+      else if (navigation.action === 'new') { open(); showDetail(true) }
+      else if (items.length) open(items.find(row => row.id === navigation.previous) ?? items[0])
     }).catch(reason => {
-      if (!request.isCancelled) {
-        setResults(undefined)
-        setError(reason.status === 403 ? t('无权读取故事资料')
-          : reason.status === 409 ? t('资料或范围已变化，请重新查找') : t('读取故事资料失败'))
+      if (!active) return
+      setResults(undefined)
+      if (reason.status === 409 && id && query.cursor) {
+        setQuery({ ...query, cursor: undefined })
+        return
       }
+      if (reason.status === 403) setDenied(true)
+      setError(reason.status === 403 ? t('无权读取故事资料')
+        : reason.status === 409 ? t('资料或范围已变化，请重新查找')
+        : targetRequest && [404, 422].includes(reason.status) ? t('未找到该身份，请返回列表重新选择')
+        : t('读取故事资料失败'))
     })
-    return () => request.cancel()
+    return () => { active = false; request.cancel(); targetRequest?.cancel() }
   }, [projectId, query])
+
+  // Recheck access when returning from another window without replacing local edits.
+  useEffect(() => {
+    if (!results || denied) return
+    let pending: ReturnType<typeof api.searchStoryIdentities> | undefined
+    function checkAccess() {
+      if (pending) return
+      const request = api.searchStoryIdentities({ projectId, requestBody: { queries: [{}], limit: 1 } })
+      pending = request
+      void request.catch(reason => {
+        if (!request.isCancelled && reason.status === 403) setDenied(true)
+      }).finally(() => { pending = undefined })
+    }
+    window.addEventListener('focus', checkAccess)
+    return () => {
+      window.removeEventListener('focus', checkAccess)
+      pending?.cancel()
+    }
+  }, [projectId, results, denied])
 
   const values = draft?.attributes ?? {}
   function edit(key: string, value: string | null | string[]) {
@@ -107,6 +150,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
       open(data)
       return true
     } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 403) setDenied(true)
       setError(apiErrorMessage(reason))
       return false
     } finally {
@@ -118,37 +162,40 @@ function StoryEditor({ projectId }: { projectId: string }) {
     || JSON.stringify(values) !== JSON.stringify(selected?.attributes ?? { display_name: '', kind: null })
     || JSON.stringify(draft.statements ?? {}) !== JSON.stringify(selected?.statements ?? {}))
   const transition = useWorkspaceDraft({ name: t('故事资料'), dirty, busy: saving, save, discard: () => open(selected) })
-  const choose = (item?: StoryIdentity) => transition(() => { open(item); showDetail(true) })
-  const search = (next: CandidateQuery) => transition(() => {
-    showDetail(false)
-    select(undefined)
-    setDraft(undefined)
-    setDecision(undefined)
-    setError('')
-    setResults(undefined)
-    setQuery(next)
+  const choose = (item?: StoryIdentity) => transition(() => {
+    if (item && item.id === navigation.identity) showDetail(true)
+    else if (item) navigation.visit(query, item.id)
+    else navigation.visit(query, undefined, 'new')
   })
+  const search = (next: CandidateQuery) => transition(() => navigation.visit(next))
   const kind = String(values.kind ?? '')
   const text = (key: string) => <label>{t(labels[key])}<Input maxLength={255} value={String(values[key] ?? '')}
     onChange={event => edit(key, event.target.value)} /></label>
+  if (denied) return <Alert type="error" message={t('无权读取故事资料')}
+    action={<Button aria-label={t('重试')} onClick={() => setQuery({ ...query, cursor: undefined })}>{t('重试')}</Button>} />
   return <>
     <ProjectContentToolbar>
       <h1 className="app-page-title">{t('故事资料')}</h1>
-      <StoryQueue projectId={projectId} definitions={definitions} choose={choose} results={results}
+      <StoryQueue projectId={projectId} definitions={definitions} choose={choose} results={results} denied={() => setDenied(true)}
         review={review} refresh={() => refreshReviews(n => n + 1)} />
       <StoryUndo projectId={projectId} disabled={dirty || saving || !results} refresh={() => search({})} />
       <Button aria-label={t('新建身份')} type="primary" icon={<PlusOutlined />} disabled={!results || saving} onClick={() => choose()}>{t('新建身份')}</Button>
     </ProjectContentToolbar>
-    {removed && <Alert type="success" closable message={removed} onClose={() => setRemoved('')} />}
+    {results && navigation.action === 'removed' && <Alert type="success" closable message={t('已移除身份')} />}
     {error && <Alert type="error" showIcon message={error} action={!results
-      ? <Button onClick={() => { setError(''); setQuery({ ...query, cursor: undefined }) }}>{t('重试')}</Button> : undefined} />}
+      ? <Button aria-label={t('重试')} onClick={() => { setError(''); setQuery({ ...query, cursor: undefined }) }}>{t('重试')}</Button> : undefined} />}
+    {merged && <Alert type="info" message={[navigation.identity, t('已合并到主体'), merged].join(' · ')}
+      action={<Button onClick={() => transition(() => navigation.visit(query, merged))}>{t('查看当前主体')}</Button>} />}
+    {notice && <Alert type="warning" message={notice} />}
+    {(notice || merged || (error && !results && navigation.identity)) &&
+      <Button onClick={() => search({ ...query, cursor: undefined })}>{t('返回列表')}</Button>}
     {!results && !error && <Spin />}
-    <div className={'story-grid' + (detail ? ' story-detail' : '')}>
+    <div ref={navigation.grid} className={'story-grid' + (detail ? ' story-detail' : '')}>
       <section aria-label={t('身份列表')}>
-        <StorySearch fields={results?.fields ?? {}} kinds={kinds} search={search} />
+        <StorySearch initial={query} fields={results?.fields ?? {}} kinds={kinds} search={search} />
         {results?.empty && !draft && <Empty description={t('尚无故事身份')} />}
         {!results?.empty && page?.status === 'no_match' && <Empty description={t('未找到匹配身份')} />}
-        {items.map((item, index) => <button key={item.id} type="button" aria-pressed={selected?.id === item.id} onClick={() => choose(item)}>
+        {items.map((item, index) => <button data-identity={item.id} key={item.id} type="button" aria-pressed={selected?.id === item.id} onClick={() => choose(item)}>
           <strong>{item.attributes.display_name}</strong>
           <span>{t(kinds[String(item.attributes.kind ?? '')])} · {item.attributes.identification || item.id}</span>
           {page?.hits?.[index].map(hit => <span key={hit.id}>{hit.value}<AliasContext value={hit.condition} /></span>)}
@@ -158,7 +205,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
         {page?.next_cursor && <Button onClick={() => search({ ...query, cursor: page.next_cursor })}>{t('下一页')}</Button>}
       </section>
       {draft && <fieldset disabled={saving}>
-        <Button className="story-back" onClick={() => transition(() => { showDetail(false); if (!items.length) setDraft(undefined) })}>{t('返回列表')}</Button>
+        <Button className="story-back" onClick={() => search(query)}>{t('返回列表')}</Button>
         {selected && <small>{selected.id}</small>}
         <StoryLookup key={selected?.request_id} projectId={projectId} choose={choose} />
         {selected && <StoryMerge key={"merge-" + selected.id} current={selected} disabled={dirty || saving} definitions={definitions}
@@ -166,10 +213,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
         {selected && <StorySplits key={"split-" + selected.id} identity={selected} definitions={definitions} dirty={dirty}
           refresh={item => { open(item); setResults(undefined); setQuery({ ...query, cursor: undefined }); refreshReviews(n => n + 1) }} />}
         {selected && <StoryRemoval key={'remove-' + selected.request_id} current={selected} disabled={dirty || saving}
-          saved={receipt => {
-            setRemoved([t('已移除身份'), receipt.result.attributes.display_name, receipt.request_id].join(' · '))
-            search({ ...query, cursor: undefined })
-          }} />}
+          saved={() => navigation.visit({ ...query, cursor: undefined }, undefined, 'removed')} />}
         {text('display_name')}
         <label>{t('类型')}<select aria-label={t('类型')} value={kind} onChange={event => edit('kind', event.target.value || null)}>
           {Object.entries(kinds).map(([key, name]) => <option key={key} value={key}>{t(name)}</option>)}

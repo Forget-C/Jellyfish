@@ -109,7 +109,7 @@ try {
   const rows = (await send(path + '/' + worker.id)).items
   for (const item of [first, edit]) assert.deepEqual(rows.find(row => row.id === item.id), item)
   const reopened = await device({ viewport: { width: 390, height: 844 } })
-  await reopened.goto(page.url())
+  await reopened.goto(origin + '/projects/' + id + '?tab=story')
   await reopened.getByRole('button', { name: /江涛.*工程师/ }).click()
   await reopened.getByRole('button', { name: /行动队.*外聘工程师/ }).click()
   assert.equal(await reopened.getByLabel('独立设定依据').inputValue(), '外聘工程师聘书')

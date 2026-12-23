@@ -41,7 +41,7 @@ try {
     evidence: '林渡由江家收养，江涛为长兄', confirmed_setting: true,
   })
   const open = async view => {
-    await view.goto(view === page ? origin + '/projects/' + id : page.url())
+    await view.goto(view === page ? origin + '/projects/' + id : origin + '/projects/' + id + '?tab=story')
     if (view === page) await view.getByText('故事资料', { exact: true }).first().click()
     await view.getByRole('button', { name: /江涛.*剧作家/ }).click()
     await view.getByText('身份事实依据', { exact: true }).click({ timeout: 5000 })

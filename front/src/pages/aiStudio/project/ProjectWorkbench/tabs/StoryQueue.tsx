@@ -19,9 +19,9 @@ function name(item: StoryIdentity) {
 }
 
 /** Keep the underlying search and list mounted while inspecting a particular fact. */
-export function StoryQueue({ projectId, results, review, definitions, choose, refresh }: {
+export function StoryQueue({ projectId, results, review, definitions, choose, refresh, denied }: {
   projectId: string; results?: CandidateResults; review: number; definitions: Definitions
-  choose: (item: StoryIdentity) => void; refresh: () => void
+  choose: (item: StoryIdentity) => void; refresh: () => void; denied: () => void
 }) {
   const t = useUiText()
   const { transition } = useWorkspaceDraftStatus()
@@ -36,7 +36,11 @@ export function StoryQueue({ projectId, results, review, definitions, choose, re
       if (!data) throw new Error()
       setItems(data)
       setError(false)
-    }).catch(() => { if (!request.isCancelled) setError(true) })
+    }).catch(reason => {
+      if (request.isCancelled) return
+      if (reason.status === 403) denied()
+      else setError(true)
+    })
     return () => request.cancel()
   }, [projectId, results, review, open])
 

@@ -117,7 +117,7 @@ try {
     联系名称: '共鸣', 双方作用: '共鸣方', 叙事条件: '月圆',
   })).symmetric)
   const reopened = await device({ viewport: { width: 390, height: 844 } })
-  await reopened.goto(page.url())
+  await reopened.goto(origin + '/projects/' + id + '?tab=story')
   await select(reopened, '神剑')
   await reopened.getByRole('button', { name: /林渡.*徒弟.*收徒/ }).click()
   assert.equal(await reopened.getByLabel('起点作用').inputValue(), '师父')

@@ -41,7 +41,7 @@ try {
   await link(jiang.id, null, null, '未注明年份的证件')
   const other = await link(lin.id, 3, 6, '救援队名册')
   for (const view of [page, await device({ viewport: { width: 390, height: 844 } })]) {
-    await view.goto(view === page ? origin + '/projects/' + id : page.url())
+    await view.goto(view === page ? origin + '/projects/' + id : origin + '/projects/' + id + '?tab=story')
     if (view === page) await view.getByText('故事资料', { exact: true }).first().click()
     await view.getByRole('button', { name: /江涛.*剧作家/ }).click()
     await view.getByText('共同联系', { exact: true }).click()

@@ -68,7 +68,7 @@ try {
   assert.equal(revised.id, first.id)
   assert.deepEqual(await send(path + '/' + second.id), second)
   const reopened = await device({ viewport: { width: 390, height: 844 }, hasTouch: true })
-  await reopened.goto(page.url())
+  await reopened.goto(origin + '/projects/' + id + '?tab=story')
   await reopened.getByRole('button', { name: /林渡.*蓝衣/ }).tap()
   assert.equal(await reopened.getByLabel('地点', { exact: true }).first().inputValue(), '码头')
   await reopened.getByRole('button', { name: '返回列表' }).tap()
