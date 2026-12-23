@@ -178,6 +178,6 @@ class SceneCanvasService(WorkspaceService):
                 shooting_notes=await scene_shooting_notes(self.db, sequence))))
         result = await store.read(canvas.id)
         if digest:
-            self.db.add(CanvasSaveReceipt(canvas_id=canvas.id, request_id='scene-blank-create', request_hash=digest,
-                                          response={'scene_canvas': result.model_dump(mode='json')}))
+            await store.record_save_receipt(canvas.id, 'scene-blank-create', digest,
+                                            {'scene_canvas': result.model_dump(mode='json')})
         return result

@@ -176,6 +176,7 @@ export type { ApiResponse_TextLabRunStatus_ } from './models/ApiResponse_TextLab
 export type { ApiResponse_UndoPreview_ } from './models/ApiResponse_UndoPreview_';
 export type { ApiResponse_UndoReceipt_ } from './models/ApiResponse_UndoReceipt_';
 export type { ApiResponse_Union_ActorImageParametersRead__NoneType__ } from './models/ApiResponse_Union_ActorImageParametersRead__NoneType__';
+export type { ApiResponse_Union_CanvasDraftSaved__NoneType__ } from './models/ApiResponse_Union_CanvasDraftSaved__NoneType__';
 export type { ApiResponse_Union_CanvasSaved__NoneType__ } from './models/ApiResponse_Union_CanvasSaved__NoneType__';
 export type { ApiResponse_Union_ChapterRead__NoneType__ } from './models/ApiResponse_Union_ChapterRead__NoneType__';
 export type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from './models/ApiResponse_Union_DivisionAnalysis__NoneType__';
