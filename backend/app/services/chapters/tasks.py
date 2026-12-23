@@ -28,7 +28,7 @@ from app.services.one_shot_agents import (
     TextSimplificationRequest, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, SCRIPT_SIMPLIFICATION,
     SimplificationInput,
 )
-from app.services.task_service import TaskService
+from app.services.task_service import TaskService, require_task_initiator
 
 
 CONSISTENCY_CHECK_RELATION_TYPE = "consistency_check"
@@ -143,6 +143,7 @@ async def create_idea_task(db: AsyncSession, body: IdeaRequest) -> TaskCreatedRe
         if (not source or source.kind != CHAPTER_IDEA.key or source.target_type != "chapter_idea"
                 or source.target_id != body.draft_id or source.project_id != body.project_id):
             raise HTTPException(404, detail="Task not found")
+        require_task_initiator(db, source)
         if (source.status != TaskStatus.failed or not source.input_snapshot.get("model_execution_basis")
                 or source.input_snapshot.get("agent_input") != body.model_dump(include={"idea", "draft", "suggestion"})):
             raise HTTPException(409, detail="task_retry_basis_unavailable")
