@@ -48,7 +48,9 @@ import './chapter-editor.css'
 
 type PendingSave = { requestId: string; input: string; index?: number; sourceOnly?: boolean; rejected?: boolean }
 type DraftReading = { reading?: AutomaticReading; id: string; source?: string; completed?: string }
+type CheckBasis = { taskId: string; raw: string; notes: SourceExplanation[] }
 type SourceReceipts = {
+  pendingCheck?: CheckBasis
   check?: string
   repair?: { id: string; instructions: string; requestId: string }
   simplify?: { id: string; pending: boolean; source: string }
@@ -57,6 +59,7 @@ type LocalChapter = {
   receipts?: SourceReceipts
   review?: {
     taskId?: string
+    basis?: CheckBasis
     report: ScriptConsistencyCheckResult
     decisions: Record<number, string>
     intent: Record<string, string>
@@ -576,6 +579,8 @@ function ChapterEditor({
     })
     return () => { active = false }
   }, [rawText, explanations])
+  const pendingCheck = useRef(local?.receipts?.pendingCheck)
+  const [checkBasis, setCheckBasis] = useState(local?.review?.basis)
   const [reportId, setReportId] = useState(local?.review?.taskId)
   const [consistencyResult, setConsistencyResult] = useState<ScriptConsistencyCheckResult | null>(local?.review?.report ?? null)
 
@@ -592,7 +597,8 @@ function ChapterEditor({
           message.error(uiText("读取一致性检查结果失败"))
           return
         }
-        setReceipts(old => ({ ...old, check: taskId, repair: undefined }))
+        setCheckBasis(pendingCheck.current?.taskId === taskId ? pendingCheck.current : undefined)
+        setReceipts(old => ({ ...old, check: taskId, pendingCheck: undefined, repair: undefined }))
         setReportId(taskId)
         setConsistencyResult(result)
         setRepairPreview(undefined)
@@ -613,8 +619,13 @@ function ChapterEditor({
         setSourceTaskError(uiText("读取一致性检查结果失败"))
         message.error(uiText("读取一致性检查结果失败"))
       },
+    }).then(data => {
+      if (data?.status === 'cancelled' || data?.status === 'failed') {
+        setReceipts(old => old.check === taskId
+          ? { ...old, check: reportId, pendingCheck: undefined } : old)
+      }
     }).finally(() => setReadingConsistency(false))
-  }, [uiText])
+  }, [uiText, reportId])
 
   const applySimplifyResult = useCallback(async (taskId: string) => {
     const source = simplifyInput.current?.taskId === taskId ? simplifyInput.current.source : null
@@ -902,7 +913,6 @@ function ChapterEditor({
     || receipts.repair.instructions !== repairInstructions || reportOutdated || !repairPreview.source || repairPreview.instructions !== repairInstructions || repairPreview.reviewVersion !== reviewVersion
     || repairPreview.policyVersion !== SOURCE_POLICY_VERSION || repairPreview.source !== rawText
     || repairPreview.explanationVersion !== explanationVersion)
-  const confirmRecheck = !!repairPreview || Object.keys(decisions).length > 0 || Object.values(intent).some(value => value.trim())
   const preview = rejectedRepair ?? repairPreview
   const displayedRepair = showRepairPreview || !consistencyResult ? preview : undefined
   const showingRepair = !!displayedRepair
@@ -1233,7 +1243,11 @@ function ChapterEditor({
             requestBody: { ...input, ...target, request_id: request.id },
           })
           const id = response.data?.task_id
-          if (id) setReceipts(old => ({ ...old, check: id }))
+          if (id) {
+            const basis = { taskId: id, raw: rawText, notes: explanations }
+            pendingCheck.current = basis
+            setReceipts(old => ({ ...old, check: id, pendingCheck: basis }))
+          }
           if (response.data && pendingSourceRequests.current.check === request) delete pendingSourceRequests.current.check
           return response
         },
@@ -1487,7 +1501,7 @@ function ChapterEditor({
   const hasUnsavedChanges = hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
   // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
   const review = useMemo(() => consistencyResult
-    ? { taskId: reportId, report: consistencyResult, decisions, intent } : undefined, [reportId, consistencyResult, decisions, intent])
+    ? { taskId: reportId, basis: checkBasis, report: consistencyResult, decisions, intent } : undefined, [reportId, checkBasis, consistencyResult, decisions, intent])
   const needsDraft = hasUnsavedChanges || !!review || !!receipts.check || !!receipts.simplify?.pending
   useLayoutEffect(() => {
     if (leaving || loading || loadError || !open || !canWrite()) return
@@ -1683,7 +1697,12 @@ function ChapterEditor({
     keep: protectedLocally ? () => flushSync(() => setLeaving(true)) : undefined,
     busy: ownership.editable && (actionsLoading || submittingAnalysis) && !loading && !loadError,
     saveBlockedReason: analysisBusy ? uiText("分析结束或取消生效后可保存") : undefined,
-    saveWarning: ideaWarning ?? impact, save: () => creating ? createChapter(false) : handleSave(true), discard: async () => {
+    saveWarning: ideaWarning ?? impact, save: async () => {
+      const saved = await (creating ? createChapter(false) : handleSave(true))
+      // 先解除主动放弃触发的确认，否则随后的路由退出会再次拦截。
+      if (saved && reviewExit) flushSync(() => setReviewExit(false))
+      return saved
+    }, discard: async () => {
       if (!canWrite()) return
       // 正式章节的独立分析仍应继续。草稿任务须先确认停止请求再清除本地回执。
       if (!await stopDraftAnalysis()) {
@@ -2083,10 +2102,9 @@ function ChapterEditor({
         footer={<div className="chapter-result-actions">
           {consistencyTask ? <Button danger disabled={consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
             {consistencyTask.cancelRequested ? uiText("正在取消") : uiText("取消检查")}
-          </Button> : <Popconfirm title={uiText("新报告将替换本次处理意见和未应用的修复稿")} okText={uiText("重新检查")} cancelText={uiText("取消")}
-            disabled={!confirmRecheck} onConfirm={() => void handleCheckConsistency()}>
-            <Button loading={consistencyBusy} disabled={actionsLoading || !rawText.trim()}
-              onClick={() => { if (!confirmRecheck) void handleCheckConsistency() }}>
+          </Button> : <Popconfirm title={uiText("重查成功后将替换原报告、问题选择、处理意见和未应用的修复稿")} okText={uiText("重新检查")} cancelText={uiText("取消")}
+            onConfirm={() => void handleCheckConsistency()}>
+            <Button loading={consistencyBusy} disabled={actionsLoading || !rawText.trim()}>
               {consistencyBusy ? uiText("检查中") : uiText("重新检查")}
             </Button>
           </Popconfirm>}
@@ -2134,6 +2152,17 @@ function ChapterEditor({
             <strong>{uiText("未采用的解释，仅供检查")}</strong>
             <ul>{reviewOnly.map(item => <li key={item.id}>{item.text}</li>)}</ul>
           </div>}
+          {checkBasis && checkBasis.taskId === reportId && <details>
+            <summary>{uiText("查看检查依据")}</summary>
+            <p>{uiText("检查规则版本")} {consistencyResult.policy_version}</p>
+            <div aria-label={uiText("检查时原文")} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{checkBasis.raw}</div>
+            {checkBasis.notes.map(note => <blockquote key={note.id} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              <Tag>{note.source_version === consistencyResult.source_version && note.policy_version === consistencyResult.policy_version
+                ? uiText("已确认") : uiText("待复核")}</Tag>
+              {note.excerpt && <div>{note.excerpt}</div>}
+              <div>{note.text}</div>
+            </blockquote>)}
+          </details>}
           {consistencyResult.summary && <p>{consistencyResult.summary}</p>}
           {consistencyIssues.length === 0 ? (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("未发现原文一致性问题")} />
