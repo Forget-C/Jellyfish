@@ -1971,15 +1971,18 @@ function ChapterEditor({
   }
   // 仅在用户核对后采用新基线。正文按整份选择，不自动合并段落。
   const [checkingConflict, setCheckingConflict] = useState(false)
-  const resolveConflict = async (latest: ChapterRead, keep: boolean, discardAdjustment = false) => {
+  const resolveConflict = async (reviewed: ChapterRead, keep: boolean, discardAdjustment = false) => {
     if (!canWrite() || !chapterId || checkingConflict) return
     // 对照期间可能再次改稿，不能用过时的选择清理本机决定。
     setCheckingConflict(true)
+    let latest: ChapterRead
     try {
-      const current = await readLatest(chapterId)
+      latest = await readLatest(chapterId)
       if (!canWrite() || currentText.current !== input) return
-      if (current.basis_version !== latest.basis_version) {
-        setConflict(current)
+      // 对端已改回完整原依据时，可以继续本机编辑。丢弃输入仍须核对最新内容。
+      const unchanged = keep && !discardAdjustment && latest.basis_version === base?.basis_version
+      if (!unchanged && latest.basis_version !== reviewed.basis_version) {
+        setConflict(latest)
         setSaveError(uiText("正式章节已更新，请先核对差异。"))
         return
       }
