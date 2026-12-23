@@ -69,7 +69,7 @@ def review_support(state, chapter, candidate, classifications):
             continue
         old = _support_context(source, before, previous)
         new = _support_context(row, after, classifications)
-        if not prior and old == new:
+        if old == new:
             rows.append(row)
             continue
         clean = {k: v for k, v in row.items() if k not in ('needs_review', 'support_basis', 'support_issue')}

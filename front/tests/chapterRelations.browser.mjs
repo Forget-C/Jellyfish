@@ -203,6 +203,14 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       await open()
       await button('剧情事实').click()
       assert.match(await group.innerText(), /原意解释已变化.*加入/)
+      const excerpt = '林渡启动电机'
+      const start = raw.indexOf(excerpt)
+      const otherNote = { ...explained.source_explanations[0], id: 'motor', excerpt, start,
+        end: start + excerpt.length, text: '启动不代表拥有电机' }
+      await send(studio + '/chapters/' + id, {
+        source_explanations: [...explained.source_explanations, otherNote],
+      }, 'PATCH')
+      assert.deepEqual(member(await read()), member(explained))
       await send(studio + '/chapters/' + id, { source_explanations: [] }, 'PATCH')
       const restored = await read()
       assert.deepEqual(member(restored), member(after))
