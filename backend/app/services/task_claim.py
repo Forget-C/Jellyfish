@@ -102,8 +102,11 @@ async def _execution_source(db, task):
     canvas = (await db.execute(select(
         GenerationCanvas.project_id, GenerationCanvas.created_at, GenerationCanvas.owner_user_id,
     ).where(GenerationCanvas.id == canvas_id))).one_or_none()
-    return bool(canvas and canvas.project_id == task.project_id and canvas.created_at <= task.created_at
-                and (task.project_id or canvas.owner_user_id == task.initiator_user_id))
+    if not canvas or canvas.project_id != task.project_id:
+        return False
+    # MySQL 的画布保留微秒，任务只存到秒。同秒不能仅凭丢失的精度判定目标已重建。
+    created = canvas.created_at if task.created_at.microsecond else canvas.created_at.replace(microsecond=0)
+    return created <= task.created_at and bool(task.project_id or canvas.owner_user_id == task.initiator_user_id)
 
 
 @dataclass(frozen=True)

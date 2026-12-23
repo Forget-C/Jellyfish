@@ -1,5 +1,6 @@
 """通过文件和来源对象公开接口验证共享库中不同可信主体的访问依据。"""
 
+import asyncio
 from datetime import timedelta
 import os
 from urllib.parse import urlsplit
@@ -383,3 +384,54 @@ async def test_transfer_rolls_back_if_write_access_expires(api, publish, monkeyp
     images = (await client.get(f"entities/actor/{key}/images")).json()["data"]["items"]
     assert len(images) == 1 and images[0]["file_id"] != file_id
     assert (await client.get(f"files/{images[0]['file_id']}/download")).content == b"sample"
+
+
+@pytest.mark.parametrize("attach_first", [True, False])
+async def test_delete_and_hidden_reference_serialize(api, monkeypatch, attach_first):
+    """让第一条公开请求持有事务，第二条请求不能同时删掉已引用文件或引用已删文件。"""
+    client, members = api
+    if members.engine.name != "mysql":
+        pytest.skip("需要隔离 MySQL 行锁")
+    project = await create_project(client)
+    file_id = (await upload(client)).json()["data"]["id"]
+    path = "files/" + file_id
+    usage = {"project_id": project, "usage_kind": "upload", "source_ref": "hidden"}
+    entered, staged, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def database():
+        async with TenantAccess(members.current(), members.engine, policy=members).session() as db:
+            first = not staged.is_set()
+            if not first:
+                entered.set()
+            yield db
+            if first:
+                staged.set()
+                await release.wait()
+            await db.commit()
+
+    async def request(attach):
+        if attach:
+            members.hidden.clear()
+            return await client.patch(path, json={"usage": usage})
+        members.hidden.add(project)
+        return await client.delete(path)
+
+    with monkeypatch.context() as scope:
+        scope.setitem(app.dependency_overrides, get_db, database)
+        async with asyncio.timeout(15), asyncio.TaskGroup() as requests:
+            first = requests.create_task(request(attach_first))
+            await staged.wait()
+            second = requests.create_task(request(not attach_first))
+            await entered.wait()
+            release.set()
+    attached, removed = (first.result(), second.result()) if attach_first else (second.result(), first.result())
+    assert project not in removed.text and "hidden" not in removed.text
+    assert (attached.status_code, removed.status_code) == ((200, 409) if attach_first else (410, 200))
+    members.hidden.clear()
+    await FileCleaner(async_sessionmaker(members.engine)).run_once()
+    result = await client.get(path + "/download")
+    if attach_first:
+        assert result.content == b"sample"
+        assert (await client.get(path)).json()["data"]["usages"][0]["project_id"] == project
+    else:
+        assert result.status_code == 410

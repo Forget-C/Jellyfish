@@ -18,18 +18,39 @@ from app.task_worker import TaskWorker
 
 
 @pytest_asyncio.fixture
-async def runtime(tmp_path, request):
+async def runtime(tmp_path, request, monkeypatch):
     from app.api.v1.routes.studio.generation_canvases import router
     from app.bootstrap import bootstrap_all_registries
     bootstrap_all_registries()
     from uuid import uuid4
-    mysql = getattr(request, 'param', None) == 'mysql'
-    independent = getattr(request, 'param', None) == 'independent'
+    mode = getattr(request, 'param', None)
+    mysql = mode in ('mysql', 'mysql-first-run')
+    independent = mode in ('independent', 'mysql-first-run')
     suffix = uuid4().hex[:12]
     project_id, provider_id, model_id = ('p-' + suffix, 'provider-' + suffix, 'model-' + suffix)
     if mysql:
         from tests.services.test_task_mysql import isolated_database_url
         engine = create_async_engine(isolated_database_url(), isolation_level='READ COMMITTED')
+        if mode == 'mysql-first-run':
+            # 固定隔离库的会话时钟，让画布和首次受理稳定落在同一秒。
+            from datetime import datetime, UTC
+            from time import time
+            from sqlalchemy import event
+
+            instant = int(time()) + 0.25
+
+            class TaskClock(datetime):
+                @classmethod
+                def now(cls, tz=UTC):
+                    return datetime.fromtimestamp(instant + 0.1, tz)
+
+            monkeypatch.setattr('app.models.task.datetime', TaskClock)
+
+            @event.listens_for(engine.sync_engine, 'connect')
+            def fix_time(connection, _):
+                cursor = connection.cursor()
+                cursor.execute(f'SET timestamp = {instant}')
+                cursor.close()
     else:
         engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path}/runs.db')
         async with engine.begin() as connection:
@@ -91,7 +112,10 @@ async def runtime(tmp_path, request):
             await db.execute(delete(CanvasSaveReceipt).where(CanvasSaveReceipt.canvas_id == canvas['id']))
             await db.execute(delete(GenerationCanvas).where(GenerationCanvas.id == canvas['id']))
             from app.models.task import Task
-            await db.execute(delete(Task).where(Task.project_id == project_id))
+            if independent:
+                await db.execute(delete(Task).where(Task.provider_id == provider_id))
+            else:
+                await db.execute(delete(Task).where(Task.project_id == project_id))
             await db.execute(delete(Model).where(Model.id == model_id))
             await db.execute(delete(Provider).where(Provider.id == provider_id))
             await db.execute(delete(Project).where(Project.id == project_id))
@@ -1217,3 +1241,30 @@ async def test_canvas_stream_stops_before_next_batch_after_project_loss(runtime)
     assert "first" in events and "restricted" not in events
     state = (await runtime.client.get(runtime.url + "/runtime")).json()["data"]
     assert not state["current_outputs"] and "restricted" not in str(state)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['mysql-first-run'], indirect=True)
+async def test_mysql_free_canvas_can_execute_in_its_creation_second(runtime):
+    """画布时间精确到微秒，任务只有秒精度。不能拒绝同秒受理的首个任务。"""
+    accepted, _ = await accept(runtime)
+    received = []
+
+    def reply(request):
+        received.append(json.loads(request.content))
+        chunk = {'choices': [{'index': 0, 'delta': {'content': 'First'}, 'finish_reason': None}]}
+        return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
+                              headers={'Content-Type': 'text/event-stream'})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as http:
+        worker = TaskWorker(runtime.sessions, client=http)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    node = state['runs'][0]['nodes'][0]
+    assert node['task_id'] == accepted['task_ids'][0]
+    assert node['status'] == 'succeeded' and node['text'] == 'First'
+    assert len(received) == 1
