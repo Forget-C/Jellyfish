@@ -64,9 +64,7 @@ def test_identity_rounds(rounds):
             assert revised[move['start']:move['end']] == '黑衣人'
 
 
-@pytest.mark.parametrize('mode', ['limit', 'resume', 'tool', 'extend', 'unrelated'])
-def test_stage_end(mode):
-    assert not (BACKEND / '.env').exists()
+def correction_sample(mode):
     raw = '林渡、黑衣人、医生、护士、店员。\n黑衣人就是林渡。\n医生也是林渡。\n医生并非黑衣人。'
     people = [dict(unit=1, excerpt=name, name=name, reason='角色表', attributes=dict(kind='person'))
               for name in ('林渡', '黑衣人', '医生', '护士', '店员')]
@@ -85,6 +83,13 @@ def test_stage_end(mode):
         replies += [([call], 'tool_calls'), (json.dumps(dict(comparisons=[first])), 'stop')]
     else:
         replies.append((json.dumps(dict(comparisons=[dict(first, left=4, right=5)])), 'stop'))
+    return raw, replies
+
+
+@pytest.mark.parametrize('mode', ['limit', 'resume', 'tool', 'extend', 'unrelated'])
+def test_stage_end(mode):
+    assert not (BACKEND / '.env').exists()
+    raw, replies = correction_sample(mode)
     env = {'JELLYFISH_SOURCE_AGENT': '1'}
     if mode == 'extend':
         env['JELLYFISH_SOURCE_LIMITS'] = '{"task":{"requests":2}}'
