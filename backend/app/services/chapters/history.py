@@ -239,6 +239,20 @@ async def verify_reading(db, project_id, readable_project, reading):
             raise HTTPException(409, '身份查证依据已变化，请核对后重新提交')
 
 
+def _uses_fact_identity(state, previous, update, reading):
+    """只复核新增或本次人工处理的事实所引用的自动身份，不阻塞独立手改。"""
+    automatic = {person['id'] for person in reading.get('identities', [])}
+    decisions = [row for item in update.get('relation_decisions') or [] for row in item['evidence']]
+    for group in ('events', 'relations'):
+        for row in state.get(group, []):
+            if row not in decisions and row in previous.get(group, []):
+                continue
+            if (row.get('source') in automatic or row.get('target') in automatic
+                    or any(person.get('identity_id') in automatic for person in row.get('participants', []))):
+                return True
+    return False
+
+
 def uses_reading(update, state, text, reading):
     """自动清单共用一次查证。独立的人工归属不因其他候选失效而阻塞。"""
     automatic = {person['id'] for person in reading.get('identities', [])}
@@ -574,7 +588,8 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
                 understanding = {**understanding, key: review_passages(understanding[key], text)}
                 update['understanding'] = understanding
     if (reading := understanding.get('identity_reading')) and reading.get('project_checks'):
-        if pending_reading or record_id is not None or uses_reading(update, understanding, text, reading):
+        if (pending_reading or record_id is not None or uses_reading(update, understanding, text, reading)
+                or _uses_fact_identity(understanding, previous.understanding or {}, update, reading)):
             await verify_reading(db, chapter.project_id, readable_project, reading)
     await adopt_draft_analysis(db, update, chapter, readable_project)
     apply_classifications(update, chapter)

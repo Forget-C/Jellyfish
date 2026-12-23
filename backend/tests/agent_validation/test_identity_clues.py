@@ -253,3 +253,62 @@ def test_confirmation_rechecks_clues_after_successful_analysis():
                                 expected_basis_version=before['basis_version']))
         assert adoption.status_code == 409 and '身份查证依据' in adoption.text
         assert read() == before
+
+
+def test_story_fact_save_rechecks_project_clues_after_identity_was_saved():
+    """复用既有身份清单时，事实原判和人工决定都须核实实际引用。"""
+    raw = '医生走进诊室。'
+    note = '医生名叫林渡。'
+    row = dict(unit=1, name='林渡', excerpt='医生', reason=note, attributes=dict(kind='person'))
+    replies = [(json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop'),
+               lookup(dict(name='医生', project=True, summary_index=2)),
+               (json.dumps(dict(identities=[row])), 'stop')]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        def save(**changes):
+            return client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'], **changes))
+
+        followup = {}
+
+        def analyze(scope):
+            task = execute(client, worker, client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope=scope, basis_version=read()['basis_version'], **followup)))
+            followup['followup'] = dict(task_id=task['task_id'], intent='reanalyze_with_new_budget')
+            assert task['status'] == 'succeeded', task
+            return task['result']
+
+        url = '/api/v1/studio/chapters'
+        client.post(url, json=dict(id='other', project_id='project', index=2, title='前情',
+                    summary=note, raw_text='资料正文')).raise_for_status()
+
+        def summary(value):
+            version = client.get(url+'/other').raise_for_status().json()['data']['basis_version']
+            client.patch(url+'/other', json=dict(summary=value, expected_basis_version=version)).raise_for_status()
+
+        save(raw_text=raw).raise_for_status()
+        worker = launch()
+        analyze('classification')
+        doctor, = analyze('identity_reading')['identity_reading']['identities']
+        assert note in receipts[-1]['request']['messages'][-1]['content']
+        save().raise_for_status()
+        event = dict(start=0, excerpt=raw, action='走进', nature='实际发生', story_time='待定',
+                     layer='现实', audience='可见',
+                     participants=[dict(start=0, excerpt='医生', role='行动者', identity_id=doctor['id'])])
+        replies.append((json.dumps(dict(events=[event])), 'stop'))
+        action, = analyze('story_facts')['events']
+        before = read()
+        summary('医生名叫林宁。')
+        response = save()
+        assert response.status_code == 409 and '身份查证依据' in response.text
+        assert read() == before
+        summary(note)
+        save().raise_for_status()
+        saved = read()
+        summary('医生名叫林宁。')
+        decision = dict(subject='event', evidence=[action], action='确认当前判断', reason='医生走进诊室')
+        response = save(relation_decisions=[decision])
+        assert response.status_code == 409 and '身份查证依据' in response.text
+        assert read() == saved
