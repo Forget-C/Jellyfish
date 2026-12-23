@@ -49,10 +49,13 @@ import './chapter-editor.css'
 type PendingSave = { requestId: string; input: string; index?: number; sourceOnly?: boolean; rejected?: boolean }
 type DraftReading = { reading?: AutomaticReading; id: string; source?: string; completed?: string }
 type CheckBasis = { taskId: string; raw: string; notes: SourceExplanation[] }
+type RepairReceipt = { id: string; instructions: string; requestId: string }
 type SourceReceipts = {
   pendingCheck?: CheckBasis
   check?: string
-  repair?: { id: string; instructions: string; requestId: string }
+  pendingRepair?: RepairReceipt
+  repair?: RepairReceipt
+  rejection?: { id: string; requestId: string; position?: number }
   simplify?: { id: string; pending: boolean; source: string }
 }
 type LocalChapter = {
@@ -553,9 +556,11 @@ function ChapterEditor({
       [key.includes(':') ? key : opinionKey(Number(key)), value])))
   const repairInstructions = JSON.stringify(Object.entries(decisions).filter(([, decision]) => decision === "repair")
     .map(([index]) => [index, intent[opinionKey(Number(index))] ?? ""]))
-  const repairRequestId = useRef(local?.receipts?.repair?.requestId)
+  const latestRepair = local?.receipts?.pendingRepair ?? local?.receipts?.repair
+  const [viewValid, setViewValid] = useState(false)
+  const repairRequestId = useRef(latestRepair?.requestId)
   const [rejectedRepair, setRejectedRepair] = useState<{ source: string; text: string; selectedRanges: SourceSpan[]; rejected: true }>()
-  const requestedInstructions = useRef(local?.receipts?.repair?.instructions)
+  const requestedInstructions = useRef(latestRepair?.instructions)
   const [repairPreview, setRepairPreview] = useState<{ taskId: string; rejected?: false; instructions?: string; text: string; source: string; explanationVersion?: string; policyVersion?: number; reviewVersion?: string }>()
   useEffect(() => {
     let active = true
@@ -598,7 +603,7 @@ function ChapterEditor({
           return
         }
         setCheckBasis(pendingCheck.current?.taskId === taskId ? pendingCheck.current : undefined)
-        setReceipts(old => ({ ...old, check: taskId, pendingCheck: undefined, repair: undefined }))
+        setReceipts(old => ({ ...old, check: taskId, pendingCheck: undefined, repair: undefined, pendingRepair: undefined, rejection: undefined }))
         setReportId(taskId)
         setConsistencyResult(result)
         setRepairPreview(undefined)
@@ -660,6 +665,13 @@ function ChapterEditor({
     setReadingSimplify(false)
   }, [uiText])
 
+  const readRejection = useCallback(async (taskId: string, requestId: string) => {
+    const { data } = await TextService.readRejectedRepair({ taskId, projectId, requestId, ...(chapterId ? { chapterId } : { draftId }) })
+    if (!data?.source_text || !data.rejected_text || data.rejection_reason !== 'outside_selection' || !data.selected_ranges?.length || data.applicable !== false) {
+      throw new Error('repair_comparison_unavailable')
+    }
+    return { source: data.source_text, text: data.rejected_text, selectedRanges: data.selected_ranges, rejected: true as const }
+  }, [chapterId, draftId, projectId])
   const [readingOptimize, setReadingOptimize] = useState(false)
   const applyOptimizeResult = useCallback(async (taskId: string) => {
     setReadingOptimize(true)
@@ -673,11 +685,11 @@ function ChapterEditor({
           if (!requestId || result.rejection_reason !== 'outside_selection') {
             throw new Error('repair_comparison_unavailable')
           }
-          const { data } = await TextService.readRejectedRepair({ taskId, projectId, requestId, ...(chapterId ? { chapterId } : { draftId }) })
-          if (!data?.source_text || !data.rejected_text || data.rejection_reason !== 'outside_selection' || !data.selected_ranges?.length || data.applicable !== false) {
-            throw new Error('repair_comparison_unavailable')
-          }
-          setRejectedRepair({ source: data.source_text, text: data.rejected_text, selectedRanges: data.selected_ranges, rejected: true })
+          setRejectedRepair(await readRejection(taskId, requestId))
+          setViewValid(false)
+          // 只保存查看凭据，拒绝回执不能替换可应用稿的依据。兼容旧暂存把拒绝回执放在 repair 的情况。
+          setReceipts(old => ({ ...old, pendingRepair: undefined,
+            repair: old.repair?.id === taskId ? undefined : old.repair, rejection: { id: taskId, requestId } }))
           setShowRepairPreview(true)
           return
         }
@@ -687,8 +699,12 @@ function ChapterEditor({
           message.error(uiText("一键优化失败：未返回有效内容"))
           return
         }
-        setShowRepairPreview(taskId !== local?.receipts?.repair?.id || taskId === sourceTask)
-        setRejectedRepair(undefined)
+        if (taskId !== local?.receipts?.repair?.id || taskId === sourceTask) setShowRepairPreview(true)
+        if (taskId !== local?.receipts?.repair?.id) {
+          setReceipts(old => old.pendingRepair?.id === taskId
+            ? { ...old, repair: old.pendingRepair, pendingRepair: undefined } : old)
+          setViewValid(true)
+        }
         setRepairPreview({ taskId, instructions: requestedInstructions.current, text: optimized, source: String(result?.source_text ?? ''), explanationVersion: result?.explanation_version, policyVersion: result?.policy_version, reviewVersion: result?.review_version })
       },
       onFailed: (errorMessage) => {
@@ -699,8 +715,12 @@ function ChapterEditor({
         setSourceTaskError(uiText("无法读取完整修复稿，建议未应用。请返回原检查报告核对。"))
         message.error(uiText("无法读取完整修复稿，建议未应用。请返回原检查报告核对。"))
       },
+    }).then(data => {
+      if (data?.status === 'failed' || data?.status === 'cancelled') {
+        setReceipts(old => old.pendingRepair?.id === taskId ? { ...old, pendingRepair: undefined } : old)
+      }
     }).finally(() => setReadingOptimize(false))
-  }, [uiText, chapterId, draftId, projectId, local, sourceTask])
+  }, [uiText, readRejection, local, sourceTask])
 
   const { task: consistencyTask, settledTask: consistencySettledTask, trackTaskData: trackConsistencyTaskData, applyCancelData: applyConsistencyCancelData } = useCancelableRelationTask({
     enabled: open,
@@ -913,7 +933,7 @@ function ChapterEditor({
     || receipts.repair.instructions !== repairInstructions || reportOutdated || !repairPreview.source || repairPreview.instructions !== repairInstructions || repairPreview.reviewVersion !== reviewVersion
     || repairPreview.policyVersion !== SOURCE_POLICY_VERSION || repairPreview.source !== rawText
     || repairPreview.explanationVersion !== explanationVersion)
-  const preview = rejectedRepair ?? repairPreview
+  const preview = viewValid && repairPreview ? repairPreview : rejectedRepair ?? repairPreview
   const displayedRepair = showRepairPreview || !consistencyResult ? preview : undefined
   const showingRepair = !!displayedRepair
   const hasCheckResult = !!consistencyResult || !!repairPreview || !!rejectedRepair
@@ -1047,7 +1067,12 @@ function ChapterEditor({
           return
         }
         if (directed && success) { setShowRepairPreview(false); setCheckOpen(true) }
-      } else if (data.operation_key === 'script_optimize' && saved?.repair?.id === taskId) {
+      } else if (data.operation_key === 'script_optimize' && saved?.rejection?.id === taskId) {
+        const rejected = await readRejection(taskId, saved.rejection.requestId)
+        if (!live) return
+        setRejectedRepair(rejected)
+        if (directed) { setViewValid(false); setShowRepairPreview(true); setCheckOpen(true) }
+      } else if (data.operation_key === 'script_optimize' && (saved?.pendingRepair ?? saved?.repair)?.id === taskId) {
         trackOptimizeTaskData(data)
         if (directed && success) setCheckOpen(true)
       } else if (data.operation_key === 'script_simplify' && saved?.simplify?.id === taskId) {
@@ -1067,13 +1092,13 @@ function ChapterEditor({
         setSourceTaskError(failedIdea ? uiText('候选稿生成失败') : data.error || uiText('任务已取消'))
       }
     }
-    const ids = new Set([sourceTask, saved?.check, saved?.repair?.id, saved?.simplify?.id])
+    const ids = new Set([sourceTask, saved?.check, saved?.pendingRepair?.id ?? saved?.repair?.id, saved?.rejection?.id, saved?.simplify?.id])
     for (const id of ids) if (id) void resume(id).catch(() => {
       if (live) setSourceTaskError(uiText('任务不可用或不属于当前稿，请返回章节列表'))
     })
     return () => { live = false }
   }, [open, loading, loadError, local, sourceTask, issueNumber, chapterId, draftId, projectId, uiText,
-    trackConsistencyTaskData, trackOptimizeTaskData, trackSimplifyTaskData])
+    readRejection, trackConsistencyTaskData, trackOptimizeTaskData, trackSimplifyTaskData])
 
   const trackAnalysis = analysis.setTrackedTask
   useEffect(() => {
@@ -1316,7 +1341,7 @@ function ChapterEditor({
             requestBody: { ...input, ...target, request_id: request.id },
           })
           const id = response.data?.task_id
-          if (id) setReceipts(old => ({ ...old, repair: { id, instructions: repairInstructions, requestId: request.id } }))
+          if (id) setReceipts(old => ({ ...old, pendingRepair: { id, instructions: repairInstructions, requestId: request.id } }))
           if (response.data && pendingSourceRequests.current.repair === request) delete pendingSourceRequests.current.repair
           return response
         },
@@ -2110,13 +2135,20 @@ function ChapterEditor({
           </Popconfirm>}
           {displayedRepair && consistencyResult && <Button onClick={() => setShowRepairPreview(false)}>{uiText("返回报告")}</Button>}
           {displayedRepair && <Button disabled={actionsLoading} onClick={() => {
-            setReceipts(old => ({ ...old, repair: undefined }))
+            setReceipts(old => displayedRepair.rejected ? { ...old, rejection: undefined } : { ...old, repair: undefined })
             if (displayedRepair.rejected) setRejectedRepair(undefined)
             else setRepairPreview(undefined)
             setShowRepairPreview(false)
             if (!consistencyResult) setCheckOpen(false)
           }}>{uiText("放弃建议")}</Button>}
-          {!displayedRepair && (repairPreview || rejectedRepair) && <Button onClick={() => setShowRepairPreview(true)}>{uiText("查看修复预览")}</Button>}
+          {!displayedRepair && rejectedRepair && repairPreview && <Button onClick={() => {
+            setViewValid(true)
+            setShowRepairPreview(true)
+          }}>{uiText("查看另一份修复稿")}</Button>}
+          {!displayedRepair && (repairPreview || rejectedRepair) && <Button onClick={() => {
+            setViewValid(false)
+            setShowRepairPreview(true)
+          }}>{uiText(repairPreview && rejectedRepair ? "查看被拒稿" : "查看修复预览")}</Button>}
           {optimizeTask && <Button danger disabled={optimizeTask.cancelRequested} onClick={() => void handleCancelOptimizeTask()}>
             {optimizeTask.cancelRequested ? uiText("正在取消") : uiText("取消优化")}
           </Button>}
@@ -2138,6 +2170,9 @@ function ChapterEditor({
           {!preview.rejected && repairOutdated ? <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("原文异常修复预览")}
             basis={preview.source || null} current={rawText} result={preview.text} /> : <TextComparison navigate title={uiText("原文异常修复预览")} subject={chapterTitle.trim() || chapterId}
             beforeLabel={uiText("修改前")} afterLabel={uiText("修改后")}
+            initialChange={preview.rejected ? receipts.rejection?.position : undefined}
+            onLocate={preview.rejected ? position => setReceipts(old => old.rejection
+              ? { ...old, rejection: { ...old.rejection, position } } : old) : undefined}
             selectedRanges={preview.rejected ? preview.selectedRanges : undefined}
             state={{ before: preview.source, after: preview.text }} />}
         </div>}
