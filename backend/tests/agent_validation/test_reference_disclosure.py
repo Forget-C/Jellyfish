@@ -53,6 +53,12 @@ def test_disclosure(case):
         saved = read()
         assert saved['source_identities'] == before['source_identities']
         assert len(receipts) == int(case != 'budget')
+        if case == 'foreign':
+            assert task['status'] == 'succeeded' and task['result']['applied']
+            assert [row['excerpt'] for row in saved['understanding']['references']] == ['他', '另一个人', '黑衣人']
+            issue, = task['result']['reference_progress']['issues']
+            assert issue['excerpt'] == '来者' and issue['issue'] == 'unknown_identity'
+            return
         if case != 'valid':
             assert task['status'] == 'failed' and task['error'], task
             assert saved['understanding'] == before['understanding']

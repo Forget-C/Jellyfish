@@ -292,6 +292,7 @@ class Reading(BaseModel):
 class AnalysisResult(BaseModel):
     """可按原文位置逐处核对的自动分类。"""
     source_mentions: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    reference_progress: dict | None = Field(None, exclude_if=lambda value: value is None)
     mention_issues: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     identity_reading: dict | None = Field(None, exclude_if=lambda value: value is None)
     classifications: list[SourceClassification]

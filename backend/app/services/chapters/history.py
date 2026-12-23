@@ -231,6 +231,10 @@ async def adopt_draft_analysis(db, values, chapter=None):
     # 建议和授权范围只约束本次执行，不进入章节事实。
     expected = basis(candidate, chapter)
     if inputs.get('references_only'):
+        if chapter and chapter.raw_text == candidate.raw_text:
+            from app.services.chapters.reference_reading import previous_references
+            if roles := previous_references(chapter.understanding or {}).get('story_roles'):
+                expected.prior['story_roles'] = roles
         for key in ('identity_reading', 'references', 'counterevidence', 'participants', 'source_mentions'):
             if key in inputs.get('prior', {}):
                 expected.prior[key] = inputs['prior'][key]
@@ -246,6 +250,7 @@ async def adopt_draft_analysis(db, values, chapter=None):
     if inputs.get('references_only'):
         current = {**(current or {}), 'references': task.result['references'],
                    'source_mentions': task.result.get('source_mentions', []),
+                   'reference_progress': task.result.get('reference_progress'),
                    'mention_issues': task.result.get('mention_issues', [])}
         if not task.result.get('classification_progress'):
             if reading := task.result.get('identity_reading'):

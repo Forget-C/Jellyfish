@@ -39,15 +39,17 @@ try {
   if (!await button('逐处指代').isVisible()) await button('分析设置').click()
   await button('逐处指代').click()
   await button('展开指代注解').click()
-  const check = async name => {
+  const check = async (name, responseName = '老年') => {
     await button('伸手【林渡·' + name + '】').waitFor()
-    await button('回应【林渡·老年】').waitFor()
+    await button('回应【林渡·' + responseName + '】').waitFor()
     await button('转身【林渡·阶段未定】').press('Escape')
   }
   await check('青年')
   const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
   await button('创建并继续').click()
-  const chapter = (await (await created).json()).data
+  const response = await (await created).json()
+  assert.ok(response.data, JSON.stringify(response))
+  const chapter = response.data
   const saved = await send(studio + '/chapters/' + chapter.id)
   assert.equal(saved.raw_text, raw)
   const [lin] = saved.understanding.identity_reading.identities
@@ -63,7 +65,7 @@ try {
   await button(/时间之门 · 编辑章节/).click()
   await button('故事角色').click()
   await button('编辑青年').click()
-  await page.getByRole('textbox', { name: '角色名称' }).fill('过去的林渡')
+  await page.getByRole('textbox', { name: '角色名称' }).fill('老年')
   await button('预览影响').click()
   await button('确认到草稿').click()
   await button('关闭角色').click()
@@ -78,7 +80,7 @@ try {
   await button('故事理解').click()
   await button('故事身份').click()
   await button('展开指代注解').click()
-  await check('过去的林渡')
+  await check('老年 · 过去', '老年 · 未来')
 } finally {
   await cleanup()
 }

@@ -5,6 +5,19 @@ import json
 from fastapi import HTTPException
 
 
+def supported_role(row, roles):
+    """阶段需要所属身份下角色的有效引文，揭示限制不能证明阶段。"""
+    if row.get('needs_review') or row['certainty'] != '已确定' or len(row['targets']) != 1:
+        return None
+    for role in roles:
+        if role['id'] != row.get('role_id') or role.get('needs_review'):
+            continue
+        if any(not c.get('purpose') and not c.get('needs_review')
+               and role['start'] <= c['start'] and c['end'] <= role['end'] for c in row['evidence']):
+            return role['id']
+    return None
+
+
 def role_links(state, person, roles):
     """不按姓名猜测归属，不把未决或多候选的指代自动落实到某一阶段。"""
     key = person['id']
@@ -21,10 +34,7 @@ def role_links(state, person, roles):
         assigned = matches[0] if len(matches) == 1 and not row.get('needs_review') else None
         if 'role_id' in row:
             # 同一出处可以描述两人，显式未定也不能因改名而自动落入某个阶段。
-            assigned = next((r['id'] for r in roles if r['id'] == row['role_id']
-                             and not r.get('needs_review') and not row.get('needs_review')
-                             and any(not c.get('purpose') and r['start'] <= c['start'] and c['end'] <= r['end']
-                                     for c in row.get('evidence', []))), None)
+            assigned = supported_role(row, roles)
         links.append(dict(start=row['start'], end=row['end'], excerpt=row['excerpt'], role_id=assigned))
     return links
 
