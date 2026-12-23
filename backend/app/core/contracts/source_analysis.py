@@ -202,10 +202,17 @@ class LocatedStatement(ActionQuote):
         return self
 
 
+class LocatedReception(ActionQuote):
+    """只记录此次实际听到的原词，理解须另附依据。"""
+    channel: Literal['直接', '旁听', '明确回应', '观众']
+    basis: ActionQuote
+    understanding: ActionQuote | None = Field(None, exclude_if=lambda value: value is None)
+
+
 class LocatedCognition(ActionQuote):
     """认知时间沿用事件时间，判断本身另有适用范围。"""
     scope: str = Field(pattern=r'\S')
-    stance: Literal['相信', '猜测', '怀疑', '误认', '不相信', '已知', '明确不知情', '原文留白', '本次未查清']
+    stance: Literal['相信', '猜测', '怀疑', '误认', '不相信', '拒信', '遗忘', '恢复记忆', '已知', '明确不知情', '原文留白', '本次未查清']
     basis: ActionQuote
     truth: bool | None
 
@@ -218,6 +225,7 @@ class LocatedEvent(StoryEvent):
     excerpt: str
     is_fact: bool
     participants: list[EventParticipant | LocatedParticipant] = []
+    reception: LocatedReception | None = Field(None, exclude_if=lambda value: value is None)
     cognition: LocatedCognition | None = Field(None, exclude_if=lambda value: value is None)
     statement: LocatedStatement | None = Field(None, exclude_if=lambda value: value is None)
     transfer: HoldingTransfer | None = Field(None, exclude_if=lambda value: value is None)

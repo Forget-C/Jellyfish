@@ -54,9 +54,17 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
     const holding = oldHolder && newHolder && item && row.outcome && valid(row.outcome)
       ? [item, oldHolder + uiText('结束持有'), newHolder + uiText('开始持有')].join(' · ') : undefined
     const words = row.statement
+    const heard = row.reception
+    const listener = participants.find(({ person }) => person.role === '听者' || person.additional_roles?.includes('听者'))
     const thought = row.cognition
     const thinker = participants.find(({ person }) => person.role === '认知者' || person.additional_roles?.includes('认知者'))
     const details = [
+      ...(heard && (heard.channel === '观众' || listener?.active) ? [
+        { ...heard, label: [listener?.person.name, uiText(heard.channel === '明确回应' ? '据回应推断听见' : heard.channel)]
+          .filter(Boolean).join(' · ') },
+        { ...heard.basis, label: uiText('接收依据') },
+        ...(heard.understanding ? [{ ...heard.understanding, label: uiText('理解依据') }] : []),
+      ] : []),
       ...(thought && thinker?.active ? [
         { ...thought, label: [thinker.person.name, uiText(thought.stance), thought.scope,
           uiText(thought.truth === false ? '判断不成立' : '真实性未定')].join(' · ') },
@@ -146,6 +154,7 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
         </div>
       })}
       <div>{row.start + 1}–{row.end} · {row.excerpt}</div>
+      {current && row.restriction && <div>{uiText('揭示限制')} · {row.restriction}</div>}
       {details.map((q, index) => <Button key={index} type="link" disabled={!current || !valid(q)}
         style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}
         onClick={() => locate(q)}>{q.label} · {q.excerpt}</Button>)}
