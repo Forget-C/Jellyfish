@@ -78,7 +78,10 @@ def test_limit(limit, reason):
                  final_reply=lambda _: call('submit_events', request='one', body=transfer()[0]),
                  delivery='tool_calls') as run:
         stopped(run, reason, 1)
-        assert run.result['result']['budget']['task']['used']['tools'] == 1
+        for scope in ('task', 'operation'):
+            used = run.result['result']['budget'][scope]['used']
+            assert used['tools'] == 1
+            assert used['corrections'] == 0
 
 
 def test_denied():
@@ -100,7 +103,13 @@ def test_cancel_refresh():
         assert run.after['understanding']['events'][1]['relations'][0]['kind'] == 'owns'
         assert run.result['status'] == 'cancelled'
         assert set(run.result['result']) == {'budget'}
-        assert run.result['result']['budget']['task']['used']['requests'] == 1
+        budget = run.result['result']['budget']
+        for scope in ('task', 'operation'):
+            view = budget[scope]
+            assert view['used']['requests'] == 1
+            assert view['used']['output'] == view['reserved']['output'] > 0
+            assert view['used']['output'] <= view['limits']['output']
+            assert view['settled']['input'] == view['settled']['output'] == 0
 
 
 def test_done_with_pending_issue():
