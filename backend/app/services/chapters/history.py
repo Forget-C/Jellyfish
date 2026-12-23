@@ -229,15 +229,26 @@ async def adopt_draft_analysis(db, values, chapter=None):
                                        'identities': values.get('source_identities', chapter.source_identities if chapter else []) or []})
     # 建议和授权范围只约束本次执行，不进入章节事实。
     expected = basis(candidate, chapter)
+    if inputs.get('references_only'):
+        for key in ('identity_reading', 'references', 'counterevidence'):
+            if key in inputs.get('prior', {}):
+                expected.prior[key] = inputs['prior'][key]
     if inputs.get('identity_only') and inputs.get('clue_project'):
         expected.clue_project = project_id
     if inputs.get('identity_only') and 'identity_reading' in inputs.get('prior', {}):
         expected.prior['identity_reading'] = inputs['prior']['identity_reading']
     if (expected.model_dump(mode='json') != {
-            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'classification_only', 'identity_only')}
+            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'classification_only', 'identity_only', 'references_only')}
             or task.result['classifications'] != values.get('source_classifications')):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
+    if inputs.get('references_only'):
+        current = {**(current or {}), 'references': task.result['references']}
+        if not task.result.get('classification_progress'):
+            if reading := task.result.get('identity_reading'):
+                current['identity_reading'] = reading
+            values['understanding'] = current
+            return
     if reading := task.result.get('identity_reading'):
         current = {**(current or {}), 'identity_reading': reading}
         if inputs.get('identity_only') and not task.result.get('classification_progress'):
@@ -391,8 +402,8 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False):
         else:
             previous.understanding = pending.get('original') if isinstance(pending, dict) else None
         # 分析期间修改了依据，草稿提交原有人工分类时，不继承未采用的分析标记。
-        if 'source_classifications' in update and not any(
-                automatic_classification(row) for row in update['source_classifications']):
+        if ('source_classifications' in update and any(map(automatic_classification, chapter.source_classifications))
+                and not any(map(automatic_classification, update['source_classifications']))):
             # 撤回本次自动结果时，恢复此前已保存的独立注解，后续再按原文和人工决定复核。
             original = (pending.get('original') if isinstance(pending, dict) else None) or {}
             restored = dict(chapter.understanding)
