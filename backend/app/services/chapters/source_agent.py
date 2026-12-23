@@ -90,6 +90,7 @@ def _split_output(llm, system, message, inputs, left, right):
     if not cuts or any(view[k]['remaining']['requests'] + len(llm.budget.recovering) < 2 for k in ('task', 'operation')):
         raise DirectingOutputError('原文分析输出被截断，无法继续分批核对')
     middle = min(cuts, key=lambda i: abs(2 * i - left - right))
+    enhanced = llm.budget.variant in ('C', 'D', 'E', 'F')
     rows = []
     for start, end in ((left, middle), (middle, right)):
         part = system.model_copy(update={'content': system.content +
@@ -97,11 +98,14 @@ def _split_output(llm, system, message, inputs, left, right):
         response = llm.invoke([part, message])
         finish = response.response_metadata.get('finish_reason')
         report = EventReview.from_response(inputs, response.text, finish, window=(start, end))
-        if response.tool_calls or response.invalid_tool_calls or not report.complete:
-            raise DirectingOutputError(f'分批核对未通过 [{start},{end})')
+        # 增强候选允许把已定位的缺端关系交由全章候选簿暂缓，仍拒绝残片和覆盖错误。
+        reviewable = enhanced and report.verified is not None and not report.blocked and report.issues
+        if response.tool_calls or response.invalid_tool_calls or not (report.complete or reviewable):
+            reason = f'：{report.blocked}' if enhanced and report.blocked else ''
+            raise DirectingOutputError(f'分批核对未通过 [{start},{end}){reason}')
         rows.extend(json.loads(response.text)['classifications'])
         # 两份到齐后回到全范围核验，局部核验不授予采用权。
-        llm.budget.verified_batch = (middle, report.verified) if end == middle else None
+        llm.budget.verified_batch = (middle, report.verified) if end == middle and report.complete else None
     return response.model_copy(update={'content': json.dumps(dict(classifications=rows), ensure_ascii=False)})
 
 

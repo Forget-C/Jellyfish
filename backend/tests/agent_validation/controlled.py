@@ -86,14 +86,14 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, paused=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False, mysql=False, takeover=None):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, paused=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False, mysql=False, takeover=None, raw_response=None):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
     key = str(uuid4())
     note = dict(id='manual', policy_version=2, excerpt='', text=f'合成章节编号 {key}',
                 source_version=sha256(basis.raw_text.encode()).hexdigest())
-    content = json.dumps(answer, ensure_ascii=False)
+    content = json.dumps(answer, ensure_ascii=False) if raw_response is None else raw_response
     if delivery == 'length':
         content = content[:-1]
     def after_method(request):

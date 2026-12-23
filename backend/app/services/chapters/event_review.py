@@ -183,7 +183,7 @@ class EventReview:
             if result and any(p.name not in event.excerpt for p in event.participants):
                 blocked = '参与者缺少本事件原文依据'
                 event.participants = [p for p in event.participants if p.name in event.excerpt]
-        return EventReport(result, issues, pending, self.failure or blocked, tuple(self.deviations),
+        return EventReport(result, issues, pending, self.failure or self.location_error or blocked, tuple(self.deviations),
                            structure_checked=True, location_checked=self.failure is None)
 
 
