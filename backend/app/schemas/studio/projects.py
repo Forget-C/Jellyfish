@@ -120,7 +120,8 @@ class RoleEdit(ReferenceEvidence):
 
 class RoleChanges(BaseModel):
     """逐身份核对角色差异，保存时携带预览结果的确认值。"""
-    edits: dict[str, list[RoleEdit]] = Field(min_length=1)
+    edits: dict[str, list[RoleEdit]]
+    selections: list[str] | None = Field(None, description="核对章内归属时传入预览返回的选择键，空数组仅用于查询。")
     confirmation: str | None = None
 
 

@@ -1,3 +1,4 @@
+import { ChapterConfirmations } from './ChapterConfirmations'
 import { Alert, Button, Input, Modal, Select, Space } from 'antd'
 import { useState } from 'react'
 import { ListComparison } from '../../../../components/ListComparison'
@@ -79,7 +80,8 @@ export function StoryRoles({ owners, groups, draft, stage, disabled, raw, previe
   })
   if (!owners.length && !draft) return null
   return <>
-    <Button onClick={() => setOpen(true)}>{t('故事角色')}</Button>
+    <ChapterConfirmations disabled={disabled} draft={draft} stage={stage} preview={preview} />
+    <Button disabled={!!draft?.changes.selections} onClick={() => setOpen(true)}>{t('故事角色')}</Button>
     <Modal open={open} title={t('故事角色')} width={760} closable={!busy} maskClosable={!busy} keyboard={!busy}
       onCancel={() => { cancel(); setOpen(false) }} footer={owner ? <Space wrap>
         <Button disabled={busy} onClick={cancel}>{t('取消预览')}</Button>
