@@ -1,0 +1,121 @@
+"""身份阶段的回溯和请求分别计量。"""
+import json
+from uuid import uuid4
+
+import pytest
+
+from tests.simplification_baseline import BACKEND, workload
+from .controlled import CHAPTER, provider
+from .test_admission import execute
+
+
+@pytest.mark.parametrize('rounds', [2, 0, 1])
+def test_identity_rounds(rounds):
+    assert not (BACKEND / '.env').exists()
+    names = ['林渡', '黑衣人', '医生', '护士']
+    raw = '林渡失踪。黑衣人入门。医生接诊。护士送药。\n黑衣人就是林渡。\n医生摘下黑衣人的面罩，正是本人。'
+    people = [dict(unit=1, excerpt=name, name=name, reason='独立行动', attributes=dict(kind='person'))
+              for name in names]
+    first = dict(left=1, right=2, unit=2, excerpt='黑衣人就是林渡', basis='明示同一', reason='场记揭明')
+    last = dict(left=2, right=3, unit=3, excerpt='医生摘下黑衣人的面罩，正是本人',
+                basis='明示同一', reason='面罩揭示')
+    doubt = dict(left=1, right=2, unit=1, excerpt='黑衣人入门', reason='是否林渡')
+    replies = [dict(identities=people, recheck=[doubt]), dict(comparisons=[first, last])]
+    if rounds == 0:
+        replies = [dict(identities=people, comparisons=[first, last])]
+    if rounds == 2:
+        further = dict(doubt, left=2, right=3, excerpt='医生接诊', reason='是否同一人')
+        replies[1:] = [dict(comparisons=[first], recheck=[further]), dict(comparisons=[last])]
+    with workload(iter((json.dumps(a), 'stop') for a in replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
+        accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version']))
+        task = execute(client, launch(), accepted)
+        assert task['status'] == 'succeeded', task.get('error')
+        saved = read()['understanding']['identity_reading']
+        assert task['result']['identity_reading'] == saved
+        assert len(receipts) == rounds + 1
+        assert [row['name'] for row in saved['identities']] == ['林渡', '护士']
+        assert saved['rounds_used'] == rounds and saved['end_reason'] == 'resolved'
+        history = saved['corrections']
+        assert len(history) == rounds
+        assert task['result']['budget']['task']['used']['corrections'] == rounds
+        if not rounds:
+            return
+        if rounds == 2:
+            feedback = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+            assert feedback['correction'][0]['reason'] == '是否同一人'
+            assert feedback['comparisons'][0]['excerpt'] == '黑衣人就是林渡'
+        assert history[0]['resolved'][0]['reason'] == '是否林渡'
+        assert [m['excerpt'] for r in history for m in r['moves']] == ['黑衣人', '医生']
+        assert history[-1]['evidence'][-1]['excerpt'] == last['excerpt']
+        assert not history[-1]['conflicts']
+        if rounds == 1:
+            revised = '开场。\n' + raw.split('\n医生摘下')[0]
+            client.patch(CHAPTER, json=dict(raw_text=revised, expected_basis_version=read()['basis_version'])).raise_for_status()
+            change = read()['understanding']['identity_reading']['corrections'][0]
+            assert change['evidence'][-1]['needs_review']
+            move = change['moves'][0]
+            assert revised[move['start']:move['end']] == '黑衣人'
+
+
+@pytest.mark.parametrize('mode', ['limit', 'tool', 'unrelated'])
+def test_stage_end(mode):
+    assert not (BACKEND / '.env').exists()
+    raw = '林渡、黑衣人、医生、护士、店员。\n黑衣人就是林渡。\n医生也是林渡。\n医生并非黑衣人。'
+    people = [dict(unit=1, excerpt=name, name=name, reason='角色表', attributes=dict(kind='person'))
+              for name in ('林渡', '黑衣人', '医生', '护士', '店员')]
+    doubt = dict(unit=1, left=1, right=2, excerpt='黑衣人', reason='同一人？')
+    first = dict(doubt, unit=2, excerpt='黑衣人就是林渡', basis='明示同一', reason='场记揭示')
+    second = dict(first, right=3, unit=3, excerpt='医生也是林渡')
+    counter = dict(first, left=2, right=3, unit=4, excerpt='医生并非黑衣人', basis='明确不同')
+    initial = dict(identities=people, recheck=[doubt])
+    replies = [(json.dumps(initial), 'stop')]
+    if mode == 'limit':
+        replies += [(json.dumps(dict(comparisons=[first], recheck=[dict(doubt, right=3)])), 'stop'),
+                    (json.dumps(dict(comparisons=[second, counter], recheck=[dict(doubt, left=3)])), 'stop')]
+    elif mode == 'tool':
+        call = dict(type='function', id='lookup', function=dict(name='search_source',
+                    arguments=json.dumps(dict(query='就是林渡'))))
+        replies += [([call], 'tool_calls'), (json.dumps(dict(comparisons=[first])), 'stop')]
+    else:
+        replies.append((json.dumps(dict(comparisons=[dict(first, left=4, right=5)])), 'stop'))
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        def submit(**args):
+            return client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version'], **args))
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
+        worker = launch()
+        task = execute(client, worker, submit())
+        assert task['status'] == 'succeeded', task.get('error')
+        saved = read()['understanding']['identity_reading']
+        assert saved == task['result']['identity_reading']
+        assert len(receipts) == len(replies)
+        assert saved['rounds_used'] == (2 if mode == 'limit' else 1)
+        if mode == 'tool':
+            assert saved['end_reason'] == 'resolved'
+            assert '黑衣人就是林渡' in receipts[-1]['request']['messages'][-1]['content']
+            assert task['result']['budget']['task']['used']['tools'] == 1
+            return
+        assert not saved['complete'] and len(saved['identities']) == 5
+        if mode == 'unrelated':
+            assert saved['end_reason'] == 'invalid_correction'
+            return
+        assert saved['end_reason'] == 'round_limit'
+        assert saved['corrections'][1]['conflicts'] and saved['questions']
+        assert saved['corrections'][1]['moves'][0]['current'] == 2
+        assert submit(followup=dict(intent='revise', task_id=task['task_id']), suggestion='分组再核对').status_code == 409
+        assert len(receipts) == 3
+        replies.append((json.dumps(dict(identities=people)), 'stop'))
+        later = execute(client, worker, submit(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id'])))
+        assert later['status'] == 'succeeded' and len(receipts) == 4
+        assert read()['understanding']['identity_reading']['rounds_used'] == 0

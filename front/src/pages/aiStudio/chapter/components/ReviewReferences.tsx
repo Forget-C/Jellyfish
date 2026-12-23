@@ -25,6 +25,12 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
   const valid = (ref: ReferenceEvidence) => !ref.needs_review && text.slice(ref.start, ref.end).join('') === ref.excerpt
   const mentions = reading?.mentions ?? []
   const candidates = [...identities]
+  for (const row of reading?.identity_reading?.identities ?? []) {
+    if (valid(row) && !candidates.some(item => item.id === row.id)) {
+      const { id, name, start, end, excerpt, attributes } = row
+      candidates.push({ id, name, start, end, excerpt, attributes, mentioned_only: false, source: 'manual' })
+    }
+  }
   for (const mention of mentions) {
     if (!candidates.some(row => row.id === mention.identity_id) && valid(mention)) {
       const { start, end, excerpt, name, identity_id: id } = mention
@@ -32,7 +38,7 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
     }
   }
   const manual = identities.flatMap(identity => (identity.references ?? []).map(ref => ({ identity, ref })))
-  const automatic = (reading?.references ?? []).flatMap(({ role, ...ref }) => {
+  const automatic = (reading?.references ?? []).flatMap(({ role, explanation_ids: _dependencies, ...ref }) => {
     const identity = candidates.find(item => item.id === ref.targets?.[0]) ?? candidates[0]
     return identity && !manual.some(row => row.ref.start === ref.start && row.ref.end === ref.end)
       ? [{ identity, ref, role }] : []

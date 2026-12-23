@@ -750,6 +750,7 @@ function ChapterEditor({
   const receipt = useMemo(() => draftReading?.completed && draftReading.source === analysisSource
     ? { task_id: draftReading.completed, draft_id: draftReading.id } : undefined, [draftReading, analysisSource])
   const [progress, setProgress] = useState<{ raw: string; rows: SourceClassification[]; report?: ClassificationReceipt }>()
+  const [lastFormalAnalysis, setLastFormalAnalysis] = useState<string>()
   const [analysisId, setAnalysisId] = useState(local?.analysisId)
   const [oldAnalysis, setOldAnalysis] = useState<SourceClassification[]>()
   const [showOldAnalysis, setShowOldAnalysis] = useState(false)
@@ -797,6 +798,7 @@ function ChapterEditor({
               if (data.basis_version !== base?.basis_version) setConflict(data)
               return
             }
+            setLastFormalAnalysis(taskId)
             setBase(data)
             setSavedClassifications(data.source_classifications ?? [])
             if (currentReading.current.restore || raw !== data.raw_text || JSON.stringify([items, notes, mentions]) !==
@@ -840,10 +842,13 @@ function ChapterEditor({
       })
       const request_id = request.id
       const id = creating ? draftId : draftReading?.id ?? request_id
+      const previous = creating || hasUnsavedChanges ? receipt?.task_id : lastFormalAnalysis
+      const followup = options.scope === 'references' && previous
+        ? { task_id: previous, intent: 'reanalyze_with_new_budget' as const } : undefined
       const accepted = await confirmAnalysisModel(xStoryboardModel => chapterId && !hasUnsavedChanges
-        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, suggestion: analysisSuggestion, ...options, basis_version: options.scope && base?.basis_version } })
+        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion: analysisSuggestion, ...options, basis_version: options.scope && base?.basis_version } })
         : StudioChaptersService.analyzeChapterDraft({ xStoryboardModel, requestBody: {
-          previous_task_id: options.scope && options.scope !== 'full' ? receipt?.task_id : undefined,
+          followup, previous_task_id: options.scope && options.scope !== 'full' ? receipt?.task_id : undefined,
           request_id, ...options, suggestion: analysisSuggestion, project_id: projectId, chapter_id: chapterId, draft_id: id, raw_text: rawText,
           source_classifications: classifications, source_explanations: explanations, source_identities: identities,
         } }))
@@ -1995,6 +2000,10 @@ function ChapterEditor({
                 <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
                   onClick={() => submitAnalysis({ scope: 'identity_reading' })}>{uiText('仅全文身份')}</Button>
                 <p>{uiText('按原文顺序辨认故事身份，保留人工决定与已有分类。')}</p>
+                <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!conflict
+                  || (!identities.length && !reading?.identity_reading?.identities.length)}
+                  onClick={() => submitAnalysis({ scope: 'references' })}>{uiText('逐处指代')}</Button>
+                <p>{uiText('按已有身份独立分析指代，会新增消耗，费用未知。')}</p>
                 <label>{uiText('本次生成建议')}
                   <Input.TextArea allowClear maxLength={2000} value={analysisSuggestion}
                     aria-label={uiText('本次生成建议')} placeholder={uiText('选填，仅指导本次生成')}

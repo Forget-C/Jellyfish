@@ -228,6 +228,9 @@ def locate_references(passages, mentions, inputs, base, stop):
 
 def analyze(llm, inputs):
     """一次综合判断整章，拒绝遗漏、改写或打乱顺序的结果。"""
+    if inputs.references_only:
+        from app.services.chapters.reference_reading import read_references
+        return read_references(llm, inputs)
     if inputs.identity_only:
         from app.services.chapters.identity_reading import read_identities
         return read_identities(llm, inputs)
@@ -425,6 +428,9 @@ def matches_analysis_basis(chapter, task):
     if chapter is None or chapter.project_id != task.project_id:
         return False
     current = basis(chapter).model_dump(mode='json')
+    if snapshot.pop('references_only', False):
+        from app.services.chapters.reference_reading import previous_references
+        current['prior'] = previous_references(chapter.understanding or {})
     if snapshot.pop('identity_only', False):
         # 自动分类不决定身份阅读许可。正文、人工排除和已知身份仍须完全匹配。
         for data in (snapshot, current):
@@ -533,17 +539,21 @@ async def deliver_analysis(db, task, result):
         if previous_id := task.input_snapshot.get('agent_request', {}).get('previous_task_id'):
             previous = await db.get(Task, previous_id)
             kept = dict(previous.result)
+            if inputs.get('references_only'):
+                result.update({key: kept[key] for key in ('identity_reading', 'classification_progress') if key in kept})
             # 只接续同份分类和人工许可下的另一专项，不覆盖本轮结果。
             if kept.get('classifications') == inputs['classifications']:
                 if inputs.get('classification_only') and kept.get('identity_reading'):
                     result['identity_reading'] = kept['identity_reading']
                 if inputs.get('identity_only') and kept.get('classification_progress'):
                     result['classification_progress'] = kept['classification_progress']
-            if not inputs.get('classification_only') and not inputs.get('identity_only'):
+            if inputs.get('references_only'):
+                kept['references'] = result['references']
+            elif not inputs.get('classification_only') and not inputs.get('identity_only'):
                 merge_reading(kept, result, inputs['authorized'], inputs['identities'], inputs['raw_text'], scoped)
             for key in ('mentions', 'events', 'references', 'features'):
                 result[key] = kept.get(key, [])
-        if inputs.get('identity_only'):
+        if inputs.get('identity_only') or inputs.get('references_only'):
             result['classifications'] = inputs['classifications']
             return
         # 草稿仅向当前任务返回索引，采用时基于实际保存内容重新计算。
@@ -572,6 +582,11 @@ async def deliver_analysis(db, task, result):
     existing = chapter.source_classifications
     result['applied'] = True
     understanding = dict(chapter.understanding or {})
+    if task.input_snapshot['agent_input'].get('references_only'):
+        understanding.setdefault('_pending', {'original': chapter.understanding})
+        understanding['references'] = result['references']
+        chapter.understanding = understanding
+        return
     if task.input_snapshot['agent_input'].get('identity_only'):
         understanding.setdefault('_pending', {'original': chapter.understanding})
         understanding['identity_reading'] = result['identity_reading']

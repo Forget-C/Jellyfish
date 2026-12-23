@@ -136,6 +136,12 @@ def account_operation(root, row, budget, pending):
     previous = (row.storyboard_interaction or {}).get('budget_usage', {})
     for key in ('requests', 'input', 'output', 'corrections', 'tools'):
         used[key] = used.get(key, 0) + budget.usage[key] - previous.get(key, 0)
+    # 同一原文分析的身份回溯另有硬上限，不随追加额度、换任务或专项改变。
+    if budget.usage.get('identity_rounds'):
+        used['identity_rounds'] = (used.get('identity_rounds', 0)
+                                   + budget.usage['identity_rounds'] - previous.get('identity_rounds', 0))
+        if used['identity_rounds'] > 2:
+            raise BudgetExceeded('身份阶段已达两轮修正上限', 'operation', 'corrections')
     if used['tools'] > budget.operation_limits['tools']:
         raise BudgetExceeded('操作总预算：工具次数已达上限', 'operation', 'tools')
     if pending:
@@ -596,19 +602,22 @@ class BudgetedModel:
         self.budget.responses.clear()
         asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
 
-    def invoke(self, messages, *, tools=(), semantic=False):
+    def invoke(self, messages, *, tools=(), semantic=False, identity_round=False):
         """保留原始消息，纠错时重新报告实际余量。"""
         if self.budget.verify:
             asyncio.run_coroutine_threadsafe(self.budget.verify(), self.loop).result()
         if saved := self.budget.recover(messages):
             return saved
-        if semantic:
+        previous = deepcopy(self.budget.usage) if self.budget.operation_root else None
+        if identity_round:
+            self.budget.correct('semantic')
+            self.budget.usage['identity_rounds'] = self.budget.usage.get('identity_rounds', 0) + 1
+        elif semantic:
             self.budget.correct('semantic')
         elif not tools and any(isinstance(message, AIMessage) for message in messages):
             self.budget.correct()
         system = self.budget.model_system_message(messages[0])
         request = [system, *messages[1:]]
-        previous = deepcopy(self.budget.usage) if self.budget.operation_root else None
         with self.budget.request(request, tools) as (estimate, options):
             if self.budget.persist:
                 try:

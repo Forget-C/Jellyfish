@@ -1,0 +1,68 @@
+"""指代只读取当前有效身份。保持原文坐标，不产生上游身份或剧情事件。"""
+from app.core.contracts.source_analysis import AnalysisResult, Passage, ReferenceReading
+from app.services.chapters.analysis import locate_references
+from app.services.chapters.analysis_scope import covered
+from app.services.chapters.identity_reading import readable, reading_agent
+from app.services.directing.errors import DirectingOutputError
+from app.services.story_facts.source_units import source_units
+
+
+def previous_references(data):
+    """快照同时绑定自动清单和原有逐处决定，重读时识别依据变化。"""
+    reading = data.get('identity_reading', {})
+    participants = [dict(start=row['start'], end=row['end'], excerpt=row['excerpt'],
+                         name=person['name'], role=person['role'])
+                    for row in data.get('events', []) if not row.get('needs_review') and row.get('is_fact')
+                    for person in row.get('participants', [])]
+    return dict(identity_reading=reading.get('identities', []), participants=participants,
+                counterevidence=[row for row in reading.get('comparisons', []) if row['status'] == '反证'],
+                references=data.get('references', []))
+
+
+def read_references(llm, inputs):
+    inputs = readable(inputs)
+    text = inputs.raw_text
+
+    def valid(row):
+        return (not row.get('needs_review') and covered(row, inputs.authorized)
+                and text[row['start']:row['end']] == row['excerpt'])
+
+    candidates = list(inputs.identities)
+    manual_ids = {row['id'] for row in candidates}
+    for item in inputs.prior.get('identity_reading', []):
+        if (item['id'] not in manual_ids and valid(item)
+                and all(map(valid, item.get('evidence', [])))):
+            # 只提供身份及称谓的定位资料，避免携带其他专项的嵌套内容。
+            candidate = {key: item[key] for key in ('id', 'name', 'start', 'end', 'excerpt', 'reason', 'attributes', 'evidence')}
+            candidates.append(dict(candidate, aliases=list(filter(valid, item.get('aliases', [])))))
+    ids = {row['id'] for row in candidates}
+    if not ids or len(ids) != len(candidates):
+        raise DirectingOutputError('请先核对指代所需的故事身份')
+    inputs.identities = candidates
+    previous = inputs.prior.get('references', [])
+    reliable = [r for r in previous if valid(r) and all(map(valid, r.get('evidence', [])))
+                and r['certainty'] == '已确定' and set(r['targets']) <= ids]
+    units = [dict(unit=i, text=text[a:b]) for i, (a, b) in enumerate(source_units(text).values(), 1)
+             if text[a:b].strip()]
+    _, _, ask = reading_agent(llm, inputs, 'reference-reading')
+    reply = ask(dict(units=units, identities=candidates, explanations=inputs.explanations, references=reliable,
+                     participants=list(filter(valid, inputs.prior.get('participants', []))),
+                     counterevidence=list(filter(valid, inputs.prior.get('counterevidence', [])))))
+    try:
+        reading = ReferenceReading.model_validate_json(reply)
+        if any(not r.occurrence and text.find(r.excerpt) != text.rfind(r.excerpt) for r in reading.references):
+            raise ValueError('重复表达需标明出现次序')
+        passage = Passage(category='剧情正文', excerpt=text, references=reading.references)
+        refs = locate_references([(passage, 0)], [], inputs, 0, len(text))
+        if not refs or not all(valid(r) and all(map(valid, r['evidence'])) for r in refs):
+            raise ValueError('没有可用的指代位置')
+    except ValueError as error:
+        raise DirectingOutputError('请核对指代位置、目标与依据') from error
+    kept = {(r['start'], r['end']): r for r in previous}
+    for row in refs:
+        key = row['start'], row['end']
+        old = kept.get(key)
+        if old and not old.get('needs_review') and old['certainty'] == '已确定' and row['certainty'] != '已确定':
+            continue
+        kept[key] = row
+    return AnalysisResult(classifications=[], references=[kept[key] for key in sorted(kept)])
