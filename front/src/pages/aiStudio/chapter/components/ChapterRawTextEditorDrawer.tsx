@@ -1129,7 +1129,11 @@ function ChapterEditor({
     if (!chapterId) {
       if (!local?.analysisId) return
       setLoading(true)
-      resume().then(task => { if (active && task) trackAnalysis(task) })
+      resume().then(task => {
+        if (!active || !task) return
+        trackAnalysis(task)
+        setLoadError('')
+      })
         .catch(error => { if (active) setLoadError(apiErrorMessage(error)) })
         .finally(() => { if (active) setLoading(false) })
       return () => { active = false }

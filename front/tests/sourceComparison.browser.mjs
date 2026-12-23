@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const takeover = process.argv.includes('--takeover')
+const deleted = process.argv.includes('--deleted')
+const legacy = process.argv.includes('--legacy')
 const cancel = process.argv.includes('--cancel-repair')
 const interrupted = cancel || process.argv.includes('--truncated')
 const incomplete = process.argv.includes('--incomplete')
 const large = process.argv.includes('--large-rejection')
 const replay = process.argv.includes('--replay')
-const outside = replay || large || process.argv.includes('--outside')
+const outside = deleted || legacy || replay || large || process.argv.includes('--outside')
 const long = '雨落在窗上。'.repeat(300)
 const first = '旧站。灯已坏却发光。\n弃用车票。\n别走。\n' + long + '天亮了。'
 const last = '他走到另一侧。'
@@ -84,13 +87,46 @@ async function check(creating = false) {
   })
   const editing = replay ? await draftContent() : undefined
   const receipt = page.waitForResponse(r => r.url().endsWith('/text/optimization/tasks') && r.request().method() === 'POST')
-  if (interrupted) await send(controls, { report_mode: 'hold-repair' })
+  if (interrupted || takeover) await send(controls, { report_mode: 'hold-repair' })
   await button('生成修复建议').click()
   const response = await receipt
   const task = (await response.json()).data.task_id
   const submitted = response.request().postDataJSON()
   assert.equal(submitted.script_text, source)
   const preview = report.getByRole('region', { name: '灯下 · 原文异常修复预览' })
+  if (takeover) {
+    const until = Date.now() + 10000
+    while ((await send(controls)).source_calls.length < 2) {
+      assert.ok(Date.now() < until)
+      await page.waitForTimeout(50)
+    }
+    assert.ok((await send(controls)).source_calls[1].includes('指车尾'))
+    const next = await context.newPage()
+    const action = name => next.getByRole('button', { name, exact: true }).last()
+    await next.goto(origin + '/projects/canvas-project?tab=chapters&edit=review')
+    await action('接管编辑').click()
+    await action('检查结果').click()
+    const opinion = next.getByLabel('问题2处理意见')
+    await opinion.waitFor()
+    assert.equal(await opinion.inputValue(), '指车尾')
+    assert.ok(await opinion.isDisabled())
+    assert.ok(!await button('取消优化').isVisible() || await button('取消优化').isDisabled())
+    assert.ok(await action('取消优化').isEnabled())
+    const base = api + '/api/v1/film/tasks/' + task
+    assert.equal((await send(base + '/status')).status, 'running')
+    await send(controls, { report_mode: '' })
+    await action('返回报告').click()
+    await opinion.fill('改指车头')
+    await action('查看修复预览').click()
+    assert.ok(await action('应用修复稿').isDisabled())
+    assert.equal(await next.getByRole('textbox', { name: '章节原文', exact: true }).inputValue(), source)
+    assert.equal((await send(base + '/result')).status, 'succeeded')
+    assert.deepEqual(await send(chapter), formal)
+    assert.deepEqual(await send(chapter + '/history'), history)
+    assert.equal((await send(controls)).source_calls.length, 2)
+    console.log('takeover', task)
+    return
+  }
   if (interrupted) {
     const calls = initialCalls + 2
     const base = api + '/api/v1/film/tasks/' + task
@@ -174,6 +210,43 @@ async function check(creating = false) {
     await verify()
     await report.getByText(/修改超出所选范围，整份建议未应用且不可应用/).waitFor()
     assert.equal(await report.getByRole('button', { name: /应用/ }).count(), 0)
+    if (deleted || legacy) {
+      await report.getByRole('button', { name: '关闭', exact: true }).last().click()
+      if (deleted) {
+        const remove = await page.request.delete(chapter)
+        assert.ok(remove.ok(), await remove.text())
+        await send(studio + '/chapters', { id: 'another', project_id: 'canvas-project', index: 1, title: '灯下', raw_text: '同名新章' })
+      } else {
+        // 仅在本轮临时 SQLite 构造缺被拒稿的旧任务，所有断言经公开入口完成。
+        assert.ok(!process.env.CANVAS_BROWSER_DATABASE_URL)
+        const { execFileSync } = await import('node:child_process')
+        execFileSync(process.env.CANVAS_TEST_PYTHON, ['-c', `import sqlite3, sys
+with sqlite3.connect('file:' + sys.argv[1] + '?mode=rw', uri=True) as db:
+    changed = db.execute("UPDATE tasks SET result=json_remove(result, '$.rejected_text') WHERE id=? AND kind='script_optimize'", (sys.argv[2],))
+    assert changed.rowcount == 1`, output + '/browser.sqlite', task])
+      }
+      const unavailable = await page.request.get(url, { params, headers })
+      assert.equal(unavailable.status(), 404)
+      assert.doesNotMatch(await unavailable.text(), /李哥好|她开口/)
+      await page.goto(origin + '/projects/canvas-project?tab=chapters&edit=review&sourceTask=' + task)
+      await page.waitForTimeout(1500)
+      console.log('unavailable', task, (await page.locator('body').innerText()).slice(-380))
+      assert.equal(await preview.count(), 0)
+      if (deleted) {
+        assert.equal(await raw.count(), 0)
+        await button('返回').click()
+        await button(/灯下 · 编辑章节/).click()
+        assert.equal(await raw.inputValue(), '同名新章')
+      } else {
+        await page.getByText(/任务不可用或不属于当前稿/).waitFor()
+        await button('检查结果').click()
+        assert.equal(await intent.inputValue(), '指车尾')
+        assert.deepEqual(await send(chapter + '/history'), history)
+        assert.equal(await raw.inputValue(), source)
+      }
+      assert.equal((await send(controls)).source_calls.length, 2)
+      return
+    }
   }
   if (replay) {
     const reopen = async () => {
@@ -491,7 +564,7 @@ async function check(creating = false) {
 }
 try {
   await check()
-  if (!process.argv.includes('--layouts')) await check(true)
+  if (!takeover && !deleted && !legacy && !process.argv.includes('--layouts')) await check(true)
   if (replay || interrupted || incomplete) await check('idea')
 } finally {
   await cleanup()

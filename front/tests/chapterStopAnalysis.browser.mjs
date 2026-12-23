@@ -41,14 +41,62 @@ try {
   assert.ok(await button('创建并继续').isDisabled())
   const create = () => page.request.post(studio + '/chapters', { data: { id, project_id, index: 99, title: '停稿' } })
   assert.equal((await create()).status(), 409)
-  const [cancel] = await Promise.all([
-    page.waitForResponse(r => r.url().endsWith(task + '/cancel')),
-    button('停止分析并创建').click({ timeout: 4000 }),
-  ])
-  assert.ok((await cancel.json()).data.cancel_requested)
-  assert.equal((await create()).status(), 409)
+  if (process.argv.includes('--lost')) {
+    let lost = 0
+    let requested = false
+    const pattern = '**/film/tasks/**'
+    await page.route(pattern, async route => {
+      if (!route.request().url().includes(task)) return route.continue()
+      if (route.request().url().endsWith('/cancel')) {
+        const response = await route.fetch()
+        requested = (await response.json()).data.cancel_requested
+      } else if (requested) lost++
+      await route.abort()
+    })
+    await button('停止分析并创建').click()
+    const until = Date.now() + 6000
+    while (!requested && Date.now() < until) await page.waitForTimeout(50)
+    assert.ok(requested)
+    await page.reload()
+    await button(/新建章节/).click()
+    await button('续写 · 停稿').click()
+    await button(/重\s*试/).waitFor()
+    assert.ok(lost > 0)
+    assert.equal((await create()).status(), 409)
+    assert.ok(!await button('创建并继续').count() || await button('创建并继续').isDisabled())
+    const failed = page.waitForEvent('requestfailed', request => request.url().endsWith(task + '/result'))
+    await button(/重\s*试/).click()
+    await failed
+    await button(/重\s*试/).waitFor()
+    assert.equal((await create()).status(), 409)
+    assert.ok(!await button('创建并继续').count() || await button('创建并继续').isDisabled())
+    await page.unroute(pattern)
+    const read = page.waitForResponse(r => r.url().endsWith(task + '/result') && r.ok())
+    await button(/重\s*试/).click()
+    await read
+    await raw.waitFor({ timeout: 4000 })
+    assert.equal(await raw.inputValue(), '停稿前继续写。')
+    assert.equal(await button(/重\s*试/).count(), 0)
+    assert.ok(await button('创建并继续').isDisabled())
+    console.log('lost', lost, 'editor restored on retry')
+    await page.reload()
+    await button(/新建章节/).click()
+    await button('续写 · 停稿').click()
+    assert.equal(await raw.inputValue(), '停稿前继续写。')
+    assert.ok(await button('创建并继续').isDisabled())
+    assert.equal((await create()).status(), 409)
+    await writeFile(output + '/browser.ready', '')
+  } else {
+    const [cancel] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith(task + '/cancel')),
+      button('停止分析并创建').click({ timeout: 4000 }),
+    ])
+    assert.ok((await cancel.json()).data.cancel_requested)
+    assert.equal((await create()).status(), 409)
+  }
   const created = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/studio/chapters'))
-  await writeFile(output + '/browser.ready', '')
+  if (process.argv.includes('--lost')) await button('创建并继续').click()
+  else await writeFile(output + '/browser.ready', '')
   assert.equal((await (await created).json()).data.id, id)
   const read = (await (await page.request.get(studio + '/chapters/' + id)).json()).data
   assert.equal(read.raw_text, '停稿前继续写。')

@@ -154,15 +154,31 @@ try {
   await revisit(first)
   await page.getByText('指定任务的候选稿').waitFor()
   assert.equal(await field('章节原文').inputValue(), body)
+  await send(controls, { pause_worker: true })
+  const { task_id: queued } = await send(api + '/api/v1/text/simplification/tasks', {
+    project_id: 'canvas-project', draft_id: draft, request_id: crypto.randomUUID(), script_text: body,
+  })
+  assert.equal((await result(queued)).status, 'queued')
   const creation = page.waitForResponse(r => r.url().endsWith('/studio/chapters') && r.request().method() === 'POST')
   await button('创建并继续').click()
   await button('确认创建').click()
   const chapter = (await (await creation).json()).data
   assert.equal((await send(studio + '/chapters/' + chapter.id)).raw_text, body)
-  for (const task of (await tasks()).filter(t => [check, repair, simplify].includes(t.task_id))) {
+  assert.equal((await result(queued)).status, 'queued')
+  const owned = (await tasks()).filter(t => [check, repair, simplify, queued].includes(t.task_id))
+  assert.equal(owned.length, 4)
+  for (const task of owned) {
     assert.equal(task.source.kind, 'chapter_draft')
     assert.equal(task.target_id, draft)
   }
+  await send(controls, { pause_worker: false })
+  const deadline = Date.now() + 15000
+  while ((await result(queued)).status !== 'succeeded') {
+    assert.ok(Date.now() < deadline)
+    await page.waitForTimeout(100)
+  }
+  assert.equal((await result(queued)).metadata.draft_id, draft)
+  assert.equal((await send(studio + '/chapters/' + chapter.id)).condensed_text, chapter.condensed_text)
   await page.goto(list)
   await button(/夜归 · 编辑章节/).click()
   await field('章节原文').waitFor()
@@ -177,7 +193,7 @@ try {
   assert.equal((await result(formal)).metadata.chapter_id, chapter.id)
   await revisit(formal)
   await report.getByRole('combobox', { name: '问题1性质' }).waitFor()
-  assert.equal((await send(controls)).source_calls.length, 6)
+  assert.equal((await send(controls)).source_calls.length, 7)
   for (const id of [first, check, repair, simplify, second, formal]) {
     const value = await result(id)
     assert.equal(value.task_id, id)
@@ -218,7 +234,7 @@ try {
   await revisit(failed)
   assert.equal(await field('章节原文').inputValue(), other)
   await page.getByText('候选稿生成失败', { exact: true }).first().waitFor({ timeout: 3000 })
-  assert.equal((await send(controls)).source_calls.length, 7)
+  assert.equal((await send(controls)).source_calls.length, 8)
   for (const target of [{ draft_id: draft }, { project_id: 'canvas-project' },
     { project_id: 'canvas-project', draft_id: draft, chapter_id: chapter.id }]) {
     const invalid = await page.request.post(api + '/api/v1/text/consistency-check/tasks', { data: {
