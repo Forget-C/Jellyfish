@@ -127,9 +127,16 @@ class CandidateBook:
 
     def submitted(self, owner, request, body):
         """按原提交的编号和完整内容判断是否应重放，避免误入后续局部修正。"""
+        return self._matches(owner, request, ['submit', body])
+
+    def edited(self, owner, request, ref, value=None, add=None):
+        """已受理的修正按原始命令重放，不再依据修正后的未决范围判断。"""
+        return self._matches(owner, request, ['edit', ref, value, add])
+
+    def _matches(self, owner, request, command):
         self._check(owner)
         prior = self._history.get(request) if isinstance(request, str) else None
-        return prior is not None and prior[0] == json.dumps(['submit', body], sort_keys=True)
+        return prior is not None and prior[0] == json.dumps(command, sort_keys=True)
 
     def submit(self, owner, request, body):
         """同一提交只处理一次，重放保留原始回执。"""

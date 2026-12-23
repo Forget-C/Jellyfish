@@ -201,6 +201,12 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
                                           cwd=BACKEND, env=isolated, stderr=diagnostics)
             else:
                 worker = start_test_worker({**env, **options}, sqlite_root=sqlite_root, stderr=diagnostics)
+            if interrupt == 'edits':
+                def verify_arrivals():
+                    arrivals = (root / 'arrival').read_text(encoding='utf8').splitlines()
+                    print('修正到达次序', arrivals)
+                    assert len(arrivals) == 2 and len({row.split()[1] for row in arrivals}) == 2
+                stack.callback(verify_arrivals)
             stack.callback(stop, worker)
             return worker
 

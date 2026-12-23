@@ -227,6 +227,9 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             if (call['name'] == 'submit_events' and set(args) == {'request', 'body'}
                     and events.book.submitted(events.owner, **args)):
                 return handler(request)
+            if (llm.budget.variant == 'C' and call['name'] == 'edit_event' and not extras
+                    and {'request', 'ref'} <= args.keys() and events.book.edited(events.owner, **args)):
+                return handler(request)
             if reason := events.correction_error(call, extras):
                 result = ToolMessage(content=json.dumps({'stop': reason}, ensure_ascii=False),
                                      name=call['name'], tool_call_id=call['id'])
@@ -341,7 +344,9 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         if parallel_write:
             first = response.tool_calls[0]
             # 仅放行完全相同的提交。不同写入没有可靠的执行次序。
-            parallel_write = first['name'] != 'submit_events' or any(
+            replayable = first['name'] == 'submit_events' or (
+                llm.budget.variant == 'C' and first['name'] == 'edit_event')
+            parallel_write = not replayable or any(
                 call['name'] != first['name'] or json.dumps(call['args'], sort_keys=True)
                 != json.dumps(first['args'], sort_keys=True) for call in response.tool_calls[1:])
         if (parallel_write or response.invalid_tool_calls

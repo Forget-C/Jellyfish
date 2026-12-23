@@ -84,7 +84,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False, mysql=False):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -117,7 +117,11 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
     options = {"JELLYFISH_SOURCE_AGENT": "1"} if shared else {}
     if limits:
         options['JELLYFISH_SOURCE_LIMITS'] = json.dumps(limits)
-    with workload(iter(answers), worker_env=options, provider_handler=provider, candidate_requests=candidate_requests, variant=variant) as (client, _, receipts, launch):
+    provider_handler = provider
+    if mysql:
+        from .test_mysql_budget import measured
+        provider_handler = measured
+    with workload(iter(answers), worker_env=options, provider_handler=provider_handler, mysql=mysql, candidate_requests=candidate_requests, variant=variant) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -204,7 +208,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             worker = launch()
             assert client.post(endpoint, json=request).raise_for_status().json()['data']['task_id'] == task.split('/')[-1]
             assert get(task + '/result') == applied and get(CHAPTER) == chapter
-        elif interrupt:
+        elif interrupt and interrupt != 'edits':
             assert worker.wait(timeout=40) == 81
             assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
             assert get(task + '/status')['status'] == 'running'
@@ -228,7 +232,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             assert get(task + '/result') == result and get(CHAPTER) == after
             check_resources()
             assert len(receipts) == count
-        print('请求数', len(receipts), '提供方用量未知')
+        print('请求数', len(receipts), '合成用量' if mysql else '提供方用量未知')
         if change_source:
             assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
             assert result['task_id'] == accepted.json()['data']['task_id']
