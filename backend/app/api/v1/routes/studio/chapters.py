@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from json import dumps
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import func, select
@@ -18,7 +19,6 @@ from app.core.tenant_access import TenantAsyncSession
 from app.services.studio.project_access import allows_chapter, readable_projects, require_chapter, require_project
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
-from app.dependencies import get_db
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
@@ -26,7 +26,6 @@ from app.services.chapters import fact_use, history, storyboard_duplicates, stor
 from app.services.common import (
     entity_already_exists,
     entity_not_found,
-    get_or_404,
 )
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterSave, ChapterUpdate, IdentityImpact
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
@@ -191,10 +190,22 @@ async def chapter_fact_use(
 
 
 @router.get("/{chapter_id}/history", operation_id="chapter_history")
-async def chapter_history(chapter_id: str, db: AsyncSession = Depends(get_db)) -> ApiResponse[list[history.ChapterRecord]]:
+async def chapter_history(chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[list[history.ChapterRecord]]:
     """按正式保存时间倒序查看章节只读记录。"""
-    await get_or_404(db, Chapter, chapter_id, detail=entity_not_found("Chapter"))
+    await require_chapter(db, chapter_id, "read")
     return success_response(await history.records(db, chapter_id))
+
+
+@router.get("/{chapter_id}/history/{record_id}/draft", operation_id="chapter_history_draft")
+async def chapter_history_draft(
+    chapter_id: str, record_id: int, project_id: str,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[history.ChapterRecord]:
+    """重新核实整条恢复的资格，只返回本章记录，不授权后续保存或执行。"""
+    chapter = await require_chapter(db, chapter_id, "update")
+    if chapter.project_id != project_id:
+        raise HTTPException(404, entity_not_found("Chapter"))
+    return success_response(await history.draft_record(db, chapter_id, record_id))
 
 
 @router.post("/{chapter_id}/identity-preview", operation_id="chapter_identity_preview")
@@ -280,11 +291,17 @@ async def delete_chapter_canvas(chapter_id: str, project_id: str, canvas_id: str
     return empty_response()
 
 
+def _editor_window(db: TenantAsyncSession, window: UUID) -> UUID:
+    """用受信主体区分同一窗口的不同使用人，升级前未绑定的凭据须重新接管。"""
+    principal = db.access.principal
+    return uuid5(window, dumps([principal.membership.tenant_id, principal.user.user_id]))
+
+
 def editing_db(action: Action):
     """把已核权的窗口身份交给持有草稿行锁的写入服务。"""
     async def window(x_storyboard_window: UUID | None = Header(default=None),
                      db: TenantAsyncSession = Depends(workbench_db(action, detail=True), scope="function")) -> TenantAsyncSession:
-        db.info['storyboard_window'] = x_storyboard_window.hex if x_storyboard_window else None
+        db.info['storyboard_window'] = _editor_window(db, x_storyboard_window).hex if x_storyboard_window else None
         return db
 
     return window
@@ -306,7 +323,8 @@ async def storyboard_editor(chapter_id: str, project_id: str, draft_id: UUID, bo
     chapter = await require_chapter(db, chapter_id, "read" if checking else "update", lock=not checking)
     if chapter.project_id != project_id:
         raise HTTPException(404, "未找到该章节")
-    result = await storyboard_generation.editor_access(db, project_id, chapter_id, draft_id, x_storyboard_window, body)
+    window = _editor_window(db, x_storyboard_window)
+    result = await storyboard_generation.editor_access(db, project_id, chapter_id, draft_id, window, body)
     if checking and result.editable and not await allows_chapter(db, chapter, "update"):
         result.editable = False
     return success_response(result)

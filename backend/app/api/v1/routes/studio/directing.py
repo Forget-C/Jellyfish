@@ -258,6 +258,16 @@ async def preview_storyboard_application(project_id: str, chapter_id: str, seque
         chapter_id, sequence_id, task_id, body, preview=True)))
 
 
+@router.post("/chapters/{chapter_id}/sequences/{sequence_id}/storyboards/{task_id}/receipt",
+             response_model=ApiResponse[CanvasRead | None], operation_id="directing_storyboard_receipt")
+async def storyboard_receipt(project_id: str, chapter_id: str, sequence_id: str, task_id: str,
+                             body: StoryboardApplication | StoryboardRestore,
+                             db: AsyncSession = Depends(workbench_db("read", detail=True), scope="function")):
+    """只读核实原分镜应用、撤销或重做结果。"""
+    return success_response(await _call(scene_storyboard_edits(db, project_id).storyboard_receipt(
+        chapter_id, sequence_id, task_id, body)))
+
+
 @router.post("/chapters/{chapter_id}/sequences/{sequence_id}/storyboards/{task_id}/apply",
              response_model=ApiResponse[CanvasRead], operation_id="directing_storyboard_apply")
 async def apply_storyboard(project_id: str, chapter_id: str, sequence_id: str, task_id: str,

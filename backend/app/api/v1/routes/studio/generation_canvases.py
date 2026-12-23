@@ -230,6 +230,14 @@ async def precheck_canvas(canvas_id: str, body: CanvasPrecheckRequest, project_i
     return success_response(await canvas_generation_inputs(db, project_id).precheck(canvas_id, body))
 
 
+@router.post('/{canvas_id}/run-receipt', response_model=ApiResponse[CanvasRunAccepted | None],
+             operation_id='canvas_run_receipt', responses={409: {'model': CanvasError}})
+async def canvas_run_receipt(canvas_id: str, body: CanvasRunSubmit, project_id: str = '',
+                             db: AsyncSession = Depends(canvas_db('read'), scope='function')):
+    """只读核对本人原运行命令，查无回执时不会受理或重新生成。"""
+    return success_response(await canvas_runs(db, project_id).read_receipt(canvas_id, body.request_id, body))
+
+
 @router.post('/{canvas_id}/runs', response_model=ApiResponse[CanvasRunAccepted], operation_id='canvas_run_submit',
              responses={409: {'model': CanvasError}})
 async def submit_canvas_run(canvas_id: str, body: CanvasRunSubmit, project_id: str = '', db: AsyncSession = Depends(canvas_db('execute'), scope='function')):

@@ -43,6 +43,7 @@ async def test_first_change_preserves_original_and_repeat_saves_do_not_duplicate
             records = (await api.get(path + '/history')).json()['data']
             assert [r['title'] for r in records] == ['回家', '离店', '借钱']
             assert records[-1]['raw_text'] == '兄弟在店中交谈'
+            assert [row["saved_by"] for row in records] == ["admin", "admin", None]
             assert records[-1]['understanding'] is None
             assert (await api.get(CHAPTERS + '/ch2/history')).json()['data'] == []
 
@@ -617,6 +618,8 @@ async def test_restore_legacy_facts_keeps_identity_and_marks_original_passage_fo
         async with client_for(sessions) as api:
             record, = (await api.get(path + '/history')).json()['data']
             assert not record['understanding'].get('relations')
+            draft = await api.get(f"{path}/history/{record['id']}/draft", params={'project_id': 'p1'})
+            assert draft.raise_for_status().json()['data'] == record
             result = await save_chapter(api, path, json={'restore_record_id': record['id']})
             assert result.status_code == 200, result.text
             restored = (await api.get(path)).json()['data']

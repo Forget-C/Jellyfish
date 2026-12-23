@@ -1,3 +1,4 @@
+import { canvasDraftKey } from './canvasDraft'
 import type { AssistantHighlight } from './assistantHighlight'
 import type { MutableRefObject } from 'react'
 import type { AssistantLayoutEditor } from './assistantLayoutEditor'
@@ -386,8 +387,9 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
   useEffect(() => {
     if (cardMenuId && !cards.some(card => card.id === cardMenuId) && !resultsById.has(cardMenuId)) setCardMenuId(undefined)
   }, [cards, cardMenuId, resultsById])
-  const layoutKey = `jellyfish:generation-layout:${(document.project_id || '')}:${document.id}`
-  const cachedResultIds = retainedResultIds(cards, readStoredGraphView(`${layoutKey}:view:canvas`)?.positions || {})
+  const layoutKey = canvasDraftKey(document.project_id || '', document.id, 'layout')
+  const legacyLayout = `jellyfish:generation-layout:${document.project_id || ''}:${document.id}:view:canvas`
+  const cachedResultIds = retainedResultIds(cards, readStoredGraphView(`${layoutKey}:view:canvas`, legacyLayout)?.positions || {})
   const visibleSourceConnections = visibleSourceEdges(document).filter(edge =>
     !(stackFor(edge.source_card) && stackFor(edge.source_card)?.id === stackFor(edge.target_card)?.id)
     && (!hidden.has(edge.source_card) || stackFor(edge.source_card)) && (!hidden.has(edge.target_card) || stackFor(edge.target_card)))
@@ -475,7 +477,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
   }
   useLayoutEffect(() => { lastCardSizes.current = cardSizes })
   const viewportWidth = container.current?.clientWidth || (initialLayout ? window.innerWidth : 1200)
-  const layout = useGraphLayout({ storageKey: layoutKey, viewId: 'canvas',
+  const layout = useGraphLayout({ storageKey: layoutKey, legacyLayout, viewId: 'canvas',
     initialTop: window.innerWidth > 700 ? 180 : 300, initialLeft: window.innerWidth > 700 ? 200 : 80,
     anchorId: initialLayout?.anchorId ?? (cards[0]?.id || ''),
     focusUnplacedAnchor: initialLayout && (() => initialLayout.focus(cardSizes, viewportWidth, container.current?.clientHeight || window.innerHeight)),
@@ -673,7 +675,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
   }, [cancelGroupDrag, movement])
   historicalPositions.current = { ...historicalPositions.current, ...layout.view.positions }
   retainedPositions.current = layout.view.positions
-  const connectionLayout = useConnectionSides(`jellyfish:generation-connection-sides:${(document.project_id || '')}:${document.id}`, edges.map(edge => edge.id), Object.fromEntries(edges.map(edge => [edge.id, defaultSides(layout.view.positions[edge.source_card] || { x: 0, y: 0 }, layout.view.positions[edge.target_card] || { x: 0, y: 0 })])))
+  const connectionLayout = useConnectionSides(canvasDraftKey(document.project_id || '', document.id, 'sides'), `jellyfish:generation-connection-sides:${(document.project_id || '')}:${document.id}`, edges.map(edge => edge.id), Object.fromEntries(edges.map(edge => [edge.id, defaultSides(layout.view.positions[edge.source_card] || { x: 0, y: 0 }, layout.view.positions[edge.target_card] || { x: 0, y: 0 })])))
   const creationView = useRef<{ cardId: string; autoPlace: boolean; transform: typeof layout.view.transform }>()
   const pastedView = useRef<{ ids: string[]; origin: { x: number; y: number }; transform: typeof layout.view.transform }>()
   useEffect(() => {

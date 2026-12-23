@@ -4,7 +4,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 const { studio, origin, device, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-recovery-', port: 16107, apiPort: 17107, env: {
     CANVAS_TEST_CONTEXT: '1',
-    CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({ check: { has_issues: true, issues: [{
+    CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({ simplify: { simplified_script_text: '灯', simplification_summary: '只留灯' }, check: { has_issues: true, issues: [{
       excerpt: '正式灯塔', issue_type: 'fact', classification: 'contradiction', description: '状态有误', suggestion: '熄灯',
     }] } }),
   },
@@ -65,8 +65,23 @@ try {
   await page.goto(url)
   await edit('灯塔')
   assert.equal(await raw.inputValue(), '正式灯塔')
+  // 断网提交后按相同原文重试，不能丢掉原请求凭据，也不能在刷新时自行重发。
+  const submitted = []
+  await page.route('**/text/consistency-check/tasks', async route => {
+    submitted.push(route.request().postDataJSON())
+    if (submitted.length === 1) await route.abort('internetdisconnected')
+    else await route.continue()
+  })
+  const offline = page.waitForEvent('requestfailed', request => request.url().endsWith('/text/consistency-check/tasks'))
+  await button('原文一致性检查').click()
+  await offline
+  await page.reload()
+  await raw.waitFor()
+  assert.equal(submitted.length, 1)
+  writes.pop()
   await button('原文一致性检查').click()
   await button('检查结果').click()
+  assert.deepEqual(submitted[1], submitted[0])
   const report = page.getByRole('dialog', { name: '原文一致性检查结果' })
   await report.getByText('查看检查依据').click()
   assert.ok(await report.locator('details[open]').count())
@@ -113,6 +128,41 @@ try {
     assert.equal(await button('故事理解').getAttribute('aria-pressed'), String(name === '甲'))
     await page.reload()
   }
+  // 已有内容新建与创意稿同名。以公开编辑器的实际选段和请求计数核对恢复。
+  await start()
+  await page.getByRole('radio', { name: '已有章节内容' }).check()
+  await field('章节名称').fill('同名')
+  await raw.fill('🌉桥下的灯')
+  await raw.press('End')
+  await raw.press('Shift+ArrowLeft')
+  await raw.press('Shift+ArrowLeft')
+  await button('选段添加解释').waitFor()
+  await page.reload()
+  await start()
+  await button(/续写 · 同名.*桥下的灯/).click()
+  assert.equal(await raw.inputValue(), '🌉桥下的灯')
+  assert.equal(await raw.evaluate(input => input.value.slice(input.selectionStart, input.selectionEnd)), '的灯')
+  await button('选段添加解释').waitFor()
+  // 后端已受理但客户端没收到回执。重开不自动重发，主动核实仍指向原任务。
+  let accepted
+  await page.route('**/text/simplification/tasks', async route => {
+    accepted = (await (await route.fetch()).json()).data.task_id
+    await route.abort()
+  }, { times: 1 })
+  await button('智能精简').click()
+  await button('核实提交').waitFor()
+  assert.ok(accepted)
+  assert.equal(writes.length, 1)
+  await page.reload()
+  await start()
+  await button(/续写 · 同名.*桥下的灯/).click()
+  await button('核实提交').waitFor({ timeout: 3000 })
+  assert.equal(writes.length, 1)
+  const verified = page.waitForResponse(r => r.url().endsWith('/text/simplification/tasks'))
+  await button('核实提交').click()
+  assert.equal((await (await verified).json()).data.task_id, accepted)
+  assert.equal(writes.length, 2)
+  writes.length = 0
   await page.goto(origin + '/projects/' + project.id + '?tab=chapters')
   await start()
   await raw.waitFor()

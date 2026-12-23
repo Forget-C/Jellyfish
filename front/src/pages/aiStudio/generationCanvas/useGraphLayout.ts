@@ -1,10 +1,11 @@
+import { readCanvasItem, storeCanvasItem } from './canvasDraft'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { pruneGraphView, readGraphView } from './graphLayout'
 import type { GraphArrange, GraphLayoutNode, GraphSize, GraphView } from './graphLayout'
 import type { CanvasPoint } from '../../../components/canvas/geometry'
 
 export type GraphLayoutScope = {
-  storageKey: string; viewId: string; anchorId: string; validIds: string[]
+  storageKey: string; legacyLayout: string; viewId: string; anchorId: string; validIds: string[]
   initialTop?: number; initialLeft?: number; focusUnplacedAnchor?: () => { left: number; top: number; scale: number }
   rearrangeTarget?: { anchorId: string; focus: (sizes: Record<string, GraphSize>) => { left: number; top: number; scale: number } }
   onStorageError?: (message: string) => void
@@ -15,19 +16,20 @@ const memory = new Map<string, GraphView>()
 const undoMemory = new Map<string, GraphView>()
 
 /** 预览只读缓存；实际视图才创建或写入布局。 */
-export const readStoredGraphView = (key: string) => {
-  try { return memory.get(key) || readGraphView(localStorage.getItem(key)) } catch { return memory.get(key) }
+export const readStoredGraphView = (key: string, legacy = key) => {
+  try { return memory.get(key) || readGraphView(JSON.stringify(readCanvasItem<GraphView>(key, legacy, value =>
+    !!readGraphView(JSON.stringify(value))))) } catch { return memory.get(key) }
 }
 const storeView = (key: string, view: GraphView, onStorageError?: (message: string) => void) => {
   memory.set(key, view)
-  try { localStorage.setItem(key, JSON.stringify({ schema: 1, ...view })) } catch { onStorageError?.('浏览器存储不可用，布局仅在本次会话保留') }
+  try { storeCanvasItem(key, { schema: 1, ...view }) } catch { onStorageError?.('浏览器存储不可用，布局仅在本次会话保留') }
 }
 
 /** 共用布局缓存、手动位置及整理撤销；排布由具体画布提供。 */
 export function useGraphLayout(scope: GraphLayoutScope | undefined, nodes: GraphLayoutNode[], measured: Record<string, GraphSize>, viewportWidth: number) {
   const key = scope ? `${scope.storageKey}:view:${scope.viewId}` : ''
   const initial = (previous?: LayoutState): LayoutState => {
-    const saved = key ? readStoredGraphView(key) : undefined
+    const saved = key ? readStoredGraphView(key, scope?.legacyLayout) : undefined
     const anchor = scope?.anchorId || ''
     const point = previous?.view.positions[previous.anchor]
     const transform = previous?.view.transform || { x: 16, y: scope?.initialTop || 64, scale: Math.min(1, Math.max(.15, (viewportWidth - 32) / 360)) }
@@ -121,7 +123,7 @@ export function useGraphLayout(scope: GraphLayoutScope | undefined, nodes: Graph
     if (current.key !== key || !current.ready) return false
     const assistantReceipts = [...new Set([...(current.view.assistantReceipts || []), id])]
     const next = pruneGraphView({ ...view, assistantReceipts }, new Set(latestScope.current?.validIds))
-    try { localStorage.setItem(key, JSON.stringify({ schema: 1, ...next })) } catch {
+    try { storeCanvasItem(key, { schema: 1, ...next }) } catch {
       latestScope.current?.onStorageError?.('浏览器存储不可用，布局仅在本次会话保留')
       return false
     }

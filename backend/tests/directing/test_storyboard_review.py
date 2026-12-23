@@ -451,6 +451,7 @@ async def test_risk_acceptance_requires_exact_conflicts_and_real_restore(tmp_pat
             rejected = await client.post(task_path + '/apply', json={**choice, 'accepted_conflict_ids': ids[:1]})
             assert rejected.status_code == 409 and rejected.json()['data']['code'] == 'STORYBOARD_REVIEW_REQUIRED'
             accepted = await read_data(client, 'POST', task_path + '/apply', choice)
+            assert await read_data(client, 'POST', task_path + '/receipt', choice) == accepted
             assert await read_data(client, 'POST', task_path + '/apply', choice) == accepted
             observed = await read_data(client, 'GET', task_path)
             assert observed['review_state'] == 'accepted' and set(observed['accepted_conflict_ids']) == set(ids)
@@ -470,6 +471,7 @@ async def test_risk_acceptance_requires_exact_conflicts_and_real_restore(tmp_pat
             assert await read_data(client, 'GET', canvas_path) == undo
             redone = await read_data(client, 'POST', task_path + '/restore', redo_request)
             assert redone['document'] == accepted['document']
+            assert await read_data(client, 'POST', task_path + '/receipt', undo_request) == undo
             assert await read_data(client, 'POST', task_path + '/restore', undo_request) == undo
             assert await read_data(client, 'GET', canvas_path) == redone
             reextract = path.removesuffix('/storyboards') + canvas_url('/canvases/') + task['canvas_id'] + '/storyboards'

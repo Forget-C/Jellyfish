@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const { studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'jellyfish-history-', port: 4907, apiPort: 8907, env: {},
+const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'jellyfish-history-', port: 4907, apiPort: 8907, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const context = await browser.newContext()
@@ -44,15 +44,25 @@ try {
     await button('版本历史').click()
     await button(/比较记录 #/).last().click({ timeout: 4000 })
   }
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const subject = user => send(controls, { subject: ['default', user] })
+  await subject('reader')
   await compare()
   const prior = page.getByRole('textbox', { name: '记录 · 章节原文' })
   assert.equal(await prior.inputValue(), '原始章节')
   assert.equal(await prior.isEditable(), false)
+  await page.getByText('保存人 · admin').waitFor()
   await prior.focus()
   await page.keyboard.press('Home')
   await page.keyboard.press('Shift+ArrowRight')
   await page.keyboard.press('Shift+ArrowRight')
   await page.keyboard.press('ControlOrMeta+c')
+  const denied = page.waitForResponse(r => r.url().includes('/draft?project_id='))
+  await button('放弃修改并恢复到草稿').click()
+  assert.equal((await denied).status(), 403)
+  assert.equal(await raw.inputValue(), '本地改稿')
+  await subject('admin')
   await button('取消恢复').click()
   assert.equal(await raw.inputValue(), '本地改稿')
   await title.fill('')
@@ -60,6 +70,7 @@ try {
   assert.equal(await title.inputValue(), '原始')
   await compare()
   await button('放弃修改并恢复到草稿').click()
+  await page.getByRole('dialog', { name: '历史版本' }).waitFor({ state: 'hidden' })
   await page.reload()
   assert.equal(await raw.inputValue(), '原始章节')
   assert.equal(await title.inputValue(), '未改动')

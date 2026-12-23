@@ -871,7 +871,11 @@ class TaskWorker:
                     result.update(candidate.model_dump(mode="json"))
         access = await verify_execution(self, task)
         async with access.session() as db:
-            await TaskService(db).finish(task.id, result=result, deliver=deliver)
+            if task.target_type == 'storyboard_division':
+                from app.services.chapters.storyboard_generation import finish_analysis
+                await finish_analysis(db, task, result)
+            else:
+                await TaskService(db).finish(task.id, result=result, deliver=deliver)
             await db.commit()
 
     async def _storyboard_task(self, task: Task, llm, stopped: Event, *, harness: StoryboardHarness | None = None) -> None:
@@ -1059,7 +1063,8 @@ class TaskWorker:
         except (DirectingOutputError, TimeoutError, HTTPException, RevisionConflict) as error:
             reason = ('已确认方案未能在预算内完成，已保留草案。' if isinstance(error, TimeoutError) else
                       '已同意的视频模型不可用，已保留草案。' if isinstance(error, HTTPException) else str(error))
-            async with self.sessions.begin() as db:
+            access = await verify_execution(self, task)
+            async with access.session() as db, db.begin():
                 result = {**prior, 'review_state': 'incomplete', 'decision_reason': reason,
                           'approved_change_question': question['id'], 'unresolved_replan': True}
                 if task.target_type == 'storyboard_draft':
@@ -1081,7 +1086,8 @@ class TaskWorker:
         if task.target_type == 'storyboard_draft':
             # 章节草稿没有场次工作台的交互会话，保留本场候选并禁止交付或承接。
             from app.services.chapters.storyboard_generation import finish_draft_task
-            async with self.sessions.begin() as db:
+            access = await verify_execution(self, task)
+            async with access.session() as db, db.begin():
                 await finish_draft_task(db, task, {**checkpoint, 'review_state': 'incomplete',
                     'review': report.model_dump(mode='json')})
             return

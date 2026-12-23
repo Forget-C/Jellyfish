@@ -151,6 +151,7 @@ async function check(page, send, width, height, theme, language) {
   await button(/版本历史|Version history/).tap()
   await button(/比较记录 #|Compare record #/).tap()
   await button(/整条恢复到草稿|Restore entire record to draft/).tap()
+  await page.locator('.chapter-editor-history').waitFor({ state: 'hidden' })
   assert.equal(await raw.inputValue(), source)
   assert.equal((await send(url)).raw_text, manual)
   await save()

@@ -1,11 +1,45 @@
 """Persist confirmation batch identities and their independent group results."""
 
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models.canvas_assistant import CanvasAssistantTurn
 from app.schemas.canvas_assistant import CanvasAssistantExchange
 from app.schemas.canvas_assistant_edit import CanvasAssistantConfirmationOutcome, CanvasAssistantProposalDecision
-from app.services.approval import ApprovalError
+from app.services.approval import ApprovalError, ApprovalService
+from app.services.generation_canvas.assistant_lifecycle import require_canvas_conversation
 from app.services.generation_canvas.assistant_events import publish_events
 from app.services.generation_canvas.store import CanvasStore
+
+
+def _submission_id(source_id: str, batch_id: str) -> str:
+    return 'confirmation:' + CanvasStore.command_digest({'source': source_id, 'batch': batch_id})[:48]
+
+
+async def read_confirmation_receipt(db: AsyncSession, canvas_id: str, source_id: str,
+                                    body: CanvasAssistantProposalDecision, generation: int) -> list[str] | None:
+    """按原会话、送审人和提交正文核实，批次已提交与各组已生效分别处理。"""
+    await require_canvas_conversation(db, canvas_id, generation)
+    source = await db.get(CanvasAssistantTurn, (canvas_id, source_id))
+    if not source or source.request_id != source_id or not body.decision_id:
+        return None
+    request_id = (source.approval_requests or {}).get('edit')
+    if not request_id:
+        return None
+    try:
+        await ApprovalService(db).require_initiator(request_id)
+    except ApprovalError as error:
+        raise HTTPException(403, '只能核实本人的审批') from error
+    state = source.proposal_receipt or {}
+    digest = state.get('_confirmation_batches', {}).get(body.decision_id)
+    if digest:
+        if digest != CanvasStore.command_digest(body.model_dump(mode='json')):
+            raise HTTPException(409, '原确认批次的选择已变化')
+        message = await db.get(CanvasAssistantTurn, (canvas_id, _submission_id(source.request_id, body.decision_id)))
+        if not message:
+            return None
+        return [entry['group_id'] for entry in message.confirmation_outcomes if entry['status'] == 'applied']
+    return None
 
 
 def has_confirmation_submission(source: CanvasAssistantTurn, batch_id: str) -> bool:
@@ -19,7 +53,7 @@ def record_confirmation_submission(db, session, source, body: CanvasAssistantPro
     submissions = state.get('_confirmation_batches', {})
     text = body.confirmation_text
     digest = CanvasStore.command_digest(body.model_dump(mode='json'))
-    identity = 'confirmation:' + CanvasStore.command_digest({'source': source.request_id, 'batch': batch_id})[:48]
+    identity = _submission_id(source.request_id, batch_id)
     if batch_id in submissions:
         if not text or submissions[batch_id] != digest:
             raise ApprovalError('idempotency_conflict', '原确认批次的选择已变化')

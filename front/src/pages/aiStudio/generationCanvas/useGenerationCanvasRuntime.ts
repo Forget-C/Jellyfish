@@ -1,3 +1,4 @@
+import { canvasDraftKey, readCanvasItem, storeCanvasItem } from './canvasDraft'
 import { useUiText } from '../../../uiText'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
@@ -23,14 +24,15 @@ type Pending = { cardId: string; command: CanvasRunSubmit }
 
 /** Runtime is an observation projection, never an editable CanvasDocument. Unknown
  * submission outcomes keep the exact durable command until its receipt is known. */
-export function useGenerationCanvasRuntime(projectId: string, canvasId: string | null, save: () => Promise<boolean>, canEdit: () => boolean, savedRevision?: number) {
+export function useGenerationCanvasRuntime(projectId: string, canvasId: string | null, save: () => Promise<boolean>, canEdit: () => boolean, savedRevision?: number, takeover = 0) {
   const uiText = useUiText()
-  const scope = `${projectId}:${canvasId}`, key = `jellyfish:generation-run:${scope}`
+  const scope = `${projectId}:${canvasId}`, key = canvasDraftKey(projectId, canvasId ?? '', 'run')
   const [snapshot, setSnapshot] = useState<RuntimeSnapshot>(empty)
   const [connection, setConnection] = useState<StreamConnection>('connecting')
   const [preview, setPreview] = useState<CanvasPrecheck>()
   const [checking, setChecking] = useState<string>()
   const [submitting, setSubmitting] = useState(false)
+  const [unconfirmed, setUnconfirmed] = useState(false)
   const [pending, setPending] = useState<Pending>()
   const [error, setError] = useState('')
   const [staleIssue, setStaleIssue] = useState<CanvasDiagnostic>()
@@ -57,15 +59,12 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
     const s = { scope, generation: 0, snapshotRequest: 0, previewGeneration: -1, checking: false, submitting: false, pending: undefined as Pending | undefined }
     state.current = s
     cancelRequests.current = new Set(); setCancelling(new Set())
-    setSnapshot(empty()); setPreview(undefined); setChecking(undefined); setSubmitting(false); setPending(undefined); setError(''); setStaleIssue(undefined); setStaleRunCardId(undefined); setStorageBlocked(false); setConnection('connecting')
+    setSnapshot(empty()); setPreview(undefined); setChecking(undefined); setSubmitting(false); setPending(undefined); setUnconfirmed(false); setError(''); setStaleIssue(undefined); setStaleRunCardId(undefined); setStorageBlocked(false); setConnection('connecting')
     if (!canvasId) return
     try {
-      const raw = localStorage.getItem(key)
-      if (raw) {
-        const saved = JSON.parse(raw) as Pending
-        if (typeof saved.cardId !== 'string' || typeof saved.command?.request_id !== 'string' || typeof saved.command?.preview_token !== 'string') throw new Error('invalid pending run')
-        s.pending = saved; setPending(saved)
-      }
+      const saved = readCanvasItem<Pending>(key, `jellyfish:generation-run:${scope}`, item =>
+        typeof item?.cardId === 'string' && typeof item.command?.request_id === 'string' && typeof item.command?.preview_token === 'string')
+      if (saved) { s.pending = saved; setPending(saved) }
     } catch { setStorageBlocked(true); setError(uiText("运行回执保护记录无法读取；请恢复浏览器存储并刷新后再执行")) }
     const stream = connectEventStream<CanvasRuntimeEvent>({
       url: async () => {
@@ -102,7 +101,7 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
       },
     })
     return () => { stream.close(); if (s === state.current) state.current = { ...s, scope: '' } }
-  }, [uiText, scope, canvasId, key, projectId, refreshSnapshot])
+  }, [uiText, scope, canvasId, key, projectId, refreshSnapshot, takeover])
   // Ordinary saves can invalidate outputs without producing task events.
   useEffect(() => { if (savedRevision !== undefined) refreshSnapshot() }, [savedRevision, refreshSnapshot])
   const invalidate = (previewWasOpen = false) => {
@@ -124,25 +123,34 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
     } catch (reason) { if (s === state.current && generation === s.generation) setError(describe(reason)) }
     finally { if (s === state.current) { s.checking = false; setChecking(undefined) } }
   }
-  const submit = async () => {
+  const submit = async (resubmit = false) => {
     const s = state.current
     if (!canvasId || s.scope !== scope || s.submitting || storageBlocked || !canEdit()) return
     if (!s.pending && (s.previewGeneration !== s.generation || !preview?.can_run || !preview.preview_token)) return
     const command = s.pending || { cardId: preview!.card_id, command: { request_id: crypto.randomUUID(), preview_token: preview!.preview_token! } }
     s.submitting = true; setSubmitting(true); setError(''); setStaleIssue(undefined)
+    const checkingReceipt = !!s.pending && !(resubmit && unconfirmed)
     try {
-      // Persist before sending so refresh can verify the same request after a lost response.
-      localStorage.setItem(key, JSON.stringify(command))
-      s.pending = command; setPending(command)
-      const response = await Canvases.canvasRunSubmit({ projectId, canvasId, requestBody: command.command })
+      const params = { projectId, canvasId, requestBody: command.command }
+      if (!checkingReceipt) {
+        storeCanvasItem(key, command)
+        s.pending = command; setPending(command)
+      }
+      const response = await (checkingReceipt ? Canvases.canvasRunReceipt(params) : Canvases.canvasRunSubmit(params))
+      if (s !== state.current || !canEdit()) return
+      if (checkingReceipt && !response.data) {
+        setUnconfirmed(true)
+        return
+      }
       if (!response.data || response.data.request_id !== command.command.request_id || response.data.canvas_id !== canvasId) throw new Error('invalid run receipt')
-      localStorage.removeItem(key)
-      if (s === state.current) { s.pending = undefined; setPending(undefined); setPreview(undefined) }
+      storeCanvasItem(key)
+      s.pending = undefined; setPending(undefined); setUnconfirmed(false); setPreview(undefined)
     } catch (reason) {
       if (s !== state.current) return
-      if (reason instanceof ApiError && [400, 403, 404, 409, 422].includes(reason.status)) {
+      if (!checkingReceipt && canEdit() && reason instanceof ApiError && [400, 403, 404, 409, 422].includes(reason.status)) {
         s.pending = undefined; setPending(undefined); setPreview(undefined)
-        try { localStorage.removeItem(key) } catch { /* Original command remains safe to replay. */ }
+        setUnconfirmed(false)
+        try { storeCanvasItem(key) } catch { /* Original command remains safe to replay. */ }
         const issue: CanvasDiagnostic | undefined = reason.body?.data
         if (issue?.code === 'PREVIEW_STALE') {
           setStaleRunCardId(command.cardId)
@@ -172,5 +180,5 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
   const nodes = snapshot.runs.flatMap(run => run.nodes)
   const latestNodes = Object.fromEntries(nodes.map(node => [node.card_id, node])) as Record<string, CanvasNodeRead>
   const busyCards = new Set(nodes.filter(activeNode).map(node => node.card_id))
-  return { snapshot, outputsVerified: snapshot.outputScope === scope, latestNodes, busyCards, connection, preview, checking, submitting, pending, error, staleIssue, staleRunCardId, storageBlocked, invalidate, precheck, submit, cancelling, cancel }
+  return { snapshot, outputsVerified: snapshot.outputScope === scope, latestNodes, busyCards, connection, preview, checking, submitting, pending, unconfirmed, error, staleIssue, staleRunCardId, storageBlocked, invalidate, precheck, submit, cancelling, cancel }
 }

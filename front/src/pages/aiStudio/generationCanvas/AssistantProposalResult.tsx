@@ -1,3 +1,4 @@
+import { reviewKey } from './assistantConfirmationDraft'
 import type { ReactNode } from 'react'
 import type { WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
 import type { CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantEditGroup, CanvasAssistantExchange, CanvasDocument } from '../../../services/generated'
@@ -137,7 +138,7 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, co
     {showResult && onConflictBatchReady && pendingConflicts.some(group => !group.waiting) &&
       <AssistantWriteConflicts document={document} cardTitles={cardTitles}
       placement={conflictPlacement}
-      storageKey={'jellyfish:assistant-conflict-review:' + document.id + ':' + turn.request_id}
+      storageKey={reviewKey(document.project_id || '', document.id, 'conflict', turn.request_id)}
       conflicts={pendingConflicts} cardOrder={[...cardOrder].filter(id => conflictCardIds.has(id))}
       onBatchReady={onConflictBatchReady}
       onFeedback={onFeedback} feedbackState={feedbackState}

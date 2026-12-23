@@ -172,6 +172,8 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
                 assert (await client.patch(path, json=undo)).status_code == 409
                 assert (await read())["basis_version"] == decided.json()["data"]["basis_version"]
                 selected = (await client.get(path + "/history")).raise_for_status().json()["data"][0]
+                assert selected["initiated_by"] == ["admin"]
+                assert selected["decided_by"] == selected["saved_by"] == "admin"
                 await save_chapter(client, path, json={"title": "改后标题"})
                 edited = await read()
                 assert edited["title"] == "改后标题"
@@ -185,6 +187,9 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
                 assert restored["understanding"]["relations"] == selected["understanding"]["relations"]
                 assert restored["manual_decisions"] == selected["manual_decisions"]
                 assert restored["title"] == selected["title"]
+                latest = (await client.get(path + "/history")).raise_for_status().json()["data"][0]
+                assert latest["initiated_by"] == [] and latest["decided_by"] is None
+                assert latest["restored_from"] == selected["id"]
                 assert len(receipts) == 7
             else:
                 assert result["error_code"] == "task_access_denied", result

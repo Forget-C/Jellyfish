@@ -1,14 +1,13 @@
 import { useUiText } from '../../../uiText'
 import { useEffect, useRef, useState } from 'react'
 
-export const generationCanvasEditScope = (projectId: string, canvasId: string | null) => `jellyfish:generation-editor:${projectId}:${canvasId}`
 type HandoffAction = 'request' | 'save' | 'discard' | 'cancel'
 type HandoffResult = 'ready' | 'choice' | 'failed'
 type OwnershipState = 'checking' | 'editing' | 'readonly' | 'waiting' | 'choice' | 'unresponsive' | 'unsupported'
 type Message = { kind: 'ask' | 'choose' | 'reply' | 'queued' | 'cancel' | 'locate' | 'here' | 'focus'; from: string; to?: string; id: string; action?: HandoffAction; result?: HandoffResult; href?: string }
 
 /** 浏览器锁决定唯一编辑能力；消息只协调保存与交接，不用心跳或超时抢占。 */
-export function useCanvasEditOwnership(scope: string) {
+export function useCanvasEditOwnership(scope: string, verifyTakeover?: () => Promise<boolean>) {
   const uiText = useUiText()
   const [state, setState] = useState<OwnershipState>('checking')
   const [message, setMessage] = useState('')
@@ -44,10 +43,20 @@ export function useCanvasEditOwnership(scope: string) {
       cancelOutgoing('unresponsive')
       setMessage(uiText("原编辑页未响应。可以重试或返回原页；尚未交接编辑权。"))
     }, 10000)
-    const hold = async (lock: Lock | null, requestId?: string) => {
+    const hold = async (lock: Lock | null, initial: boolean, requestId?: string) => {
       if (!active || !lock || (requestId && outgoing?.id !== requestId)) return
       if (outgoing) window.clearTimeout(outgoing.timer)
       outgoing = undefined
+      // 锁交接期间身份或项目资格可能已变。核实前保持只读，失败即释放锁。
+      if (!initial && verifyTakeover) {
+        const verified = await verifyTakeover().catch(() => false)
+        if (!active) return
+        if (!verified) {
+          setState('readonly')
+          setMessage(uiText("无法确认编辑权，请重试。"))
+          return
+        }
+      }
       owned.current = true
       setMessage('')
       setState('editing')
@@ -59,7 +68,7 @@ export function useCanvasEditOwnership(scope: string) {
       if (!initial) { setState('waiting'); setMessage('') }
       void navigator.locks.request(scope, { ifAvailable: true }, async lock => {
         if (!active) return
-        if (lock) { await hold(lock); return }
+        if (lock) { await hold(lock, initial); return }
         if (initial) { setState('readonly'); post({ kind: 'locate', id: '' }); return }
         outgoing = { id: crypto.randomUUID(), timer: startTimeout() }
         post({ kind: 'ask', id: outgoing.id })
@@ -114,7 +123,7 @@ export function useCanvasEditOwnership(scope: string) {
         const requestId = outgoing.id
         outgoing.abort = new AbortController()
         outgoing.timer = startTimeout()
-        void navigator.locks.request(scope, { signal: outgoing.abort.signal }, lock => hold(lock, requestId))
+        void navigator.locks.request(scope, { signal: outgoing.abort.signal }, lock => hold(lock, false, requestId))
           .catch(error => { if (active && error.name !== 'AbortError') { cancelOutgoing(); setMessage(uiText("无法确认编辑权，请重试。")) } })
         post({ kind: 'queued', id: requestId, to: data.from })
       }
@@ -147,7 +156,7 @@ export function useCanvasEditOwnership(scope: string) {
       channel.close()
       release?.()
     }
-  }, [uiText, scope])
+  }, [uiText, scope, verifyTakeover])
   return { state, message, ownerUrl, handoff, editable: state === 'editing', canEdit: () => owned.current,
     takeEditing: () => actions.current.take(), chooseHandoff: (action: 'save' | 'discard') => actions.current.choose(action),
     cancelHandoff: () => actions.current.cancel(), locateOwner: () => actions.current.locate() }
