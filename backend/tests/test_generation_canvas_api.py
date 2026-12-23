@@ -43,7 +43,7 @@ async def canvas_client(request, monkeypatch, canvas_file_store, tmp_path):
         from app.models.llm import Model, Provider
         from app.bootstrap import bootstrap_all_registries
         bootstrap_all_registries()
-        db.add(Provider(id='canvas-provider', provider_key='openai', name='openai', base_url='https://example.test'))
+        db.add(Provider(tenant_id='default', id='canvas-provider', provider_key='openai', name='openai', base_url='https://example.test'))
         await db.flush()
         profiles = {'text': {'tool_calling': False}, 'image': {'image_modes': {'edit': {'supported': True}}}}
         db.add_all([Model(id=f'canvas-{kind}', name='sora-2' if kind == 'video' else f'canvas-{kind}',
@@ -162,7 +162,7 @@ async def test_canvas_list_orders_large_documents_and_keeps_free_scope(canvas_cl
                                            ('earlier', None, 1), ('same-a', None, 2)]:
             document = CanvasDocument(id=canvas_id, project_id=project_id, name=canvas_id,
                 cards=[{'id': 'text', 'type': 'content.text', 'text': text}])
-            db.add(GenerationCanvas(id=canvas_id, project_id=project_id, kind='scene' if project_id else 'free',
+            db.add(GenerationCanvas(tenant_id='default', owner_user_id='admin', id=canvas_id, project_id=project_id, kind='scene' if project_id else 'free',
                 document=document.model_dump(), created_at=datetime(2026, 1, day), updated_at=datetime(2026, 1, day)))
 
     response = await canvas_client.get('/canvases')
@@ -1041,10 +1041,10 @@ async def test_model_options_filter_before_paging_and_resolve_unlisted_models_by
 
     async with canvas_file_store['sessions'].begin() as db:
         db.add_all([
-            Provider(id='selectable', provider_key='vidu', name='已配置', base_url='https://vidu.example.test', api_key='fixture'),
-            Provider(id='disabled', provider_key='vidu', name='已停用', base_url='https://vidu.example.test', api_key='fixture',
+            Provider(tenant_id='default', id='selectable', provider_key='vidu', name='已配置', base_url='https://vidu.example.test', api_key='fixture'),
+            Provider(tenant_id='default', id='disabled', provider_key='vidu', name='已停用', base_url='https://vidu.example.test', api_key='fixture',
                      status='disabled'),
-            Provider(id='openai', provider_key='openai', name='OpenAI fixture', base_url='https://openai.example.test', api_key='fixture'),
+            Provider(tenant_id='default', id='openai', provider_key='openai', name='OpenAI fixture', base_url='https://openai.example.test', api_key='fixture'),
         ])
         await db.flush()
         db.add_all([

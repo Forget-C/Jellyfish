@@ -36,8 +36,8 @@ async def runtime(tmp_path, request):
             await connection.run_sync(Base.metadata.create_all)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions.begin() as db:
-        db.add(Project(id=project_id, name='project', style='真人都市'))
-        db.add(Provider(id=provider_id, provider_key='openai', name=provider_id, api_key='private-secret', base_url='https://frozen.test/v1'))
+        db.add(Project(tenant_id='default', id=project_id, name='project', style='真人都市'))
+        db.add(Provider(tenant_id='default', id=provider_id, provider_key='openai', name=provider_id, api_key='private-secret', base_url='https://frozen.test/v1'))
         await db.flush()
         db.add(Model(id=model_id, name='frozen-model', category='text', provider_id=provider_id, params={'temperature': 0.3, 'default_headers': {'Authorization': 'Bearer model-private-secret'}}))
     real_app = getattr(request, 'param', None) == 'app-handler'
@@ -974,7 +974,7 @@ async def test_queued_text_card_refuses_changed_execution_target(runtime, change
         elif change == 'model':
             model.name = 'changed-model'
         else:
-            db.add(Provider(id='different-provider', provider_key='openai', name='Other',
+            db.add(Provider(tenant_id='default', id='different-provider', provider_key='openai', name='Other',
                             api_key='other-key', base_url=provider.base_url))
             await db.flush()
             model.provider_id = 'different-provider'

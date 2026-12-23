@@ -181,6 +181,14 @@ async def set_assistant_approval(canvas_id: str, body: CanvasAssistantApprovalSe
         canvas_id, body, conversation_generation=conversation_generation))
 
 
+@router.post('/{canvas_id}/save-receipt', response_model=ApiResponse[CanvasDraftSaved | None],
+             operation_id='canvas_save_receipt', responses={409: {'model': CanvasError}})
+async def canvas_save_receipt(canvas_id: str, body: CanvasDraftSave, project_id: str = '',
+                              db: AsyncSession = Depends(canvas_db('read'), scope='function')):
+    """只读核对本人原保存命令。空结果表示待核实，不能据此自动重发。"""
+    return success_response(await canvas_lifecycle(db, project_id).lookup_save(canvas_id, body))
+
+
 @router.put('/{canvas_id}', response_model=ApiResponse[CanvasSaved], operation_id='canvas_save',
             responses={409: {'model': CanvasError}, 422: {'model': CanvasError}})
 async def save_canvas(canvas_id: str, body: CanvasSave, project_id: str = '', db: AsyncSession = Depends(canvas_db('update'), scope='function')):

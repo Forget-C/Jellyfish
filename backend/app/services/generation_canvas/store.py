@@ -125,7 +125,7 @@ class CanvasStore:
                                       .execution_options(synchronize_session=False))
             stmt = stmt.with_for_update().execution_options(populate_existing=True)
         canvas = await self.db.scalar(stmt)
-        if canvas is None:
+        if canvas is None or canvas.id != canvas_id or canvas.project_id != self.project_id:
             raise HTTPException(404, 'Canvas not found')
         self._check_canvas_kind(canvas.kind)
         if self.db.info.get(FREE_CANVAS_MCP):
@@ -135,8 +135,11 @@ class CanvasStore:
 
     async def ensure_access(self, canvas_id: str) -> None:
         """Apply the same scope and canvas-kind checks used by reads."""
-        kind = await self.db.scalar(select(GenerationCanvas.kind).where(*self._canvas_scope(canvas_id)))
-        self._check_canvas_kind(kind)
+        row = (await self.db.execute(select(GenerationCanvas.id, GenerationCanvas.project_id, GenerationCanvas.kind)
+                                     .where(*self._canvas_scope(canvas_id)))).one_or_none()
+        if row is None or row.id != canvas_id or row.project_id != self.project_id:
+            raise HTTPException(404, 'Canvas not found')
+        self._check_canvas_kind(row.kind)
 
     async def read(self, canvas_id: str) -> CanvasRead:
         """附带固定依据的新鲜度，普通画布仍只读取自身文档。"""
@@ -256,13 +259,23 @@ class CanvasStore:
     async def save_receipt(self, canvas_id: str, request_id: str, digest: str | None = None) -> dict | None:
         """查询已授权画布的回执，重放时同时核实请求摘要。"""
         receipt = await self.db.get(CanvasSaveReceipt, (canvas_id, request_id))
+        if receipt and (receipt.initiator_user_id != request_initiator(self.db)
+                        or receipt.request_id != request_id or receipt.canvas_id != canvas_id):
+            raise diagnostic('IDEMPOTENCY_CONFLICT', '请求身份已被占用', {'canvas_id': canvas_id}, status=409)
         if receipt and digest is not None and receipt.request_hash != digest:
             raise diagnostic('IDEMPOTENCY_CONFLICT', '请求身份已用于其他正文', {'canvas_id': canvas_id}, status=409)
         return receipt.response if receipt else None
 
+    async def lookup_save(self, canvas_id: str, command: 'CanvasDraftSave') -> dict | None:
+        """只核对普通保存或草稿首次保存，缺失回执不能证明在途请求未生效。"""
+        await self.ensure_access(canvas_id)
+        digest = self.command_digest(command.model_dump(exclude={'request_id'}))
+        return await self.save_receipt(canvas_id, command.request_id, digest)
+
     async def record_save_receipt(self, canvas_id: str, request_id: str, digest: str, response: dict) -> None:
         """在已锁定画布的事务内记录可重放结果。"""
-        self.db.add(CanvasSaveReceipt(canvas_id=canvas_id, request_id=request_id, request_hash=digest, response=response))
+        self.db.add(CanvasSaveReceipt(canvas_id=canvas_id, request_id=request_id, request_hash=digest,
+                                      initiator_user_id=request_initiator(self.db), response=response))
         await self.db.flush()
 
     async def prepare_ordinary_document(self, canvas: GenerationCanvas, document: dict) -> 'PreparedDocument':

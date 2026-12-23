@@ -1,4 +1,5 @@
 """工作台固定帧采用的来源与实际生成用途检查。"""
+from app.core.tenant_access import request_initiator
 from app.models.generation_canvas import CanvasSaveReceipt
 from app.services.directing.storyboard_continuity_choices import continuity_order
 from app.schemas.generation_canvas import (
@@ -37,7 +38,7 @@ async def retain_removed_visual_continuity(db, previous, current, save_request_i
         request_id, digest = _release_identity(cards[target], relation, binding, frame)
         if request_id != save_request_id and await db.get(CanvasSaveReceipt, (previous.id, request_id)) is None:
             db.add(CanvasSaveReceipt(canvas_id=previous.id, request_id=request_id, request_hash=digest,
-                                     response={'released_visual_continuity': digest}))
+                                     initiator_user_id=request_initiator(db), response={'released_visual_continuity': digest}))
 
 
 async def _was_released(db, canvas_id, card, relation, binding, frame):

@@ -51,7 +51,7 @@ def test_upgrade_requires_known_origin_and_preserves_original_records(legacy):
     assert "old" in warnings
     assert "approval_subjects" in warnings
     run(MIGRATE)
-    assert db.execute("SELECT * FROM tasks").fetchone() == (*task, "default", "admin", 1)
+    assert db.execute("SELECT * FROM tasks").fetchone() == (*task, "default", "admin", 1, None)
     assert db.execute("SELECT * FROM approval_requests").fetchone() == (*approval, "admin")
     assert db.execute("SELECT tenant_id FROM approval_subjects").fetchone() == ("default",)
     with db:
@@ -101,3 +101,17 @@ def test_workbench_receipts_keep_original_content(legacy):
                        FROM storyboard_drafts""").fetchone() == ('{"sync:x":"hash:1"}', "digest", "admin", "admin")
     for name, old in zip(tables, before):
         assert db.execute(f"SELECT * FROM {name}").fetchone() == (*old, "admin")
+
+
+def test_canvas_receipt_keeps_saved_document_and_request(legacy):
+    db, run = legacy
+    with db:
+        db.execute("""INSERT INTO generation_canvases
+            (id,kind,revision,document,card_types,created_at,updated_at)
+            VALUES ('canvas','free',1,'{}','{}','2024-01-01','2024-01-02')""")
+        db.execute("""INSERT INTO generation_canvas_save_receipts
+            (canvas_id,request_id,request_hash,response)
+            VALUES ('canvas','save','digest','{"revision":1}')""")
+    run(MIGRATE, CONFIRM)
+    assert db.execute("SELECT * FROM generation_canvas_save_receipts").fetchone() == (
+        "canvas", "save", "digest", '{"revision":1}', "admin")

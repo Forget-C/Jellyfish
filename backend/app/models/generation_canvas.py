@@ -31,6 +31,7 @@ class GenerationCanvas(Base, TimestampMixin):
 class CanvasSaveReceipt(Base):
     """保存效果和原回执一起提交；重放不受后续编辑影响。"""
     __tablename__ = 'generation_canvas_save_receipts'
+    initiator_user_id: Mapped[str | None] = mapped_column(String(64))
     canvas_id: Mapped[str] = mapped_column(ForeignKey('generation_canvases.id', ondelete='CASCADE'), primary_key=True)
     request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)

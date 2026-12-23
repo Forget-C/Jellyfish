@@ -70,6 +70,10 @@ async def task_reads(db: TenantAsyncSession, rows) -> dict[str, TaskRead]:
                 continue
         elif row.target_type in _SOURCE_REQUIRED:
             source = sources.get(row.id)
+            # 本人自由画布删除后仅保留任务摘要和已发布成果，不再导航或返回旧输入。
+            if source and source.kind == "deleted_canvas" and not project and owner and not row.is_legacy:
+                allowed[row.id] = TaskRead.SHARED
+                continue
             if not source or source.kind in {"deleted_canvas", "project"} or source.project_id != project:
                 if legacy_admin:
                     allowed[row.id] = TaskRead.LEGACY

@@ -499,7 +499,7 @@ export class StudioChaptersService {
     }
     /**
      * Storyboard Editor
-     * 检查、接管或释放单份分镜草稿的编辑权，不改变业务修订。
+     * 核对窗口可只读。打开、接管和释放均改变编辑状态。
      * @returns ApiResponse_EditorAccess_ Successful Response
      * @throws ApiError
      */

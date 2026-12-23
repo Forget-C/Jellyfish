@@ -234,29 +234,26 @@ async def latest_canvas_basis(chapter_id: str, storyboard: bool,
 
 @router.post("/{chapter_id}/canvases", response_model=ApiResponse[CanvasRead], operation_id="chapter_canvas_create")
 async def direct_create_canvas(
-    chapter_id: str, project_id: str, request_id: UUID, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    chapter_id: str, project_id: str, request_id: UUID, db: AsyncSession = Depends(workbench_db("create", detail=True), scope="function"),
 ) -> ApiResponse[CanvasRead]:
     """从本章已保存原文直接创建画布，重复请求返回同一画布。"""
-    await require_chapter(db, chapter_id, "create")
     return created_response(await create_chapter_canvas(db, project_id, chapter_id, request_id))
 
 
 @router.get("/{chapter_id}/canvases", operation_id="chapter_canvas_list")
 async def list_chapter_canvases(
     chapter_id: str, project_id: str, page: int = Query(1, ge=1), focus: str | None = None,
-    q: str | None = None, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    q: str | None = None, db: AsyncSession = Depends(workbench_db("read", detail=True), scope="function"),
 ) -> ApiResponse[PaginatedData[ChapterCanvasSummary]]:
     """按名称过滤本章正式画布，每页十张。支持按返回画布身份定位。"""
-    await require_chapter(db, chapter_id, "read")
     items, page, total = await chapter_canvas_page(db, project_id, chapter_id, page, focus, q)
     return paginated_response(items, page=page, page_size=PAGE_SIZE, total=total)
 
 
 @router.patch('/{chapter_id}/canvases/{canvas_id}/name', operation_id='chapter_canvas_rename')
 async def rename_chapter_canvas(chapter_id: str, project_id: str, canvas_id: str, body: CanvasRename,
-                                db: AsyncSession = Depends(get_tenant_db, scope='function')) -> ApiResponse[None]:
+                                db: AsyncSession = Depends(workbench_db("update", detail=True), scope='function')) -> ApiResponse[None]:
     """按列表中所见修订重命名已交付画布。"""
-    await require_chapter(db, chapter_id, "update")
     store = await delivered_store(db, project_id, chapter_id, canvas_id)
     await store.rename(canvas_id, body.name.strip(), body.expected_revision)
     return empty_response()
@@ -264,9 +261,8 @@ async def rename_chapter_canvas(chapter_id: str, project_id: str, canvas_id: str
 
 @router.delete('/{chapter_id}/canvases/{canvas_id}', operation_id='chapter_canvas_delete')
 async def delete_chapter_canvas(chapter_id: str, project_id: str, canvas_id: str, expected_revision: int = Query(ge=0),
-                                db: AsyncSession = Depends(get_tenant_db, scope='function')) -> ApiResponse[None]:
+                                db: AsyncSession = Depends(workbench_db("delete", detail=True), scope='function')) -> ApiResponse[None]:
     """删除当前章节的正式画布，复用修订和占用保护。"""
-    await require_chapter(db, chapter_id, "delete")
     store = await delivered_store(db, project_id, chapter_id, canvas_id)
     await store.delete(canvas_id, expected_revision=expected_revision)
     return empty_response()
