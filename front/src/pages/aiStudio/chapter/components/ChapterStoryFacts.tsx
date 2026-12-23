@@ -54,7 +54,14 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
     const holding = oldHolder && newHolder && item && row.outcome && valid(row.outcome)
       ? [item, oldHolder + uiText('结束持有'), newHolder + uiText('开始持有')].join(' · ') : undefined
     const words = row.statement
+    const thought = row.cognition
+    const thinker = participants.find(({ person }) => person.role === '认知者' || person.additional_roles?.includes('认知者'))
     const details = [
+      ...(thought && thinker?.active ? [
+        { ...thought, label: [thinker.person.name, uiText(thought.stance), thought.scope,
+          uiText(thought.truth === false ? '判断不成立' : '真实性未定')].join(' · ') },
+        { ...thought.basis, label: uiText('认知依据') },
+      ] : []),
       ...(words ? [{ ...words, label: [uiText(words.channel), uiText(words.stance), words.scope,
         words.intent && uiText(words.intent), uiText('真实性未定')].filter(Boolean).join(' · ') }] : []),
       ...(words?.intent_basis ? [{ ...words.intent_basis, label: uiText('话语依据') }] : []),

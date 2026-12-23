@@ -67,7 +67,7 @@ class Cognition(BaseModel):
     source: Ref | None = None
     recalled_at: Ref | None = None
     stance: Literal[
-        '相信', '怀疑', '误认', '不相信', '拒信', '已知', '明确不知情',
+        '相信', '猜测', '怀疑', '误认', '不相信', '拒信', '已知', '明确不知情',
         '遗忘', '恢复记忆', '原文留白', '本次未查清',
     ]
 

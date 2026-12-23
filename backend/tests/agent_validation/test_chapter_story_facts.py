@@ -259,3 +259,13 @@ def test_reporting_does_not_certify_truth_or_supply_its_own_evidence_of_lying():
             replies.append((json.dumps(dict(events=[dict(event, statement=dict(words, **extra))])), 'stop'))
             assert analyze('story_facts')['status'] == 'failed', extra
             assert read()['understanding']['events'] == saved
+
+        # 发言人本人、被判断的内容或事件外的误会，都不能充当误认的独立依据。
+        actor_row = dict(event['participants'][0], role='认知者')
+        view = dict(quote, stance='误认', scope='本章', basis=dict(start=0, excerpt='阿旧'))
+        for extra in ({}, dict(basis=quote), dict(basis=dict(start=len(line), excerpt='这是误会')),
+                      dict(truth=False), dict(stance='谎言')):
+            thought = dict(event, participants=[actor_row], cognition=dict(view, **extra))
+            replies.append((json.dumps(dict(events=[thought])), 'stop'))
+            assert analyze('story_facts')['status'] == 'failed', extra
+            assert read()['understanding']['events'] == saved

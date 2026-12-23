@@ -17,6 +17,7 @@ from app.services.chapters.fact_references import (
 from app.services.directing.errors import DirectingOutputError
 from app.services.story_facts.events import Event
 from app.services.story_facts.handover import handover
+from app.services.story_facts.information import Judgment
 from app.services.story_facts.periods import StoryTime
 
 
@@ -79,6 +80,15 @@ def _details(inputs, item, span):
         return quote
 
     details = {}
+    if 'cognition' in item:
+        view = item['cognition']
+        if not isinstance(view, dict) or view.keys() != {'start', 'excerpt', 'basis', 'scope', 'stance'}:
+            raise ValueError('认知字段不符')
+        content = local(dict(start=view['start'], excerpt=view['excerpt']))
+        basis = local(view['basis'])
+        if covered(basis, [(content['start'], content['end'])]):
+            raise ValueError('认知须有独立依据')
+        details['cognition'] = dict(view, **content, basis=basis)
     if 'statement' in item:
         words = item['statement']
         if not isinstance(words, dict) or 'end' in words:
@@ -129,6 +139,21 @@ def _details(inputs, item, span):
     return details
 
 
+def _cognition(item, participants):
+    """只对本次认知者和所指判断核对误认，不反推其他人的认知或真实物主。"""
+    view = item['cognition']
+    actors = [p for p in participants if '认知者' in (p['role'], *p['additional_roles'])]
+    if len(actors) != 1:
+        raise ValueError('须逐人提供认知')
+    if covered(view['basis'], [(p['start'], p['end']) for p in participants]):
+        raise ValueError('仅凭人物称谓不能判断认知')
+    record = dict(actor=actors[0]['identity_id'], time=item['story_time'],
+                  stance=view['stance'], basis=view['basis']['excerpt'])
+    claim = Judgment(content=view['excerpt'], scope=view['scope'], records=[record])
+    real = item['nature'] == '实际发生' and item['layer'] == '现实'
+    return dict(view, truth=claim.truth if real else None)
+
+
 def _check_delivery(start, end, action, participants):
     """只核对明确列出去向的交接。未知接收方的递出仍可独立成立。"""
     people = {f"{p['start']}:{p['end']}": dict(roles=[p['role'], *p['additional_roles']])
@@ -168,7 +193,7 @@ def _transfer(item, participants, identities):
 
 def _event(inputs, item, waits):
     if not isinstance(item, dict) or set(item) - {
-            'statement', 'transfer', 'steps', 'outcome', 'accounts', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
+            'cognition', 'statement', 'transfer', 'steps', 'outcome', 'accounts', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
         raise ValueError('行动字段不符')
     start, excerpt = item['start'], item['excerpt']
     if not isinstance(start, int) or isinstance(start, bool) or start < 0 or not isinstance(excerpt, str) or not excerpt.strip():
@@ -185,7 +210,9 @@ def _event(inputs, item, waits):
     participants = [_participant(chapter, row, (start, end), waits) for row in item['participants']]
     if None in participants:
         return None
-    if (('transfer' in item or any(p['states'] for p in participants)) and item['story_time'] != '待定'
+    if 'cognition' in item:
+        item['cognition'] = _cognition(item, participants)
+    if (('cognition' in item or 'transfer' in item or any(p['states'] for p in participants)) and item['story_time'] != '待定'
             and item['story_time'] not in excerpt):
         raise ValueError('状态时间须引用本次事件内的原文，未知填待定')
     if len({(p['start'], p['end']) for p in participants}) != len(participants):

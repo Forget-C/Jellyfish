@@ -202,6 +202,14 @@ class LocatedStatement(ActionQuote):
         return self
 
 
+class LocatedCognition(ActionQuote):
+    """认知时间沿用事件时间，判断本身另有适用范围。"""
+    scope: str = Field(pattern=r'\S')
+    stance: Literal['相信', '猜测', '怀疑', '误认', '不相信', '已知', '明确不知情', '原文留白', '本次未查清']
+    basis: ActionQuote
+    truth: bool | None
+
+
 class LocatedEvent(StoryEvent):
     """原文分段为事件及其参与者提供共同出处。"""
     model_config = ConfigDict(str_strip_whitespace=False)
@@ -210,6 +218,7 @@ class LocatedEvent(StoryEvent):
     excerpt: str
     is_fact: bool
     participants: list[EventParticipant | LocatedParticipant] = []
+    cognition: LocatedCognition | None = Field(None, exclude_if=lambda value: value is None)
     statement: LocatedStatement | None = Field(None, exclude_if=lambda value: value is None)
     transfer: HoldingTransfer | None = Field(None, exclude_if=lambda value: value is None)
     steps: list[ActionQuote] = Field(default_factory=list, exclude_if=lambda value: not value)

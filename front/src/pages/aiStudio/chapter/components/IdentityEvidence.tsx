@@ -19,6 +19,9 @@ export type EvidenceReading = {
     action: string; story_time: string; nature: string; layer: string; audience: string; restriction?: string
     participants: ({ name: string; role: string; additional_roles?: string[]; states?: (ReferenceEvidence & { change: string; value: string })[]; features?: Feature[] } & ({ identity_id?: undefined } | (ReferenceEvidence & { identity_id: string; role_id?: string })))[]
     steps?: ReferenceEvidence[]
+    cognition?: ReferenceEvidence & {
+      scope: string; stance: string; basis: ReferenceEvidence; truth: boolean | null
+    }
     statement?: ReferenceEvidence & {
       channel: string; scope: string; stance: string; intent?: string; intent_basis?: ReferenceEvidence
     }
