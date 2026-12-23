@@ -1,4 +1,6 @@
 """冻结的联合提交和未完成候选。实际工具、限额和采用均交由章节任务。"""
+from concurrent.futures import ProcessPoolExecutor
+from time import monotonic
 import json
 
 from .controlled import analyze
@@ -29,11 +31,34 @@ def sample():
     return basis, body
 
 
-def compare(strategy):
+def compare(strategy, *, hidden=0, early=False):
     """仅按实收问题修正，C 还要求补查确实送达。"""
     basis, body = sample()
     submit = call('submit_events', request='first', body=body, final=False)
     rounds = [(submit, 'tool_calls')]
+
+    staged = False
+    if hidden:
+        tail = ''.join(row['excerpt'] for row in body['classifications'][-hidden:])
+        end = len(basis.raw_text) - len(tail)
+        staged = f'staged-{end}'
+
+        def supplement(request):
+            matches = feedback(request, 'search_source')['matches']
+            assert any(row['reference'] and tail in row['context'] for row in matches)
+            return submit
+
+        def fetch(request):
+            if early:
+                assert 'gap' in feedback(request, 'submit_events')['blocked']
+            return call('search_source', query='。', offset=end)
+
+        rounds = [(fetch, 'tool_calls'),
+                  (supplement, 'tool_calls')]
+
+        if early:
+            partial = dict(classifications=body['classifications'][:-hidden])
+            rounds.insert(0, (call('submit_events', request='partial', body=partial), 'tool_calls'))
 
     if strategy == 'B':
         def actions(_request):
@@ -71,6 +96,23 @@ def compare(strategy):
                     value=dict(ref='eng', name='工程师', role='仅被谈论', kind='person'))
 
     with analyze(basis, {'done': True}, shared=True, merge_owner=True, verify_scope=True, variant='E',
-                 candidate_requests=8, limits={'operation': {'requests': 8}},
+                 staged=staged, candidate_requests=8, limits={'operation': {'requests': 8}},
                  rounds=[*rounds, (correct, 'tool_calls')], final_reply=lambda _: '{"done": true}') as run:
         return run
+
+
+def _measure(origin):
+    start = monotonic() - origin
+    run = compare('C', hidden=2)
+    result = run.result['result']
+    assert result['applied'] and result['events'] == run.after['understanding']['events']
+    assert len(result['events']) == 6 and len(run.after['understanding']['features']) == 21
+    return dict(start=start, end=monotonic() - origin, task=run.status['task_id'],
+                used=result['budget']['operation']['used'])
+
+
+def schedule(width):
+    """按同一起点记录三个独立操作的排队和完成时间，含隔离环境启停。"""
+    origin = monotonic()
+    with ProcessPoolExecutor(max_workers=width) as pool:
+        return list(pool.map(_measure, [origin] * 3))
