@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel, StrictBool
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.workspace import SourceSpan
@@ -16,6 +16,7 @@ from app.models.llm import ModelSettings
 from app.models.studio import Chapter, Project
 from app.models.task import Task
 from app.schemas.source_explanations import SourceExplanation, SourceClassification, SourceIdentity
+from app.schemas.skills.script_processing import RejectedRepairRead
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.services.chapters.explanations import validate_explanations
 from app.services.chapters.script_operations import validate_repair_input
@@ -116,6 +117,27 @@ async def create_text_optimization_task(db: AsyncSession, body: ChapterRepairReq
                                  consistency=body.consistency),
         relation_type=SCRIPT_OPTIMIZATION_RELATION_TYPE, draft_type="text_optimization",
     )
+
+
+async def rejected_repair(
+    db: AsyncSession, task_id: str, project_id: str, chapter_id: str, request_id: str,
+) -> RejectedRepairRead:
+    """只向持有原提交凭据且仍能访问原项目、章节的请求返回完整对照。"""
+    task = await db.scalar(select(Task).join(Chapter, Chapter.id == Task.target_id)
+                           .join(Project, Project.id == Chapter.project_id).where(
+        Task.id == task_id, Task.kind == SCRIPT_REPAIR.key, Task.status == TaskStatus.succeeded,
+        Task.target_type == SCRIPT_OPTIMIZATION_RELATION_TYPE, Task.target_id == chapter_id,
+        Task.project_id == project_id, Project.id == project_id,
+    ))
+    if not task or task.input_snapshot.get("agent_request_id") != request_id:
+        raise HTTPException(404, detail="Task not found")
+    result = task.result or {}
+    source = task.input_snapshot.get("agent_input", {}).get("script_text")
+    if (not source or result.get("rejection_reason") != "outside_selection" or result.get("source_text") != source
+            or not result.get("rejected_text") or result.get("optimized_script_text")):
+        raise HTTPException(404, detail="Task not found")
+    return RejectedRepairRead(source_text=source, rejected_text=result["rejected_text"],
+                              rejection_reason="outside_selection")
 
 
 class AnalysisFollowup(BaseModel, extra='forbid'):

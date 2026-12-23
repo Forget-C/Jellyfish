@@ -312,8 +312,12 @@ def _result_view(task, rows: list, partial: TaskPartialResultRead | None) -> Tas
                 publish_state=output.delivery_status or "skipped", publish_error=output.delivery_reason,
             ) for output in outputs],
         )
+    result = task.result
+    # 通用任务详情只发拒绝回执。两稿需在原章按本次提交凭据另行读取。
+    if task.kind == "script_optimize" and result and result.get("rejection_reason"):
+        result = {"rejection_reason": result["rejection_reason"], "applicable": False}
     return TaskResultRead(
-        **status_view(task).model_dump(), result=task.result, partial_result=partial, outputs=outputs,
+        **status_view(task).model_dump(), result=result, partial_result=partial, outputs=outputs,
         operation_key=task.kind if task.agent_output_version is not None else None,
         usage=task.usage, output_version=task.agent_output_version, metadata=task.public_metadata,
         presentation=task.presentation if task.presentation is not None else default_task_presentation(task.kind),

@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.chains.agents import ConsistencyCheckerAgent, ScriptOptimizerAgent
-from app.schemas.skills.script_processing import ScriptConsistencyCheckResult, ScriptOptimizationResult
+from app.schemas.skills.script_processing import CheckedRepair, ScriptConsistencyCheckResult
 from app.schemas.source_explanations import SOURCE_POLICY_VERSION
 from app.services.chapters.explanations import source_version, validate_explanations
 
@@ -41,7 +41,7 @@ def check_consistency(llm, run_args: dict[str, Any]) -> ScriptConsistencyCheckRe
     return result
 
 
-def optimize_source(llm, run_args: dict[str, Any]) -> ScriptOptimizationResult:
+def optimize_source(llm, run_args: dict[str, Any]) -> CheckedRepair:
     """执行 optimize 的冻结输入，只返回生成结果。"""
     agent = ScriptOptimizerAgent(llm)
     result = agent.extract(
@@ -50,6 +50,9 @@ def optimize_source(llm, run_args: dict[str, Any]) -> ScriptOptimizationResult:
         explanations=json.dumps(run_args.get("source_explanations") or [], ensure_ascii=False),
     )
 
+    if not result.optimized_script_text.strip() or '\x00' in result.optimized_script_text:
+        raise ValueError('修复稿不可用')
+    result = CheckedRepair(**result.model_dump())
     consistency = run_args.get('consistency') or {}
     source = run_args['script_text']
     if consistency.get('check_scope') == 'source_consistency':
@@ -68,7 +71,11 @@ def optimize_source(llm, run_args: dict[str, Any]) -> ScriptOptimizationResult:
                 merged.append((left, right))
         for tag, start, end, _, _ in SequenceMatcher(None, source, result.optimized_script_text, autojunk=False).get_opcodes():
             if tag != 'equal' and not any(left <= start <= end <= right for left, right in merged):
-                raise ValueError('修改涉及未选问题的原文，整批建议未采用')
+                result.rejection_reason = 'outside_selection'
+                result.rejected_text = result.optimized_script_text
+                result.optimized_script_text = ''
+                result.change_summary = ''
+                break
     result.review_version = consistency.get('review_version')
     result.policy_version = consistency.get('policy_version')
     result.source_text = source
