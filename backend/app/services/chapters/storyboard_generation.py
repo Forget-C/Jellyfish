@@ -1107,6 +1107,29 @@ async def _check_repair(db, row, task):
     _record_impact(row, task, unchanged)
 
 
+async def finish_analysis(db: AsyncSession, task: Task, result: dict) -> None:
+    """沿用草稿、任务锁顺序，补分析只随本修订成功交付，不随取消或失败清算写入。"""
+    from app.services.llm.task_dispatch import DispatchDenied
+
+    meta = task.input_snapshot['task_public_metadata']
+    draft = await lock_draft(db, task.project_id, meta['chapter_id'], UUID(meta['draft_id']))
+
+    async def publish(_session, current):
+        # 仅重命名不会改变分析修订。同步理解或退回重划后旧结果不能覆盖人工选择。
+        inputs = current.input_snapshot['agent_input']
+        explanations = [item.model_dump(mode='json') for item in read_draft(draft).current_explanations]
+        if (draft.stage not in ('division', 'configure') or explanations != inputs['source_explanations']
+                or draft.analysis_revision != meta['revision'] or current.target_id != f'{draft.id}:{draft.analysis_revision}'
+                or draft.raw_text != inputs['script_text']
+                or (draft.adopted_understanding or {}) != inputs['understanding']):
+            raise DispatchDenied('task_basis_changed', '划分依据已变化，请重新核对')
+        analysis = (current.storyboard_interaction or {}).get('analysis') or {}
+        if 'completed' in analysis:
+            draft.adopted_understanding = analysis['completed']
+
+    await TaskService(db).finish(task.id, result=result, deliver=publish)
+
+
 async def finish_draft_task(db, task, result):
     """完成与撤权都按草稿、任务的顺序加锁，取消或旧任务不触发后场。"""
     if result.get('production_conflicts'):

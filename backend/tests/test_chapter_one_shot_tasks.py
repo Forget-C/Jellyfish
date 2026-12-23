@@ -77,11 +77,11 @@ async def chapter_task_client(request, tmp_path, monkeypatch):
         await engine.dispose()
 
 
-async def execute_chapter_tasks(sessions, monkeypatch, generated, *, model_factory=None):
+async def execute_chapter_tasks(sessions, monkeypatch, generated, *, model_factory=None, policy=None):
     """用可控模型响应驱动真实 Worker。"""
     monkeypatch.setattr("app.task_worker.build_langchain_chat", model_factory or (lambda **_: _MockChatModel(json.dumps(generated))))
     async with httpx.AsyncClient() as model_client:
-        worker = TaskWorker(sessions, client=model_client)
+        worker = TaskWorker(sessions, client=model_client, policy=policy)
         try:
             await worker.tick()
             await asyncio.gather(*list(worker.jobs.values()))
@@ -2481,3 +2481,74 @@ async def test_analysis_timeout_cannot_restart_without_approval(chapter_task_cli
     assert (await client.post(endpoint, json=body)).status_code == 409
     body['followup']['accept_duplicate_charge'] = True
     assert (await client.post(endpoint, json=body)).status_code == 201
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('interruption', ['cancel', 'takeover', 'deny', 'edit'])
+async def test_late_division_does_not_adopt_analysis(chapter_task_client, monkeypatch, interruption):
+    """第二次请求已发出后失去资格或依据，补分析不能随迟到的划分结果写进方案。"""
+    from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+
+    class Policy(ProjectPermissionPolicy):
+        access = ProjectAccess.OPERATE
+
+        async def access_for(self, principal, project_id):
+            return self.access
+
+    policy = Policy()
+    client, sessions = chapter_task_client
+    raw = '旧城下雨。天晴。'
+    await save_chapter(client, client.chapter_path, json={'raw_text': raw})
+    base = f'{client.chapter_path}/storyboard-drafts/{uuid4()}'
+    url = base + '/analysis?project_id=project'
+    response = await client.post(url, json=dict(stage='division', revision=0, scenes=[],
+                                                source_version=sha256(raw.encode()).hexdigest()))
+    assert response.status_code == 200, response.text
+    task = '/api/v1/film/tasks/' + (await client.get(url)).json()['data']['task_id']
+    draft = base + '?project_id=project'
+    original = (await client.get(draft)).json()['data']['adopted_understanding']
+    started, release = Event(), Event()
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            args = json.loads(prompts[-1].content)
+            if 'raw_text' in args:
+                self._response = json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')]))
+            else:
+                started.set()
+                assert release.wait(15)
+                self._response = json.dumps(dict(scenes=[dict(title='雨后', excerpt=raw, purpose='天气变化')]))
+            return super()._generate(prompts, **kwargs)
+
+    work = asyncio.create_task(execute_chapter_tasks(
+        sessions, monkeypatch, None, model_factory=lambda **_: Model(''), policy=policy))
+    try:
+        assert await asyncio.to_thread(started.wait, 10)
+        if interruption == 'cancel':
+            cancelled = await client.post(task + '/cancel', json={})
+            assert cancelled.is_success, cancelled.text
+        elif interruption == 'takeover':
+            replacement = TaskWorker(sessions)
+            replacement.stopping.set()
+            await replacement.run()
+        elif interruption == 'deny':
+            policy.access = ProjectAccess.READ
+        else:
+            edited = await client.put(draft, json=dict(stage='division', revision=1,
+                scenes=[dict(id='first', title='人工划分', span=dict(start=0, end=5))],
+                source_version=sha256(raw.encode()).hexdigest()))
+            assert edited.is_success, edited.text
+    finally:
+        release.set()
+        await work
+    result = (await client.get(url)).json()['data']
+    status = (await client.get(task + '/status')).json()['data']['status']
+    assert status == ('cancelled' if interruption == 'cancel' else 'failed')
+    current = (await client.get(draft)).json()['data']
+    if interruption == 'edit':
+        assert result is None
+        assert current['scenes'][0]['title'] == '人工划分'
+    else:
+        assert not result['candidates']
+    assert current['adopted_understanding'] == original
+    assert (await client.get(client.chapter_path)).json()['data']['source_classifications'] == []

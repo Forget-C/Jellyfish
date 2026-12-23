@@ -29,6 +29,10 @@ class Team(ProjectPermissionPolicy):
         return Principal(user=UserIdentity(user_id=self.user, display_name=self.user),
                          membership=TenantMembership(tenant_id=self.tenant, is_tenant_admin=False))
 
+    async def resolve(self, *, tenant_id, user_id):
+        assert (tenant_id, user_id) == (self.tenant, self.user)
+        return await self.current()
+
     def overrides(self):
         return {current_principal: self.current, get_permission_policy: lambda: self}
 
@@ -171,7 +175,7 @@ async def test_sync_receipt_cannot_switch_initiator(tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["resume", "cancel", "stop"])
+@pytest.mark.parametrize("operation", ["resume", "cancel", "stop", "withdraw", "deny", "late_cancel", "continue"])
 async def test_waiting_scene_cannot_be_claimed_by_new_editor(tmp_path, monkeypatch, operation):
     """仅授权后场，无现存任务可供查询，重开后仍应核实原授权人。"""
     from app.models.llm import ModelSettings
@@ -184,7 +188,10 @@ async def test_waiting_scene_cannot_be_claimed_by_new_editor(tmp_path, monkeypat
     from langchain_core.outputs import ChatGeneration, ChatResult
     from app.task_worker import TaskWorker
 
+    from threading import Event
     calls = []
+    entered, release = Event(), Event()
+    pause = operation in {"withdraw", "deny", "late_cancel", "continue"}
 
     class ExternalModel(BaseChatModel):
         @property
@@ -197,6 +204,9 @@ async def test_waiting_scene_cannot_be_claimed_by_new_editor(tmp_path, monkeypat
             if "storyboard_draft" not in args:
                 source = args["script_text"]
                 calls.append(source)
+                if pause:
+                    entered.set()
+                    assert release.wait(15)
                 result = {"shots": [{"id": "entry", "excerpt": source, "visible_result": {
                     "state": "fact", "text": source, "excerpt": source}}]}
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content=json.dumps(result, ensure_ascii=False)))])
@@ -222,6 +232,37 @@ async def test_waiting_scene_cannot_be_claimed_by_new_editor(tmp_path, monkeypat
         assert waiting.is_success, waiting.text
         assert waiting.json()["data"]["waiting_scene_ids"] == ["next"]
         assert not waiting.json()["data"]["runs"]
+        if pause:
+            # 仍由原用户启动前场，等模型实收再撤回后场许可、收回操作权或取消前场。
+            start = await client.post(path + "/generate", params=query, headers=first,
+                                      json=dict(body, request_id=str(uuid4()), scene_ids=["first"]))
+            first_id = start.json()["data"]["runs"][0]["task_id"]
+            worker = TaskWorker(sessions, identity_provider=team, policy=team)
+            try:
+                await worker.tick()
+                assert await asyncio.to_thread(entered.wait, 10)
+                if operation == "deny":
+                    team.access = ProjectAccess.READ
+                elif operation != "continue":
+                    stopped = await client.post(path + "/stop", params=query, headers=first,
+                        json={"revision": body["revision"], "task_id": first_id if operation == "late_cancel" else None})
+                    assert stopped.is_success, stopped.text
+            finally:
+                release.set()
+                await asyncio.gather(*worker.jobs.values())
+                worker.text_pool.shutdown(wait=True)
+            team.access = ProjectAccess.OPERATE
+            current = (await client.get(path, params=query)).json()["data"]
+            assert calls == ["兄弟在"]
+            if operation == "continue":
+                assert [item["status"] for item in current["runs"]] == ["succeeded", "queued"]
+                assert not current["waiting_scene_ids"]
+                return
+            assert len(current["runs"]) == 1
+            assert current["runs"][0]["status"] == {
+                "withdraw": "succeeded", "deny": "failed", "late_cancel": "cancelled"}[operation]
+            assert current["waiting_scene_ids"] == ([] if operation == "withdraw" else ["next"])
+            return
         team.user = "admin"
         editor = path + "/editor"
         take = await client.post(editor, params=query, json={"action": "take", "epoch": 1}, headers=second)
