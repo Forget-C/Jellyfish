@@ -185,6 +185,23 @@ class HoldingTransfer(BaseModel):
     item: str
 
 
+class LocatedStatement(ActionQuote):
+    """陈述原词和范围共同指明判断，发言事件成立不代表内容属实。"""
+    scope: str = Field(pattern=r'\S')
+    channel: Literal['对话', '自称', '转述', '消息', '录音', '广播', '旁白', '内心独白', '回忆']
+    stance: Literal['肯定', '否认', '未定']
+    intent: Literal['反问', '玩笑', '试探', '承诺', '谎言', '误导', '不可靠'] | None = Field(
+        None, exclude_if=lambda value: value is None)
+    intent_basis: ActionQuote | None = Field(None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def check_intent(self):
+        """失实不能推出蓄意欺骗。"""
+        if bool(self.intent) != bool(self.intent_basis):
+            raise ValueError('话语性质须有独立依据')
+        return self
+
+
 class LocatedEvent(StoryEvent):
     """原文分段为事件及其参与者提供共同出处。"""
     model_config = ConfigDict(str_strip_whitespace=False)
@@ -193,6 +210,7 @@ class LocatedEvent(StoryEvent):
     excerpt: str
     is_fact: bool
     participants: list[EventParticipant | LocatedParticipant] = []
+    statement: LocatedStatement | None = Field(None, exclude_if=lambda value: value is None)
     transfer: HoldingTransfer | None = Field(None, exclude_if=lambda value: value is None)
     steps: list[ActionQuote] = Field(default_factory=list, exclude_if=lambda value: not value)
     outcome: ActionQuote | None = Field(None, exclude_if=lambda value: value is None)

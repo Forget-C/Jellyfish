@@ -79,6 +79,17 @@ def _details(inputs, item, span):
         return quote
 
     details = {}
+    if 'statement' in item:
+        words = item['statement']
+        if not isinstance(words, dict) or 'end' in words:
+            raise ValueError('陈述字段不符')
+        statement = dict(words, **local(dict(start=words['start'], excerpt=words['excerpt'])))
+        if 'intent_basis' in words:
+            basis = local(words['intent_basis'])
+            if covered(basis, [(statement['start'], statement['end'])]):
+                raise ValueError('话语性质须有独立依据')
+            statement['intent_basis'] = basis
+        details['statement'] = statement
     if 'steps' in item:
         if not isinstance(item['steps'], list):
             raise ValueError('关键动作须为列表')
@@ -155,7 +166,7 @@ def _transfer(item, participants, identities):
 
 def _event(inputs, item, waits):
     if not isinstance(item, dict) or set(item) - {
-            'transfer', 'steps', 'outcome', 'accounts', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
+            'statement', 'transfer', 'steps', 'outcome', 'accounts', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
         raise ValueError('行动字段不符')
     start, excerpt = item['start'], item['excerpt']
     if not isinstance(start, int) or isinstance(start, bool) or start < 0 or not isinstance(excerpt, str) or not excerpt.strip():

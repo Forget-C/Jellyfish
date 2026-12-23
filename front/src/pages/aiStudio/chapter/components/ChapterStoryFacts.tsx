@@ -53,7 +53,11 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
     const item = transfer && name(transfer.item)
     const holding = oldHolder && newHolder && item && row.outcome && valid(row.outcome)
       ? [item, oldHolder + uiText('结束持有'), newHolder + uiText('开始持有')].join(' · ') : undefined
+    const words = row.statement
     const details = [
+      ...(words ? [{ ...words, label: [uiText(words.channel), uiText(words.stance), words.scope,
+        words.intent && uiText(words.intent), uiText('真实性未定')].filter(Boolean).join(' · ') }] : []),
+      ...(words?.intent_basis ? [{ ...words.intent_basis, label: uiText('话语依据') }] : []),
       ...(row.steps ?? []).map(q => ({ ...q, label: uiText('动作') })),
       ...(row.outcome ? [{ ...row.outcome, label: uiText('结果') }] : []),
       ...(row.time_links ?? []).map(q => ({ ...q, label: uiText(q.relation) })),

@@ -148,6 +148,10 @@ def relocate(data, before, after):
         for key in ('steps', 'participants'):
             if row.get(key):
                 item[key] = [within(quote) for quote in row[key]]
+        if row.get('statement'):
+            item['statement'] = within(row['statement'])
+            if basis := row['statement'].get('intent_basis'):
+                item['statement']['intent_basis'] = within(basis)
         if row.get('outcome'):
             item['outcome'] = within(row['outcome'])
         for key in ('accounts', 'time_links'):
