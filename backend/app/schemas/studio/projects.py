@@ -161,7 +161,7 @@ class ChapterRelationDecision(BaseModel):
     subject: Literal['relation', 'event', 'cognition', 'statement', 'reception', 'transfer'] = Field(
         'relation', description='关系提交完整依据组。事件及其独立判断提交含参与者和原判的单条完整事件。')
     evidence: list[dict] = Field(min_length=1)
-    action: Literal['确认当前判断', '分期保留', '补充适用限制', '纠正理解', '有意留白', '暂缓', '明确排除']
+    action: Literal['确认当前判断', '分期保留', '补充适用限制', '纠正理解', '有意留白', '暂缓', '明确排除', '核实不存在并移除']
     reason: str = Field(pattern=r'\S', max_length=1000)
 
 

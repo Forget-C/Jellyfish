@@ -525,10 +525,14 @@ def _renew_support(items, candidate):
     return False
 
 
-def merge_facts(current, result):
+def merge_facts(current, result, decisions=()):
     """按变化更新可重核失效依据。遗漏不撤回，重复提交不重复写入。"""
     result['adopted_events'] = []
     merge_waits(current, result)
+    # 只保护本章人工核实已不存在的原判。不同出处、时段或身份须另行判断。
+    removed = [dict(row, decision=True) for choice in decisions
+               if choice.get('kind') == 'chapter_relation' and choice.get('action') == '核实不存在并移除'
+               for row in choice['evidence']]
     for key in ('events', 'relations'):
         items = list(current.get(key, []))
         for row in result.get(key, []):
@@ -536,7 +540,7 @@ def merge_facts(current, result):
                 if added:
                     result['adopted_events'].append([row['start'], row['end']])
                 continue
-            if key == 'relations' and _decided_relation(items, row):
+            if key == 'relations' and (_decided_relation(items, row) or _decided_relation(removed, row)):
                 continue
             if (key == 'relations' and (result.get('fact_target') or {}).get('mode') == 'update'
                     and _renew_support(items, row)):
@@ -571,7 +575,7 @@ async def deliver_draft_facts(db, task, inputs, result):
     else:
         result['references'] = kept.get('references', [])
         result['source_mentions'] = kept.get('source_mentions', [])
-    merge_facts(kept, result)
+    merge_facts(kept, result, inputs.get('decisions', []))
     result['classifications'] = inputs['classifications']
     result['events'] = kept.get('events', [])
     if 'fact_waits' in kept:

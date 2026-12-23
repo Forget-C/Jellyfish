@@ -15,7 +15,7 @@ from tests.test_task_admission import Policy
 from tests.test_task_worker_access import drain
 
 
-@pytest.mark.parametrize("change", ["none", "tool", "final"])
+@pytest.mark.parametrize("change", ["none", "tool", "final", "remove"])
 async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, monkeypatch, change):
     monkeypatch.setenv("JELLYFISH_SOURCE_AGENT", "1")
     client, sessions = chapter_task_client
@@ -99,7 +99,7 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
             )
             before = await read()
             result = await analyze("story_facts")
-            if change == "none":
+            if change in ("none", "remove"):
                 assert result["status"] == "succeeded", result
                 delivered = await read()
                 evidence = delivered["understanding"]["relations"]
@@ -110,6 +110,19 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
                 policy.level = ProjectAccess.READ
                 assert (await client.patch(path, json=undo)).status_code == 403
                 assert await read() == delivered
+                if change == "remove":
+                    change_request = dict(action="核实不存在并移除", reason="作者核定仅借用，无所有权", evidence=evidence)
+                    body = dict(relation_decisions=[change_request])
+                    assert (await save_chapter(client, path, json=body)).status_code == 403
+                    policy.level = ProjectAccess.OPERATE
+                    removed = (await save_chapter(client, path, json=body)).raise_for_status().json()["data"]
+                    assert not removed["understanding"].get("relations")
+                    assert removed["manual_decisions"][-1]["evidence"] == evidence
+                    assert (await save_chapter(client, path, json=body)).status_code == 409
+                    cases.extend([(json.dumps(dict(relations=[claim])), "stop"), (answer, "stop")])
+                    assert (await analyze("story_facts"))["status"] == "succeeded"
+                    assert not (await read())["understanding"].get("relations")
+                    return
                 policy.level = ProjectAccess.OPERATE
                 assert (await client.patch(path, json=dict(undo, raw_text="改写"))).status_code == 422
                 # 重新核对已进入末轮，人工决定先于迟到答复生效。

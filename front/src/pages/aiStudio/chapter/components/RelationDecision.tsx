@@ -37,7 +37,8 @@ export function RelationDecision(props: ({ subject: Subject; evidence: [Event] }
   const pending = saved?.pending_review || relation?.pending_review
   const paused = pending || !['确认当前判断', '分期保留', '补充适用限制'].includes(action)
   const restriction = action === '补充适用限制'
-  const impact = paused ? '暂停原判自动使用' : restriction ? '在原有限制上追加，不解除原限制' : '沿用原有依据与范围'
+  const impact = action === '核实不存在并移除' ? '保存后移除本组自动关系，保留原判和理由'
+    : paused ? '暂停原判自动使用' : restriction ? '在原有限制上追加，不解除原限制' : '沿用原有依据与范围'
   if (decision) return <div>
     <strong>{[subject && t(eventSubjects[subject]), t('人工决定'), t(decision.action), decision.reason].filter(Boolean).join(' · ')}</strong>
     {pending && <div>{t('暂停原判自动使用')}</div>}
@@ -49,7 +50,7 @@ export function RelationDecision(props: ({ subject: Subject; evidence: [Event] }
     {opened && <>
       <Space wrap>
         <label>{t('处理方式')} <select value={action} onChange={e => choose(e.target.value as typeof action)}>
-          {['确认当前判断', '分期保留', ...(relation ? ['补充适用限制'] : []), '纠正理解', '有意留白', '暂缓', '明确排除'].map(value =>
+          {['确认当前判断', '分期保留', ...(relation ? ['补充适用限制', '核实不存在并移除'] : []), '纠正理解', '有意留白', '暂缓', '明确排除'].map(value =>
             <option key={value} value={value} disabled={value === '分期保留' && !relation?.period}>{t(value)}</option>)}
         </select></label>
         <Button size="small" disabled={actions.disabled} onClick={() => actions.explain(row)}>{t('补充原意解释')}</Button>

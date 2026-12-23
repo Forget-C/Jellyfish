@@ -6909,6 +6909,8 @@
   "同范围实质反证": "Material counterevidence within this scope",
   "保留原值": "Keep the original value",
   "暂缓核对": "Defer review",
+  "核实不存在并移除": "Verify absence and remove",
+  "保存后移除本组自动关系，保留原判和理由": "Saving removes this group of automatic relationships and keeps the original assessment and your reason.",
   "明确排除": "Explicitly exclude",
   "修订原核对决定": "Revise the prior decision",
   "分期成立": "Separate by period",

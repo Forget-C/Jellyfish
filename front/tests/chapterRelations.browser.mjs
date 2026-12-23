@@ -383,6 +383,22 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       assert.equal(latest.raw_text, raw)
       assert.deepEqual(latest.understanding.relations, initial[0].understanding.relations.map(record =>
         record.code === 'parent' ? { ...record, decision: { action: '补充适用限制', reason: '只在家宴后揭示' } } : record))
+      const partner = group.getByText('林渡 · 合伙人 · 江涛', { exact: true }).locator('..')
+      await partner.getByText('处理判断').click()
+      await partner.getByLabel('处理方式').selectOption('核实不存在并移除')
+      await partner.getByLabel('决定理由').fill('作者核实合伙人只是戏称，双方未合伙')
+      await partner.getByText(/保存后移除本组自动关系/).waitFor()
+      await button('采用本章决定').click()
+      assert.deepEqual((await read()).understanding.relations, latest.understanding.relations)
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+      const [removed, ...previous] = await history()
+      assert.deepEqual(previous, [latest, ...older])
+      assert.deepEqual(removed.understanding.relations, latest.understanding.relations.filter(r => r.code !== 'partner'))
+      assert.deepEqual(removed.manual_decisions.at(-1).evidence, facts.relations.filter(r => r.code === 'partner'))
+      await open()
+      await analyze('分析剧情事实')
+      assert.deepEqual((await read()).understanding.relations, removed.understanding.relations)
       return
     }
     await group.getByText('待语义复核').waitFor()

@@ -16,7 +16,7 @@ def _event_decision(state, original, change, decisions):
     if (basis.get('needs_review') or any(person.get('needs_review') for person in basis.get('participants', []))
             or (subject != 'event' and not basis.get(subject))):
         raise HTTPException(409, '事件或依据已变化，请重新核对')
-    if change['action'] in ('分期保留', '补充适用限制'):
+    if change['action'] in ('分期保留', '补充适用限制', '核实不存在并移除'):
         raise HTTPException(422, '此处理方式仅适用于关系')
     judgments = state['events'][indexes[0]].setdefault('judgments', {})
     if subject in judgments:
@@ -52,6 +52,10 @@ def apply_relation_decisions(update, chapter=None):
             raise HTTPException(422, '请先核对关系的适用时期')
         decision = dict(action=action, reason=change['reason'].strip())
         decisions.append(dict(decision, kind='chapter_relation', evidence=deepcopy(group)))
+        if action == '核实不存在并移除':
+            # 仅创作者逐组核实并正式保存后移除，人工记录仍保留完整原判和出处。
+            state['relations'] = [row for row in state['relations'] if row not in group]
+            continue
         for row in group:
             row['decision'] = decision
             # 人工限制只收窄用途，不修改原文依据和既有冲突。

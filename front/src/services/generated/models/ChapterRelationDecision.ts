@@ -11,6 +11,6 @@ export type ChapterRelationDecision = {
      */
     subject?: 'relation' | 'event' | 'cognition' | 'statement' | 'reception' | 'transfer';
     evidence: Array<Record<string, any>>;
-    action: '确认当前判断' | '分期保留' | '补充适用限制' | '纠正理解' | '有意留白' | '暂缓' | '明确排除';
+    action: '确认当前判断' | '分期保留' | '补充适用限制' | '纠正理解' | '有意留白' | '暂缓' | '明确排除' | '核实不存在并移除';
     reason: string;
 };

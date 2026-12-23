@@ -637,7 +637,7 @@ async def deliver_analysis(db, task, result):
             pending['undo_facts'] = dict(task_id=task.id, before={
                 key: understanding[key] for key in ('events', 'relations', 'fact_waits') if key in understanding})
             understanding['_pending'] = pending
-            merge_facts(understanding, result)
+            merge_facts(understanding, result, chapter.manual_decisions or [])
             chapter.understanding = summarize(understanding, chapter.raw_text)
         return
     if isinstance(understanding.get('_pending'), dict):
