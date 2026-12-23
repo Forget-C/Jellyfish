@@ -48,6 +48,8 @@ type DraftReading = { reading?: AutomaticReading; id: string; source?: string; c
 type LocalChapter = {
   idea?: string
   fromIdea?: boolean
+  understanding?: boolean
+  pane?: EditorPane
   identityDraft?: IdentityDraft
   draftReading?: DraftReading
   analysisId?: string
@@ -238,8 +240,8 @@ function ChapterEditor({
   const [confirmRaw, setConfirmRaw] = useState<string>()
   const [needsReview, setNeedsReview] = useState(false)
 
-  const [understanding, setUnderstanding] = useState(false)
-  const [pane, setPane] = useState<EditorPane>('body')
+  const [understanding, setUnderstanding] = useState(creating && local?.understanding === true)
+  const [pane, setPane] = useState<EditorPane>(creating && local?.pane === 'explanations' ? 'explanations' : 'body')
   const layout = useRef<HTMLDivElement>(null)
   const [drawerBody, setDrawerBody] = useState<HTMLElement | null>(null)
   const [textFields, setTextFields] = useState<HTMLDivElement | null>(null)
@@ -1225,14 +1227,14 @@ function ChapterEditor({
     if (loading || loadError || !open || !canWrite()) return
     try {
       if (hasUnsavedChanges) {
-        localStorage.setItem(draftKey, JSON.stringify({ ...(creating ? { idea, fromIdea } : {}), identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
+        localStorage.setItem(draftKey, JSON.stringify({ ...(creating ? { idea, fromIdea, understanding, pane } : {}), identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
       } else if (stored.current) {
         localStorage.removeItem(draftKey)
       }
       stored.current = hasUnsavedChanges
       setProtectedLocally(hasUnsavedChanges)
     } catch { setProtectedLocally(false) }
-  }, [creating, idea, fromIdea, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [creating, idea, fromIdea, understanding, pane, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => hasUnsavedChanges && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, hasUnsavedChanges, protectedLocally])
