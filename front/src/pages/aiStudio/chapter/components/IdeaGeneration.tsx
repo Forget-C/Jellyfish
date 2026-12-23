@@ -11,7 +11,8 @@ import { TextComparison } from '../../../../components/TextComparison'
 
 export type IdeaWork = {
   suggestion?: string
-  candidates?: { taskId?: string; text: string; edited?: string; basis: IdeaRequest }[]
+  round?: number
+  candidates?: { round?: number; taskId?: string; text: string; edited?: string; basis: IdeaRequest }[]
   failed?: { id: string; basis: IdeaRequest }
   pending?: IdeaRequest
   taskId?: string
@@ -34,8 +35,12 @@ export function useIdeaGeneration(enabled: boolean, projectId: string, draftId: 
       const result = await loadTaskResult(id)
       const text = (result?.result as { candidate?: unknown })?.candidate
       if (result?.metadata?.draft_id !== draftId || result.metadata.project_id !== projectId || typeof text !== 'string') throw new Error()
-      setWork(old => old.pending && old.taskId === id ? { ...old, failed: undefined, pending: undefined, taskId: undefined,
-        candidates: [...(old.candidates ?? []), { taskId: id, text, basis: old.pending }] } : old)
+      setWork(old => {
+        if (!old.pending || old.taskId !== id) return old
+        const round = (old.round ?? old.candidates?.length ?? 0) + 1
+        return { ...old, round, failed: undefined, pending: undefined, taskId: undefined,
+          candidates: [...(old.candidates ?? []), { round, taskId: id, text, basis: old.pending }] }
+      })
     } catch {
       setError(uiText('无法读取候选稿'))
     }
@@ -100,7 +105,14 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
   const [partial, setPartial] = useState(false)
   const [preview, setPreview] = useState(false)
   const [undo, setUndo] = useState<{ before: string; after: string }>()
-  const candidate = work.candidates?.find(row => row.basis.request_id === reviewId)
+  const candidates = work.candidates ?? []
+  const candidate = candidates.find(row => row.basis.request_id === reviewId)
+  const roundLabel = (basis: IdeaRequest, round: number) => [
+    uiText('第 {{round}} 轮', { round }),
+    basis.idea !== idea && uiText('创意已变化'),
+    basis.draft !== draft && uiText('正文已变化'),
+    (basis.suggestion ?? '') !== (work.suggestion ?? '') && uiText('建议已变化'),
+  ].filter(Boolean).join(' · ')
   const staleRetry = !!candidate?.basis.retry_of_task_id &&
     (candidate.basis.draft !== draft || candidate.basis.idea !== idea || candidate.basis.suggestion !== (work.suggestion ?? ''))
   const edited = candidate?.edited ?? candidate?.text ?? ''
@@ -138,11 +150,12 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
       applyDraft(undo.before)
       setUndo(undefined)
     }}>{uiText('撤销整篇应用')}</Button>}
-    {work.candidates?.map(({ taskId, text, edited, basis }) => {
+    {candidates.map(({ round, taskId, text, edited, basis }, index) => {
       const discard = () => setWork(old => ({ ...old,
         candidates: old.candidates?.filter(row => row.basis.request_id !== basis.request_id) }))
       const changed = edited !== undefined && edited !== text
       return <div key={basis.request_id} className="chapter-editor-field">
+        <span role="status">{roundLabel(basis, round ?? index + 1)}</span>
         {taskId && targetCandidate === taskId && <span role="status">{uiText('指定任务的候选稿')}</span>}
         <details><summary>{uiText('生成依据')}</summary>
           <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{[basis.idea, basis.draft, basis.suggestion].join('\n\n')}</div>
@@ -157,7 +170,13 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
         </Space>
       </div>
     })}
-    {candidate && <Modal open width={960} title={uiText('核对候选稿')} onCancel={close} footer={partial ? null : <Space wrap>
+    {candidate && <Modal open width={960} title={uiText('核对候选稿')} onCancel={close}
+      modalRender={node => <div onKeyDown={event => {
+        if (event.key !== 'Escape') return
+        event.stopPropagation()
+        if (!event.defaultPrevented && !event.nativeEvent.isComposing) close()
+      }}>{node}</div>}
+      footer={partial ? null : <Space wrap>
       <Button onClick={close}>{uiText('关闭核对')}</Button>
       {!preview && <Button disabled={disabled || staleRetry || !edited.trim()} onClick={() => setPartial(true)}>{uiText('局部取用')}</Button>}
       {preview && <Button onClick={() => setPreview(false)}>{uiText('返回修改')}</Button>}
@@ -168,6 +187,12 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
         close()
       }}>{uiText(preview ? '整篇应用' : '预览整篇替换')}</Button>
     </Space>}>
+      <p>{roundLabel(candidate.basis, candidate.round ?? candidates.indexOf(candidate) + 1)}</p>
+      {candidate.basis.idea !== idea && <TextComparison title={uiText('最初创意')} beforeLabel={uiText('生成时创意')}
+        afterLabel={uiText('当前创意')} state={{ before: candidate.basis.idea, after: idea }} />}
+      {(candidate.basis.suggestion ?? '') !== (work.suggestion ?? '') && <TextComparison title={uiText('本次生成建议')}
+        beforeLabel={uiText('生成时建议')} afterLabel={uiText('当前建议')}
+        state={{ before: candidate.basis.suggestion ?? '', after: work.suggestion ?? '' }} />}
       {staleRetry && <Alert type="warning" message={uiText('输入已变化，原任务重试结果仅供比较。')} />}
       {partial && !staleRetry ? <PartialAdoption key={JSON.stringify([reviewId, draft, edited])}
         draft={draft} edited={edited} disabled={disabled} back={() => setPartial(false)}
