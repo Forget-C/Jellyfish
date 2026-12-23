@@ -175,6 +175,34 @@ try {
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   assert.deepEqual((await send(chapter)).understanding.events, first.events)
+  const audience = button('观众 · 眼镜属于江涛').locator('..')
+  for (const [subject, action, reason] of [
+    ['处理陈述', '确认当前判断', '只确认说过这句话'],
+    ['处理接收', '暂缓', '观众能否听清仍待核对'],
+  ]) {
+    await audience.getByText(subject, { exact: true }).click()
+    await audience.getByLabel('处理方式').selectOption(action)
+    await audience.getByLabel('决定理由').fill(reason)
+    await audience.getByText('采用本章决定').click()
+  }
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  await open()
+  await button('剧情事实').click()
+  await audience.getByText(/人工决定.*只确认说过这句话/).waitFor()
+  await audience.getByText(/人工决定.*观众能否听清/).waitFor()
+  const [saved, original] = await send(chapter + '/history')
+  assert.deepEqual(original.understanding.events, first.events)
+  const index = lines.length + views.length
+  assert.deepEqual(saved.understanding.events[index].judgments, {
+    statement: { action: '确认当前判断', reason: '只确认说过这句话', pending_review: false },
+    reception: { action: '暂缓', reason: '观众能否听清仍待核对', pending_review: true },
+  })
+  assert.deepEqual(saved.manual_decisions.slice(-2).map(d => d.evidence), [[receptions[0]], [receptions[0]]])
+  await button('待核对').first().click()
+  const pending = page.getByRole('region', { name: '当前疑问' })
+  await pending.getByText(/处理接收.*观众能否听清/).first().waitFor({ timeout: 2500 })
+  assert.doesNotMatch(await pending.innerText(), /只确认说过这句话/)
 } finally {
   await cleanup()
 }

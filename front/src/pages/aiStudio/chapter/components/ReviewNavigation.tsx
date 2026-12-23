@@ -3,6 +3,7 @@ import { Button } from 'antd'
 import { useState } from 'react'
 import type { ReferenceEvidence, SourceClassification, SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { uiText, useUiText } from '../../../../uiText'
+import { eventSubjects } from './RelationDecision'
 import { jointSources } from './ChapterRelations'
 import i18n from '../../../../i18n'
 import { identityLabel, referenceLabel } from './ReferenceDecision'
@@ -34,6 +35,16 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
   }
   for (const subject of [...reading.events ?? [], ...reading.features ?? []]) {
     rows.push({ subject, label: 'action' in subject ? subject.action : subject.detail })
+    if (!('judgments' in subject) || !subject.judgments) continue
+    for (const key of Object.keys(eventSubjects) as (keyof typeof eventSubjects)[]) {
+      const decision = subject.judgments[key]
+      if (!decision) continue
+      const basis = key === 'event' || key === 'transfer' ? undefined : subject[key]
+      rows.push({ subject, label: [subject.action, uiText(eventSubjects[key]), uiText(decision.action)].join(' · '),
+        reason: decision.reason, pending: decision.action === '暂缓',
+        decision: [uiText('人工决定'), uiText(decision.action), decision.reason].join(' · '),
+        evidence: !basis || subject.needs_review ? [] : [basis, ...('basis' in basis ? [basis.basis] : [])] })
+    }
   }
   for (const subject of roster?.questions ?? []) {
     rows.push({ subject, label: uiText('故事身份'), reason: subject.reason, pending: true })
@@ -78,9 +89,9 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
       && row.subject.excerpt === anchor.excerpt && !row.subject.needs_review)
     const reference = matching.length === 1 ? matching[0] : undefined
     const candidates = clue?.candidates.map(id => names.find(row => row.id === id)?.name ?? uiText('身份失效'))
-    const retained = (reading.events ?? []).filter(event => !event.needs_review && event.start === subject.start
+    const retained = (reading.events ?? []).filter(event => !event.needs_review && !event.judgments?.event?.pending_review && event.start === subject.start
       && event.end === subject.end && event.excerpt === subject.excerpt).map(event => {
-      const transfer = event.transfer
+      const transfer = event.judgments?.transfer?.pending_review ? undefined : event.transfer
       const holding = transfer && event.outcome && !event.outcome.needs_review
         ? [name(transfer.item), name(transfer.ended) + uiText('结束持有'), name(transfer.started) + uiText('开始持有')] : []
       return [uiText('仍可使用'), event.action, ...holding].join(' · ')

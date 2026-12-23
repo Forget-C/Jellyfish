@@ -11,12 +11,13 @@ def _event_decision(state, original, change, decisions):
     subject = change['subject']
     basis = change['evidence'][0]
     indexes = [i for i, row in enumerate(original) if row == basis]
-    if (len(indexes) != 1 or len(change['evidence']) != 1 or basis.get('needs_review')
-            or any(person.get('needs_review') for person in basis.get('participants', []))
+    if len(indexes) != 1 or len(change['evidence']) != 1:
+        raise HTTPException(409, '事件或依据已变化，请重新核对')
+    if (basis.get('needs_review') or any(person.get('needs_review') for person in basis.get('participants', []))
             or (subject != 'event' and not basis.get(subject))):
         raise HTTPException(409, '事件或依据已变化，请重新核对')
-    if change['action'] == '分期保留':
-        raise HTTPException(422, '事件判断不支持分期保留')
+    if change['action'] in ('分期保留', '补充适用限制'):
+        raise HTTPException(422, '此处理方式仅适用于关系')
     judgments = state['events'][indexes[0]].setdefault('judgments', {})
     if subject in judgments:
         raise HTTPException(409, '该判断已有决定，请重新核对')
@@ -53,7 +54,8 @@ def apply_relation_decisions(update, chapter=None):
         decisions.append(dict(decision, kind='chapter_relation', evidence=deepcopy(group)))
         for row in group:
             row['decision'] = decision
-            if action not in ('确认当前判断', '分期保留'):
+            # 人工限制只收窄用途，不修改原文依据和既有冲突。
+            if action not in ('确认当前判断', '分期保留', '补充适用限制'):
                 row['pending_review'] = True
     update.update(understanding=state, manual_decisions=decisions)
 

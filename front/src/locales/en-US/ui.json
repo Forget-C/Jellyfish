@@ -32,6 +32,8 @@
   "处理判断": "Review decision",
   "确认当前判断": "Confirm current reading",
   "纠正理解": "Correct interpretation",
+  "补充适用限制": "Add a restriction",
+  "在原有限制上追加，不解除原限制": "Keep existing restrictions and add this one",
   "分期保留": "Keep for this period",
   "决定理由": "Reason for decision",
   "采用本章决定": "Apply chapter decision",
