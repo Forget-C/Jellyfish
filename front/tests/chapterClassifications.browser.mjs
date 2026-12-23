@@ -30,6 +30,7 @@ try {
   await select.last().check()
   await page.getByLabel('批量更改类别').click()
   await page.getByText('拍摄要求', { exact: true }).last().click()
+  await button('提交批量调整').click()
   assert.equal(await page.getByRole('complementary', { name: '理解结果' }).getByText('拍摄要求', { exact: true }).count(), 2)
   await button('撤销批量分类').click()
   assert.equal(await page.getByText('待定事项', { exact: true }).count(), 2)

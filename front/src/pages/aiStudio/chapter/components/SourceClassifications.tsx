@@ -1,3 +1,4 @@
+import { TextComparison } from '../../../../components/TextComparison'
 import { ReviewReferences } from './ReviewReferences'
 import { IdentityChanges, type IdentityActions } from './IdentityChanges'
 import { ReferenceReader, type AutomaticReading } from './ReferenceReader'
@@ -12,6 +13,11 @@ const categories: SourceClassification['category'][] = [
   '剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息',
 ]
 const uses: NonNullable<SourceClassification['keep']> = ['故事身份', '场次划分', '对象提取', '分镜设计', '连续性']
+
+type Purpose = typeof uses[number]
+type Batch = { items: SourceClassification[]; raw: string } & (
+  { category: SourceClassification['category'] } | { key: 'keep' | 'exclude'; purpose: Purpose }
+)
 
 export function SourceClassifications({ identityActions, reading, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
   identityActions: IdentityActions
@@ -28,7 +34,8 @@ export function SourceClassifications({ identityActions, reading, items, raw, sp
 }) {
   const uiText = useUiText()
   const [tab, setTab] = useState('内容分类')
-  const [checked, setChecked] = useState<SourceClassification[]>([])
+  const [checked, setChecked] = useState<string[]>([])
+  const [preview, setPreview] = useState<Batch>()
   const characters = Array.from(raw)
   const matches = (item: SourceClassification) =>
     !item.needs_review && item.end <= characters.length && characters.slice(item.start, item.end).join('') === item.excerpt
@@ -37,7 +44,24 @@ export function SourceClassifications({ identityActions, reading, items, raw, sp
     : item.keep?.includes('故事身份'))).sort((a, b) => a.start - b.start || a.end - b.end)
 
   const selectable = tab === '内容分类' && !identityActions.draft && items.length > 1
-  const selected = items.filter(item => checked.includes(item) && matches(item))
+  const selected = items.filter(item => checked.includes(item.id))
+  const active = preview?.items === items && preview.raw === raw && !disabled ? preview : undefined
+  const changes = new Map<SourceClassification, SourceClassification>()
+  const conflicts = new Set<SourceClassification>()
+  if (active) for (const item of selected) {
+    if (!matches(item)) continue
+    if ('category' in active) {
+      if (item.category !== active.category) changes.set(item, { ...item, category: active.category, marker: undefined })
+    } else {
+      const { key, purpose } = active
+      const current = item[key] ?? []
+      if (item[key === 'keep' ? 'exclude' : 'keep']?.includes(purpose)) conflicts.add(item)
+      else if (!current.includes(purpose)) changes.set(item, { ...item, [key]: [...current, purpose] })
+    }
+  }
+  const describe = (item: SourceClassification) => active && 'key' in active
+    ? [uiText(active.key === 'keep' ? '保留用途' : '排除用途'), ...(item[active.key] ?? []).map(use => uiText(use))].join(' · ')
+    : [uiText(item.category), item.marker && uiText(item.marker)].filter(Boolean).join(' · ')
   return <aside className="chapter-editor-explanations chapter-classifications" aria-label={uiText("理解结果")}>
     <Space wrap size={4}>
       {['待核对', '故事身份', '内容分类'].map(name => <Button key={name} size="small"
@@ -49,13 +73,43 @@ export function SourceClassifications({ identityActions, reading, items, raw, sp
       onChange([...items, { id: crypto.randomUUID(), ...span, excerpt: sourceSlice(raw, span),
         category: '待定事项', keep: [], exclude: [] }])
     }}>{uiText("分类所选原文")}</Button>}
-    {selectable && !!selected.length && <Select aria-label={uiText('批量更改类别')}
+    {selectable && !!selected.length && <Select<SourceClassification['category']> aria-label={uiText('批量更改类别')}
       placeholder={uiText('批量更改类别')} value={undefined} disabled={disabled}
       options={categories.map(value => ({ value, label: uiText(value) }))}
-      onChange={(category: SourceClassification['category']) => {
-        onChange(items.map(item => selected.includes(item) ? { ...item, category, marker: undefined } : item), true)
-        setChecked([])
+      onSelect={(category: SourceClassification['category']) => {
+        setPreview({ items, raw, category })
       }} />}
+    {selectable && !!selected.length && (['keep', 'exclude'] as const).map(key => {
+      const label = uiText(key === 'keep' ? '批量保留用途' : '批量排除用途')
+      return <Select<Purpose> key={key} aria-label={label} placeholder={label} value={undefined} disabled={disabled}
+        options={uses.map(value => ({ value, label: uiText(value) }))}
+        onSelect={(purpose: Purpose) => setPreview({ items, raw, key, purpose })} />
+    })}
+    {selectable && active && <div aria-label={uiText('批量核对')} role="group">
+      <p>{uiText('将调整 {{count}} 项', { count: changes.size })}</p>
+      {'key' in active && <p>{uiText(active.key === 'keep' ? '保留用途' : '排除用途')} · {uiText(active.purpose)}
+        {active.key === 'exclude' && uiText('（仅限该用途，不禁止本次读取）')}</p>}
+      {selected.map(item => {
+        const next = changes.get(item)
+        const position = uiText("第 {{start}}–{{end}} 字", { start: item.start + 1, end: item.end })
+        return <div key={item.id}>
+          <blockquote>{item.excerpt}</blockquote>
+          {next ? <TextComparison compact title={position} subject={position}
+            beforeLabel={uiText('调整前内容')} afterLabel={uiText('调整后内容')}
+            state={{ before: describe(item), after: describe(next) }} />
+            : <p>{position} · {uiText(conflicts.has(item) ? '已有相反用途，保留原决定'
+              : matches(item) ? '无需调整' : '原文已变，无法调整')}</p>}
+        </div>
+      })}
+      <Space wrap>
+        <Button disabled={!changes.size} onClick={() => {
+          onChange(items.map(item => changes.get(item) ?? item), true)
+          setChecked([])
+          setPreview(undefined)
+        }}>{uiText('提交批量调整')}</Button>
+        <Button onClick={() => setPreview(undefined)}>{uiText('取消预览')}</Button>
+      </Space>
+    </div>}
     {tab === '待核对' && <ReviewReferences key={raw} empty={!visible.length} {...{ span, raw, identities, reading, locate, onIdentities }}
       disabled={disabled || !!identityActions.draft} />}
     {tab === '故事身份' && <IdentityChanges identities={identities} reading={reading} actions={identityActions} />}
@@ -71,8 +125,11 @@ export function SourceClassifications({ identityActions, reading, items, raw, sp
       const located = matches(item)
       return <section key={item.id} className="chapter-classification">
         <Space wrap>
-          {selectable && <Checkbox disabled={disabled || !located} checked={selected.includes(item)}
-            onChange={event => setChecked(event.target.checked ? [...selected, item] : selected.filter(row => row !== item))}>
+          {selectable && <Checkbox disabled={disabled} checked={checked.includes(item.id)}
+            onChange={event => {
+              setPreview(undefined)
+              setChecked(event.target.checked ? [...checked, item.id] : checked.filter(id => id !== item.id))
+            }}>
             {uiText('选择分类')}
           </Checkbox>}
           <Button type="link" disabled={!located} onClick={() => locate(item)}>
