@@ -1,5 +1,6 @@
+import type { AutomaticReading } from './ReferenceReader'
 import { Button, Input, Modal } from 'antd'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useUiText } from '../../../../uiText'
 import type { SourceSpan } from '../../../../services/generated'
 import catalog from '../../storyFields.json'
@@ -34,7 +35,8 @@ export type MentionReading = {
 }
 
 type Person = { id: string; name: string; needs_review?: boolean }
-type MentionProps = { data: MentionReading; people: Person[]; locate: (span: SourceSpan) => void }
+type Locate = (span: SourceSpan, reopen?: () => void) => void
+type MentionProps = { data: MentionReading; people: Person[]; locate: Locate }
 
 function MentionList({ data, people, locate, person }: MentionProps & { person?: string }) {
   const t = useUiText()
@@ -70,7 +72,7 @@ export function MentionReader({ data, people, locate }: MentionProps) {
     <Modal title={t('原文提及')} open={open} onCancel={() => setOpen(false)}
       footer={data.source_mentions?.some(item => item.question)
         ? <Button onClick={() => setOpen(false)}>{t('暂缓')}</Button> : null}
-      afterClose={() => { if (target) locate(target); setTarget(undefined) }}>
+      afterClose={() => { if (target) locate(target, () => setOpen(true)); setTarget(undefined) }}>
       <p>{t('仅供候选，当前位置所指待核对')}</p>
       <MentionList data={data} people={people} locate={span => { setTarget(span); setOpen(false) }} />
       {data.mention_issues?.map((item, i) => <p key={i}>#{item.unit}「{item.excerpt}」 · {t(item.issue === 'unknown_identity' ? '身份失效' : '定位失败')}</p>)}
@@ -79,16 +81,22 @@ export function MentionReader({ data, people, locate }: MentionProps) {
 }
 
 /** 自动判断单独查阅，不能当成人工确认。 */
-export function IdentityRoster({ reading, data, locate }: { reading: IdentityReading; data: MentionReading; locate: (span: SourceSpan) => void }) {
+export function IdentityRoster({ reading, data, locate }: { reading: IdentityReading; data: AutomaticReading; locate: Locate }) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [conditions, setConditions] = useState('')
   const t = useUiText()
   const [target, setTarget] = useState<SourceSpan>()
+  const origin = useRef<HTMLElement | null>(null)
+  const jump = (row: SourceSpan) => {
+    origin.current = document.activeElement as HTMLElement
+    setTarget(row)
+    setOpen(false)
+  }
   const citation = (row: Basis) => <>
     #{row.unit}「{row.excerpt}」 · {row.reason}
     <Button type="link" disabled={!!row.needs_review}
-      onClick={() => { setTarget(row); setOpen(false) }}>{t('定位原文')}</Button>
+      onClick={() => jump(row)}>{t('定位原文')}</Button>
   </>
   const matches = (text: string) => text.toLowerCase().includes(search.trim().toLowerCase())
   const describe = (alias: Alias) => (Object.keys(dimensions) as (keyof typeof dimensions)[])
@@ -101,8 +109,13 @@ export function IdentityRoster({ reading, data, locate }: { reading: IdentityRea
   })
   return <>
     <Button onClick={() => setOpen(true)}>{t('自动身份')} {reading.identities.length}</Button>
-    <Modal afterClose={() => {
-      if (target) locate(target)
+    <Modal afterOpenChange={shown => {
+      if (shown && origin.current) {
+        origin.current.focus()
+        origin.current = null
+      }
+    }} afterClose={() => {
+      if (target) locate(target, () => setOpen(true))
       setTarget(undefined)
     }} open={open} title={t('全文身份初判')} onCancel={() => setOpen(false)}
       footer={<Button onClick={() => setOpen(false)}>{t('关闭清单')}</Button>}>
@@ -126,8 +139,20 @@ export function IdentityRoster({ reading, data, locate }: { reading: IdentityRea
           「{alias.excerpt}」 · {alias.needs_review ? t('待更新') :
             t('第 {{start}}–{{end}} 字', { start: alias.start + 1, end: alias.end })} {describe(alias)}
         </p>)}
-        <MentionList data={data} people={[row]} person={row.id}
-          locate={span => { setTarget(span); setOpen(false) }} />
+        <MentionList data={data} people={[row]} person={row.id} locate={jump} />
+        {data.references?.some(ref => ref.targets?.includes(row.id)) && <details>
+          <summary>{t('逐处指代')}</summary>
+          {data.references.filter(ref => ref.targets?.includes(row.id)).map((ref, i) => <div key={i}>
+            {t(ref.certainty ?? '已确定')} · {ref.reason}
+            <Button type="link" disabled={ref.needs_review} onClick={() => jump(ref)}>
+              {ref.start + 1} · {ref.excerpt}
+            </Button>
+            {ref.evidence?.map((quote: Quote & { purpose?: string; condition?: string }, j) =>
+              <Button key={j} type="link" disabled={quote.needs_review} onClick={() => jump(quote)}>
+                {t(quote.purpose ?? '依据')} · {quote.excerpt} {quote.condition}
+              </Button>)}
+          </div>)}
+        </details>}
       </article>)}
       {reading.withdrawn?.map((row, index) => <p key={index}>{t('已撤回')} · {row.name} · {citation(row)}</p>)}
       {reading.questions?.map((row, index) => <p key={index}>{t('待核对')} · {citation(row)}</p>)}
