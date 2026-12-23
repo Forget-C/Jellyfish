@@ -50,7 +50,18 @@ import '../../assets/components/resourceEditor.css'
 import './chapter-editor.css'
 
 type PendingSave = { requestId: string; input: string; index?: number; sourceOnly?: boolean; rejected?: boolean }
-type DraftReading = { reading?: AutomaticReading; id: string; source?: string; completed?: string; latest?: string }
+// 手工补充身份或逐处指向时保留独立注解。草稿回执还须保留任务输入中的原决定。
+function retainsReferenceBasis(before: SourceIdentity[], after: SourceIdentity[], keepReferences = true) {
+  return before.every(({ references, ...person }) => {
+    const found = after.find(item => item.id === person.id)
+    if (!found) return false
+    const { references: next, ...current } = found
+    return JSON.stringify(person) === JSON.stringify(current)
+      && (!keepReferences || references?.every(row => next?.some(item => JSON.stringify(row) === JSON.stringify(item))) !== false)
+  })
+}
+
+type DraftReading = { referenceTask?: boolean; reading?: AutomaticReading; id: string; source?: string; completed?: string; latest?: string }
 type CheckBasis = { taskId: string; raw: string; notes: SourceExplanation[] }
 type RepairReceipt = { id: string; instructions: string; requestId: string }
 type SourceReceipts = {
@@ -747,8 +758,21 @@ function ChapterEditor({
   const currentReading = useRef({ draftReading, restore })
   useLayoutEffect(() => { currentReading.current = { draftReading, restore } }, [draftReading, restore])
   const analysisSource = JSON.stringify([rawText, classifications, explanations, identities])
-  const receipt = useMemo(() => draftReading?.completed && draftReading.source === analysisSource
-    ? { task_id: draftReading.completed, draft_id: draftReading.id } : undefined, [draftReading, analysisSource])
+  const receipt = useMemo(() => {
+    if (!draftReading?.completed || !draftReading.source) return
+    if (draftReading.source !== analysisSource) {
+      if (!draftReading.referenceTask) return
+      try {
+        const [raw, items, notes, people] = JSON.parse(draftReading.source)
+        if (JSON.stringify([raw, items, notes, identities]) !== analysisSource
+          || !retainsReferenceBasis(people, identities)) return
+      } catch {
+        // 本机回执受损时保留作者输入，禁止采用无法核验的任务。
+        return
+      }
+    }
+    return { task_id: draftReading.completed, draft_id: draftReading.id }
+  }, [draftReading, analysisSource, identities])
   const [progress, setProgress] = useState<{ raw: string; rows: SourceClassification[]; report?: ClassificationReceipt }>()
   const [lastFormalAnalysis, setLastFormalAnalysis] = useState<string>()
   const [analysisId, setAnalysisId] = useState(local?.analysisId)
@@ -783,7 +807,7 @@ function ChapterEditor({
               setUndoChange({ kind: 'analysis', raw, before: items, after: reading.classifications })
               setProgress({ raw, rows: reading.classifications, report: reading.classification_progress })
               setClassifications(reading.classifications)
-              setDraftReading({ reading: { source_mentions: reading.source_mentions, mention_issues: reading.mention_issues,
+              setDraftReading({ referenceTask: 'reference_progress' in reading, reading: { source_mentions: reading.source_mentions, mention_issues: reading.mention_issues,
                 identity_reading: reading.identity_reading, mentions: reading.mentions, references: reading.references,
                 summaries: reading.summaries, events: reading.events, features: reading.features }, id: reading.draft_id, completed: taskId,
                 source: JSON.stringify([raw, reading.classifications, notes, mentions]) })
@@ -1600,6 +1624,9 @@ function ChapterEditor({
   const comparedReading = identityDraft?.impact.understanding ?? (roleDraft
     ? { ...(restore ?? base)?.understanding, story_roles: roleDraft.groups }
     : (restore ?? base)?.understanding)
+  const reviewReading = reading ?? (!restore && !rawChanged && !classificationsChanged
+    && JSON.stringify(explanations) === JSON.stringify(savedExplanations)
+    && retainsReferenceBasis(savedIdentities, identities, false) ? base?.understanding : undefined)
   const previousIdentity = draftReading?.reading?.identity_reading ?? (restore ?? base)?.understanding?.identity_reading
   const identityAction = previousIdentity
     ? (readingMatches || receipt) && previousIdentity.complete ? '重新分析全文身份' : '更新全文身份'
@@ -2282,11 +2309,12 @@ function ChapterEditor({
               stage: draft => { setAdjustmentSource(draft && analysisSource); setUndoChange(undefined); setIdentityDraft(draft) },
               disabled: !ownership.editable || actionsLoading || analysisBusy || !!conflict || !!roleDraft || !!pending,
               preview: (change, expected) => previewAdjustment({ identity_changes: [change] }, expected),
-            }} reading={identityDraft?.impact.understanding ?? revision?.reading ?? reading} background={text => {
+            }} reading={identityDraft?.impact.understanding ?? revision?.reading ?? reviewReading} background={text => {
               const id = crypto.randomUUID()
               setExplanations(items => [...items, { id, text, ...explanationBinding() }])
               setExpandedExplanation(id)
             }} identities={identityDraft?.impact.understanding.identities ?? identities} onIdentities={(next, batch) => {
+              if (!canWrite()) return
               if (batch) setUndoChange({ kind: 'references', raw: rawText, before: identities, after: next })
               setIdentities(next)
             }} items={classifications} raw={rawText} span={selectedRaw?.span}

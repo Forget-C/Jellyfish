@@ -36,7 +36,7 @@ export function ReferenceReader({ raw, identities, reading }: { raw: string; ide
   }, [citation])
   const automatic = reading?.references ?? []
   if (!automatic.length && !identities.some(item => item.references?.length)) return null
-  const names = [...identities, ...(reading?.identity_reading?.identities ?? []).filter(valid), ...(reading?.mentions ?? []).filter(valid)
+  const names = [...identities, ...(reading?.identity_reading?.identities ?? []).filter(row => valid(row) && !identities.some(item => item.id === row.id)), ...(reading?.mentions ?? []).filter(valid)
     .filter(row => !identities.some(item => item.id === row.identity_id)).map(row => ({ ...row, id: row.identity_id }))]
 
   function labelFor(link: Target) {
@@ -58,7 +58,10 @@ export function ReferenceReader({ raw, identities, reading }: { raw: string; ide
   const pieces = []
   let cursor = 0
   const links: Target[] = identities.flatMap(identity => (identity.references ?? []).map(reference => ({ identity, reference })))
-  links.push(...automatic.map(reference => ({ reference })))
+  // 同一原文位置以作者决定为准，重新开放后恢复原有自动注解。
+  links.push(...automatic.filter(ref => !links.some(({ reference }) =>
+    reference.start === ref.start && reference.end === ref.end && reference.excerpt === ref.excerpt))
+    .map(reference => ({ reference })))
   const anchored = (row: ReferenceEvidence) => text.slice(row.start, row.end).join('') === row.excerpt
   if (open) {
     links.sort((a, b) => a.reference.end - b.reference.end)
