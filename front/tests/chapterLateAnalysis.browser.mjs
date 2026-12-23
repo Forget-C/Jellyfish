@@ -4,7 +4,7 @@ import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
 const { api, studio, origin, output, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-analysis-', port: 16142, apiPort: 17142,
-  env: { CANVAS_BROWSER_ANALYSIS_GATE: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
+  env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS_GATE: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
     { excerpt: '林渡走来，他坐下。', category: '剧情正文', keep: ['故事身份'],
       mentions: [{ excerpt: '林渡', kind: '姓名', name: '林渡' }],
       references: [{ excerpt: '他', role: '动作主体', targets: [1], certainty: '已确定',
@@ -12,7 +12,7 @@ const { api, studio, origin, output, browser, cleanup } = await chapterDeliveryR
     { excerpt: '？', category: '待定事项', question: '是否为标记？' },
   ] }) },
 })
-try {
+async function lateAnalysis() {
   const context = await browser.newContext()
   context.setDefaultTimeout(15000)
   await context.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
@@ -51,6 +51,46 @@ try {
   const position = () => editor.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd, el.scrollTop])
   const before = await position()
   assert.ok(before[0] && before[3] > 0)
+  if (process.argv.includes('--withdrawn')) {
+    const controls = api + '/test/runtime-controls'
+    const subject = async (user, read_only = false) => {
+      const changed = await page.request.post(controls, { data: { subject: ['default', user], read_only } })
+      assert.ok(changed.ok())
+    }
+    const taskUrl = api + '/api/v1/film/tasks/' + task + '/result'
+    await subject('admin', true)
+    await writeFile(output + '/browser.ready', '')
+    const until = Date.now() + 10000
+    let result
+    do {
+      await next.waitForTimeout(100)
+      result = (await (await next.request.get(taskUrl)).json()).data
+      assert.ok(Date.now() < until, '未收到撤权终态')
+    } while (result.status === 'running')
+    assert.equal(result.error_code, 'task_access_denied')
+    assert.equal(await editor.inputValue(), text)
+    await subject('other')
+    assert.equal((await next.request.get(taskUrl)).status(), 404)
+    const list = origin + '/projects/canvas-project?tab=chapters'
+    await next.goto(list)
+    await action(/新建章节/).click()
+    await next.getByRole('textbox', { name: '章节名称', exact: true }).fill('停稿')
+    await editor.fill('另一人的同名输入。')
+    await next.getByText(/已暂存到本浏览器/).waitFor()
+    await next.goto(list + '&newDraft=' + id + '&sourceTask=' + task)
+    await next.getByText('任务不可用或不属于当前稿，请返回章节列表').waitFor()
+    assert.equal(await editor.count(), 0)
+    assert.doesNotMatch(await next.locator('body').innerText(), /接管后继续写|另一人的同名输入/)
+    await subject('admin')
+    await page.close()
+    await next.goto(list)
+    await action(/新建章节/).click()
+    await action('续写 · 停稿').click()
+    assert.equal(await editor.inputValue(), text)
+    assert.equal((await next.request.get(studio + '/chapters/' + id)).status(), 404)
+    assert.equal((await (await next.request.get(controls)).json()).analysis_calls.length, 1)
+    return
+  }
   await writeFile(output + '/browser.ready', '')
   await action('查看旧分析').waitFor()
   assert.deepEqual(await position(), before)
@@ -72,6 +112,10 @@ try {
   assert.ok(!read.understanding?.analyzed)
   assert.equal((await (await page.request.get(chapter + '/history')).json()).data.length, 1)
   assert.equal((await (await page.request.get(api + '/test/runtime-controls')).json()).analysis_calls.length, 1)
+}
+
+try {
+  await lateAnalysis()
 } finally {
   await cleanup()
 }

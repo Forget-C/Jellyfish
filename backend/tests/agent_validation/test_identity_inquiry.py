@@ -134,7 +134,10 @@ def check_inquiry(mode, *, mysql=False, handler=provider):
         if mode == 'withdrawn':
             task = execute(client, launch(interrupt='withdrawn'), accepted)
             assert task['error_code'] == 'task_access_denied', task
+            assert task['task_id'] == task_id and task['status'] == 'failed'
             assert len(receipts) == 2 and read() == before
+            assert sum(stage['requests'] for stage in task['usage']['stages'].values()) == 2
+            assert note not in str(receipts)
             return
         task = execute(client, launch(), accepted)
         if mode in ('changed', 'manual', 'explanation'):

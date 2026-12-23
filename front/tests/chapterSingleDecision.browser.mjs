@@ -11,7 +11,7 @@ const references = [['他', 1, 0], ['他', 2, 1], ['扶住桌子', 1, 0]].map(([
 }))
 const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-reference-reading-', port: 15132, apiPort: 18132,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 try {
@@ -70,11 +70,30 @@ try {
   const action = row('扶住桌子 · 林渡')
   await action.getByText('查看依据与反证').click()
   await action.getByLabel('仅此处指向').selectOption({ label: '老王' })
+  // 原人只读时提交不得写入，恢复资格后按原请求核实，不重做分析。
+  const authorize = async read_only => {
+    const changed = await page.request.post(api + '/test/runtime-controls', {
+      data: { subject: ['default', 'admin'], read_only },
+    })
+    assert.ok(changed.ok())
+  }
+  await authorize(true)
+  const denied = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
+  await button('创建并继续').click()
+  const refusal = await denied
+  assert.equal(refusal.status(), 403)
+  const requested = refusal.request().postDataJSON()
+  assert.equal((await page.request.get(studio + '/chapters/' + requested.id)).status(), 404)
+  await authorize(false)
+  await page.goto(url + '&newDraft=' + requested.id)
+  await button('核实创建结果').click()
+  await page.getByText('未查到创建回执，请重新创建。').waitFor()
   const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
   await button('创建并继续').click()
   const response = await created
   assert.equal(response.status(), 201, await response.text())
   const chapter = (await response.json()).data
+  assert.equal(chapter.id, requested.id)
   const saved = await send(studio + '/chapters/' + chapter.id)
   assert.equal(saved.raw_text, raw)
   assert.equal(saved.source_explanations.length, 0)

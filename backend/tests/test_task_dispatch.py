@@ -103,7 +103,7 @@ async def test_tool_feedback_requires_another_grant(chapter_task_client, change,
             thread.join()
 
 
-@pytest.mark.parametrize("change", ["allowed", "no_story", "revoke", "changed", "final_revoke", "temporary"])
+@pytest.mark.parametrize("change", ["allowed", "no_story", "revoke", "changed", "disabled", "final_revoke", "temporary"])
 async def test_chapter_summary_from_worker_scope(chapter_task_client, monkeypatch, change):
     """公开受理、实际 Worker、身份辨识工具和受控提供方共用任务的项目范围。"""
     from tests.agent_validation.test_identity_clues import lookup
@@ -131,6 +131,9 @@ async def test_chapter_summary_from_worker_scope(chapter_task_client, monkeypatc
     def after_lookup(_):
         if change == "revoke":
             policy.level = ProjectAccess.NONE
+        if change == "disabled":
+            disable = client.patch('/api/v1/llm/providers/' + client.provider_id, json={"status": "disabled"})
+            asyncio.run_coroutine_threadsafe(disable, loop).result(timeout=5).raise_for_status()
         if change == "changed":
             save = save_chapter(client, "/api/v1/studio/chapters/other", json={"summary": "医生退休了。"})
             asyncio.run_coroutine_threadsafe(save, loop).result(timeout=5).raise_for_status()
@@ -154,6 +157,7 @@ async def test_chapter_summary_from_worker_scope(chapter_task_client, monkeypatc
             source.raise_for_status()
             saved = await save_chapter(client, client.chapter_path, json={'raw_text': '医生来了。'})
             saved.raise_for_status()
+            before = (await client.get(client.chapter_path)).raise_for_status().json()['data']
             accepted = await client.post(client.chapter_path + '/analysis/tasks', json=dict(
                 request_id='clue', scope='identity_reading', basis_version=saved.json()['data']['basis_version']))
             accepted.raise_for_status()
@@ -166,9 +170,12 @@ async def test_chapter_summary_from_worker_scope(chapter_task_client, monkeypatc
                 assert '无权访问' in receipts[1]['request']['messages'][-1]['content']
             else:
                 assert note in receipts[1]['request']['messages'][-1]['content']
-            if change in ("revoke", "changed"):
+            if change in ("revoke", "changed", "disabled"):
                 assert len(receipts) == 2, str(result)
-                assert result["error_code"] == ("task_access_denied" if change == "revoke" else "directing_output_invalid")
+                assert result["error_code"] == {
+                    "revoke": "task_access_denied", "changed": "directing_output_invalid", "disabled": "chapter_model_changed",
+                }[change]
+                assert (await client.get(client.chapter_path)).raise_for_status().json()['data'] == before
             else:
                 assert len(receipts) == 3
                 if change == "temporary":
