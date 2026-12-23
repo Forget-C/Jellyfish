@@ -105,3 +105,37 @@ async def test_reseed_preserves_provider_credentials_and_protects_system_content
             assert denied.value.status_code == 403
     finally:
         await bind.dispose()
+
+
+async def test_template_replacement_waits_for_rollback(engine):
+    """同租户旧选择回滚前，另一个事务不能提交新的默认模板。"""
+    import pytest
+    from tests.test_tenant_access import access
+
+    if engine.name != "mysql":
+        await engine.dispose()
+        pytest.skip("需要 MySQL 行锁")
+    owner = access(engine, uuid4().hex)
+    category = "actor_image"
+
+    def body(name):
+        return PromptTemplateCreate(category=category, name=name, content="body", is_default=True)
+
+    try:
+        async with owner.session() as first, owner.session() as second:
+            await create_template(first, body("原始"))
+            await first.commit()
+            await create_template(first, body("放弃"))
+            waiting = asyncio.create_task(create_template(second, body("后到")))
+            try:
+                done, _ = await asyncio.wait([waiting], timeout=.15)
+                assert not done
+            finally:
+                await first.rollback()
+            await asyncio.wait_for(waiting, timeout=5)
+            await second.commit()
+        async with owner.session() as db:
+            rows = await db.scalars(select(PromptTemplate).where(PromptTemplate.category == category))
+            assert {row.name: row.is_default for row in rows} == {"原始": False, "后到": True}
+    finally:
+        await engine.dispose()
