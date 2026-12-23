@@ -1,17 +1,9 @@
 {
   "title": "System Settings",
-  "nickname": "Nickname",
-  "role": "Role",
-  "save": "Save",
-  "updated": "Basic info updated (demo).",
-  "roleOptions": {
-    "admin": "Administrator",
-    "operator": "Operator",
-    "guest": "Guest"
-  },
-  "validation": {
-    "nicknameRequired": "Please input nickname",
-    "roleRequired": "Please select role"
-  }
+  "currentUser": "Current user",
+  "admin": "Administrator",
+  "member": "Member",
+  "loading": "Verifying identity…",
+  "unknown": "Unable to verify identity",
+  "retry": "Retry"
 }
-

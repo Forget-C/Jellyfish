@@ -64,6 +64,7 @@ export type { ApiResponse_ChatSessionSnapshot_ } from './models/ApiResponse_Chat
 export type { ApiResponse_ChatTurnReceipt_ } from './models/ApiResponse_ChatTurnReceipt_';
 export type { ApiResponse_CommonNeighbors_ } from './models/ApiResponse_CommonNeighbors_';
 export type { ApiResponse_CrossSceneOverview_ } from './models/ApiResponse_CrossSceneOverview_';
+export type { ApiResponse_CurrentUser_ } from './models/ApiResponse_CurrentUser_';
 export type { ApiResponse_dict_ } from './models/ApiResponse_dict_';
 export type { ApiResponse_dict_str__Any__ } from './models/ApiResponse_dict_str__Any__';
 export type { ApiResponse_DirectRelations_ } from './models/ApiResponse_DirectRelations_';
@@ -409,6 +410,7 @@ export type { CrossSceneAdoption } from './models/CrossSceneAdoption';
 export type { CrossSceneDecision } from './models/CrossSceneDecision';
 export type { CrossSceneItem } from './models/CrossSceneItem';
 export type { CrossSceneOverview } from './models/CrossSceneOverview';
+export type { CurrentUser } from './models/CurrentUser';
 export type { DecisionRef } from './models/DecisionRef';
 export type { DeleteCardEdit } from './models/DeleteCardEdit';
 export type { DeliveredArtifact } from './models/DeliveredArtifact';
@@ -870,3 +872,4 @@ export { StudioStoryIdentitiesService } from './services/StudioStoryIdentitiesSe
 export { StudioStoryRelationsService } from './services/StudioStoryRelationsService';
 export { StudioStorySplitsService } from './services/StudioStorySplitsService';
 export { TextService } from './services/TextService';
+export { UsersService } from './services/UsersService';

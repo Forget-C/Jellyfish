@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { Avatar, Button, ConfigProvider, Dropdown } from 'antd'
+import { Alert, Avatar, Button, ConfigProvider, Dropdown } from 'antd'
 import { CheckOutlined, UserOutlined } from '@ant-design/icons'
 import { Link, Outlet, useLocation, useMatches, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import brandLogo from '../../logo.svg'
+import { useCurrentUser } from '../store/useCurrentUser'
 import { appearances, useAppStore } from '../store/useAppStore'
 import { TaskCenter } from '../pages/aiStudio/components/TaskCenter'
 import { TaskRuntimeProvider } from '../pages/aiStudio/components/TaskRuntimeProvider'
@@ -25,11 +26,11 @@ const ordinaryPageTheme = {
 
 /** 普通路由的导航与主题在独立画布之外应用。 */
 function OrdinaryLayout() {
+  const identity = useCurrentUser()
   const { t, i18n } = useTranslation('layout')
   const { pathname, search } = useLocation()
   const projectId = useMatches().find(match => match.id === 'project-navigation')?.params.projectId
   const navigate = useNavigate()
-  const user = useAppStore(state => state.user)
   const language = i18n.resolvedLanguage ?? 'zh-CN'
   const appearance = useAppStore(state => state.appearance)
   const setAppearance = useAppStore(state => state.setAppearance)
@@ -80,7 +81,7 @@ function OrdinaryLayout() {
         <div className="app-global-actions">
           <TaskCenter />
           <Dropdown classNames={{ root: "app-context-menu" }} trigger={['click']} placement="bottomRight" autoFocus open={accountOpen} onOpenChange={setAccountOpen} menu={{ selectable: true, selectedKeys: [language, appearance], onClick: () => setAccountOpen(false), items: [
-            { key: 'user', label: `${user.name} · ${t(`settings:roleOptions.${user.role}`)}`, disabled: true },
+            { key: 'user', label: identity.failed ? `${identity.label} · ${t('settings:retry')}` : identity.label, disabled: !identity.failed, onClick: identity.retry },
             { key: 'settings', label: t('user.profile'), onClick: () => navigate('/settings') },
             { type: 'divider' },
             { type: 'group', key: 'appearance', label: t('appearance.label'), children: appearances.map(value => ({
@@ -113,9 +114,20 @@ function OrdinaryLayout() {
   </ConfigProvider>
 }
 
+/** 独立画布没有账户菜单，身份异常时单独提供重试。 */
+function StandaloneCanvas() {
+  const { t } = useTranslation('settings')
+  const { label, failed, retry } = useCurrentUser()
+  return <>
+    <Outlet />
+    {failed && <Alert className="app-identity-warning" type="warning" title={label}
+      action={<Button size="small" onClick={retry}>{t('retry')}</Button>} />}
+  </>
+}
+
 /** 路由切换时保留同一个任务运行时，包括进出独立画布。 */
 export default function MainLayout() {
   const { pathname } = useLocation()
   const standaloneCanvas = /^(?:\/projects\/[^/]+\/chapters\/[^/]+)?\/canvases\/[^/]+\/?$/.test(pathname) || /^\/projects\/[^/]+\/chapters\/[^/]+\/sequences\/[^/]+(?:\/canvas-workbench)?\/?$/.test(pathname)
-  return <TaskRuntimeProvider>{standaloneCanvas ? <Outlet /> : <OrdinaryLayout />}</TaskRuntimeProvider>
+  return <TaskRuntimeProvider>{standaloneCanvas ? <StandaloneCanvas /> : <OrdinaryLayout />}</TaskRuntimeProvider>
 }
