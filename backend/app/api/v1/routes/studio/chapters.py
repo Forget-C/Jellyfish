@@ -138,7 +138,7 @@ async def create_chapter(
     access: StoryAccess = Depends(story_access),
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
-    project = await require_project(db, body.project_id, "create", lock=True, missing_status=400)
+    project = await require_project(db, body.project_id, "create", lock=True)
     if "project_instance_id" in body.model_fields_set and project.draft_instance_id != body.project_instance_id:
         raise HTTPException(409, "原项目已删除，请重新打开新建稿")
     try:

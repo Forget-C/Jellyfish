@@ -14,8 +14,8 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
 
 async def upgrade(client):
     from app.services.generation_canvas.retirement_upgrade import protect_retired_writes
-    async with client.canvas_sessions.begin() as db:
-        await db.run_sync(lambda session: protect_retired_writes(session.connection()))
+    async with client.canvas_sessions.kw['bind'].begin() as connection:
+        await connection.run_sync(protect_retired_writes)
 
 
 @pytest.mark.asyncio
@@ -176,8 +176,8 @@ async def test_upgrade_retains_unaffected_groups_and_history(canvas_client):
 
 async def manual_upgrade(client):
     from app.services.generation_canvas.retirement_upgrade import upgrade_manual_acceptance
-    async with client.canvas_sessions.begin() as db:
-        await db.run_sync(lambda session: upgrade_manual_acceptance(session.connection()))
+    async with client.canvas_sessions.kw['bind'].begin() as connection:
+        await connection.run_sync(upgrade_manual_acceptance)
 
 
 @pytest.mark.asyncio
@@ -273,13 +273,16 @@ async def test_manual_upgrade_checks_frozen_writes_after_document_has_changed(ca
 
 @pytest.mark.asyncio
 async def test_manual_upgrade_defers_approved_generation_and_expires_unaccepted_preview(canvas_client):
-    from app.models.approval import ApprovalRequest
+    from app.models.approval import ApprovalRequest, ApprovalSubject
     from app.models.canvas_generation_approval import CanvasGenerationApproval
 
     client = canvas_client
     canvas = (await client.post('/canvases', json={'name': '生成审批'})).raise_for_status().json()['data']
     key = canvas['id']
     async with client.canvas_sessions.begin() as db:
+        db.add(ApprovalSubject(id='subject', scope_key='canvas', scope_kind='canvas', scope_id=key,
+                               object_type='generation', object_id='gen'))
+        await db.flush()
         for state in ('approved', 'pending'):
             db.add(ApprovalRequest(id=state, subject_id='subject', version='1', submission_key=state,
                                    submission_hash='hash', applicant_id='a', snapshot_ref='preview',

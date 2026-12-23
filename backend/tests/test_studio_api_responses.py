@@ -153,8 +153,8 @@ async def test_create_chapter_missing_project_returns_api_response(studio_client
         },
     )
 
-    assert response.status_code == 400
-    assert response.json() == {"code": 400, "message": "Project not found", "data": None, "meta": None}
+    assert response.status_code == 404
+    assert response.json() == {"code": 404, "message": "项目不存在", "data": None, "meta": None}
 
 
 @pytest.mark.asyncio

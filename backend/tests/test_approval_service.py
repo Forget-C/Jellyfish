@@ -193,3 +193,15 @@ async def test_mysql_concurrent_replay_and_version_supersession():
             assert expired.value.code == 'superseded'
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_approval_read_requires_bound_session(tmp_path):
+    from app.core.permissions import PermissionUnavailable
+    from tests.directing.test_store import database as unbound_database
+
+    access = ApprovalAccess(scope=ApprovalScope(kind='workspace', id='warehouse'),
+                            actor_id='manager', permissions={'read'})
+    async with unbound_database(tmp_path) as sessions, sessions() as db:
+        with pytest.raises(PermissionUnavailable):
+            await ApprovalService(db).read(access, 'unknown')

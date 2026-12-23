@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
+from app.core.permissions import PermissionUnavailable
 from app.core.tenant_access import TenantAsyncSession, request_initiator
 from app.models.approval import ApprovalDecision, ApprovalRequest, ApprovalSubject
 
@@ -131,6 +132,8 @@ class ApprovalService:
     """按可信资源授权读写审批；外层业务事务负责提交或回滚。"""
 
     def __init__(self, db: TenantAsyncSession):
+        if not isinstance(db, TenantAsyncSession):
+            raise PermissionUnavailable
         self.db = db
 
     async def require_initiator(self, request_id: str) -> None:
