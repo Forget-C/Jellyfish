@@ -7,7 +7,7 @@ import json
 
 from fastapi import HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.services.chapters.reference_support import retain_support
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
@@ -601,6 +601,17 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     await archive(db, chapter, previous, restored_from=record_id, decision=decision, initiators=initiators)
     from app.services.task_service import TaskService
     await TaskService(db).invalidate_source(chapter)
+
+
+async def remove_chapter(db, chapter):
+    """在父行仍能核定归属时清除从属记录，避免未启用外键级联的库留下孤儿。"""
+    from app.services.studio.task_retirement import retire_chapter_tasks
+    await retire_chapter_tasks(db, chapter)
+    for child in (ChapterSaveReceipt, ChapterHistory):
+        await db.execute(delete(child).where(child.chapter_id == chapter.id)
+                         .execution_options(synchronize_session=False))
+    await db.delete(chapter)
+    await db.flush()
 
 
 def fingerprint(body) -> str:

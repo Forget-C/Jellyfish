@@ -1,9 +1,10 @@
 """在删除原目标的同一事务切断历史任务，编号可复用，旧授权不可复用。"""
 
-from sqlalchemy import and_, or_, update
+from sqlalchemy import and_, literal, or_, select, update
 
 from app.models.task import Task
-from app.services.studio.asset_task_access import ANALYSIS_TARGETS
+from app.services.studio.asset_task_access import ANALYSIS_TARGETS, SLOT_TARGETS
+from app.services.studio.entity_specs import entity_spec
 
 
 async def retire_tasks(db, condition):
@@ -11,6 +12,23 @@ async def retire_tasks(db, condition):
     await db.execute(update(Task).where(condition, Task.target_removed.is_(False))
                      .values(target_removed=True, updated_at=Task.updated_at)
                      .execution_options(synchronize_session=False))
+
+
+async def retire_project_tasks(db, project_id):
+    """旧任务可能只记录了资产，必须在项目级联删除前按实际父链核对。"""
+    legacy_targets = []
+    for target, kind in SLOT_TARGETS.items():
+        model = entity_spec(kind).model
+        parents = select(model.id).where(model.project_id == project_id)
+        legacy_targets.append(and_(Task.target_type == target,
+                                   Task.input_snapshot["target_parent_id"].as_string().in_(parents)))
+    for target, kind in ANALYSIS_TARGETS.items():
+        model = entity_spec(kind).model
+        ids = select(literal(f"{kind}_image:") + model.id).where(model.project_id == project_id)
+        legacy_targets.append(and_(Task.target_type == target, Task.target_id.in_(ids)))
+    await retire_tasks(db, or_(Task.project_id == project_id, and_(
+        Task.project_id.is_(None), Task.is_legacy.is_(True), or_(*legacy_targets),
+    )))
 
 
 async def retire_asset_tasks(db, kind, asset_id, slot_id=None):

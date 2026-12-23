@@ -268,6 +268,7 @@ __all__ = [
 class ChapterHistory(Base, TimestampMixin):
     """只追加的章节正式内容，按自增序号区分同秒保存。"""
     __tablename__ = "chapter_history"
+    __table_args__ = {"sqlite_autoincrement": True}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey("chapters.id", ondelete="CASCADE"), index=True)

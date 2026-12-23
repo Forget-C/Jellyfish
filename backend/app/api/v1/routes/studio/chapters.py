@@ -234,10 +234,7 @@ async def delete_chapter(
 ) -> ApiResponse[None]:
     if await db.get(Chapter, chapter_id) is not None:
         chapter = await require_chapter(db, chapter_id, "delete", lock=True)
-        from app.services.studio.task_retirement import retire_chapter_tasks
-        await retire_chapter_tasks(db, chapter)
-        await db.delete(chapter)
-        await db.flush()
+        await history.remove_chapter(db, chapter)
     return empty_response()
 
 
