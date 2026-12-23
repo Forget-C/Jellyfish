@@ -53,6 +53,7 @@ sessions = async_sessionmaker(engine, expire_on_commit=False)
 storyboard_video_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE')
 storyboard_design_stacks = os.environ.get('CANVAS_BROWSER_STORYBOARD_DESIGN_STACKS') == '1'
 storyboard_planning_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_PLANNING') == '1'
+worker_tick = asyncio.Lock()
 control = {'release': 0, 'release_for': {}, 'fail_next': False, 'calls': [], 'stream_connections': 0, 'disconnect_epoch': 0, 'duplicate_next': False, 'check_release': False, 'check_calls': []}
 if os.getenv('CANVAS_TEST_SCALE'):
     from sqlalchemy import event
@@ -1217,6 +1218,10 @@ async def read_control():
 
 @app.post('/test/runtime-controls')
 async def set_control(body: dict = Body(...)):
+    if 'pause_worker' in body:
+        # 暂停应答前等待当前领取轮次结束，避免随后提交的任务被这轮取走。不等待已启动的执行任务。
+        async with worker_tick:
+            control['pause_worker'] = body['pause_worker']
     if os.getenv('CHAPTER_IDENTITY_TEST') and 'subject' in body:
         control['subject'] = body['subject']
         control['denied_projects'] = body.get('denied_projects', [])
@@ -1241,7 +1246,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('sample_analysis', 'revised_sample', 'probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('sample_analysis', 'revised_sample', 'probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
@@ -1488,8 +1493,9 @@ async def lifespan(_app):
                 async with sessions.begin() as db:
                     await TaskService(db).interrupt_previous_workers(worker_id=worker.worker_id)
                 control['restarts'] = control.get('restarts', 0) + 1
-            if not control.get("pause_worker"):
-                await worker.tick()
+            async with worker_tick:
+                if not control.get("pause_worker"):
+                    await worker.tick()
             await asyncio.sleep(.05)
     runner = asyncio.create_task(tick())
     def report_worker_failure(future):
