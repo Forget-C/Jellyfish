@@ -335,6 +335,14 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                 if action == 'opinion':
                     answer['opinion'] = '请让两人靠窗交谈。'
                 answer_path = chat + f'/turns/{task_id}/answer'
+                if scenario == 'agree':
+                    from tests.directing.test_access import Team, ProjectAccess
+                    team = Team()
+                    async with client_for(sessions, overrides=team.overrides()) as other:
+                        assert (await other.post(answer_path, json=answer)).status_code == 409
+                        team.user = 'admin'
+                        team.access = ProjectAccess.READ
+                        assert (await other.post(answer_path, json=answer)).status_code == 403
                 assert (await client.post(answer_path, json={**answer, 'draft_revision': 'stale'})).status_code == 409
                 assert (await client.post(chat + '/turns/another-task/answer', json=answer)).status_code == 404
                 assert (await client.post(chat + '/turns', json={'text': 'arbitrary message'})).status_code == 405

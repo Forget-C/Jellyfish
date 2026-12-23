@@ -653,6 +653,7 @@ class TaskService:
         row = await self._operation_root(command.task_id)
         if not row or row.target_id != chapter.id or row.project_id != chapter.project_id:
             raise HTTPException(409, '事项已失效')
+        require_task_initiator(self.db, row)
         state = row.storyboard_interaction or {}
         # 受理回执记录决定生效时的状态，后续领取和交付不改变原回执。
         stop_reasons = {'stop': '保留可用成果并结束', 'reject': '已拒绝追加，停止分析',
@@ -737,6 +738,7 @@ class TaskService:
         row = await self._lock(task_id)
         if row is None:
             raise HTTPException(404, 'Chat session not found')
+        require_task_initiator(self.db, row)
         state = row.storyboard_interaction or {}
         answers = state.get('answers', {})
         answer = command.model_dump(mode='json', exclude={'feedback_id'})

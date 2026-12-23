@@ -8,6 +8,7 @@ from pydantic import SkipValidation, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.contracts.generation import GenerationSubmitRequest
+from app.api.tenant import get_tenant_db
 from app.dependencies import get_db
 from app.models.experiment_sessions import ExperimentSession
 from app.models.generation_canvas import GenerationCanvas
@@ -107,7 +108,8 @@ async def bound_media_receipt(kind: ChatSessionKind, session_id: str, db: Databa
 
 @router.post('/{kind}/{session_id}/turns/{turn_id}/answer', operation_id='chat_bound_answer',
              response_model=ApiResponse[ChatTurnReceipt], status_code=202)
-async def answer_bound_turn(kind: ChatSessionKind, session_id: str, turn_id: str, body: Answer, db: Database,
+async def answer_bound_turn(kind: ChatSessionKind, session_id: str, turn_id: str, body: Answer,
+                            db: Annotated[AsyncSession, Depends(get_tenant_db, scope="function")],
                             conversation_generation: ConversationGenerationHeader = 0):
     """Admit an answer to a question in the bound session."""
     owner = await typed_session_owner(db, kind, session_id)

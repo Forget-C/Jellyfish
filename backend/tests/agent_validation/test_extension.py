@@ -1,10 +1,11 @@
+import asyncio
 import json
 import pytest
 from uuid import uuid4
 
 from tests.simplification_baseline import wait_for, workload
 from app.services.chapters.source_agent import extension_plan
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, reject_other_creator
 from .handover import candidate, inputs
 from .test_first_read import call
 
@@ -30,7 +31,7 @@ def test_evidence_then_extend(mode):
     if mode == 'empty':
         rounds[0] = ([call('empty', query='不存在')], 'tool_calls')
     with workload(iter(rounds), worker_env=env, provider_handler=provider,
-                  variant='C', candidate_requests=3) as (client, _, receipts, launch):
+                  variant='C', candidate_requests=3) as (client, database, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -70,6 +71,10 @@ def test_evidence_then_extend(mode):
             assert pending['increments'] == [dict(scope='operation', resource='requests', amount=1)]
             assert pending['cost'] is None and pending['evidence'] and len(receipts) == 1
             decision = dict(task_id=key, question_id=pending['id'], action='extend', amount=1)
+            if mode == "deliver":
+                asyncio.run(reject_other_creator(database, endpoint, decision=decision))
+                assert len(receipts) == 1
+                assert get(path + '/result')['result']['pending'] == pending
             client.post(endpoint, json=dict(request_id=str(uuid4()), decision=decision)).raise_for_status()
         wait_for(worker, lambda: get(path + '/status')['stage'] in ('awaiting_source_answer', 'finished'))
         result = get(path + '/result')['result']

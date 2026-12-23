@@ -812,6 +812,10 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         selected = [scene for scene in selected if scene.id in body.scene_ids]
     if not selected:
         raise HTTPException(422, '请至少选择一个场次')
+    # 无任务的等待也属于个人授权。换窗口或换请求号都不能接管原决定。
+    for scene in selected:
+        if scene.id in row.waiting_by_scene:
+            verify_receipt(db, row, f"waiting:{scene.id}")
     tasks = dict(row.task_ids or {})
     link = body.continuity
     if link and (not body.scene_id or body.retry_task_id or selected[0].predecessor_id != link.scene_id):
@@ -921,6 +925,8 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             tasks[scene.id] = task.id
             waiting.discard(scene.id)
         previous = row.waiting_by_scene
+        for scene_id in waiting.difference(previous):
+            record_initiator(db, row, f"waiting:{scene_id}")
         row.waiting_authorizations = {scene.id: previous.get(scene.id) or _authorization(draft, scene, model_basis, clues)
                                       for scene in draft.scenes if scene.id in waiting}
         row.record_action()
@@ -984,6 +990,13 @@ async def start_waiting(db, project_id, row, *, confirmed_scene=None, confirmed_
             continue
         snapshot = authorized[scene.id]
         if snapshot['basis'] != _dependent_basis(draft, scene) or not snapshot.get('model_execution_basis'):
+            continue
+        # 其他人的前场交付或编辑只能保留等待，不得借其会话受理。
+        owner = (row.receipt_initiators or {}).get(f"waiting:{scene.id}")
+        if not owner:
+            continue
+        if owner != request_initiator(db):
+            waiting[scene.id] = snapshot
             continue
         # 同一次检查按完整执行依据复核，已失效的接入也不能留给更远的后场。
         basis = ModelExecutionBasis.model_validate(snapshot['model_execution_basis'])
