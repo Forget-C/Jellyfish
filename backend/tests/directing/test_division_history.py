@@ -18,7 +18,7 @@ async def test_history_pagination_and_frozen_detail(tmp_path):
         async with sessions.begin() as db:
             await setup_two(DivisionService(db, 'p1'))
             before = await DivisionService(db, 'p1').list_sequences('ch1')
-            db.add(Task(id='pending', project_id='p1', target_type='directing_chapter', target_id='ch1',
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id='pending', project_id='p1', target_type='directing_chapter', target_id='ch1',
                 kind='directing_divide', status='running', progress=30, input_snapshot={'secret': 'hidden'}))
             await db.flush()
             history = DivisionHistoryService(db, 'p1')
@@ -70,12 +70,12 @@ async def test_analysis_detail_redacts_and_reports_incomplete_history(tmp_path):
             snapshot = {'provider_key': 'PRIVATE', 'run_args': {
                 'script_text': chapter.raw_text, 'source_version': chapter.source_version,
                 'division_baseline': {row.id: row.version for row in chapter.sequences}}}
-            db.add_all([Task(id='new', project_id='p1', target_type='directing_chapter', target_id='ch1',
+            db.add_all([Task(initiator_user_id="admin", tenant_id="default", id='new', project_id='p1', target_type='directing_chapter', target_id='ch1',
                 kind='directing_divide', status='succeeded', input_snapshot=snapshot,
                 result={'scenes': [{'title': '完整方案', 'excerpt': chapter.raw_text, 'purpose': '交谈'}]}),
-                Task(id='incomplete', project_id='p1', target_type='directing_chapter', target_id='ch1',
+                Task(initiator_user_id="admin", tenant_id="default", id='incomplete', project_id='p1', target_type='directing_chapter', target_id='ch1',
                     kind='directing_divide', status='succeeded', input_snapshot={}, result={'invalid': 'PRIVATE'}),
-                Task(id='failed', project_id='p1', target_type='directing_chapter', target_id='ch1',
+                Task(initiator_user_id="admin", tenant_id="default", id='failed', project_id='p1', target_type='directing_chapter', target_id='ch1',
                     kind='directing_divide', status='failed', error_message='PRIVATE')])
             await db.flush()
             history = DivisionHistoryService(db, 'p1')

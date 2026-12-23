@@ -189,7 +189,7 @@ async def test_canvas_reset_discards_paused_work_after_independent_generation_fi
                                          request_digest='queued', command={'text': '排队中的下一条'}),
             CanvasAssistantPreview(id='old-preview', canvas_id=canvas_id, source_id='waiting',
                                    model_id='canvas-text', basis='old', draft=False, snapshot={}),
-            Task(id='independent-generation', kind='canvas_media', target_type='canvas_processor', status='running',
+            Task(initiator_user_id="admin", tenant_id="default", id='independent-generation', kind='canvas_media', target_type='canvas_processor', status='running',
                  input_snapshot={'canvas_id': canvas_id}),
         ])
     refused = await canvas_client.post(session + '/reset')

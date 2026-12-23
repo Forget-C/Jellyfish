@@ -22,7 +22,7 @@ async def test_product_reassessment_keeps_fixed_evidence(runtime, image_storage)
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
         model.category, model.name, model.params = 'image', 'image-model', {}
-        db.add(Provider(id='vision-provider', provider_key='aliyun_bailian', name='aliyun_bailian',
+        db.add(Provider(tenant_id="default", id='vision-provider', provider_key='aliyun_bailian', name='aliyun_bailian',
                         api_key='vision-key', base_url='https://vision.test/v1'))
         await db.flush()
         db.add(Model(id='vision', name='qwen3-vl-plus', provider_id='vision-provider', category='text'))

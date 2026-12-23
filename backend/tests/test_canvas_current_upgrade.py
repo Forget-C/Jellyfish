@@ -14,9 +14,9 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 async def upgrade(runtime):
     def run(db):
-        with Operations.context(MigrationContext.configure(db.connection())):
+        with Operations.context(MigrationContext.configure(db)):
             runpy.run_path(str(Path(__file__).parents[1] / 'alembic/versions/102f9e98e9cf_current_acceptance.py'))['upgrade']()
-    async with runtime.sessions.begin() as db:
+    async with runtime.sessions.kw["bind"].begin() as db:
         await db.run_sync(run)
     return (await runtime.client.get(runtime.url)).raise_for_status().json()['data']
 
@@ -30,7 +30,7 @@ async def test_remove_only_duration_check_settings(runtime):
             {'id': 'mix', 'type': 'review.check', 'enabled_categories': ['P01', 'P06'],
              'check_model_id': runtime.model_id, 'disabled_items': ['P06:a:b', 'P01:a:b'],
              'scope_notes': {'P06:a:b': '时长', 'P01:a:b': '保留'}}]}
-        db.add(Task(id='accepted', kind='canvas_check', status='running', input_snapshot={'canvas_id': runtime.canvas_id}))
+        db.add(Task(initiator_user_id="admin", tenant_id="default", id='accepted', kind='canvas_check', status='running', input_snapshot={'canvas_id': runtime.canvas_id}))
     with pytest.raises(RuntimeError, match='accepted'):
         await upgrade(runtime)
     async with runtime.sessions.begin() as db:

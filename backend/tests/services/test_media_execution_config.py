@@ -10,7 +10,8 @@ import pytest
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 from sqlalchemy import event, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
+from tests.support.tenant import business_sessions
 
 from app.core.contracts.generation import GenerationCommand
 from app.core.db import Base
@@ -35,7 +36,7 @@ async def media_database():
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     try:
-        yield engine, async_sessionmaker(engine, expire_on_commit=False)
+        yield engine, await business_sessions(engine)
     finally:
         await engine.dispose()
 

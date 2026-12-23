@@ -26,7 +26,7 @@ async def test_rework_requires_actual_edit_and_manual_regeneration(runtime, monk
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
         model.capability_profile = {'tool_calling': {'declaration': 'supported'}}
-        db.add(ModelSettings(id=1, default_text_model_id=model.id, default_check_model_id=model.id))
+        db.add(ModelSettings(tenant_id="default", id=1, default_text_model_id=model.id, default_check_model_id=model.id))
     client, url, doc = runtime.client, runtime.url, runtime.document
     target_id = 'v' if joint else 'm'
     check_id = runtime.model_id
@@ -36,7 +36,7 @@ async def test_rework_requires_actual_edit_and_manual_regeneration(runtime, monk
         check_id = 'vision'
         async with runtime.sessions.begin() as db:
             for key, provider in [('video', 'volcengine'), ('vision', 'aliyun_bailian')]:
-                db.add(Provider(id=key, provider_key=provider, name=key, api_key='test', base_url=f'https://{key}.test/v1'))
+                db.add(Provider(tenant_id="default", id=key, provider_key=provider, name=key, api_key='test', base_url=f'https://{key}.test/v1'))
             await db.flush()
             db.add(Model(id='video', name='doubao-seedance', provider_id='video', category='video'))
             db.add(Model(id='vision', name='qwen3-vl-plus', provider_id='vision', category='text'))

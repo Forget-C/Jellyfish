@@ -273,7 +273,7 @@ async def test_task_source_restores_request_and_blocks_unresolved_adoption(tmp_p
             db.add(Model(id='text-review', name='qwen-test', category='text', provider_id='provider1'))
             packet = deepcopy((await service.revision(review_id)).payload)
             packet['rows'][0]['verdict'] = 'revise'
-            db.add(Task(id='source-review', kind='directing_review', status='succeeded', project_id='p1', target_type='directing_sequence', target_id=sequence_id, input_snapshot={'run_args': {'packet': packet}}, result=packet))
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id='source-review', kind='directing_review', status='succeeded', project_id='p1', target_type='directing_sequence', target_id=sequence_id, input_snapshot={'run_args': {'packet': packet}}, result=packet))
         body = ReviewRevisionRequest(prompt_revision_id=prompt_id, review_source={'kind': 'task', 'id': 'source-review'},
                                      model_id='text-review', request_id='api-generate')
         async with sessions.begin() as db:

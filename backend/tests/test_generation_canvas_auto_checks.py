@@ -42,7 +42,7 @@ async def test_upgraded_canvas_never_dispatches_checks_on_delivery_or_retry(runt
     async with runtime.sessions.begin() as db:
         generation = await db.get(Model, runtime.model_id)
         generation.category, generation.name, generation.params = 'image', 'image-model', {}
-        db.add(Provider(id='vision-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='frozen-check-key', base_url='https://vision.test/v1'))
+        db.add(Provider(tenant_id="default", id='vision-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='frozen-check-key', base_url='https://vision.test/v1'))
         await db.flush()
         db.add(Model(id='vision', name='qwen3-vl-plus', provider_id='vision-provider', category='text'))
 
@@ -60,7 +60,7 @@ async def test_upgraded_canvas_never_dispatches_checks_on_delivery_or_retry(runt
     await save_canvas(client, url, document, 1)
     document['cards'][0]['acceptance_requirements'] = [{'id': 'style', 'content': '暖色风格'}]
     document['cards'][0]['automatic_check'] = {'enabled': True, 'check_model_id': 'vision'}
-    async with runtime.sessions.begin() as db:
+    async with runtime.maintenance.begin() as db:
         row = await db.get(GenerationCanvas, runtime.canvas_id)
         row.document = document
         await db.flush()

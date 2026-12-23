@@ -95,7 +95,7 @@ async def output(db, prompt_id, task_id="task1", file_id="video1"):
 @pytest.mark.parametrize("story", ["dialogue", "handover", "crowd"])
 async def test_persist_full_story_and_partial_cut(tmp_path, story):
     """三故事完成读写、同单元多 Take、局部采用和未采用素材并存。"""
-    async with database(tmp_path) as sessions:
+    async with scoped_database(tmp_path) as sessions:
         async with sessions.begin() as db:
             store, sequence_id, design_id, plan_id, prompts = await setup_story(db, story)
             await output(db, prompts[0])
@@ -133,7 +133,7 @@ async def test_persist_full_story_and_partial_cut(tmp_path, story):
 @pytest.mark.asyncio
 async def test_draft_cas_freeze_fork_and_project_isolation(tmp_path):
     """独立会话的过期版本失败，冻结版本不改写，派生保留旧真值。"""
-    async with database(tmp_path) as sessions:
+    async with scoped_database(tmp_path) as sessions:
         async with sessions.begin() as db:
             store = DirectingStore(db, "p1")
             sequence = await store.create_sequence(chapter_id="ch1", title="场次", position=0)
@@ -168,7 +168,7 @@ async def test_draft_cas_freeze_fork_and_project_isolation(tmp_path):
 @pytest.mark.asyncio
 async def test_invalid_plan_media_and_version_links_rollback(tmp_path):
     """错版、错类型和未知镜头不产生部分写入或文件使用残留。"""
-    async with database(tmp_path) as sessions:
+    async with scoped_database(tmp_path) as sessions:
         async with sessions.begin() as db:
             store, sequence_id, design_id, plan_id, prompts = await setup_story(db)
             original_count = await db.scalar(select(func.count()).select_from(DirectingRevision))
@@ -192,7 +192,7 @@ async def test_invalid_plan_media_and_version_links_rollback(tmp_path):
 @pytest.mark.asyncio
 async def test_review_versions_and_actual_duration(tmp_path):
     """持久化审稿严格对应冻结提示词；真实素材越界或错证据不可保存。"""
-    async with database(tmp_path) as sessions:
+    async with scoped_database(tmp_path) as sessions:
         async with sessions.begin() as db:
             store, sequence_id, design_id, plan_id, prompts = await setup_story(db)
             packet = review_sample()
@@ -223,7 +223,7 @@ async def test_review_versions_and_actual_duration(tmp_path):
 @pytest.mark.asyncio
 async def test_unconfirmed_sources_and_deleted_files_are_not_dependencies(tmp_path):
     """人工事实无需提取任务，但错原文版本、未确认设计和已删媒体被拒绝。"""
-    async with database(tmp_path) as sessions:
+    async with scoped_database(tmp_path) as sessions:
         async with sessions.begin() as db:
             store = DirectingStore(db, "p1")
             sequence = await store.create_sequence(chapter_id="ch1", title="场次", position=0)
@@ -248,7 +248,7 @@ async def test_unconfirmed_sources_and_deleted_files_are_not_dependencies(tmp_pa
 @pytest.mark.asyncio
 async def test_draft_reference_replacement_and_annotation_conflict(tmp_path):
     """只释放被修改草稿的引用；旧冻结参考和 Take 仍受保护。"""
-    async with database(tmp_path) as sessions:
+    async with scoped_database(tmp_path) as sessions:
         async with sessions.begin() as db:
             store, sequence_id, design_id, plan_id, prompts = await setup_story(db)
             data = deepcopy((await store.revision(plan_id)).payload)
@@ -276,7 +276,7 @@ async def test_planned_card_image_and_dialogue_keep_frozen_dependencies(tmp_path
     """预演图必须属于项目，落点引用镜头对白，派生修改不改变旧版。"""
     from app.services.studio.file_usages import upsert_file_usage
 
-    async with database(tmp_path) as sessions:
+    async with scoped_database(tmp_path) as sessions:
         async with sessions.begin() as db:
             store, sequence_id, design_id, _, _ = await setup_story(db)
             item = {'kind': 'planned', 'id': 'card1', 'design_revision_id': design_id, 'shot_id': 's2',
@@ -303,7 +303,7 @@ async def test_planned_card_image_and_dialogue_keep_frozen_dependencies(tmp_path
 @pytest.mark.asyncio
 async def test_scoped_display_numbers_survive_reordering_and_retries(tmp_path):
     """编号按单元分配且持久保存；读顺序、正文相同和重试不改变原身份。"""
-    async with database(tmp_path) as sessions:
+    async with scoped_database(tmp_path) as sessions:
         async with sessions.begin() as db:
             store, sequence_id, _, _, prompts = await setup_story(db)
             first = await store.read_revision(prompts[0])
@@ -333,7 +333,7 @@ async def test_reference_asset_origin_checked_only_when_saving(tmp_path):
     from app.core.contracts.directing import ProductionPlan
     from app.models.studio import Character, CharacterImage
 
-    async with database(tmp_path) as sessions:
+    async with scoped_database(tmp_path) as sessions:
         async with sessions.begin() as db:
             db.add_all([Character(id="role1", project_id="p1", name="哥哥", style="真人都市"),
                         Character(id="foreign-role", project_id="p2", name="其他角色", style="真人都市"),

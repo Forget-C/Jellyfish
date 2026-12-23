@@ -60,7 +60,7 @@ class Scene(StructuredAssetMixin, Base, TimestampMixin):
     """场景表。"""
 
     __tablename__ = "scenes"
-    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    tenant_id: Mapped[str] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="ID")
     name: Mapped[str] = mapped_column(String(255), nullable=False, comment="名称")
@@ -109,7 +109,7 @@ class Prop(StructuredAssetMixin, Base, TimestampMixin):
     """道具档案。"""
 
     __tablename__ = "props"
-    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    tenant_id: Mapped[str] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="ID")
     name: Mapped[str] = mapped_column(String(255), nullable=False, comment="名称")
@@ -158,7 +158,7 @@ class Costume(StructuredAssetMixin, Base, TimestampMixin):
     """服装档案。"""
 
     __tablename__ = "costumes"
-    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    tenant_id: Mapped[str] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="ID")
     name: Mapped[str] = mapped_column(String(255), nullable=False, comment="名称")
@@ -212,7 +212,7 @@ class Actor(StructuredAssetMixin, Base, TimestampMixin):
     """
 
     __tablename__ = "actors"
-    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    tenant_id: Mapped[str] = mapped_column(String(64))
 
     @hybrid_property
     def source_character_id(self) -> str | None:

@@ -58,6 +58,8 @@ def visible_file(db: TenantAsyncSession, projects: list[str]):
 
 async def file_condition(db):
     """受限会话内判断文件能否被取得。"""
-    if not isinstance(db, TenantAsyncSession) or db.access.principal.membership.is_tenant_admin:
+    if not isinstance(db, TenantAsyncSession):
+        raise ValueError("文件读取需要租户会话")
+    if db.access.principal.membership.is_tenant_admin:
         return true()
     return visible_file(db, await readable_projects(db))

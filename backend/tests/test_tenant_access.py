@@ -137,3 +137,15 @@ async def test_parallel_and_delayed_work_share_only_scope(engine):
             return asyncio.run_coroutine_threadsafe(work, loop).result(timeout=10)
 
         assert (await asyncio.to_thread(delayed, a)).id == first.id
+
+
+async def test_file_access_requires_bound_session(engine):
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from app.services.studio.file_access import file_condition
+    from app.services.studio.files import build_file_service
+
+    async with AsyncSession(engine) as db:
+        with pytest.raises(ValueError, match="租户"):
+            build_file_service(db)
+        with pytest.raises(ValueError, match="租户"):
+            await file_condition(db)

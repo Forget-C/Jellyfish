@@ -15,7 +15,7 @@ class ExperimentSession(Base, TimestampMixin):
     """按租户和创建人归属的实验室历史与聊天上下文。"""
 
     __tablename__ = "experiment_sessions"
-    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    tenant_id: Mapped[str] = mapped_column(String(64))
     owner_user_id: Mapped[str | None] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="会话 ID")

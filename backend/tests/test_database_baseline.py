@@ -112,8 +112,8 @@ def test_empty_database_is_migrated_and_seeded_without_replacing_user_data(tmp_p
             connection.exec_driver_sql("UPDATE model_settings SET api_timeout = 45 WHERE id = 1")
             connection.exec_driver_sql(
                 "INSERT INTO prompt_templates "
-                "(id, name, category, preview, content, variables, variable_defaults, created_at, updated_at, is_system, is_default, version) "
-                "VALUES ('user-template', 'User template', 'actor_image', '', 'Custom content', '[]', '{}', "
+                "(tenant_id, id, name, category, preview, content, variables, variable_defaults, created_at, updated_at, is_system, is_default, version) "
+                "VALUES ('default', 'user-template', 'User template', 'actor_image', '', 'Custom content', '[]', '{}', "
                 "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0, 1)"
             )
 

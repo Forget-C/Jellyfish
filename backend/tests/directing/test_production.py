@@ -51,7 +51,7 @@ async def test_apply_review_retries_return_original_revision_and_keep_decisions(
             service, sequence_id, _, _, review_id = await prepare(db)
             packet = (await service.read_revision(review_id)).content.model_dump(mode="json")
             packet["rows"][0]["verdict"] = "revise"
-            db.add(Task(id="check1", kind="directing_review", status="succeeded", project_id="p1",
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id="check1", kind="directing_review", status="succeeded", project_id="p1",
                         target_type="directing_sequence", target_id=sequence_id,
                         input_snapshot={"run_args": {"packet": packet}}, result=packet))
             await db.flush()
@@ -79,7 +79,7 @@ async def test_apply_review_rolls_back_failed_confirmation_and_rejects_wrong_sco
         async with sessions.begin() as db:
             service, sequence_id, _, _, review_id = await prepare(db)
             packet = (await service.read_revision(review_id)).content.model_dump(mode="json")
-            db.add(Task(id="check1", kind="directing_review", status="succeeded", project_id="p1", target_id=sequence_id,
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id="check1", kind="directing_review", status="succeeded", project_id="p1", target_id=sequence_id,
                         input_snapshot={"run_args": {"packet": packet}}, result=packet))
             await db.flush()
             confirm = service.confirm_revision

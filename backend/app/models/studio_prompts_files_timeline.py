@@ -19,7 +19,7 @@ class PromptTemplate(Base,TimestampMixin):
     """
 
     __tablename__ = "prompt_templates"
-    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    tenant_id: Mapped[str] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="模板 ID（UUID）")
     category: Mapped[PromptCategory] = mapped_column(String(32), nullable=False, index=True, comment="模板类别")
@@ -46,7 +46,7 @@ class FileItem(Base, TimestampMixin):
     """素材文件表。"""
 
     __tablename__ = "files"
-    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    tenant_id: Mapped[str] = mapped_column(String(64))
     owner_user_id: Mapped[str | None] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="文件 ID（UUID）")

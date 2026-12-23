@@ -29,8 +29,8 @@ async def test_guard_all_writers_before_expiring_affected_turns(canvas_client):
     async with client.canvas_sessions.begin() as db:
         row = await db.get(GenerationCanvas, key)
         row.document = {**row.document, 'cards': [old]}
-        db.add_all([Task(id=kind, kind=kind, status='running', input_snapshot={'canvas_id': key}) for kind in writers])
-        db.add(Task(id='unrelated', kind='image_generation', status='running', input_snapshot={'canvas_id': 'other'}))
+        db.add_all([Task(initiator_user_id="admin", tenant_id="default", id=kind, kind=kind, status='running', input_snapshot={'canvas_id': key}) for kind in writers])
+        db.add(Task(initiator_user_id="admin", tenant_id="default", id='unrelated', kind='image_generation', status='running', input_snapshot={'canvas_id': 'other'}))
         db.add(CanvasAssistantSession(canvas_id=key, pending_token='lease', pending_request={'command': {'request_id': 'reply'}}))
         await db.flush()
         for number, name in enumerate(('old', 'current'), 1):
@@ -94,7 +94,7 @@ async def test_chapter_delivery_refuses_only_expired_candidates(canvas_client, l
         db.add(StoryboardDraft(id=draft_id, chapter_id='ch', name='草稿', revision=2, raw_text='下雨',
                                canvas_id='new-canvas', stage='configure', task_ids={'scene': 'candidate'},
                                scenes=[{'id': 'scene', 'title': '雨', 'span': {'start': 0, 'end': 2}}]))
-        db.add(Task(id='candidate', target_type='storyboard_draft', target_id=draft_id, kind='directing_storyboard',
+        db.add(Task(initiator_user_id="admin", tenant_id="default", id='candidate', target_type='storyboard_draft', target_id=draft_id, kind='directing_storyboard',
                     status='running', project_id='p', input_snapshot=snapshot))
     with pytest.raises(RuntimeError, match='candidate'):
         await migrate_candidate()
@@ -208,10 +208,10 @@ async def test_manual_upgrade_blocks_old_writers_before_expiring_pending_edits(c
             },
         }))
         db.add_all([
-            Task(id='generate', kind='image_generation', status='running', input_snapshot={'canvas_id': key}),
-            Task(id='dispatch', kind='canvas_auto_check', status='queued', input_snapshot={'canvas_id': key}),
-            Task(id='check', kind='canvas_check', status='queued', target_id='report'),
-            Task(id='unrelated', kind='video_generation', status='running', input_snapshot={'canvas_id': 'other'}),
+            Task(initiator_user_id="admin", tenant_id="default", id='generate', kind='image_generation', status='running', input_snapshot={'canvas_id': key}),
+            Task(initiator_user_id="admin", tenant_id="default", id='dispatch', kind='canvas_auto_check', status='queued', input_snapshot={'canvas_id': key}),
+            Task(initiator_user_id="admin", tenant_id="default", id='check', kind='canvas_check', status='queued', target_id='report'),
+            Task(initiator_user_id="admin", tenant_id="default", id='unrelated', kind='video_generation', status='running', input_snapshot={'canvas_id': 'other'}),
         ])
     with pytest.raises(RuntimeError) as blocked:
         await manual_upgrade(client)
@@ -257,7 +257,7 @@ async def test_manual_upgrade_checks_frozen_writes_after_document_has_changed(ca
         await db.flush()
         db.add(CanvasRunNode(id='node', canvas_id=key, run_id='run', card_id='gen', status='running',
                              basis={}, basis_hash='old', execution_snapshot=snapshot))
-        db.add(Task(id='dispatch', kind='canvas_auto_check', status='queued', input_snapshot={'canvas_id': key}))
+        db.add(Task(initiator_user_id="admin", tenant_id="default", id='dispatch', kind='canvas_auto_check', status='queued', input_snapshot={'canvas_id': key}))
     with pytest.raises(RuntimeError) as blocked:
         await manual_upgrade(client)
     assert f'{key}/node' in str(blocked.value) and f'{key}/dispatch' in str(blocked.value)

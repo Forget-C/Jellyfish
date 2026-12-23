@@ -12,7 +12,7 @@ from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.file_service import (
     FileConflict, FileListQuery, FileNotFound, FilePatch, FileRecord, FileUpload, FileUsageRecord, InvalidGeneratedOutput, PendingFileDeletion,
 )
-from app.core.tenant_access import TenantAsyncSession
+from app.core.tenant_access import TenantAsyncSession, TenantSession
 from app.models.directing import CutFrame, Sequence, Take
 from app.models.studio import Chapter, FileItem, FileUsage, Project
 from app.services.studio.entity_specs import entity_spec
@@ -43,6 +43,8 @@ class SqlAlchemyFileMetadataRepository:
     """投影文件记录，保留现有业务事务及文件行锁。"""
 
     def __init__(self, db: AsyncSession):
+        if not isinstance(db.sync_session, TenantSession):
+            raise ValueError("文件元数据需要租户会话")
         self._db = db
 
     async def generated_output_state(self, task_id: str, ordinal: int) -> tuple[bool, bool]:
@@ -94,13 +96,14 @@ class SqlAlchemyFileMetadataRepository:
         """使用同一会话读取文件详情及用途，避免懒加载逃离事务。"""
         stmt = select(FileItem).where(FileItem.id == file_id)
         usages = FileItem.usages
-        if isinstance(self._db, TenantAsyncSession):
-            projects = await readable_projects(self._db)
-            stmt = stmt.where(visible_file(self._db, projects))
-            allowed = FileUsage.project_id.in_(projects)
-            if self._db.access.principal.membership.is_tenant_admin:
-                allowed = or_(allowed, FileUsage.project_id.is_(None))
-            usages = usages.and_(allowed)
+        if not isinstance(self._db, TenantAsyncSession):
+            raise ValueError("文件详情需要用户会话")
+        projects = await readable_projects(self._db)
+        stmt = stmt.where(visible_file(self._db, projects))
+        allowed = FileUsage.project_id.in_(projects)
+        if self._db.access.principal.membership.is_tenant_admin:
+            allowed = or_(allowed, FileUsage.project_id.is_(None))
+        usages = usages.and_(allowed)
         item = await self._db.scalar(stmt.options(selectinload(usages)).execution_options(populate_existing=True))
         if item is None:
             return None
@@ -124,12 +127,14 @@ class SqlAlchemyFileMetadataRepository:
         """新上传的首次登记与归属同时写入。只有独立上传能保留个人读取依据。"""
         item = FileItem(**asdict(record))
         if upload is not None:
+            if not isinstance(self._db, TenantAsyncSession):
+                raise ValueError("上传需要用户会话")
             if upload.project_id:
                 item.usages.append(FileUsage(
                     project_id=upload.project_id, chapter_id=upload.chapter_id,
                     usage_kind=upload.usage_kind or "upload", source_ref=(upload.source_ref or "")[:128],
                 ))
-            elif isinstance(self._db, TenantAsyncSession):
+            else:
                 item.owner_user_id = self._db.access.principal.user.user_id
         self._db.add(item)
         await self._db.flush()

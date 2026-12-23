@@ -35,7 +35,7 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
         model = await db.get(Model, runtime.model_id)
         model.category, model.name, model.params = 'video', 'doubao-seedance', {}
         (await db.get(Provider, runtime.provider_id)).provider_key = 'volcengine'
-        db.add(Provider(id='vision-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='vision-secret',
+        db.add(Provider(tenant_id="default", id='vision-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='vision-secret',
                         base_url='https://vision.test/compatible-mode/v1'))
         await db.flush()
         db.add(Model(id='video-check', name=check_model, provider_id='vision-provider', category='text'))
@@ -120,7 +120,7 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
                 async with runtime.sessions.begin() as db:
                     assistant_model = await db.get(Model, 'video-check')
                     assistant_model.capability_profile = {'video_inputs': {'declaration': 'supported'}}
-                    db.add(ModelSettings(id=1, default_text_model_id='video-check'))
+                    db.add(ModelSettings(tenant_id="default", id=1, default_text_model_id='video-check'))
                 real_send = httpx.AsyncClient.send
 
                 async def review_send(http, request, **kwargs):

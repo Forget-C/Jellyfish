@@ -22,7 +22,7 @@ class Project(Base, TimestampMixin):
 
     __tablename__ = "projects"
     draft_instance_id: Mapped[str | None] = mapped_column(String(32))
-    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    tenant_id: Mapped[str] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="项目 ID")
     name: Mapped[str] = mapped_column(String(255), nullable=False, comment="项目名称")
@@ -278,7 +278,7 @@ class ChapterHistory(Base, TimestampMixin):
 class ChapterSaveReceipt(Base, TimestampMixin):
     """与正式保存及归档一起提交的原始响应。"""
     __tablename__ = 'chapter_save_receipts'
-    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    tenant_id: Mapped[str] = mapped_column(String(64))
     initiator_user_id: Mapped[str | None] = mapped_column(String(64))
 
     __table_args__ = (UniqueConstraint("tenant_id", "request_id", name="uq_chapter_save_request"),)

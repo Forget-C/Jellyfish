@@ -59,7 +59,7 @@ class Provider(Base, TimestampMixin):
     """
 
     __tablename__ = "providers"
-    tenant_id: Mapped[str | None] = mapped_column(
+    tenant_id: Mapped[str] = mapped_column(
         String(64).with_variant(String(64, collation="utf8mb4_bin"), "mysql", "mariadb")
     )
 
@@ -154,7 +154,7 @@ class ModelSettings(Base):
 
     __tablename__ = "model_settings"
     __table_args__ = (Index("uq_model_settings_tenant", "tenant_id", unique=True),)
-    tenant_id: Mapped[str | None] = mapped_column(
+    tenant_id: Mapped[str] = mapped_column(
         String(64).with_variant(String(64, collation="utf8mb4_bin"), "mysql", "mariadb")
     )
 
