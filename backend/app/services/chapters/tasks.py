@@ -266,7 +266,7 @@ class SourceAnalysisRequest(TaskRetryRequest):
     suggestion: str = Field(default='', max_length=2000)
     interactive: bool = False
     decision: SourceDecision | None = None
-    scope: Literal['first', 'update', 'selection', 'identity', 'full'] = 'first'
+    scope: Literal['first', 'update', 'selection', 'identity', 'full', 'identity_reading'] = 'first'
     spans: list[SourceSpan] = []
     basis_version: str | None = None
 
@@ -290,6 +290,9 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
     if not chapter.raw_text.strip():
         raise HTTPException(422, '请先填写章节原文')
     inputs = basis(chapter)
+    inputs.identity_only = body.scope == 'identity_reading'
+    if inputs.identity_only and chapter and chapter.raw_text == inputs.raw_text:
+        inputs.prior['identity_reading'] = (chapter.understanding or {}).get('identity_reading', {}).get('identities', [])
     inputs.suggestion = body.suggestion
     inputs.authorized = authorize(chapter, body)
     first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')
@@ -323,7 +326,7 @@ class DraftAnalysisRequest(TaskRetryRequest):
     project_id: str
     chapter_id: str | None = None
     suggestion: str = Field(default='', max_length=2000)
-    scope: Literal['first', 'update', 'selection', 'identity', 'full'] = 'first'
+    scope: Literal['first', 'update', 'selection', 'identity', 'full', 'identity_reading'] = 'first'
     spans: list[SourceSpan] = []
     previous_task_id: str | None = None
     draft_id: UUID
@@ -354,6 +357,9 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest):
     from app.services.chapters.analysis_scope import authorized_ranges
     inputs = basis(draft, chapter)
     inputs.authorized = authorized_ranges(draft, body)
+    inputs.identity_only = body.scope == 'identity_reading'
+    if inputs.identity_only and chapter and chapter.raw_text == inputs.raw_text:
+        inputs.prior['identity_reading'] = (chapter.understanding or {}).get('identity_reading', {}).get('identities', [])
     inputs.suggestion = body.suggestion
     owner = body.model_dump(mode='json', include={'project_id', 'chapter_id', 'draft_id'})
     target = sha256(str(owner).encode()).hexdigest()
@@ -362,6 +368,8 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest):
         if (not previous or previous.target_type != 'chapter_draft_analysis' or previous.target_id != target
                 or previous.status != TaskStatus.succeeded or not inputs.authorized):
             raise HTTPException(409, '草稿分析归属或依据不符')
+        if inputs.identity_only and previous.result.get('identity_reading'):
+            inputs.prior['identity_reading'] = previous.result['identity_reading']['identities']
         old = previous.input_snapshot['agent_input']
         if any(old[key] != getattr(inputs, key) for key in ('raw_text', 'identities', 'explanations', 'decisions')):
             raise HTTPException(409, '草稿分析归属或依据不符')

@@ -225,6 +225,9 @@ def locate_references(passages, mentions, inputs, base, stop):
 
 def analyze(llm, inputs):
     """一次综合判断整章，拒绝遗漏、改写或打乱顺序的结果。"""
+    if inputs.identity_only:
+        from app.services.chapters.identity_reading import read_identities
+        return read_identities(llm, inputs)
     inputs = model_input(restrict(inputs) if inputs.authorized else inputs)
     if not inputs.raw_text.strip():
         return AnalysisResult(classifications=[])
@@ -379,6 +382,10 @@ def matches_analysis_basis(chapter, task):
                 and ChapterRead.model_validate(chapter).basis_version == version)
     snapshot = dict(task.input_snapshot['agent_input'])
     snapshot.pop('authorized', None)
+    if snapshot.pop('identity_only', False) and snapshot.get('prior'):
+        prior = snapshot.pop('prior')
+        if chapter is None or prior.get('identity_reading') != (chapter.understanding or {}).get('identity_reading', {}).get('identities', []):
+            return False
     snapshot.pop('suggestion', None)
     return (chapter is not None and chapter.project_id == task.project_id
             and basis(chapter).model_dump(mode='json') == snapshot)
@@ -442,6 +449,9 @@ async def deliver_analysis(db, task, result):
     if task.target_type == "chapter_draft_analysis":
         inputs = task.input_snapshot['agent_input']
         result.update(task.input_snapshot['task_public_metadata'])
+        if inputs.get('identity_only'):
+            result['classifications'] = inputs['classifications']
+            return
         if previous_id := task.input_snapshot.get('agent_request', {}).get('previous_task_id'):
             previous = await db.get(Task, previous_id)
             kept = dict(previous.result)
@@ -468,6 +478,11 @@ async def deliver_analysis(db, task, result):
     existing = chapter.source_classifications
     result['applied'] = True
     understanding = dict(chapter.understanding or {})
+    if task.input_snapshot['agent_input'].get('identity_only'):
+        understanding.setdefault('_pending', {'original': chapter.understanding})
+        understanding['identity_reading'] = result['identity_reading']
+        chapter.understanding = understanding
+        return
     merge_reading(understanding, result, spans, chapter.source_identities, chapter.raw_text, scoped)
     _record_goal(task.input_snapshot['agent_input'], result)
     if spans:

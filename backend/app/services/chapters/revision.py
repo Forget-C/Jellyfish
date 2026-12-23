@@ -104,6 +104,10 @@ def relocate(data, before, after):
         return item
 
     result = dict(data)
+    if reading := data.get('identity_reading'):
+        result['identity_reading'] = dict(reading, complete=False,
+                                          identities=[identity(row) for row in reading['identities']],
+                                          empty=[move(row) for row in reading.get('empty', [])])
     if before.strip() != after.strip() and data.get('analyzed'):
         result['needs_update'] = True
     for key, locate in [('mentions', mention), ('references', reference), ('events', event), ('features', local_fact),

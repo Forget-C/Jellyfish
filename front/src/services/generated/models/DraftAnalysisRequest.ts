@@ -16,7 +16,7 @@ export type DraftAnalysisRequest = {
     project_id: string;
     chapter_id?: (string | null);
     suggestion?: string;
-    scope?: 'first' | 'update' | 'selection' | 'identity' | 'full';
+    scope?: 'first' | 'update' | 'selection' | 'identity' | 'full' | 'identity_reading';
     spans?: Array<SourceSpan>;
     previous_task_id?: (string | null);
     draft_id: string;

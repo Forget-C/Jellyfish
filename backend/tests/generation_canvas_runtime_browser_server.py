@@ -1273,7 +1273,7 @@ class HarnessProvider(BaseChatModel):
         return self.bind(tools=tools, **kwargs)
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        if kwargs.get('tools'):
+        if kwargs.get('tools') and not os.getenv('CANVAS_TEST_IDENTITY'):
             control['harness_invocations'] = control.get('harness_invocations', 0) + 1
             inputs = json.loads(next(message.content for message in reversed(messages) if message.type == 'human'))
             if (control.get('local_review') or {}).get('batch'):
@@ -1341,7 +1341,7 @@ class HarnessProvider(BaseChatModel):
 
 
 def controlled_model(**params):
-    if os.getenv("CANVAS_TEST_SOURCE_REVIEW"):
+    if os.getenv("CANVAS_TEST_SOURCE_REVIEW") or os.getenv("CANVAS_TEST_IDENTITY"):
         return HarnessProvider(**params)
     if params.get('streaming') and params.get('callbacks') and 'http_async_client' in params:
         return HarnessProvider(**params)
