@@ -107,7 +107,7 @@ try {
   }
   const mentor = rows.find(row => row.semantic === 'mentor')
   await rowButton(mentor).tap()
-  await page.getByLabel('适用范围').fill('师徒时期')
+  await page.getByRole('textbox', { name: '适用范围', exact: true }).fill('师徒时期')
   await page.getByLabel('确认独立社会关系设定').check()
   await Promise.all([
     page.waitForResponse(r => r.url().endsWith(path) && r.ok()),

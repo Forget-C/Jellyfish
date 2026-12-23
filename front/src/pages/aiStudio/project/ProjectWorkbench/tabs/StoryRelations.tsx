@@ -28,6 +28,7 @@ export function StoryRelations({ current, identities: visible, review }: { revie
   const { id, project_id: projectId } = current
   const [paused, setPaused] = useState(false)
   const [node, setNode] = useState(id)
+  const [previewEdge, setPreviewEdge] = useState<string>()
   const [graph, setGraph] = useState(false)
   const [result, setResult] = useState<DirectRelations>()
   const [draft, setDraft] = useState<RelationWrite>()
@@ -85,6 +86,7 @@ export function StoryRelations({ current, identities: visible, review }: { revie
   const identities = [current, ...visible, ...(page?.items ?? []), ...(picked ? [picked] : [])]
 
   function open(item?: StoryRelation, semantic: RelationWrite['semantic'] = 'unspecified_kin') {
+    setPreviewEdge(undefined)
     setNode(id)
     setReceipt(item)
     setPicked(undefined)
@@ -134,7 +136,7 @@ export function StoryRelations({ current, identities: visible, review }: { revie
     if (!focusRequested.current) return
     focusRequested.current = false
     preview.current?.focus()
-  }, [draft])
+  }, [draft, previewEdge])
   const retry = <Button disabled={loading} onClick={() => filter()}>{t('重新查阅')}</Button>
   if (!result) return readError ? <><Alert type="error" message={readError} />{retry}</> : null
   const name = (key: string) => String(result.names[key] ?? identities.find(item => item.id === key)?.attributes.display_name ?? key)
@@ -195,8 +197,10 @@ export function StoryRelations({ current, identities: visible, review }: { revie
       : result.status === 'complete' ? t('已查到 {{count}} 条关系，已全部显示', { count: result.items.length })
       : t('已查到 {{count}} 条关系', { count: result.items.length })}</small>
     {!paused && <Button aria-expanded={graph} onClick={() => setGraph(!graph)}>{t(graph ? '收起关系图谱' : '打开关系图谱')}</Button>}
-    {!paused && graph && <StoryGraph current={current} result={result} node={node} relation={receipt?.id}
-      onNode={key => transition(() => {
+    {!paused && graph && <StoryGraph query={query} current={current} result={result} node={node} relation={receipt?.id ?? previewEdge}
+      onNode={(key, edge) => transition(() => {
+        focusRequested.current = !!edge
+        setPreviewEdge(edge)
         setNode(key)
         setReceipt(undefined)
         setDraft(undefined)
