@@ -18,6 +18,7 @@ from app.services.common import (create_and_refresh, ensure_not_exists, entity_a
                                  flush_and_refresh, get_or_404, patch_model, require_entity)
 from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.identity_changes import apply_changes
+from app.services.chapters.relation_decisions import apply_relation_decisions
 from app.services.chapters.explanations import storyboard_explanations, validate_explanations
 from app.services.chapters.revision import relocate
 from app.services.chapters.role_changes import apply_roles, match_project, plan_choices, recheck_restored_matches
@@ -550,6 +551,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     impact = apply_changes(update, chapter, preview)
     if preview:
         return impact
+    apply_relation_decisions(update, chapter)
     patch_model(chapter, update)
     # 旧章可能尚无查证摘要。仅重建派生信息不能构成首次改稿。
     if chapter.raw_text != previous.raw_text or chapter.understanding != previous.understanding:
@@ -661,6 +663,7 @@ async def create(db, body, readable_project=None):
     values = await chapter_creation_values(db, body, readable_project)
     apply_roles(values)
     apply_changes(values)
+    apply_relation_decisions(values)
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
     obj = await create_and_refresh(db, Chapter(**values))
     await archive(db, obj)

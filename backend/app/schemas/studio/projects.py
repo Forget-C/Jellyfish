@@ -139,8 +139,17 @@ class RoleChanges(BaseModel):
     confirmation: str | None = None
 
 
+class ChapterRelationDecision(BaseModel):
+    """按预览时的完整判断组核对，不能只采用其中一条重复依据。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    evidence: list[dict] = Field(min_length=1)
+    action: Literal['确认当前判断', '分期保留', '纠正理解', '有意留白', '暂缓', '明确排除']
+    reason: str = Field(pattern=r'\S', max_length=1000)
+
+
 class ChapterCreate(ChapterBase):
     role_changes: RoleChanges | None = None
+    relation_decisions: list[ChapterRelationDecision] | None = None
     identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
     request_id: str | None = Field(None, min_length=1, max_length=64)
@@ -149,6 +158,7 @@ class ChapterCreate(ChapterBase):
 
 class ChapterUpdate(BaseModel):
     role_changes: RoleChanges | None = None
+    relation_decisions: list[ChapterRelationDecision] | None = None
     identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
     restore_record_id: int | None = Field(None, gt=0, description="先恢复本章整条保存记录，再应用本次编辑。")

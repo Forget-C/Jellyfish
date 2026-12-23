@@ -1,7 +1,8 @@
+import { RelationDecision, type RelationActions } from './RelationDecision'
 import { Button, Checkbox, Input, Space } from 'antd'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { ReferenceEvidence, SourceIdentity, SourceSpan } from '../../../../services/generated'
+import type { ChapterRelationDecision, ReferenceEvidence, SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { changes } from './ChapterStoryFacts'
 import type { AutomaticReading } from './ReferenceReader'
@@ -19,8 +20,10 @@ export type ChapterRelation = ReferenceEvidence & {
   joint_sources?: { start: number; excerpt: string }[]
   event_links?: { start: number; excerpt: string; action: string; source_start: number; target_start: number }[]
   pending_review?: boolean
+  decision?: Pick<ChapterRelationDecision, 'action' | 'reason'>
   review_reason?: string
   conflicting_views?: ReferenceEvidence[]
+  basis?: string
   code: string
   period?: { change: string; when: string; until?: string }
   on_date?: string | null
@@ -44,10 +47,9 @@ function groupEvidence(rows: ChapterRelation[]) {
   const groups = new Map<string, ChapterRelation[]>()
   for (const row of rows) {
     const key = JSON.stringify([row.code, row.source, row.target, row.scope, row.restriction,
-      Object.entries(row.qualifiers).sort(), row.period, row.pending_review, row.review_reason])
+      Object.entries(row.qualifiers).sort(), row.period, row.basis, row.pending_review, row.review_reason])
     const evidence = groups.get(key) ?? []
-    if (!evidence.some(item => item.start === row.start && item.end === row.end
-      && JSON.stringify(item.joint_sources) === JSON.stringify(row.joint_sources))) evidence.push(row)
+    evidence.push(row)
     groups.set(key, evidence)
   }
   return Array.from(groups.values())
@@ -58,7 +60,8 @@ export function jointSources(row: ChapterRelation) {
 }
 
 /** 正反读法共享一条判断，姓名只作展示。同名身份标出各自原文位置。 */
-export function ChapterRelations({ review, identities, reading, raw, locate }: {
+export function ChapterRelations({ actions, review, identities, reading, raw, locate }: {
+  actions: RelationActions
   review: (row: ReferenceEvidence) => void
   identities: SourceIdentity[]
   reading?: AutomaticReading | null
@@ -141,6 +144,8 @@ export function ChapterRelations({ review, identities, reading, raw, locate }: {
             style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }} type="link"
             onClick={() => locate({ start: span.start, end: span.end })}>{span.excerpt}</Button>)}
         </div>)}
+        <RelationDecision actions={actions} evidence={evidence}
+          label={[names.get(forward ? row.source : row.target), predicate, names.get(other)].join(' · ')} />
       </div>
     })}
   </section>

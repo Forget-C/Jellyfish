@@ -373,6 +373,7 @@ export type { ChapterCreate } from './models/ChapterCreate';
 export type { ChapterOverview } from './models/ChapterOverview';
 export type { ChapterRead } from './models/ChapterRead';
 export type { ChapterRecord } from './models/ChapterRecord';
+export type { ChapterRelationDecision } from './models/ChapterRelationDecision';
 export type { ChapterRepairBasis } from './models/ChapterRepairBasis';
 export type { ChapterRepairRequest } from './models/ChapterRepairRequest';
 export type { ChapterSave } from './models/ChapterSave';

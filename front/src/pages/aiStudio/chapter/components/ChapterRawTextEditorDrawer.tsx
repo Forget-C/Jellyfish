@@ -93,6 +93,7 @@ type LocalChapter = {
   fromIdea?: boolean
   understanding?: boolean
   pane?: EditorPane
+  relationDrafts?: NonNullable<ChapterCreate['relation_decisions']>
   identityDraft?: IdentityDraft
   draftReading?: DraftReading
   analysisId?: string
@@ -155,6 +156,9 @@ function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) => void):
           && typeof item.name === 'string' && typeof item.excerpt === 'string'
           && Number.isInteger(item.start) && Number.isInteger(item.end)
           && typeof item.mentioned_only === 'boolean' && item.source === 'manual')))
+      && (draft.relationDrafts === undefined || (Array.isArray(draft.relationDrafts)
+        && draft.relationDrafts.every((item: NonNullable<ChapterCreate['relation_decisions']>[number]) =>
+          typeof item?.action === 'string' && typeof item.reason === 'string' && Array.isArray(item.evidence))))
       && (draft.classifications === undefined || (Array.isArray(draft.classifications)
         && draft.classifications.every((item: SourceClassification) => typeof item?.id === 'string'
           && typeof item.excerpt === 'string' && typeof item.category === 'string'
@@ -286,6 +290,7 @@ function ChapterEditor({
   const saveFeedback = useRef<HTMLDivElement>(null)
   const historyTrigger = useRef<HTMLButtonElement>(null)
   const [loading, setLoading] = useState(!!chapterId || !!local?.analysisId)
+  const [relationDrafts, setRelationDrafts] = useState(local?.relationDrafts ?? [])
   const [identityDraft, setIdentityDraft] = useState(local?.identityDraft)
   const [pending, setPending] = useState(local?.pending)
   const [saving, setSaving] = useState(false)
@@ -1296,6 +1301,7 @@ function ChapterEditor({
           if (!active) return
           if (receipt.data) {
             original = receipt.data
+            setRelationDrafts([])
             setRoleDraft(undefined)
             if (local.identityDraft) {
               setIdentityDraft(undefined)
@@ -1582,7 +1588,7 @@ function ChapterEditor({
   })
 
   const currentText = useRef('')
-  const input = JSON.stringify([chapterTitle, rawText, condensedText, classifications, explanations, identities, identityDraft?.change, roleDraft])
+  const input = JSON.stringify([chapterTitle, rawText, condensedText, classifications, explanations, identities, identityDraft?.change, roleDraft, relationDrafts])
   useLayoutEffect(() => { currentText.current = input }, [input])
 
   const readLatest = useCallback(async (id: string) => {
@@ -1624,6 +1630,7 @@ function ChapterEditor({
           ...(identities.length ? { source_identities: identities } : {}),
           role_changes: roleDraft?.changes,
           identity_changes: identityDraft && [identityDraft.change],
+          relation_decisions: relationDrafts.length ? relationDrafts : undefined,
           draft_analysis: receipt,
           ...(receipt || classifications.length ? { source_classifications: classifications } : {}),
           id, project_id: projectId, index: request.index, request_id: request.requestId, summary: '', status: 'draft',
@@ -1657,7 +1664,7 @@ function ChapterEditor({
       setSaving(false)
     }
   }, [actionsLoading, analysisBusy, canWrite, chapterTitle, classifications, condensedText, draftKey,
-    explanations, identities, roleDraft, identityDraft, input, onCreate, pending, prefix, projectId, rawText,
+    explanations, identities, roleDraft, identityDraft, relationDrafts, input, onCreate, pending, prefix, projectId, rawText,
     readLatest, receipt, uiText])
 
   const rawChanged = rawText !== savedRawText
@@ -1672,7 +1679,7 @@ function ChapterEditor({
   const reading = identityDraft?.impact.understanding ?? (receipt ? draftReading?.reading : readingMatches ? (restore ?? base)?.understanding : undefined)
   // 跨设备核对与历史比较均展示待保存的归属和影响，预览凭据不属于人工决定。
   const localChange = identityDraft?.change ?? roleDraft?.changes
-  const localDecisions = (restore ?? base)?.manual_decisions
+  const localDecisions = [...(restore ?? base)?.manual_decisions ?? [], ...relationDrafts]
   const comparedDecisions = localChange
     ? [...(localDecisions ?? []), { ...localChange, confirmation: undefined }]
     : localDecisions
@@ -1728,7 +1735,7 @@ function ChapterEditor({
     new Map(explanations.filter(note => note.source_version === rawVersion && note.policy_version === SOURCE_POLICY_VERSION)
       .map(note => [note.id, note.text]))),
     [currentReadingForReview, comparedIdentities, classifications, explanations, rawVersion])
-  const sourceChanged = !!roleDraft || rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
+  const sourceChanged = !!relationDrafts.length || !!roleDraft || rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
     || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
   const remaining = [chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
   const hasUnsavedChanges = hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
@@ -1740,7 +1747,7 @@ function ChapterEditor({
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        writeWorkDraft(draftKey, { understanding, pane, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
+        writeWorkDraft(draftKey, { understanding, pane, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
       } else if (stored.current) {
         removeWorkDraft(draftKey)
       }
@@ -1754,7 +1761,7 @@ function ChapterEditor({
       setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
         : uiText("未能清除浏览器暂存"))
     }
-  }, [leaving, uiText, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [leaving, uiText, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -1817,6 +1824,7 @@ function ChapterEditor({
           setOldAnalysis(undefined)
           setUndoChange(undefined)
           setRoleDraft(undefined)
+          setRelationDrafts([])
           acceptBaseline(data, currentText.current !== pending.input)
           if (identityDraft) {
             setIdentityDraft(undefined)
@@ -1842,6 +1850,7 @@ function ChapterEditor({
         expected_basis_version: base.basis_version,
         ...identityBasis,
         identity_changes: identityDraft && [identityDraft.change],
+        relation_decisions: relationDrafts.length ? relationDrafts : undefined,
         ...(!sourceOnly && (restore || chapterTitle.trim() !== savedTitle) ? { title: chapterTitle.trim() } : {}),
         ...(!sourceOnly && (restore || condensedText !== savedCondensedText) ? { condensed_text: condensedText } : {}),
       } })
@@ -1853,6 +1862,7 @@ function ChapterEditor({
         if (!sourceOnly) setChapterTitle(value => value === chapterTitle ? value.trim() : value)
         // 保存期间允许续写，但角色与确认操作已锁定，回执覆盖整份已提交决定。
         setRoleDraft(undefined)
+        setRelationDrafts([])
         acceptBaseline(result, continued)
         setUndoChange(undefined)
         setAnalysisId(undefined)
@@ -1921,6 +1931,7 @@ function ChapterEditor({
     if (!keep) {
       if (!await stopDraftAnalysis() || !canWrite()) return
       setDecisions({}); setIntent({})
+      setRelationDrafts([])
       setIdentityDraft(undefined)
       setRestore(undefined)
       setDraftReading(undefined)
@@ -2006,6 +2017,7 @@ function ChapterEditor({
     setRawText(record.raw_text)
     setCondensedText(record.condensed_text)
     setSimplifyResult(record.condensed_text ? {} : undefined)
+    setRelationDrafts([])
     setExplanations(record.source_explanations)
     setClassifications(record.understanding?.classifications ?? [])
     setRoleDraft(undefined)
@@ -2382,7 +2394,15 @@ function ChapterEditor({
                 {protectedLocally && <span role="status"> · {uiText("已暂存到本浏览器，清除数据或换设备后无法恢复。")}</span>}
               </div>
             </section>
+            {!!relationDrafts.length && <Button disabled={actionsLoading || !!pending || !ownership.editable}
+              onClick={() => setRelationDrafts([])}>{uiText('撤回全部待保存关系决定')}</Button>}
             {understanding && <SourceClassifications
+              relationActions={{
+                drafts: relationDrafts,
+                stage: next => { if (canWrite()) setRelationDrafts(next) },
+                disabled: !ownership.editable || actionsLoading || analysisBusy || !!conflict || !!identityDraft || !!roleDraft || !!pending || previewRevision,
+                explain: row => { if (canWrite()) { setUnderstanding(false); addExplanation(row) } },
+              }}
               previousFacts={classificationsChanged && !readingTextChanged ? (restore ?? base)?.understanding : undefined}
               factReceipt={reading && progress?.raw === rawText && progress?.rows === classifications ? progress.facts : undefined}
               classificationReceipt={progress?.raw === rawText && progress?.rows === classifications ? progress.report : undefined}

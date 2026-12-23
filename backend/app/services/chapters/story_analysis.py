@@ -515,6 +515,9 @@ def merge_facts(current, result):
                 if key == 'events':
                     result['adopted_events'].append([row['start'], row['end']])
         if items:
+            # 重查补齐早先漏掉的关系时，章节与本轮回执都按原文顺序展示。
+            if key == 'relations':
+                items.sort(key=lambda item: item['start'])
             current[key] = items
     if result.get('stages'):
         result['goal'] = dict(complete=all(stage['complete'] for stage in result['stages']),
