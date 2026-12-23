@@ -59,6 +59,44 @@ def delivery_questions(inputs, unit, events, relations):
                     yield dict(start=begin, excerpt=phrase, need='归属限定')
 
 
+def context_questions(unit, events, relations):
+    """每种原文线索只向对应类型查证，不能由同句的其他行动或关系抵扣。"""
+    for match in re.finditer(r'(?:且|与|以及|并且)[^，。！？；\n]+?(?:共同)?(?:导致|造成)', unit['excerpt']):
+        start = unit['start'] + match.start()
+        end = unit['start'] + match.end()
+        if '可能' in match.group():
+            if not any(cause.meaning == 'possible' and cause.start <= start and end < cause.end
+                       for event in events for cause in event.causes):
+                yield dict(start=start, excerpt=match.group(), need='核对可能性')
+            continue
+        if not any(cause.meaning == 'joint' and cause.start < start and end < cause.end
+                   and any(ref.end <= start for ref in cause.sources)
+                   and any(start < ref.start < ref.end <= end for ref in cause.sources)
+                   for event in events for cause in event.causes):
+            yield dict(start=start, excerpt=match.group(), need='共同条件')
+    for match in re.finditer(r'(?:人称|绰号|外号)([^，。！？；、\n]+)', unit['excerpt']):
+        start = unit['start'] + match.start()
+        end = unit['start'] + match.end()
+        if not any(feature.kind == '称谓' and feature.detail == match.group(1)
+                   for event in events if event.start <= start and end <= event.end
+                   for person in event.participants for feature in person.features):
+            yield dict(start=start, excerpt=match.group(), need='角色称谓')
+    for match in re.finditer(r'(可能)?(?:不再|摘下|脱下|卸下)', unit['excerpt']):
+        start = unit['start'] + match.start()
+        if not any((not match.group(1) or event.nature in ('假设', '待定'))
+                   and state.change == 'ended' and state.start <= start and start + len(match.group()) <= state.end
+                   for event in events for person in event.participants for state in person.states):
+            yield dict(start=start, excerpt=match.group(), need='核对可能性' if match.group(1) else '状态结束')
+    for match in re.finditer(r'(?:外聘|担任|出任|另任|任职于)[^，。！？；、兼\n]+', unit['excerpt']):
+        start = unit['start'] + match.start()
+        end = unit['start'] + match.end()
+        if not any(r['code'] == 'employed' and r['start'] <= start and end <= r['end']
+                   and (match.group().startswith('任职于') or
+                        (position := r.get('qualifiers', {}).get('position')) and position in match.group())
+                   for r in relations):
+            yield dict(start=start, excerpt=match.group(), need='任职关系')
+
+
 def fact_stage(inputs, units, events, relations, waits, empty):
     """采用和查漏分开记录，定位到一件事不能消除同句其他疑点。"""
     if not isinstance(empty, list):
@@ -75,6 +113,7 @@ def fact_stage(inputs, units, events, relations, waits, empty):
         start = unit['start']
         end = start + len(unit['excerpt'])
         missing = list(delivery_questions(inputs, unit, events, relations))
+        missing.extend(context_questions(unit, events, relations))
         delivered = any(e.start < end and start < e.end for e in events) or any(
             r['start'] < end and start < r['end'] for r in [*relations, *waits])
         if start in checked and delivered:

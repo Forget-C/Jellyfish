@@ -44,11 +44,12 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
     return { code, source, target, start: raw.indexOf(excerpt), excerpt, qualifiers, scope: '开场' }
   }
   const relations = settingText ? [
-    settingLink('member', 0, 1, 0), settingLink('employed', 0, 1, 0, { position: '外聘顾问' }),
-    settingLink('employed', 0, 1, 4, { position: '外聘顾问' }), settingLink('employed', 0, 2, 0, { position: '技师' }),
+    settingLink('member', 0, 1, 0), settingLink('employed', 0, 2, 0, { position: '技师' }),
     settingLink('subordinate', 1, 2, 1), settingLink('manages', 0, 3, 2), settingLink('controls', 0, 3, 2),
     settingLink('owns', 1, 3, 2), settingLink('located', 3, 4, 2, { condition: '左侧' }),
     settingLink('adjacent', 3, 5, 2), settingLink('part_of', 6, 3, 3), settingLink('connected', 6, 4, 3),
+    settingLink('employed', 0, 1, 0, { position: '外聘顾问' }),
+    settingLink('employed', 0, 1, 4, { position: '外聘顾问' }),
   ] : rights ? [
     part, { ...part, source: 1, target: 0, reverse: true }, transfer(2, 'owns', 1, end),
     transfer(3, 'keeps', 1, end), transfer(3, 'holds', 2), transfer(3, 'owns', 3),
@@ -69,7 +70,9 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-relations-', port: 15262, apiPort: 18262,
     env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
-      CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations }),
+      CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations: settingText
+        ? relations.filter(r => r.qualifiers.position !== '外聘顾问') : relations }),
+      CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events, relations }),
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
       CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
       CANVAS_BROWSER_REFERENCES: JSON.stringify(references), ...(settingText ? {} : { CANVAS_BROWSER_MENTIONS: JSON.stringify(mentions) }) },
@@ -112,7 +115,14 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
     await button('自动身份 ' + identities.length).waitFor()
     const refs = await analyze('逐处指代')
     if (!settingText) assert.equal(refs.source_mentions.length, identities.length)
+    if (settingText) {
+      const missing = await analyze('分析剧情事实')
+      assert.equal(missing.goal.complete, false)
+      assert.deepEqual(missing.stages[0].questions.filter(q => q.need === '任职关系').map(q => q.start),
+        [raw.indexOf('外聘顾问'), raw.lastIndexOf('外聘顾问')])
+    }
     const facts = await analyze('分析剧情事实')
+    if (settingText) assert.ok(!facts.stages[0].questions.some(q => q.need === '任职关系'))
     assert.equal(facts.events?.length ?? 0, events.length)
     assert.equal(facts.relations.length, settingText ? 12 : rights ? 5 : jobs ? 4 : family ? 3 : 1)
     const [record] = facts.relations

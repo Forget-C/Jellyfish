@@ -32,3 +32,33 @@ def test_empty_requires_unique_current_source():
     for invalid in [[empty, empty], [dict(empty, start=False)], [dict(empty, excerpt='镜子')], None]:
         with pytest.raises(ValueError):
             fact_stage(inputs, units, [], [], [], invalid)
+
+
+def test_membership_does_not_cover_employment():
+    inputs = source()
+    unit = dict(start=0, excerpt='林渡是甲厂成员兼外聘顾问。')
+    member = dict(start=0, end=12, code='member')
+    stage = fact_stage(inputs, [unit], [], [member], [], [])
+    assert stage['questions'] == [dict(start=8, excerpt='外聘顾问', need='任职关系')]
+    job = dict(member, code='employed', qualifiers=dict(position='外聘顾问'))
+    assert fact_stage(inputs, [unit], [], [job], [], [])['complete']
+
+
+@pytest.mark.parametrize(('text', 'need'), [
+    ('显示屏可能不再破碎。', '核对可能性'),
+    ('显示屏不再破碎。', '状态结束'),
+    ('显示屏是否破碎未说明。', None),
+    ('电池过热且保护失效可能导致停机。', '核对可能性'),
+    ('没有新增线索。', None),
+])
+def test_possible_changes_do_not_require_definite_end_or_joint_cause(text, need):
+    inputs = source()
+    inputs.raw_text = text
+    inputs.authorized = [[0, len(text)]]
+    inputs.classifications = [dict(start=0, end=len(text), excerpt=text, category='剧情正文')]
+    units = source_units(inputs)
+    checked = [dict(units[0], reason='无新增')]
+    stage = fact_stage(inputs, units, [], [], [], checked)
+    assert stage['no_additions'] == checked
+    assert stage['complete'] == (need is None)
+    assert [q['need'] for q in stage['questions']] == ([need] if need else [])

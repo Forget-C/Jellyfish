@@ -41,11 +41,14 @@ const events = facts.map(([story_time, name, action, value, change]) => {
       excerpt: name, start: start + story_time.length,
       states: [{ value, change, excerpt: action, start: start + story_time.length + name.length }] }] }
 })
+const partial = structuredClone(events)
+partial.find(e => e.action.includes('不再')).participants[0].states = []
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-states-', port: 15318, apiPort: 18318,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
-    CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations }) },
+    CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events: partial }),
+    CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events, relations }) },
 })
 try {
   const page = await device()
@@ -82,7 +85,11 @@ try {
   await analyze('仅全文身份')
   await button('自动身份 6').waitFor()
   await analyze('逐处指代')
-  const { events: rows } = await analyze('分析剧情事实')
+  const missing = await analyze('分析剧情事实')
+  assert.equal(missing.goal.complete, false)
+  assert.ok(missing.stages[0].questions.some(q => q.start === raw.indexOf('不再破碎') && q.need === '状态结束'))
+  const { events: rows, stages } = await analyze('分析剧情事实')
+  assert.ok(!stages[0].questions.some(q => q.need === '状态结束'))
   assert.deepEqual(rows.map(row => {
     const person = row.participants[0]
     const [state] = person.states

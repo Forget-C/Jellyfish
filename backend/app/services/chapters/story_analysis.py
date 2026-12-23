@@ -330,16 +330,34 @@ def read_facts(llm, inputs):
         raise DirectingOutputError('请核对剧情事实的分类、出处和逐处所指') from error
 
 
+def _includes_participants(previous, proposed):
+    """同一处同一参与者只能补充，不可用本轮漏交撤掉既有特征或状态。"""
+    def identity(person):
+        return {k: v for k, v in person.items() if k not in ('features', 'states')}
+
+    return len(previous) == len(proposed) and all(
+        identity(old) == identity(new) and all(
+            value in new.get(field, []) for field in ('states', 'features') for value in old.get(field, []))
+        for old, new in zip(previous, proposed))
+
+
 def _merge_event_evidence(events, candidate):
     """只合并行动、出处、角色、时间等完全相同的判断，保留之前取得的独立叙述和因果。"""
     def occurrence(event):
-        return {k: value for k, value in event.items() if k not in ('accounts', 'causes')}
+        return {k: value for k, value in event.items() if k not in ('accounts', 'causes', 'participants')}
 
     key = occurrence(candidate)
     for index, event in enumerate(events):
         if occurrence(event) != key:
             continue
+        old = event.get('participants', [])
+        new = candidate.get('participants', [])
         combined = dict(event)
+        if old != new:
+            if _includes_participants(old, new):
+                combined['participants'] = new
+            elif not _includes_participants(new, old):
+                continue
         for field in ('accounts', 'causes'):
             entries = list(event.get(field, []))
             for entry in candidate.get(field, []):

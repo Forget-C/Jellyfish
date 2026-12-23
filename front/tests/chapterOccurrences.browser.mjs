@@ -70,11 +70,14 @@ events.push(event('停电', '停电'), {
   ...event('第三次停机', '停机'),
   causes: [cause('joint', '保护停用与电芯发烫共同造成第三次停机', '电芯发烫', '保护停用')],
 })
+const partial = structuredClone(events)
+partial.find(e => e.excerpt === '首次停机').causes = []
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-occurrences-', port: 15311, apiPort: 18311,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
-    CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }) },
+    CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events: partial }),
+    CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events }) },
 })
 try {
   const page = await device()
@@ -111,7 +114,11 @@ try {
   await analyze('仅全文身份')
   await button('自动身份 7').waitFor()
   await analyze('逐处指代')
-  const { events: rows } = await analyze('分析剧情事实')
+  const missing = await analyze('分析剧情事实')
+  assert.equal(missing.goal.complete, false)
+  assert.ok(missing.stages[0].questions.some(q => q.start === raw.indexOf('且保护失效') && q.need === '共同条件'))
+  const { events: rows, stages } = await analyze('分析剧情事实')
+  assert.ok(!stages[0].questions.some(q => q.need === '共同条件'))
   assert.deepEqual(rows[0].participants.map(p => [p.name, p.role]), Object.entries({
     蒙面人: '行动者', 钩子: '工具', 窗台: '来源', 钥匙: '被取物', 车站: '目标',
   }))

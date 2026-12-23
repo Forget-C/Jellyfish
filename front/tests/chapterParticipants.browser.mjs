@@ -50,13 +50,15 @@ const relations = [{
   start, excerpt, code: 'owns', source: 9, target: 10, scope: '交接',
   event_links: [{ start, excerpt, action, source_start: raw.indexOf('工程师'), target_start: raw.indexOf('左副眼镜') }],
 }]
+const partial = structuredClone(events)
+partial[0].participants[0].features = partial[0].participants[0].features.filter(f => f.kind !== '称谓')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-participants-', port: 15312, apiPort: 18312,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
     CANVAS_BROWSER_MENTIONS: JSON.stringify(mentions),
     CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events, relations }),
-    CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }),
+    CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events: partial }),
   },
 })
 try {
@@ -97,7 +99,12 @@ try {
   const refs = (await analyze('逐处指代')).references
   assert.equal(refs.length, 3, JSON.stringify(refs))
   const first = await analyze('分析剧情事实')
-  const [older, letter, younger] = first.events[0].participants
+  assert.equal(first.goal.complete, false)
+  assert.ok(first.stages[0].questions.some(q => q.start === raw.indexOf('人称') && q.need === '角色称谓'))
+  assert.deepEqual(first.relations ?? [], [])
+  const second = await analyze('分析剧情事实')
+  assert.ok(!second.stages[0].questions.some(q => q.need === '角色称谓'))
+  const [older, letter, younger] = second.events[0].participants
   assert.deepEqual(older.features.map(f => f.detail), ['白发', '不戴帽', '老林', '曾任船长', '船长', '能潜水', '随身带哨'])
   assert.equal(younger.features, undefined)
   assert.ok(first.events[3].participants.every(p => !p.features))
@@ -121,8 +128,6 @@ try {
     ['眼镜', '被递交物'], ['眼镜', '被递交物'], ['林先生', '接收方'], ['左镜腿', '脱落部件'],
   ])
   assert.deepEqual(delivery.participants.map(p => p.identity_id), roster.slice(6).map(p => p.id))
-  assert.deepEqual(first.relations ?? [], [])
-  const second = await analyze('分析剧情事实')
   assert.equal(second.relations.length, 1)
   const [link] = second.relations
   assert.equal(link.source, roster[9].id)
@@ -136,7 +141,7 @@ try {
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   const saved = (await send(chapter)).understanding
-  assert.deepEqual(saved.events, first.events)
+  assert.deepEqual(saved.events, second.events)
   assert.deepEqual(saved.relations, second.relations)
   await open()
   await button('剧情事实').click()
