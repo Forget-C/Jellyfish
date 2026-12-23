@@ -101,6 +101,17 @@ async def project_matches(project_id, query):
         return dict(status=status[page.status], items=items, next_cursor=page.next_cursor)
 
 
+def previous_rows(inputs):
+    """首轮与按名补查共用可读范围。整行传送前须同时核对角色、阶段疑问等所有嵌套出处。"""
+    def valid(ref):
+        return (not ref.get('needs_review') and covered(ref, inputs.authorized)
+                and inputs.raw_text[ref['start']:ref['end']] == ref['excerpt'])
+
+    return [row for row in inputs.prior.get('identity_reading', []) if valid(row)
+            and all(valid(ref) for key in ('aliases', 'evidence', 'roles', 'role_questions')
+                    for ref in row.get(key, []))]
+
+
 class IdentityClues:
     """只有当前上下文仍包含同一项资料时才省略重发。"""
 
@@ -127,18 +138,17 @@ class IdentityClues:
                 start = self.inputs.raw_text.find(question.name, start + 1, right)
 
     def _lookup(self, question):
+        """每页最多 20 个位置。无章内可读命中时拒绝项目查询，避免借工具遍历项目。
+        prior 和 visible 只简写当前上下文已见的记录，消息压缩后由 observe 重建。
+        """
         def matches_name(row):
             return (row['name'] == question.name
                     or any(alias['excerpt'] == question.name for alias in row.get('aliases', [])))
 
         local = [row['id'] for row in self.inputs.identities if matches_name(row)]
         prior = []
-        for row in self.inputs.prior.get('identity_reading', []):
-            locations = [row, *row.get('aliases', []), *row.get('evidence', [])]
-            if not matches_name(row) or any(
-                ref.get('needs_review') or not covered(ref, self.inputs.authorized)
-                or self.inputs.raw_text[ref['start']:ref['end']] != ref['excerpt'] for ref in locations
-            ):
+        for row in previous_rows(self.inputs):
+            if not matches_name(row):
                 continue
             if row['id'] in self.prior:
                 local.append(row['id'])

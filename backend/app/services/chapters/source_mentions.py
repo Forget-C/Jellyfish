@@ -42,8 +42,12 @@ def locate_mentions(text, ranges, mentions, ids, previous=()):
         if location:
             key = location['start'], location['end']
             if item.question or not rows.get(key, {}).get('question'):
-                updated = dict(location, kind=item.kind, candidates=candidates)
                 prior = rows.get(key, {})
+                if not candidates or len(candidates) != len(item.candidates):
+                    # 不完整提交不能撤回已核验候选，独立的新依据仍可追加。
+                    submitted = {c['target'] for c in candidates}
+                    candidates.extend(c for c in prior.get('candidates', []) if c['target'] not in submitted)
+                updated = dict(location, kind=item.kind, candidates=candidates)
                 if prior.get('review') and updated == {k: v for k, v in prior.items() if k != 'review'}:
                     updated['review'] = prior['review']
                 rows[key] = updated

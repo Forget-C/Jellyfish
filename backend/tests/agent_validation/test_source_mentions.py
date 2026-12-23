@@ -20,7 +20,11 @@ def test_mentions_survive_independently():
                 dict(unit=3, excerpt='刚才说话的人', kind='描述'),
                 dict(unit=3, excerpt='自己', kind='描述'), dict(unit=2, excerpt='他', kind='姓名'),
                 dict(unit=4, excerpt='老张', kind='称谓')]
-    with workload(iter([(json.dumps(dict(mentions=mentions)), 'stop')]),
+    invalid = dict(mentions[1], candidates=[dict(candidates[0], target='missing')])
+    reference = dict(excerpt='他', occurrence=1, targets=['0'], role='主体', reason='承接', certainty='有倾向',
+                     evidence=['张明'])
+    with workload(iter([(json.dumps(dict(mentions=mentions)), 'stop'),
+                        (json.dumps(dict(mentions=[invalid], references=[reference])), 'stop')]),
                   worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -32,9 +36,10 @@ def test_mentions_survive_independently():
         save()
         worker = launch()
         accepted = client.post(CHAPTER+'/analysis/tasks', json=dict(
-            request_id=str(uuid4()), scope='references', basis_version=read()['basis_version']))
+            request_id=str(uuid4()), scope='references', suggestion='核对老张', basis_version=read()['basis_version']))
         task = execute(client, worker, accepted)
         assert task['status'] == 'succeeded' and task['result']['applied'], task
+        assert json.loads(receipts[-1]['request']['messages'][-1]['content']).get('suggestion') == '核对老张'
         assert len(json.loads(receipts[-1]['request']['messages'][-1]['content'])['units']) == 3
         saved = read()['understanding']
         rows = saved['source_mentions']
@@ -43,6 +48,15 @@ def test_mentions_survive_independently():
         assert [len(r['candidates']) for r in rows] == [0, 2, 1, 0]
         assert [c['evidence']['start'] for c in rows[1]['candidates']] == [0, 3]
         assert saved['mention_issues'] == [dict(unit=4, excerpt='老张', issue='unknown_unit')]
+        accepted = client.post(CHAPTER+'/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='references', basis_version=read()['basis_version'],
+            followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id'])))
+        again = execute(client, worker, accepted)
+        assert again['status'] == 'succeeded' and again['result']['applied'], again
+        updated = read()['understanding']
+        assert updated['mention_issues'][0]['issue'] == 'unknown_identity'
+        assert updated['references'][0]['start'] == raw.index('他')
+        assert updated['source_mentions'] == rows
         people[0]['name'] = '张先生'
         save()
         assert read()['raw_text'] == raw and read()['understanding']['source_mentions'] == rows

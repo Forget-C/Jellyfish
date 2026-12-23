@@ -55,7 +55,7 @@ def read_references(llm, inputs):
              if text[a:b].strip()]
     submissions = ReferenceSubmissions(inputs)
     _, _, ask = reading_agent(llm, inputs, 'reference-reading', submissions=submissions)
-    reply = ask(dict(units=units, identities=candidates, explanations=inputs.explanations, references=reliable,
+    reply = ask(dict(units=units, identities=candidates, explanations=inputs.explanations, references=reliable, suggestion=inputs.suggestion,
                      participants=list(filter(valid, inputs.prior.get('participants', []))),
                       counterevidence=list(filter(valid, inputs.prior.get('counterevidence', [])))))
     try:

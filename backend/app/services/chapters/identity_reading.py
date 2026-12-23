@@ -16,7 +16,7 @@ from app.core.story_attributes import validate
 from app.schemas.source_explanations import PRONOUNS
 from app.services.chapters.analysis_scope import automatic_classification, covered, restrict
 from app.services.chapters.confirmation_review import protect_fields
-from app.services.chapters.identity_clues import IdentityClues
+from app.services.chapters.identity_clues import IdentityClues, previous_rows
 from app.services.chapters.identity_groups import connected_groups, resolve_groups
 from app.services.chapters.source_agent import SearchArgs
 from app.services.chapters.source_evidence import Evidence
@@ -135,14 +135,6 @@ def readable(inputs):
     masked.identities = [row for row in effective_understanding(masked)['identities'] if covered(row, ranges)]
     masked.prior = inputs.prior
     return masked
-
-
-def previous_rows(inputs):
-    """只披露许可内、仍可定位的旧主出处。"""
-    return [row for row in inputs.prior.get('identity_reading', []) if not row.get('needs_review')
-            and covered(row, inputs.authorized) and inputs.raw_text[row['start']:row['end']] == row['excerpt']
-            and all(covered(c, inputs.authorized) for k in ('evidence', 'aliases', 'roles', 'role_questions')
-                    for c in row.get(k, []))]
 
 
 def verify_roster(inputs, spans, roster):
