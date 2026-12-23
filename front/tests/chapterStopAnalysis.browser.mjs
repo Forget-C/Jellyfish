@@ -33,7 +33,6 @@ try {
   }
   await raw.fill('停稿前继续写。')
   await button('返回').click()
-  await button('暂时离开').click()
   await page.reload()
   await button(/新建章节/).click()
   await button('续写 · 停稿').click()
