@@ -11,6 +11,8 @@ from app.core.contracts.source_analysis import AnalysisResult, ObjectRelation, R
 from app.services.chapters.analysis import validate_reading
 from app.services.chapters.source_lookup import SourceLookup
 from app.services.directing.errors import DirectingOutputError
+from app.services.story_facts.adoption import Candidate, review_adoption
+from app.services.story_facts.coverage import Coverage
 from app.services.story_facts.event_relations import EventLink, check_links
 from app.services.story_facts.events import Event
 
@@ -175,6 +177,7 @@ def _review_refs(event, rows, i, j, issues, located):
         links.append(EventLink(eid, str(k), link.kind, (eid, link.subject), (eid, link.target)))
         parsed[k] = link
     report = check_links([submitted], links, kinds=kinds)
+    accepted = {}
     for k, link in parsed.items():
         key = eid, str(k)
         reasons = {'subject' if side == 'source' else 'target': '本事件缺少参与者'
@@ -187,8 +190,50 @@ def _review_refs(event, rows, i, j, issues, located):
         if reasons:
             issues.append(RelationIssue((i, j, k), rows[k], reasons, source))
         elif located:
-            event.relations.append(link)
+            accepted[k] = link
+    if located:
+        _adopt_links(event, rows, accepted, i, j, issues)
+        if len(accepted) < len(rows):
+            # 仅由待核关系引入的人物不随动作写入，原候选仍可按引用修正。
+            linked = {ref for link in accepted.values() for ref in (link.subject, link.target)}
+            event.participants = [p for p in event.participants if p.role != '仅被谈论' or p.ref in linked]
+            if eid in report.event_errors:
+                submitted.participants = {p.ref: submitted.participants[p.ref] for p in event.participants}
+                report = check_links([submitted], [link for link in links if int(link.judgment) in accepted],
+                                     kinds=kinds)
     return report.event_errors.get(eid)
+
+
+def _adopt_links(event, rows, accepted, i, j, issues):
+    """同一交接物的结束与成立共同生效。其他关系沿用独立核验结果。"""
+    span = event.start, event.end
+    assertions = {}
+    for k, link in accepted.items():
+        assertions.setdefault((link.kind, link.subject, link.target), {}).setdefault(link.status, []).append(k)
+    for statuses in assertions.values():
+        if '成立' in statuses and '否定' in statuses:
+            for k in statuses['成立'] + statuses['否定']:
+                del accepted[k]
+                issues.append(RelationIssue((i, j, k), rows[k], {'relation': '同一事件的关系成立与否定冲突'}, span))
+    transfers = {}
+    for index, row in enumerate(rows):
+        if (isinstance(row, dict) and row.get('kind') == 'holds'
+                and row.get('status') in ('成立', '结束') and isinstance(row.get('target'), str)):
+            transfers.setdefault(row['target'], []).append(index)
+    for indices in transfers.values():
+        if len(indices) != 2 or rows[indices[0]]['status'] == rows[indices[1]]['status']:
+            continue
+        keys = {str(k) for k in indices}
+        facts = {str(k): Candidate(event.excerpt) for k in indices if k in accepted}
+        review = review_adoption(
+            facts, Coverage(locations={key: [span] for key in facts}),
+            revision=event.excerpt, authorized=keys, required=keys,
+            dependencies={key: keys - {key} for key in keys})
+        for k in indices:
+            if k in accepted and str(k) not in review.eligible:
+                del accepted[k]
+                issues.append(RelationIssue((i, j, k), rows[k], {'relation': '持有交接另一端待核对'}, span))
+    event.relations.extend(accepted.values())
 
 
 def _parse_link(raw):
