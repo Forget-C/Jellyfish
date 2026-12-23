@@ -142,6 +142,18 @@ def verify_roster(inputs, spans, roster):
     return dict(identities=rows, complete=bool(rows), questions=questions)
 
 
+def compact_explanations(explanations):
+    """只合并除编号以外完全相同的解释，保留限定与所有来源。"""
+    notes = {}
+    for row in explanations:
+        key = json.dumps({k: v for k, v in row.items() if k != 'id'}, sort_keys=True)
+        if key in notes:
+            notes[key].setdefault('also_from', []).append(row.get('id'))
+        else:
+            notes[key] = dict(row)
+    return list(notes.values())
+
+
 def read_identities(llm, inputs):
     """复用共享图和 Worker 计量，不开放事件写入及默认工具。"""
     inputs = readable(inputs)
@@ -149,7 +161,7 @@ def read_identities(llm, inputs):
              for left, right in inputs.authorized if a < right and b > left
              and inputs.raw_text[max(a, left):min(b, right)].strip()]
     units = [dict(unit=i, text=inputs.raw_text[a:b]) for i, (a, b) in enumerate(spans, 1)]
-    payload = dict(units=units, identities=inputs.identities, explanations=inputs.explanations,
+    payload = dict(identities=inputs.identities, explanations=compact_explanations(inputs.explanations),
                    decisions=inputs.decisions, suggestion=inputs.suggestion)
     evidence = Evidence(inputs)
 
@@ -175,11 +187,96 @@ def read_identities(llm, inputs):
         return ModelResponse(result=[response])
 
     agent = build_chat_agent(llm.model, tools=[search_source], middleware=[decide], system_prompt=system.content)
-    message = HumanMessage(content=json.dumps(payload, ensure_ascii=False))
-    final = agent.invoke({'messages': [message]})['messages'][-1]
+    def ask(data):
+        return agent.invoke({'messages': [message(data)]})['messages'][-1].text
+
     try:
-        roster = Roster.model_validate_json(final.text)
-        reading = verify_roster(inputs, spans, roster)
+        reading = read_batches(llm.budget, system, schemas, ask, inputs, spans, units, payload)
+    except DirectingOutputError:
+        raise
     except (ValidationError, ValueError, IndexError) as error:
         raise DirectingOutputError('身份初判未完成，请检查类型、成立依据及原文出处') from error
     return AnalysisResult(classifications=[], identity_reading=reading)
+
+
+class Group(BaseModel):
+    """全局裁定必须逐项解释各段候选的归属。"""
+    model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
+    members: list[int]
+    primary: int
+    reason: str = Field(min_length=1)
+
+
+class Review(BaseModel):
+    """禁止漏项、重复认领和引用组外身份。"""
+    model_config = ConfigDict(extra='forbid')
+    groups: list[Group]
+
+
+def message(data):
+    return HumanMessage(content=json.dumps(data, ensure_ascii=False, separators=(',', ':')))
+
+
+def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
+    """按实发消息估算，留出身份输出和必要的全局核验；不携带先前对话。"""
+    candidates, empty, questions = [], [], []
+    budget.source_spans = spans
+    if not spans:
+        raise DirectingOutputError("没有可供身份阅读的单元")
+    cursor = 0
+    while cursor < len(units):
+        view = budget.report()
+        remaining = {key: min(view[k]['remaining'][key] for k in ('task', 'operation'))
+                     for key in ('input', 'output', 'requests')}
+        envelope = dict(payload, units=[], batch=True)
+        cost = sum(len(str(m).encode()) for m in (budget.model_system_message(system), message(envelope), schemas))
+        capacity = min(budget.input_cap, remaining['input']) - cost
+        size = 0
+        stop = cursor
+        for unit in units[cursor:]:
+            size += len(message(unit).content.encode()) + 1
+            # 每个单元可能提供独立身份，人工指定的对象也需预留输出。
+            output = max(stop - cursor + 1, len(inputs.identities)) * 160
+            if (size > capacity or output > min(budget.output_cap, remaining['output'])
+                    or budget.context_window and cost + size + output > budget.context_window):
+                break
+            stop += 1
+        if cursor == 0 and stop == len(units):
+            return verify_roster(inputs, spans, Roster.model_validate_json(ask(dict(payload, units=units))))
+        if stop == cursor or remaining['requests'] < 2:
+            raise DirectingOutputError('容量不足，身份分段阅读或首尾核对未完成')
+        roster = Roster.model_validate_json(ask(dict(envelope, units=units[cursor:stop])))
+        citations = [*roster.identities, *roster.empty, *roster.questions,
+                     *(r for row in roster.identities for r in (*row.evidence, *row.aliases))]
+        if any(not cursor < row.unit <= stop for row in citations):
+            raise ValueError('跨段引用')
+        local = inputs.model_copy(update=dict(identities=[], prior={}))
+        if roster.identities or (roster.questions and not roster.empty):
+            verify_roster(local, spans, roster)
+        elif sorted(row.unit for row in roster.empty) != list(range(cursor + 1, stop + 1)):
+            raise ValueError('缺少分段空清单依据')
+        candidates.extend(roster.identities)
+        empty.extend(roster.empty)
+        questions.extend(roster.questions)
+        cursor = stop
+        # 仅记入失败回执，不将候选作为全章结论采用。
+        progress = dict(complete=False, candidates=[locate(inputs.raw_text, spans, r) for r in candidates],
+                        empty=[locate(inputs.raw_text, spans, r) for r in empty],
+                        questions=[locate(inputs.raw_text, spans, r) for r in questions])
+        budget.verified_batch = (spans[stop - 1][1], AnalysisResult(classifications=[], identity_reading=progress))
+
+    data = dict(payload, candidates=[r.model_dump(exclude_defaults=True) for r in candidates],
+                empty=[r.model_dump() for r in empty], questions=[r.model_dump() for r in questions])
+    review = Review.model_validate_json(ask(data))
+    if (sorted(i for group in review.groups for i in group.members) != list(range(1, len(candidates) + 1))
+            or any(group.primary not in group.members for group in review.groups)):
+        raise ValueError('遗漏或重复裁定')
+    chosen = []
+    for group in review.groups:
+        members = [candidates[i - 1] for i in group.members]
+        evidence = [cite for row in members for cite in row.evidence]
+        evidence.extend(Citation(unit=row.unit, excerpt=row.excerpt, reason=row.reason)
+                        for row in members if row is not candidates[group.primary - 1])
+        chosen.append(candidates[group.primary - 1].model_copy(update=dict(
+            reason=group.reason, evidence=evidence, aliases=[a for row in members for a in row.aliases])))
+    return verify_roster(inputs, spans, Roster(identities=chosen, questions=questions, empty=[] if chosen else empty))
