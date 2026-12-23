@@ -38,26 +38,35 @@ def _locate(source: str, units: dict[str, Span], item: Selection) -> Span | str:
     start, end = units[item.unit]
     if not 0 <= start < end <= len(source):
         return 'out_of_bounds'
-    offset = item.offset
     if item.occurrence is not None:
-        if type(item.occurrence) is not int or item.occurrence < 1:
-            return 'invalid_occurrence'
-        position = start - 1
-        for _ in range(item.occurrence):
-            position = source.find(item.quote, position + 1, end)
-            if position < 0:
-                return 'quote_mismatch'
-        if offset is not None and offset != position - start:
+        return _at_occurrence(source, item, start, end)
+    if item.offset is not None:
+        return _at_offset(source, item.quote, start, end, item.offset)
+    return _unique_quote(source, item.quote, start, end)
+
+
+def _unique_quote(source: str, quote: str, start: int, end: int) -> Span | str:
+    first = source.find(quote, start, end)
+    if first < 0:
+        return 'quote_mismatch'
+    if source.find(quote, first + 1, end) >= 0:
+        return 'ambiguous'
+    return first, first + len(quote)
+
+
+def _at_occurrence(source: str, item: Selection, start: int, end: int) -> Span | str:
+    occurrence = item.occurrence
+    if isinstance(occurrence, bool) or not isinstance(occurrence, int) or occurrence < 1:
+        return 'invalid_occurrence'
+    position = start - 1
+    for _ in range(occurrence):
+        # 每次前进一个字符，保留与上一处重叠的原文匹配。
+        position = source.find(item.quote, position + 1, end)
+        if position < 0:
             return 'quote_mismatch'
-        offset = position - start
-    if offset is None:
-        first = source.find(item.quote, start, end)
-        if first < 0:
-            return 'quote_mismatch'
-        if source.find(item.quote, first + 1, end) >= 0:
-            return 'ambiguous'
-        offset = first - start
-    return _at_offset(source, item.quote, start, end, offset)
+    if item.offset is not None and item.offset != position - start:
+        return 'quote_mismatch'
+    return position, position + len(item.quote)
 
 
 def _at_offset(source, quote, start, end, offset):

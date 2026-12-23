@@ -6,7 +6,8 @@ from app.schemas.studio.projects import ChapterRead
 
 def automatic_classification(row):
     """仅未被人工接管的自动分类可在再分析时替换。"""
-    return row['id'].startswith('auto-')
+    identifier = row.get('id')
+    return isinstance(identifier, str) and identifier.startswith('auto-')
 
 
 def covered(row, spans):

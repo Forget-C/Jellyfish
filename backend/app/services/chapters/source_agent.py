@@ -66,7 +66,8 @@ def _fit(budget, system, history, schemas):
                 for row in result.get('matches', []):
                     row.pop('context', None)
                     row.pop('excerpt', None)
-                rows[i] = message.model_copy(update={'content': json.dumps(result, ensure_ascii=False)})
+                content = json.dumps(result, ensure_ascii=False, separators=(',', ':'))
+                rows[i] = message.model_copy(update={'content': content})
     if not fits():
         # 将旧提交的冗长参数换成原始业务回执。查证保留查询与引用的对应关系。
         # 再超限交给请求准入拦截，不能丢弃诊断或反证继续判断。

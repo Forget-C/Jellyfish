@@ -28,3 +28,12 @@ def test_moving_whole_blocks_across_linked_evidence_requires_review():
     ref, = relocate(data, first + second, second + first)['references']
     assert ref['start'] == 2 and ref['evidence'][0]['start'] == 9
     assert ref.get('needs_review')
+
+
+def test_only_identified_automatic_classifications_ignore_neighbor_changes():
+    before = '林进门。他坐下。'
+    row = dict(start=4, end=7, excerpt='他坐下')
+    data = dict(classifications=[row, dict(row, id='manual'), dict(row, id='auto-1')])
+    unmarked, manual, automatic = relocate(data, before, '张进门。他坐下。')['classifications']
+    assert unmarked.get('needs_review') and manual.get('needs_review')
+    assert not automatic.get('needs_review')

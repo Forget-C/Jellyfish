@@ -23,7 +23,8 @@ def test_occurrence_checks_overlaps_bounds_and_conflicting_offset():
     units = source_units('哈哈哈')
     key, = units
     assert locate_selections('哈哈哈', units, [
-        Selection(key, '哈哈', occurrence=index) for index in (0, 2, 3)
+        Selection(key, '哈哈', occurrence=index) for index in (0, True, 1.5, 2, 3)
     ] + [Selection(key, '哈哈', offset=0, occurrence=2)]) == [
-        'invalid_occurrence', (1, 3), 'quote_mismatch', 'quote_mismatch',
+        'invalid_occurrence', 'invalid_occurrence', 'invalid_occurrence',
+        (1, 3), 'quote_mismatch', 'quote_mismatch',
     ]
