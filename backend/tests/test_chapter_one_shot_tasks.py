@@ -2256,3 +2256,52 @@ async def test_retain_unknown_without_confirming_an_identity(chapter_task_client
     retained, = data['understanding']['confirmations']
     assert retained['kind'] == 'reference'
     assert retained['evidence'] == unresolved['evidence']
+
+
+@pytest.mark.asyncio
+async def test_role_reassignment_requires_effective_owners_and_exact_preview(chapter_task_client, monkeypatch):
+    from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
+
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    people = [dict(id=name, name=name, start=i, end=i+1, excerpt=name, source='manual', mentioned_only=False)
+              for i, name in enumerate('甲乙')]
+    saved = await save_chapter(client, path, json=dict(raw_text='甲乙相遇。', source_identities=people))
+    assert saved.is_success, saved.text
+    young = dict(id='y', start=0, end=1, excerpt='甲', name='青年', scope='早年', reason='开场')
+    old = dict(young, id='o', start=1, end=2, excerpt='乙', name='老年')
+
+    async def apply(owner, rows, source=None, invalid=False):
+        changes = dict(edits={owner: rows})
+        if source:
+            changes['reassignment'] = source
+        preview = await client.post(path + '/identity-preview', json=dict(role_changes=changes))
+        if invalid:
+            assert preview.status_code == 422, preview.text
+            return None
+        assert preview.is_success, preview.text
+        changes['confirmation'] = preview.json()['data']['confirmation']
+        response = await save_chapter(client, path, json=dict(role_changes=changes))
+        assert response.is_success, response.text
+        return (await client.get(path)).json()['data']['understanding']['story_roles']
+
+    await apply('甲', [young, old])
+    change = dict(edits={'甲': [young]}, reassignment='o')
+    preview = await client.post(path + '/identity-preview', json=dict(role_changes=change))
+    change['confirmation'] = preview.json()['data']['confirmation']
+    async with cutover_client(sessions, monkeypatch, include_app=True) as (limited, app):
+        app.dependency_overrides[story_access] = lambda: StoryAccess('project', read=False)
+        denied = await save_chapter(limited, path, json=dict(role_changes=change))
+        assert denied.status_code == 403, denied.text
+    stale = await save_chapter(client, path, json=dict(role_changes=dict(change, edits={'乙': [old]})))
+    assert stale.status_code == 409, stale.text
+    groups = await apply('甲', [young], 'o')
+    assert [r['id'] for r in groups['甲']['roles']] == ['y']
+    await apply('甲', [young], 'o', invalid=True)
+    await apply('甲', [young, old], 'y')
+    await apply('乙', [young], 'o', invalid=True)
+    await apply('丙', [old], 'o', invalid=True)
+    groups = await apply('乙', [old], 'o')
+    assert [r['id'] for r in groups['甲']['roles']] == ['y']
+    assert [r['id'] for r in groups['乙']['roles']] == ['o']
+    assert groups['乙']['links'][0]['role_id'] == 'o'
