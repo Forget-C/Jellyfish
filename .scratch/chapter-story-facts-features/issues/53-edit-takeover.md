@@ -20,3 +20,9 @@
 - 曾尝试保留整个旧编辑器，导致 chapterLocalDrafts 关闭及 chapterConflicts 接管失败，已撤回此做法。恢复原锁交接重建后两项通过（15753/18753、15853/18853）。pnpm --dir front run typecheck 和 397 项浏览器清单检查通过。同步 e579ae31c 仅涉及 57 的票据和后端测试。
 
 - [62 复验](62-chapter-journeys.md) chapterFactDraft 排队时在同一浏览器的两个窗口接管再交还，原稿续写及排队任务均保留。没有模拟不同物理设备或真实多账号。
+
+### 60 补验
+
+- 5464e7dee 的 chapterOwnership.browser.mjs 在独立空库重跑「相信」一组，真实 Chrome、实际 Worker、回环受控提供方、MySQL 8.0.39 READ COMMITTED，15660/18660。两个隔离浏览器存储区仍使用同一受控账号。旧基线返回 409，核对两端理由后保留本机标题。切只读保存及重放分别 403。同存储区延迟回执时接管成功、续写保留，旧页只读。此组通过。
+- [60 的两个编辑者](60-mysql-decisions.md)在同一章节锁上确认两个写入实际排队，不同可信主体的相反决定只有一份保存、只读仍可取回本人回执、另一人无法读取。前者证明浏览器冲突和窗口保护，后者证明项目权限及回执隔离。未用两台物理设备或真实多账号同时登录，保留第二项未勾。
+- 复跑时在同一工作树 front/tests 下建临时副本，保留原 import 与 verify 函数体，仅把顶层五组调用换成 `await verify('相信')`，替换为两枚本轮独占端口。使用 Node 24，设 CANVAS_TEST_PYTHON 为后端解释器、CANVAS_BROWSER_DATABASE_URL 为独立新建的回环 mysql+aiomysql 连接（库名前缀 jellyfish_check_）、CANVAS_BROWSER_MYSQL_STARTUP_MS=120000 及 JELLYFISH_BROWSER_OUTPUT 为本轮临时目录，运行副本后移除。

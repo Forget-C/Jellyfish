@@ -1,4 +1,5 @@
 """公开剧情事实任务在真实 Worker 进程中断后的回执与恢复。"""
+from contextlib import contextmanager
 import json
 from threading import Event
 from uuid import uuid4
@@ -148,7 +149,8 @@ def check_resume_facts(interrupt, *, mysql=False, request_limit=3):
         assert len(receipts) == 5 and read() == after
 
 
-def test_redirected_subject_stops_resume_after_lookup():
+@contextmanager
+def reference_chapter(*, mysql=False):
     text = '林渡看向周宁。\n他离开。'
     names = ('林渡', '周宁')
     replies = [(json.dumps(dict(classifications=[dict(excerpt=line, category='剧情正文')
@@ -156,7 +158,7 @@ def test_redirected_subject_stops_resume_after_lookup():
                (json.dumps(dict(identities=[dict(unit=1, name=name, excerpt=name, reason='直接出现',
                                                  attributes=dict(kind='person')) for name in names])), 'stop')]
     with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
-                  provider_handler=provider) as (client, _, receipts, launch):
+                  provider_handler=provider, mysql=mysql) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -177,13 +179,18 @@ def test_redirected_subject_stops_resume_after_lookup():
             task = execute(client, worker, submit(scope))
             assert task['status'] == 'succeeded', task
             followup = dict(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id']))
-        stop(worker)
         assert read()['understanding']['references'][0]['targets'] == [first]
+        person = dict(id='zhou', name='周宁', excerpt='周宁', start=4, end=6, mentioned_only=False, source='manual',
+                      references=[dict(start=8, end=9, excerpt='他', targets=['zhou'])])
+        yield client, receipts, worker, launch, read, submit, replies, person, first
+
+
+def test_redirected_subject_stops_resume_after_lookup():
+    with reference_chapter() as (client, receipts, worker, launch, read, submit, replies, person, _):
+        stop(worker)
         replies.append((call('search_source', query='他'), 'tool_calls'))
         accepted = submit('story_facts').raise_for_status()
         assert launch(interrupt='call-2').wait(timeout=45) == 81
-        person = dict(id='zhou', name='周宁', excerpt='周宁', start=4, end=6, mentioned_only=False, source='manual',
-                      references=[dict(start=8, end=9, excerpt='他', targets=['zhou'])])
         client.patch(CHAPTER, json=dict(source_identities=[person],
                      expected_basis_version=read()['basis_version'])).raise_for_status()
         before = read()
