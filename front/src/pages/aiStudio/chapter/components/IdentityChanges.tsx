@@ -39,18 +39,24 @@ export function IdentityChanges({ identities, reading, actions, locate }: {
     else item.origins.push(row)
   }
   const manual = [...people.values()].filter(item => !item.needs_review).map(item => ({
-    value: item.id, label: item.name + ' · ' + item.excerpt + ' #' + (item.start + 1),
+    start: item.start, end: item.end, value: item.id, label: item.name + ' · ' + item.excerpt + ' #' + (item.start + 1),
     origins: item.origins.filter((origin, index, all) => !origin.needs_review
       && (origin.start !== item.start || origin.end !== item.end)
       && all.findIndex(other => origin.start === other.start && origin.end === other.end) === index),
   }))
   const automatic = (reading?.identity_reading?.identities ?? []).filter(item => !item.needs_review).map(item => ({
-    value: item.id, label: item.name + ' · ' + item.excerpt + ' #' + (item.start + 1), origins: [],
+    start: item.start, end: item.end, value: item.id, label: item.name + ' · ' + item.excerpt + ' #' + (item.start + 1), origins: item.aliases ?? [],
   }))
   const candidates = [...(manual.length > 1 ? manual : []), ...(automatic.length > 1 ? automatic : [])]
   const targets = (id: string) => (automatic.some(item => item.value === id) ? automatic : manual)
     .filter(item => item.value !== id)
-  const split = manual.filter(item => item.origins.length)
+  const split = [...manual, ...automatic].map(item => {
+    const mentions = reading?.source_mentions?.filter(row => row.candidates.some(c => c.target === item.value)) ?? []
+    const origins = [...item.origins, ...mentions].filter((row, i, all) => !row.needs_review
+      && (item.start !== row.start || item.end !== row.end)
+      && all.findIndex(other => row.start === other.start && row.end === other.end) === i)
+    return { ...item, origins }
+  }).filter(item => item.origins.length)
   const merging = mode === 'merge'
   function choose(id: string) {
     setSource(id)
@@ -74,7 +80,7 @@ export function IdentityChanges({ identities, reading, actions, locate }: {
     finally { setBusy(false) }
   }
   const impact = result?.impact
-  const after: SourceIdentity[] = impact?.understanding.identities ?? []
+
   if (actions.draft) return <Space wrap>
     {uiText("身份调整待保存")} · {actions.draft.change.reason}
     {actions.restored ? <Popconfirm title={uiText('放弃暂存的身份调整')}
@@ -102,15 +108,8 @@ export function IdentityChanges({ identities, reading, actions, locate }: {
       {impact ? <>
         <p>{impact.reason}</p>
         {impact.conflicts.map((row, index) => <Alert key={index} type="error" message={row.reason} description={row.reference?.excerpt} />)}
-        {merging && <MergeImpact impact={impact} reading={reading} locate={row => { setMode(undefined); locate(row) }} />}
-        {!merging && <>
-        <strong>{uiText("原文依据")}</strong>
-        {impact.evidence.map((row, index) => <p key={index}>{row.name} · {row.excerpt} · {uiText("第 {{start}}–{{end}} 字", { start: row.start + 1, end: row.end })}</p>)}
-        <strong>{uiText("调整后")}</strong>
-        {after.filter(item => item.id === source || item.id === result?.change.target).map(item =>
-          <p key={item.id}>{item.name} · {[item.excerpt, ...item.aliases?.map(a => a.excerpt) ?? []].join(' / ')}
-            {item.references?.map(ref => ' · ' + ref.excerpt)}</p>)}
-        </>}
+        <MergeImpact impact={impact} reading={reading} splitTarget={merging ? undefined : result?.change.target}
+          locate={row => { setMode(undefined); locate(row) }} />
         {impact.understanding.references?.filter((ref: { needs_review?: boolean }) => ref.needs_review)
           .map((ref: ReferenceEvidence) => <p key={ref.start}>{uiText("待核对")} · {ref.excerpt}</p>)}
         <p>{uiText("保存章节后生效，已有方案保持不变。")}</p>
@@ -121,8 +120,8 @@ export function IdentityChanges({ identities, reading, actions, locate }: {
           {uiText("选择保留身份")}
           <Select style={{ width: '100%' }} disabled={busy} value={target} options={targets(source)} onChange={setTarget} />
         </> : split.find(item => item.value === source)?.origins.map(row =>
-          <Checkbox key={row.start + '-' + row.end} disabled={busy} checked={selected.includes(row)}
-            onChange={event => setSelected(event.target.checked ? [...selected, row] : selected.filter(item => item !== row))}>
+          <Checkbox key={row.start + '-' + row.end} disabled={busy} checked={selected.some(item => item.start === row.start && item.end === row.end)}
+            onChange={event => setSelected(event.target.checked ? [...selected, row] : selected.filter(item => item.start !== row.start || item.end !== row.end))}>
             {row.excerpt} · {uiText("第 {{start}}–{{end}} 字", { start: row.start + 1, end: row.end })}</Checkbox>)}
         <Input disabled={busy} maxLength={1000} aria-label={uiText("调整理由")} placeholder={uiText("调整理由")}
           value={reason} onChange={event => setReason(event.target.value)} />
