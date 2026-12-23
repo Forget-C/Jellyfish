@@ -44,8 +44,11 @@ async def publish_to_library(
     target = target_spec.model(id=uuid4().hex, name=copy_name, project_id=None,
                                origin="project", source_kind=entity_type, source_id=source.id)
     db.add(target)
-    source.library_copy_id = target.id
     await flush_resource(db)
     await copy_images(db, source_rows=images, target_spec=target_spec, target_id=target.id)
+    # 复制期间可能失去项目操作资格，最后再回写原对象。
+    await require_asset_scope(db, source.project_id, "update")
+    source.library_copy_id = target.id
+    await db.flush()
     await db.refresh(target)
     return await get_entity(db, entity_type=target_type, entity_id=target.id)

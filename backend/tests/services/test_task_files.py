@@ -81,6 +81,8 @@ async def test_active_task_blocks_delete_but_history_survives_delete_request():
 async def test_business_adoption_rejects_deleted_and_wrong_media():
     """资产采用仍校验媒体、删除保护与 CAS；场次采用由 directing 回归验证。"""
     from types import SimpleNamespace
+    from app.core.identity import SingleUserIdentityProvider
+    from app.core.tenant_access import TenantAccess
     from app.models.studio import Actor
     from app.services.studio import entity_images
     from app.services.generation.publishers import AssetImagePublisher
@@ -88,7 +90,7 @@ async def test_business_adoption_rejects_deleted_and_wrong_media():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine).session
     try:
         async with sessions() as db:
             file = FileItem(id="usable", type="image", name="test", storage_key="usable")

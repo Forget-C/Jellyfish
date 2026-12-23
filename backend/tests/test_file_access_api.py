@@ -29,6 +29,8 @@ class Members(ProjectPermissionPolicy):
         self.user = "owner"
         self.read = set()
         self.operate = set()
+        self.expiring_project = None
+        self.revoked = None
 
     def current(self):
         return Principal(
@@ -37,6 +39,12 @@ class Members(ProjectPermissionPolicy):
         )
 
     async def access_for(self, principal, project_id):
+        if project_id and self.expiring_project == project_id:
+            self.expiring_project = None
+            self.revoked = project_id
+            return ProjectAccess.OPERATE
+        if project_id and project_id == self.revoked:
+            return ProjectAccess.READ
         if principal.membership.is_tenant_admin or project_id in self.operate:
             return ProjectAccess.OPERATE
         return ProjectAccess.READ if project_id in self.read else ProjectAccess.NONE
@@ -187,3 +195,88 @@ async def test_project_only_upload_does_not_give_permanent_personal_right(api):
     members.operate.clear()
     assert (await client.get(path + "/download")).status_code == 404
     assert (await client.get(independent + "/download")).content == b"sample"
+
+
+async def test_library_transfer_requires_both_scopes_and_independent_files(api):
+    """经入库、导入和下载观察来源失权及同号不同对象的文件归属。"""
+    client, members = api
+    source, first, second = [await create_project(client) for _ in range(3)]
+    original = uuid4().hex
+    path = f"entities/actor/{original}"
+    created = await client.post("entities/actor", json={"id": original, "name": original, "project_id": source})
+    assert created.status_code == 201, created.text
+    file_id = (await upload(client, project_id=source, usage_kind="upload")).json()["data"]["id"]
+    assert (await client.post(path + "/images", json={"file_id": file_id})).status_code == 201
+    assert (await client.get("entities/actor")).json()["data"]["pagination"]["total"] == 0
+    members.user = "editor"
+    members.operate = {source}
+    assert (await client.post(path + "/publish-to-library", json={})).status_code == 403
+    members.user = "owner"
+    published = await client.post(path + "/publish-to-library", json={})
+    assert published.status_code == 201, published.text
+    library = published.json()["data"]["id"]
+
+    async def image(kind, key):
+        rows = await client.get(f"entities/{kind}/{key}/images")
+        return rows.json()["data"]["items"][0]["file_id"]
+
+    shared = await image("actor", library)
+    members.user = "editor"
+    members.operate.clear()
+    members.read = {first}
+    assert (await client.get(path)).status_code == 403
+    assert (await client.get(f"files/{file_id}/download")).status_code == 404
+    assert (await client.get(f"files/{shared}/download")).content == b"sample"
+    target = uuid4().hex
+    body = {"id": target, "name": target, "source_id": library, "project_id": first}
+    assert (await client.post("entities/actor/image-source", json=body)).status_code == 403
+    members.operate = {first, second}
+    copied = {file_id, shared}
+    for kind, project in (("actor", first), ("character", second)):
+        imported = await client.post(f"entities/{kind}/image-source", json={**body, "project_id": project})
+        assert imported.status_code == 201, imported.text
+        key = await image(kind, target)
+        assert key not in copied
+        assert (await client.get(f"files/{key}/download")).content == b"sample"
+        copied.add(key)
+    members.user = "owner"
+    members.tenant = uuid4().hex
+    other = await create_project(client)
+    assert (await client.post("entities/actor/image-source", json={**body, "project_id": other})).status_code == 404
+    assert (await client.post(path + "/publish-to-library", json={})).status_code == 404
+
+
+@pytest.mark.parametrize("publish", [True, False])
+async def test_transfer_rolls_back_if_write_access_expires(api, publish):
+    """受理时允许，生效时项目已失权，恢复后同一请求只产生一个完整副本。"""
+    client, members = api
+    project = await create_project(client)
+    original = uuid4().hex
+    source = f"entities/actor/{original}"
+    body = {"id": original, "name": original}
+    if publish:
+        body["project_id"] = project
+    assert (await client.post("entities/actor", json=body)).status_code == 201
+    file_id = (await upload(client)).json()["data"]["id"]
+    assert (await client.post(source + "/images", json={"file_id": file_id})).status_code == 201
+
+    target = uuid4().hex
+    url = source + "/publish-to-library" if publish else "entities/actor/image-source"
+    request = {"name": target} if publish else {
+        "id": target, "project_id": project, "source_id": original, "name": target,
+    }
+    members.expiring_project = project
+    denied = await client.post(url, json=request)
+    assert denied.status_code == 403, denied.text
+    members.revoked = None
+    assert (await client.get(source)).json()["data"]["library_copy_id"] is None
+    assert (await client.get(f"files/{file_id}/download")).content == b"sample"
+    result = await client.get("entities/actor", params={} if publish else {"project_id": project})
+    assert result.json()["data"]["pagination"]["total"] == 0
+    created = await client.post(url, json=request)
+    assert created.status_code == 201, created.text
+    key = created.json()["data"]["id"]
+    assert (await client.post(url, json=request)).json()["data"]["id"] == key
+    images = (await client.get(f"entities/actor/{key}/images")).json()["data"]["items"]
+    assert len(images) == 1 and images[0]["file_id"] != file_id
+    assert (await client.get(f"files/{images[0]['file_id']}/download")).content == b"sample"
