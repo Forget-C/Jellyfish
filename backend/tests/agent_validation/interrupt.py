@@ -18,6 +18,13 @@ def interrupt(frame, event, value):
     global calls
     if sys.argv[1] == 'takeover' and event == 'return' and value is not None and frame.f_code is BudgetedModel.invoke.__code__:
         os.kill(os.getpid(), signal.SIGSTOP)
+    if (sys.argv[1] == 'edits' and event == 'call' and frame.f_code.co_name == 'authorize'
+            and frame.f_code.co_filename.endswith('/chapters/source_agent.py')):
+        call = frame.f_locals['request'].tool_call
+        if call['name'] == 'edit_event':
+            with open(os.path.join(os.environ['HOME'], 'arrival'), 'a', encoding='utf8') as log:
+                print(call['id'], threading.get_ident(), file=log)
+            contenders.wait()
     if (sys.argv[1] == 'submission' and event == 'call' and frame.f_code.co_name == 'authorize'
             and frame.f_code.co_filename.endswith('/chapters/source_agent.py')):
         contenders.wait()
