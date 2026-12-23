@@ -26,7 +26,7 @@ bash .scratch/chapter-story-facts-features/evidence/sqlite.sh "$SHA" "$OUT"
 
 - [62 三入口](../issues/62-chapter-journeys.md)经创意、已有内容新建、已有章节编辑，合成章、隔离 API、SQLite、实际 Worker、本地受控提供方。front 下设置 CANVAS_TEST_PYTHON 为开发环境 Python，逐项执行 `node tests/chapterStoryFacts.browser.mjs` 及各责任票登记脚本。受控主体撤权、原文变动、人工决定、正式保存与历史重读分开。
 - [63 布局](../issues/63-layout-acceptance.md)运行 `node tests/chapterFactLayouts.browser.mjs`，十视口 × 双主题 × 中英文逐组查键盘、触控、选区、焦点与意见保留。界面证据不计正式保存。
-- [53 接管](../issues/53-edit-takeover.md)、[60 并发](../issues/60-mysql-decisions.md)、[61 额度](../issues/61-mysql-budgets.md)按票面复跑，专用 MySQL 8 回环空库，逐节点换库。60 十例一轮，61 八例及追加重放各三轮独立记账。锁等待、重放、迟到、接管、未知外发、额度和最终唯一生效分别判断。浏览器与后端不共库。
+- [53 接管](../issues/53-edit-takeover.md)、[60 并发](../issues/60-mysql-decisions.md)、[61 额度](../issues/61-mysql-budgets.md)按票面复跑，专用 MySQL 8 回环空库，逐节点换库。60 修后十一例一轮，61 八例及追加重放各三轮独立记账。锁等待、重放、迟到、接管、未知外发、额度和最终唯一生效分别判断。浏览器与后端不共库。
 
 ## 放行规则
 
