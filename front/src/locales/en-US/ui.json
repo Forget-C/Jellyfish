@@ -618,6 +618,7 @@
   "此画布不属于当前章节": "This canvas does not belong to this chapter",
   "创建结果未知": "Creation status unknown",
   "画布 · {{title}}": "Canvases · {{title}}",
+  "新建独立画布（不关联章节）": "New standalone canvas (unlinked)",
   "直接创建": "Create directly",
   "核实创建结果": "Check creation status",
   "章节原文已保存": "Chapter text saved",
