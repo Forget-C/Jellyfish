@@ -10,7 +10,7 @@ const issues = ['她先走。', '她沉默。', '别走。', '姐姐和妹妹在
 issues[0].candidates = ['姐姐', '妹妹']
 issues.push({ target: 'explanation', explanation_id: 'car', issue_type: 'explanation_scope', description: '核实车型', suggestion: '查看解释' })
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'repair-decisions-', port: 16126, apiPort: 17126,
+  prefix: 'repair-decisions-', port: Number(process.env.SOURCE_REVIEW_PORT || 16126), apiPort: Number(process.env.SOURCE_REVIEW_API_PORT || 17126),
   env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
     check: { has_issues: true, issues }, repair: { optimized_script_text: repaired, change_summary: '明确两处' },
   }) },
@@ -97,6 +97,10 @@ try {
   const current = await send(endpoint)
   assert.equal(current.raw_text, external)
   assert.deepEqual(current.source_explanations, chapter.source_explanations)
+  await button('应用修复稿').click()
+  await report.getByText('正式章节已更新').waitFor({ timeout: 3000 })
+  assert.equal(await raw.inputValue(), source)
+  assert.ok(await button('应用修复稿').isDisabled())
   await button('返回报告').click()
   assert.equal(await report.getByLabel('问题4处理意见').inputValue(), '她们在车外')
   await choose('问题5性质', '正常表述，需要解释')

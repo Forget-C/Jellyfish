@@ -546,7 +546,7 @@ function ChapterEditor({
   const repairRequestId = useRef(local?.receipts?.repair?.requestId)
   const [rejectedRepair, setRejectedRepair] = useState<{ source: string; text: string; rejected: true }>()
   const requestedInstructions = useRef(local?.receipts?.repair?.instructions)
-  const [repairPreview, setRepairPreview] = useState<{ rejected?: false; instructions?: string; text: string; source: string; explanationVersion?: string; policyVersion?: number; reviewVersion?: string }>()
+  const [repairPreview, setRepairPreview] = useState<{ taskId: string; rejected?: false; instructions?: string; text: string; source: string; explanationVersion?: string; policyVersion?: number; reviewVersion?: string }>()
   useEffect(() => {
     let active = true
     setRawVersion(''); setExplanationVersion('')
@@ -671,7 +671,7 @@ function ChapterEditor({
         }
         setShowRepairPreview(taskId !== local?.receipts?.repair?.id || taskId === sourceTask)
         setRejectedRepair(undefined)
-        setRepairPreview({ instructions: requestedInstructions.current, text: optimized, source: String(result?.source_text ?? ''), explanationVersion: result?.explanation_version, policyVersion: result?.policy_version, reviewVersion: result?.review_version })
+        setRepairPreview({ taskId, instructions: requestedInstructions.current, text: optimized, source: String(result?.source_text ?? ''), explanationVersion: result?.explanation_version, policyVersion: result?.policy_version, reviewVersion: result?.review_version })
       },
       onFailed: (errorMessage) => {
         setSourceTaskError(errorMessage)
@@ -876,7 +876,8 @@ function ChapterEditor({
   const rawLocked = !ownership.editable || loading || !!loadError || consistencyBusy || repairBusy
   const simplifyBusy = extracting || !!simplifyTask || readingSimplify
   const simplifyCanRunAgain = simplifySettledTask?.status === 'failed' || simplifySettledTask?.status === 'cancelled'
-  const actionsLoading = rawLocked || simplifyBusy || saving
+  const [applyingRepair, setApplyingRepair] = useState(false)
+  const actionsLoading = applyingRepair || rawLocked || simplifyBusy || saving
   const sourceChangedSinceSimplify = simplifyResult?.source !== undefined ? simplifyResult.source !== rawText
     : !!(simplifyResult?.sourceVersion && rawVersion && simplifyResult.sourceVersion !== rawVersion)
   const confirmSimplifyReplace = sourceChangedSinceSimplify || !!simplifyResult?.resumed || !!(simplifyResult?.sourceVersion && !rawVersion)
@@ -890,16 +891,92 @@ function ChapterEditor({
     || consistencyResult.source_version !== rawVersion || consistencyResult.explanation_version !== explanationVersion)
   const reviewOnly = reportOutdated ? [] : explanations.filter(item =>
     item.source_version !== rawVersion || item.policy_version !== SOURCE_POLICY_VERSION)
-  const repairOutdated = !!repairPreview && (reportOutdated || !repairPreview.source || repairPreview.instructions !== repairInstructions || repairPreview.reviewVersion !== reviewVersion
+  const repairOutdated = !!repairPreview && (!consistencyResult || receipts.repair?.id !== repairPreview.taskId
+    || receipts.repair.instructions !== repairInstructions || reportOutdated || !repairPreview.source || repairPreview.instructions !== repairInstructions || repairPreview.reviewVersion !== reviewVersion
     || repairPreview.policyVersion !== SOURCE_POLICY_VERSION || repairPreview.source !== rawText
     || repairPreview.explanationVersion !== explanationVersion)
   const confirmRecheck = !!repairPreview || Object.keys(decisions).length > 0 || Object.values(intent).some(value => value.trim())
-  const displayedRepair = showRepairPreview || !consistencyResult ? rejectedRepair ?? repairPreview : undefined
+  const preview = rejectedRepair ?? repairPreview
+  const displayedRepair = showRepairPreview || !consistencyResult ? preview : undefined
   const showingRepair = !!displayedRepair
   const hasCheckResult = !!consistencyResult || !!repairPreview || !!rejectedRepair
 
+  // 回执读取期间关闭核对、切换目标或修改依据，均使本次应用失效。
+  const applyingTask = useRef<symbol>()
   useLayoutEffect(() => {
-    if (open && checkOpen) checkContent.current?.focus({ preventScroll: true })
+    applyingTask.current = undefined
+    setApplyingRepair(false)
+  }, [open, checkOpen, displayedRepair, repairOutdated, chapterId, projectId, draftId, conflict, pending, rawLocked, saving])
+
+  const applyRepair = async () => {
+    if (!displayedRepair || displayedRepair.rejected || actionsLoading || repairOutdated
+      || conflict || pending || applyingTask.current || !canWrite()) return
+    const { taskId } = displayedRepair
+    const attempt = Symbol()
+    applyingTask.current = attempt
+    setApplyingRepair(true)
+    setSourceTaskError('')
+    try {
+      const [{ data }, chapter] = await Promise.all([
+        FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId }),
+        chapterId ? StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId }) : undefined,
+      ])
+      if (applyingTask.current !== attempt || !canWrite()) return
+      if (chapterId) {
+        const current = chapter?.data
+        if (!current || current.id !== chapterId || current.project_id !== projectId) throw new Error('invalid_chapter')
+        if (current.basis_version !== base?.basis_version) {
+          setConflict(current)
+          setSourceTaskError(uiText("正式章节已更新"))
+          return
+        }
+      }
+      const result = data?.result
+      if (!data || data.task_id !== taskId || data.operation_key !== 'script_optimize' || data.status !== 'succeeded'
+        || (chapterId ? data.metadata?.chapter_id !== chapterId
+          : data.metadata?.draft_id !== draftId || data.metadata?.project_id !== projectId)
+        || !result || result.applicable === false || result.rejection_reason
+        || result.source_text !== rawText || result.optimized_script_text !== displayedRepair.text
+        || result.review_version !== reviewVersion || result.explanation_version !== explanationVersion
+        || result.policy_version !== SOURCE_POLICY_VERSION) throw new Error('invalid_repair')
+      focusSourceAfterCheck.current = true
+      setReceipts(old => ({ ...old, repair: undefined }))
+      flushSync(() => {
+        setRepairPreview(undefined)
+        setUnderstanding(false)
+        switchPane('body')
+        setCheckOpen(false)
+      })
+      // 通过原生编辑操作触发同一次 onChange，让浏览器保留整稿撤销和重做。
+      const input = rawInput.current?.resizableTextArea?.textArea
+      input?.focus({ preventScroll: true })
+      input?.select()
+      if (!input || document.activeElement !== input || !document.execCommand('insertText', false, displayedRepair.text)) {
+        editRaw(displayedRepair.text)
+      }
+    } catch {
+      if (applyingTask.current === attempt) setSourceTaskError(uiText("无法核实修复任务，建议未应用"))
+    } finally {
+      if (applyingTask.current === attempt) {
+        applyingTask.current = undefined
+        setApplyingRepair(false)
+      }
+    }
+  }
+
+  // 两份内容共用弹窗滚动容器，分别记住位置；保留长文对照自身的变化索引和两栏滚动。
+  const checkScroll = useRef({ report: 0, preview: 0 })
+  useLayoutEffect(() => {
+    if (!open || !checkOpen) return
+    const content = checkContent.current
+    const body = content?.closest('.ant-modal-body')
+    if (!body) return
+    const key = showingRepair ? 'preview' : 'report'
+    body.scrollTop = checkScroll.current[key]
+    const remember = () => { checkScroll.current[key] = body.scrollTop }
+    body.addEventListener('scroll', remember)
+    content?.focus({ preventScroll: true })
+    return () => body.removeEventListener('scroll', remember)
   }, [open, checkOpen, showingRepair])
 
   useLayoutEffect(() => {
@@ -1996,14 +2073,8 @@ function ChapterEditor({
             {optimizeTask.cancelRequested ? uiText("正在取消") : uiText("取消优化")}
           </Button>}
           <Button onClick={() => setCheckOpen(false)}>{uiText("关闭")}</Button>
-          {displayedRepair ? !displayedRepair.rejected && <Button type="primary" disabled={actionsLoading || repairOutdated} onClick={() => {
-            focusSourceAfterCheck.current = true
-            setReceipts(old => ({ ...old, repair: undefined }))
-            editRaw(displayedRepair.text)
-            setRepairPreview(undefined)
-            switchPane('body')
-            setCheckOpen(false)
-          }}>{uiText("应用修复稿")}</Button> : consistencyIssues.some(item => item.target !== 'explanation') && (
+          {displayedRepair ? !displayedRepair.rejected && <Button type="primary" loading={applyingRepair}
+            disabled={actionsLoading || repairOutdated || !!conflict || !!pending} onClick={() => void applyRepair()}>{uiText("应用修复稿")}</Button> : consistencyIssues.some(item => item.target !== 'explanation') && (
             <Button type="primary" icon={<ThunderboltOutlined aria-hidden />} loading={repairBusy}
               disabled={actionsLoading || reportOutdated || !consistencyIssues.some((item, index) => item.target !== 'explanation' && decisions[index] === 'repair')}
               onClick={() => void handleOneClickOptimize()}>
@@ -2014,13 +2085,14 @@ function ChapterEditor({
       >
         {sourceTaskError && <Alert type="error" showIcon message={sourceTaskError} />}
         {(reportOutdated || (displayedRepair && repairOutdated)) && <Alert type="warning" showIcon message={uiText("原文、解释、处理意见或检查规则已变化，请重新检查后修复")} />}
-        {displayedRepair ? <div ref={checkContent} tabIndex={-1}>
-          {displayedRepair.rejected && <Alert type="warning" showIcon message={uiText("修改超出所选范围，整份建议未应用且不可应用")} />}
-          {!displayedRepair.rejected && repairOutdated ? <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("原文异常修复预览")}
-            basis={displayedRepair.source || null} current={rawText} result={displayedRepair.text} /> : <TextComparison navigate title={uiText("原文异常修复预览")} subject={chapterTitle.trim() || chapterId}
+        {preview && <div hidden={!showingRepair} ref={showingRepair ? checkContent : undefined} tabIndex={-1}>
+          {preview.rejected && <Alert type="warning" showIcon message={uiText("修改超出所选范围，整份建议未应用且不可应用")} />}
+          {!preview.rejected && repairOutdated ? <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("原文异常修复预览")}
+            basis={preview.source || null} current={rawText} result={preview.text} /> : <TextComparison navigate title={uiText("原文异常修复预览")} subject={chapterTitle.trim() || chapterId}
             beforeLabel={uiText("修改前")} afterLabel={uiText("修改后")}
-            state={{ before: displayedRepair.source, after: displayedRepair.text }} />}
-        </div> : consistencyResult && <div ref={checkContent} tabIndex={-1} className="space-y-3">
+            state={{ before: preview.source, after: preview.text }} />}
+        </div>}
+        {!showingRepair && consistencyResult && <div ref={checkContent} tabIndex={-1} className="space-y-3">
           <Space wrap>
             <Tag color={consistencyIssues.length ? 'red' : 'green'}>
               {consistencyIssues.length ? uiText("发现问题") : uiText("无问题")}
