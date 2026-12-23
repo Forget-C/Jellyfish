@@ -19,6 +19,7 @@ export type EvidenceReading = {
     action: string; story_time: string; nature: string; layer: string; audience: string; restriction?: string
     participants: ({ name: string; role: string; additional_roles?: string[]; states?: (ReferenceEvidence & { change: string; value: string })[]; features?: Feature[] } & ({ identity_id?: undefined } | (ReferenceEvidence & { identity_id: string; role_id?: string })))[]
     steps?: ReferenceEvidence[]
+    transfer?: { ended: string; started: string; item: string }
     outcome?: ReferenceEvidence
     time_links?: (ReferenceEvidence & { action: string; relation: string })[]
     accounts?: (ReferenceEvidence & { viewpoint: string; told_at?: string })[]

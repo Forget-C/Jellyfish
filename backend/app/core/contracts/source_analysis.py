@@ -177,6 +177,14 @@ class EventTimeLink(ActionQuote):
     relation: Literal['之前', '之后', '期间', '局部重叠', '同时', '先后不明']
 
 
+class HoldingTransfer(BaseModel):
+    """一次完成的持有转移共享事件和结果依据，两个端点不可拆分。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    ended: str
+    started: str
+    item: str
+
+
 class LocatedEvent(StoryEvent):
     """原文分段为事件及其参与者提供共同出处。"""
     model_config = ConfigDict(str_strip_whitespace=False)
@@ -185,6 +193,7 @@ class LocatedEvent(StoryEvent):
     excerpt: str
     is_fact: bool
     participants: list[EventParticipant | LocatedParticipant] = []
+    transfer: HoldingTransfer | None = Field(None, exclude_if=lambda value: value is None)
     steps: list[ActionQuote] = Field(default_factory=list, exclude_if=lambda value: not value)
     outcome: ActionQuote | None = Field(None, exclude_if=lambda value: value is None)
     time_links: list[EventTimeLink] = Field(default_factory=list, exclude_if=lambda value: not value)

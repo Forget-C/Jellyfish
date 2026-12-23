@@ -196,3 +196,26 @@ def test_delivery_mismatch_reports_the_specific_mention_and_preserves_other_deli
         task = analyze('story_facts')
         assert task['status'] == 'failed' and '分别记录' in task['error'], task
         assert read()['understanding']['events'] == saved
+
+        second.update(outcome=dict(start=15, excerpt='交给阿旧'),
+                      transfer=dict(giver=10, recipient=17, item=13))
+        for _ in range(2):
+            replies.append((json.dumps(dict(events=[second])), 'stop'))
+            task = analyze('story_facts')
+            assert task['status'] == 'succeeded', task['error']
+            events = read()['understanding']['events']
+            assert events[:-1] == saved
+            assert events[-1]['transfer'] == dict(ended=ids['小陈'], started=ids['阿旧'], item=ids['眼镜'])
+
+        for invalid in (
+            dict(transfer=dict(recipient=17, item=13)),
+            dict(transfer=dict(giver=10, item=13)),
+            dict(transfer=dict(giver=10, recipient=17, item=3)),
+            dict(transfer=dict(giver=10, recipient=17, item=17)),
+            dict(participants=second['participants'][1:]),
+            dict(layer='梦境'),
+            dict(story_time='昨天'),
+        ):
+            replies.append((json.dumps(dict(events=[dict(second, **invalid)])), 'stop'))
+            assert analyze('story_facts')['status'] == 'failed'
+            assert read()['understanding']['events'] == events
