@@ -16,6 +16,9 @@ class ReferenceUse:
     targets: tuple[str, ...] = ()
     role_id: str | None = None
     evidence: tuple[dict, ...] = ()
+    concealed: bool = False
+    excluded: tuple[str, ...] = ()
+    origin: str = ""
 
 
 def reference_use(chapter: dict, source: dict, need: Need) -> ReferenceUse:
@@ -39,7 +42,7 @@ def reference_use(chapter: dict, source: dict, need: Need) -> ReferenceUse:
         return ReferenceUse('可用', source)
 
     people = chapter.get('source_identities') or []
-    manual = [dict({'targets': [owner['id']], 'certainty': '已确定'}, **row)
+    manual = [dict({'targets': [owner['id']], 'certainty': '已确定', 'origin': '人工决定'}, **row)
               for owner in people for row in owner.get('references', [])
               if matches(row) and row.get('origin', '人工决定') == '人工决定']
     rows = manual or [dict(row) for row in data.get('references', []) if matches(row)]
@@ -96,4 +99,6 @@ def _check_targets(source, need, row, roster, overrides, valid):
         stage = supported_role(dict(row, evidence=evidence), filter(valid, roles))
         if not stage:
             return wait('需此处对应具体故事角色的依据')
-    return ReferenceUse('可用', source, targets=targets, role_id=stage, evidence=evidence)
+    return ReferenceUse('可用', source, targets=targets, role_id=stage, evidence=evidence,
+                        concealed=row.get("concealed", False), excluded=tuple(row.get("excluded", ())),
+                        origin=row.get("origin", "模型推断"))
