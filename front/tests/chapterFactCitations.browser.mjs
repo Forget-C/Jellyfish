@@ -20,7 +20,7 @@ const events = [raw.indexOf(action), raw.lastIndexOf(action)].map((index, identi
   participants: [{ identity_id, role: '主体', start: offset(index), excerpt: '他' }],
 }))
 const { api, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-citations-', port: 15307, apiPort: 18337,
+  prefix: 'chapter-citations-', port: 15307, apiPort: 18377,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_FACTS: JSON.stringify({ events }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }), CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
@@ -66,23 +66,45 @@ try {
   assert.equal(await button('坐下').count(), 1)
   for (const width of [1440, 375]) {
     await page.setViewportSize({ width, height: 800 })
-    if (width === 375) await button('结果').click()
+    if (width === 375) await button('原文').click()
+    await input.evaluate(el => { el.scrollTop = 180 })
     for (const [label, excerpt] of [['坐下', table], [/林渡（主体）/, '他'], [/乙组林渡。 · /, '乙组林渡。'], [/场一 🎬/, title]]) {
       const top = await input.evaluate(el => el.scrollTop)
+      if (width === 375) await button('结果').click()
       await button(label).click()
       assert.deepEqual(await selected(), [raw.lastIndexOf(excerpt), excerpt])
       await button('返回判断').click()
+      await button(label).waitFor()
+      if (width === 375) await button('原文').click()
       assert.deepEqual(await selected(), [raw.lastIndexOf(title), title])
-      assert.equal(await input.evaluate(el => el.scrollTop), top)
+      assert.equal(await input.evaluate(el => el.scrollTop), top, width + ' ' + label)
     }
   }
   await button('分析设置').click()
   assert.equal(await opinion.inputValue(), '未提交的意见')
   await button('分析设置').click()
-  await button('原文').click()
   await choose(0, raw.length)
   await input.press('ControlOrMeta+c')
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), raw)
+  // 两处同词，选区只允许写入第一处。受控提供方仍提交两处，不能借机扩大写入。
+  await choose(raw.indexOf(action), action.length)
+  await button('分析设置').click()
+  await page.getByLabel('剧情事实目标').selectOption('selection')
+  const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
+  await button('分析剧情事实').click()
+  const task = (await (await receipt).json()).data.task_id
+  await button('取消分析').waitFor({ state: 'hidden' })
+  assert.equal((await send(api + '/api/v1/film/tasks/' + task + '/result')).status, 'failed')
+  const controls = await (await page.request.get(api + '/test/runtime-controls')).json()
+  assert.deepEqual(JSON.parse(controls.analysis_calls.at(-1)).fact_target, {
+    mode: 'selection', span: { start: events[0].start, end: events[0].start + 4 },
+  })
+  await button('结果').click()
+  await button('坐下').click()
+  assert.deepEqual(await selected(), [raw.indexOf(action), action])
+  await input.fill(raw.replace(action, '他离开。'))
+  await button('结果').click()
+  assert.equal(await button('坐下').count(), 0)
 } finally {
   await cleanup()
 }
