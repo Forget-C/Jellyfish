@@ -60,6 +60,7 @@ try {
   await button('版本历史').click()
   await button(new RegExp('比较记录 #' + selected.id + ' ·')).click()
   await button('整条恢复到草稿').click()
+  await page.locator('.chapter-editor-history').waitFor({ state: 'hidden' })
   assert.equal(await raw.inputValue(), old)
   await raw.fill(old + '继续写。')
   await page.getByText(/已暂存到本浏览器/).waitFor()

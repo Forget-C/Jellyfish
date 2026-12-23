@@ -15,4 +15,8 @@ export type ChapterRecord = {
     manual_decisions: Array<Record<string, any>>;
     id: number;
     saved_at: string;
+    saved_by?: (string | null);
+    restored_from?: (number | null);
+    decided_by?: (string | null);
+    initiated_by?: Array<string>;
 };

@@ -51,7 +51,8 @@ try {
     const current = await read()
     const records = await history()
     assert.deepEqual(records.slice(1), before)
-    const { id, saved_at, ...content } = records[0]
+    const { id, saved_at, saved_by, initiated_by, decided_by, restored_from, ...content } = records[0]
+    assert.equal(saved_by, 'admin')
     assert.ok(id && saved_at)
     for (const [key, value] of Object.entries(content)) assert.deepEqual(key === 'source_explanations' ? current[key] ?? [] : current[key], value)
     const repeat = await page.request.patch(endpoint, { data: { expected_basis_version: current.basis_version, raw_text: current.raw_text } })

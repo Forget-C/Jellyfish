@@ -43,6 +43,7 @@ async def test_first_change_preserves_original_and_repeat_saves_do_not_duplicate
             records = (await api.get(path + '/history')).json()['data']
             assert [r['title'] for r in records] == ['回家', '离店', '借钱']
             assert records[-1]['raw_text'] == '兄弟在店中交谈'
+            assert [row["saved_by"] for row in records] == ["admin", "admin", None]
             assert records[-1]['understanding'] is None
             assert (await api.get(CHAPTERS + '/ch2/history')).json()['data'] == []
 
