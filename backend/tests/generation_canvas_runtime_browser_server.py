@@ -170,6 +170,8 @@ class ControlledModel:
                         ], response_metadata={'finish_reason': 'tool_calls'})
                     if control.get('facts_sent'):
                         fixture = os.getenv('CANVAS_BROWSER_RECHECK_FACTS', fixture)
+                    if (payload.get('fact_target') or {}).get('mode') == 'update':
+                        fixture = os.getenv('CANVAS_BROWSER_UPDATED_FACTS', fixture)
                     control['facts_sent'] = True
                     facts = json.loads(fixture)
                     ids = [row['id'] for row in payload['identities']]

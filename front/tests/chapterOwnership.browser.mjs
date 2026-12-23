@@ -31,7 +31,7 @@ async function verify(stance, later = false) {
   const relations = [{ ...quote(believed || later ? proof : raw), source: 0, target: 1, code: 'owns', scope: '现实', period: { change: 'observed', when } }]
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-ownership-', port: 15332, apiPort: 18332,
-    env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+    env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: later ? identities.slice(1) : identities }),
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
       CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify(later ? { relations } : { events }),
       CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify(later ? { events, relations } : { relations }),
@@ -75,7 +75,16 @@ async function verify(stance, later = false) {
     await analyze('仅内容分类')
     await button('故事身份').click()
     const people = (await analyze('仅全文身份')).identity_reading.identities
-    await button('自动身份 ' + identities.length).waitFor()
+    await button('自动身份 ' + people.length).waitFor()
+    if (later) {
+      const start = raw.indexOf('林渡')
+      await send(studio + '/chapters/' + id, { source_identities: [
+        { id: 'lin', name: '林渡', start, end: start + 2, excerpt: '林渡', source: 'manual',
+          attributes: { kind: 'person' }, mentioned_only: false },
+      ] }, 'PATCH')
+      await open()
+      await button('故事身份').click()
+    }
     await analyze('逐处指代')
     const thought = await analyze('分析剧情事实')
     if (later) {
@@ -88,6 +97,14 @@ async function verify(stance, later = false) {
       await button('保存').click()
       await page.getByText('章节已保存').waitFor()
       const before = await read()
+      await open()
+      await button('故事身份').click()
+      await field('故事身份名称').fill('林工程师')
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+      const renamed = await read()
+      assert.equal(renamed.source_identities[0].name, '林工程师')
+      assert.deepEqual(renamed.understanding.relations, before.understanding.relations)
       await open()
       await analyze('分析剧情事实')
       const after = await read()

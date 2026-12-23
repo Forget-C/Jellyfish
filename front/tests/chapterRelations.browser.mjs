@@ -80,6 +80,7 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
     env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
       CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations: settingText
         ? relations.filter(r => r.qualifiers.position !== '外聘顾问') : relations }),
+      CANVAS_BROWSER_UPDATED_FACTS: JSON.stringify({ relations: [relations[0], relations.at(-2)] }),
       CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events, relations }),
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
       CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
@@ -216,6 +217,26 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       assert.deepEqual(member(restored), member(after))
       assert.ok(restored.understanding.relations.filter(row => row.decision).every(row => row.pending_review))
       await open()
+      await send(studio + '/chapters/' + id, { source_explanations: explained.source_explanations }, 'PATCH')
+      await open()
+      const prior = await read()
+      await field('章节原文').evaluate((node, end) => {
+        node.focus()
+        node.setSelectionRange(0, end)
+      }, raw.indexOf('。'))
+      if (!await button('分析剧情事实').isVisible()) await button('分析设置').click()
+      await page.getByLabel('剧情事实目标').selectOption('update')
+      const impact = page.getByRole('region', { name: '本次更新范围' })
+      assert.match(await impact.innerText(), /可重新核实.*林渡.*加入.*甲厂.*原意解释已变化/)
+      assert.match(await impact.innerText(), /保留人工决定.*外聘顾问/)
+      assert.match(await impact.innerText(), /范围外保留/)
+      const updated = await analyze('分析剧情事实')
+      assert.equal(updated.relations.length, 2)
+      const local = await read()
+      assert.deepEqual(local.manual_decisions, explained.manual_decisions)
+      assert.deepEqual(local.understanding.events, prior.understanding.events)
+      assert.deepEqual(local.understanding.relations, prior.understanding.relations.map(
+        row => row.code === 'member' ? member(after) : row))
       await field('章节原文').fill(raw + '另立聘书。')
       await button('保存').click()
       await page.getByText('章节已保存').waitFor()
