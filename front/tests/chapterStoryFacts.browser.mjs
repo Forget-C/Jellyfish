@@ -75,7 +75,7 @@ try {
     const receipts = []
     const tasks = []
     const analyze = async name => {
-      if (!await button(name).isVisible()) await button('分析设置').click()
+      if (name !== '分析剧情事实' && !await button(name).isVisible()) await button('分析设置').click()
       const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
       await button(name).click()
       const response = await receipt
