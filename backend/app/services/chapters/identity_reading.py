@@ -232,6 +232,7 @@ class Review(BaseModel):
     """禁止漏项、重复认领和引用组外身份。"""
     model_config = ConfigDict(extra='forbid')
     groups: list[Group]
+    comparisons: list[Comparison] = []
 
 
 def message(data):
@@ -241,6 +242,7 @@ def message(data):
 def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
     """按实发消息估算，留出身份输出和必要的全局核验；不携带先前对话。"""
     candidates, empty, questions = [], [], []
+    comparisons = []
     budget.source_spans = spans
     if not spans:
         raise DirectingOutputError("没有可供身份阅读的单元")
@@ -267,15 +269,18 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
         if stop == cursor or remaining['requests'] < 2:
             raise DirectingOutputError('容量不足，身份分段阅读或首尾核对未完成')
         roster = Roster.model_validate_json(ask(dict(envelope, units=units[cursor:stop])))
-        citations = [*roster.identities, *roster.empty, *roster.questions,
+        citations = [*roster.identities, *roster.comparisons, *roster.empty, *roster.questions,
                      *(r for row in roster.identities for r in (*row.evidence, *row.aliases))]
         if any(not cursor < row.unit <= stop for row in citations):
             raise ValueError('跨段引用')
         local = inputs.model_copy(update=dict(identities=[], prior={}))
-        if roster.identities or (roster.questions and not roster.empty):
+        if roster.comparisons or roster.identities or (roster.questions and not roster.empty):
             verify_roster(local, spans, roster)
         elif sorted(row.unit for row in roster.empty) != list(range(cursor + 1, stop + 1)):
             raise ValueError('缺少分段空清单依据')
+        for link in roster.comparisons:
+            comparisons.append(link.model_copy(update=dict(left=link.left + len(candidates),
+                                                           right=link.right + len(candidates))))
         candidates.extend(roster.identities)
         empty.extend(roster.empty)
         questions.extend(roster.questions)
@@ -288,10 +293,23 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
 
     data = dict(payload, candidates=[r.model_dump(exclude_defaults=True) for r in candidates],
                 empty=[r.model_dump() for r in empty], questions=[r.model_dump() for r in questions])
+    if comparisons:
+        data['comparisons'] = [link.model_dump(exclude_defaults=True) for link in comparisons]
     review = Review.model_validate_json(ask(data))
     if (sorted(i for group in review.groups for i in group.members) != list(range(1, len(candidates) + 1))
             or any(group.primary not in group.members for group in review.groups)):
         raise ValueError('遗漏或重复裁定')
+    comparisons.extend(review.comparisons)
+    if comparisons:
+        # 分段的原有反证不得被全局分组覆盖。只按逐对核验通过的依据统一。
+        order = [i for group in review.groups for i in [group.primary, *(n for n in group.members if n != group.primary)]]
+        index = {n: i for i, n in enumerate(order, 1)}
+        links = [link.model_copy(update=dict(left=index.get(link.left, 0), right=index.get(link.right, 0)))
+                 for link in comparisons]
+        return verify_roster(inputs, spans, Roster(identities=[candidates[i-1] for i in order],
+                                                   questions=questions, comparisons=links))
+    if any(len(group.members) > 2 or (len(group.members) > 1 and inputs.identities) for group in review.groups):
+        raise ValueError('整组或涉及人工身份的合并需要逐对核对')
     chosen = []
     for group in review.groups:
         members = [candidates[i - 1] for i in group.members]
