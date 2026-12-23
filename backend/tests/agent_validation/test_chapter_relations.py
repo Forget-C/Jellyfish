@@ -169,3 +169,27 @@ def test_uncertain_affiliation_cannot_confirm_ownership():
     inputs = chapter('铜表所属与林渡有关。')
     row, = read_relations(dict(relations=[dict(LINK, excerpt=inputs.raw_text, basis='uncertain')]), inputs)
     assert row['pending_review']
+
+
+def test_t11_employment_dates_come_from_the_quoted_period():
+    inputs = chapter('林渡2024年1月1日入职铜表厂，2024年2月1日离职。')
+    inputs.identities[1]['attributes']['kind'] = 'group'
+    claim = dict(LINK, code='employed', excerpt=inputs.raw_text,
+                 period=dict(change='started', when='2024年1月1日', until='2024年2月1日'))
+    link, = read_relations(dict(relations=[claim]), inputs)
+    assert link['period'] == claim['period']
+    assert (link['on_date'], link['until_date']) == ('2024-01-01', '2024-02-01')
+    for when, until in [('2024年1月1日', '2024年3月1日'), ('2024年2月1日', '2024年1月1日')]:
+        with pytest.raises(ValueError):
+            read_relations(dict(relations=[dict(claim, period=dict(change='started', when=when, until=until))]), inputs)
+
+
+def test_t21_missing_time_reference_keeps_original_words_without_assuming_duration():
+    inputs = chapter('林渡三天后入职铜表厂，2024年2月1日离职。')
+    inputs.identities[1]['attributes']['kind'] = 'group'
+    claim = dict(LINK, code='employed', excerpt=inputs.raw_text,
+                 period=dict(change='started', when='三天后', until='2024年2月1日'))
+    link, = read_relations(dict(relations=[claim]), inputs)
+    assert link['period'] == claim['period']
+    assert link['on_date'] is None
+    assert link['until_date'] == '2024-02-01'

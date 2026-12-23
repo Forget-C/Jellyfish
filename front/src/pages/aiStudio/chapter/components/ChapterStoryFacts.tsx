@@ -5,7 +5,7 @@ import { useUiText } from '../../../../uiText'
 import { sameSpan } from '../../directing/sourceSelection'
 import type { AutomaticReading } from './ReferenceReader'
 
-const changes: Record<string, string> = {
+export const changes: Record<string, string> = {
   observed: '观察', started: '开始', continued: '持续', changed: '变化', ended: '结束', denied: '否定',
 }
 

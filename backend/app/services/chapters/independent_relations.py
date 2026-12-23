@@ -1,4 +1,8 @@
 """独立对象关系沿用项目关系含义，引用本章身份。"""
+import re
+from datetime import date
+
+from app.services.story_facts.periods import Period, StoryTime
 from app.core.contracts.chapter_relations import RelationClaim
 from app.core.story_relations import Endpoint, relations
 from app.services.chapters.analysis_scope import covered
@@ -41,6 +45,25 @@ def _endpoints(inputs, span):
     return endpoints, unresolved
 
 
+def _date_in_quote(value, excerpt):
+    if value not in excerpt:
+        raise ValueError('请核对关系时间出处')
+    match = re.fullmatch(r'(\d{4})年(\d{1,2})月(\d{1,2})日', value)
+    if match:
+        return date(*map(int, match.groups()))
+    return date.fromisoformat(value) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', value) else None
+
+
+def _period_dates(link, period, excerpt):
+    """复用剧情区间校验，只有原文可核实的完整日期可用于按日查询。"""
+    start = _date_in_quote(period.when, excerpt)
+    end = _date_in_quote(period.until, excerpt) if period.until else None
+    if period.until and period.change in ("ended", "denied"):
+        raise ValueError("结束或否定不能附加持续期限")
+    Period(link, period.change, StoryTime(start), StoryTime(end) if start and end else None)
+    return dict(on_date=start.isoformat() if start else None, until_date=end.isoformat() if end else None)
+
+
 def _review_reason(link, claim):
     """类型和逐字限定只能筛查结构，称呼或未说明依据不能确认亲属。"""
     if link.status != 'confirmed':
@@ -63,6 +86,7 @@ def _coarse_duplicate(row, other):
     definition = relations().get(other['code'])
     return (definition and definition.category == 'kinship'
             and {row['source'], row['target']} == {other['source'], other['target']}
+            and row.get('period') == other.get('period')
             and all(row[key] == other.get(key) for key in ('start', 'excerpt', 'scope', 'restriction')))
 
 
@@ -100,6 +124,8 @@ def read_relations(body, inputs, waits=None):
         row = dict(claim.model_dump(exclude_none=True, exclude={'reverse'}), source=link.source, target=link.target,
                    end=end, forward=link.read(link.source)[0], backward=link.read(link.target)[0],
                    forward_en=link.read(link.source, 'en')[0], backward_en=link.read(link.target, 'en')[0])
+        if claim.period:
+            row.update(_period_dates(link, claim.period, claim.excerpt))
         # 两端与引文核实不等于拥有，待后续独立语义复核，不能从动作直接认定所有权。
         if reason := _review_reason(link, claim):
             row['review_reason'] = reason
