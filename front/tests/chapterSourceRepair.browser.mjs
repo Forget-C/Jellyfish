@@ -107,7 +107,7 @@ try {
   }
   failRecheck = true
   await report.getByRole('button', { name: '重新检查', exact: true }).click()
-  await page.getByText('新报告将替换本次处理意见和未应用的修复稿', { exact: true }).waitFor()
+  await page.getByText('重查成功后将替换原报告、问题选择、处理意见和未应用的修复稿', { exact: true }).waitFor()
   await page.getByRole('button', { name: '重新检查', exact: true }).last().click()
   await report.getByText('一致性检查失败', { exact: true }).waitFor()
   assert.equal(await after.textContent(), repaired)
