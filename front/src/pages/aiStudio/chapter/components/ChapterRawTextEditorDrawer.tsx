@@ -1976,6 +1976,9 @@ function ChapterEditor({
                 <strong>{uiText(creating ? '新建稿' : hasUnsavedChanges ? '未保存编辑' : '正式稿')} · {chapterTitle}</strong>
                 <p>{uiText('首次分析读取当前全文和有效解释。更新与补查仅替换所选范围内的自动判断。')}</p>
                 <p>{uiText('建议仅指导本轮查证，保留人工决定和排除项。冲突请手工核对。')}</p>
+                <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
+                  onClick={() => submitAnalysis({ scope: 'classification' })}>{uiText('仅内容分类')}</Button>
+                <p>{uiText('读取全文并更新自动分类，保留人工分类和已有身份。')}</p>
                 <label>{uiText('本次生成建议')}
                   <Input.TextArea allowClear maxLength={2000} value={analysisSuggestion}
                     aria-label={uiText('本次生成建议')} placeholder={uiText('选填，仅指导本次生成')}

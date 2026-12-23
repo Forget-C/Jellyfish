@@ -148,7 +148,7 @@ class ControlledModel:
                     if monotonic() >= deadline:
                         raise TimeoutError('analysis gate')
                     sleep(.03)
-            return AIMessage(content=os.environ['CANVAS_BROWSER_ANALYSIS'])
+            return AIMessage(content=os.environ['CANVAS_BROWSER_ANALYSIS'], response_metadata={'finish_reason': 'stop'})
         if os.getenv('CANVAS_TEST_MEASURE_TEXT') != '1':
             return self._respond(messages, **options)
         # 只保留文本字节数用于估算，模型未报告的用量不能当作实际 Token 消耗。
@@ -1273,6 +1273,10 @@ class HarnessProvider(BaseChatModel):
         return self.bind(tools=tools, **kwargs)
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        if os.getenv('CANVAS_BROWSER_ANALYSIS') and os.getenv('JELLYFISH_SOURCE_AGENT') == '1':
+            control['classification_tools'] = [tool['function']['name'] for tool in kwargs.get('tools', [])]
+            control['classification_prompt'] = messages[0].content
+            return ChatResult(generations=[ChatGeneration(message=self._controlled.invoke(messages))])
         if kwargs.get('tools'):
             control['harness_invocations'] = control.get('harness_invocations', 0) + 1
             inputs = json.loads(next(message.content for message in reversed(messages) if message.type == 'human'))
@@ -1341,7 +1345,8 @@ class HarnessProvider(BaseChatModel):
 
 
 def controlled_model(**params):
-    if os.getenv("CANVAS_TEST_SOURCE_REVIEW"):
+    if os.getenv("CANVAS_TEST_SOURCE_REVIEW") or (
+            os.getenv('CANVAS_BROWSER_ANALYSIS') and os.getenv('JELLYFISH_SOURCE_AGENT') == '1'):
         return HarnessProvider(**params)
     if params.get('streaming') and params.get('callbacks') and 'http_async_client' in params:
         return HarnessProvider(**params)
