@@ -9,10 +9,19 @@ import { loadTaskResult } from '../../components/taskResultHelpers'
 
 import { TextComparison } from '../../../../components/TextComparison'
 
+type Selection = {
+  source?: Range
+  target?: Range
+  draft: string
+  idea: string
+  suggestion: string
+}
+
 export type IdeaWork = {
+  review?: { id: string; partial?: boolean; preview?: boolean }
   suggestion?: string
   round?: number
-  candidates?: { round?: number; taskId?: string; text: string; edited?: string; basis: IdeaRequest }[]
+  candidates?: { round?: number; taskId?: string; text: string; edited?: string; basis: IdeaRequest; selection?: Selection }[]
   failed?: { id: string; basis: IdeaRequest }
   pending?: IdeaRequest
   taskId?: string
@@ -101,9 +110,9 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
 }) {
   const uiText = useUiText()
   const { work, setWork, generate, cancel, task, submitting, error } = generation
-  const [reviewId, setReviewId] = useState<string>()
-  const [partial, setPartial] = useState(false)
-  const [preview, setPreview] = useState(false)
+  const { id: reviewId, partial, preview } = work.review ?? {}
+  const review = (id?: string, partial = false, preview = false) =>
+    setWork(old => ({ ...old, review: id ? { id, partial, preview } : undefined }))
   const [undo, setUndo] = useState<{ before: string; after: string }>()
   const candidates = work.candidates ?? []
   const candidate = candidates.find(row => row.basis.request_id === reviewId)
@@ -116,7 +125,11 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
   const staleRetry = !!candidate?.basis.retry_of_task_id &&
     (candidate.basis.draft !== draft || candidate.basis.idea !== idea || candidate.basis.suggestion !== (work.suggestion ?? ''))
   const edited = candidate?.edited ?? candidate?.text ?? ''
-  const close = () => { setReviewId(undefined); setPartial(false); setPreview(false) }
+  const close = () => review()
+  const updateSelection = (selection?: Selection, preview = false) => setWork(old => ({
+    ...old, review: reviewId ? { id: reviewId, partial: true, preview } : undefined,
+    candidates: old.candidates?.map(row => row.basis.request_id === reviewId ? { ...row, selection } : row),
+  }))
   const action = uiText(work.pending ? '核实生成回执' : work.candidates?.length ? '再次生成' : '生成候选稿')
   const confirm = !work.pending && hasDecisions && !!work.suggestion?.trim()
   return <>
@@ -162,7 +175,7 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
         </details>
         <Input.TextArea readOnly aria-label={uiText('候选稿')} value={edited ?? text} autoSize={{ minRows: 2, maxRows: 6 }} />
         <Space wrap>
-          <Button onClick={() => setReviewId(basis.request_id)}>{uiText('核对候选稿')}</Button>
+          <Button onClick={() => review(basis.request_id)}>{uiText('核对候选稿')}</Button>
           <Popconfirm disabled={!changed} title={uiText('放弃此稿会丢失候选编辑，保留当前正文和任务记录。')}
             okText={uiText('放弃编辑')} cancelText={uiText('保留编辑')} onConfirm={discard}>
             <Button disabled={disabled} onClick={() => { if (!changed) discard() }}>{uiText('不用此稿')}</Button>
@@ -178,10 +191,10 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
       }}>{node}</div>}
       footer={partial ? null : <Space wrap>
       <Button onClick={close}>{uiText('关闭核对')}</Button>
-      {!preview && <Button disabled={disabled || staleRetry || !edited.trim()} onClick={() => setPartial(true)}>{uiText('局部取用')}</Button>}
-      {preview && <Button onClick={() => setPreview(false)}>{uiText('返回修改')}</Button>}
+      {!preview && <Button disabled={disabled || staleRetry || !edited.trim()} onClick={() => review(reviewId, true)}>{uiText('局部取用')}</Button>}
+      {preview && <Button onClick={() => review(reviewId)}>{uiText('返回修改')}</Button>}
       <Button type="primary" disabled={disabled || staleRetry || !edited.trim() || edited === draft} onClick={() => {
-        if (!preview) return setPreview(true)
+        if (!preview) return review(reviewId, false, true)
         setUndo({ before: draft, after: edited })
         applyDraft(edited)
         close()
@@ -195,8 +208,10 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
         state={{ before: candidate.basis.suggestion ?? '', after: work.suggestion ?? '' }} />}
       {staleRetry && <Alert type="warning" message={uiText('输入已变化，原任务重试结果仅供比较。')} />}
       {partial && !staleRetry ? <PartialAdoption key={JSON.stringify([reviewId, draft, edited])}
-        draft={draft} edited={edited} disabled={disabled} back={() => setPartial(false)}
-        apply={value => { setUndo(undefined); applyDraft(value); close() }} /> : preview ? <>
+        draft={draft} edited={edited} disabled={disabled} back={() => review(reviewId)}
+        idea={idea} suggestion={work.suggestion ?? ''} selection={candidate.selection}
+        preview={preview} update={updateSelection}
+        apply={value => { updateSelection(); setUndo(undefined); applyDraft(value); close() }} /> : preview ? <>
         <Alert type="warning" message={uiText('整篇应用会覆盖当前编辑中的全部正文，不会创建章节。')} />
         <TextComparison title={uiText('预览整篇替换')} beforeLabel={uiText('当前手改')}
           afterLabel={uiText('替换后正文')} state={{ before: draft, after: edited }} />
@@ -208,7 +223,7 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
           onChange={event => {
             const value = event.target.value
             setWork(old => ({ ...old, candidates: old.candidates?.map(row =>
-              row.basis.request_id === reviewId ? { ...row, edited: value } : row) }))
+              row.basis.request_id === reviewId ? { ...row, edited: value, selection: undefined } : row) }))
           }} /></label>
       </>}
     </Modal>}
@@ -253,30 +268,36 @@ function Passage({ value, target, range, choose }: {
   </div>
 }
 
-function PartialAdoption({ draft, edited, disabled, back, apply }: {
+function PartialAdoption({ draft, edited, disabled, back, apply, idea, suggestion, selection, preview, update }: {
   draft: string; edited: string; disabled: boolean; back: () => void; apply: (value: string) => void
+  idea: string; suggestion: string; selection?: Selection; preview?: boolean
+  update: (selection?: Selection, preview?: boolean) => void
 }) {
   const t = useUiText()
-  const [source, setSource] = useState<Range>()
-  const [target, setTarget] = useState<Range>()
-  const [preview, setPreview] = useState(false)
+  const source = selection?.source
+  // Keep the chosen passage, but never reuse offsets against changed inputs.
+  const stale = selection?.target && (selection.draft !== draft || selection.idea !== idea || selection.suggestion !== suggestion)
+  const target = stale ? undefined : selection?.target
+  const showingPreview = preview && source && target
+  const current = { source, target, draft, idea, suggestion }
   const result = source && target
     ? draft.slice(0, target.start) + edited.slice(source.start, source.end) + draft.slice(target.end)
     : draft
   return <>
-    {preview ? <TextComparison title={t('预览局部取用')} beforeLabel={t('当前手改')}
+    {showingPreview ? <TextComparison title={t('预览局部取用')} beforeLabel={t('当前手改')}
       afterLabel={t('替换后正文')} state={{ before: draft, after: result }} /> : <>
+      {stale && <Alert type="warning" message={t('输入已变化，请重新指定正文位置。')} />}
       <p>{t('选取候选文字，再在正文中选中要替换的文字或放置插入光标。')}</p>
       <div className="text-comparison">
-        <Passage value={edited} range={source} choose={setSource} />
-        <Passage target value={draft} range={target} choose={setTarget} />
+        <Passage value={edited} range={source} choose={next => update({ ...current, source: next })} />
+        <Passage target value={draft} range={target} choose={next => update({ ...current, target: next })} />
       </div>
     </>}
     <Space wrap>
-      <Button onClick={preview ? () => setPreview(false) : back}>{t(preview ? '返回修改' : '返回整篇比较')}</Button>
+      <Button onClick={showingPreview ? () => update(current) : back}>{t(showingPreview ? '返回修改' : '返回整篇比较')}</Button>
       <Button type="primary" disabled={disabled || result === draft}
-        onClick={() => preview ? apply(result) : setPreview(true)}>
-        {t(preview ? '应用选段' : '预览局部取用')}
+        onClick={() => showingPreview ? apply(result) : update(current, true)}>
+        {t(showingPreview ? '应用选段' : '预览局部取用')}
       </Button>
     </Space>
   </>
