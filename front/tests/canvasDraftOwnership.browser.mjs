@@ -118,6 +118,11 @@ try {
   await page.getByText('尚未查到运行回执。', { exact: true }).waitFor()
   assert.deepEqual(await drafts(), before)
   assert.deepEqual(writes, [])
+  // 原主体在已只读状态直入场次画布，无需重新聚焦也能核对自己的暂存。
+  await page.goto(url)
+  await dialog.getByRole('button', { name: '核实保存请求' }).waitFor()
+  await restore.and(page.locator(':disabled')).waitFor()
+  assert.deepEqual(await drafts(), before)
   await readonly(false)
   await restore.and(page.locator(':enabled')).waitFor()
   await send(endpoint, pending, 'PUT')

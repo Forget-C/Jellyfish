@@ -6,7 +6,8 @@ type ProjectState = 'allowed' | 'readonly' | 'hidden'
 export const ProjectReadOnly = createContext(false)
 
 /** 重新进入窗口时核对原主体和当前项目。只读仍可查看自己的输入，不解除窗口锁。 */
-export function usePageAccess(projectId?: string) {
+export function usePageAccess(projectId?: string, checkOnEntry = false) {
+  const identified = useIdentityStore(state => !!state.user)
   const [project, setProject] = useState<{ id: string; access: ProjectState }>()
   const [unavailable, setUnavailable] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -18,7 +19,7 @@ export function usePageAccess(projectId?: string) {
       if (!useIdentityStore.getState().user) return
       checking = true
       try {
-        const actor = await loadCurrentUser(true)
+        const actor = await loadCurrentUser(!!event || !!attempt)
         if (!active) return
         if (!actor) {
           setUnavailable(true)
@@ -46,7 +47,8 @@ export function usePageAccess(projectId?: string) {
         if (active) setUnavailable(true)
       } finally { checking = false }
     }
-    if (attempt) void recheck()
+    // 独立场次画布直入时不能依赖下一次聚焦来发现只读权限。
+    if (attempt || (identified && projectId && checkOnEntry)) void recheck()
     window.addEventListener('jellyfish-access-denied', recheck)
     window.addEventListener('focus', recheck)
     window.addEventListener('online', recheck)
@@ -58,8 +60,8 @@ export function usePageAccess(projectId?: string) {
       window.removeEventListener('online', recheck)
       document.removeEventListener('visibilitychange', recheck)
     }
-  }, [projectId, attempt])
+  }, [projectId, attempt, identified, checkOnEntry])
   return { hidden: project?.id === projectId && project?.access === 'hidden',
-    readOnly: project?.id === projectId && project?.access === 'readonly',
+    readOnly: project?.id === projectId ? project?.access === 'readonly' : checkOnEntry && !!projectId,
     unavailable, retry: () => setAttempt(value => value + 1) }
 }

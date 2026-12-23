@@ -127,14 +127,14 @@ export default function MainLayout() {
   const { pathname } = useLocation()
   const uiText = useUiText()
   const matches = useMatches()
-  const page = usePageAccess(matches[matches.length - 1]?.params.projectId)
+  const standaloneCanvas = /^(?:\/projects\/[^/]+\/chapters\/[^/]+)?\/canvases\/[^/]+\/?$/.test(pathname) || /^\/projects\/[^/]+\/chapters\/[^/]+\/sequences\/[^/]+(?:\/canvas-workbench)?\/?$/.test(pathname)
+  const page = usePageAccess(matches[matches.length - 1]?.params.projectId, standaloneCanvas)
   const status = useIdentityStore(state => state.status)
   if (status === 'changed' || status === 'invalid') return <Alert type="warning"
     message={status === 'changed' ? uiText("当前身份已改变，请重新进入工作区。") : uiText("当前身份已失效。")}
     action={<Button onClick={() => window.location.replace('/')}>{uiText("重新进入工作区")}</Button>} />
   if (page.hidden) return <Alert type="warning" message={uiText("当前项目不可访问，已保留本机稿。")}
     action={<><Button onClick={page.retry}>{uiText("重试")}</Button> <Link to="/projects">{uiText("返回项目列表")}</Link></>} />
-  const standaloneCanvas = /^(?:\/projects\/[^/]+\/chapters\/[^/]+)?\/canvases\/[^/]+\/?$/.test(pathname) || /^\/projects\/[^/]+\/chapters\/[^/]+\/sequences\/[^/]+(?:\/canvas-workbench)?\/?$/.test(pathname)
   return <ProjectReadOnly.Provider value={page.readOnly}>
     {page.unavailable && <Alert className="app-identity-warning" type="warning"
       message={uiText("暂时无法核实资格，本机输入已保留。")}
