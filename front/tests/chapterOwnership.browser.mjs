@@ -31,7 +31,7 @@ async function verify(stance, later = false) {
   const relations = [{ ...quote(believed || later ? proof : raw), source: 0, target: 1, code: 'owns', scope: '现实', period: { change: 'observed', when } }]
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-ownership-', port: 15332, apiPort: 18332,
-    env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: later ? identities.slice(1) : identities }),
+    env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: later ? identities.slice(1) : identities }),
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
       CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify(later ? { relations } : { events }),
       CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify(later ? { events, relations } : { relations }),
@@ -86,7 +86,10 @@ async function verify(stance, later = false) {
       await button('故事身份').click()
     }
     await analyze('逐处指代')
+    const history = () => send(studio + '/chapters/' + id + '/history')
+    const initial = await history()
     const thought = await analyze('分析剧情事实')
+    assert.deepEqual(await history(), initial)
     if (later) {
       await button('剧情事实').click()
       const group = page.getByRole('region', { name: '对象关系' })
@@ -118,6 +121,7 @@ async function verify(stance, later = false) {
       assert.equal(row.pending_review, true)
       assert.equal(row.review_reason, 'mistaken_ownership')
       await button('剧情事实').click()
+      assert.deepEqual((await history())[0].understanding, before.understanding)
       await group.getByText('与误认冲突').waitFor()
       await button('故事身份').click()
       await group.getByText('林工程师 · 拥有 · 眼镜').waitFor()
@@ -164,6 +168,63 @@ async function verify(stance, later = false) {
       assert.equal(record.pending_review, undefined)
       assert.equal(record.excerpt, proof)
       assert.equal(facts.stages[0].ownership_reviews[0].adopted, true)
+      const previous = await history()
+      await button('剧情事实').click()
+      await page.getByText('处理认知', { exact: true }).click()
+      await page.getByLabel('处理方式').selectOption('纠正理解')
+      await field('决定理由').fill('只说明阿旧相信，保留动机疑问')
+      await button('采用本章决定').click()
+      await open()
+      await button('剧情事实').click()
+      await button('撤回待保存决定').waitFor()
+      assert.deepEqual(await history(), previous)
+      const endpoint = studio + '/chapters/' + id
+      const subject = async user => {
+        assert.ok((await page.request.post(api + '/test/runtime-controls', { data: { subject: ['default', user] } })).ok())
+      }
+      const saving = () => page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/' + id))
+      await subject('reader')
+      const denied = saving()
+      await button('保存').click()
+      assert.equal((await denied).status(), 403)
+      assert.deepEqual(await history(), previous)
+      await subject('admin')
+      await button('核实保存结果').click()
+      const original = (await denied).request().postDataJSON()
+      const [change] = original.relation_decisions
+      for (const [changes, status] of [
+        [[{ ...change, action: '分期保留' }], 422],
+        [[{ ...change, subject: 'statement' }], 409],
+        [[{ ...change, evidence: [{ ...change.evidence[0], action: '否认' }] }], 409],
+        [[change, change], 409],
+      ]) {
+        const invalid = await page.request.patch(endpoint, { data: { ...original, relation_decisions: changes } })
+        assert.equal(invalid.status(), status)
+      }
+      assert.deepEqual(await history(), previous)
+      const accepted = saving()
+      await button('保存').click()
+      const response = await accepted
+      assert.ok(response.ok())
+      await page.getByText('章节已保存').waitFor()
+      const request = response.request().postDataJSON()
+      assert.ok((await page.request.patch(endpoint, { data: request })).ok())
+      await subject('reader')
+      assert.equal((await page.request.patch(endpoint, { data: request })).status(), 403)
+      await subject('admin')
+      const [latest, ...older] = await history()
+      assert.deepEqual(older, previous)
+      assert.equal(latest.raw_text, raw)
+      assert.deepEqual(latest.understanding.relations, understanding.relations)
+      assert.deepEqual(latest.understanding.events[0].cognition, understanding.events[0].cognition)
+      assert.deepEqual(latest.understanding.events[0].judgments.cognition, {
+        action: '纠正理解', reason: '只说明阿旧相信，保留动机疑问', pending_review: true,
+      })
+      assert.deepEqual(latest.manual_decisions.at(-1).evidence, [understanding.events[0]])
+      await open()
+      await button('剧情事实').click()
+      await page.getByText(/人工决定.*纠正理解.*只说明阿旧相信/).waitFor()
+      assert.deepEqual((await read()).understanding, latest.understanding)
       return
     }
     assert.equal(understanding.events[0].cognition.truth, false)

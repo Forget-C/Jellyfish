@@ -469,7 +469,7 @@ def _includes_participants(previous, proposed):
 def _merge_event(events, candidate):
     """只允许同一行动补全有据参与者、叙述或因果，不撤回或改写已有作用。"""
     def occurrence(event):
-        return {k: value for k, value in event.items() if k not in ('accounts', 'causes', 'participants', 'transfer')}
+        return {k: value for k, value in event.items() if k not in ('accounts', 'causes', 'participants', 'transfer', 'judgments')}
 
     key = occurrence(candidate)
     for index, event in enumerate(events):

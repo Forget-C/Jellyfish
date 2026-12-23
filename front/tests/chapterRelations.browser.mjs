@@ -366,6 +366,23 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
         await group.getByText('江涛 · ' + predicate + ' · 林渡', { exact: true }).waitFor()
       }
       await group.getByText('开场 · 养父').waitFor()
+      const history = () => send(studio + '/chapters/' + id + '/history')
+      const initial = await history()
+      const familyLink = group.getByText('开场 · 养父').locator('..')
+      await familyLink.getByText('处理判断').click()
+      await familyLink.getByLabel('处理方式').selectOption('补充适用限制', { timeout: 2000 })
+      await familyLink.getByRole('textbox', { name: '补充适用限制' }).fill('只在家宴后揭示')
+      await button('采用本章决定').click()
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+      await open()
+      await button('剧情事实').click()
+      await group.getByText('人工决定 · 补充适用限制 · 只在家宴后揭示').waitFor()
+      const [latest, ...older] = await history()
+      assert.deepEqual(older, initial)
+      assert.equal(latest.raw_text, raw)
+      assert.deepEqual(latest.understanding.relations, initial[0].understanding.relations.map(record =>
+        record.code === 'parent' ? { ...record, decision: { action: '补充适用限制', reason: '只在家宴后揭示' } } : record))
       return
     }
     await group.getByText('待语义复核').waitFor()

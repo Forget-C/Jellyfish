@@ -2461,7 +2461,7 @@ function ChapterEditor({
               </div>
             </section>
             {!!relationDrafts.length && <Button disabled={actionsLoading || !!pending || !ownership.editable}
-              onClick={() => setRelationDrafts([])}>{uiText('撤回全部待保存关系决定')}</Button>}
+              onClick={() => setRelationDrafts([])}>{uiText('撤回全部待保存事实决定')}</Button>}
             {understanding && <SourceClassifications
               relationActions={{
                 drafts: relationDrafts,

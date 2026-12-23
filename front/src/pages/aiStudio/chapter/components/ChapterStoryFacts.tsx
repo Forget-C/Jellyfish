@@ -1,3 +1,4 @@
+import { RelationDecision, type RelationActions } from './RelationDecision'
 import { useTranslation } from 'react-i18next'
 import { Button, Select } from 'antd'
 import { useState } from 'react'
@@ -44,7 +45,8 @@ function citation(person: Participant, identities: SourceIdentity[], reading?: A
 }
 
 /** 原文选区只过滤当前视图，不在正文中插入注解。 */
-export function ChapterStoryFacts({ receipt, review, identities, reading, raw, span, locate }: {
+export function ChapterStoryFacts({ factActions, receipt, review, identities, reading, raw, span, locate }: {
+  factActions: RelationActions
   receipt?: FactReceipt
   review: (row: ReferenceEvidence) => void
   identities: SourceIdentity[]
@@ -247,6 +249,13 @@ export function ChapterStoryFacts({ receipt, review, identities, reading, raw, s
       })}
       <div>{row.start + 1}–{row.end} · {row.excerpt}</div>
       {current && row.restriction && <div>{uiText('揭示限制')} · {row.restriction}</div>}
+      {current && (['event', 'cognition', 'statement', 'reception', 'transfer'] as const).map(subject => {
+        const part = subject === 'event' ? row : row[subject]
+        if (!part) return null
+        const label = [row.action, row.layer, row.story_time, 'stance' in part && part.stance,
+          'channel' in part && part.channel, 'excerpt' in part ? part.excerpt : holding].filter(Boolean).join(' · ')
+        return <RelationDecision key={subject} subject={subject} actions={factActions} evidence={[row]} label={label} />
+      })}
       {details.map((q, index) => <Button key={index} type="link" disabled={!current || !valid(q)}
         style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}
         onClick={() => locate(q)}>{q.label} · {q.excerpt}</Button>)}

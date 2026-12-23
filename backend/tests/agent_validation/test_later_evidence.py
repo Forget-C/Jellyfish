@@ -141,3 +141,15 @@ def test_replay_does_not_merge_distinct_occurrences():
     merge_facts(current, amended.model_dump())
     first, second = current['events']
     assert first['accounts'] == [dict(recap, end=21)] and not second.get('accounts')
+
+
+def test_reanalysis_keeps_single_event_with_independent_cognition_decision():
+    inputs = chapter(TEXT)
+    inputs.identities.append(dict(id='a', name='阿旧', start=9, end=11, excerpt='阿旧', attributes=dict(kind='person')))
+    _, view = claims({'林渡': 'p', '铜表': 'w', '阿旧': 'a'})
+    result = FactBatches(inputs).submit(json.dumps(dict(events=[view]))).model_dump()
+    decided = dict(result['events'][0], judgments=dict(cognition=dict(action='暂缓', reason='留待核对', pending_review=True)))
+    current = dict(events=[decided])
+    merge_facts(current, result)
+    assert current['events'] == [decided]
+    assert result['adopted_events'] == []

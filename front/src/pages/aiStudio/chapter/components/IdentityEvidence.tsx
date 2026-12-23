@@ -1,5 +1,5 @@
 import { Button } from 'antd'
-import type { ReferenceEvidence, SourceSpan } from '../../../../services/generated'
+import type { ChapterRelationDecision, ReferenceEvidence, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 export type Feature = {
@@ -18,6 +18,8 @@ export type EvidenceReading = {
   features?: (Feature & ReferenceEvidence & { passage_start: number; story_time: string; layer: string })[]
   events?: (ReferenceEvidence & {
     features?: Feature[]
+    judgments?: Partial<Record<NonNullable<ChapterRelationDecision['subject']>,
+      Pick<ChapterRelationDecision, 'action' | 'reason'> & { pending_review: boolean }>>
     reference_issue?: string
     action: string; story_time: string; nature: string; layer: string; audience: string; restriction?: string
     participants: ({ name: string; role: string; additional_roles?: string[]; states?: (ReferenceEvidence & { change: string; value: string })[]; features?: Feature[] } & ({ identity_id?: undefined } | (ReferenceEvidence & { identity_id: string; role_id?: string; reference_issue?: string })))[]
