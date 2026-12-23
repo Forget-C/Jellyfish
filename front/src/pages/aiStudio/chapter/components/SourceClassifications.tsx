@@ -129,7 +129,7 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
     {tab === '故事身份' && !!visible.length && <p>{uiText("这里列出明确保留作故事身份依据的选段。")}</p>}
     {tab === '内容分类' && !visible.length && <p className="chapter-editor-meta">
       {uiText("选中原文中的词句后添加分类，同一处可多次选择。")}</p>}
-    {tab === '剧情事实' && <ChapterStoryFacts {...{ reading, raw, span, locate }} />}
+    {tab === '剧情事实' && <ChapterStoryFacts {...{ identities, reading, raw, span, locate }} />}
     {tab !== '剧情事实' && visible.map(item => {
       const patch = (change: Partial<SourceClassification>) =>
         onChange(items.map(row => row.id === item.id ? { ...row, ...change } : row))

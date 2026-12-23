@@ -20,7 +20,7 @@ export type EvidenceReading = {
     steps?: ReferenceEvidence[]
     outcome?: ReferenceEvidence
     accounts?: (ReferenceEvidence & { viewpoint: string })[]
-    participants: { name: string; role: string; features?: Feature[] }[]
+    participants: ({ name: string; role: string; features?: Feature[] } & ({ identity_id?: undefined } | (ReferenceEvidence & { identity_id: string })))[]
     relations?: { subject: string; kind: string; target: string; status: string }[]
     beliefs?: { character: string; belief: string }[]
   })[]

@@ -127,6 +127,15 @@ try {
     await button('递出').click()
     await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some(el =>
       el.value.slice(el.selectionStart, el.selectionEnd) === '他递出眼镜。'))
+    await button('返回判断').click()
+    const selection = () => field('章节原文').evaluate(el => [el.selectionStart, el.selectionEnd])
+    assert.deepEqual(await selection(), [6, 7])
+    for (const [label, position] of [['眼镜（物件） · 10–11', [9, 11]], ['林渡进门。 · 1–5', [0, 5]]]) {
+      await button(label).click()
+      assert.deepEqual(await selection(), position)
+      await button('返回判断').click()
+      assert.deepEqual(await selection(), [6, 7])
+    }
     if (!id) id = await create(!index)
     else {
       await button('保存').click()

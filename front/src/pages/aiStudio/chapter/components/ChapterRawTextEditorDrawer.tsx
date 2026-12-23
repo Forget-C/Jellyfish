@@ -396,11 +396,14 @@ function ChapterEditor({
       observer.disconnect()
     }
   }, [drawerBody, textFields, pane, understanding, fromIdea])
+  const rawReadingTop = useRef(0)
   const readingPositions = useRef<Partial<Record<EditorPane, number>>>({})
   const pendingScroll = useRef<number>()
   const switchPane = (nextPane: EditorPane) => {
     const compact = layout.current && getComputedStyle(layout.current).getPropertyValue('--chapter-editor-compact').trim() === '1'
     if (drawerBody && compact && pane !== nextPane) {
+      // 窄屏结果页会隐藏正文，此时读取 textarea.scrollTop 只能得到零。
+      if (pane === 'body') rawReadingTop.current = rawInput.current?.resizableTextArea?.textArea?.scrollTop ?? 0
       readingPositions.current[pane] = drawerBody.scrollTop
       pendingScroll.current = readingPositions.current[nextPane] ?? 0
     }
@@ -474,7 +477,8 @@ function ChapterEditor({
     const trigger = document.activeElement
     const results = layout.current?.querySelector<HTMLElement>('.chapter-classifications')
     const top = results?.scrollTop
-    const { selectionStart, selectionEnd, selectionDirection, scrollTop } = input
+    const { selectionStart, selectionEnd, selectionDirection } = input
+    const scrollTop = input.clientHeight ? input.scrollTop : rawReadingTop.current
     setReturnPoint({ raw: rawText, pane, restore: () => {
       input.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
       input.scrollTop = scrollTop

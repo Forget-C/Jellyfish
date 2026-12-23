@@ -1,41 +1,83 @@
 import { Button } from 'antd'
-import type { SourceSpan } from '../../../../services/generated'
+import type { ReferenceEvidence, SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import { sameSpan } from '../../directing/sourceSelection'
 import type { AutomaticReading } from './ReferenceReader'
 
+type Participant = NonNullable<AutomaticReading['events']>[number]['participants'][number]
+
+/** 只沿用此处实际指向该身份的决定，不能按姓名或相同文句查找替身。 */
+function citations(person: Participant, identities: SourceIdentity[], reading?: AutomaticReading | null) {
+  if (!person.identity_id) return []
+  const matches = (item: ReferenceEvidence) => sameSpan(item, person) && item.excerpt === person.excerpt
+  const manual = identities.flatMap(owner => (owner.references ?? [])
+    .filter(item => matches(item) && (!item.origin || item.origin === '人工决定'))
+    .map(item => ({ ...item, targets: item.targets ?? [owner.id] })))
+  const rows = manual.length ? manual : reading?.references?.filter(matches)
+  if (rows?.length !== 1) return []
+  const [row] = rows
+  if (row.needs_review || (row.certainty && row.certainty !== '已确定')
+    || row.targets?.length !== 1 || row.targets[0] !== person.identity_id) return []
+  return row.evidence ?? []
+}
+
 /** 原文选区只过滤当前视图，不在正文中插入注解。 */
-export function ChapterStoryFacts({ reading, raw, span, locate }: {
+export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
+  identities: SourceIdentity[]
   reading?: AutomaticReading | null; raw: string; span?: SourceSpan; locate: (source: SourceSpan) => void
 }) {
   const uiText = useUiText()
   const text = Array.from(raw)
-  const rows = (reading?.events ?? []).filter(row => !span ||
-    [row, ...(row.accounts ?? [])].some(q => q.start < span.end && span.start < q.end))
+  const valid = (item: ReferenceEvidence) => !item.needs_review && item.start >= 0
+    && item.start < item.end && item.end <= text.length && text.slice(item.start, item.end).join('') === item.excerpt
+  const overlaps = (item: SourceSpan) => !span || item.start < span.end && span.start < item.end
+  // 各引用分别命中，不能把最早与最晚引用之间的间隔算作依据。
+  const rows = (reading?.events ?? []).map(row => {
+    const current = valid(row)
+    const participants = row.participants.map(person => {
+      const active = !!person.identity_id && current && valid(person) && row.start <= person.start && person.end <= row.end
+      return { person, active, sources: active ? citations(person, identities, reading) : [] }
+    })
+    const details = [
+      ...(row.steps ?? []).map(q => ({ ...q, label: uiText('动作') })),
+      ...(row.outcome ? [{ ...row.outcome, label: uiText('结果') }] : []),
+      ...(row.accounts ?? []).map(q => ({ ...q, label: q.viewpoint })),
+    ]
+    return { row, current, participants, details }
+  }).filter(({ row, participants }) => overlaps(row)
+    || row.accounts?.some(item => valid(item) && overlaps(item))
+    || participants.some(({ sources }) => sources.some(item => valid(item) && overlaps(item))))
   return <>
     {span && <strong>{uiText('所选原文的行动')}</strong>}
     {!rows.length && <p>{uiText('暂无对应行动')}</p>}
-    {reading?.fact_waits?.filter(row => !span || row.start < span.end && span.start < row.end).map((row, i) =>
+    {reading?.fact_waits?.filter(overlaps).map((row, i) =>
       <section className="chapter-classification" key={i}>
-        <Button type="link" disabled={row.needs_review || text.slice(row.start, row.end).join('') !== row.excerpt}
+        <Button type="link" disabled={!valid(row)}
           onClick={() => locate(row)}>{uiText('待核对')}</Button>
         <span>{uiText(row.need)} · {uiText(row.status)} · {row.excerpt} · {row.reason}</span>
       </section>)}
-    {rows.map((row, i) => {
-      const valid = !row.needs_review && text.slice(row.start, row.end).join('') === row.excerpt
-      const details = [
-        ...(row.steps ?? []).map(q => ({ ...q, label: uiText('动作') })),
-        ...(row.outcome ? [{ ...row.outcome, label: uiText('结果') }] : []),
-        ...(row.accounts ?? []).map(q => ({ ...q, label: q.viewpoint })),
-      ]
-      return <section className="chapter-classification" key={i}>
-        <Button type="link" disabled={!valid} onClick={() => locate(row)}>{row.action}</Button>
-        <span>{valid ? uiText(row.nature) : uiText('待核对')} · {uiText(row.layer)} · {row.story_time}</span>
-        <div>{row.participants.map(person => person.name + '（' + person.role + '）').join(' · ')}</div>
-        <div>{row.start + 1}–{row.end} · {row.excerpt}</div>
-        {details.map((q, index) => <Button key={index} type="link"
-          disabled={!valid || q.needs_review || text.slice(q.start, q.end).join('') !== q.excerpt}
-          onClick={() => locate(q)}>{q.label} · {q.excerpt}</Button>)}
-      </section>
-    })}
+    {rows.map(({ row, current, participants, details }, i) => <section className="chapter-classification" key={i}>
+      <Button type="link" disabled={!current} onClick={() => locate(row)}>{row.action}</Button>
+      <span>{current ? uiText(row.nature) : uiText('待核对')} · {uiText(row.layer)} · {row.story_time}</span>
+      {participants.map(({ person, active, sources }, j) => {
+        const label = person.name + '（' + person.role + '）'
+        if (!person.identity_id) return <div key={j}>{label}</div>
+        return <div key={j}>
+          <Button type="link" disabled={!active} onClick={() => locate(person)}>
+            {label} · {person.start + 1}–{person.end}
+          </Button>
+          {sources.map((item, k) => <div key={k}>
+            {uiText('引用依据：')} <Button type="link" disabled={!valid(item)} onClick={() => locate(item)}
+              style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>
+              {item.excerpt} · {item.start + 1}–{item.end}
+            </Button>
+          </div>)}
+        </div>
+      })}
+      <div>{row.start + 1}–{row.end} · {row.excerpt}</div>
+      {details.map((q, index) => <Button key={index} type="link" disabled={!current || !valid(q)}
+        style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}
+        onClick={() => locate(q)}>{q.label} · {q.excerpt}</Button>)}
+    </section>)}
   </>
 }
