@@ -591,6 +591,18 @@ async def deliver_analysis(db, task, result):
     """终态事务内核对依据，保留已有人工分类，不覆盖期间发生的编辑。"""
     from app.services.chapters.identity_clues import current_clues
 
+    # 最后一次模型答复后可能不再调用工具，正式采用及草稿交付都须核实执行权。
+    if task.input_snapshot['agent_input'].get('facts_only'):
+        from app.core.permissions import PermissionUnavailable
+        from app.services.llm.task_dispatch import DispatchDenied
+        from app.services.task_service import require_task_access
+        try:
+            await require_task_access(db, task.project_id, task_id=task.id)
+        except HTTPException as error:
+            raise DispatchDenied() from error
+        except PermissionUnavailable as error:
+            raise DispatchDenied("task_access_unavailable", "暂时无法核实执行资格，请稍后重试") from error
+
     if checks := (result.get('identity_reading') or {}).get('project_checks'):
         project = task.input_snapshot['agent_input'].get('clue_project')
         if project != task.project_id or not await current_clues(db, project, checks, lock=True):
