@@ -110,6 +110,13 @@ def assignment_options(state, text):
                       start=row['start'], end=row['end'], excerpt=row['excerpt'],
                       reason=row.get('reason', ''), evidence=row.get('evidence', []), **details)
         key = sha256(json.dumps(option, sort_keys=True).encode()).hexdigest()
+        # 仅角色显示名称改变时沿用原确认。归属、角色标识、出处和范围仍须完全匹配。
+        if kind == 'role':
+            for prior in state.get('confirmations', []):
+                if prior.get('role_id') == row['id'] and all(
+                        prior.get(k) == v for k, v in option.items() if k != 'name'):
+                    key = prior['key']
+                    break
         options.append(dict(option, key=key, confirmed=key in confirmed))
 
     def unresolved(owner, refs):
