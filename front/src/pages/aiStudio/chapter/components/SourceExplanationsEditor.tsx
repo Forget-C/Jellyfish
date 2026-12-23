@@ -108,6 +108,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
             </Tooltip>
           </div>
           {editing !== item.id ? <p>{item.text}</p> : <>
+            <p className="chapter-editor-meta">{uiText("可说明称呼、叙事视点或有意留白。补写剧情请修改正文。路线、站位、遮挡和机位等拍摄安排请留给分镜设计，不作为原文证据。")}</p>
             <label>{uiText("补充解释")}
               <Input.TextArea data-explanation-editor aria-label={uiText("解释{{value1}}内容", { value1: index + 1 })} placeholder={uiText("说明原意、项目背景或身份依据")} value={item.text}
                 autoSize={{ minRows: 2, maxRows: 8 }} disabled={disabled}

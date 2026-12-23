@@ -244,7 +244,8 @@ def review_references(chapter, update, understanding):
                 if key not in ('references', 'start', 'end', 'source_version') and value}
 
     changed = {key for key, row in old.items() if key not in current or meaning(current[key]) != meaning(row)}
-    # 解释与用途只影响覆盖的依据。全章解释没有局部范围。
+    # 有明确依赖清单时按解释身份核对；旧判断仍按原文覆盖范围保守复核。
+    notes = {}
     spans = []
     for key in ('source_explanations', 'source_classifications'):
         if key not in update:
@@ -253,12 +254,19 @@ def review_references(chapter, update, understanding):
         submitted = {row['id']: row for row in update[key] or []}
         for name in previous.keys() | submitted.keys():
             if meaning(previous.get(name, {})) != meaning(submitted.get(name, {})):
-                spans.append(submitted.get(name) or previous[name])
+                if key == 'source_explanations':
+                    notes[name] = submitted.get(name) or previous[name]
+                else:
+                    spans.append(submitted.get(name) or previous[name])
 
     def impacted(ref):
+        dependencies = ref.get('explanation_ids')
+        if dependencies and notes.keys() & set(dependencies):
+            return True
+        ranges = spans if dependencies is not None else [*spans, *notes.values()]
         return changed.intersection(ref.get('targets', [])) or any(
             span.get('start') is None or (span['start'] < row['end'] and row['start'] < span['end'])
-            for span in spans for row in (ref, *ref.get('evidence', [])))
+            for span in ranges for row in (ref, *ref.get('evidence', [])))
 
     def positions(items):
         return {(ref['start'], ref['end']): ref for item in items.values() for ref in item.get('references', [])}
