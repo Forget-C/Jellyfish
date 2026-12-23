@@ -153,9 +153,10 @@ async def chapter_history(chapter_id: str, db: AsyncSession = Depends(get_db)) -
 
 
 @router.post("/{chapter_id}/identity-preview", operation_id="chapter_identity_preview")
-async def identity_preview(chapter_id: str, body: ChapterUpdate, db: AsyncSession = Depends(get_db)) -> ApiResponse[IdentityImpact]:
+async def identity_preview(chapter_id: str, body: ChapterUpdate, db: AsyncSession = Depends(get_db),
+                           access: StoryAccess = Depends(story_access)) -> ApiResponse[IdentityImpact]:
     """仅在章节副本上预览改稿影响。指定身份调整时同时返回确认依据。"""
-    return success_response(await history.preview_update(db, chapter_id, body))
+    return success_response(await history.preview_update(db, chapter_id, body, access.project_id if access.read else None))
 
 
 @router.patch(
@@ -166,9 +167,10 @@ async def identity_preview(chapter_id: str, body: ChapterUpdate, db: AsyncSessio
 async def update_chapter(
     chapter_id: str,
     body: ChapterSave,
+    access: StoryAccess = Depends(story_access),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
-    return success_response(await history.update_chapter(db, chapter_id, body))
+    return success_response(await history.update_chapter(db, chapter_id, body, access.project_id if access.read else None))
 
 
 @router.delete(

@@ -19,7 +19,7 @@ from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.identity_changes import apply_changes
 from app.services.chapters.explanations import storyboard_explanations, validate_explanations
 from app.services.chapters.revision import relocate
-from app.services.chapters.role_changes import apply_roles
+from app.services.chapters.role_changes import apply_roles, match_project
 from app.services.chapters.source_lookup import summarize
 
 
@@ -396,7 +396,7 @@ def recheck_mentions(rows, text, identities, previous):
     return result
 
 
-async def save(db, chapter: Chapter, update: dict, *, preview=False):
+async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_project=None):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
     if update.get('source_classifications') is None:
         update.pop('source_classifications', None)
@@ -463,6 +463,9 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False):
     await adopt_draft_analysis(db, update, chapter)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
+    if (update.get('role_changes') or {}).get('project_matches'):
+        if impact := await match_project(db, update, chapter, preview, readable_project):
+            return impact
     if impact := apply_roles(update, chapter, preview):
         return impact
     if preview and not update.get('identity_changes'):
@@ -598,14 +601,14 @@ def chapter_update_values(body):
     return update
 
 
-async def preview_update(db, chapter_id, body):
+async def preview_update(db, chapter_id, body, readable_project=None):
     """隔离临时副本，避免预演写入正式章节。"""
     obj = await get_or_404(db, Chapter, chapter_id, detail=entity_not_found("Chapter"))
     draft = Chapter(id=obj.id, project_id=obj.project_id, **content(obj).model_dump())
-    return await save(db, draft, chapter_update_values(body), preview=True)
+    return await save(db, draft, chapter_update_values(body), preview=True, readable_project=readable_project)
 
 
-async def update_chapter(db, chapter_id, body):
+async def update_chapter(db, chapter_id, body, readable_project=None):
     """持有章节锁，先核对重放，再核对基线并保存。"""
     obj, prior = await prepare_update(db, chapter_id, body)
     if prior:
@@ -627,5 +630,5 @@ async def update_chapter(db, chapter_id, body):
             detail=entity_not_found("Project"),
             status_code=400,
         )
-    await save(db, obj, update)
+    await save(db, obj, update, readable_project=readable_project)
     return await record_result(db, obj, body)
