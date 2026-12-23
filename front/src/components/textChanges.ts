@@ -1,9 +1,9 @@
 type Edit = { x: number; y: number; previous?: Edit }
-type Change = { before: string; after: string; left: number; right: number }
+type Change = { before: string; after: string; left: number; right: number; outside?: boolean }
 
 // Myers shortest edit path over Unicode code points. Bound both work and retained
 // history. When texts diverge too far, leave the full drafts available unaligned.
-export function textChanges(before: string, after: string) {
+export function textChanges(before: string, after: string, selectedRanges?: { start: number; end: number }[]) {
   const a = Array.from(before)
   const b = Array.from(after)
   const frontier = new Map<number, Edit>([[1, { x: 0, y: -1 }]])
@@ -22,7 +22,32 @@ export function textChanges(before: string, after: string) {
         y++
       }
       const end = { x, y, previous: distance ? previous : undefined }
-      if (x === a.length && y === b.length) return segments(a, b, end)
+      if (x === a.length && y === b.length) {
+        const runs = segments(a, b, end)
+        if (!selectedRanges) return runs
+        // Only annotate a rejected draft. Authorisation is determined by the Worker.
+        let start = 0
+        for (const [i, run] of runs.entries()) {
+          if (typeof run === 'string') {
+            start += Array.from(run).length
+            continue
+          }
+          const previous = runs[i - 1]
+          const next = runs[i + 1]
+          // An adjacent identical copy makes insertion/deletion attribution ambiguous.
+          if (!run.before || !run.after) {
+            const text = run.before || run.after
+            const lastLine = text.startsWith('\n') ? text.slice(1) : ''
+            if (typeof previous === 'string' && (previous.endsWith(text)
+              || (lastLine && previous.endsWith(lastLine)))) return null
+            if (typeof next === 'string' && next.startsWith(text)) return null
+          }
+          const stop = start + Array.from(run.before).length
+          run.outside = !selectedRanges.some(range => range.start <= start && stop <= range.end)
+          start = stop
+        }
+        return runs
+      }
       frontier.set(k, end)
     }
   }
