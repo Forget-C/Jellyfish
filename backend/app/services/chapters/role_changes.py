@@ -1,8 +1,22 @@
 """章节内人工角色与自动初判分开存放。只有唯一覆盖原出处的阶段可沿用关联。"""
+from collections import Counter
 from hashlib import sha256
 import json
 
 from fastapi import HTTPException
+
+
+def supported_role(row, roles):
+    """阶段需要所属身份下角色的有效引文，揭示限制不能证明阶段。"""
+    if row.get('needs_review') or row['certainty'] != '已确定' or len(row['targets']) != 1:
+        return None
+    for role in roles:
+        if role['id'] != row.get('role_id') or role.get('needs_review'):
+            continue
+        if any(not c.get('purpose') and not c.get('needs_review')
+               and role['start'] <= c['start'] and c['end'] <= role['end'] for c in row['evidence']):
+            return role['id']
+    return None
 
 
 def role_links(state, person, roles):
@@ -19,6 +33,9 @@ def role_links(state, person, roles):
         matches = [r['id'] for r in roles if not r.get('needs_review')
                    and r['start'] <= row['start'] and row['end'] <= r['end']]
         assigned = matches[0] if len(matches) == 1 and not row.get('needs_review') else None
+        if 'role_id' in row:
+            # 同一出处可以描述两人，显式未定也不能因改名而自动落入某个阶段。
+            assigned = supported_role(row, roles)
         links.append(dict(start=row['start'], end=row['end'], excerpt=row['excerpt'], role_id=assigned))
     return links
 
@@ -33,6 +50,12 @@ def apply_roles(update, chapter=None, preview=False):
     state = dict(update.get('understanding', chapter.understanding if chapter else None) or {})
     text = update.get('raw_text', chapter.raw_text if chapter else '')
     people = [*state.get('identities', []), *state.get('identity_reading', {}).get('identities', [])]
+    if changes.get('selections') is not None:
+        if changes['edits']:
+            raise HTTPException(422, '请分别核对角色调整与本章确认')
+        return confirm_assignments(update, changes, state, chapter, text, preview)
+    if not changes['edits']:
+        raise HTTPException(422, '角色编辑不能为空')
     groups = dict(state.get('story_roles', {}))
     owners = {role['id']: person['id'] for person in people for role in person.get('roles', [])}
     owners.update({role['id']: key for key, group in groups.items() for role in group['roles']})
@@ -68,4 +91,76 @@ def apply_roles(update, chapter=None, preview=False):
     if changes.get('confirmation') != token:
         raise HTTPException(409, '角色或关联已变化，请重新预览')
     update['understanding'] = state
+    return None
+
+
+def assignment_options(state, text):
+    """确认仅覆盖当前归属及其依据，不将其他称谓、特征和指代一起锁定。"""
+    options = []
+    confirmed = {item['key'] for item in state.get('confirmations', [])}
+
+    def valid(row):
+        return (not row.get('needs_review') and row.get('excerpt')
+                and text[row['start']:row['end']] == row['excerpt'])
+
+    def include(kind, owner, name, row, **details):
+        if not valid(row) or not all(map(valid, row.get('evidence', []))):
+            return
+        option = dict(kind=kind, owner=owner, name=name,
+                      start=row['start'], end=row['end'], excerpt=row['excerpt'],
+                      reason=row.get('reason', ''), evidence=row.get('evidence', []), **details)
+        key = sha256(json.dumps(option, sort_keys=True).encode()).hexdigest()
+        # 仅角色显示名称改变时沿用原确认。归属、角色标识、出处和范围仍须完全匹配。
+        if kind == 'role':
+            for prior in state.get('confirmations', []):
+                if prior.get('role_id') == row['id'] and all(
+                        prior.get(k) == v for k, v in option.items() if k != 'name'):
+                    key = prior['key']
+                    break
+        options.append(dict(option, key=key, confirmed=key in confirmed))
+
+    def unresolved(owner, refs):
+        for ref in refs:
+            if ref.get('certainty') in ('有意留白', '未知') and ref.get('reason'):
+                include('reference', owner, ref['certainty'], ref, candidates=ref.get('candidates', []))
+
+    people = [*state.get('identities', []), *state.get('identity_reading', {}).get('identities', [])]
+    ids = Counter(person['id'] for person in people)
+    for person in people:
+        owner = person['id']
+        if ids[owner] != 1 or not valid(person):
+            continue
+        include('identity', owner, person['name'], person)
+        group = state.get('story_roles', {}).get(owner, person)
+        for role in group.get('roles', []):
+            include('role', owner, role['name'], role, role_id=role['id'], identity=person['name'],
+                    scope=role['scope'], traits=role.get('traits', []))
+        for row in person.get('role_questions', []):
+            if row.get('reason') and not any(link.get('role_id') and link['start'] == row['start']
+                                             for link in group.get('links', [])):
+                include('stage', owner, person['name'], row)
+        unresolved(owner, person.get('references', []))
+    unresolved(None, state.get('references', []))
+    return options
+
+
+def confirm_assignments(update, changes, state, chapter, text, preview):
+    """从章节当前有效资料重建可选项，客户端不能补造已核验对象或替换已选依据。"""
+    options = assignment_options(state, text)
+    available = {row['key']: row for row in options}
+    keys = changes['selections']
+    if len(set(keys)) != len(keys) or not set(keys) <= available.keys() or (not preview and not keys):
+        raise HTTPException(422, '所选归属或依据无效，请重新核对')
+    token = sha256(json.dumps(keys).encode()).hexdigest()
+    if preview:
+        existing = assignment_options(chapter.understanding or {}, chapter.raw_text) if chapter else []
+        effective = {row['key'] for row in existing}
+        for row in options:
+            row['effective'] = row['key'] in effective
+        return dict(reason='确认本章', evidence=options, conflicts=[], confirmation=token, understanding=state)
+    if changes.get('confirmation') != token:
+        raise HTTPException(409, '所选归属已变化，请重新预览')
+    previous = state.get('confirmations', [])
+    additions = [dict(available[key], confirmed=True) for key in keys if not available[key]['confirmed']]
+    update['understanding'] = dict(state, confirmations=previous + additions)
     return None

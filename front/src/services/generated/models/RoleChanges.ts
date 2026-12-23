@@ -8,5 +8,9 @@ import type { RoleEdit } from './RoleEdit';
  */
 export type RoleChanges = {
     edits: Record<string, Array<RoleEdit>>;
+    /**
+     * 核对章内归属时传入预览返回的选择键，空数组仅用于查询。
+     */
+    selections?: (Array<string> | null);
     confirmation?: (string | null);
 };

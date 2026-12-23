@@ -1,3 +1,4 @@
+import type { RoleDraft } from './StoryRoles'
 import type { IdentityReading, MentionReading } from './IdentityReading'
 import type { EvidenceReading } from './IdentityEvidence'
 import { referenceLabel } from './ReferenceDecision'
@@ -6,8 +7,9 @@ import { Button, Modal, Space } from 'antd'
 import type { ReferenceEvidence, SourceIdentity, SourceReference } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
-type Target = { identity?: SourceIdentity; reference: SourceReference & { role?: string; explanation_ids?: string[]; candidates?: string[] } }
+type Target = { identity?: SourceIdentity; reference: SourceReference & { role_id?: string | null; role?: string; explanation_ids?: string[]; candidates?: string[] } }
 export type AutomaticReading = EvidenceReading & MentionReading & {
+  story_roles?: RoleDraft['groups']
   identity_reading?: IdentityReading
   references?: Target['reference'][]
 }
@@ -35,6 +37,20 @@ export function ReferenceReader({ raw, identities, reading }: { raw: string; ide
   const names = [...identities, ...(reading?.identity_reading?.identities ?? []).filter(valid), ...(reading?.mentions ?? []).filter(valid)
     .filter(row => !identities.some(item => item.id === row.identity_id)).map(row => ({ ...row, id: row.identity_id }))]
 
+  function labelFor(link: Target) {
+    const label = referenceLabel({ ...link, identities: names })
+    const ref = link.reference
+    if (ref.certainty !== '已确定' || ref.targets?.length !== 1) return label
+    const id = ref.targets[0]
+    const roles = reading?.story_roles?.[id]?.roles ?? reading?.identity_reading?.identities.find(row => row.id === id)?.roles
+    if (!roles?.length) return label
+    const role = roles.find(item => item.id === ref.role_id && valid(item)
+      && ref.evidence?.some(quote => item.start <= quote.start && quote.end <= item.end))
+    const stage = role && roles.some(other => other.id !== role.id && other.name === role.name)
+      ? role.name + ' · ' + role.scope : role?.name
+    return label + '·' + (stage ?? uiText('阶段未定'))
+  }
+
   // 在表达末尾插入独立标签，交叠或共用同一处的注解都能分别打开。
   const pieces = []
   let cursor = 0
@@ -47,7 +63,7 @@ export function ReferenceReader({ raw, identities, reading }: { raw: string; ide
       const { reference } = link
       pieces.push(text.slice(cursor, reference.end).join(''))
       cursor = reference.end
-      const label = '【' + referenceLabel({ ...link, identities: names }) + '】'
+      const label = '【' + labelFor(link) + '】'
       pieces.push(<button type="button" key={pieces.length} className="chapter-reference-link"
         aria-label={reference.excerpt + label} data-label={label}
         onClick={event => { trigger.current = event.currentTarget; setTarget(link) }} />)
@@ -57,7 +73,7 @@ export function ReferenceReader({ raw, identities, reading }: { raw: string; ide
   const close = () => target ? closeDetail() : setOpen(false)
   return <>
     <Button onClick={() => setOpen(true)}>{uiText("展开指代注解")}</Button>
-    <Modal open={open} title={target ? referenceLabel({ ...target, identities: names }) : uiText("指代原文")} footer={null}
+    <Modal open={open} title={target ? labelFor(target) : uiText("指代原文")} footer={null}
       onCancel={close} modalRender={node => <div onKeyDown={event => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
         event.stopPropagation()
@@ -68,7 +84,7 @@ export function ReferenceReader({ raw, identities, reading }: { raw: string; ide
       </section>
       {target && <div style={{ maxHeight: '60dvh', overflowY: 'auto' }}>
         <Button ref={back} onClick={closeDetail}>{uiText("返回注解")}</Button>
-        <blockquote>{target.reference.excerpt}【{referenceLabel({ ...target, identities: names })}】</blockquote>
+        <blockquote>{target.reference.excerpt}【{labelFor(target)}】</blockquote>
         <Space wrap>
           <span>{uiText('判断来源')} · {uiText(target.reference.origin ?? '人工决定')}</span>
           <span>{uiText('确定程度')} · {uiText(target.reference.certainty ?? '已确定')}</span>
