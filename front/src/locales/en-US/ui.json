@@ -31,6 +31,7 @@
   "保留编辑": "Keep edits",
   "关闭核对": "Close review",
   "整篇应用": "Replace all text",
+  "输入已变化，请重新指定正文位置。": "The inputs have changed. Select the draft position again.",
   "正文位置": "Draft position",
   "候选选段": "Candidate passage",
   "指定位置": "Set destination",
