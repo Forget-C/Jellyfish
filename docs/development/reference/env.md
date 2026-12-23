@@ -37,6 +37,10 @@ Jellyfish 在部署前缀下按租户隔离，核实内容摘要后在租户内�
 
 扫描需要显式配置 `S3_ENDPOINT_URL`，数据库连接 URL 不带查询参数。先确认数据库独占配置的桶或前缀，再使用与目标 Worker 相同的环境生成授权值。宿主机在 `backend` 目录运行 `uv run python -m app.services.file_cleanup`。Compose 在原有命令参数后运行 `run --rm --no-deps backend .venv/bin/python -m app.services.file_cleanup`。
 
-将输出填入 `S3_ORPHAN_CLEANUP_SCOPE`，再启动 Worker。重建或恢复数据库前清空授权，即使连接地址和库名沿用原值。重新核对数据库与桶或前缀的归属后再启用。用户明确登记的删除继续按原流程处理。
+每个许可只覆盖一个租户的 `files/` 和 `generated/`。默认生成 `default` 租户许可。隔离部署指定其他租户时在命令末尾添加 `--tenant 租户标识`。确认该租户的文件和任务登记完整，再将输出填入 `S3_ORPHAN_CLEANUP_SCOPE` 并启动 Worker。旧许可仅在原数据库、存储端点、桶、前缀和上述目录未变时继续用于默认租户。
+
+Worker 记录 `orphan_scan_paused` 时，按原因核查许可与部署范围（`unverified_scope`）、未归属的文件或任务（`incomplete_coverage`），或不匹配的目录游标（`cursor_scope_mismatch`）。切换范围先停 Worker，复核后用新许可启动，从首批重新扫描。
+
+重建或恢复数据库前清空授权，即使连接地址和库名沿用原值。重新核对数据库与桶或前缀的归属后再启用。用户明确登记的删除继续按原流程处理。
 
 隔离 MySQL 测试入口和审批重启回归会自动为测试进程配置随机存储前缀，并清空继承的扫描授权。

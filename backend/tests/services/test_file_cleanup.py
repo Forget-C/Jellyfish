@@ -1,6 +1,7 @@
 """文件清理的重试、历史保留、分页范围和事务边界。"""
 
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 import json
 import logging
 
@@ -77,6 +78,7 @@ async def test_cleanup_retries_preserves_rows_and_skips_active_objects(tmp_path,
                 FileItem(tenant_id="default", id="saved", name="saved", type="image", storage_key="files/saved", thumbnail_key="files/thumb-saved"),
             ])
             active = await TaskService(db).submit(kind="video_generation", execution_mode="remote", snapshot={})
+            active.tenant_id = "default"
             await TaskService(db).claim(active.id, worker_id="worker")
             await db.commit()
         pages.update({
@@ -123,7 +125,11 @@ async def test_authorized_worker_pages_and_deletes_with_the_same_physical_prefix
     monkeypatch.setattr(settings, "s3_endpoint_url", "https://storage.example.test")
     monkeypatch.setattr(settings, "s3_bucket_name", "bucket")
     monkeypatch.setattr(settings, "s3_base_path", "/app/")
-    monkeypatch.setattr(settings, "s3_orphan_cleanup_scope", orphan_cleanup_scope(engine.url))
+    # 使用升级前的部署指纹，旧授权只可遍历原有目录。
+    legacy = ("sqlite", None, None, str((tmp_path / "prefixed.sqlite").resolve()),
+              "https://storage.example.test", settings.s3_region_name, settings.s3_addressing_style,
+              "bucket", "app")
+    monkeypatch.setattr(settings, "s3_orphan_cleanup_scope", sha256(json.dumps(legacy).encode()).hexdigest())
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     sessions = async_sessionmaker(engine)
@@ -155,7 +161,7 @@ async def test_authorized_worker_pages_and_deletes_with_the_same_physical_prefix
     try:
         async with sessions.begin() as db:
             db.add(FileItem(
-                id="saved", name="saved", type="image",
+                tenant_id="default", id="saved", name="saved", type="image",
                 storage_key="files/saved", thumbnail_key="files/thumbnail",
             ))
         cleaner = FileCleaner(sessions, batch_size=2)
@@ -209,6 +215,7 @@ async def test_worker_cleanup_does_not_overlap_or_consume_generation_slots(monke
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope_state", [
     "unconfigured", "other_database", "other_prefix", "implicit_endpoint", "database_options",
+    "tenant_changed", "other_bucket",
 ])
 async def test_unverified_scope_skips_orphan_scan_but_processes_requested_delete(tmp_path, monkeypatch, scope_state):
     monkeypatch.setattr(settings, "s3_endpoint_url", "https://storage.example.test")
@@ -217,6 +224,11 @@ async def test_unverified_scope_skips_orphan_scan_but_processes_requested_delete
     db_url = f"sqlite+aiosqlite:///{tmp_path / 'worker.sqlite'}"
     engine = create_async_engine(db_url + ("?timeout=1" if scope_state == "database_options" else ""))
     authorization = ""
+    if scope_state == "tenant_changed":
+        authorization = orphan_cleanup_scope(engine.url, tenant_id="first").replace("first:", "second:")
+    if scope_state == "other_bucket":
+        authorization = orphan_cleanup_scope(engine.url)
+        monkeypatch.setattr(settings, "s3_bucket_name", "other")
     if scope_state == "other_database":
         authorization = orphan_cleanup_scope(engine.url.set(database=str(tmp_path / "other.sqlite")))
     if scope_state == "implicit_endpoint":
@@ -249,5 +261,59 @@ async def test_unverified_scope_skips_orphan_scan_but_processes_requested_delete
         assert deleted == ["files/requested"]
         async with sessions() as db:
             assert (await db.get(FileItem, "requested")).deleted_at is not None
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_scan_never_reuses_cursor_after_new_directory_authorization(tmp_path, monkeypatch, caplog):
+    """同一 Worker 换成已重新授权的前缀也不能续读原分页。"""
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'coverage.sqlite'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    monkeypatch.setattr(settings, "s3_endpoint_url", "https://storage.example.test")
+    monkeypatch.setattr(settings, "s3_bucket_name", "test")
+    seen = []
+
+    async def page(*, prefix, cursor, limit):
+        seen.append((settings.s3_base_path, prefix, cursor))
+        return [], "old-page"
+
+    monkeypatch.setattr(storage, "list_files_page", page)
+    cleaner = FileCleaner(async_sessionmaker(engine))
+    try:
+        for base in ("old", "new"):
+            monkeypatch.setattr(settings, "s3_base_path", base)
+            monkeypatch.setattr(settings, "s3_orphan_cleanup_scope", orphan_cleanup_scope(engine.url))
+            await cleaner.run_once()
+        assert seen == [("old", "files/", None)]
+        assert "cursor_scope_mismatch" in caplog.text
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_legacy_scope_pauses_for_incomplete_coverage(tmp_path, monkeypatch, caplog):
+    """升级中未归属的文件不能被当作孤儿。"""
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'unbound.sqlite'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(engine)
+    monkeypatch.setattr(settings, "s3_endpoint_url", "https://storage.example.test")
+    monkeypatch.setattr(settings, "s3_bucket_name", "test")
+    monkeypatch.setattr(settings, "s3_orphan_cleanup_scope", orphan_cleanup_scope(engine.url))
+    seen = []
+
+    async def page(**kwargs):
+        seen.append(kwargs)
+        return [], None
+
+    monkeypatch.setattr(storage, "list_files_page", page)
+    try:
+        async with sessions.begin() as db:
+            db.add(FileItem(id="unbound", name="image", type="image", storage_key="files/unbound"))
+        await FileCleaner(sessions).run_once()
+        assert not seen
+        assert "incomplete_coverage" in caplog.text
     finally:
         await engine.dispose()

@@ -1,5 +1,6 @@
 """通过文件和来源对象公开接口验证共享库中不同可信主体的访问依据。"""
 
+from datetime import timedelta
 import os
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -12,9 +13,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.api.identity import current_principal
 from app.api.permissions import get_permission_policy
 from app.config import settings
+from app.core import storage
 from app.core.db import Base
 from app.core.contracts.storage import StoredFileMissing
-from app.services.file_cleanup import FileCleaner
+from app.services.file_cleanup import FileCleaner, orphan_cleanup_scope
 from app.core.identity import Principal, TenantMembership, UserIdentity
 from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
 from app.core.tenant_access import TenantAccess
@@ -313,7 +315,7 @@ async def test_library_transfer_requires_both_scopes_and_independent_files(api):
 
 
 @pytest.mark.parametrize("publish", [True, False])
-async def test_transfer_rolls_back_if_write_access_expires(api, publish):
+async def test_transfer_rolls_back_if_write_access_expires(api, publish, monkeypatch):
     """受理时允许，生效时项目已失权，恢复后同一请求只产生一个完整副本。"""
     client, members = api
     project = await create_project(client)
@@ -331,6 +333,8 @@ async def test_transfer_rolls_back_if_write_access_expires(api, publish):
     request = {"name": target} if publish else {
         "id": target, "project_id": project, "source_id": original, "name": target,
     }
+    store = TenantAccess(members.current(), members.engine).storage
+    before, _ = await store.list_files_page(prefix="files/")
     members.expiring_project = project
     denied = await client.post(url, json=request)
     assert denied.status_code == 403, denied.text
@@ -339,6 +343,39 @@ async def test_transfer_rolls_back_if_write_access_expires(api, publish):
     assert (await client.get(f"files/{file_id}/download")).content == b"sample"
     result = await client.get("entities/actor", params={} if publish else {"project_id": project})
     assert result.json()["data"]["pagination"]["total"] == 0
+    # 复制已落地但事务中止，Worker 不应提前清理新对象。
+    if members.engine.name == "mysql":
+        after, _ = await store.list_files_page(prefix="files/")
+        assert {obj.key for obj in before} < {obj.key for obj in after}
+        grant = orphan_cleanup_scope(members.engine.url, tenant_id=members.tenant)
+        monkeypatch.setattr(settings, "s3_orphan_cleanup_scope", grant)
+        cleaner = FileCleaner(async_sessionmaker(members.engine))
+        for _ in range(3):
+            await cleaner.run_once()
+        remaining, _ = await store.list_files_page(prefix="files/")
+        assert {obj.key for obj in remaining} == {obj.key for obj in after}
+        # 使用真实存储请求，仅在 S3 响应边界将修改时间提前两天。
+        s3 = storage._build_s3_client()
+
+        def age_objects(parsed, **_kwargs):
+            for row in parsed.get("Contents", []):
+                row["LastModified"] -= timedelta(days=2)
+
+        s3.meta.events.register("after-call.s3.ListObjectsV2", age_objects)
+        monkeypatch.setattr(storage, "_build_s3_client", lambda: s3)
+        other = Members()
+        other_store = TenantAccess(other.current(), members.engine).storage
+        orphan = next(iter({obj.key for obj in after} - {obj.key for obj in before}))
+        await other_store.upload_file(key=orphan, data=b"other")
+        members.user = "reader"
+        assert (await client.get(f"files/{file_id}/download")).status_code == (404 if publish else 200)
+        for _ in range(4):
+            await cleaner.run_once()
+        remaining, _ = await store.list_files_page(prefix="files/")
+        assert {obj.key for obj in remaining} == {obj.key for obj in before}
+        assert await other_store.download_file(key=orphan) == b"other"
+        members.user = "owner"
+        assert (await client.get(f"files/{file_id}/download")).content == b"sample"
     created = await client.post(url, json=request)
     assert created.status_code == 201, created.text
     key = created.json()["data"]["id"]
