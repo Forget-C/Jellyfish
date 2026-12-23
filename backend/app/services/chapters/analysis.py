@@ -311,7 +311,7 @@ def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
                     excerpt=item.excerpt, passage_start=start))
             for event in item.events:
                 if not candidate and (any(p.ref or p.kind for p in event.participants)
-                                      or any(r.kind in ('owns', 'holds') for r in event.relations)):
+                                      or any(r.kind in ('owns', 'holds', 'keeps') for r in event.relations)):
                     raise ValueError('事件内引用须经候选工具核验')
                 events.append(LocatedEvent(
                     **event.model_dump(), start=start, end=cursor, excerpt=item.excerpt,
