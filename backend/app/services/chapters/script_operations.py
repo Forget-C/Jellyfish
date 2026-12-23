@@ -127,8 +127,14 @@ def validate_repair_input(
     if consistency.get('explanation_version') != version:
         raise HTTPException(409, '补充解释已变化，请重新检查')
     issues = consistency.get('issues') or []
-    if not isinstance(issues, list) or not issues or any(not isinstance(item, dict) or item.get('target', 'source') != 'source' or item.get('resolution') != 'repair' or
-                         (item.get('classification') == 'ambiguity' and not str(item.get('instruction', '')).strip()) for item in issues):
+    if not isinstance(issues, list) or not issues or any(
+        not isinstance(item, dict)
+        or item.get('target', 'source') != 'source'
+        or item.get('issue_type') == 'explanation_scope'
+        or item.get('resolution') != 'repair'
+        or (item.get('classification') == 'ambiguity' and not str(item.get('instruction', '')).strip())
+        for item in issues
+    ):
         raise HTTPException(422, '请先确认并选择需要修复的原文异常')
     try:
         repair_scope(script_text, issues)
