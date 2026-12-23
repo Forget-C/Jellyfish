@@ -68,6 +68,7 @@ class Doubt(Citation):
 
 class Recheck(Doubt):
     """需创作者选择的问题不交给模型继续裁定。"""
+    summary_index: int | None = Field(None, ge=1, le=2147483647, exclude_if=lambda v: v is None)
     creator_choice: bool = Field(False, exclude_if=lambda value: not value)
 
 
@@ -457,6 +458,27 @@ def rounds_used(budget):
     return max(budget.usage.get('identity_rounds', 0), budget.operation_used.get('identity_rounds', 0))
 
 
+def can_recheck(view, issues):
+    """指定摘要查证需要一次选择工具和一次接收证据后修正。"""
+    inquiry = any(q.get('summary_index') for q in issues)
+    needs = dict(requests=2 if inquiry else 1, tools=int(inquiry), corrections=1)
+    return all(view[scope]['remaining'][key] >= amount for scope in ('task', 'operation')
+               for key, amount in needs.items())
+
+
+def verify_inquiry(issues, reply, visible, raw_text):
+    """仅接受当前轮工具实际送达的新增摘要。不能通过第三人绕过必要查证。"""
+    for issue in issues:
+        index = issue.get('summary_index')
+        if not index:
+            continue
+        notes = [row['summary'] for row in visible if row.get('index') == index and row.get('status') == '完整'
+                 and issue['excerpt'] in row.get('summary', '') and row['summary'] not in raw_text]
+        if not any({link.left, link.right} == pair(issue) and any(note in link.reason for note in notes)
+                   for link in reply.comparisons):
+            raise ValueError('未核实必要摘要出处')
+
+
 def reconsider(budget, ask, inputs, spans, roster):
     """按初判序号集中处理未决归属，每轮可在同一 Agent 调用中使用工具。"""
     reading = verify_roster(inputs, spans, roster)
@@ -473,8 +495,7 @@ def reconsider(budget, ask, inputs, spans, roster):
             reason = 'round_limit'
             break
         view = budget.report()
-        if not budget.recovering and any(not view[scope]['remaining'][key]
-                                         for scope in ('task', 'operation') for key in ('requests', 'corrections')):
+        if not budget.recovering and not can_recheck(view, issues):
             reason = 'budget_limit'
             break
         # 回溯中断只能报告已核验的初判和剩余疑问，不写成已采用的整章结论。
@@ -484,7 +505,7 @@ def reconsider(budget, ask, inputs, spans, roster):
         data = dict(correction=issues, identities=[r.model_dump(exclude_defaults=True) for r in roster.identities],
                     comparisons=[r.model_dump(exclude_defaults=True) for r in roster.comparisons])
         try:
-            reply = Correction.model_validate_json(ask(data))
+            reply = ask(data)
             roster, reading, changes = apply_correction(inputs, spans, roster, reading, issues, reply, held)
         except DirectingOutputError:
             raise
@@ -545,6 +566,11 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None):
         nonlocal active, correcting
         correcting = "correction" in data
         active = schemas[:1] if data.get("batch") else schemas
-        return agent.invoke({'messages': [message(data)]})['messages'][-1].text
+        result = agent.invoke({'messages': [message(data)]})['messages'][-1].text
+        if correcting and clues:
+            reply = Correction.model_validate_json(result)
+            verify_inquiry(data['correction'], reply, clues.visible, inputs.raw_text)
+            return reply
+        return result
 
     return system, schemas, ask

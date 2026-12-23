@@ -104,6 +104,7 @@ def test_stage_end(mode):
         assert saved['rounds_used'] == (2 if mode == 'limit' else 1)
         if mode == 'tool':
             assert saved['end_reason'] == 'resolved'
+            assert '黑衣人就是林渡' in receipts[0]['request']['messages'][-1]['content']
             assert '黑衣人就是林渡' in receipts[-1]['request']['messages'][-1]['content']
             assert task['result']['budget']['task']['used']['tools'] == 1
             return

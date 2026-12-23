@@ -153,7 +153,9 @@ class ControlledModel:
                 if 'references' in payload:
                     refs = json.loads(fixture)
                     for ref in refs:
-                        ref['targets'] = [payload['identities'][i]['id'] for i in ref['targets']]
+                        for key in ('targets', 'candidates'):
+                            if key in ref:
+                                ref[key] = [payload['identities'][i]['id'] for i in ref[key]]
                     mentions = json.loads(os.getenv('CANVAS_BROWSER_MENTIONS', '[]'))
                     for item in mentions:
                         for candidate in item.get('candidates', []):

@@ -3,7 +3,7 @@ import json
 
 from langchain_core.tools import tool
 
-from app.core.contracts.source_analysis import AnalysisResult, Passage, Reference, ReferenceReading
+from app.core.contracts.source_analysis import AnalysisResult, Passage, ReadingReference, ReferenceReading
 from app.services.chapters.analysis import locate_references, quote_offset
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.history import propagate_uncertainty
@@ -34,10 +34,10 @@ def _anchor(text, item):
 
 def _locate(inputs, ids, item, span):
     try:
-        ref = Reference.model_validate(item, strict=True)
+        ref = ReadingReference.model_validate(item, strict=True)
     except ValueError:
         return None, 'invalid_structure'
-    if not set(ref.targets) <= ids:
+    if not set(ref.targets + ref.candidates) <= ids:
         return None, 'unknown_identity'
     text = inputs.raw_text
     try:
@@ -50,6 +50,11 @@ def _locate(inputs, ids, item, span):
     row = rows[0]
     if _span(row) != span or any(not covered(r, inputs.authorized) for r in [row, *row['evidence']]):
         return None, 'outside_scope'
+    if row['concealed']:
+        support, restriction = row['evidence'][:-1], row['evidence'][-1]
+        if restriction in support or not any(_span(e) != span for e in support):
+            return None, 'invalid_disclosure'
+        restriction['purpose'] = '暂不揭示'
     return row, None
 
 
