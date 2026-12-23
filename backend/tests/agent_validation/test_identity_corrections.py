@@ -1,10 +1,11 @@
 """身份阶段的回溯和请求分别计量。"""
 import json
+from threading import Event
 from uuid import uuid4
 
 import pytest
 
-from tests.simplification_baseline import BACKEND, workload
+from tests.simplification_baseline import BACKEND, wait_for, workload
 from .controlled import CHAPTER, provider
 from .test_admission import execute
 
@@ -119,3 +120,111 @@ def test_stage_end(mode):
         later = execute(client, worker, submit(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id'])))
         assert later['status'] == 'succeeded' and len(receipts) == 4
         assert read()['understanding']['identity_reading']['rounds_used'] == 0
+
+
+@pytest.mark.parametrize('mode, reason', [
+    ('repeat', 'no_progress'), ('closed', 'resolved'), ('manual', 'manual_conflict'),
+    ('choice', 'creator_choice'), ('budget', 'budget_limit'), ('cycle', 'cycle'),
+])
+def test_identity_early_stop(mode, reason):
+    assert not (BACKEND / '.env').exists()
+    raw = '林渡、黑衣人、护士。\n黑衣人就是林渡。'
+    people = [dict(unit=1, excerpt=name, name=name, reason='角色表', attributes=dict(kind='person'))
+              for name in ('林渡', '黑衣人', '护士')]
+    doubt = dict(unit=1, left=1, right=2, excerpt='黑衣人', reason='是否同一人')
+    first = dict(doubt, unit=2, excerpt='黑衣人就是林渡', basis='明示同一')
+    initial = dict(identities=people, recheck=[doubt])
+    env = {'JELLYFISH_SOURCE_AGENT': '1'}
+    manual = []
+    replies = [initial]
+    if mode in ('repeat', 'cycle'):
+        initial['comparisons'] = [dict(first, basis='依据不足')]
+        repeated = dict(first, left=2, right=1, reason='再读后更加确信',
+                        basis='依据不足' if mode == 'repeat' else '明示同一')
+        replies.append(dict(comparisons=[repeated], recheck=[dict(doubt, reason='再查一次')]))
+    if mode == 'closed':
+        replies.append(dict(comparisons=[first], recheck=[dict(doubt, left=2, right=1)]))
+    if mode == 'manual':
+        manual.append(dict(id='lin', name='林渡', excerpt='林渡', start=0, end=2, mentioned_only=False, source='manual'))
+        initial['comparisons'] = [first]
+    if mode == 'choice':
+        doubt['creator_choice'] = True
+    if mode == 'budget':
+        env['JELLYFISH_SOURCE_LIMITS'] = '{"operation":{"requests":1}}'
+    with workload(iter((json.dumps(r), 'stop') for r in replies), worker_env=env,
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, source_identities=manual,
+                     expected_basis_version=read()['basis_version'])).raise_for_status()
+        accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version']))
+        task = execute(client, launch(), accepted)
+        assert len(receipts) == len(replies)
+        assert task['status'] == 'succeeded', task.get('error')
+        saved = read()['understanding']['identity_reading']
+        assert saved == task['result']['identity_reading']
+        assert saved['rounds_used'] == len(replies) - 1
+        assert saved['end_reason'] == reason
+        assert saved['complete'] == (mode == 'closed')
+        assert [row['name'] for row in saved['identities']] == (
+            ['林渡', '护士'] if mode == 'closed' else ['林渡', '黑衣人', '护士'])
+        if mode in ('repeat', 'cycle'):
+            assert not saved['corrections'][0]['evidence']
+            assert saved['corrections'][0]['remaining'] == [saved['questions'][-1]]
+
+
+@pytest.mark.parametrize('mode', ['unknown', 'cancel', 'stale', 'disabled'])
+def test_identity_correction_interrupted(mode):
+    assert not (BACKEND / '.env').exists()
+    raw = '林渡、黑衣人、护士。'
+    people = [dict(unit=1, excerpt=name, name=name, reason='角色表', attributes=dict(kind='person'))
+              for name in ('林渡', '黑衣人', '护士')]
+    doubt = dict(unit=1, left=1, right=2, excerpt='黑衣人', reason='是否同一人')
+    release = Event()
+
+    def hold(_request):
+        release.wait(30)
+        return [dict(type='function', id='lookup', function=dict(name='search_source',
+                     arguments=json.dumps(dict(query='林渡'))))]
+
+    replies = [(json.dumps(dict(identities=people, recheck=[doubt])), 'stop'), (hold, 'tool_calls')]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def get(path):
+            return client.get(path).raise_for_status().json()['data']
+
+        def save(text):
+            client.patch(CHAPTER, json=dict(raw_text=text, expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
+
+        save(raw)
+        accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='identity_reading', basis_version=get(CHAPTER)['basis_version']))
+        task = '/api/v1/film/tasks/' + accepted.raise_for_status().json()['data']['task_id']
+        worker = launch()
+        try:
+            wait_for(worker, lambda: len(receipts) == 2)
+            if mode == 'unknown':
+                worker.kill()
+                worker.wait(timeout=10)
+                worker = launch()
+            if mode == 'cancel':
+                client.post(task + '/cancel', json={}).raise_for_status()
+            if mode == 'stale':
+                save('换稿。')
+            if mode == 'disabled':
+                client.patch('/api/v1/llm/providers/provider', json=dict(status='disabled')).raise_for_status()
+        finally:
+            release.set()
+        wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'succeeded', 'cancelled'})
+        result = get(task + '/result')
+        assert len(receipts) == 2 and not (get(CHAPTER)['understanding'] or {}).get('identity_reading')
+        assert result['status'] == ('cancelled' if mode == 'cancel' else 'failed')
+        if mode != 'cancel':
+            assert {'unknown': '重复计费', 'disabled': '停用', 'stale': '依据'}[mode] in result['error']
+        budget = result['result']['budget']
+        assert budget['task']['used']['requests'] == 2
+        progress = budget['verified']['identity_reading']
+        assert not progress['complete'] and progress['questions'][-1]['reason'] == doubt['reason']
+        assert [r['name'] for r in progress['identities']] == ['林渡', '黑衣人', '护士']
