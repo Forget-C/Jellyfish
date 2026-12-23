@@ -1,3 +1,4 @@
+import { StoryRemoval } from './StoryRemoval'
 import { StoryUndo } from './StoryUndo'
 import { StoryLookup, StoryMerge } from './StoryMerge'
 import { StoryEvidence } from './StoryEvidence'
@@ -32,6 +33,7 @@ export function StoryTab({ projectId }: { projectId: string }) {
 
 function StoryEditor({ projectId }: { projectId: string }) {
   const t = useUiText()
+  const [removed, setRemoved] = useState('')
   const [definitions, setDefinitions] = useState<Definitions>({})
   const [results, setResults] = useState<CandidateResults>()
   const [query, setQuery] = useState<CandidateQuery>({})
@@ -134,6 +136,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
       <StoryUndo projectId={projectId} disabled={dirty || saving || !results} refresh={() => search({})} />
       <Button aria-label={t('新建身份')} type="primary" icon={<PlusOutlined />} disabled={!results || saving} onClick={() => choose()}>{t('新建身份')}</Button>
     </ProjectContentToolbar>
+    {removed && <Alert type="success" closable message={removed} onClose={() => setRemoved('')} />}
     {error && <Alert type="error" showIcon message={error} action={!results
       ? <Button onClick={() => { setError(''); setQuery({ ...query, cursor: undefined }) }}>{t('重试')}</Button> : undefined} />}
     {!results && !error && <Spin />}
@@ -159,6 +162,11 @@ function StoryEditor({ projectId }: { projectId: string }) {
           saved={item => { open(item); setQuery({ ...query, cursor: undefined }); refreshReviews(n => n + 1) }} />}
         {selected && <StorySplits key={"split-" + selected.id} identity={selected} definitions={definitions} dirty={dirty}
           refresh={item => { open(item); setResults(undefined); setQuery({ ...query, cursor: undefined }); refreshReviews(n => n + 1) }} />}
+        {selected && <StoryRemoval key={'remove-' + selected.request_id} current={selected} disabled={dirty || saving}
+          saved={receipt => {
+            setRemoved([t('已移除身份'), receipt.result.attributes.display_name, receipt.request_id].join(' · '))
+            search({ ...query, cursor: undefined })
+          }} />}
         {text('display_name')}
         <label>{t('类型')}<select aria-label={t('类型')} value={kind} onChange={event => edit('kind', event.target.value || null)}>
           {Object.entries(kinds).map(([key, name]) => <option key={key} value={key}>{t(name)}</option>)}

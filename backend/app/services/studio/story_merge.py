@@ -33,8 +33,8 @@ async def preview(graph, pair):
         raise HTTPException(422, "请选择两个不同身份")
     left, right = [(await graph.identities(StoryQuery(identity_id=key))).items[0]
                    for key in (pair.keep, pair.absorb)]
-    if left.merged_into or right.merged_into:
-        raise HTTPException(409, "身份已合并，请核对当前主体")
+    if left.merged_into or right.merged_into or left.removed or right.removed:
+        raise HTTPException(409, "身份已合并或移除，请核对当前主体")
     previous = await graph.db.scalars(graph.current_receipts(include_merged=True).where(
         StoryDecision.receipt["merged_into"].as_string().in_([left.id, right.id])))
     fields = _fields(left, right)

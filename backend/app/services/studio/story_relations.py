@@ -19,7 +19,7 @@ async def _endpoint(db: AsyncSession, project: str, identity: UUID):
     data = await db.scalar(select(StoryDecision.receipt).where(
         StoryDecision.project_id == project, StoryDecision.identity_id == key,
     ).order_by(StoryDecision.revision.desc()).limit(1).with_for_update())
-    if not data or data.get("merged_into"):
+    if not data or data.get("merged_into") or data.get("removed"):
         raise HTTPException(404, "找不到本项目的关系端点")
     return Endpoint(key, data["attributes"].get("kind"), project, key)
 

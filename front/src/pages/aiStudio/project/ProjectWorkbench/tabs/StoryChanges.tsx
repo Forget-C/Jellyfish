@@ -72,6 +72,7 @@ export function StoryChanges({ projectId, relations, refresh }: {
       </>}>
       <div className="story-search" style={{ overflowWrap: 'anywhere' }}>
         <small>{t('从已载入的关系中选择，最多 30 条。每条关系和它的限定须一并处理。')}</small>
+        <small>{t('解除关联用于纠正从未成立的误录。任职曾经成立时，请返回关系详情填写剧情结束年，保留历史时段。')}</small>
         {relations.items.map(row => {
           const chosen = items.find(item => item.relation_id === row.id)
           const title = [relations.names[row.source_id], t(relations.roles[row.semantic][0]),

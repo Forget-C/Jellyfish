@@ -22,8 +22,8 @@ def _role(person, key):
 
 async def _person(graph, key):
     person = (await graph.identities(StoryQuery(identity_id=key))).items[0]
-    if person.merged_into:
-        raise HTTPException(409, "身份已合并，请重新选择")
+    if person.merged_into or person.removed:
+        raise HTTPException(409, "身份已合并或移除，请重新选择")
     return person
 
 

@@ -170,7 +170,7 @@ export function StoryLookup({ projectId, choose }: { projectId: string; choose: 
     {error && <Alert type="error" message={error} />}
     {match && <>
       <p>{match.original.attributes.display_name} → {match.current.attributes.display_name} · {match.current.id}</p>
-      <Button onClick={() => choose(match.current)}>{t('查看当前主体')}</Button>
+      {match.current.removed ? <small>{t('身份已移除，仅供追查')}</small> : <Button onClick={() => choose(match.current)}>{t('查看当前主体')}</Button>}
     </>}
   </details>
 }

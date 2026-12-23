@@ -106,7 +106,10 @@ class _ProjectReader:
             StoryDecision.identity_id == latest.c.identity_id,
             StoryDecision.revision == latest.c.revision,
         ).order_by(StoryDecision.identity_id)
-        return query if include_merged else query.where(StoryDecision.receipt["merged_into"].as_string().is_(None))
+        return query if include_merged else query.where(
+            StoryDecision.receipt["merged_into"].as_string().is_(None),
+            StoryDecision.receipt["removed"].as_boolean().is_not(True),
+        )
 
     async def decision(self, request_id: UUID) -> StoryIdentity:
         """Return the original setting even after a later edit."""
@@ -159,7 +162,7 @@ class ProjectStoryGraph(_ProjectReader):
             original = StoryIdentity.model_validate(prior)
             target = original.id if original.revision > 1 else None
             conditions = change.alias_conditions or [AliasCondition()] * len(change.attributes.get("aliases", []))
-            same_values = original.attributes == change.attributes and original.statements == change.statements
+            same_values = not original.removed and original.attributes == change.attributes and original.statements == change.statements
             same_edits = original_role_change(original) == change.role and original.dispositions == change.dispositions
             if (alias_conditions(original) != conditions or not same_values or not same_edits
                     or original.revision != change.expected_revision + 1
@@ -172,7 +175,7 @@ class ProjectStoryGraph(_ProjectReader):
             data = await self.db.scalar(select(StoryDecision.receipt).where(
                 StoryDecision.project_id == self.project_id, StoryDecision.identity_id == identity_id,
             ).order_by(StoryDecision.revision.desc()).limit(1).with_for_update())
-            if not data or data.get("merged_into"):
+            if not data or data.get("merged_into") or data.get("removed"):
                 raise HTTPException(404, "故事身份不存在")
             previous = StoryIdentity.model_validate(data)
         if change.expected_revision != (previous.revision if previous else 0):

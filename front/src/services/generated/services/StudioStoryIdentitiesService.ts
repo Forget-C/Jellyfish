@@ -5,12 +5,16 @@
 import type { ApiResponse_CandidateResults_ } from '../models/ApiResponse_CandidateResults_';
 import type { ApiResponse_MergePreview_ } from '../models/ApiResponse_MergePreview_';
 import type { ApiResponse_MergeReceipt_ } from '../models/ApiResponse_MergeReceipt_';
+import type { ApiResponse_RemovalPreview_ } from '../models/ApiResponse_RemovalPreview_';
+import type { ApiResponse_RemovalReceipt_ } from '../models/ApiResponse_RemovalReceipt_';
 import type { ApiResponse_RolePreview_ } from '../models/ApiResponse_RolePreview_';
 import type { ApiResponse_RoleReceipt_ } from '../models/ApiResponse_RoleReceipt_';
 import type { ApiResponse_StoryIdentity_ } from '../models/ApiResponse_StoryIdentity_';
 import type { ApiResponse_StoryList_ } from '../models/ApiResponse_StoryList_';
 import type { MergeCommand } from '../models/MergeCommand';
 import type { MergePair } from '../models/MergePair';
+import type { RemovalCommand } from '../models/RemovalCommand';
+import type { RemovalTarget } from '../models/RemovalTarget';
 import type { RoleCommand } from '../models/RoleCommand';
 import type { RolePlan } from '../models/RolePlan';
 import type { StorySearchBatch } from '../models/StorySearchBatch';
@@ -228,6 +232,56 @@ export class StudioStoryIdentitiesService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/projects/{project_id}/story-identities/role-change',
+            path: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 核对身份移除影响
+     * @returns ApiResponse_RemovalPreview_ Successful Response
+     * @throws ApiError
+     */
+    public static previewIdentityRemoval({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: RemovalTarget,
+    }): CancelablePromise<ApiResponse_RemovalPreview_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-identities/remove/preview',
+            path: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 移除无有效引用的项目身份
+     * @returns ApiResponse_RemovalReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static commitIdentityRemoval({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: RemovalCommand,
+    }): CancelablePromise<ApiResponse_RemovalReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-identities/remove',
             path: {
                 'project_id': projectId,
             },

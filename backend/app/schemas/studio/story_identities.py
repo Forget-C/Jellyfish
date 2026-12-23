@@ -129,6 +129,7 @@ class StoryIdentity(BaseModel):
     statements: dict[str, list[Statement]] = Field(default_factory=dict)
     roles: list[StoryRole] = Field(default_factory=list)
     merged_into: str | None = None
+    removed: bool = False
 
 
 class StoryList(BaseModel):
