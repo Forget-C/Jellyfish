@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ApiResponse_RejectedRepairRead_ } from '../models/ApiResponse_RejectedRepairRead_';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ChapterConsistencyRequest } from '../models/ChapterConsistencyRequest';
 import type { ChapterRepairRequest } from '../models/ChapterRepairRequest';
@@ -68,6 +69,41 @@ export class TextService {
             url: '/api/v1/text/optimization/tasks',
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Read Rejected Repair
+     * 按原章节和本次提交凭据读取越界修复稿，仅供对照。
+     * @returns ApiResponse_RejectedRepairRead_ Successful Response
+     * @throws ApiError
+     */
+    public static readRejectedRepair({
+        taskId,
+        projectId,
+        chapterId,
+        requestId,
+    }: {
+        taskId: string,
+        projectId: string,
+        chapterId: string,
+        requestId: string,
+    }): CancelablePromise<ApiResponse_RejectedRepairRead_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/text/optimization/tasks/{task_id}/rejection',
+            path: {
+                'task_id': taskId,
+            },
+            headers: {
+                'request-id': requestId,
+            },
+            query: {
+                'project_id': projectId,
+                'chapter_id': chapterId,
+            },
             errors: {
                 422: `Validation Error`,
             },

@@ -462,8 +462,10 @@ function ChapterEditor({
   const [intent, setIntent] = useState<Record<number, string>>({})
   const repairInstructions = JSON.stringify(Object.entries(decisions).filter(([, decision]) => decision === "repair")
     .map(([index]) => [index, intent[Number(index)] ?? ""]))
+  const repairRequestId = useRef<string | undefined>(undefined)
+  const [rejectedRepair, setRejectedRepair] = useState<{ source: string; text: string; rejected: true }>()
   const requestedInstructions = useRef<string | undefined>(undefined)
-  const [repairPreview, setRepairPreview] = useState<{ instructions?: string; text: string; source: string; explanationVersion?: string; policyVersion?: number; reviewVersion?: string }>()
+  const [repairPreview, setRepairPreview] = useState<{ rejected?: false; instructions?: string; text: string; source: string; explanationVersion?: string; policyVersion?: number; reviewVersion?: string }>()
   useEffect(() => {
     let active = true
     setRawVersion(''); setExplanationVersion('')
@@ -503,6 +505,7 @@ function ChapterEditor({
         }
         setConsistencyResult(result)
         setRepairPreview(undefined)
+        setRejectedRepair(undefined)
         setShowRepairPreview(false)
         setDecisions({}); setIntent({})
         if (result.has_issues) {
@@ -557,10 +560,23 @@ function ChapterEditor({
   const applyOptimizeResult = useCallback(async (taskId: string) => {
     setReadingOptimize(true)
     await handleTaskResultSafely(taskId, {
-      readErrorMessage: uiText("读取一键优化结果失败"),
+      readErrorMessage: uiText("无法读取完整修复稿，建议未应用"),
       failedFallbackMessage: uiText("一键优化失败"),
-      onSucceeded: (resultValue) => {
+      onSucceeded: async (resultValue) => {
         const result = resultValue as Record<string, any>
+        if (result?.applicable === false || result?.rejection_reason) {
+          const requestId = repairRequestId.current
+          if (!chapterId || !requestId || result.rejection_reason !== 'outside_selection') {
+            throw new Error('repair_comparison_unavailable')
+          }
+          const { data } = await TextService.readRejectedRepair({ taskId, projectId, chapterId, requestId })
+          if (!data?.source_text || !data.rejected_text || data.applicable !== false) {
+            throw new Error('repair_comparison_unavailable')
+          }
+          setRejectedRepair({ source: data.source_text, text: data.rejected_text, rejected: true })
+          setShowRepairPreview(true)
+          return
+        }
         const optimized = String(result?.optimized_script_text ?? '')
         if (!optimized.trim()) {
           setSourceTaskError(uiText("一键优化失败：未返回有效内容"))
@@ -568,6 +584,7 @@ function ChapterEditor({
           return
         }
         setShowRepairPreview(true)
+        setRejectedRepair(undefined)
         setRepairPreview({ instructions: requestedInstructions.current, text: optimized, source: String(result?.source_text ?? ''), explanationVersion: result?.explanation_version, policyVersion: result?.policy_version, reviewVersion: result?.review_version })
       },
       onFailed: (errorMessage) => {
@@ -575,11 +592,11 @@ function ChapterEditor({
         message.error(errorMessage)
       },
       onReadError: () => {
-        setSourceTaskError(uiText("读取一键优化结果失败"))
-        message.error(uiText("读取一键优化结果失败"))
+        setSourceTaskError(uiText("无法读取完整修复稿，建议未应用"))
+        message.error(uiText("无法读取完整修复稿，建议未应用"))
       },
     }).finally(() => setReadingOptimize(false))
-  }, [uiText])
+  }, [uiText, chapterId, projectId])
 
   const { task: consistencyTask, settledTask: consistencySettledTask, trackTaskData: trackConsistencyTaskData, applyCancelData: applyConsistencyCancelData } = useCancelableRelationTask({
     enabled: open,
@@ -787,9 +804,9 @@ function ChapterEditor({
     || repairPreview.policyVersion !== SOURCE_POLICY_VERSION || repairPreview.source !== rawText
     || repairPreview.explanationVersion !== explanationVersion)
   const confirmRecheck = !!repairPreview || Object.keys(decisions).length > 0 || Object.values(intent).some(value => value.trim())
-  const displayedRepair = showRepairPreview || !consistencyResult ? repairPreview : undefined
+  const displayedRepair = showRepairPreview || !consistencyResult ? rejectedRepair ?? repairPreview : undefined
   const showingRepair = !!displayedRepair
-  const hasCheckResult = !!consistencyResult || !!repairPreview
+  const hasCheckResult = !!consistencyResult || !!repairPreview || !!rejectedRepair
 
   useLayoutEffect(() => {
     if (open && checkOpen) checkContent.current?.focus({ preventScroll: true })
@@ -1030,6 +1047,7 @@ function ChapterEditor({
       const input = { script_text: rawText, consistency: { ...consistencyResult, issues: selected }, source_explanations: explanations }
       requestedInstructions.current = repairInstructions
       const request = sourceTaskRequest('repair', input)
+      repairRequestId.current = request.id
       await executeAsyncTaskCreate({
         request: async () => {
           const response = await TextService.createTextOptimizationTask({
@@ -1385,6 +1403,7 @@ function ChapterEditor({
     setDecisions({})
     setIntent({})
     setRepairPreview(undefined)
+    setRejectedRepair(undefined)
     // 同文历史记录也属于新的人工选择，只保留在途任务身份供查回执和取消。
     setDraftReading(draftReading && analysisId ? { id: draftReading.id } : undefined)
     setIdentityDraft(undefined)
@@ -1505,7 +1524,7 @@ function ChapterEditor({
                 disabled={consistencyBusy || (!hasCheckResult && (actionsLoading || !rawText.trim()))}
                 onClick={() => {
                   if (!hasCheckResult) { void handleCheckConsistency(); return }
-                  setShowRepairPreview(!!repairPreview)
+                  setShowRepairPreview(!!repairPreview || !!rejectedRepair)
                   setCheckOpen(true)
                 }}>
                 {consistencyBusy ? uiText("检查中") : hasCheckResult ? uiText("检查结果") : uiText("原文一致性检查")}
@@ -1709,15 +1728,17 @@ function ChapterEditor({
           </Popconfirm>}
           {displayedRepair && consistencyResult && <Button onClick={() => setShowRepairPreview(false)}>{uiText("返回报告")}</Button>}
           {displayedRepair && <Button disabled={actionsLoading} onClick={() => {
-            setRepairPreview(undefined)
+            if (displayedRepair.rejected) setRejectedRepair(undefined)
+            else setRepairPreview(undefined)
+            setShowRepairPreview(false)
             if (!consistencyResult) setCheckOpen(false)
           }}>{uiText("放弃建议")}</Button>}
-          {!displayedRepair && repairPreview && <Button onClick={() => setShowRepairPreview(true)}>{uiText("查看修复预览")}</Button>}
+          {!displayedRepair && (repairPreview || rejectedRepair) && <Button onClick={() => setShowRepairPreview(true)}>{uiText("查看修复预览")}</Button>}
           {optimizeTask && <Button danger disabled={optimizeTask.cancelRequested} onClick={() => void handleCancelOptimizeTask()}>
             {optimizeTask.cancelRequested ? uiText("正在取消") : uiText("取消优化")}
           </Button>}
           <Button onClick={() => setCheckOpen(false)}>{uiText("关闭")}</Button>
-          {displayedRepair ? <Button type="primary" disabled={actionsLoading || repairOutdated} onClick={() => {
+          {displayedRepair ? !displayedRepair.rejected && <Button type="primary" disabled={actionsLoading || repairOutdated} onClick={() => {
             focusSourceAfterCheck.current = true
             editRaw(displayedRepair.text)
             setRepairPreview(undefined)
@@ -1735,7 +1756,8 @@ function ChapterEditor({
         {sourceTaskError && <Alert type="error" showIcon message={sourceTaskError} />}
         {(reportOutdated || (displayedRepair && repairOutdated)) && <Alert type="warning" showIcon message={uiText("原文、解释、处理意见或检查规则已变化，请重新检查后修复")} />}
         {displayedRepair ? <div ref={checkContent} tabIndex={-1}>
-          {repairOutdated ? <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("原文异常修复预览")}
+          {displayedRepair.rejected && <Alert type="warning" showIcon message={uiText("修改超出所选范围，整份建议未应用且不可应用")} />}
+          {!displayedRepair.rejected && repairOutdated ? <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("原文异常修复预览")}
             basis={displayedRepair.source || null} current={rawText} result={displayedRepair.text} /> : <TextComparison navigate title={uiText("原文异常修复预览")} subject={chapterTitle.trim() || chapterId}
             beforeLabel={uiText("修改前")} afterLabel={uiText("修改后")}
             state={{ before: displayedRepair.source, after: displayedRepair.text }} />}
