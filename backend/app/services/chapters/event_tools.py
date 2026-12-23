@@ -88,6 +88,8 @@ class EventTools:
         i, j, field, *slot = path
         issues = [item for item in receipt.report.issues if item.position[:2] == (i, j)]
         value = args.get('value')
+        if self.enhanced and field == 'event' and args.get('add') in ('ownership_review', 'relations'):
+            return _review_error(receipt, args, i, j)
         if field == 'event' and args.get('add') == 'participants':
             return self._participant_error(issues, value)
         if field != 'relations' or args.get('add'):
@@ -165,6 +167,10 @@ class EventTools:
             self.charge()
             return self._feedback(self.book.read(self.owner))
 
+        if self.enhanced:
+            edit_event.description += (  # pylint: disable=no-member
+                '按事件引用补交拥有关系认知时 add 为 ownership_review，value 含 source（从零计数的证据事件序号）、'
+                'actor（认知者原名）、stance（相信或误认）、subject 和 target（所审事件内拥有者和物的引用）。')
         return [submit_events, edit_event, event_progress]
 
     def finish(self, response):
@@ -209,3 +215,16 @@ def diagnostic_query(data, basis, spans):
     if len(identities) != 1 or identities[0].get('needs_review'):
         return None
     return name if basis.raw_text[left:right].count(name) == 1 else None
+
+
+def _review_error(receipt, args, i, j):
+    """有反证在先时只允许追加将被隔离的同一判断。"""
+    if args['add'] == 'ownership_review':
+        return None
+    keys = [p[:2] for p in receipt.refs.values() if p[2] == 'event']
+    for review in receipt.stage.get('ownership_reviews', ()):
+        if (keys[review['event']] == (i, j) and review['outcome'] != '无冲突'
+                and args.get('value') == dict(subject=review['subject'], target=review['target'],
+                                              kind='owns', status='成立')):
+            return None
+    return '超出未决关系修正范围'

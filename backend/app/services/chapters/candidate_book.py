@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from app.core.contracts.source_analysis import AnalysisInput, EventParticipant
 from app.services.chapters.analysis_scope import gaps
+from app.services.chapters.ownership_review import ReviewBasis, affected_slots
 from app.services.chapters.dependencies import review_dependencies
 from app.services.chapters.event_review import EventReport, CandidateRejected, EventReview, endpoint_names
 
@@ -183,6 +184,8 @@ class CandidateBook:
                 self._compare_relations(stage, self._current)
             else:
                 stage['resolved_relations'] = []
+        if self._review.reviews:
+            stage['ownership_reviews'] = list(self._review.reviews)
         if self._check_coverage:
             # 剧情正文按段核对事件出处。结构与说明不要求行动。
             sources = {(e.start, e.end) for e in report.verified.events}
@@ -246,6 +249,19 @@ class CandidateBook:
         if ref not in self._refs:
             raise PermissionError('候选不可用')
         i, j, field, *slot = self._refs[ref]
+        if field == 'event' and add == 'ownership_review':
+            basis = ReviewBasis.model_validate(value)
+            index = list(self._review.links).index((i, j))
+            evidence = basis.check(self._review.base.events, index)
+            evidence['event'] = index
+            slots = affected_slots(self._review.links[i, j], evidence)
+            affected = [token for token, path in self._refs.items()
+                        if path[:3] == (i, j, 'relations') and path[3] in slots]
+            if self._protected.intersection([ref, *affected]):
+                raise PermissionError('候选不可用')
+            if evidence not in self._review.reviews:
+                self._review.reviews.append(evidence)
+            return tuple(affected)
         if add is not None:
             if field != 'event' or add not in ('participants', 'relations') or value is None:
                 raise PermissionError('候选不可用')

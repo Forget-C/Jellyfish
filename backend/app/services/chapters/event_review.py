@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from app.core.contracts.source_analysis import AnalysisResult, ObjectRelation, Reading
 from app.services.chapters.analysis import validate_reading
+from app.services.chapters.ownership_review import affected_slots
 from app.services.chapters.source_lookup import SourceLookup
 from app.services.directing.errors import DirectingOutputError
 from app.services.story_facts.adoption import Candidate, review_adoption
@@ -79,6 +80,7 @@ class EventReview:
         self.basis = basis
         self.window = window
         body = deepcopy(candidate)
+        self.reviews = []
         self.links = {}
         self._checks = {}
         self.required = dict(required or {})
@@ -154,11 +156,13 @@ class EventReview:
         pending = [(*key, k) for key, count in self.required.items()
                    for k in range(len(self.links.get(key, [])), count)]
         blocked = None if result else '事件结构或原文定位未通过，无法核实出处'
-        for (i, j), event in zip(self.links, result.events if result else self.events, strict=True):
+        for index, ((i, j), event) in enumerate(zip(self.links, result.events if result else self.events, strict=True)):
             links = self.links[i, j]
             if any(p.ref or p.kind for p in event.participants) or any(
                     isinstance(row, dict) and row.get('kind') in ('owns', 'holds', 'keeps') for row in links):
-                reason = _review_refs(event, links, i, j, issues, result is not None)
+                paused = {slot: review for review in self.reviews if review['event'] == index
+                          for slot in affected_slots(links, review)}
+                reason = _review_refs(event, links, i, j, issues, result is not None, paused)
                 blocked = blocked or reason
                 continue
             counts = Counter(p.name for p in event.participants)
@@ -183,7 +187,7 @@ class EventReview:
                            structure_checked=True, location_checked=self.failure is None)
 
 
-def _review_refs(event, rows, i, j, issues, located):
+def _review_refs(event, rows, i, j, issues, located, paused):
     """显式引用只在本事件内有效。仅被谈论不算动作职责。"""
     eid = f'{i}/{j}'
     participants = {p.ref: dict(roles=[] if p.role == '仅被谈论' else [p.role])
@@ -217,6 +221,10 @@ def _review_refs(event, rows, i, j, issues, located):
                 reasons['kind'] = report.links[key].status
         if reasons:
             issues.append(RelationIssue((i, j, k), rows[k], reasons, source))
+        elif k in paused:
+            review = paused[k]
+            issues.append(RelationIssue((i, j, k), rows[k], {'ownership': review['outcome']},
+                                        tuple(review['evidence']), ('成组待查',)))
         elif located:
             accepted[k] = link
     if located:
