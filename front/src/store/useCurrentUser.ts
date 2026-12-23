@@ -1,0 +1,43 @@
+import { useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
+import { create } from 'zustand'
+import { UsersService, type CurrentUser } from '../services/generated'
+
+interface IdentityState {
+  user: Readonly<CurrentUser> | null
+  status: 'initial' | 'loading' | 'ready' | 'unknown'
+}
+
+export const useIdentityStore = create<IdentityState>(() => ({ user: null, status: 'initial' }))
+
+let pending: Promise<Readonly<CurrentUser> | null> | undefined
+
+/** 仅缓存本页已核实的身份。重试和并发入口共享请求，不使用本机偏好补身份。 */
+export function loadCurrentUser(recheck = false): Promise<Readonly<CurrentUser> | null> {
+  if (pending) return pending
+  const { user, status } = useIdentityStore.getState()
+  if (!recheck && status !== 'initial') return Promise.resolve(user)
+  pending = UsersService.getCurrentUser().then(({ data }) => {
+    if (!data?.user_id?.trim() || !data.tenant_id?.trim() || !data.display_name?.trim()
+      || typeof data.is_tenant_admin !== 'boolean') throw new Error('Invalid identity')
+    useIdentityStore.setState({ user: Object.freeze(data), status: 'ready' })
+    return data
+  }).catch(() => {
+    useIdentityStore.setState({ user: null, status: 'unknown' })
+    return null
+  }).finally(() => { pending = undefined })
+  useIdentityStore.setState({ user: null, status: 'loading' })
+  return pending
+}
+
+/** 账户菜单与设置使用同一份只读展示信息；业务授权仍由服务端判定。 */
+export function useCurrentUser() {
+  const { t } = useTranslation('settings')
+  const { user, status } = useIdentityStore()
+  useEffect(() => { void loadCurrentUser() }, [])
+  const failed = status === 'unknown'
+  const label = user
+    ? `${user.display_name} · ${t(user.is_tenant_admin ? 'admin' : 'member')}`
+    : t(failed ? 'unknown' : 'loading')
+  return { user, label, failed, retry: () => { void loadCurrentUser(true) } }
+}

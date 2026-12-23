@@ -1,14 +1,14 @@
 BEGIN;
 SET NAMES utf8mb4;
 
-INSERT IGNORE INTO `model_settings` (`id`, `api_timeout`, `log_level`)
-VALUES (1, 30, 'info');
+INSERT INTO `model_settings` (`tenant_id`, `api_timeout`, `log_level`)
+SELECT :tenant, 30, 'info' WHERE NOT EXISTS (SELECT 1 FROM model_settings WHERE tenant_id = :tenant);
 
 INSERT INTO `prompt_templates`
-    (`id`, `category`, `name`, `preview`, `content`, `variables`, `variable_defaults`, `version`, `created_at`, `updated_at`, `is_system`, `is_default`)
-SELECT seed.id, seed.category, seed.name, seed.preview, seed.content, seed.variables, seed.variable_defaults,
+    (`tenant_id`, `id`, `category`, `name`, `preview`, `content`, `variables`, `variable_defaults`, `version`, `created_at`, `updated_at`, `is_system`, `is_default`)
+SELECT :tenant, seed.id, seed.category, seed.name, seed.preview, seed.content, seed.variables, seed.variable_defaults,
        1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1,
-       NOT EXISTS (SELECT 1 FROM prompt_templates chosen WHERE chosen.category = seed.category AND chosen.is_default = 1)
+       NOT EXISTS (SELECT 1 FROM prompt_templates chosen WHERE hex(chosen.tenant_id) = hex(:tenant) AND chosen.category = seed.category AND chosen.is_default = 1)
 FROM (
     SELECT 'system_actor_image' AS id,
            'actor_image' AS category,
@@ -42,6 +42,6 @@ FROM (
            '["name", "description", "view_angle", "reference_instruction", "framing_instruction", "background_instruction", "lighting_instruction", "negative_prompt","purpose","visual_style","style","additional_instruction"]',
            '{"framing_instruction":"Centered studio presentation with the full subject clearly visible and details unobstructed.","background_instruction":"Plain seamless studio background with no scenery, story action, text, logo or watermark.","lighting_instruction":"Soft even studio lighting with accurate material, color and texture detail.","negative_prompt":"cinematic still, movie scene, complex background, crowd, narrative action, text, logo, watermark, blur, distorted anatomy"}'
 ) seed
-WHERE NOT EXISTS (SELECT 1 FROM prompt_templates existing WHERE existing.id = seed.id AND existing.is_system = 1);
+WHERE NOT EXISTS (SELECT 1 FROM prompt_templates existing WHERE existing.tenant_id = :tenant AND existing.category = seed.category AND existing.id = seed.id AND existing.is_system = 1);
 
 COMMIT;

@@ -4,7 +4,7 @@ from dataclasses import asdict
 from datetime import datetime
 
 from fastapi import HTTPException
-from sqlalchemy import exists, or_, select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -144,7 +144,7 @@ class SqlAlchemyFileMetadataRepository:
                         FileItem.id == FileUsage.file_id, mcp_upload_origin(FileUsage.source_ref),
                     ).exists()
                     conditions.append(~upload_origin)
-            if await self._db.scalar(select(exists().where(*conditions))):
+            if await self._db.scalar(select(select(model.file_id).where(*conditions).exists())):
                 raise FileConflict("素材仍被业务使用")
         for relation in (TaskInput, TaskOutput):
             active = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
@@ -184,12 +184,12 @@ class SqlAlchemyFileMetadataRepository:
 
     async def has_registered_key(self, key: str) -> bool:
         """包括历史记录登记的原件和缩略图。"""
-        return bool(await self._db.scalar(select(exists().where(or_(
+        return bool(await self._db.scalar(select(select(FileItem.id).where(or_(
             FileItem.storage_key == key, FileItem.thumbnail_key == key,
-        )))))
+        )).exists())))
 
     async def has_active_task(self, task_id: str) -> bool:
         """保护仍处于排队或运行状态的生成任务。"""
-        return bool(await self._db.scalar(select(exists().where(
+        return bool(await self._db.scalar(select(select(Task.id).where(
             Task.id == task_id, Task.status.in_(["queued", "running"]),
-        ))))
+        ).exists())))

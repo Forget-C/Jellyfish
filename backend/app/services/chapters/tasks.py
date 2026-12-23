@@ -6,14 +6,14 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, StrictBool
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.chapter_idea import IdeaInput, IdeaRequest
 from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.source_analysis import FactTarget, SourceDecision
 from app.core.contracts.task import TaskStatus
-from app.models.llm import ModelSettings
+from app.services.llm.settings_lock import lock_model_settings
 from app.models.studio import Chapter, Project
 from app.models.task import Task
 from app.schemas.source_explanations import SourceExplanation, SourceClassification, SourceIdentity
@@ -45,9 +45,7 @@ async def _lock_task_chapter(db: AsyncSession, chapter_id: str) -> Chapter:
 
 async def _guard_editor_request(db: AsyncSession, request_id: str, target_type: str, target_id: str) -> None:
     """不同目标没有共同章节锁，按模型设置行串行核对编辑器请求归属。"""
-    if db.bind.dialect.name == "sqlite":
-        await db.execute(update(ModelSettings).where(ModelSettings.id == 1).values(id=ModelSettings.id))
-    await db.get(ModelSettings, 1, with_for_update=True)
+    await lock_model_settings(db)
     conflict = await db.scalar(select(Task.id).where(
         Task.kind.in_([op.key for op in (CHAPTER_IDEA, SCRIPT_SIMPLIFICATION, SCRIPT_REPAIR, SCRIPT_CONSISTENCY)]),
         Task.input_snapshot["agent_request_id"].as_string() == request_id,

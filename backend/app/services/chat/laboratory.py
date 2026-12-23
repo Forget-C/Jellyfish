@@ -71,7 +71,7 @@ async def session_for(db, session_id, *, lock=False):
 
 
 async def model_choices(db, session):
-    defaults = await db.get(ModelSettings, 1)
+    defaults = await db.scalar(select(ModelSettings))
     selected = session.chat_models or {}
     return LabModels(**{kind: selected.get(kind) or getattr(defaults, f'default_{kind}_model_id', None)
                         for kind in ('text', 'image', 'video')})

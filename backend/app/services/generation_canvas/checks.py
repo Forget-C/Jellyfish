@@ -131,9 +131,9 @@ class CanvasChecks:
         return card, basis, context.document
 
     async def check_model(self, card: CheckCard, expected: str | None = None) -> tuple[FrozenGenerationConfig | None, str | None]:
-        """按验收卡配置或全局默认值解析模型，请求只能核对预期选择。"""
+        """按验收卡配置或租户默认值解析模型，请求只能核对预期选择。"""
         if not card.check_model_id:
-            settings = await self.db.get(ModelSettings, 1)
+            settings = await self.db.scalar(select(ModelSettings))
             card.check_model_id = settings.default_check_model_id if settings else None
         if expected is not None and expected != card.check_model_id:
             raise diagnostic('CHECK_BASIS_CHANGED', '验收模型已变化，请确认并保存本卡模型后再验收',

@@ -102,7 +102,7 @@ class GenerationEntityGate:
 
     async def _default_model_id(self, db: AsyncSession, modality: GenerationModality) -> str | None:
         """按模态读取唯一默认模型；不存在时由统一错误语义处理。"""
-        settings = await db.get(ModelSettings, 1)
+        settings = await db.scalar(select(ModelSettings))
         if settings is None:
             return None
         return {

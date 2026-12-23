@@ -22,38 +22,20 @@ function readCanvasAppearance(): CanvasAppearance {
   } catch { return 'follow' }
 }
 
-interface UserInfo {
-  name: string
-  role: string
-}
-
 interface AppState {
-  user: UserInfo
   canvasAppearance: CanvasAppearance
   setCanvasAppearance: (value: CanvasAppearance) => void
   appearance: Appearance
-  setUser: (user: Partial<UserInfo>) => void
   setAppearance: (appearance: Appearance) => void
 }
 
 export const useAppStore = create<AppState>((set) => ({
-  user: {
-    name: 'Admin',
-    role: 'admin',
-  },
   appearance: readAppearance(),
   canvasAppearance: readCanvasAppearance(),
   setCanvasAppearance: (canvasAppearance) => {
     set({ canvasAppearance })
     try { localStorage.setItem(canvasAppearanceStorageKey, canvasAppearance) } catch { /* 当前会话保留内存偏好。 */ }
   },
-  setUser: (user) =>
-    set((state) => ({
-      user: {
-        ...state.user,
-        ...user,
-      },
-    })),
   setAppearance: (appearance) => {
     set({ appearance })
     try {

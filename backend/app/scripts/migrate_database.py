@@ -1,5 +1,6 @@
 """通过唯一 Alembic 迁移链初始化或升级数据库，不自动猜测既有库的版本。"""
 
+import argparse
 import asyncio
 from pathlib import Path
 
@@ -33,12 +34,16 @@ async def _check_database_version() -> None:
         await engine.dispose()
 
 
-def migrate_database() -> None:
+def migrate_database(*, confirm_single_user: bool = False) -> None:
     """启动应用前执行迁移；版本识别失败时退出，禁止带着不完整结构继续运行。"""
     asyncio.run(_check_database_version())
-    command.upgrade(Config(str(BACKEND_ROOT / "alembic.ini")), "head")
+    config = Config(str(BACKEND_ROOT / "alembic.ini"))
+    config.attributes["confirm_single_user"] = confirm_single_user
+    command.upgrade(config, "head")
     print("Database upgraded to Alembic head.")
 
 
 if __name__ == "__main__":
-    migrate_database()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--confirm-single-user", action="store_true", help="确认旧库仅含原单用户部署资料")
+    migrate_database(confirm_single_user=parser.parse_args().confirm_single_user)

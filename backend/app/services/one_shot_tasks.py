@@ -93,7 +93,7 @@ async def create_one_shot_task(
         if previous and previous.error_code == 'chapter_model_changed' and previous.input_snapshot['agent_input'] == payload:
             retry_of_task_id = previous.id
     if model_id is None:
-        settings = await db.get(ModelSettings, 1)
+        settings = await db.scalar(select(ModelSettings))
         model_id = settings.default_text_model_id if settings else None
     model = await db.get(Model, model_id) if model_id else None
     if model is None or model.category != ModelCategoryKey.text:

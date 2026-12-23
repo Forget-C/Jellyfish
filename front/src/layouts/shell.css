@@ -142,3 +142,13 @@
 @media (max-width:767px) {
   :root { --app-detail-content-gap:12px; --app-detail-inline-padding:16px; --app-detail-control-height:36px; }
 }
+
+.app-identity-warning.ant-alert {
+  position: fixed;
+  z-index: 1000;
+  inset: 12px auto auto 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  gap: 12px;
+}

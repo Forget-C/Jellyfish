@@ -4,7 +4,7 @@
 
 ## 单一事实来源
 
-- 默认模型统一由 `model_settings` 单例表维护：
+- 每个租户在 `model_settings` 中独立维护一行默认模型设置：
   - `default_text_model_id`
   - `default_image_model_id`
   - `default_video_model_id`

@@ -155,7 +155,7 @@ async def get_video_planning_option(db: AsyncSession, model_id: str, *, selectin
 
 async def default_video_option(db: AsyncSession, *, planning: bool = False) -> CanvasModelOptionDetail | None:
     """Return the available system default for a new video card."""
-    settings = await db.get(ModelSettings, 1)
+    settings = await db.scalar(select(ModelSettings))
     if settings and settings.default_video_model_id:
         option = (await get_video_planning_option(db, settings.default_video_model_id, selecting=True) if planning
                   else await get_canvas_model_option(db, settings.default_video_model_id))

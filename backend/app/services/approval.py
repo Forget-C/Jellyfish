@@ -7,10 +7,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import select, update
-from sqlalchemy.dialects.mysql import insert as mysql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenant_access import TenantAsyncSession
 from app.models.approval import ApprovalDecision, ApprovalRequest, ApprovalSubject
 
 Key = Annotated[str, StringConstraints(min_length=1, max_length=128, pattern=r'\S')]
@@ -143,7 +143,7 @@ class ApprovalService:
         if len(set(command.group_ids)) != len(command.group_ids):
             raise ApprovalError('invalid_groups', '审批组身份须唯一')
         scope_key = _scope_key(access)
-        subject_id = _hash(scope_key, command.object_type, command.object_id)
+        subject_id = await self._subject_id(scope_key, command.object_type, command.object_id)
         subject = await self._ensure_subject(access, command, scope_key, subject_id)
         submission_key = _hash(subject_id, idempotency_key)
         digest = _hash(access.actor_id, command.model_dump(mode='json'))
@@ -184,7 +184,7 @@ class ApprovalService:
                              idempotency_key: str) -> ApprovalRequestView | None:
         """仅原申请方可在生成新快照前重放自己的申请收据。"""
         _require(access, 'submit')
-        subject_id = _hash(_scope_key(access), object_type, object_id)
+        subject_id = await self._subject_id(_scope_key(access), object_type, object_id)
         statement = (
             select(ApprovalSubject, ApprovalRequest)
             .join(ApprovalRequest, ApprovalRequest.subject_id == ApprovalSubject.id)
@@ -270,17 +270,32 @@ class ApprovalService:
         )
         return tuple(_decision_view(request, decision) for decision in decisions)
 
+    async def _subject_id(self, scope_key: str, object_type: str, object_id: str) -> str:
+        """已承接的审批沿用旧标识和原始摘要，新受限申请在本租户内派生标识。"""
+        legacy = _hash(scope_key, object_type, object_id)
+        if not isinstance(self.db, TenantAsyncSession) or await self.db.get(ApprovalSubject, legacy):
+            return legacy
+        return _hash(self.db.access.principal.membership.tenant_id, legacy)
+
     async def _ensure_subject(self, access: ApprovalAccess, command: ApprovalSubmission,
                               scope_key: str, subject_id: str) -> ApprovalSubject:
         values = dict(id=subject_id, scope_key=scope_key, scope_kind=access.scope.kind, scope_id=access.scope.id,
                       object_type=command.object_type, object_id=command.object_id)
+        # SQLite 先取得写锁，避免首次写发生在无外层事务的 SAVEPOINT 中。
         if self.db.get_bind().dialect.name == 'sqlite':
-            insert = sqlite_insert(ApprovalSubject).values(**values).on_conflict_do_nothing(
-                index_elements=[ApprovalSubject.id])
-        else:
-            insert = mysql_insert(ApprovalSubject).values(**values).on_duplicate_key_update(id=ApprovalSubject.id)
-        # 首次提交也通过同一唯一键串行，已存在时只获取该对象的锁。
-        await self.db.execute(insert)
+            await self.db.execute(update(ApprovalSubject).where(ApprovalSubject.id == subject_id)
+                                  .values(id=ApprovalSubject.id).execution_options(synchronize_session=False))
+        if await self.db.get(ApprovalSubject, subject_id) is None:
+            try:
+                async with self.db.begin_nested():
+                    self.db.add(ApprovalSubject(**values))
+                    await self.db.flush()
+            except IntegrityError:
+                # 同键并发首次提交只接受本租户已建立的对象。
+                existing = await self.db.get(ApprovalSubject, subject_id, with_for_update=True, populate_existing=True)
+                if existing is None:
+                    raise
+                return existing
         return await self.db.get(ApprovalSubject, subject_id, with_for_update=True, populate_existing=True)
 
     async def _request_in_scope(self, access: ApprovalAccess, request_id: str, *,

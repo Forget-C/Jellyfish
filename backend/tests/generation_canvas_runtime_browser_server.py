@@ -1234,6 +1234,8 @@ async def read_control():
 
 @app.post('/test/runtime-controls')
 async def set_control(body: dict = Body(...)):
+    if os.getenv('CHAPTER_IDENTITY_TEST') and 'subject' in body:
+        control['subject'] = body['subject']
     if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
         control['denied_story_project'] = body['denied_story_project']
     if body.get('disconnect'):
@@ -1635,6 +1637,28 @@ if __name__ == '__main__':
     asyncio.run(prepare())
     app.router.lifespan_context = lifespan
     app.dependency_overrides[get_db] = database
+    if os.getenv('CHAPTER_IDENTITY_TEST'):
+        from app.api.identity import get_identity_provider
+        from app.core.identity import IdentityUnavailable, Principal, TenantMembership, UserIdentity, UnknownUser
+
+        class BrowserIdentity:
+            """仅隔离浏览器服务可通过控制接口切换可信主体。"""
+
+            async def current(self):
+                subject = control.get('subject', ['default', 'admin'])
+                if not subject:
+                    raise IdentityUnavailable
+                tenant, user = subject
+                return Principal(user=UserIdentity(user_id=user, display_name=user.title()),
+                                 membership=TenantMembership(tenant_id=tenant, is_tenant_admin=True))
+
+            async def resolve(self, *, tenant_id, user_id):
+                principal = await self.current()
+                if principal.membership.tenant_id != tenant_id or principal.user.user_id != user_id:
+                    raise UnknownUser
+                return principal
+
+        app.dependency_overrides[get_identity_provider] = BrowserIdentity
     if os.getenv('STORY_ACCESS_TEST'):
         from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
 

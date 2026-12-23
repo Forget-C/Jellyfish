@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import HTTPException
 from langchain_core.language_models.chat_models import BaseChatModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider
@@ -25,7 +26,7 @@ def _require_provider_and_model_sync(
     *,
     category: ModelCategoryKey,
 ) -> tuple[Provider, Model]:
-    settings_row = db.get(ModelSettings, 1)
+    settings_row = db.scalar(select(ModelSettings))
     model_id = _default_model_id(settings_row, category)
     if not model_id:
         raise HTTPException(status_code=503, detail=f"No default model configured for category={category.value}")
