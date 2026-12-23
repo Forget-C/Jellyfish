@@ -290,6 +290,13 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
         response = await client.get(path, params={"project_id": "project", **wrong}, headers=headers)
         assert response.status_code == 404
 
+    with monkeypatch.context() as temporary:
+        member = switch_author(client, temporary)
+        assert (await client.get(path, params={"project_id": "project", **owner}, headers=headers)).status_code == 404
+        assert (await client.post(repair_path, json=dict(repair, request_id="foreign-check"))).status_code == 409
+        member.user = "admin"
+        assert (await client.get(path, params={"project_id": "project", **owner}, headers=headers)).status_code == 404
+
     # 模拟旧任务丢失冻结依据。无法还原本轮范围时，即使持有原凭据也不得下发正文。
     async with sessions.begin() as db:
         row = await db.get(Task, invalid_id)
@@ -330,7 +337,7 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
 async def test_retry_preserves_accepted_inputs_and_deduplicates_requests(chapter_task_client, monkeypatch):
     client, sessions = chapter_task_client
     route = "/api/v1/text/simplification/tasks"
-    body = {"chapter_id": client.chapter_path.rsplit("/", 1)[-1], "request_id": "first-run", "script_text": "灯已坏却发着光。雨停了。"}
+    body = {"chapter_id": client.chapter_path.rsplit("/", 1)[-1], "request_id": uuid4().hex, "script_text": "灯已坏却发着光。雨停了。"}
 
     async with sessions.begin() as db:
         model = await db.get(Model, client.model_id)
@@ -2007,6 +2014,9 @@ async def test_draft_followup_keeps_mentions_outside_scope(chapter_task_client, 
     body.update(request_id='local', scope='selection', spans=[dict(start=5, end=8)],
                 previous_task_id=first, source_classifications=initial['classifications'], suggestion='检查天气')
     assert (await client.post(url, json=dict(body, draft_id=str(uuid4())))).status_code == 409
+    with monkeypatch.context() as temporary:
+        switch_author(client, temporary)
+        assert (await client.post(url, json=body)).status_code == 409
     response = await client.post(url, json=body)
     assert response.status_code == 201, response.text
     await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [dict(excerpt='天晴。', category='拍摄要求')]})
@@ -2333,3 +2343,76 @@ async def test_reuse_confirmation_at_reliably_shifted_position(chapter_task_clie
     assert shifted['confirmed'] and shifted['start'] == 3
     altered, = (await preview(source_identities=[dict(person, name='林远')]))['evidence']
     assert not altered['confirmed']
+
+
+def switch_author(client, monkeypatch):
+    """仅在隔离应用装配切换身份，另一位管理员也不能读取私稿。"""
+    from app.api.identity import current_principal
+    from app.api.permissions import get_permission_policy
+    from tests.test_file_access_api import Members
+
+    members = Members()
+    members.tenant = "default"
+    overrides = client._transport.app.dependency_overrides
+    monkeypatch.setitem(overrides, current_principal, members.current)
+    monkeypatch.setitem(overrides, get_permission_policy, lambda: members)
+    return members
+
+
+@pytest.mark.asyncio
+async def test_author_keeps_private_tasks_after_creating_chapter(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = "/api/v1/text/simplification/tasks"
+    draft = str(uuid4())
+    bodies = [
+        dict(request_id="first-draft", project_id="project", draft_id=draft, script_text="同名私稿。"),
+        dict(request_id="second-draft", project_id="project", draft_id=str(uuid4()), script_text="同名私稿。"),
+        dict(request_id="editing", chapter_id="chapter", script_text="私人编辑。"),
+        dict(request_id="standalone", script_text="独立输入。"),
+    ]
+    ids = [(await client.post(path, json=body)).json()["data"]["task_id"] for body in bodies]
+    assert len(set(ids)) == 4
+    await execute_chapter_tasks(sessions, monkeypatch, {"simplified_script_text": "私稿。", "simplification_summary": "精简"})
+    published = await client.post("/api/v1/studio/chapters", json={
+        "project_id": "project", "id": draft, "index": 2, "title": "同名", "raw_text": "正式正文。",
+    })
+    assert published.status_code == 201, published.text
+    original = (await client.get(f"/api/v1/film/tasks/{ids[0]}/result")).json()["data"]["metadata"]
+    assert original["draft_id"] == draft and original["project_id"] == "project"
+    assert "chapter_id" not in original
+    assert (await client.post(path, json=bodies[0])).json()["data"]["task_id"] == ids[0]
+    assert (await client.post(path, json=dict(bodies[0], request_id="stale"))).status_code == 409
+    members = switch_author(client, monkeypatch)
+    shared = await client.get("/api/v1/studio/chapters/" + draft)
+    assert shared.json()["data"]["raw_text"] == "正式正文。"
+    assert "私稿" not in shared.text
+    for task, body in zip(ids, bodies):
+        assert (await client.post(path, json=body)).status_code == 409
+        for endpoint in ("status", "result", "events"):
+            assert (await client.get(f"/api/v1/film/tasks/{task}/{endpoint}")).status_code == 404
+    members.tenant = "other"
+    assert (await client.post(path, json=bodies[1])).status_code == 404
+    members.tenant = "default"
+    members.user = "reader"
+    members.read.add("project")
+    assert (await client.post(path, json=dict(bodies[1], request_id="no"))).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_standalone_text_has_no_project_authority(chapter_task_client, monkeypatch):
+    client, _ = chapter_task_client
+    members = switch_author(client, monkeypatch)
+    members.user = "independent"
+    path = "/api/v1/text/simplification/tasks"
+    body = dict(request_id="independent", script_text="只处理本段。")
+    assert (await client.post(path, json=dict(body, target_id="chapter"))).status_code == 422
+    assert (await client.post(path, json=dict(body, project_id="project"))).status_code == 422
+    assert (await client.post(path, json=dict(body, chapter_id="chapter"))).status_code == 403
+    assert (await client.post(path, json=dict(body, draft_id="new", project_id="project"))).status_code == 403
+    accepted = await client.post(path, json=body)
+    assert accepted.status_code == 201, accepted.text
+    task_id = accepted.json()["data"]["task_id"]
+    status = f"/api/v1/film/tasks/{task_id}/status"
+    assert (await client.get(status)).status_code == 200
+    members.tenant = "other"
+    assert (await client.get(status)).status_code == 404
