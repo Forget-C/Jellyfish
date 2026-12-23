@@ -106,7 +106,7 @@ def _split_output(llm, system, message, inputs, left, right):
         # 增强候选允许把已定位的缺端关系交由全章候选簿暂缓，仍拒绝残片和覆盖错误。
         reviewable = enhanced and report.verified is not None and not report.blocked and report.issues
         if response.tool_calls or response.invalid_tool_calls or not (report.complete or reviewable):
-            reason = f'：{report.blocked}' if enhanced and report.blocked else ''
+            reason = f'：{report.feedback()}' if enhanced and not report.complete else ''
             raise DirectingOutputError(f'分批核对未通过 [{start},{end}){reason}')
         rows.extend(json.loads(response.text)['classifications'])
         # 两份到齐后回到全范围核验，局部核验不授予采用权。

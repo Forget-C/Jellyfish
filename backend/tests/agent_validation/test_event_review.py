@@ -84,6 +84,6 @@ def test_location():
     data['classifications'][1]['excerpt'] = '没有这句'
     report = EventReview(inputs(), data).report()
     assert not report.complete and report.verified is None
-    assert report.blocked == '事件结构或原文定位未通过，无法核实出处'
+    assert report.blocked == '原文定位未通过，无法核实出处'
     assert report.issues[0].position == (1, 0, 0)
     assert report.issues[0].source is None
