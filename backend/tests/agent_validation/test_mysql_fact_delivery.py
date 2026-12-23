@@ -277,3 +277,37 @@ def test_replay_during_correction():
         return accepted
 
     check_ownership('tool', None, mysql_delivery=replay)
+
+
+def test_same_second_analysis_history():
+    """排队即取消，无需外发。原文分析仍需逐次确认上一次任务，列表每页只读一项。"""
+    with workload(iter(()), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=measured, mysql=True) as (client, _, receipts, _):
+        version = client.get(CHAPTER).raise_for_status().json()['data']['basis_version']
+        client.patch(CHAPTER, json=dict(expected_basis_version=version, raw_text='门开。')).raise_for_status()
+        tasks = '/api/v1/film/tasks'
+        endpoint = CHAPTER + '/analysis/tasks'
+        query = dict(target_type='chapter_analysis', target_id='chapter', limit=1)
+        ids = []
+
+        def submit(parent):
+            body = dict(request_id=str(uuid4()))
+            if parent:
+                body['followup'] = dict(intent='reanalyze_with_new_budget', task_id=parent)
+            return client.post(endpoint, json=body)
+
+        for _ in range(10):
+            response = submit(ids[-1] if ids else None)
+            assert response.status_code == 201, response.text
+            task_id = response.json()['data']['task_id']
+            ids.append(task_id)
+            client.post(tasks + '/' + task_id + '/cancel', json={}).raise_for_status()
+        assert submit(ids[-2]).status_code == 409
+        seen = []
+        for expected in reversed(ids):
+            page = client.get(tasks, params=query).raise_for_status().json()['data']
+            item, = page['items']
+            assert item['task_id'] == expected
+            seen.append(item['created_at_ts'])
+            query['cursor'] = page['next_cursor']
+        assert query['cursor'] is None and len(set(seen)) < len(ids) and not receipts

@@ -36,3 +36,11 @@ uv run --frozen pytest --collect-only -q tests/agent_validation/test_mysql_fact_
 十项分别通过。编辑者来自 S02d 默认主体和注入的可信成员，走统一租户及项目权限。只读变化在保存之后发生，未验证保存事务中途变权。当前正式提供方仍只支持单用户，真实跨账号权限未验证。
 
 另见 [53 浏览器复跑](53-edit-takeover.md)，核对冲突方可以保留本机标题继续保存。复用原样本后的 SQLite 回归通过 7 项，包括 test_chapter_owner_review.py 的 test_blind_reading_before_comparing_ownership 六例及 test_fact_resume.py 的 test_redirected_subject_stops_resume_after_lookup。此次只改测试和证据，无生产变更。
+
+### 64 冻结版同秒受理回归
+
+- 保留 fb213a68f 的 a3、c3 失败。实际身份和随后指代的创建秒相同，旧版按随机任务号倒序，章节列表把身份排在指代之前，导致继续分析事实得到 409。原样补查后改指在本轮修前另过一次，不抵消失败。新增 test_same_second_analysis_history 在修前经真实 HTTP 请求复现「请核对最近一次分析」409。
+- 仅章节及章节草稿分析。目标锁内新任务快照保存递增受理序号。同秒时受理与指定目标的列表按同一序号排序，游标仍为时间与任务号，按可见性重新核实边界。旧数据无序号时只对同项目、同目标、同时间的完整单链使用原 followup 或重试关系恢复顺序。有歧义的旧记录保留原稳定任务号次序，无法证明实际先后。未更改全局任务中心跨目标排序、授权、确认、预算、表结构或历史数据。
+- 上述 10 项外新增第 11 项 test_mysql_fact_delivery.py::test_same_second_analysis_history。空库中经公开接口连续排队并立即取消十次，不启动 Worker，确认确有同秒任务、旧前驱 409、列表每页一项倒序无遗漏及零外发。修后最终代码与原 a3 节点 test_reference_change_during_lookup[after] 分别在三个独占新库通过三次，未添加等待。后者仍由真实 Worker 执行分类、身份、逐处指代及补查，改指后拒绝采用过期结果。此处是局部复验，不能替代 64 整体同版重跑。
+- 另在独立空库按 tests.isolated_mysql 的 migrate、seed、pytest 入口运行 tests/test_chapter_one_shot_tasks.py -k 'legacy_analysis_same_second or mysql'，六项通过。包括 SQLite 与 MySQL 各两项旧链及无关联回归，另两项验证并发重试判重、运行中订阅恢复。全应用 Pylint 10.00/10。
+- 章节受理、任务查询、受理权限、资产任务权限和 Worker 授权回归共 138 项通过，2 项跳过已在上述迁移库补跑。该组收集时旧记录测试只含 SQLite，扩为两种数据库后已单独复验。

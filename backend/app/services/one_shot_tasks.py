@@ -13,6 +13,7 @@ from app.core.integrations.model_capabilities import describe_operation
 from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider
 from app.models.task import Task
 from app.schemas.task import TaskCreatedRead
+from app.services.chapters.analysis_order import analysis_order
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.task_execution import freeze_model_execution
 from app.services.one_shot_agents import OneShotAgent
@@ -111,10 +112,12 @@ async def create_one_shot_task(
         "task_public_metadata": metadata, "model_execution_basis": basis.model_dump(mode="json"),
     }
     if operation.key == 'chapter_analysis':
+        order = await analysis_order(db, target_type, target_id, project_id)
         previous = await db.scalar(select(Task).where(
             Task.target_id == target_id, Task.target_type == target_type, Task.project_id == project_id,
-            Task.kind == operation.key).order_by(Task.created_at.desc(), Task.id.desc()).limit(1)
+            Task.kind == operation.key).order_by(Task.created_at.desc(), order.desc(), Task.id.desc()).limit(1)
             .with_for_update().execution_options(populate_existing=True))
+        snapshot['analysis_order'] = previous.input_snapshot.get('analysis_order', 0) + 1 if previous else 1
         followup = (request_payload or {}).get('followup')
         unresolved = previous and (previous.storyboard_interaction or {}).get('request_state') == 'pending'
         if unresolved and not (followup or {}).get('accept_duplicate_charge'):

@@ -15,6 +15,7 @@ from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_STATUS_EVENT, 
 from app.core.contracts.task_presentation import default_task_presentation
 from app.core.contracts.generation_delivery import DeliveredArtifact, GenerationDeliveryResult
 from app.models.task import Task, TaskEvent, TaskOutput
+from app.services.chapters.analysis_order import analysis_order
 from app.services.studio.asset_access import require_asset_scope
 from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.models.approval import ApprovalDecision
@@ -127,14 +128,32 @@ class TaskQueries:
         if recent_seconds is not None:
             cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=recent_seconds)
             stmt = stmt.where(or_(Task.status.in_(["queued", "running"]), Task.finished_at >= cutoff))
+        order = None
+        if target_type in ('chapter_analysis', 'chapter_draft_analysis') and target_id:
+            order = await analysis_order(self.db, target_type, target_id, project_id)
         if cursor is not None:
             created_at, task_id = _decode_cursor(cursor)
-            stmt = stmt.where(or_(Task.created_at < created_at,
-                                  and_(Task.created_at == created_at, Task.id < task_id)))
+            earlier = Task.id < task_id
+            if order is not None:
+                # 继续接受原来的时间与 ID 游标，按同一目标重新取得边界序号。
+                boundary = select(order).where(
+                    Task.id == task_id, Task.created_at == created_at,
+                    Task.target_type == target_type, Task.target_id == target_id)
+                if project_id is not None:
+                    boundary = boundary.where(Task.project_id == project_id)
+                allowed = await self._reads(boundary)
+                if allowed is None or task_id in allowed:
+                    position = await self.db.scalar(boundary)
+                    if position is not None:
+                        earlier = or_(order < position, and_(order == position, earlier))
+            stmt = stmt.where(or_(Task.created_at < created_at, and_(Task.created_at == created_at, earlier)))
         reads = await self._reads(stmt)
         if reads is not None:
             stmt = stmt.where(Task.id.in_(reads))
-        rows = (await self.db.execute(stmt.order_by(Task.created_at.desc(), Task.id.desc()).limit(limit + 1))).all()
+        stmt = stmt.order_by(Task.created_at.desc())
+        if order is not None:
+            stmt = stmt.order_by(order.desc())
+        rows = (await self.db.execute(stmt.order_by(Task.id.desc()).limit(limit + 1))).all()
         sources = await resolve_task_sources(self.db, [
             row for row in rows[:limit] if not reads or reads[row.id] != TaskRead.LEGACY
         ])
