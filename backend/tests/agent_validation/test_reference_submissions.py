@@ -184,3 +184,15 @@ def test_unauthorized_evidence_and_unrecognized_fields_only_block_their_targets(
     result = ReferenceSubmissions(inputs).submit(json.dumps(dict(references=rows)), final=True)
     assert result.reference_progress['verified'] == [6]
     assert [i['issue'] for i in result.reference_progress['issues']] == ['invalid_structure', 'outside_scope']
+
+
+def test_later_identity_question_blocks_overlapping_candidate_and_dependent():
+    stage = submissions()
+    stage.submit(json.dumps(dict(references=[FIRST, SECOND, ACTION])))
+    question = dict(kind='错合', counterevidence=[dict(unit=1, excerpt='林渡看周宁')],
+                    impact='受助者待核对', suggestion='请作者判断')
+    mention = dict(unit=1, excerpt='扶他', kind='描述', question=question)
+    result = stage.submit(json.dumps(dict(mentions=[mention])), final=True)
+    assert result.reference_progress['verified'] == [6]
+    assert [i['issue'] for i in result.reference_progress['issues']] == ['identity_question', 'dependency']
+    assert result.reference_progress['revisable'] == [10]

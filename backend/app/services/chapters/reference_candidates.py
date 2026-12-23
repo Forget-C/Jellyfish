@@ -75,7 +75,14 @@ def _check(inputs, items, reading, deviations, withdrawn):
     ids = {row['id'] for row in inputs.identities}
     mentions, problems = locate_mentions(text, inputs.authorized, reading.mentions, ids,
                                          inputs.prior.get('source_mentions', []))
-    previous = {_span(r): r for r in inputs.prior.get('references', [])}
+    # 同处身份疑问优先，不能通过缩短摘录或跨批次递交绕开。
+    questions = [item for item in mentions if item.get('question')]
+
+    def questioned(row):
+        return any(item['start'] < row['end'] and item['end'] > row['start'] for item in questions)
+
+    previous = {_span(r): dict(r, needs_review=True) if questioned(r) else r
+                for r in inputs.prior.get('references', [])}
     candidates, errors, issues = {}, {}, []
     for index, item in enumerate(items):
         try:
@@ -86,6 +93,8 @@ def _check(inputs, items, reading, deviations, withdrawn):
         row, error = _locate(inputs, ids, item, span)
         if error:
             errors[span] = error
+        elif questioned(row):
+            errors[span] = 'identity_question'
         elif span in candidates and row != candidates[span]:
             errors[span] = 'conflict'
         elif previous.get(span, {}).get('certainty') == '已确定' and row['certainty'] != '已确定':
@@ -125,7 +134,7 @@ def _check(inputs, items, reading, deviations, withdrawn):
     # 同起点不同长度不能仅凭起点选择，避免修正误删相邻表达。
     anchors = Counter(a for a, _ in set(candidates) | set(errors))
     revisable = sorted(a for (a, _), error in errors.items()
-                       if error not in ('protected', 'outside_scope', 'omitted') and anchors[a] == 1)
+                       if error not in ('protected', 'outside_scope', 'omitted', 'identity_question') and anchors[a] == 1)
     progress = dict(revisable=revisable, submitted=len(items), verified=sorted(a for a, _ in verified), issues=issues,
                     deviations=deviations, complete=False, semantic_quality='unverified')
     return AnalysisResult(classifications=[], source_mentions=mentions, mention_issues=problems,

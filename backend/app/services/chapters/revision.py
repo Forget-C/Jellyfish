@@ -79,6 +79,8 @@ def relocate(data, before, after):
 
     def source_mention(row):
         item = local_fact(row)
+        if question := row.get('question'):
+            item['question'] = dict(question, counterevidence=[local_fact(c) for c in question['counterevidence']])
         item['candidates'] = [dict(c, evidence=local_fact(c['evidence'])) for c in row['candidates']]
         return item
 
