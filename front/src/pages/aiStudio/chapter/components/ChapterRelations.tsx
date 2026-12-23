@@ -16,6 +16,7 @@ export type ChapterRelation = ReferenceEvidence & {
   qualifiers: Record<string, string>
   scope: string
   restriction: string
+  joint_sources?: { start: number; excerpt: string }[]
   event_links?: { start: number; excerpt: string; action: string; source_start: number; target_start: number }[]
   pending_review?: boolean
   review_reason?: string
@@ -45,10 +46,15 @@ function groupEvidence(rows: ChapterRelation[]) {
     const key = JSON.stringify([row.code, row.source, row.target, row.scope, row.restriction,
       Object.entries(row.qualifiers).sort(), row.period, row.pending_review, row.review_reason])
     const evidence = groups.get(key) ?? []
-    if (!evidence.some(item => item.start === row.start && item.end === row.end)) evidence.push(row)
+    if (!evidence.some(item => item.start === row.start && item.end === row.end
+      && JSON.stringify(item.joint_sources) === JSON.stringify(row.joint_sources))) evidence.push(row)
     groups.set(key, evidence)
   }
   return Array.from(groups.values())
+}
+
+function jointSources(row: ChapterRelation) {
+  return (row.joint_sources ?? []).map(item => ({ ...item, end: item.start + Array.from(item.excerpt).length }))
 }
 
 /** 正反读法共享一条判断，姓名只作展示。同名身份标出各自原文位置。 */
@@ -73,7 +79,7 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
     item.name === person.name && item.id !== person.id)
     ? person.name + ' · ' + uiText('第 {{start}}–{{end}} 字', { start: person.start + 1, end: person.end })
     : person.name]))
-  const rows = reading.relations.filter(row => valid(row) && names.has(row.source) && names.has(row.target))
+  const rows = reading.relations.filter(row => valid(row) && jointSources(row).every(valid) && names.has(row.source) && names.has(row.target))
   // 直接读取关系及其分期，不另存特征断言，也不把归属当成佩戴或携带。
   const features = rows.filter(row => ['wears', 'carries', 'holds', 'located'].includes(row.code))
   const filtered = featuresOnly && features.length ? features : rows
@@ -91,6 +97,9 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
       setChecked([])
     }}>{uiText('仅看特征依据')}</Checkbox>}
     {rows.length < reading.relations.length && <p>{uiText('待核对')}</p>}
+    {reading.relations.filter(row => row.joint_sources?.length && (!valid(row) || !jointSources(row).every(valid)))
+      .map((row, index) => <div key={index}>{uiText('合读依据待核对')} · {[row, ...jointSources(row)]
+        .map(item => (item.start + 1) + '–' + item.end).join(' / ')}</div>)}
     <Space wrap>{ids.map(id => <Button key={id} aria-label={names.get(id)} size="small" aria-pressed={id === current}
       type={id === current ? 'primary' : 'default'} onClick={() => { select(id); setChecked([]); setDay('') }}>{names.get(id)}</Button>)}</Space>
     {related.some(row => row.period) && <div>
@@ -124,7 +133,12 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
           {(!row.on_date || (row.period.until && !row.until_date)) ? <span>{uiText('时间不确定')}</span>
             : !row.period.until && !['ended', 'denied'].includes(row.period.change) && <span>{uiText('结束时间不明')}</span>}
         </Space>}
-        {evidence.map(span => <Button key={span.start + '-' + span.end} style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }} type="link" onClick={() => locate({ start: span.start, end: span.end })}>{span.excerpt}</Button>)}
+        {evidence.map((item, index) => <div key={index}>
+          {item.joint_sources?.length && <span>{uiText('需合读')}</span>}
+          {[item, ...jointSources(item)].map(span => <Button key={span.start + '-' + span.end}
+            style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }} type="link"
+            onClick={() => locate({ start: span.start, end: span.end })}>{span.excerpt}</Button>)}
+        </div>)}
       </div>
     })}
   </section>

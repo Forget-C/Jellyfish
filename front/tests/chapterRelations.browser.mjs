@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const setting = '林渡是甲厂成员兼外聘顾问，另任乙厂技师。甲厂隶属乙厂。林渡管理并控制甲厂拥有的电机，电机位于大门左侧，与仓库相邻。齿轮是电机部件，临时连接大门。名册载明林渡是甲厂外聘顾问。林渡启动电机。'
+const setting = '林渡是甲厂成员兼外聘顾问，另任乙厂技师。甲厂隶属乙厂。林渡管理并控制甲厂拥有的电机，电机位于大门左侧，与仓库相邻。齿轮是电机部件，临时连接大门。名册载明林渡是甲厂外聘顾问。该名册仅列有效聘约。林渡启动电机。'
 await verifyRelations(false, false, false, setting)
 await verifyRelations(false, false, true)
 
@@ -49,7 +49,8 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
     settingLink('owns', 1, 3, 2), settingLink('located', 3, 4, 2, { condition: '左侧' }),
     settingLink('adjacent', 3, 5, 2), settingLink('part_of', 6, 3, 3), settingLink('connected', 6, 4, 3),
     settingLink('employed', 0, 1, 0, { position: '外聘顾问' }),
-    settingLink('employed', 0, 1, 4, { position: '外聘顾问' }),
+    { ...settingLink('employed', 0, 1, 4, { position: '外聘顾问' }),
+      joint_sources: [{ start: raw.indexOf('该名册'), excerpt: '该名册仅列有效聘约' }] },
   ] : rights ? [
     part, { ...part, source: 1, target: 0, reverse: true }, transfer(2, 'owns', 1, end),
     transfer(3, 'keeps', 1, end), transfer(3, 'holds', 2), transfer(3, 'owns', 3),
@@ -141,7 +142,8 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       await group.getByText('开场 · 技师').waitFor()
       await group.getByText('开场 · 外聘顾问').waitFor()
       assert.equal(await group.getByText('林渡 · 任职于 · 甲厂', { exact: true }).count(), 1)
-      for (const sentence of [0, 4]) {
+      assert.equal(await group.getByText('需合读', { exact: true }).count(), 1)
+      for (const sentence of [0, 4, 5]) {
         const excerpt = raw.split('。')[sentence]
         await group.getByRole('button', { name: excerpt, exact: true }).last().click()
         assert.deepEqual(await field('章节原文').evaluate(el => [el.selectionStart, el.selectionEnd]),

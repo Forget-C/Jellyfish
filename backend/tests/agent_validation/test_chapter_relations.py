@@ -368,3 +368,20 @@ def test_mistaken_ownership_locates_conflicting_content(change):
         return
     assert row['review_reason'] == 'mistaken_ownership'
     assert row['conflicting_views'] == [dict(start=13, end=19, excerpt='林渡拥有铜表')]
+
+
+def test_joint_sources_are_required_only_for_their_own_group():
+    from app.services.chapters.revision import relocate
+    inputs = chapter('林渡拥有铜表。名册有效。')
+    extra = dict(start=7, excerpt='名册有效。')
+    joint = dict(LINK, joint_sources=[extra, extra, dict(start=0, excerpt=LINK['excerpt'])])
+    rows = read_relations(dict(relations=[LINK, joint]), inputs)
+    assert rows[1]['joint_sources'] == [extra]
+    changed = relocate(dict(relations=rows), inputs.raw_text, '林渡拥有铜表。名册作废。')
+    independent, incomplete = changed['relations']
+    assert not independent.get('needs_review') and incomplete['needs_review']
+    inputs.authorized = [[0, 7]]
+    with pytest.raises(ValueError, match='合读出处'):
+        read_relations(dict(relations=[joint]), inputs)
+    with pytest.raises(ValueError, match='合读出处'):
+        read_relations(dict(relations=[dict(LINK, joint_sources=[dict(extra, excerpt='原文没有')])]), chapter())

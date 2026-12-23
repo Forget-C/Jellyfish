@@ -24,6 +24,13 @@ class RelationEvent(BaseModel):
     target_start: int = Field(ge=0)
 
 
+class JointSource(BaseModel):
+    """与主引文合读的必要原句，结束位置由原文长度确定。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    start: int = Field(ge=0)
+    excerpt: str = Field(pattern=r'\S')
+
+
 class RelationClaim(BaseModel):
     """模型只能引用当前章节身份和原文，不接受自报的核验结论。"""
     model_config = ConfigDict(extra='forbid', strict=True)
@@ -38,4 +45,5 @@ class RelationClaim(BaseModel):
     restriction: str = ''
     qualifiers: dict[str, str] = Field(default_factory=dict)
     period: RelationPeriod | None = None
+    joint_sources: list[JointSource] | None = Field(default=None, min_length=1)
     event_links: list[RelationEvent] | None = Field(default=None, min_length=1)

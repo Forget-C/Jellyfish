@@ -91,3 +91,16 @@ def test_unknown_link_strength_is_rejected():
 
     with pytest.raises(ValueError, match='力度'):
         EvidenceLink(strength='未知')
+
+
+def test_unreadable_origin_is_distinct_from_absence_and_query_failure():
+    source = '他递出眼镜。\n眼镜另有主人。'
+    _, end = source_units(source)
+    citations = check_citations(source, {'归属': [Selection(end, '眼镜另有主人')]}, readable=[(0, 6)])
+    links = {'归属': EvidenceLink(), '转述': EvidenceLink('归属'),
+             '名册': EvidenceLink(unavailable='query_failed'), '时间': EvidenceLink(unavailable='unspecified')}
+    groups = [EvidenceGroup('是物主', '现场', '原文', '直接', {key}) for key in ('转述', '名册', '时间')]
+    result = review_chapter_evidence('是物主', '现场', groups, citations, links)
+    assert not result.support and not result.counter and not result.verified
+    assert result.breaks == {'转述': ('归属', 'not_readable'), '名册': ('名册', 'query_failed'),
+                             '时间': ('时间', 'unspecified')}

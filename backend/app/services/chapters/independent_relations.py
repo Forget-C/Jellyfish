@@ -194,6 +194,17 @@ def read_relations(body, inputs, waits=None, *, events=()):
         quote = dict(start=claim.start, end=end)
         if not fact_source(inputs, quote) or inputs.raw_text[claim.start:end] != claim.excerpt:
             raise ValueError('请核对关系的原文及分类')
+        if claim.joint_sources:
+            # 每处单独核对，不把两处之间的内容算入可读范围。
+            unique = {}
+            for source in claim.joint_sources:
+                stop = source.start + len(source.excerpt)
+                if (not fact_source(inputs, dict(start=source.start, end=stop))
+                        or inputs.raw_text[source.start:stop] != source.excerpt):
+                    raise ValueError('请核对关系合读出处')
+                if (source.start, stop) != (claim.start, end):
+                    unique[source.start, stop] = source
+            claim.joint_sources = [unique[key] for key in sorted(unique)] or None
         endpoints, unresolved = _endpoints(inputs, (claim.start, end))
         missing = {claim.source, claim.target} - endpoints.keys()
         if missing and waits is not None and missing <= unresolved.keys():
