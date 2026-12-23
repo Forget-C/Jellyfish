@@ -111,7 +111,6 @@ async function check(width, height, theme, language) {
     await page.keyboard.press('Escape')
     await title().fill(key + ' v2')
     await back()
-    await button(/暂时离开|Leave and keep draft/).tap()
     await title().waitFor({ state: 'hidden' })
     await edit()
     assert.equal(await title().inputValue(), key + ' v2')

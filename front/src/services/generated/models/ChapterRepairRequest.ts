@@ -9,6 +9,13 @@ import type { SourceExplanation } from './SourceExplanation';
  */
 export type ChapterRepairRequest = {
     /**
+     * 业务操作的请求标识
+     */
+    request_id: string;
+    chapter_id?: (string | null);
+    project_id?: (string | null);
+    draft_id?: (string | null);
+    /**
      * 待精简的完整原文
      */
     script_text: string;
@@ -21,8 +28,7 @@ export type ChapterRepairRequest = {
      */
     consistency: ChapterRepairBasis;
     /**
-     * 业务操作的请求标识
+     * 原检查任务。仅旧请求回放可省略。
      */
-    request_id: string;
-    chapter_id?: (string | null);
+    check_task_id?: (string | null);
 };

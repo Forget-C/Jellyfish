@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useUiText } from '../../../../uiText'
 import { EditOutlined, SelectOutlined } from '@ant-design/icons'
 import { Button, Input, Space, Tag, Tooltip } from 'antd'
@@ -36,11 +37,17 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
   onChange: (items: SourceExplanation[]) => void
   expanded?: string
   onExpand: (id?: string, focus?: boolean) => void
-  onLocate: (span?: SourceSpan) => void
+  onLocate: (trigger: HTMLButtonElement, span?: SourceSpan) => void
   onReselect: (id: string, span?: SourceSpan) => void
 }) {
   const uiText = useUiText()
+  const [review, setReview] = useState<{ version: string; items: SourceExplanation[] }>()
+  const viewed = review?.version === version ? review.items : []
+  const markViewed = (id: string) => setReview({
+    version, items: items.filter(item => item.id === id || viewed.includes(item)),
+  })
   const openEditor = (id: string) => {
+    markViewed(id)
     onEdit(id)
     onExpand(id, true)
   }
@@ -53,7 +60,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
       ? matches.find(span => span.start === item.start && span.end === item.end)
       : undefined
     const span = bound || (matches.length === 1 ? matches[0] : undefined)
-    const confirmed = !!version && item.source_version === version && item.policy_version === SOURCE_POLICY_VERSION
+    const confirmed = (!excerpt || !!span) && !!version && item.source_version === version && item.policy_version === SOURCE_POLICY_VERSION
     let location = uiText(excerpt ? '待定位' : '全章')
     if (span) {
       const first = lineNumber(rawText, span.start)
@@ -76,7 +83,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
     {rows.map(({ item, span, confirmed, location, canConfirm }, index) => {
       const open = expanded === item.id
       const status = confirmed ? '已确认' : version && item.source_version === version && typeof item.policy_version === 'number'
-        ? '需按文字表达边界复核' : '待复核'
+        ? '需按文字表达边界复核' : span ? '含义待核对' : '待复核'
       const remove = () => { onChange(items.filter(row => row.id !== item.id)); onExpand(undefined) }
       const saved = savedItems.find(row => row.id === item.id)
       const comparison = saved && !confirmed && <dl className="chapter-explanation-comparison">
@@ -87,6 +94,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
         <div className="chapter-explanation-actions">
           <button type="button" className="chapter-explanation-summary" aria-expanded={open}
             onClick={() => {
+              if (!open) markViewed(item.id)
               onEdit(undefined)
               onExpand(open ? undefined : item.id)
             }}>
@@ -101,13 +109,14 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
         {open && <div className="chapter-explanation-details chapter-explanation-reading">
           <div className="chapter-explanation-excerpt">
             {comparison || <blockquote>{item.excerpt || uiText("全章")}</blockquote>}
-            <Tooltip title={uiText("重新选段")} trigger={['hover', 'focus']}>
+            <Tooltip placement="bottom" title={uiText("重新选段")} trigger={['hover', 'focus']}>
               <Button type="text" className="chapter-editor-icon" aria-label={uiText("重新选段 {{value1}}", { value1: index + 1 })}
                 data-reselect-id={item.id} icon={<SelectOutlined aria-hidden />}
                 disabled={disabled || !rawText.trim()} onClick={() => onReselect(item.id, span)} />
             </Tooltip>
           </div>
           {editing !== item.id ? <p>{item.text}</p> : <>
+            <p className="chapter-editor-meta">{uiText("可说明称呼、叙事视点或有意留白。补写剧情请修改正文。路线、站位、遮挡和机位等拍摄安排请留给分镜设计，不作为原文证据。")}</p>
             <label>{uiText("补充解释")}
               <Input.TextArea data-explanation-editor aria-label={uiText("解释{{value1}}内容", { value1: index + 1 })} placeholder={uiText("说明原意、项目背景或身份依据")} value={item.text}
                 autoSize={{ minRows: 2, maxRows: 8 }} disabled={disabled}
@@ -119,7 +128,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
             </Space>
           </>}
           <div className="chapter-explanation-footer">
-            {(span || !item.excerpt) && <Button type="link" disabled={disabled} onClick={() => onLocate(span)}>{uiText("定位原文")}</Button>}
+            {(span || !item.excerpt) && <Button type="link" disabled={disabled} onClick={event => onLocate(event.currentTarget as HTMLButtonElement, span)}>{uiText("定位原文")}</Button>}
             {!confirmed && item.excerpt && item.kind !== 'normal' && <Button disabled={disabled}
               onClick={() => patch(item.id, { start: undefined, end: undefined, excerpt: '', source_version: '' })}>
               {uiText("转为全章背景")}</Button>}
@@ -132,7 +141,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
         </div>}
       </div>
     })}
-    {items.length > 1 && <Button disabled={disabled || !version || rows.some(row => !row.canConfirm)}
+    {items.length > 1 && <Button disabled={disabled || !version || rows.every(row => row.confirmed) || rows.some(row => !row.canConfirm || (!row.confirmed && !viewed.includes(row.item)))}
       onClick={() => confirm()}>{uiText("已查看，全部确认")}</Button>}
   </>
 }

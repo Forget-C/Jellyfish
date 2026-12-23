@@ -61,7 +61,6 @@ try {
   await apply()
   assert.equal((await send(endpoint)).raw_text, source)
   await page.keyboard.press('Escape')
-  await button('暂时离开').click()
   await raw.waitFor({ state: 'hidden' })
   await page.goto(edit)
   assert.equal(await raw.inputValue(), repaired)

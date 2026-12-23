@@ -1,50 +1,61 @@
 """从上一次有效位置投影章节判断，定位与语义复核分开处理。"""
 import re
 
+from app.services.chapters.analysis_scope import automatic_classification
+from app.services.story_facts.coverage import Selection, locate_selections
 
-def preceding(text, start):
-    """保留当前句及上一动作，段首承接也要检查。"""
-    parts = re.split(r'[。！？!?；;]', text[max(0, start - 256):start])
-    return ''.join(''.join(parts[-2:]).split())
+
+def quote_context(text, start, end):
+    """核对相邻语句，保留实际换行和断句。"""
+    left = re.split(r'([。！？!?；;\r\n]+)', text[max(0, start - 256):start].lstrip())
+    right = re.split(r'([。！？!?；;\r\n]+)', text[end:end + 256])
+    return left[-3:], right[:3]
+
+
+def sentence_context(text, start, end):
+    """独立提及、特征及线索按所在句核对，不因邻句内容变化失效。"""
+    left, right = quote_context(text, start, end)
+    return left[-1], [] if text[end - 1] in '。！？!?' else right[:2]
+
+
+def locate_quote(after, quote, expected, context=quote_context):
+    """先核对唯一位置。仅有重复候选时用原先语境消歧。"""
+    location, = locate_selections(after, {'body': (0, len(after))}, [Selection('body', quote)])
+    if location != 'ambiguous':
+        return None if isinstance(location, str) else location[0]
+    found = None
+    pos = after.find(quote)
+    while pos >= 0:
+        if context(after, pos, pos + len(quote)) == expected:
+            if found is not None:
+                return None
+            found = pos
+        pos = after.find(quote, pos + 1)
+    return found
 
 
 def relocate(data, before, after):
     """唯一摘录直接平移，重复摘录用上下文消歧，无法确定则保留原锚点。"""
-    same_words = ''.join(before.split()) == ''.join(after.split())
-    if same_words:
-        positions = dict(zip((i for i, char in enumerate(before) if not char.isspace()),
-                             (i for i, char in enumerate(after) if not char.isspace()), strict=True))
+    if before == after:
+        return data
 
-    def move(row, field='excerpt'):
+    # 在完整句后追加独立句，不改变前句的语境。重复位置仍在全稿中核对。
+    appended = after.startswith(before) and before.endswith(('。', '！', '？', '!', '?'))
+
+    def move(row, field='excerpt', *, contextual=True, context=quote_context):
         if row.get('needs_review'):
             return dict(row)
         quote = row[field]
         old = row.get('passage_start', row['start'])
-        if same_words and all(i in positions for i in (old, old + len(quote) - 1, row['start'], row['end'] - 1)):
-            first = positions[old]
-            last = positions[old + len(quote) - 1] + 1
-            item = dict(row, start=positions[row['start']], end=positions[row['end'] - 1] + 1)
-            item[field] = after[first:last]
-            if 'passage_start' in row:
-                item['passage_start'] = first
-            return item
-        pos = after.find(quote)
-        if pos >= 0 and after.find(quote, pos + 1) >= 0:
-            left = preceding(before, old)
-            right = re.split(r'[。！？!?；;]', before[old + len(quote):old + len(quote) + 32])[0].strip()
-            matches = []
-            contextual = []
-            while pos >= 0:
-                if (not right or after.startswith(right, pos + len(quote))) and (right or preceding(after, pos) == left):
-                    matches.append(pos)
-                    if preceding(after, pos) == left:
-                        contextual.append(pos)
-                pos = after.find(quote, pos + 1)
-            matches = contextual or matches
-            pos = matches[0] if len(matches) == 1 else -1
-        if pos < 0:
+        if appended and quote not in after[len(before):] and before.startswith(quote, old):
+            return dict(row)
+        expected = context(before, old, old + len(quote))
+        pos = locate_quote(after, quote, expected, context)
+        if pos is None:
             return dict(row, needs_review=True)
         item = dict(row, start=row['start'] + pos - old, end=row['end'] + pos - old)
+        if contextual and context(after, pos, pos + len(quote)) != expected:
+            item['needs_review'] = True
         if 'passage_start' in row:
             item['passage_start'] = pos
         return item
@@ -53,26 +64,36 @@ def relocate(data, before, after):
         item = move(row)
         if row.get('evidence'):
             item['evidence'] = [move(c) for c in row['evidence']]
-        if preceding(before, row['start']) != preceding(after, item['start']):
-            item['needs_review'] = True
+            # 即使两段内部没变，依据从指代之前移到之后仍需核对。
+            for old, new in zip(row['evidence'], item['evidence'], strict=True):
+                if new.get('needs_review') or (old['start'] < row['start']) != (new['start'] < item['start']):
+                    item['needs_review'] = True
         return item
 
+    def local_fact(row, field='excerpt'):
+        return move(row, field, context=sentence_context)
+
+    def classification(row):
+        # 自动分类只按所在句计算分析缺口，指代和人工判断仍核对相邻语境。
+        return local_fact(row) if automatic_classification(row) else move(row)
+
     def mention(row):
-        item = move(row)
+        item = local_fact(row)
         if row.get('clues'):
-            item['clues'] = [move(c, 'quote') for c in row['clues']]
+            item['clues'] = [local_fact(c, 'quote') for c in row['clues']]
         return item
 
     def identity(row):
-        item = move(row)
+        item = move(row, contextual=False, context=sentence_context)
         if row.get('aliases'):
-            item['aliases'] = [move(alias) for alias in row['aliases']]
+            item['aliases'] = [local_fact(alias) for alias in row['aliases']]
         if row.get('references'):
             item['references'] = [reference(ref) for ref in row['references']]
         return item
 
     def event(row):
-        item = move(row)
+        linked = re.search(r'随后|接着|次日|翌日|之后|此前|紧接|承接|^(他|她|它)', row['excerpt'] + row['story_time'])
+        item = move(row, contextual=bool(linked))
         # 明确写出的人名从事件后移到事件前，或其揭示出处消失，原限制需要重新核对。
         if row.get('restriction'):
             for person in data.get('identities', []) + data.get('mentions', []):
@@ -80,16 +101,13 @@ def relocate(data, before, after):
                     source = move(person)
                     if source.get('needs_review') or (source['start'] < item['start']) != (person['start'] < row['start']):
                         item['needs_review'] = True
-        if re.search(r'随后|接着|次日|翌日|之后|此前|紧接|承接|^(他|她|它)', row['excerpt'] + row['story_time']):
-            if preceding(before, row['start']) != preceding(after, item['start']):
-                item['needs_review'] = True
         return item
 
     result = dict(data)
-    if not same_words and data.get('analyzed'):
+    if before.strip() != after.strip() and data.get('analyzed'):
         result['needs_update'] = True
-    for key, locate in [('mentions', mention), ('references', reference), ('events', event), ('features', move),
-                        ('identities', identity), ('classifications', move)]:
+    for key, locate in [('mentions', mention), ('references', reference), ('events', event), ('features', local_fact),
+                        ('identities', identity), ('classifications', classification)]:
         if data.get(key):
             result[key] = [locate(row) for row in data[key]]
     return result

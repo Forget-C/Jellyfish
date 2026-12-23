@@ -189,6 +189,8 @@ class Reference(BaseModel):
     origin: Literal['模型推断', '原文明示'] = '模型推断'
     reason: str = Field(min_length=1, max_length=1000)
     evidence: list[str | RepeatedQuote] = []
+    # 旧结果未列依赖时仍按范围核对，显式空数组表示仅依据原文。
+    explanation_ids: list[str] | None = Field(None, exclude_if=lambda value: value is None)
 
 
 class Passage(BaseModel):

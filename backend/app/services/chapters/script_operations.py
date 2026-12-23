@@ -1,13 +1,16 @@
 """计算章节一致性检查及限域修复，供新任务和历史任务复用。"""
 import json
+from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Any
 
 from fastapi import HTTPException
 
 from app.chains.agents import ConsistencyCheckerAgent, ScriptOptimizerAgent
-from app.schemas.skills.script_processing import ScriptConsistencyCheckResult, ScriptOptimizationResult
+from app.core.integrations.media_provider import ProviderDataError
+from app.schemas.skills.script_processing import CheckedRepair, ScriptConsistencyCheckResult
 from app.schemas.source_explanations import SOURCE_POLICY_VERSION
+from app.services.story_facts.coverage import Selection, Span, locate_selections
 from app.services.chapters.explanations import source_version, validate_explanations
 
 
@@ -17,9 +20,13 @@ def check_consistency(llm, run_args: dict[str, Any]) -> ScriptConsistencyCheckRe
     text = str(run_args.get("script_text") or "")
     explanations = run_args.get('source_explanations') or []
     validate_explanations(explanations, text)
-    current = [item for item in explanations if item['source_version'] == source_version(text)]
-    valid = [item for item in current if item.get('policy_version') == SOURCE_POLICY_VERSION]
-    result = agent.extract(script_text=text, explanations=json.dumps(explanations, ensure_ascii=False))
+    version = source_version(text)
+    valid, pending = [], []
+    for item in explanations:
+        adopted = item['source_version'] == version and item.get('policy_version') == SOURCE_POLICY_VERSION
+        (valid if adopted else pending).append(item)
+    scope = {'adopted': valid, 'review_only': pending}
+    result = agent.extract(script_text=text, explanations=json.dumps(scope, ensure_ascii=False))
     for issue in result.issues:
         if issue.issue_type == 'explanation_scope' and issue.target != 'explanation':
             raise ValueError('解释问题须定位到具体解释，不能作为正文问题')
@@ -41,34 +48,65 @@ def check_consistency(llm, run_args: dict[str, Any]) -> ScriptConsistencyCheckRe
     return result
 
 
-def optimize_source(llm, run_args: dict[str, Any]) -> ScriptOptimizationResult:
+@dataclass
+class RepairScope:
+    """本章全文可读，仅已确认的摘录并集可写。"""
+
+    source: str
+    writable: list[Span]
+
+    def allows(self, candidate: str) -> bool:
+        """逐项核对差异。插入可在两端，删除和替换必须完整落在同一连续授权内。"""
+        changes = SequenceMatcher(None, self.source, candidate, autojunk=False).get_opcodes()
+        return all(any(left <= start <= end <= right for left, right in self.writable)
+                   for tag, start, end, _, _ in changes if tag != 'equal')
+
+
+def repair_scope(source: str, issues: list[dict]) -> RepairScope:
+    """问题摘录可以跨行。处理意见、附带证据和前后文不参与授权。"""
+    if not source or not issues:
+        raise ValueError('原文或选段为空，请重新检查')
+    selections = [Selection('source', item.get('excerpt', '')) for item in issues]
+    locations = locate_selections(source, {'source': (0, len(source))}, selections)
+    spans = []
+    for index, location in enumerate(locations, 1):
+        if isinstance(location, str):
+            reason = {'ambiguous': '匹配多处原文', 'empty_quote': '为空'}.get(location, '找不到对应原文')
+            raise ValueError(f'选中问题 {index} 的摘录{reason}，请重新检查')
+        spans.append(location)
+    merged: list[Span] = []
+    for left, right in sorted(spans):
+        if merged and left <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(right, merged[-1][1]))
+        else:
+            merged.append((left, right))
+    return RepairScope(source, merged)
+
+
+def optimize_source(llm, run_args: dict[str, Any]) -> CheckedRepair:
     """执行 optimize 的冻结输入，只返回生成结果。"""
     agent = ScriptOptimizerAgent(llm)
-    result = agent.extract(
-        script_text=str(run_args.get("script_text") or ""),
-        consistency_json=json.dumps(dict(run_args.get("consistency") or {}), ensure_ascii=False),
-        explanations=json.dumps(run_args.get("source_explanations") or [], ensure_ascii=False),
-    )
+    try:
+        result = agent.extract(
+            script_text=str(run_args.get("script_text") or ""),
+            consistency_json=json.dumps(dict(run_args.get("consistency") or {}), ensure_ascii=False),
+            explanations=json.dumps(run_args.get("source_explanations") or [], ensure_ascii=False),
+        )
 
+        if not result.optimized_script_text.strip() or '\x00' in result.optimized_script_text:
+            raise ValueError('修复稿不可用')
+    except ValueError as exc:
+        raise ProviderDataError("任务处理失败，无法读取完整修复稿。请返回原检查报告核对，建议未应用。") from exc
+    result = CheckedRepair(**result.model_dump())
     consistency = run_args.get('consistency') or {}
     source = run_args['script_text']
     if consistency.get('check_scope') == 'source_consistency':
-        spans = []
-        for issue in consistency.get('issues', []):
-            excerpt = issue.get('excerpt', '')
-            if not excerpt or source.count(excerpt) != 1:
-                raise ValueError('修复问题须包含可唯一定位的原文摘录，请重新检查')
-            start = source.index(excerpt)
-            spans.append((start, start + len(excerpt)))
-        merged = []
-        for left, right in sorted(spans):
-            if merged and left <= merged[-1][1]:
-                merged[-1] = (merged[-1][0], max(right, merged[-1][1]))
-            else:
-                merged.append((left, right))
-        for tag, start, end, _, _ in SequenceMatcher(None, source, result.optimized_script_text, autojunk=False).get_opcodes():
-            if tag != 'equal' and not any(left <= start <= end <= right for left, right in merged):
-                raise ValueError('修改涉及未选问题的原文，整批建议未采用')
+        scope = repair_scope(source, consistency.get('issues', []))
+        if not scope.allows(result.optimized_script_text):
+            result.rejection_reason = 'outside_selection'
+            result.rejected_text = result.optimized_script_text
+            result.optimized_script_text = ''
+            result.change_summary = ''
     result.review_version = consistency.get('review_version')
     result.policy_version = consistency.get('policy_version')
     result.source_text = source
@@ -93,7 +131,17 @@ def validate_repair_input(
     if consistency.get('explanation_version') != version:
         raise HTTPException(409, '补充解释已变化，请重新检查')
     issues = consistency.get('issues') or []
-    if not isinstance(issues, list) or not issues or any(not isinstance(item, dict) or item.get('target', 'source') != 'source' or item.get('resolution') != 'repair' or
-                         (item.get('classification') == 'ambiguity' and not str(item.get('instruction', '')).strip()) for item in issues):
+    if not isinstance(issues, list) or not issues or any(
+        not isinstance(item, dict)
+        or item.get('target', 'source') != 'source'
+        or item.get('issue_type') == 'explanation_scope'
+        or item.get('resolution') != 'repair'
+        or (item.get('classification') == 'ambiguity' and not str(item.get('instruction', '')).strip())
+        for item in issues
+    ):
         raise HTTPException(422, '请先确认并选择需要修复的原文异常')
+    try:
+        repair_scope(script_text, issues)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     return valid

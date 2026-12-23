@@ -1,6 +1,7 @@
 """章节原文检查、优化与精简的结构化结果。"""
 from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
+from app.core.contracts.directing.workspace import SourceSpan
 from app.schemas.skills.common import EvidenceSpan
 
 
@@ -48,6 +49,23 @@ class ScriptOptimizationResult(BaseModel):
     explanation_version: str | None = None
     optimized_script_text: str = Field(..., description="优化后的剧本文本")
     change_summary: str = Field(..., description="改动摘要（只围绕 issues）")
+
+
+class CheckedRepair(ScriptOptimizationResult):
+    """仅 Worker 可赋予拒绝状态。被拒正文与可应用结果互斥。"""
+
+    rejected_text: str | None = None
+    rejection_reason: Literal["outside_selection"] | None = None
+
+
+class RejectedRepairRead(BaseModel):
+    """原任务发起者可读取的只读对照。"""
+
+    source_text: str
+    rejected_text: str
+    selected_ranges: list[SourceSpan]
+    rejection_reason: Literal["outside_selection"]
+    applicable: Literal[False] = False
 
 
 class ScriptSimplificationResult(BaseModel):

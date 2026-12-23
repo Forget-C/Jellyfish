@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
 const { studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'jellyfish-local-drafts-', port: 4987, apiPort: 8987, env: {},
+  prefix: 'jellyfish-local-drafts-', port: 16109, apiPort: 17109, env: {},
 })
 try {
   const context = await browser.newContext()
@@ -21,6 +21,10 @@ try {
     data: { id, project_id: project, title: '未改动', index: 0, raw_text: '原始章节' },
   })
   assert.ok(created.ok(), await created.text())
+  const control = await page.request.post(chapters, {
+    data: { id: crypto.randomUUID(), project_id: project, title: '另一章', index: 1, raw_text: '另一章原稿' },
+  })
+  assert.ok(control.ok(), await control.text())
   const chapter = chapters + '/' + id
   const list = chapters + '?project_id=' + project
   const initialCount = (await read(list)).pagination.total
@@ -45,9 +49,25 @@ try {
   const otherRaw = other.getByRole('textbox', { name: '章节原文' })
   await otherRaw.waitFor()
   assert.equal(await otherRaw.isEditable(), false)
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const verifyReadonly = async (tab, field, expected) => {
+    await tab.bringToFront()
+    assert.equal(await field.isEditable(), false)
+    assert.equal(await tab.getByRole('button', { name: '保存', exact: true }).isEnabled(), false)
+    assert.equal(await tab.getByRole('button', { name: '放弃草稿' }).count(), 0)
+    await field.focus()
+    assert.ok(await field.evaluate(element => element === document.activeElement))
+    await tab.keyboard.press('ControlOrMeta+a')
+    await tab.keyboard.press('ControlOrMeta+c')
+    assert.equal(await tab.evaluate(() => navigator.clipboard.readText()), expected)
+    await tab.keyboard.press('Backspace')
+    assert.equal(await field.inputValue(), expected)
+  }
+  await verifyReadonly(other, otherRaw, '原始章节')
+  await page.bringToFront()
   await raw.fill('接管前输入')
   // 旧窗口已按下放弃，另一窗口在鼠标松开前接管并写入。
-  await page.keyboard.press('Escape')
+  await button('放弃草稿').click()
   const discard = button('放弃修改并继续')
   await discard.hover()
   await page.mouse.down()
@@ -62,13 +82,54 @@ try {
   await raw.waitFor({ state: 'hidden' })
   await other.reload()
   assert.equal(await otherRaw.inputValue(), '最近输入')
+  // 两个只读窗口竞争同一章。另一个章节仍可编辑，原窗口保留交接时的输入。
+  const contender = await context.newPage()
+  const separate = await context.newPage()
+  await Promise.all([contender.goto(url), separate.goto(url)])
+  await contender.getByRole('button', { name: /未改动 · 编辑章节/ }).click()
+  await separate.getByRole('button', { name: /另一章 · 编辑章节/ }).click()
+  const text = tab => tab.getByRole('textbox', { name: '章节原文' })
+  const takeover = tab => tab.getByRole('button', { name: '接管编辑' })
+  await takeover(contender).waitFor()
+  await edit()
+  await takeover(page).waitFor()
+  await otherRaw.fill('竞争前最后输入')
+  const contenders = [page, contender]
+  const reads = []
+  for (const tab of contenders) tab.on('response', response => {
+    if (response.request().method() === 'GET' && response.url().endsWith('/chapters/' + id) && response.ok()) reads.push(tab)
+  })
+  await Promise.all(contenders.map(tab => takeover(tab).click()))
+  await takeover(other).waitFor()
+  await Promise.any(contenders.map(tab => tab.waitForFunction(() =>
+    document.querySelector('textarea[aria-label="章节原文"]')?.value === '竞争前最后输入')))
+  const owners = await Promise.all(contenders.map(tab => text(tab).isEditable()))
+  assert.equal(owners.filter(Boolean).length, 1)
+  const winner = contenders[owners.indexOf(true)]
+  assert.ok(reads.includes(winner))
+  await text(winner).fill('获胜方继续写')
+  await text(separate).fill('另一章独立输入')
+  await verifyReadonly(other, otherRaw, '竞争前最后输入')
+  await takeover(other).click()
+  await other.waitForFunction(() => document.querySelector('textarea[aria-label="章节原文"]')?.value === '获胜方继续写')
+  await otherRaw.fill('最近输入')
+  await verifyReadonly(winner, text(winner), '获胜方继续写')
+  await contender.close()
+  await button('返回').click()
+  await raw.waitFor({ state: 'hidden' })
+  await separate.reload()
+  assert.equal(await text(separate).inputValue(), '另一章独立输入')
+  await separate.close()
   await other.close()
   await edit()
   assert.equal(await raw.inputValue(), '最近输入')
   assert.equal(await title.inputValue(), '仅本地')
   const leave = async action => {
-    await page.keyboard.press('Escape')
-    await button(action).click({ timeout: 3000 })
+    if (action === '暂时离开') await page.keyboard.press('Escape')
+    else {
+      await button('放弃草稿').click()
+      await button(action).click({ timeout: 3000 })
+    }
     await raw.waitFor({ state: 'hidden' })
   }
   await leave('暂时离开')

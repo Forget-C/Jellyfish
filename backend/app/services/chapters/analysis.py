@@ -182,6 +182,7 @@ def locate_references(passages, mentions, inputs, base, stop):
     keys = {index: m.identity_id for index, m in enumerate(mentions, 1) if m}
     identities.update(keys.values())
     protected = {(ref['start'], ref['end']) for item in inputs.identities for ref in item.get('references', [])}
+    explanation_ids = {note['id'] for note in inputs.explanations}
     refs = []
     for passage, start in passages:
         cursor = 0
@@ -198,6 +199,8 @@ def locate_references(passages, mentions, inputs, base, stop):
             if (left, right) in protected or any('故事身份' in row.get('exclude', [])
                     and row['start'] < right and row['end'] > left for row in inputs.classifications):
                 continue
+            if set(ref.explanation_ids or ()) - explanation_ids:
+                raise ValueError
             targets = [keys.get(key) if isinstance(key, int) else key for key in ref.targets]
             row = dict(ref.model_dump(exclude={'occurrence'}), start=left, end=right, targets=targets)
             try:
@@ -240,6 +243,7 @@ def analyze(llm, inputs):
               '省略主语摘录具体动作。role 区分说话人、听者、被谈及者和动作主体，注明嵌套对白、转述、旁白、回忆各层视角。'
               '结合有效补充解释判断人物、生物、道具、地点和群体。targets 用既有身份 id 字符串或全章 mentions 从 1 起的整数序号。'
               '明确多人用已确定，备选用多候选，区分群体本身和部分成员未知。未知或有意留白用空数组。'
+              '每条指代的 explanation_ids 只列实际使用的 explanations 中的 id，未使用填空数组。'
               'reason 写简短理由，evidence 每项逐字引用可唯一定位的原文，重复证据提供全章第几次 occurrence，可跨段，依赖另一注解时引用原表达。'
               '仅充分无冲突才标已确定。自然指代无需修复。'
               '按行动或变化切分剧情片段并填写 events，同一出处可有多件事。story_time 写故事时间，未知写待定。'

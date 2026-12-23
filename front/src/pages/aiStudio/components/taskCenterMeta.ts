@@ -25,7 +25,14 @@ function sourceMeta(source: TaskSourceRead | null | undefined, task: TaskUiItem)
     if (kind === 'storyboard_draft') query.set('step', 'progress')
     navigateTo = '/projects/' + encodeURIComponent(projectId) + '?' + query
   }
-  else if (kind === 'chapter' && projectId) navigateTo = chapterLocation(projectId) + '&edit=' + encodeURIComponent(id)
+  else if (kind === 'chapter_draft' && projectId) {
+    navigateTo = chapterLocation(projectId) + '&' + new URLSearchParams({ newDraft: id, sourceTask: task.taskId })
+  }
+  else if (kind === 'chapter' && projectId) {
+    const query = new URLSearchParams({ edit: id })
+    if (task.relationType && CHAPTER_RELATION_TYPES.has(task.relationType)) query.set('sourceTask', task.taskId)
+    navigateTo = chapterLocation(projectId) + '&' + query
+  }
   else if (kind === 'sequence' && projectId && chapterId) navigateTo = chapterLocation(projectId, chapterId)
   else if (kind === 'project') navigateTo = `/projects/${id}`
   else if (kind === 'character' && projectId) navigateTo = `/projects/${projectId}/roles/${id}/edit`

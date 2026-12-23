@@ -45,6 +45,8 @@ function ChaptersContent() {
     return () => request.cancel()
   }, [canvasChapterId, listedChapter, loading, projectId])
   const canvasChapter = listedChapter ?? (otherChapter?.id === canvasChapterId ? otherChapter : undefined)
+  const sourceTask = params.get('sourceTask') || undefined
+  const newDraft = params.get('newDraft') || undefined
   const editingId = params.get('edit') || undefined
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLElement | null>(null)
@@ -98,7 +100,7 @@ function ChaptersContent() {
   const openCanvases = (id: string) => setParams({ tab: 'chapters', canvases: id })
   const closeEditor = () => setParams(previous => {
     const next = new URLSearchParams(previous)
-    for (const key of ['chapter', 'sequence', 'panel', 'edit', 'mode']) next.delete(key)
+    for (const key of ['chapter', 'sequence', 'panel', 'edit', 'mode', 'newDraft', 'sourceTask', 'sourceIssue', 'sourceVersion', 'sourceStart', 'sourceEnd']) next.delete(key)
     return next
   }, { replace: true })
   const restoreFocus = () => {
@@ -108,6 +110,7 @@ function ChaptersContent() {
   /** 分页列表不能推算最后一章序号；沿现有接口按序号倒序读取一条。 */
   const create = ({ id, raw_text }: ChapterRead, enter: boolean, continued: boolean) => {
     flushSync(() => setCreating(false))
+    if (newDraft) closeEditor()
     void refresh()
     if (enter || continued) {
       navigate(!continued && raw_text?.trim()
@@ -160,7 +163,7 @@ function ChaptersContent() {
       resumeMode={params.get('mode')} onDeleted={() => void refresh()}
       onEdit={mode => setParams({ tab: 'chapters', edit: canvasChapter.id, canvases: canvasChapter.id, mode }, { replace: true })}
       onClose={() => setParams({ tab: 'chapters' }, { replace: true, state: { chapterReturn: canvasChapter.id } })} />}
-    {editingId && <ChapterRawTextEditorDrawer key={editingId} open chapterId={editingId} projectId={projectId} onClose={closeEditor}
+    {editingId && <ChapterRawTextEditorDrawer key={editingId} sourceTask={sourceTask} open chapterId={editingId} projectId={projectId} onClose={closeEditor}
       onReviewCanvases={() => openCanvases(editingId)}
       onSaved={({ rawText }) => {
         void refresh()
@@ -169,6 +172,7 @@ function ChaptersContent() {
           setParams({ tab: 'chapters', canvases: editingId, mode: params.get('mode') || 'direct' }, { replace: true })
         }
       }} />}
-    {creating && <ChapterRawTextEditorDrawer open projectId={projectId} onClose={() => setCreating(false)} onCreate={create} />}
+    {newDraft && !editingId && <ChapterRawTextEditorDrawer key={newDraft} sourceTask={sourceTask} newDraft={newDraft} open projectId={projectId} onClose={closeEditor} onCreate={create} />}
+    {creating && !newDraft && !editingId && <ChapterRawTextEditorDrawer open projectId={projectId} onClose={() => setCreating(false)} onCreate={create} />}
   </div>
 }

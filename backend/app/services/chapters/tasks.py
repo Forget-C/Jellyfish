@@ -6,9 +6,10 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel, StrictBool
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.contracts.chapter_idea import IdeaInput, IdeaRequest
 from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.source_analysis import SourceDecision
 from app.core.contracts.task import TaskStatus
@@ -16,13 +17,14 @@ from app.models.llm import ModelSettings
 from app.models.studio import Chapter, Project
 from app.models.task import Task
 from app.schemas.source_explanations import SourceExplanation, SourceClassification, SourceIdentity
+from app.schemas.skills.script_processing import CheckedRepair, RejectedRepairRead
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.services.chapters.explanations import validate_explanations
-from app.services.chapters.script_operations import validate_repair_input
+from app.services.chapters.script_operations import repair_scope, validate_repair_input
 from app.services.common import entity_not_found
-from app.services.one_shot_tasks import submit_one_shot_task
+from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request, submit_one_shot_task
 from app.services.one_shot_agents import (
-    ChapterConsistencyInput, ChapterConsistencyRequest, ChapterRepairInput, ChapterRepairRequest, OneShotAgent,
+    CHAPTER_IDEA, EditorTarget, ChapterConsistencyInput, ChapterConsistencyRequest, ChapterRepairInput, ChapterRepairRequest, OneShotAgent,
     TextSimplificationRequest, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, SCRIPT_SIMPLIFICATION,
     SimplificationInput,
 )
@@ -41,28 +43,121 @@ async def _lock_task_chapter(db: AsyncSession, chapter_id: str) -> Chapter:
     return chapter
 
 
+async def _guard_editor_request(db: AsyncSession, request_id: str, target_type: str, target_id: str) -> None:
+    """不同目标没有共同章节锁，按模型设置行串行核对编辑器请求归属。"""
+    if db.bind.dialect.name == "sqlite":
+        await db.execute(update(ModelSettings).where(ModelSettings.id == 1).values(id=ModelSettings.id))
+    await db.get(ModelSettings, 1, with_for_update=True)
+    conflict = await db.scalar(select(Task.id).where(
+        Task.kind.in_([op.key for op in (CHAPTER_IDEA, SCRIPT_SIMPLIFICATION, SCRIPT_REPAIR, SCRIPT_CONSISTENCY)]),
+        Task.input_snapshot["agent_request_id"].as_string() == request_id,
+        (Task.target_type != target_type) | (Task.target_id != target_id),
+    ).limit(1))
+    if conflict:
+        raise HTTPException(409, detail="task_request_conflict")
+
+
 async def _submit_editor_task(
-    db: AsyncSession, *, operation: OneShotAgent, inputs: BaseModel, request_id: str, chapter_id: str | None,
+    db: AsyncSession, *, operation: OneShotAgent, inputs: BaseModel, body: EditorTarget,
     relation_type: str, draft_type: str, metadata: dict | None = None,
 ) -> TaskCreatedRead:
     """Serialize submission by chapter, or replay a draft task by its request ID."""
     metadata = metadata or {}
+    chapter_id, request_id = body.chapter_id, body.request_id
+    await _guard_editor_request(db, request_id, relation_type if chapter_id else draft_type,
+                                chapter_id or body.draft_id or request_id)
+    if body.project_id or body.draft_id:
+        if chapter_id or not body.project_id or not body.draft_id:
+            raise HTTPException(422, detail="新建稿需同时提供项目和草稿标识，不能指定正式章节")
+        if await db.get(Project, body.project_id, with_for_update=True) is None:
+            raise HTTPException(404, detail=entity_not_found("Project"))
+        metadata.update(project_id=body.project_id, draft_id=body.draft_id)
+    project_id = body.project_id
     if chapter_id is not None:
         chapter = await _lock_task_chapter(db, chapter_id)
-        return await submit_one_shot_task(
-            db, operation=operation, request_id=request_id, inputs=inputs,
-            target_type=relation_type, target_id=chapter.id, project_id=chapter.project_id,
-            metadata={**metadata, "chapter_id": chapter.id}, reject_active=True,
+        project_id = chapter.project_id
+        metadata["chapter_id"] = chapter.id
+    target_type = relation_type if chapter_id else draft_type
+    target_id = chapter_id or body.draft_id or request_id
+    payload = body.model_dump(mode="json") if body.draft_id else None
+    submit = submit_one_shot_task
+    if isinstance(body, ChapterRepairRequest):
+        # 旧请求仅按原快照重放，不能借缺少检查标识创建任务。
+        if body.check_task_id:
+            payload = body.model_dump(mode="json")
+        elif payload:
+            payload.pop("check_task_id")
+        replay = await find_one_shot_request(
+            db, operation=operation, request_id=request_id, target_type=target_type, target_id=target_id,
+            request_payload=payload or inputs.model_dump(mode="json"),
         )
+        if replay:
+            return replay
+        await _verify_check(db, body, project_id)
+        submit = create_one_shot_task
+    return await submit(
+        db, operation=operation, request_id=request_id, inputs=inputs, target_type=target_type,
+        target_id=target_id, project_id=project_id, metadata=metadata, request_payload=payload,
+        reject_active=bool(chapter_id or body.draft_id),
+    )
 
-    # 草稿没有章节行。按默认模型设置行串行化草稿受理，复用原有请求重放校验。
-    if db.bind.dialect.name == "sqlite":
-        await db.execute(update(ModelSettings).where(ModelSettings.id == 1).values(id=ModelSettings.id))
-    if await db.get(ModelSettings, 1, with_for_update=True) is None:
-        raise HTTPException(400, detail="model_unavailable")
-    return await submit_one_shot_task(
-        db, operation=operation, request_id=request_id, inputs=inputs, target_type=draft_type,
-        target_id=request_id, project_id=None, metadata=metadata, reject_active=False,
+
+async def _verify_check(db: AsyncSession, body: ChapterRepairRequest, project_id: str | None) -> None:
+    """原检查归属和输入必须一致，仅处理意见与选择由客户端补充。"""
+    check = await db.get(Task, body.check_task_id) if body.check_task_id else None
+    target_type = CONSISTENCY_CHECK_RELATION_TYPE if body.chapter_id else "text_consistency_check"
+    target_id = body.chapter_id or body.draft_id
+    expected = body.model_dump(mode="json", include={"script_text", "source_explanations"})
+    if (not check or check.kind != SCRIPT_CONSISTENCY.key or check.status != TaskStatus.succeeded
+            or not isinstance(check.result, dict)):
+        raise HTTPException(409, "检查任务与当前原文或归属不符，请重新检查")
+    if (check.project_id != project_id or check.target_type != target_type
+            or (target_id is not None and check.target_id != target_id)
+            or check.input_snapshot.get("agent_input") != expected):
+        raise HTTPException(409, "检查任务与当前原文或归属不符，请重新检查")
+    original = dict(check.result)
+    issues = list(original.pop("issues", []) or [])
+    if original != body.consistency.model_dump(mode="json", exclude={"issues"}):
+        raise HTTPException(409, "检查报告已变化，请重新检查")
+    for selected in body.consistency.issues:
+        issue = selected.model_dump(mode="json", exclude={"resolution", "instruction"})
+        if issue not in issues:
+            raise HTTPException(409, "所选问题与检查报告不符，请重新检查")
+        issues.remove(issue)
+
+
+async def create_idea_task(db: AsyncSession, body: IdeaRequest) -> TaskCreatedRead:
+    """按项目串行受理，已建章标识不能作为新建稿使用。"""
+    await _guard_editor_request(db, body.request_id, "chapter_idea", body.draft_id)
+    if await db.get(Project, body.project_id, with_for_update=True) is None:
+        raise HTTPException(404, detail=entity_not_found("Project"))
+    payload = body.model_dump(mode="json", exclude_none=True)
+    replay = await find_one_shot_request(
+        db, operation=CHAPTER_IDEA, request_id=body.request_id, request_payload=payload,
+        target_type="chapter_idea", target_id=body.draft_id,
+    )
+    if replay:
+        return replay
+    if await db.get(Chapter, body.draft_id) is not None:
+        raise HTTPException(409, detail="已建章节不能生成创意候选稿")
+    if body.retry_of_task_id:
+        source = await db.get(Task, body.retry_of_task_id)
+        if (not source or source.kind != CHAPTER_IDEA.key or source.target_type != "chapter_idea"
+                or source.target_id != body.draft_id or source.project_id != body.project_id):
+            raise HTTPException(404, detail="Task not found")
+        if (source.status != TaskStatus.failed or not source.input_snapshot.get("model_execution_basis")
+                or source.input_snapshot.get("agent_input") != body.model_dump(include={"idea", "draft", "suggestion"})):
+            raise HTTPException(409, detail="task_retry_basis_unavailable")
+        task, reused = await TaskService(db).retry(
+            source.id, request_id=body.request_id, reject_active=True, agent_request=payload,
+        )
+        return TaskCreatedRead(task_id=task.id, status=TaskStatus(task.status), reused=reused)
+    return await create_one_shot_task(
+        db, operation=CHAPTER_IDEA, request_id=body.request_id,
+        inputs=IdeaInput(idea=body.idea, draft=body.draft, suggestion=body.suggestion),
+        target_type="chapter_idea", target_id=body.draft_id, project_id=body.project_id,
+        metadata={"project_id": body.project_id, "draft_id": body.draft_id},
+        request_payload=payload, reject_active=True, title="生成章节候选稿",
     )
 
 
@@ -71,7 +166,7 @@ async def create_text_simplification_task(db: AsyncSession, body: TextSimplifica
     script_text = str(body.script_text)
     return await _submit_editor_task(
         db, operation=SCRIPT_SIMPLIFICATION, inputs=SimplificationInput(script_text=script_text),
-        request_id=body.request_id, chapter_id=body.chapter_id, relation_type=SCRIPT_SIMPLIFICATION_RELATION_TYPE,
+        body=body, relation_type=SCRIPT_SIMPLIFICATION_RELATION_TYPE,
         draft_type="text_simplification", metadata={"source_version": sha256(script_text.encode()).hexdigest()},
     )
 
@@ -100,7 +195,7 @@ async def create_text_consistency_check_task(db: AsyncSession, body: ChapterCons
     """检查当前原文和补充解释，章节身份可选。"""
     validate_explanations(_source_explanations(body.source_explanations), body.script_text)
     return await _submit_editor_task(
-        db, operation=SCRIPT_CONSISTENCY, request_id=body.request_id, chapter_id=body.chapter_id,
+        db, operation=SCRIPT_CONSISTENCY, body=body,
         inputs=ChapterConsistencyInput(script_text=body.script_text, source_explanations=body.source_explanations),
         relation_type=CONSISTENCY_CHECK_RELATION_TYPE, draft_type="text_consistency_check",
     )
@@ -111,11 +206,51 @@ async def create_text_optimization_task(db: AsyncSession, body: ChapterRepairReq
     validate_repair_input(body.script_text, body.consistency.model_dump(mode="json"),
                           _source_explanations(body.source_explanations))
     return await _submit_editor_task(
-        db, operation=SCRIPT_REPAIR, request_id=body.request_id, chapter_id=body.chapter_id,
+        db, operation=SCRIPT_REPAIR, body=body,
         inputs=ChapterRepairInput(script_text=body.script_text, source_explanations=body.source_explanations,
                                  consistency=body.consistency),
         relation_type=SCRIPT_OPTIMIZATION_RELATION_TYPE, draft_type="text_optimization",
     )
+
+
+async def rejected_repair(
+    db: AsyncSession, task_id: str, project_id: str, chapter_id: str | None, draft_id: str | None, request_id: str,
+) -> RejectedRepairRead:
+    """按冻结的原项目、目标及提交凭据返回只读对照和当时的授权范围。"""
+    if (chapter_id is None) == (draft_id is None):
+        raise HTTPException(404, detail="Task not found")
+    query = select(Task).join(Project, Project.id == Task.project_id).where(
+        Task.id == task_id, Task.kind == SCRIPT_REPAIR.key, Task.status == TaskStatus.succeeded,
+        Task.project_id == project_id,
+    )
+    if chapter_id is not None:
+        query = query.join(Chapter, Chapter.id == Task.target_id).where(
+            Task.target_type == SCRIPT_OPTIMIZATION_RELATION_TYPE, Task.target_id == chapter_id,
+            Chapter.project_id == project_id,
+        )
+    else:
+        query = query.where(Task.target_type == "text_optimization", Task.target_id == draft_id)
+    task = await db.scalar(query)
+    if not task or task.input_snapshot.get("agent_request_id") != request_id:
+        raise HTTPException(404, detail="Task not found")
+    try:
+        inputs = ChapterRepairInput.model_validate(task.input_snapshot["agent_input"]).model_dump(mode="json")
+        result = CheckedRepair.model_validate(task.result)
+        source, basis = inputs["script_text"], inputs["consistency"]
+        validate_repair_input(source, basis, inputs["source_explanations"])
+        scope = repair_scope(source, basis["issues"])
+    except (HTTPException, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise HTTPException(404, detail="Task not found") from exc
+    versions = ("review_version", "policy_version", "explanation_version")
+    if (result.rejection_reason != "outside_selection" or result.source_text != source
+            or result.optimized_script_text or any(getattr(result, key) != basis[key] for key in versions)):
+        raise HTTPException(404, detail="Task not found")
+    rejected = result.rejected_text
+    if not rejected or not rejected.strip() or "\x00" in rejected or scope.allows(rejected):
+        raise HTTPException(404, detail="Task not found")
+    return RejectedRepairRead(source_text=source, rejected_text=rejected,
+                              selected_ranges=[SourceSpan(start=a, end=b) for a, b in scope.writable],
+                              rejection_reason="outside_selection")
 
 
 class AnalysisFollowup(BaseModel, extra='forbid'):

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.dependencies import get_db
 from app.main import app
+from app.models.task import Task
 from app.models.studio_projects import ChapterHistory
 from app.models.studio import (
     Chapter,
@@ -51,6 +52,8 @@ class _FakeStudioDB:
         raise TypeError(f"Unsupported object type: {type(obj)!r}")
 
     async def scalar(self, stmt):
+        if stmt.column_descriptions[0]['entity'] is Task:
+            return None  # No active draft tasks.
         assert stmt.column_descriptions[0]['entity'] is ChapterHistory
         return 1 if self.history else None
 
@@ -75,7 +78,6 @@ class _FakeStudioDB:
     async def scalars(self, stmt):
         """This fixture has neither canvases nor pending analysis tasks."""
         from app.models.generation_canvas import GenerationCanvas
-        from app.models.task import Task
         assert stmt.column_descriptions[0]['entity'] in (GenerationCanvas, Task)
         return []
 

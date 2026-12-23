@@ -86,3 +86,25 @@ def test_unlinked_mentions():
     assert not result.references
     assert [(m.start, m.target, m.evidence) for m in result.mentions] == [(0, None, None), (9, None, None)]
     print('原文提及可不关联既有身份，契约生成的局部编号不能证明身份归属。未提供指代，无法核实两处他')
+
+
+def test_only_the_reference_using_the_changed_chapter_note_requires_review():
+    from types import SimpleNamespace
+    from app.services.chapters.history import review_references
+
+    item = sample()
+    note = dict(id='names', text='师傅是尊称', excerpt='')
+    basis = AnalysisInput(raw_text=item['excerpt'], identities=[], classifications=[], explanations=[note], decisions=[])
+    first, second = item['references']
+    first['explanation_ids'] = ['names']
+    second['explanation_ids'] = []
+    result = validate(basis, json.dumps(dict(classifications=[item])))
+    chapter = SimpleNamespace(raw_text=basis.raw_text, source_identities=[], source_explanations=[note])
+    for notes in ([dict(note, text='师傅是昵称')], []):
+        affected, independent = review_references(chapter, dict(source_explanations=notes),
+                                                  dict(references=result.references))
+        assert affected['needs_review'] and affected['start'] == 5
+        assert not independent.get('needs_review') and independent['start'] == 14
+    first['explanation_ids'] = ['unknown']
+    with pytest.raises(DirectingOutputError):
+        validate(basis, json.dumps(dict(classifications=[item])))

@@ -135,8 +135,13 @@ class ControlledModel:
             if control["fail_next"]:
                 raise ValueError("Controlled source recheck failure")
             key = "repair" if prompt.startswith("## 一致性检查结果") else "check"
+            if prompt.startswith('{') and 'idea' in json.loads(prompt):
+                key = 'idea'
+            elif 'ScriptSimplificationResult' in messages[0].content:
+                key = 'simplify'
             return AIMessage(content=json.dumps(json.loads(fixture)[key], ensure_ascii=False))
         if os.getenv('CANVAS_BROWSER_ANALYSIS'):
+            control.setdefault('analysis_calls', []).append(messages[1].content)
             if os.getenv('CANVAS_BROWSER_ANALYSIS_GATE'):
                 deadline = monotonic() + 40
                 while not Path(os.environ['CANVAS_BROWSER_DATABASE']).with_suffix('.ready').exists():
@@ -1252,10 +1257,12 @@ class ConfirmationFeedbackProvider:
 class HarnessProvider(BaseChatModel):
     """Respond to the real harness at the model boundary."""
 
+    # 原文夹具只接受纯文本，不能先向分镜工具通道发送一次会被拒的请求。
+    tools_available: bool = not bool(os.getenv("CANVAS_TEST_SOURCE_REVIEW"))
     _controlled: ControlledModel = PrivateAttr()
 
     def __init__(self, **params):
-        super().__init__()
+        super().__init__(callbacks=params.get('callbacks') if os.getenv('CANVAS_TEST_SOURCE_REVIEW') else None)
         self._controlled = ControlledModel(**params, interactive_fixture=True)
 
     @property
@@ -1320,8 +1327,17 @@ class HarnessProvider(BaseChatModel):
                     'args': {'issue': 0, 'question': '前门的镜头使用固定机位吗？', 'suggestion': '保持原地，固定机位切近'}}])
             return ChatResult(generations=[ChatGeneration(message=message)])
         response = self._controlled.invoke(messages, **kwargs)
+        metadata = {}
+        if os.getenv("CANVAS_TEST_SOURCE_REVIEW") and messages[1].content.startswith("## 一致性检查结果"):
+            deadline = monotonic() + 20
+            while control.get("report_mode") == "hold-repair" and monotonic() < deadline:
+                sleep(.03)
+            if control.get("report_mode") == "truncate-repair":
+                metadata["finish_reason"] = "length"
         usage = control.get('budget_usage') if control.get('budget_usage') and 'prompt_unit' in json.loads(messages[1].content) else None
-        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=response.content, usage_metadata=usage))])
+        if fixture := os.getenv('CANVAS_TEST_SOURCE_USAGE'):
+            usage = json.loads(fixture)
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=response.content, usage_metadata=usage, response_metadata=metadata))])
 
 
 def controlled_model(**params):
@@ -1459,6 +1475,9 @@ async def prepare():
         db.add(Provider(id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
                         base_url=assistant or 'https://fixture.test/v1'))
         await db.flush()
+        if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS"):
+            from tests.legacy_chapters import legacy_chapters
+            db.add_all(legacy_chapters(project_id))
         if legacy_path := os.getenv('CANVAS_TEST_LEGACY_COPY'):
             from app.models.directing import StoryboardDraft
             from app.models.studio_projects import Chapter

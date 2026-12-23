@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'chapter-conflicts-', port: 16139, apiPort: 17139, env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
+    { excerpt: '林渡走来，他坐下。', category: '剧情正文', keep: ['故事身份'],
+      mentions: [{ excerpt: '林渡', kind: '姓名', name: '林渡' }],
+      references: [{ excerpt: '他', role: '动作主体', targets: [1], certainty: '已确定',
+        evidence: ['林渡走来'], reason: '动作延续' }] },
+  ] }) },
+})
+try {
+  const page = await device()
+  const other = await device({ viewport: { width: 1440, height: 900 } })
+  const url = origin + '/projects/canvas-project?tab=chapters'
+  const button = (name, p = page) => p.getByRole('button', { name, exact: true })
+  const raw = page.getByRole('textbox', { name: '章节原文', exact: true })
+  let endpoint = studio + '/chapters/conflict'
+  const send = async (path = '', method = 'GET', data) => {
+    const response = await other.request.fetch(endpoint + path, { method, data })
+    assert.ok(response.ok(), await response.text())
+    return (await response.json()).data
+  }
+  const create = await other.request.post(studio + '/chapters', { data: {
+    id: 'conflict', index: 98, project_id: 'canvas-project', title: '早晨', raw_text: '林渡走来，他坐下。',
+  } })
+  assert.ok(create.ok(), await create.text())
+  const projects = studio + '/projects'
+  const project = await other.request.post(projects, { data: { id: 'gone', name: '暂存', style: '真人都市' } })
+  assert.ok(project.ok(), await project.text())
+  await page.goto(origin + '/projects/gone?tab=chapters')
+  await button(/新建章节/).click()
+  await page.getByRole('textbox', { name: '章节名称', exact: true }).fill('早晨')
+  await raw.fill('暂留原稿。')
+  const deleted = await other.request.delete(projects + '/gone')
+  assert.ok(deleted.ok(), await deleted.text())
+  await button('创建并继续').click()
+  await page.getByText('原项目不可用，请复制本机输入后返回项目列表。').waitFor({ timeout: 4000 })
+  assert.equal(await raw.inputValue(), '暂留原稿。')
+  assert.equal((await send()).raw_text, '林渡走来，他坐下。')
+  await page.goto(url)
+  await button(/早晨 · 编辑章节/).click()
+  await raw.fill('本地手稿。')
+  await page.getByText(/已暂存到本浏览器/).waitFor()
+  const check = async (label, original) => {
+    const before = await send('/history')
+    await page.getByText('正式章节已更新', { exact: true }).first().waitFor()
+    await page.getByText('他处已更新 · 待核对', { exact: true }).waitFor({ timeout: 3000 })
+    const toggle = page.getByText('查看差异', { exact: true })
+    await toggle.click()
+    const basis = page.getByText(label + ' · 原依据', { exact: true })
+    await basis.click()
+    if (original) assert.ok((await basis.locator('..').innerText()).includes(original))
+    await toggle.click()
+    assert.equal(await raw.inputValue(), '本地手稿。')
+    assert.deepEqual(await send('/history'), before)
+  }
+  for (const [label, change, original] of [
+    ['章节名称', { title: '夜景' }, '早晨'],
+    ['精简内容', { condensed_text: '走来。' }],
+    ['补充解释', { source_explanations: [{ id: 'note', text: '不揭示身份', source_version: '' }] }],
+    ['章节原文', { raw_text: '林渡独坐。' }, '林渡走来，他坐下。'],
+  ]) {
+    const current = await send()
+    await send('', 'PATCH', { expected_basis_version: current.basis_version, ...change })
+    const before = await send('/history')
+    await button('保存').click()
+    await check(label, original)
+    await page.reload()
+    await check(label, original)
+    assert.deepEqual(await send('/history'), before)
+    await button('保留本地修改').click()
+  }
+  await button('保存').click()
+  await page.getByText('已保存', { exact: true }).first().waitFor()
+  assert.equal((await send()).raw_text, '本地手稿。')
+  // 正式稿和本机稿恰好改成相同文字时，仍须核对原依据。
+  await raw.fill('共同修改。')
+  await send('', 'PATCH', { expected_basis_version: (await send()).basis_version, raw_text: '共同修改。' })
+  for (let i = 0; i < 2; i++) {
+    await page.reload()
+    await page.getByText('他处已更新 · 待核对', { exact: true }).waitFor({ timeout: 5000 })
+    await page.getByText('查看差异', { exact: true }).click()
+    await page.getByText('章节原文 · 原依据', { exact: true }).click()
+  }
+  await button('保留本地修改').click()
+  for (const manual of [false, true]) {
+    const id = manual ? 'visitor' : 'reading'
+    const title = manual ? '访客' : '来客'
+    const text = manual ? '林渡是客人。' : '林渡走来，他坐下。'
+    endpoint = studio + '/chapters/' + id
+    const created = await other.request.post(studio + '/chapters', { data: {
+      id, index: manual ? 100 : 99, project_id: 'canvas-project', title, raw_text: text,
+      source_identities: manual ? [
+        { id: 'a', name: '林渡', start: 0, end: 2, excerpt: '林渡', source: 'manual', mentioned_only: false },
+        { id: 'b', name: '客人', start: 3, end: 5, excerpt: '客人', source: 'manual', mentioned_only: true },
+      ] : [],
+    } })
+    assert.ok(created.ok(), await created.text())
+    for (const target of [page, other]) {
+      await target.goto(url)
+      await button(new RegExp(title + ' · 编辑章节'), target).click()
+      assert.equal(await target.getByRole('textbox', { name: '章节原文', exact: true }).inputValue(), text)
+      if (target === page) await raw.fill('本地手稿。')
+    }
+    if (manual) {
+      const change = { source: 'a', target: 'b', reason: '确认是同一位访客' }
+      const current = await send()
+      const { confirmation } = await send('/identity-preview', 'POST', { identity_changes: [change] })
+      await send('', 'PATCH', { expected_basis_version: current.basis_version, identity_changes: [{ ...change, confirmation }] })
+      assert.equal((await send()).manual_decisions[0].reason, '确认是同一位访客')
+    } else {
+      await button('分析原文', other).click()
+      await other.getByText('待核对 0', { exact: true }).waitFor()
+      assert.equal((await send()).understanding.references[0].reason, '动作延续')
+      assert.equal((await (await other.request.get(api + '/test/runtime-controls')).json()).analysis_calls.length, 1)
+    }
+    const label = manual ? '人工决定' : '原文理解'
+    const before = await send('/history')
+    await button('保存').click()
+    await check(label)
+    await page.reload()
+    await check(label)
+    assert.deepEqual(await send('/history'), before)
+    await button('放弃本地修改并使用最新内容').click()
+    assert.equal(await raw.inputValue(), text)
+  }
+  // 先保存同一别名，再用相同摘录合并身份，让正式依据只改变人工决定。
+  endpoint = studio + '/chapters/decision'
+  const primary = { id: 'lin', start: 0, end: 2, excerpt: '林渡', source: 'manual', name: '林渡', mentioned_only: false }
+  const quote = { start: 3, end: 5, excerpt: '阿林' }
+  const alias = { ...primary, ...quote, id: 'alias', name: '阿林' }
+  const initial = await other.request.post(studio + '/chapters', { data: {
+    id: 'decision', project_id: 'canvas-project', index: 101, title: '相逢', raw_text: '林渡。阿林。渡口。',
+    source_identities: [{ ...primary, aliases: [quote] }],
+  } })
+  assert.ok(initial.ok(), await initial.text())
+  await page.goto(url)
+  await button(/相逢 · 编辑章节/).click()
+  await raw.fill('本地手稿。')
+  await page.getByText(/已暂存到本浏览器/).waitFor()
+  const previous = await send()
+  const changes = { source_identities: [primary, alias], identity_changes: [{ source: 'alias', target: 'lin', reason: '同一人' }] }
+  const decision = await send('/identity-preview', 'POST', changes)
+  changes.identity_changes[0].confirmation = decision.confirmation
+  await send('', 'PATCH', { ...changes, expected_basis_version: previous.basis_version })
+  const records = await send('/history')
+  assert.equal(records.length, 2)
+  assert.equal(records[0].manual_decisions[0].reason, '同一人')
+  assert.deepEqual(records[1].manual_decisions, [])
+  const content = ({ id, saved_at, manual_decisions, ...rest }) => rest
+  assert.deepEqual(content(records[0]), content(records[1]))
+  await button('保存').click()
+  await check('人工决定')
+  await page.reload()
+  await check('人工决定')
+  assert.deepEqual(await send('/history'), records)
+} finally {
+  await cleanup()
+}

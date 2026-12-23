@@ -20,7 +20,7 @@ _CONSISTENCY_CHECKER_SYSTEM_PROMPT = """\
 用户允许有意不说明时保留不确定性，不要求填满留白。
 同时检查补充解释：是否与正文冲突、编造未经确认背景、混入为拍摄新增的路线或站位。
 空间描述本身不是越界证据，必须区分澄清原意与选择拍摄实现。不判断拍摄方案是否合理，不把解释内容改写进正文。
-explanations 中包含待复核及旧正文解释；旧正文的解释不可当作当前正文事实，必要时仅提示重新核对。
+仅 adopted 中的解释可作为理解依据。review_only 是未采用的待复核解释，只能对其适用性提问，不作为正文事实。
 正文问题 target=source；解释问题 target=explanation，explanation_id 必须为输入中真实条目ID。
 AI 只提供疑点和建议，不自动作废解释。kind=normal 是用户的正常表达确认，依据未变时不要反复报同一问题。
 每项给出 issue_type、classification（contradiction 明确矛盾、ambiguity 待确认歧义、optional 可选补充）、

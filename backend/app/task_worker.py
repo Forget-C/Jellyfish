@@ -45,6 +45,7 @@ from app.models.generation_canvas import CanvasRunNode
 from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError
+from app.services.chapters.editor_usage import EDITOR_OPERATIONS, EditorUsage, active_editor_usage
 from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, SourceQuestion, active_budget
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.chapters.storyboard_delivery import advance_delivery
@@ -338,6 +339,7 @@ class TaskWorker:
     async def _execute(self, task_id: str) -> None:
         """本地执行一次；图片同步结果收取，远端 ID 持久化后释放提交名额。"""
         token = None
+        usage_token = active_editor_usage.set(None)
         try:
             async with asyncio.timeout(self.limits.execution_seconds):
                 task = await self._load(task_id)
@@ -470,6 +472,7 @@ class TaskWorker:
         finally:
             if token is not None:
                 active_budget.reset(token)
+            active_editor_usage.reset(usage_token)
 
     async def _stop_chapter_budget(self, task_id, reason):
         """保留最近一次已提交的阶段成果，追加执行前不开放交付。"""
@@ -665,6 +668,10 @@ class TaskWorker:
                 params["http_async_client"] = self.client
             if task.kind != "text_chat":
                 params["callbacks"] = [ScriptStopHandler(stopped, monotonic() + self.limits.execution_seconds)]
+            if task.kind in EDITOR_OPERATIONS:
+                usage = EditorUsage(task.id, cfg.provider_key, model_name)
+                params["callbacks"].append(usage)
+                active_editor_usage.set(usage)
             directing = task.kind in {"directing_storyboard", STORYBOARD_CHECK_KIND, "directing_object_extract", "directing_shooting_check", "directing_divide", "directing_design", "directing_review", "directing_review_revision"}
             if directing:
                 # 长工作单持续接收分片，避免非流式等待完整响应触发读取超时。

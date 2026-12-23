@@ -16,12 +16,14 @@ def test_check_freezes_source_and_explanation_versions():
 
 
 def test_repair_refuses_changes_outside_selected_excerpt():
-    import pytest
     source = '李四来了。张三走了。'
     llm = _MockChatModel('{"optimized_script_text":"李四到了。张三回来了。","change_summary":"修改"}')
-    with pytest.raises(ValueError, match='未选问题'):
-        optimize_source(llm, {'script_text': source, 'consistency': {
-            'check_scope': 'source_consistency', 'issues': [{'excerpt': '李四来了。', 'resolution': 'repair'}]}})
+    result = optimize_source(llm, {'script_text': source, 'consistency': {
+        'check_scope': 'source_consistency', 'issues': [{'excerpt': '李四来了。', 'resolution': 'repair'}]}})
+    assert result.source_text == source
+    assert result.rejected_text == '李四到了。张三回来了。'
+    assert not result.optimized_script_text
+    assert result.rejection_reason == 'outside_selection'
 
 
 def test_repair_preserves_other_paragraphs_and_returns_preview_source():
@@ -71,3 +73,19 @@ def test_explanation_scope_issue_cannot_be_misreported_as_source_repair():
         'excerpt': '原文', 'description': '解释越界', 'suggestion': '调整解释'}], 'has_issues': True}))
     with pytest.raises(ValueError, match='解释问题'):
         check_consistency(llm, {'script_text': '原文'})
+
+
+def test_repair_requires_one_complete_response():
+    import pytest
+
+    class Truncated(_MockChatModel):
+        def _generate(self, messages, **kwargs):
+            result = super()._generate(messages, **kwargs)
+            result.generations[0].message.response_metadata['finish_reason'] = 'length'
+            return result
+
+    content = '{"optimized_script_text":"李四到了。","change_summary":"修复"}'
+    for model in (Truncated(content), _MockChatModel(content + '损坏片段')):
+        with pytest.raises(ValueError, match="无法读取完整修复稿"):
+            optimize_source(model, {'script_text': '李四来了。', 'consistency': {
+                'check_scope': 'source_consistency', 'issues': [{'excerpt': '李四来了。', 'resolution': 'repair'}]}})

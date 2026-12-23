@@ -1,3 +1,6 @@
+import { TaskResultDialog } from '../../components/TaskResultDialog'
+import { useSearchParams } from 'react-router-dom'
+import { IdeaGeneration, useIdeaGeneration, type IdeaWork } from './IdeaGeneration'
 import { TextComparison } from "../../../../components/TextComparison"
 import { GenerationComparison } from "../../../../components/GenerationComparison"
 import { AnalysisScope } from './AnalysisScope'
@@ -8,7 +11,7 @@ import { sourceRelocation } from './sourceRelocation'
 import { currentLanguage } from '../../../../i18n'
 import { useUiText } from '../../../../uiText'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
-import { Alert, Button, Checkbox, Empty, Input, List, Modal, Popconfirm, Space, Spin, Tag, Select, Tooltip, message } from 'antd'
+import { Alert, Button, Checkbox, Empty, Input, List, Modal, Popconfirm, Radio, Space, Spin, Tag, Select, Tooltip, message } from 'antd'
 import { flushSync } from 'react-dom'
 import {
   CommentOutlined,
@@ -17,7 +20,7 @@ import {
   SaveOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import { ApiError, FilmService, StudioChaptersService, TextService } from '../../../../services/generated'
+import { ApiError, FilmService, StudioChaptersService, StudioProjectsService, TextService } from '../../../../services/generated'
 import { ClassificationMarks, SourceClassifications } from './SourceClassifications'
 import type { SourceAnalysisRequest, ChapterRecord, SourceIdentity, SourceClassification, ChapterRead, ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
 import { SourceExplanationsEditor, sourceVersion, SOURCE_POLICY_VERSION } from './SourceExplanationsEditor'
@@ -34,7 +37,7 @@ import { useRelationTaskNotification } from '../../components/taskNotificationHe
 import { useTaskPageContext } from '../../components/taskPageContext'
 import { TASK_COPY } from '../../components/taskCopy'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
-import { sourceSlice, textareaSpan } from '../../directing/sourceSelection'
+import { selectionSpan, sourceSlice, textareaSpan } from '../../directing/sourceSelection'
 import { useCanvasEditOwnership, type CanvasEditOwnership } from '../../generationCanvas/useCanvasEditOwnership'
 import { useModelConfirmation, useToolAdmission } from '../../directing/StoryboardToolAdmission'
 import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
@@ -43,9 +46,32 @@ import { ResourceEditorFrame } from '../../assets/components/ResourceEditorFrame
 import '../../assets/components/resourceEditor.css'
 import './chapter-editor.css'
 
-type PendingSave = { requestId: string; input: string; index?: number }
+type PendingSave = { requestId: string; input: string; index?: number; sourceOnly?: boolean; rejected?: boolean }
 type DraftReading = { reading?: AutomaticReading; id: string; source?: string; completed?: string }
+type CheckBasis = { taskId: string; raw: string; notes: SourceExplanation[] }
+type RepairReceipt = { id: string; instructions: string; requestId: string }
+type SourceReceipts = {
+  pendingCheck?: CheckBasis
+  check?: string
+  pendingRepair?: RepairReceipt
+  repair?: RepairReceipt
+  rejection?: { id: string; requestId: string; position?: number }
+  simplify?: { id: string; pending: boolean; source: string }
+}
 type LocalChapter = {
+  receipts?: SourceReceipts
+  review?: {
+    taskId?: string
+    basis?: CheckBasis
+    report: ScriptConsistencyCheckResult
+    decisions: Record<number, string>
+    intent: Record<string, string>
+  }
+  ideaWork?: IdeaWork
+  idea?: string
+  fromIdea?: boolean
+  understanding?: boolean
+  pane?: EditorPane
   identityDraft?: IdentityDraft
   draftReading?: DraftReading
   analysisId?: string
@@ -61,6 +87,11 @@ type LocalChapter = {
 }
 
 // 字段顺序由服务端序列化决定，数组内容和条目次序仍参与比较。
+function uniqueExcerpt(text: string, excerpt: string) {
+  const start = text.indexOf(excerpt)
+  return start >= 0 && start === text.lastIndexOf(excerpt)
+}
+
 function sameClassifications(left: SourceClassification[], right: SourceClassification[]) {
   return left.length === right.length && left.every((row, index) => {
     const other = right[index]
@@ -83,10 +114,18 @@ function sameAnalysisSource(original: ChapterRead | undefined, latest: ChapterRe
   return original && source(original) === source(latest)
 }
 
-function readChapterDraft(key: string): LocalChapter | undefined {
+type DraftReadIssue = 'unavailable' | 'damaged'
+
+function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) => void): LocalChapter | undefined {
+  let value: string | null
+  try { value = localStorage.getItem(key) }
+  catch { warn?.('unavailable'); return }
+  if (value === null) return
   try {
-    const draft = JSON.parse(localStorage.getItem(key) ?? 'null')
+    const draft = JSON.parse(value)
     if (typeof draft?.title === 'string' && typeof draft.raw === 'string' && typeof draft.condensed === 'string'
+      && (draft.idea === undefined || typeof draft.idea === 'string')
+      && (draft.fromIdea === undefined || typeof draft.fromIdea === 'boolean')
       && (draft.identities === undefined || (Array.isArray(draft.identities)
         && draft.identities.every((item: SourceIdentity) => typeof item?.id === 'string'
           && typeof item.name === 'string' && typeof item.excerpt === 'string'
@@ -98,18 +137,31 @@ function readChapterDraft(key: string): LocalChapter | undefined {
           && Array.isArray(item.keep) && Array.isArray(item.exclude))))
       && Array.isArray(draft.notes) && draft.notes.every((note: SourceExplanation) =>
         typeof note?.id === 'string' && typeof note.text === 'string' && typeof note.source_version === 'string')) {
+      const review = draft.review
+      if (review && (!Array.isArray(review.report?.issues)
+        || !review.report.issues.every((issue: { description: string }) => typeof issue?.description === 'string')
+        || ![review.decisions, review.intent].every(map => map && typeof map === 'object'
+          && Object.values(map).every(value => typeof value === 'string')))) delete draft.review
       return draft
     }
-  } catch { /* 缺失或损坏的暂存不能阻止打开正式章节。 */ }
+  } catch { /* 解析失败与字段损坏使用同一提示。 */ }
+  warn?.('damaged')
 }
 
-function newChapterDrafts(prefix: string) {
+function newChapterDrafts(prefix: string, warn: (reason: DraftReadIssue) => void) {
   try {
-    return Object.keys(localStorage).filter(key => key.startsWith(prefix)).flatMap(key => {
-      const draft = readChapterDraft(key)
-      return draft ? [{ key, name: (draft.title.trim() || draft.raw.trim()).slice(0, 32) }] : []
+    const drafts = Object.keys(localStorage).filter(key => key.startsWith(prefix)).flatMap(key => {
+      const draft = readChapterDraft(key, warn)
+      if (!draft) return []
+      const preview = draft.raw.trim() || draft.idea?.trim() || ''
+      return [{ key, name: (draft.title.trim() || preview).slice(0, 32), preview: preview.slice(0, 16) }]
     })
-  } catch { return [] }
+    const counts = new Map<string, number>()
+    for (const { name } of drafts) counts.set(name, (counts.get(name) ?? 0) + 1)
+    return drafts.map(({ key, name, preview }) => ({
+      key, name: counts.get(name) === 1 ? name : [name, preview, key.slice(-6)].filter(Boolean).join(' · '),
+    }))
+  } catch { warn('unavailable'); return [] }
 }
 
 type EditorPane = 'body' | 'explanations'
@@ -135,6 +187,8 @@ type ChapterEditorProps = {
   open: boolean
   onClose: () => void
   chapterId?: string
+  newDraft?: string
+  sourceTask?: string
   projectId: string
   onSaved?: (next: { title?: string; rawText?: string; condensedText?: string }) => void
   onReviewCanvases?: () => void
@@ -143,7 +197,12 @@ type ChapterEditorProps = {
 
 export function ChapterRawTextEditorDrawer(props: ChapterEditorProps) {
   const prefix = 'jellyfish:chapter:' + encodeURIComponent(props.projectId) + ':'
-  const [draftKey, setDraftKey] = useState(() => prefix + (props.chapterId ? 'edit:' + props.chapterId : 'new:' + crypto.randomUUID()))
+  const [draftKey, setDraftKey] = useState(() => prefix + (props.chapterId ? 'edit:' + props.chapterId : 'new:' + (props.newDraft ?? crypto.randomUUID())))
+  const uiText = useUiText()
+  if (props.newDraft && !readChapterDraft(draftKey)) {
+    return <Alert type="warning" message={uiText("本机找不到原新建稿，可能已创建或清除")}
+      action={<Button onClick={props.onClose}>{uiText("返回章节列表")}</Button>} />
+  }
   return <ChapterWindow key={draftKey} {...props} prefix={prefix} draftKey={draftKey} setDraftKey={setDraftKey} />
 }
 
@@ -157,12 +216,18 @@ function ChapterWindow(props: ChapterWindowProps) {
 }
 
 function ChapterEditor({
-  open, onClose, chapterId, projectId, onSaved, onCreate, onReviewCanvases,
+  open, onClose, chapterId, projectId, sourceTask, onSaved, onCreate, onReviewCanvases,
   prefix, draftKey, setDraftKey, ownership,
 }: ChapterWindowProps & { ownership: CanvasEditOwnership }) {
   const uiText = useUiText()
   const creating = !!onCreate
-  const [local] = useState(() => readChapterDraft(draftKey))
+  const [{ local, available, warning }] = useState(() => {
+    let warning: DraftReadIssue | undefined
+    const warn = (reason: DraftReadIssue) => { warning = reason }
+    const local = readChapterDraft(draftKey, warn)
+    const available = creating ? newChapterDrafts(prefix + 'new:', warn) : []
+    return { local, available, warning }
+  })
   // 旧编辑器的异步回执即使在本窗口再次接管后到达，也不能操作新会话。
   const mounted = useRef(false)
   useLayoutEffect(() => {
@@ -170,9 +235,10 @@ function ChapterEditor({
     return () => { mounted.current = false }
   }, [])
   const canWrite = useCallback(() => mounted.current && ownership.editable && ownership.canEdit(), [ownership])
-  const [available] = useState(() => creating ? newChapterDrafts(prefix + 'new:') : [])
   const stored = useRef(!!local)
   const [protectedLocally, setProtectedLocally] = useState(false)
+  const [storageError, setStorageError] = useState("")
+  const [reviewExit, setReviewExit] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const consistencyTaskCopy = TASK_COPY.consistencyCheck
   const simplifyTaskCopy = TASK_COPY.scriptSimplify
@@ -189,23 +255,33 @@ function ChapterEditor({
   const [optimizingScript, setOptimizingScript] = useState(false)
   const [restore, setRestore] = useState(local?.restore)
   const [records, setRecords] = useState<ChapterRecord[]>()
-  const [selected, setSelected] = useState<ChapterRecord>()
-  const [historyError, setHistoryError] = useState('')
+  const [recordId, setRecordId] = useState<number>()
+  const selected = records?.find(item => item.id === recordId)
+  const [locateHistory, setLocateHistory] = useState(false)
+  const [historyError, setHistoryError] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   useEffect(() => {
-    if (!historyOpen || !chapterId) return
+    if (!historyOpen || !chapterId) {
+      setRecords(undefined)
+      setRecordId(undefined)
+      return
+    }
     let active = true
     setRecords(undefined)
-    setSelected(undefined)
-    setHistoryError('')
+    setHistoryError(false)
+    // 列表打开后章节可能已删除。比较时重新读取本章，禁止沿用列表里的旧快照。
     StudioChaptersService.chapterHistory({ chapterId })
-      .then(({ data }) => { if (active) setRecords(data ?? []) })
-      .catch(error => { if (active) setHistoryError(apiErrorMessage(error)) })
+      .then(({ data }) => {
+        if (!active) return
+        if (recordId !== undefined && !data?.some(item => item.id === recordId)) setHistoryError(true)
+        else setRecords(data ?? [])
+      })
+      .catch(() => { if (active) setHistoryError(true) })
     return () => { active = false }
-  }, [historyOpen, chapterId])
+  }, [historyOpen, chapterId, recordId])
   const [simplifyOpen, setSimplifyOpen] = useState(false)
   const [readingSimplify, setReadingSimplify] = useState(false)
-  const [simplifyResult, setSimplifyResult] = useState<{ source?: string; sourceVersion?: string; resumed?: boolean } | undefined>(creating && local?.condensed ? {} : undefined)
+  const [simplifyResult, setSimplifyResult] = useState<{ source?: string; sourceVersion?: string; resumed?: boolean; summary?: string } | undefined>(creating && local?.condensed ? {} : undefined)
   const simplifyTrigger = useRef<HTMLButtonElement>(null)
   const simplifyInput = useRef<{ taskId: string; source: string }>()
   const simplifySessionKey = chapterId ? `jellyfish:simplification:${projectId}:${chapterId}` : undefined
@@ -213,23 +289,40 @@ function ChapterEditor({
   const appliedSimplify = useRef(false)
   const simplifySubmitting = useRef(false)
   const pendingSourceRequests = useRef<Partial<Record<'check' | 'repair', { input: string; id: string }>>>({})
+  const [receipts, setReceipts] = useState<SourceReceipts>(local?.receipts ?? {})
+  const [targetCandidate, setTargetCandidate] = useState<string>()
+  const [historicalTask, setHistoricalTask] = useState<string>()
   const [checkOpen, setCheckOpen] = useState(false)
+  const [params] = useSearchParams()
+  const issueNumber = params.get('sourceIssue')
   const [sourceTaskError, setSourceTaskError] = useState('')
   const [showRepairPreview, setShowRepairPreview] = useState(false)
   const checkTrigger = useRef<HTMLButtonElement>(null)
   const checkContent = useRef<HTMLDivElement>(null)
-  const focusSourceAfterCheck = useRef(false)
+  const issueLocation = useRef<SourceSpan>()
+  const focusSourceAfterReplace = useRef(false)
+  const [idea, setIdea] = useState(creating ? local?.idea ?? '' : '')
+  const [fromIdea, setFromIdea] = useState(creating && local?.fromIdea === true)
+  const [confirmCreation, setConfirmCreation] = useState(false)
+  const draftId = draftKey.slice((prefix + 'new:').length)
+  const target = creating ? { project_id: projectId, draft_id: draftId } : { chapter_id: chapterId }
+  const generation = useIdeaGeneration(open && creating, projectId, draftId, local?.ideaWork)
+  const ideaWork = generation.work
+  const hasIdea = !!(idea.trim() || ideaWork.suggestion || ideaWork.candidates?.length || ideaWork.pending)
+  const ideaWarning = hasIdea
+    ? uiText('创建后会清除本机创意、建议和候选稿。只有写入章节原文的文字会保存为正文。')
+    : undefined
   const [chapterTitle, setChapterTitle] = useState(local?.title ?? '')
   const [savedTitle, setSavedTitle] = useState('')
   const [canvasCount, setCanvasCount] = useState<number>()
   const [loadError, setLoadError] = useState('')
   const [saveError, setSaveError] = useState('')
   const [retry, setRetry] = useState(0)
-  const [confirmRaw, setConfirmRaw] = useState<string>()
+  const [confirmRaw, setConfirmRaw] = useState<{ raw: string; sourceOnly: boolean }>()
   const [needsReview, setNeedsReview] = useState(false)
 
-  const [understanding, setUnderstanding] = useState(false)
-  const [pane, setPane] = useState<EditorPane>('body')
+  const [understanding, setUnderstanding] = useState(local?.understanding === true)
+  const [pane, setPane] = useState<EditorPane>(local?.pane === 'explanations' ? 'explanations' : 'body')
   const layout = useRef<HTMLDivElement>(null)
   const [drawerBody, setDrawerBody] = useState<HTMLElement | null>(null)
   const [textFields, setTextFields] = useState<HTMLDivElement | null>(null)
@@ -239,6 +332,7 @@ function ChapterEditor({
   useLayoutEffect(() => {
     if (!drawerBody || !textFields) return
     const frame = drawerBody.parentElement
+    let previousTop: number | undefined
     const fitTextToDrawer = () => {
       const gutter = `${drawerBody.offsetWidth - drawerBody.clientWidth}px`
       if (frame && frame.style.getPropertyValue('--chapter-scrollbar-width') !== gutter) {
@@ -255,11 +349,17 @@ function ChapterEditor({
       const cardPadding = card ? parseFloat(getComputedStyle(card).paddingBottom) : 0
       // Measure in the drawer's content coordinates so scrolling does not resize the editor.
       const fieldTop = field.getBoundingClientRect().top - drawerBody.getBoundingClientRect().top + drawerBody.scrollTop
+      // A late candidate can expand the controls above an active writing session.
+      const writing = fromIdea && field.contains(document.activeElement)
+      const shift = writing && previousTop !== undefined ? fieldTop - previousTop : 0
+      previousTop = fieldTop
       const budget = drawerBody.clientHeight - bottomPadding - fieldTop - statsSpace - bottomGap - cardPadding
+        + (writing ? drawerBody.scrollTop + shift : 0)
       const cap = `${Math.max(0, Math.floor(budget))}px`
       if (textFields.style.getPropertyValue('--chapter-text-budget') !== cap) {
         textFields.style.setProperty('--chapter-text-budget', cap)
       }
+      if (shift) drawerBody.scrollTop += shift
     }
     let nextFrame = 0
     const observer = new ResizeObserver(() => {
@@ -276,7 +376,7 @@ function ChapterEditor({
       cancelAnimationFrame(nextFrame)
       observer.disconnect()
     }
-  }, [drawerBody, textFields, pane, understanding])
+  }, [drawerBody, textFields, pane, understanding, fromIdea])
   const readingPositions = useRef<Partial<Record<EditorPane, number>>>({})
   const pendingScroll = useRef<number>()
   const switchPane = (nextPane: EditorPane) => {
@@ -304,15 +404,19 @@ function ChapterEditor({
   const [selectingFor, setSelectingFor] = useState<string>()
   const [selectionTarget, setSelectionTarget] = useState<{ span?: SourceSpan; fromStart: boolean }>()
   const [rawSelection, setRawSelection] = useState<{ span: SourceSpan; whole: boolean; source: string }>()
+  const [locationTrigger, setLocationTrigger] = useState<HTMLButtonElement>()
+  const returnToLocation = useRef<HTMLButtonElement>()
   const reselectReturn = useRef<string>()
   useLayoutEffect(() => {
+    returnToLocation.current?.focus()
+    returnToLocation.current = undefined
     const id = reselectReturn.current
     if (!id) return
     const trigger = layout.current?.querySelector<HTMLButtonElement>(`[data-reselect-id="${CSS.escape(id)}"]`)
     const target = trigger?.disabled ? layout.current?.querySelector<HTMLElement>('.chapter-explanation-heading h2') : trigger
     target?.focus()
     reselectReturn.current = undefined
-  }, [selectingFor, pane])
+  }, [selectingFor, pane, locationTrigger])
   const rawInput = useRef<ComponentRef<typeof Input.TextArea>>(null)
   const [rawText, setRawText] = useState(local?.raw ?? '')
   const [condensedText, setCondensedText] = useState(local?.condensed ?? '')
@@ -380,6 +484,7 @@ function ChapterEditor({
     setRawSelection(undefined)
     setExplanations(items => [...items, { id, ...explanationBinding(span), text: '' }])
     focusExplanation.current = true
+    setLocationTrigger(undefined)
     setExpandedExplanation(id)
     setEditingExplanation(id)
     switchPane('explanations')
@@ -448,12 +553,20 @@ function ChapterEditor({
   const [rawVersion, setRawVersion] = useState('')
   const [reviewVersion, setReviewVersion] = useState('')
   const [explanationVersion, setExplanationVersion] = useState('')
-  const [decisions, setDecisions] = useState<Record<number, string>>({})
-  const [intent, setIntent] = useState<Record<number, string>>({})
+  const [decisions, setDecisions] = useState<Record<number, string>>(local?.review?.decisions ?? {})
+  // 解释草稿和修复意见独立保存。旧暂存按当时所选性质还原，不能把解释当作修复授权。
+  const opinionKey = (index: number) => decisions[index] === 'explain' ? `explain:${index}` : `repair:${index}`
+  const [intent, setIntent] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(local?.review?.intent ?? {}).map(([key, value]) =>
+      [key.includes(':') ? key : opinionKey(Number(key)), value])))
   const repairInstructions = JSON.stringify(Object.entries(decisions).filter(([, decision]) => decision === "repair")
-    .map(([index]) => [index, intent[Number(index)] ?? ""]))
-  const requestedInstructions = useRef<string | undefined>(undefined)
-  const [repairPreview, setRepairPreview] = useState<{ instructions?: string; text: string; source: string; explanationVersion?: string; policyVersion?: number; reviewVersion?: string }>()
+    .map(([index]) => [index, intent[opinionKey(Number(index))] ?? ""]))
+  const latestRepair = local?.receipts?.pendingRepair ?? local?.receipts?.repair
+  const [viewValid, setViewValid] = useState(false)
+  const repairRequestId = useRef(latestRepair?.requestId)
+  const [rejectedRepair, setRejectedRepair] = useState<{ source: string; text: string; selectedRanges: SourceSpan[]; rejected: true }>()
+  const requestedInstructions = useRef(latestRepair?.instructions)
+  const [repairPreview, setRepairPreview] = useState<{ taskId: string; rejected?: false; instructions?: string; text: string; source: string; explanationVersion?: string; policyVersion?: number; reviewVersion?: string }>()
   useEffect(() => {
     let active = true
     setRawVersion(''); setExplanationVersion('')
@@ -476,7 +589,10 @@ function ChapterEditor({
     })
     return () => { active = false }
   }, [rawText, explanations])
-  const [consistencyResult, setConsistencyResult] = useState<ScriptConsistencyCheckResult | null>(null)
+  const pendingCheck = useRef(local?.receipts?.pendingCheck)
+  const [checkBasis, setCheckBasis] = useState(local?.review?.basis)
+  const [reportId, setReportId] = useState(local?.review?.taskId)
+  const [consistencyResult, setConsistencyResult] = useState<ScriptConsistencyCheckResult | null>(local?.review?.report ?? null)
 
   const [readingConsistency, setReadingConsistency] = useState(false)
   const applyConsistencyTaskResult = useCallback(async (taskId: string) => {
@@ -491,8 +607,12 @@ function ChapterEditor({
           message.error(uiText("读取一致性检查结果失败"))
           return
         }
+        setCheckBasis(pendingCheck.current?.taskId === taskId ? pendingCheck.current : undefined)
+        setReceipts(old => ({ ...old, check: taskId, pendingCheck: undefined, repair: undefined, pendingRepair: undefined, rejection: undefined }))
+        setReportId(taskId)
         setConsistencyResult(result)
         setRepairPreview(undefined)
+        setRejectedRepair(undefined)
         setShowRepairPreview(false)
         setDecisions({}); setIntent({})
         if (result.has_issues) {
@@ -509,8 +629,13 @@ function ChapterEditor({
         setSourceTaskError(uiText("读取一致性检查结果失败"))
         message.error(uiText("读取一致性检查结果失败"))
       },
+    }).then(data => {
+      if (data?.status === 'cancelled' || data?.status === 'failed') {
+        setReceipts(old => old.check === taskId
+          ? { ...old, check: reportId, pendingCheck: undefined } : old)
+      }
     }).finally(() => setReadingConsistency(false))
-  }, [uiText])
+  }, [uiText, reportId])
 
   const applySimplifyResult = useCallback(async (taskId: string) => {
     const source = simplifyInput.current?.taskId === taskId ? simplifyInput.current.source : null
@@ -520,17 +645,20 @@ function ChapterEditor({
       readErrorMessage: uiText("读取智能精简结果失败"),
       failedFallbackMessage: uiText("智能精简失败"),
       onSucceeded: (resultValue, data) => {
-        const result = resultValue as { simplified_script_text?: unknown } | null
+        const result = resultValue as { simplified_script_text?: unknown; simplification_summary?: unknown } | null
         const simplified = typeof result?.simplified_script_text === 'string' ? result.simplified_script_text.trim() : ''
         if (!simplified) {
           message.error(uiText("智能精简失败：未返回有效内容"))
           return
         }
+        setReceipts(old => old.simplify?.id === taskId
+          ? { ...old, simplify: { ...old.simplify, pending: false } } : old)
         appliedSimplify.current = true
         setCondensedText(simplified)
         const version = data.metadata?.source_version
-        setSimplifyResult(source !== null ? { source } : typeof version === 'string'
-          ? { sourceVersion: version } : { resumed: true })
+        const summary = typeof result?.simplification_summary === 'string' ? result.simplification_summary.trim() : undefined
+        setSimplifyResult(source !== null ? { source, summary } : typeof version === 'string'
+          ? { sourceVersion: version, summary } : { resumed: true, summary })
         message.success(uiText("智能精简完成"))
       },
       onFailed: (errorMessage) => {
@@ -543,38 +671,67 @@ function ChapterEditor({
     setReadingSimplify(false)
   }, [uiText])
 
+  const readRejection = useCallback(async (taskId: string, requestId: string) => {
+    const { data } = await TextService.readRejectedRepair({ taskId, projectId, requestId, ...(chapterId ? { chapterId } : { draftId }) })
+    if (!data?.source_text || !data.rejected_text || data.rejection_reason !== 'outside_selection' || !data.selected_ranges?.length || data.applicable !== false) {
+      throw new Error('repair_comparison_unavailable')
+    }
+    return { source: data.source_text, text: data.rejected_text, selectedRanges: data.selected_ranges, rejected: true as const }
+  }, [chapterId, draftId, projectId])
   const [readingOptimize, setReadingOptimize] = useState(false)
   const applyOptimizeResult = useCallback(async (taskId: string) => {
     setReadingOptimize(true)
     await handleTaskResultSafely(taskId, {
-      readErrorMessage: uiText("读取一键优化结果失败"),
+      readErrorMessage: uiText("无法读取完整修复稿，建议未应用。请返回原检查报告核对。"),
       failedFallbackMessage: uiText("一键优化失败"),
-      onSucceeded: (resultValue) => {
+      onSucceeded: async (resultValue) => {
         const result = resultValue as Record<string, any>
+        if (result?.applicable === false || result?.rejection_reason) {
+          const requestId = repairRequestId.current
+          if (!requestId || result.rejection_reason !== 'outside_selection') {
+            throw new Error('repair_comparison_unavailable')
+          }
+          setRejectedRepair(await readRejection(taskId, requestId))
+          setViewValid(false)
+          // 只保存查看凭据，拒绝回执不能替换可应用稿的依据。兼容旧暂存把拒绝回执放在 repair 的情况。
+          setReceipts(old => ({ ...old, pendingRepair: undefined,
+            repair: old.repair?.id === taskId ? undefined : old.repair, rejection: { id: taskId, requestId } }))
+          setShowRepairPreview(true)
+          return
+        }
         const optimized = String(result?.optimized_script_text ?? '')
         if (!optimized.trim()) {
           setSourceTaskError(uiText("一键优化失败：未返回有效内容"))
           message.error(uiText("一键优化失败：未返回有效内容"))
           return
         }
-        setShowRepairPreview(true)
-        setRepairPreview({ instructions: requestedInstructions.current, text: optimized, source: String(result?.source_text ?? ''), explanationVersion: result?.explanation_version, policyVersion: result?.policy_version, reviewVersion: result?.review_version })
+        if (taskId !== local?.receipts?.repair?.id || taskId === sourceTask) setShowRepairPreview(true)
+        if (taskId !== local?.receipts?.repair?.id) {
+          setReceipts(old => old.pendingRepair?.id === taskId
+            ? { ...old, repair: old.pendingRepair, pendingRepair: undefined } : old)
+          setViewValid(true)
+        }
+        setRepairPreview({ taskId, instructions: requestedInstructions.current, text: optimized, source: String(result?.source_text ?? ''), explanationVersion: result?.explanation_version, policyVersion: result?.policy_version, reviewVersion: result?.review_version })
       },
       onFailed: (errorMessage) => {
         setSourceTaskError(errorMessage)
         message.error(errorMessage)
       },
       onReadError: () => {
-        setSourceTaskError(uiText("读取一键优化结果失败"))
-        message.error(uiText("读取一键优化结果失败"))
+        setSourceTaskError(uiText("无法读取完整修复稿，建议未应用。请返回原检查报告核对。"))
+        message.error(uiText("无法读取完整修复稿，建议未应用。请返回原检查报告核对。"))
       },
+    }).then(data => {
+      if (data?.status === 'failed' || data?.status === 'cancelled') {
+        setReceipts(old => old.pendingRepair?.id === taskId ? { ...old, pendingRepair: undefined } : old)
+      }
     }).finally(() => setReadingOptimize(false))
-  }, [uiText])
+  }, [uiText, readRejection, local, sourceTask])
 
   const { task: consistencyTask, settledTask: consistencySettledTask, trackTaskData: trackConsistencyTaskData, applyCancelData: applyConsistencyCancelData } = useCancelableRelationTask({
     enabled: open,
-    relationType: CONSISTENCY_CHECK_RELATION_TYPE,
-    relationEntityId: chapterId,
+    relationType: creating ? 'text_consistency_check' : CONSISTENCY_CHECK_RELATION_TYPE,
+    relationEntityId: chapterId ?? draftId,
     onTaskSettled: applyConsistencyTaskResult,
   })
 
@@ -676,6 +833,7 @@ function ChapterEditor({
   }
   const pendingCancel = useRef<{ taskId: string; result: Promise<boolean> }>()
   const cancelAnalysis = async () => {
+    if (!canWrite()) return false
     if (!analysis.task || analysis.task.cancelRequested) return true
     const { taskId } = analysis.task
     if (pendingCancel.current?.taskId === taskId) return pendingCancel.current.result
@@ -723,16 +881,16 @@ function ChapterEditor({
 
   const { task: simplifyTask, settledTask: simplifySettledTask, trackTaskData: trackSimplifyTaskData, applyCancelData: applySimplifyCancelData } = useCancelableRelationTask({
     enabled: open,
-    relationType: SCRIPT_SIMPLIFICATION_RELATION_TYPE,
+    relationType: creating ? 'text_simplification' : SCRIPT_SIMPLIFICATION_RELATION_TYPE,
     streamEvents: true,
-    relationEntityId: chapterId,
+    relationEntityId: chapterId ?? draftId,
     onTaskSettled: applySimplifyResult,
   })
 
   const { task: optimizeTask, settledTask: optimizeSettledTask, trackTaskData: trackOptimizeTaskData, applyCancelData: applyOptimizeCancelData } = useCancelableRelationTask({
     enabled: open,
-    relationType: SCRIPT_OPTIMIZATION_RELATION_TYPE,
-    relationEntityId: chapterId,
+    relationType: creating ? 'text_optimization' : SCRIPT_OPTIMIZATION_RELATION_TYPE,
+    relationEntityId: chapterId ?? draftId,
     onTaskSettled: applyOptimizeResult,
   })
   useTaskPageContext(
@@ -758,10 +916,13 @@ function ChapterEditor({
   const paragraphCount = useMemo(() => rawText.split(/\n\s*\n/).filter((p) => p.trim()).length, [rawText])
   const consistencyBusy = checkingConsistency || !!consistencyTask || readingConsistency
   const repairBusy = optimizingScript || !!optimizeTask || readingOptimize
+  // 只读窗口仍能聚焦并复制文字，持锁窗口沿用任务期间的禁用保护。
+  const textAccess = (locked: boolean) => ownership.editable ? { disabled: locked } : { readOnly: true }
   const rawLocked = !ownership.editable || loading || !!loadError || consistencyBusy || repairBusy
   const simplifyBusy = extracting || !!simplifyTask || readingSimplify
   const simplifyCanRunAgain = simplifySettledTask?.status === 'failed' || simplifySettledTask?.status === 'cancelled'
-  const actionsLoading = rawLocked || simplifyBusy || saving
+  const [applyingRepair, setApplyingRepair] = useState(false)
+  const actionsLoading = applyingRepair || rawLocked || simplifyBusy || saving
   const sourceChangedSinceSimplify = simplifyResult?.source !== undefined ? simplifyResult.source !== rawText
     : !!(simplifyResult?.sourceVersion && rawVersion && simplifyResult.sourceVersion !== rawVersion)
   const confirmSimplifyReplace = sourceChangedSinceSimplify || !!simplifyResult?.resumed || !!(simplifyResult?.sourceVersion && !rawVersion)
@@ -770,19 +931,100 @@ function ChapterEditor({
     return Array.isArray(list) ? list : []
   }, [consistencyResult])
 
-  const reportOutdated = !!consistencyResult && (consistencyResult.check_scope !== 'source_consistency'
+  const reportOutdated = !!consistencyResult && (!reportId || consistencyResult.check_scope !== 'source_consistency'
     || consistencyResult.review_version !== reviewVersion || consistencyResult.policy_version !== SOURCE_POLICY_VERSION
     || consistencyResult.source_version !== rawVersion || consistencyResult.explanation_version !== explanationVersion)
-  const repairOutdated = !!repairPreview && (reportOutdated || !repairPreview.source || repairPreview.instructions !== repairInstructions || repairPreview.reviewVersion !== reviewVersion
+  const reviewOnly = reportOutdated ? [] : explanations.filter(item =>
+    item.source_version !== rawVersion || item.policy_version !== SOURCE_POLICY_VERSION)
+  const repairOutdated = !!repairPreview && (!consistencyResult || receipts.repair?.id !== repairPreview.taskId
+    || receipts.repair.instructions !== repairInstructions || reportOutdated || !repairPreview.source || repairPreview.instructions !== repairInstructions || repairPreview.reviewVersion !== reviewVersion
     || repairPreview.policyVersion !== SOURCE_POLICY_VERSION || repairPreview.source !== rawText
     || repairPreview.explanationVersion !== explanationVersion)
-  const confirmRecheck = !!repairPreview || Object.keys(decisions).length > 0 || Object.values(intent).some(value => value.trim())
-  const displayedRepair = showRepairPreview || !consistencyResult ? repairPreview : undefined
+  const preview = viewValid && repairPreview ? repairPreview : rejectedRepair ?? repairPreview
+  const displayedRepair = showRepairPreview || !consistencyResult ? preview : undefined
   const showingRepair = !!displayedRepair
-  const hasCheckResult = !!consistencyResult || !!repairPreview
+  const hasCheckResult = !!consistencyResult || !!repairPreview || !!rejectedRepair
 
+  // 回执读取期间关闭核对、切换目标或修改依据，均使本次应用失效。
+  const applyingTask = useRef<symbol>()
   useLayoutEffect(() => {
-    if (open && checkOpen) checkContent.current?.focus({ preventScroll: true })
+    applyingTask.current = undefined
+    setApplyingRepair(false)
+  }, [open, checkOpen, displayedRepair, repairOutdated, chapterId, projectId, draftId, conflict, pending, rawLocked, saving])
+
+  const replaceRawDraft = (text: string) => {
+    focusSourceAfterReplace.current = true
+    // 通过原生编辑操作触发同一次 onChange，让浏览器保留整稿撤销和重做。
+    const input = rawInput.current?.resizableTextArea?.textArea
+    input?.focus({ preventScroll: true })
+    input?.select()
+    if (!input || document.activeElement !== input || !document.execCommand('insertText', false, text)) {
+      editRaw(text)
+    }
+  }
+
+  const applyRepair = async () => {
+    if (!displayedRepair || displayedRepair.rejected || actionsLoading || repairOutdated
+      || conflict || pending || applyingTask.current || !canWrite()) return
+    const { taskId } = displayedRepair
+    const attempt = Symbol()
+    applyingTask.current = attempt
+    setApplyingRepair(true)
+    setSourceTaskError('')
+    try {
+      const [{ data }, chapter] = await Promise.all([
+        FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId }),
+        chapterId ? StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId }) : undefined,
+      ])
+      if (applyingTask.current !== attempt || !canWrite()) return
+      if (chapterId) {
+        const current = chapter?.data
+        if (!current || current.id !== chapterId || current.project_id !== projectId) throw new Error('invalid_chapter')
+        if (current.basis_version !== base?.basis_version) {
+          setConflict(current)
+          setSourceTaskError(uiText("正式章节已更新"))
+          return
+        }
+      }
+      const result = data?.result
+      if (!data || data.task_id !== taskId || data.operation_key !== 'script_optimize' || data.status !== 'succeeded'
+        || (chapterId ? data.metadata?.chapter_id !== chapterId
+          : data.metadata?.draft_id !== draftId || data.metadata?.project_id !== projectId)
+        || !result || result.applicable === false || result.rejection_reason
+        || result.source_text !== rawText || result.optimized_script_text !== displayedRepair.text
+        || result.review_version !== reviewVersion || result.explanation_version !== explanationVersion
+        || result.policy_version !== SOURCE_POLICY_VERSION) throw new Error('invalid_repair')
+      setReceipts(old => ({ ...old, repair: undefined }))
+      flushSync(() => {
+        setRepairPreview(undefined)
+        setUnderstanding(false)
+        switchPane('body')
+        setCheckOpen(false)
+      })
+      replaceRawDraft(displayedRepair.text)
+    } catch {
+      if (applyingTask.current === attempt) setSourceTaskError(uiText("无法核实修复任务，建议未应用"))
+    } finally {
+      if (applyingTask.current === attempt) {
+        applyingTask.current = undefined
+        setApplyingRepair(false)
+      }
+    }
+  }
+
+  // 两份内容共用弹窗滚动容器，分别记住位置；保留长文对照自身的变化索引和两栏滚动。
+  const checkScroll = useRef({ report: 0, preview: 0 })
+  useLayoutEffect(() => {
+    if (!open || !checkOpen) return
+    const content = checkContent.current
+    const body = content?.closest('.ant-modal-body')
+    if (!body) return
+    const key = showingRepair ? 'preview' : 'report'
+    body.scrollTop = checkScroll.current[key]
+    const remember = () => { checkScroll.current[key] = body.scrollTop }
+    body.addEventListener('scroll', remember)
+    content?.focus({ preventScroll: true })
+    return () => body.removeEventListener('scroll', remember)
   }, [open, checkOpen, showingRepair])
 
   useLayoutEffect(() => {
@@ -793,6 +1035,84 @@ function ChapterEditor({
       content?.focus({ preventScroll: true })
     }
   }, [open, checkOpen, actionsLoading])
+
+  // 选段按原文版本和 Unicode 码点定位。只在进入时定位一次，避免改稿时抢回光标。
+  const located = useRef<string>()
+  useEffect(() => {
+    if (!open || loading || loadError || !rawVersion || sourceTask || !drawerBody) return
+    const from = params.get('sourceStart'), to = params.get('sourceEnd')
+    if (from === null && to === null) return
+    const key = params.toString()
+    if (located.current === key) return
+    located.current = key
+    const start = Number(from), end = Number(to)
+    if (params.get('sourceVersion') !== rawVersion || !from || !to || !Number.isInteger(start)
+      || !Number.isInteger(end) || start < 0 || start >= end || end > Array.from(rawText).length) {
+      setSourceTaskError(uiText('原文已变更或选段无效，请返回章节列表'))
+      return
+    }
+    setUnderstanding(false)
+    setPane('body')
+    setSelectionTarget({ span: { start, end }, fromStart: false })
+  }, [params, sourceTask, open, loading, loadError, rawVersion, rawText, drawerBody, uiText])
+
+  // 只接续本机受理的操作。历史回跳须先核实归属，不把旧结果写入现稿。
+  useEffect(() => {
+    if (!open || loading || loadError) return
+    let live = true
+    const saved = local?.receipts
+    const resume = async (taskId: string) => {
+      const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
+      if (!live) return
+      if (!data || (chapterId ? data.metadata?.chapter_id !== chapterId
+        : data.metadata?.draft_id !== draftId || data.metadata?.project_id !== projectId)) throw new Error()
+      const directed = taskId === sourceTask
+      if (directed) { setUnderstanding(false); setPane('body') }
+      const terminal = !isActiveTaskStatus(data.status)
+      const success = data.status === 'succeeded'
+      if (data.operation_key === 'script_consistency' && saved?.check === taskId) {
+        if (!local?.review || local.review.taskId !== taskId) trackConsistencyTaskData(data)
+        if (directed && issueNumber !== null && (!/^[1-9]\d*$/.test(issueNumber)
+          || !data.result?.issues?.[Number(issueNumber) - 1])) {
+          setSourceTaskError(uiText('指定问题已失效，请返回章节列表'))
+          return
+        }
+        if (directed && success) { setShowRepairPreview(false); setCheckOpen(true) }
+      } else if (data.operation_key === 'script_optimize' && saved?.rejection?.id === taskId) {
+        const rejected = await readRejection(taskId, saved.rejection.requestId)
+        if (!live) return
+        setRejectedRepair(rejected)
+        if (directed) { setViewValid(false); setShowRepairPreview(true); setCheckOpen(true) }
+      } else if (data.operation_key === 'script_optimize' && (saved?.pendingRepair ?? saved?.repair)?.id === taskId) {
+        trackOptimizeTaskData(data)
+        if (directed && success) setCheckOpen(true)
+      } else if (data.operation_key === 'script_simplify' && saved?.simplify?.id === taskId) {
+        if (saved.simplify.pending) {
+          simplifyInput.current = { taskId, source: saved.simplify.source }
+          trackSimplifyTaskData(data)
+        } else if (success) {
+          const summary = data.result?.simplification_summary
+          setSimplifyResult({ source: saved.simplify.source, summary: typeof summary === 'string' ? summary.trim() : undefined })
+        }
+        if (directed && success) setSimplifyOpen(true)
+      } else if (directed && success && data.operation_key === 'chapter_idea') {
+        if (local?.ideaWork?.candidates?.some(candidate => candidate.taskId === taskId)) setTargetCandidate(taskId)
+        else if (local?.ideaWork?.taskId !== taskId) setHistoricalTask(taskId)
+      } else if (directed && terminal && data.operation_key !== 'chapter_idea') {
+        setHistoricalTask(taskId)
+      }
+      if (directed && terminal && !success) {
+        const failedIdea = data.operation_key === 'chapter_idea' && data.status === 'failed'
+        setSourceTaskError(failedIdea ? uiText('候选稿生成失败') : data.error || uiText('任务已取消'))
+      }
+    }
+    const ids = new Set([sourceTask, saved?.check, saved?.pendingRepair?.id ?? saved?.repair?.id, saved?.rejection?.id, saved?.simplify?.id])
+    for (const id of ids) if (id) void resume(id).catch(() => {
+      if (live) setSourceTaskError(uiText('任务不可用或不属于当前稿，请返回章节列表'))
+    })
+    return () => { live = false }
+  }, [open, loading, loadError, local, sourceTask, issueNumber, chapterId, draftId, projectId, uiText,
+    readRejection, trackConsistencyTaskData, trackOptimizeTaskData, trackSimplifyTaskData])
 
   const trackAnalysis = analysis.setTrackedTask
   useEffect(() => {
@@ -809,7 +1129,11 @@ function ChapterEditor({
     if (!chapterId) {
       if (!local?.analysisId) return
       setLoading(true)
-      resume().then(task => { if (active && task) trackAnalysis(task) })
+      resume().then(task => {
+        if (!active || !task) return
+        trackAnalysis(task)
+        setLoadError('')
+      })
         .catch(error => { if (active) setLoadError(apiErrorMessage(error)) })
         .finally(() => { if (active) setLoading(false) })
       return () => { active = false }
@@ -863,7 +1187,7 @@ function ChapterEditor({
         setExplanations(local?.notes ?? data.source_explanations ?? []); setSavedExplanations(data.source_explanations ?? [])
         setSavedRawText(nextRaw)
         setSavedCondensedText(nextCondensed)
-        setPane('body')
+        setPane(local?.pane === 'explanations' ? 'explanations' : 'body')
       })
       .catch(cause => {
         if (active) setLoadError(apiErrorMessage(cause))
@@ -898,10 +1222,12 @@ function ChapterEditor({
         request: async () => {
           try {
             const response = await TextService.createTextSimplificationTask({
-              requestBody: { chapter_id: chapterId, request_id: request.requestId, script_text: request.source },
+              requestBody: { ...target, request_id: request.requestId, script_text: request.source },
             })
             if (response.data) {
-              simplifyInput.current = { taskId: response.data.task_id, source: request.source }
+              const id = response.data.task_id
+              setReceipts(old => ({ ...old, simplify: { id, pending: true, source: request.source } }))
+              simplifyInput.current = { taskId: id, source: request.source }
               rememberSimplification()
             } else rememberSimplification(request)
             return response
@@ -923,9 +1249,12 @@ function ChapterEditor({
 
   const replaceSourceWithSimplified = () => {
     if (actionsLoading || !condensedText.trim()) return
-    editRaw(condensedText)
-    switchPane('body')
-    setSimplifyOpen(false)
+    flushSync(() => {
+      setUnderstanding(false)
+      switchPane('body')
+      setSimplifyOpen(false)
+    })
+    replaceRawDraft(condensedText)
   }
 
   const sourceTaskRequest = (kind: 'check' | 'repair', input: object) => {
@@ -957,8 +1286,14 @@ function ChapterEditor({
       await executeAsyncTaskCreate({
         request: async () => {
           const response = await TextService.createTextConsistencyCheckTask({
-            requestBody: { ...input, chapter_id: chapterId, request_id: request.id },
+            requestBody: { ...input, ...target, request_id: request.id },
           })
+          const id = response.data?.task_id
+          if (id) {
+            const basis = { taskId: id, raw: rawText, notes: explanations }
+            pendingCheck.current = basis
+            setReceipts(old => ({ ...old, check: id, pendingCheck: basis }))
+          }
           if (response.data && pendingSourceRequests.current.check === request) delete pendingSourceRequests.current.check
           return response
         },
@@ -975,7 +1310,7 @@ function ChapterEditor({
   }
 
   const handleCancelConsistencyTask = async () => {
-    if (!consistencyTask?.taskId) return
+    if (!canWrite() || !consistencyTask?.taskId) return
     try {
       await executeTaskCancel({
         taskId: consistencyTask.taskId,
@@ -1009,22 +1344,25 @@ function ChapterEditor({
     if (reportOutdated) {
       message.warning(uiText("检查依据已变化或为旧版检查，请重新检查")); return
     }
-    if ((consistencyResult.issues ?? []).some((item, index) => decisions[index] === 'repair' && item.classification === 'ambiguity' && !intent[index]?.trim())) {
+    if ((consistencyResult.issues ?? []).some((item, index) => decisions[index] === 'repair' && item.classification === 'ambiguity' && !intent[opinionKey(index)]?.trim())) {
       message.info(uiText("请先明确所选歧义的处理意见，或将其设为暂不确定")); return
     }
-    const selected = (consistencyResult.issues ?? []).flatMap((item, index) => decisions[index] === 'repair' && item.target !== 'explanation' ? [{ ...item, resolution: 'repair' as const, instruction: intent[index] ?? '' }] : [])
+    const selected = (consistencyResult.issues ?? []).flatMap((item, index) => decisions[index] === 'repair' && item.target !== 'explanation' ? [{ ...item, resolution: 'repair' as const, instruction: intent[opinionKey(index)] ?? '' }] : [])
     if (!selected.length) { message.info(uiText("请先选择已确认的原文异常")); return }
     setSourceTaskError('')
     setOptimizingScript(true)
     try {
-      const input = { script_text: rawText, consistency: { ...consistencyResult, issues: selected }, source_explanations: explanations }
+      const input = { check_task_id: reportId, script_text: rawText, consistency: { ...consistencyResult, issues: selected }, source_explanations: explanations }
       requestedInstructions.current = repairInstructions
       const request = sourceTaskRequest('repair', input)
+      repairRequestId.current = request.id
       await executeAsyncTaskCreate({
         request: async () => {
           const response = await TextService.createTextOptimizationTask({
-            requestBody: { ...input, chapter_id: chapterId, request_id: request.id },
+            requestBody: { ...input, ...target, request_id: request.id },
           })
+          const id = response.data?.task_id
+          if (id) setReceipts(old => ({ ...old, pendingRepair: { id, instructions: repairInstructions, requestId: request.id } }))
           if (response.data && pendingSourceRequests.current.repair === request) delete pendingSourceRequests.current.repair
           return response
         },
@@ -1041,7 +1379,7 @@ function ChapterEditor({
   }
 
   const handleCancelSimplifyTask = async () => {
-    if (!simplifyTask?.taskId) return
+    if (!canWrite() || !simplifyTask?.taskId) return
     try {
       await executeTaskCancel({
         taskId: simplifyTask.taskId,
@@ -1057,7 +1395,7 @@ function ChapterEditor({
   }
 
   const handleCancelOptimizeTask = async () => {
-    if (!optimizeTask?.taskId) return
+    if (!canWrite() || !optimizeTask?.taskId) return
     try {
       await executeTaskCancel({
         taskId: optimizeTask.taskId,
@@ -1114,9 +1452,15 @@ function ChapterEditor({
     onCancel: optimizeTask ? () => void handleCancelOptimizeTask() : null,
   })
 
+  const readLatest = async (id: string) => {
+    const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId: id })
+    if (!data || data.project_id !== projectId) throw new Error(uiText("章节不存在或不属于当前项目"))
+    return data
+  }
+
   const createChapter = async (enter: boolean): Promise<boolean> => {
     if (!canWrite() || !onCreate || actionsLoading || analysisBusy) return false
-    if (!chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
+    if (!pending && !chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
     setSaving(true); setSaveError('')
     try {
       // 同一份新建稿始终对应同一章节，即使提交后页面意外关闭。
@@ -1124,16 +1468,22 @@ function ChapterEditor({
       let created = pending && (await StudioChaptersService.chapterSaveReceipt({
         chapterId: id, requestId: pending.requestId,
       })).data
-      let submitted = pending?.input
+      if (pending && !created) {
+        setPending(undefined)
+        setSaveError(uiText("未查到创建回执，请重新创建。"))
+        return false
+      }
       if (!created) {
-        let request = pending?.input === input && pending.index !== undefined ? pending : undefined
-        if (!request) {
-          const last = await StudioChaptersService.listChaptersApiV1StudioChaptersGet({
-            projectId, page: 1, pageSize: 1, order: 'index', isDesc: true,
-          })
-          if (!last.data) throw new Error(uiText("章节顺序读取失败，请重试"))
-          request = { input, requestId: crypto.randomUUID(), index: (last.data.items[0]?.index || 0) + 1 }
+        const project = await StudioProjectsService.getProjectApiV1StudioProjectsProjectIdGet({ projectId })
+        if (project.data?.id !== projectId) {
+          setSaveError(uiText("原项目不可用，请复制本机输入后返回项目列表。"))
+          return false
         }
+        const last = await StudioChaptersService.listChaptersApiV1StudioChaptersGet({
+          projectId, page: 1, pageSize: 1, order: 'index', isDesc: true,
+        })
+        if (!last.data) throw new Error(uiText("章节顺序读取失败，请重试"))
+        const request = { input, requestId: crypto.randomUUID(), index: (last.data.items[0]?.index || 0) + 1 }
         if (!canWrite()) return false
         const body: ChapterCreate = {
           title: chapterTitle.trim(), raw_text: rawText, condensed_text: condensedText,
@@ -1142,14 +1492,16 @@ function ChapterEditor({
           identity_changes: identityDraft && [identityDraft.change],
           draft_analysis: receipt,
           ...(receipt || classifications.length ? { source_classifications: classifications } : {}),
-          id, project_id: projectId, index: request.index!, request_id: request.requestId, summary: '', status: 'draft',
+          id, project_id: projectId, index: request.index, request_id: request.requestId, summary: '', status: 'draft',
         }
-        submitted = input
         flushSync(() => setPending(request))
         created = (await StudioChaptersService.createChapterApiV1StudioChaptersPost({ requestBody: body })).data
       }
       if (!created || !canWrite() || created.project_id !== projectId) return false
-      const continued = currentText.current !== submitted
+      // 回执记录提交当时的章节，核实期间可能已有后续正式修改。
+      const latest = pending ? await readLatest(id) : created
+      if (!canWrite()) return false
+      const continued = currentText.current !== (pending?.input ?? input) || latest.basis_version !== created.basis_version
       if (continued) {
         const [title, raw, condensed, items, notes, mentions] = JSON.parse(currentText.current)
         const key = prefix + 'edit:' + id
@@ -1157,11 +1509,15 @@ function ChapterEditor({
         localStorage.setItem(key, JSON.stringify({ base: created, title, raw, condensed, classifications: items, identities: mentions, notes }))
       }
       try { localStorage.removeItem(draftKey) } catch { message.warning(uiText("未能清除浏览器暂存")) }
-      onCreate(created, enter, continued)
+      onCreate(latest, enter, continued)
       return !continued
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status < 500) setPending(undefined)
-      setSaveError(apiErrorMessage(cause))
+      if (!pending && cause instanceof ApiError && cause.status < 500 && cause.status !== 408) {
+        setPending(request => request && { ...request, rejected: true })
+      }
+      if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
+        setSaveError(uiText("原项目不可用，请复制本机输入后返回项目列表。"))
+      } else setSaveError(apiErrorMessage(cause))
       return false
     } finally {
       setSaving(false)
@@ -1192,22 +1548,36 @@ function ChapterEditor({
   const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
   const checks = reviewItems({ reading: (receipt ? draftReading?.reading : (restore ?? base)?.understanding) ?? {}, identities, classifications })
-  const hasUnsavedChanges = !!identityDraft || !!receipt || !!(draftReading && analysisId) || !!restore || !!pending || identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
+  const sourceChanged = rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
+    || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
+  const remaining = [chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
+  const hasUnsavedChanges = hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
+  // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
+  const review = useMemo(() => consistencyResult
+    ? { taskId: reportId, basis: checkBasis, report: consistencyResult, decisions, intent } : undefined, [reportId, checkBasis, consistencyResult, decisions, intent])
+  const needsDraft = !!conflict || hasUnsavedChanges || !!review || !!receipts.check || !!receipts.simplify?.pending
   useLayoutEffect(() => {
-    if (loading || loadError || !open || !canWrite()) return
+    if (leaving || loading || loadError || !open || !canWrite()) return
     try {
-      if (hasUnsavedChanges) {
-        localStorage.setItem(draftKey, JSON.stringify({ identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
+      if (needsDraft) {
+        localStorage.setItem(draftKey, JSON.stringify({ understanding, pane, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
       } else if (stored.current) {
         localStorage.removeItem(draftKey)
       }
-      stored.current = hasUnsavedChanges
-      setProtectedLocally(hasUnsavedChanges)
-    } catch { setProtectedLocally(false) }
-  }, [canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+      stored.current = needsDraft
+      setProtectedLocally(needsDraft)
+      setStorageError("")
+    } catch (error) {
+      setProtectedLocally(false)
+      const reason = error instanceof DOMException && error.name === 'QuotaExceededError'
+        ? uiText("浏览器空间不足。") : uiText("浏览器暂存不可用。")
+      setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
+        : uiText("未能清除浏览器暂存"))
+    }
+  }, [leaving, uiText, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
-    ownership.handoff.current = async () => hasUnsavedChanges && !protectedLocally ? 'failed' : 'ready'
-  }, [ownership.handoff, hasUnsavedChanges, protectedLocally])
+    ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
+  }, [ownership.handoff, needsDraft, protectedLocally])
   const impact = rawChanged && !!canvasCount
     ? uiText("修改章节原文不会更新本章已有的 {{count}} 张画布。", { count: canvasCount })
     : undefined
@@ -1224,22 +1594,47 @@ function ChapterEditor({
     setClassifications(rows => keepInput ? reconcileClassifications(rows, data) : data.source_classifications ?? [])
   }
 
+  const saveStatus = saving ? uiText(creating ? '创建中' : '保存中')
+    : pending && !pending.rejected ? uiText('提交结果待核实')
+    : saveError || pending?.rejected ? uiText(creating ? '创建失败' : '保存失败')
+    : creating || hasUnsavedChanges || base?.understanding_unsaved ? uiText('未保存') : uiText('已保存')
+  const [stopForCreation, setStopForCreation] = useState<{ taskId: string; input: string }>()
+  // 取消请求并非终态。仅在原任务确认取消且稿件未再变化时延续用户的创建操作。
+  useEffect(() => {
+    if (!stopForCreation) return
+    if (!open || !canWrite() || stopForCreation.input !== input || actionsLoading) {
+      setStopForCreation(undefined)
+      return
+    }
+    if (analysisBusy) return
+    setStopForCreation(undefined)
+    if (analysis.settledTask?.taskId !== stopForCreation.taskId || analysis.settledTask.status !== 'cancelled') return
+    if (ideaWarning) setConfirmCreation(true)
+    else void createChapter(true)
+  }, [stopForCreation, open, canWrite, input, actionsLoading, analysisBusy, analysis.settledTask, ideaWarning, createChapter])
+
+  const createLabel = uiText(pending && !saving ? "核实创建结果" : "创建并继续")
   const saveLabel = uiText(pending && !saving ? "核实保存结果" : "保存")
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
-  const handleSave = async (confirmed = false): Promise<boolean> => {
+  const handleSave = async (confirmed = false, sourceOnly = false): Promise<boolean> => {
     if (!canWrite() || !chapterId || actionsLoading || canvasCount === undefined) return false
-    if (analysisBusy || conflict || !base) return false
+    if (analysisBusy || (conflict && !pending) || !base) return false
     if (!hasUnsavedChanges && !base.understanding_unsaved) return true
-    if (!chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
-    if (!pending && impact && !confirmed) { setConfirmRaw(rawText); return false }
+    if (!sourceOnly && !pending && !chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
+    if (!pending && impact && !confirmed) { setConfirmRaw({ raw: rawText, sourceOnly }); return false }
     setSaving(true); setSaveError('')
     try {
       if (pending) {
         const { data } = await StudioChaptersService.chapterSaveReceipt({ chapterId, requestId: pending.requestId })
         if (!canWrite()) return false
         if (data) {
+          const latest = await readLatest(chapterId)
+          if (!canWrite()) return false
           setPending(undefined)
           setRestore(undefined)
+          setDraftReading(undefined)
+          setAnalysisId(undefined)
+          setOldAnalysis(undefined)
           setUndoChange(undefined)
           acceptBaseline(data, currentText.current !== pending.input)
           if (identityDraft) {
@@ -1247,30 +1642,34 @@ function ChapterEditor({
             setIdentities(data.source_identities ?? [])
           }
           message.success(uiText("上次提交已保存，后续输入仍保留在编辑器中。"))
-          onSaved?.({ title: data.title, rawText: data.raw_text ?? '', condensedText: data.condensed_text ?? '' })
-          return currentText.current === pending.input
+          onSaved?.({ title: latest.title, rawText: historyOpen ? undefined : latest.raw_text ?? '', condensedText: latest.condensed_text ?? '' })
+          if (latest.basis_version !== data.basis_version) {
+            setConflict(latest)
+            return false
+          }
+          return !pending.sourceOnly && currentText.current === pending.input
         }
         // 核实只读回执，未找到时由作者决定是否重新保存。
         setPending(undefined)
         setSaveError(uiText("未查到保存回执，请重新保存。"))
         return false
       }
-      const request = { input, requestId: crypto.randomUUID() }
+      const request = { input, sourceOnly, requestId: crypto.randomUUID() }
       flushSync(() => setPending(request))
       const saved = await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({ chapterId, requestBody: {
         request_id: request.requestId,
         expected_basis_version: base.basis_version,
         ...identityBasis,
         identity_changes: identityDraft && [identityDraft.change],
-        ...(restore || chapterTitle.trim() !== savedTitle ? { title: chapterTitle.trim() } : {}),
-        ...(restore || condensedText !== savedCondensedText ? { condensed_text: condensedText } : {}),
+        ...(!sourceOnly && (restore || chapterTitle.trim() !== savedTitle) ? { title: chapterTitle.trim() } : {}),
+        ...(!sourceOnly && (restore || condensedText !== savedCondensedText) ? { condensed_text: condensedText } : {}),
       } })
       if (!canWrite()) return false
       const result = saved.data
       if (!result) throw new Error(uiText("未收到保存回执"))
       const continued = currentText.current !== input
       flushSync(() => {
-        setChapterTitle(value => value === chapterTitle ? value.trim() : value)
+        if (!sourceOnly) setChapterTitle(value => value === chapterTitle ? value.trim() : value)
         acceptBaseline(result, continued)
         setUndoChange(undefined)
         setAnalysisId(undefined)
@@ -1286,7 +1685,11 @@ function ChapterEditor({
         if (rawChanged && canvasCount > 0) setNeedsReview(true)
       })
       if (continued) return false
-      onSaved?.({ title: chapterTitle.trim(), rawText: historyOpen ? undefined : rawText, condensedText: condensedText })
+      onSaved?.({ title: result.title, rawText: historyOpen ? undefined : result.raw_text, condensedText: result.condensed_text })
+      if (sourceOnly) {
+        message.success(uiText("原文与理解已保存，{{remaining}}未保存", { remaining: remaining.join(currentLanguage() === 'en-US' ? ', ' : '、') }))
+        return false
+      }
       message.success(uiText("章节已保存"))
       return true
     } catch (cause) {
@@ -1296,7 +1699,7 @@ function ChapterEditor({
       }
       const rejected = cause instanceof ApiError && cause.status < 500 && cause.status !== 408
       setSaveError(rejected ? apiErrorMessage(cause) : uiText("保存结果未知"))
-      if (rejected) setPending(undefined)
+      if (rejected) setPending(request => request && { ...request, rejected: true })
       if (cause instanceof ApiError && cause.status === 409) {
         try {
           const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
@@ -1312,6 +1715,7 @@ function ChapterEditor({
     if (!canWrite()) return
     if (!keep) {
       if (!await stopDraftAnalysis() || !canWrite()) return
+      setDecisions({}); setIntent({})
       setIdentityDraft(undefined)
       setRestore(undefined)
       setDraftReading(undefined)
@@ -1337,31 +1741,43 @@ function ChapterEditor({
     setConflict(undefined)
     setSaveError('')
   }
-  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: ownership.editable && open && !loadError && !leaving && hasUnsavedChanges,
+  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: ownership.editable && open && !loadError && !leaving && (reviewExit || !!conflict || (needsDraft && !protectedLocally)),
+    exitLabels: {
+      title: uiText("有未保存的修改"), cancel: uiText("取消，继续编辑"), confirm: uiText("放弃修改并继续"),
+      description: (conflict ? uiText("正式章节已更新，请先核对差异。") : "") +
+        uiText("放弃将清除本稿的输入和本机暂存，不影响其他草稿或正式章节。"),
+    },
     keep: protectedLocally ? () => flushSync(() => setLeaving(true)) : undefined,
     busy: ownership.editable && (actionsLoading || submittingAnalysis) && !loading && !loadError,
     saveBlockedReason: analysisBusy ? uiText("分析结束或取消生效后可保存") : undefined,
-    saveWarning: impact, save: () => creating ? createChapter(false) : handleSave(true), discard: async () => {
+    saveWarning: ideaWarning ?? impact, save: async () => {
+      const saved = await (creating ? createChapter(false) : handleSave(true))
+      // 先解除主动放弃触发的确认，否则随后的路由退出会再次拦截。
+      if (saved && reviewExit) flushSync(() => setReviewExit(false))
+      return saved
+    }, discard: async () => {
       if (!canWrite()) return
       // 正式章节的独立分析仍应继续。草稿任务须先确认停止请求再清除本地回执。
       if (!await stopDraftAnalysis()) {
         throw new Error('取消原文分析失败')
       }
       if (!canWrite()) return
-      flushSync(() => {
-        setPending(undefined)
-        setRestore(undefined)
-        setDraftReading(undefined)
-        setAnalysisId(undefined)
-        setIdentityDraft(undefined)
-        setUndoChange(undefined)
-        setIdentities(savedIdentities)
-        setClassifications(savedClassifications)
-        setExplanations(savedExplanations); setChapterTitle(savedTitle); setRawText(savedRawText); setCondensedText(savedCondensedText); setConfirmRaw(undefined)
-      })
+      // 先确认清理成功。此后禁止晚到的回执或未采用的候选重新写回。
+      if (stored.current) {
+        try { localStorage.removeItem(draftKey) }
+        catch (error) {
+          message.error(uiText("未能清除浏览器暂存"))
+          throw error
+        }
+      }
+      flushSync(() => setLeaving(true))
     } })
   const handleRequestClose = () => guard(onClose)
-  const showRawConfirmation = confirmRaw === rawText && !!impact
+  const requestDiscard = () => {
+    flushSync(() => setReviewExit(true))
+    guard(onClose, () => setReviewExit(false))
+  }
+  const showRawConfirmation = confirmRaw?.raw === rawText && !!impact
   useEffect(() => {
     if (saveError) saveFeedback.current?.scrollIntoView({ block: 'nearest' })
   }, [saveError])
@@ -1374,6 +1790,7 @@ function ChapterEditor({
     setDecisions({})
     setIntent({})
     setRepairPreview(undefined)
+    setRejectedRepair(undefined)
     // 同文历史记录也属于新的人工选择，只保留在途任务身份供查回执和取消。
     setDraftReading(draftReading && analysisId ? { id: draftReading.id } : undefined)
     setIdentityDraft(undefined)
@@ -1397,6 +1814,11 @@ function ChapterEditor({
   }
 
   const restoreResultFocus = (trigger: HTMLButtonElement | null) => {
+    if (focusSourceAfterReplace.current) {
+      focusSourceAfterReplace.current = false
+      rawInput.current?.focus()
+      return
+    }
     const target = trigger?.disabled ? drawerBody?.closest('[role="dialog"]')?.querySelector<HTMLButtonElement>(`button[aria-label="${uiText("返回")}"]`) : trigger
     target?.focus({ preventScroll: true })
   }
@@ -1408,15 +1830,23 @@ function ChapterEditor({
         titleExtra={!!canvasCount && <span className="chapter-editor-title-note">{uiText("修改原文不会同步已有画布")}</span>}
         backLabel={uiText("返回")} onClose={checkOpen ? () => setCheckOpen(false) : simplifyOpen ? () => setSimplifyOpen(false) : historyOpen ? () => { if (!saving) setHistoryOpen(false) } : handleRequestClose}
         actions={creating
-          ? <Button aria-label={uiText("创建并继续")} type="primary" loading={saving} disabled={analysisBusy || actionsLoading}
-            onClick={() => void createChapter(true)}>{uiText("创建并继续")}</Button>
+          ? <Button aria-label={createLabel} type="primary" loading={saving} disabled={analysisBusy || actionsLoading}
+            onClick={() => !pending && ideaWarning && chapterTitle.trim() ? setConfirmCreation(true) : void createChapter(true)}>{createLabel}</Button>
           : <Space wrap>
           <Button ref={historyTrigger} icon={<HistoryOutlined aria-hidden />} disabled={actionsLoading}
             onClick={() => setHistoryOpen(true)}>{uiText("版本历史")}</Button>
+          {!restore && !pending && remaining.length > 0 && (sourceChanged || base?.understanding_unsaved) &&
+            <Button disabled={analysisBusy || actionsLoading || !!conflict}
+              onClick={() => void handleSave(false, true)}>{uiText("只保存原文与理解")}</Button>}
           <Button aria-label={saveLabel} type="primary" icon={<SaveOutlined aria-hidden />} loading={saving}
-            disabled={analysisBusy || actionsLoading || !!conflict || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{saveLabel}</Button>
+            disabled={analysisBusy || actionsLoading || (!!conflict && !pending) || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{saveLabel}</Button>
         </Space>}
       >
+        {warning && !needsDraft && <Alert type="warning" showIcon message={warning === 'unavailable'
+          ? uiText("浏览器暂存不可用。")
+          : uiText(creating ? "有新建稿暂存损坏，无法续写。" : "本章暂存损坏，已打开正式内容。")} />}
+        {historicalTask && <TaskResultDialog taskId={historicalTask} onClose={() => setHistoricalTask(undefined)} />}
+        {!checkOpen && sourceTaskError && <Alert type="warning" message={sourceTaskError} />}
         {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'
           ? "浏览器不支持编辑所有权保护，当前只读" : "当前窗口只读，接管后将重新读取章节内容。")}
           action={ownership.state !== 'unsupported' && <Button loading={ownership.state === 'waiting'} onClick={ownership.takeEditing}>{uiText("接管编辑")}</Button>} />}
@@ -1429,22 +1859,31 @@ function ChapterEditor({
             }}>{uiText("续写 · {{name}}", { name: name || String(index + 1) })}</Button>)}
         </Space>}
         {conflict && <Alert type="warning" showIcon message={uiText("正式章节已更新")} description={<>
+          <strong>{uiText("他处已更新 · 待核对")}</strong>
+          <p>{uiText("保留本地修改时，改过的字段采用本地内容，未改的字段使用最新内容。核对后仍需保存。")}</p>
           <details style={{ maxHeight: '25vh', overflow: 'auto', overflowWrap: 'anywhere' }}>
             <summary>{uiText("查看差异")}</summary>
             {([
-              [uiText("章节名称"), chapterTitle, conflict.title],
-              [uiText("章节原文"), rawText, conflict.raw_text],
-              [uiText("精简内容"), condensedText, conflict.condensed_text],
-              [uiText("补充解释"), explanations, conflict.source_explanations ?? []],
-              [uiText("故事身份"), identities, conflict.source_identities ?? []],
-              [uiText("选段分类"), classifications, conflict.source_classifications ?? []],
-              [uiText("原文理解"), (restore ?? base)?.understanding, conflict.understanding],
-              [uiText("人工决定"), (restore ?? base)?.manual_decisions, conflict.manual_decisions],
-            ] as const).map(([name, mine, theirs]) => JSON.stringify(mine) !== JSON.stringify(theirs) &&
-              <div key={name} style={{ whiteSpace: 'pre-wrap' }}><strong>{name}</strong>
-                <div>{uiText("本地")} · {typeof mine === 'string' ? mine : JSON.stringify(mine)}</div>
-                <div>{uiText("最新")} · {typeof theirs === 'string' ? theirs : JSON.stringify(theirs)}</div>
-              </div>)}
+              [uiText("章节名称"), chapterTitle, conflict.title, base?.title],
+              [uiText("章节原文"), rawText, conflict.raw_text, base?.raw_text],
+              [uiText("精简内容"), condensedText, conflict.condensed_text, base?.condensed_text],
+              [uiText("补充解释"), explanations, conflict.source_explanations ?? [], base?.source_explanations ?? []],
+              [uiText("故事身份"), identities, conflict.source_identities ?? [], base?.source_identities ?? []],
+              [uiText("选段分类"), classifications, conflict.source_classifications ?? [], base?.source_classifications ?? []],
+              [uiText("原文理解"), (restore ?? base)?.understanding, conflict.understanding, base?.understanding],
+              [uiText("人工决定"), (restore ?? base)?.manual_decisions, conflict.manual_decisions, base?.manual_decisions],
+            ] as const).map(([name, mine, theirs, original]) => {
+              const display = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value ?? null, null, 2)
+              if (display(mine) === display(theirs) && display(original) === display(theirs)) return null
+              return <div key={name}>
+                <TextComparison navigate title={name} beforeLabel={uiText("本地")} afterLabel={uiText("最新")}
+                  state={{ before: display(mine), after: display(theirs) }} />
+                <details>
+                  <summary>{name} · {uiText("原依据")}</summary>
+                  <div style={{ whiteSpace: 'pre-wrap' }}>{display(original) || uiText("空值")}</div>
+                </details>
+              </div>
+            })}
           </details>
           <Space wrap>
             <Button disabled={!ownership.editable} onClick={() => resolveConflict(conflict, true)}>{uiText("保留本地修改")}</Button>
@@ -1453,17 +1892,49 @@ function ChapterEditor({
         </>} />}
         {loadError && <Alert type="error" showIcon message={loadError} action={<Button onClick={() => setRetry(value => value + 1)}>{uiText("重试")}</Button>} />}
         {!loading && !loadError && <div className="chapter-editor-name-row">
-          <label className="chapter-editor-field">{uiText("章节名称")}<Input aria-label={uiText("章节名称")} value={chapterTitle} disabled={rawLocked || simplifyBusy} onChange={event => setChapterTitle(event.target.value)} /></label>
-          {ownership.editable && hasUnsavedChanges && !protectedLocally && <Alert type="warning" showIcon
-            message={uiText("浏览器暂存失败，最近输入未受保护。离开前请保存或复制。")} />}
+          <label className="chapter-editor-field">{uiText("章节名称")}<Input aria-label={uiText("章节名称")} value={chapterTitle} {...textAccess(rawLocked || simplifyBusy)} onChange={event => setChapterTitle(event.target.value)} /></label>
+          {ownership.editable && needsDraft && <Button danger disabled={actionsLoading}
+            onClick={requestDiscard}>{uiText("放弃草稿")}</Button>}
+          {creating && <>
+            <Radio.Group value={fromIdea} disabled={rawLocked || saving} onChange={event => setFromIdea(event.target.value)}>
+              <Radio value={true}>{uiText("从创意开始")}</Radio>
+              <Radio value={false}>{uiText("已有章节内容")}</Radio>
+            </Radio.Group>
+            {fromIdea && <label className="chapter-editor-field">{uiText("最初创意")}
+              <Input.TextArea aria-label={uiText("最初创意")} autoSize={{ minRows: 2, maxRows: 4 }}
+                placeholder={uiText("生成时会提交创意、当前原文和本次建议")}
+                value={idea} {...textAccess(rawLocked || saving)} onChange={event => setIdea(event.target.value)} />
+            </label>}
+            {fromIdea && <IdeaGeneration targetCandidate={targetCandidate} generation={generation} applyDraft={editRaw} idea={idea} draft={rawText} disabled={rawLocked || saving}
+              hasDecisions={!!(explanations.length || classifications.length || identities.length || Object.keys(decisions).length)}
+              opinions={Object.values(intent).filter(value => value.trim())} />}
+          </>}
+          {ownership.editable && storageError && <Alert type="warning" showIcon
+            message={storageError + (needsDraft ? uiText("浏览器暂存失败，最近输入未受保护。离开前请保存或复制。") : "")}
+            action={needsDraft && <Button onClick={async () => {
+              try {
+                await navigator.clipboard.writeText([chapterTitle, idea, ideaWork.suggestion, rawText, condensedText,
+                  ...explanations.map(note => note.text), ...Object.values(intent),
+                  ...(ideaWork.candidates ?? []).map(item => item.edited ?? item.text)].filter(Boolean).join('\n\n'))
+                message.success(uiText("已复制当前文字"))
+              } catch { message.warning(uiText("复制失败，可选中正文手动复制")) }
+            }}>{uiText("复制当前文字")}</Button>} />}
           <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
+            {creating && (consistencyBusy || repairBusy) &&
+              <span role="status">{uiText(consistencyBusy ? '请等待原文一致性检查结束或取消后创建' : '请等待修复建议生成结束或取消后创建')}</span>}
             {!analysis.task && admission.reason && <Space>
               <span role="status">{uiText(admission.reason)}</span>
               <Button onClick={admission.retry}>{uiText("重试")}</Button>
             </Space>}
             {(analysis.task ? <Space>
-              <span role="status">{uiText('分析中')} {analysis.task.progress}%</span>
-              <Button disabled={analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
+              <span role="status">{uiText(analysis.task.cancelRequested ? '正在核实分析停止状态' : '分析中')} {analysis.task.progress}%</span>
+              <Button disabled={!ownership.editable || analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
+              {creating && draftReading?.id === draftId && analysis.task.taskId === analysisId &&
+                <Button disabled={!!stopForCreation || actionsLoading || !chapterTitle.trim()} onClick={async () => {
+                  if (!analysis.task || !canWrite()) return
+                  setStopForCreation({ taskId: analysis.task.taskId, input })
+                  if (!await cancelAnalysis()) setStopForCreation(undefined)
+                }}>{uiText('停止分析并创建')}</Button>}
             </Space> : oldAnalysis ? <Button onClick={() => setShowOldAnalysis(true)}>{uiText('查看旧分析')}</Button>
               : receipt || (restore ?? base)?.understanding?.analyzed ? <Space>
               <span>{uiText((readingTextChanged || (restore ?? base)?.understanding?.needs_update) && !receipt ? '待更新' : '已完成')}</span>
@@ -1479,17 +1950,18 @@ function ChapterEditor({
               {lastCheckAt !== undefined && <span className="chapter-editor-check-time">
                 {uiText("上次检查")} <time dateTime={new Date(lastCheckAt * 1000).toISOString()}>{checkTime().format(lastCheckAt * 1000)}</time>
               </span>}
+              {!rawText.trim() && <span>{uiText("请先输入原文")}</span>}
               <Button ref={checkTrigger} icon={<ReloadOutlined aria-hidden />} loading={consistencyBusy}
                 disabled={consistencyBusy || (!hasCheckResult && (actionsLoading || !rawText.trim()))}
                 onClick={() => {
                   if (!hasCheckResult) { void handleCheckConsistency(); return }
-                  setShowRepairPreview(!!repairPreview)
+                  setShowRepairPreview(!!repairPreview || !!rejectedRepair)
                   setCheckOpen(true)
                 }}>
                 {consistencyBusy ? uiText("检查中") : hasCheckResult ? uiText("检查结果") : uiText("原文一致性检查")}
               </Button>
             </Space>
-            {!checkOpen && consistencyTask && <Button danger disabled={consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
+            {!checkOpen && consistencyTask && <Button danger disabled={!ownership.editable || consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
               {consistencyTask.cancelRequested ? uiText("正在取消") : uiText("取消检查")}
             </Button>}
             <Button ref={simplifyTrigger} icon={<ThunderboltOutlined aria-hidden />} loading={simplifyBusy}
@@ -1497,7 +1969,7 @@ function ChapterEditor({
               onClick={() => simplifyResult ? setSimplifyOpen(true) : void submitSimplification()}>
               {simplifyBusy ? uiText("精简中") : simplifyResult ? uiText("精简结果") : simplifyCanRunAgain ? uiText("再次发起") : uiText("智能精简")}
             </Button>
-            {!simplifyOpen && simplifyTask && <Button danger disabled={simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
+            {!simplifyOpen && simplifyTask && <Button danger disabled={!ownership.editable || simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
               {simplifyTask.cancelRequested ? uiText("正在取消") : uiText("取消精简")}
             </Button>}
             {!simplifyOpen && unverifiedSimplify && <Button disabled={actionsLoading}
@@ -1512,7 +1984,7 @@ function ChapterEditor({
           {showRawConfirmation && <Alert type="warning" showIcon message={impact} action={<Space wrap>
             <Button disabled={saving} onClick={() => setConfirmRaw(undefined)}>{uiText("继续编辑")}</Button>
             <Button disabled={analysisBusy} aria-label={uiText("确认保存原文")} type="primary" loading={saving}
-              onClick={() => void handleSave(true)}>{uiText("确认保存原文")}</Button>
+              onClick={() => void handleSave(true, confirmRaw?.sourceOnly)}>{uiText("确认保存原文")}</Button>
           </Space>} style={{ marginBottom: 12 }} />}
           {needsReview && <Alert type="warning" message={uiText("原文已保存，已有画布保留创建时的原文。")} action={<Button onClick={() => onReviewCanvases && guard(onReviewCanvases)}>{uiText("查看本章画布")}</Button>} style={{ marginBottom: 12 }} />}
         </div>
@@ -1525,6 +1997,7 @@ function ChapterEditor({
               onClick={() => { setUnderstanding(false); switchPane('body') }}>{uiText("编辑原文")}</Button>
             <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("原文理解")}</Button>
+            <span role="status">{saveStatus}</span>
             {understanding && undoChange && <Button disabled={actionsLoading || analysisBusy || !!conflict || !!pending} onClick={() => {
               if (undoChange.kind !== 'references') {
                 if (rawText !== undoChange.raw || !sameClassifications(classifications, undoChange.after)) {
@@ -1570,13 +2043,19 @@ function ChapterEditor({
                     <Input.TextArea ref={rawInput} onScroll={syncMarks} aria-label={uiText("章节原文")}
                       value={rawText} onChange={event => {
                         setRawSelection(undefined)
+                        setLocationTrigger(undefined)
                         editRaw(event.target.value)
-                      }} onSelect={event => captureRawSelection(event.currentTarget)} disabled={rawLocked}
+                      }} onSelect={event => captureRawSelection(event.currentTarget)} {...textAccess(rawLocked)}
                       placeholder={uiText("编辑章节原文…")} className="chapter-editor-text" />
                   </span>
                 </label>
               </div>
               {!understanding && <div className="chapter-source-actions">
+                {locationTrigger && !selectingFor && <Button type="text" onClick={() => {
+                  returnToLocation.current = locationTrigger
+                  setLocationTrigger(undefined)
+                  switchPane('explanations')
+                }}>{uiText("返回解释")}</Button>}
                 {selectingFor ? <Space wrap>
                   {selectedRaw && <Button disabled={actionsLoading || !rawVersion} onPointerDown={event => event.preventDefault()}
                     onClick={() => finishReselect(true)}>{uiText("使用所选原文")}</Button>}
@@ -1624,6 +2103,7 @@ function ChapterEditor({
             {!understanding && <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
               <SourceExplanationsEditor editing={editingExplanation} onEdit={setEditingExplanation} items={explanations} savedItems={savedExplanations} version={rawVersion} rawText={rawText} disabled={actionsLoading}
                 onChange={setExplanations} expanded={expandedExplanation} onExpand={(id, focus) => {
+                  setLocationTrigger(undefined)
                   if (selectingFor && id !== selectingFor) {
                     setSelectingFor(undefined)
                     setRawSelection(undefined)
@@ -1635,19 +2115,36 @@ function ChapterEditor({
                   }
                   setExpandedExplanation(id)
                 }}
-                onLocate={span => {
+                onLocate={(trigger, span) => {
+                  setLocationTrigger(trigger)
                   setSelectingFor(undefined)
                   selectInRaw(span, true)
                 }}
-                onReselect={(id, span) => { setSelectingFor(id); selectInRaw(span, true) }} />
+                onReselect={(id, span) => { setLocationTrigger(undefined); setSelectingFor(id); selectInRaw(span, true) }} />
             </aside>}
           </div>
           </>
         )}
       </ResourceEditorFrame>
 
+      <Modal open={confirmCreation} title={uiText("确认创建")} okText={uiText("确认创建")} cancelText={uiText("返回编辑")}
+        onCancel={() => setConfirmCreation(false)} onOk={() => {
+          setConfirmCreation(false)
+          void createChapter(true)
+        }}>
+        <p>{ideaWarning}</p>
+        <strong>{chapterTitle}</strong>
+        <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '40vh', overflowY: 'auto' }}>
+          {rawText || uiText("章节原文为空")}
+        </div>
+      </Modal>
       <Modal className="chapter-editor-result" title={consistencyResult && consistencyResult.check_scope !== 'source_consistency'
         ? uiText("角色混淆检查结果（旧版）") : uiText("原文一致性检查结果")}
+        afterOpenChange={visible => {
+          if (visible && issueNumber && sourceTask === reportId && /^[1-9]\d*$/.test(issueNumber)) {
+            checkContent.current?.querySelector<HTMLElement>(`[data-issue="${issueNumber}"]`)?.focus()
+          }
+        }}
         open={open && checkOpen} width={960} zIndex={2100} maskClosable={false}
         onCancel={() => setCheckOpen(false)} focusTriggerAfterClose={false}
         modalRender={node => <div className="chapter-check-dialog-content" onKeyDown={event => {
@@ -1657,40 +2154,44 @@ function ChapterEditor({
           setCheckOpen(false)
         }}>{node}</div>}
         afterClose={() => {
-          if (focusSourceAfterCheck.current) {
-            focusSourceAfterCheck.current = false
-            rawInput.current?.focus()
+          if (issueLocation.current) {
+            selectInRaw(issueLocation.current)
+            issueLocation.current = undefined
             return
           }
           restoreResultFocus(checkTrigger.current)
         }}
         footer={<div className="chapter-result-actions">
-          {consistencyTask ? <Button danger disabled={consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
+          {consistencyTask ? <Button danger disabled={!ownership.editable || consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
             {consistencyTask.cancelRequested ? uiText("正在取消") : uiText("取消检查")}
-          </Button> : <Popconfirm title={uiText("新报告将替换本次处理意见和未应用的修复稿")} okText={uiText("重新检查")} cancelText={uiText("取消")}
-            disabled={!confirmRecheck} onConfirm={() => void handleCheckConsistency()}>
-            <Button loading={consistencyBusy} disabled={actionsLoading || !rawText.trim()}
-              onClick={() => { if (!confirmRecheck) void handleCheckConsistency() }}>
+          </Button> : <Popconfirm title={uiText("重查成功后将替换原报告、问题选择、处理意见和未应用的修复稿")} okText={uiText("重新检查")} cancelText={uiText("取消")}
+            onConfirm={() => void handleCheckConsistency()}>
+            <Button loading={consistencyBusy} disabled={actionsLoading || !rawText.trim()}>
               {consistencyBusy ? uiText("检查中") : uiText("重新检查")}
             </Button>
           </Popconfirm>}
           {displayedRepair && consistencyResult && <Button onClick={() => setShowRepairPreview(false)}>{uiText("返回报告")}</Button>}
           {displayedRepair && <Button disabled={actionsLoading} onClick={() => {
-            setRepairPreview(undefined)
+            setReceipts(old => displayedRepair.rejected ? { ...old, rejection: undefined } : { ...old, repair: undefined })
+            if (displayedRepair.rejected) setRejectedRepair(undefined)
+            else setRepairPreview(undefined)
+            setShowRepairPreview(false)
             if (!consistencyResult) setCheckOpen(false)
           }}>{uiText("放弃建议")}</Button>}
-          {!displayedRepair && repairPreview && <Button onClick={() => setShowRepairPreview(true)}>{uiText("查看修复预览")}</Button>}
-          {optimizeTask && <Button danger disabled={optimizeTask.cancelRequested} onClick={() => void handleCancelOptimizeTask()}>
+          {!displayedRepair && rejectedRepair && repairPreview && <Button onClick={() => {
+            setViewValid(true)
+            setShowRepairPreview(true)
+          }}>{uiText("查看另一份修复稿")}</Button>}
+          {!displayedRepair && (repairPreview || rejectedRepair) && <Button onClick={() => {
+            setViewValid(false)
+            setShowRepairPreview(true)
+          }}>{uiText(repairPreview && rejectedRepair ? "查看被拒稿" : "查看修复预览")}</Button>}
+          {optimizeTask && <Button danger disabled={!ownership.editable || optimizeTask.cancelRequested} onClick={() => void handleCancelOptimizeTask()}>
             {optimizeTask.cancelRequested ? uiText("正在取消") : uiText("取消优化")}
           </Button>}
           <Button onClick={() => setCheckOpen(false)}>{uiText("关闭")}</Button>
-          {displayedRepair ? <Button type="primary" disabled={actionsLoading || repairOutdated} onClick={() => {
-            focusSourceAfterCheck.current = true
-            editRaw(displayedRepair.text)
-            setRepairPreview(undefined)
-            switchPane('body')
-            setCheckOpen(false)
-          }}>{uiText("应用修复稿")}</Button> : consistencyIssues.some(item => item.target !== 'explanation') && (
+          {displayedRepair ? !displayedRepair.rejected && <Button type="primary" loading={applyingRepair}
+            disabled={actionsLoading || repairOutdated || !!conflict || !!pending} onClick={() => void applyRepair()}>{uiText("应用修复稿")}</Button> : consistencyIssues.some(item => item.target !== 'explanation') && (
             <Button type="primary" icon={<ThunderboltOutlined aria-hidden />} loading={repairBusy}
               disabled={actionsLoading || reportOutdated || !consistencyIssues.some((item, index) => item.target !== 'explanation' && decisions[index] === 'repair')}
               onClick={() => void handleOneClickOptimize()}>
@@ -1701,18 +2202,39 @@ function ChapterEditor({
       >
         {sourceTaskError && <Alert type="error" showIcon message={sourceTaskError} />}
         {(reportOutdated || (displayedRepair && repairOutdated)) && <Alert type="warning" showIcon message={uiText("原文、解释、处理意见或检查规则已变化，请重新检查后修复")} />}
-        {displayedRepair ? <div ref={checkContent} tabIndex={-1}>
-          {repairOutdated ? <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("原文异常修复预览")}
-            basis={displayedRepair.source || null} current={rawText} result={displayedRepair.text} /> : <TextComparison navigate title={uiText("原文异常修复预览")} subject={chapterTitle.trim() || chapterId}
+        {preview?.rejected && <Alert type="warning" showIcon message={uiText("修改超出所选范围，整份建议未应用且不可应用")} />}
+        {preview && <div hidden={!showingRepair} ref={showingRepair ? checkContent : undefined} tabIndex={-1}>
+          {!preview.rejected && repairOutdated ? <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("原文异常修复预览")}
+            basis={preview.source || null} current={rawText} result={preview.text} /> : <TextComparison navigate title={uiText("原文异常修复预览")} subject={chapterTitle.trim() || chapterId}
             beforeLabel={uiText("修改前")} afterLabel={uiText("修改后")}
-            state={{ before: displayedRepair.source, after: displayedRepair.text }} />}
-        </div> : consistencyResult && <div ref={checkContent} tabIndex={-1} className="space-y-3">
+            initialChange={preview.rejected ? receipts.rejection?.position : undefined}
+            onLocate={preview.rejected ? position => setReceipts(old => old.rejection
+              ? { ...old, rejection: { ...old.rejection, position } } : old) : undefined}
+            selectedRanges={preview.rejected ? preview.selectedRanges : undefined}
+            state={{ before: preview.source, after: preview.text }} />}
+        </div>}
+        {!showingRepair && consistencyResult && <div ref={checkContent} tabIndex={-1} className="space-y-3">
           <Space wrap>
             <Tag color={consistencyIssues.length ? 'red' : 'green'}>
               {consistencyIssues.length ? uiText("发现问题") : uiText("无问题")}
             </Tag>
             <span>{uiText("问题：")}{consistencyIssues.length}</span>
           </Space>
+          {reviewOnly.length > 0 && <div>
+            <strong>{uiText("未采用的解释，仅供检查")}</strong>
+            <ul>{reviewOnly.map(item => <li key={item.id}>{item.text}</li>)}</ul>
+          </div>}
+          {checkBasis && checkBasis.taskId === reportId && <details>
+            <summary>{uiText("查看检查依据")}</summary>
+            <p>{uiText("检查规则版本")} {consistencyResult.policy_version}</p>
+            <div aria-label={uiText("检查时原文")} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{checkBasis.raw}</div>
+            {checkBasis.notes.map(note => <blockquote key={note.id} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              <Tag>{note.source_version === consistencyResult.source_version && note.policy_version === consistencyResult.policy_version
+                ? uiText("已确认") : uiText("待复核")}</Tag>
+              {note.excerpt && <div>{note.excerpt}</div>}
+              <div>{note.text}</div>
+            </blockquote>)}
+          </details>}
           {consistencyResult.summary && <p>{consistencyResult.summary}</p>}
           {consistencyIssues.length === 0 ? (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("未发现原文一致性问题")} />
@@ -1721,38 +2243,61 @@ function ChapterEditor({
               size="small"
               dataSource={consistencyIssues}
               renderItem={(it, idx) => it.target === 'explanation' ? (
-                <List.Item><Space direction="vertical">
+                <List.Item data-issue={idx + 1} tabIndex={-1}><Space direction="vertical">
                   <Tag>{uiText("补充解释问题")}</Tag>
                   <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{explanations.find(item => item.id === it.explanation_id)?.text ?? uiText("条目已移除")}</div>
                   <div>{it.description}</div><div>{uiText("建议：")}{it.suggestion}</div>
-                  <Button disabled={actionsLoading || consistencyResult.review_version !== reviewVersion || consistencyResult.policy_version !== SOURCE_POLICY_VERSION || consistencyResult.source_version !== rawVersion} onClick={() => {
+                  <Button disabled={actionsLoading || reportOutdated} onClick={() => {
+                    if (reportOutdated || !canWrite()) return
                     setExplanations(previous => previous.map(item => item.id === it.explanation_id ? { ...item, policy_version: undefined } : item))
                     message.info(uiText("已退出采用，解释内容保留待调整"))
                   }}>{uiText("确认越界，退出采用")}</Button>
                   <div>{uiText("若判断不成立，可保留解释；AI 疑点不会自动作废解释。需要修改时请在解释条目中编辑。")}</div>
                 </Space></List.Item>
               ) : (
-                <List.Item>
+                <List.Item data-issue={idx + 1} tabIndex={-1}>
                   <div className="min-w-0">
                     <div className="font-medium">
                       {uiText(({ language: '语言表达', semantics: '语义表达', character_confusion: '身份指代', spatial: '文字空间关系', action_time: '文字时序', prop_state: '道具描述', fact: '文本事实' } as Record<string, string>)[it.issue_type ?? ''] ?? "文字问题")} {uiText("· 问题")} {idx + 1}
                     </div>
                     <div className="text-sm">{it?.description}</div>
-                    <Tag>{uiText(({ contradiction: '明确矛盾', ambiguity: '待确认歧义', optional: '可选补充' } as Record<string, string>)[it.classification ?? ''] ?? "待确认")}</Tag>
-                    {it.excerpt && <blockquote>{it.excerpt}</blockquote>}
-                    <Select aria-label={uiText("问题{{value1}}性质", { value1: idx + 1 })} placeholder={uiText("确认问题性质")} disabled={actionsLoading || consistencyResult.source_version !== rawVersion} value={decisions[idx]} style={{ width: 210, maxWidth: '100%' }} onChange={value => {
+                    <Tag>{uiText(({ contradiction: it.issue_type === 'language' ? '明确问题' : '明确矛盾', ambiguity: '待确认歧义', optional: '可选补充' } as Record<string, string>)[it.classification ?? ''] ?? "待确认")}</Tag>
+                    {it.excerpt && <>
+                      <blockquote style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{it.excerpt}</blockquote>
+                      <Button disabled={actionsLoading || consistencyResult.source_version !== rawVersion}
+                        onClick={() => {
+                          const excerpt = it.excerpt ?? ''
+                          const start = rawText.indexOf(excerpt)
+                          if (start < 0 || start !== rawText.lastIndexOf(excerpt)) {
+                            message.warning(uiText("无法定位原位置。问题所指的正文片段已不可用。"))
+                            return
+                          }
+                          const span = selectionSpan(rawText, start, start + excerpt.length)
+                          if (!span) return
+                          issueLocation.current = span
+                          setCheckOpen(false)
+                        }}>{uiText("定位原文")}</Button>
+                    </>}
+                    <Select aria-label={uiText("问题{{value1}}性质", { value1: idx + 1 })} placeholder={uiText("确认问题性质")} disabled={actionsLoading || reportOutdated} value={decisions[idx]} style={{ width: 210, maxWidth: '100%' }} onChange={value => {
                         setDecisions(previous => ({ ...previous, [idx]: value }))
-                        setExplanations(previous => previous.filter(item => !(item.kind === 'normal' && item.excerpt === it.excerpt && item.source_version === rawVersion)))
-                        const excerpt = it.excerpt
-                        if (value === 'normal' && excerpt && rawVersion) setExplanations(previous => [...previous, { id: crypto.randomUUID(), policy_version: SOURCE_POLICY_VERSION, kind: 'normal', excerpt, text: '用户确认此处表述正常，无需处理。', source_version: rawText.split(excerpt).length === 2 ? rawVersion : '' }])
                       }}
                       options={[{ value: 'repair', label: uiText("原文异常，需要修复") }, { value: 'explain', label: uiText("正常表述，需要解释") }, { value: 'normal', label: uiText("正常，无需处理") }, { value: 'unknown', label: uiText("暂不确定") }]} />
+                    {decisions[idx] === 'normal' && it.excerpt && !explanations.some(item =>
+                      item.kind === 'normal' && item.excerpt === it.excerpt && item.source_version === rawVersion
+                    ) && <Button disabled={actionsLoading || reportOutdated} onClick={() => {
+                      if (reportOutdated || !canWrite()) return
+                      const excerpt = it.excerpt ?? ''
+                      setExplanations(previous => [...previous, { id: crypto.randomUUID(), policy_version: SOURCE_POLICY_VERSION,
+                        kind: 'normal', excerpt, text: '用户确认此处表述正常，无需处理。',
+                        source_version: uniqueExcerpt(rawText, excerpt) ? rawVersion : '' }])
+                    }}>{uiText("将正常表述确认加入解释")}</Button>}
                     {(decisions[idx] === 'repair' || decisions[idx] === 'explain') && <>
-                      {!!it.candidates?.length && <Select aria-label={uiText("问题{{value1}}候选解释", { value1: idx + 1 })} placeholder={uiText("选择解释或填写处理意见")} disabled={actionsLoading} style={{ width: '100%' }} options={it.candidates.map((text: string) => ({ value: text, label: text }))} onChange={value => setIntent(previous => ({ ...previous, [idx]: value }))} />}
-                      <Input.TextArea aria-label={uiText("问题{{value1}}处理意见", { value1: idx + 1 })} placeholder={uiText("处理意见或原意解释；有多种解释时请明确意图")} disabled={actionsLoading} value={intent[idx] ?? ''} onChange={event => setIntent(previous => ({ ...previous, [idx]: event.target.value }))} />
+                      {!!it.candidates?.length && <Select value={it.candidates.find(text => text === intent[opinionKey(idx)])} aria-label={uiText("问题{{value1}}候选解释", { value1: idx + 1 })} placeholder={uiText("选择解释或填写处理意见")} disabled={actionsLoading || reportOutdated} style={{ width: '100%' }} options={it.candidates.map((text: string) => ({ value: text, label: text }))} onChange={value => setIntent(previous => ({ ...previous, [opinionKey(idx)]: value }))} />}
+                      <Input.TextArea aria-label={uiText("问题{{value1}}处理意见", { value1: idx + 1 })} placeholder={uiText("处理意见或原意解释；有多种解释时请明确意图")} disabled={actionsLoading || reportOutdated} value={intent[opinionKey(idx)] ?? ''} onChange={event => setIntent(previous => ({ ...previous, [opinionKey(idx)]: event.target.value }))} />
                     </>}
-                    {decisions[idx] === 'explain' && <Button disabled={actionsLoading || !intent[idx]?.trim() || consistencyResult.source_version !== rawVersion} onClick={() => {
-                      setExplanations(previous => [...previous, { id: crypto.randomUUID(), policy_version: SOURCE_POLICY_VERSION, excerpt: it.excerpt ?? '', text: intent[idx], source_version: !it.excerpt || rawText.split(it.excerpt).length === 2 ? rawVersion : '' }])
+                    {decisions[idx] === 'explain' && <Button disabled={actionsLoading || !intent[opinionKey(idx)]?.trim() || reportOutdated} onClick={() => {
+                      if (reportOutdated || !canWrite()) return
+                      setExplanations(previous => [...previous, { id: crypto.randomUUID(), policy_version: SOURCE_POLICY_VERSION, excerpt: it.excerpt ?? '', text: intent[opinionKey(idx)], source_version: !it.excerpt || uniqueExcerpt(rawText, it.excerpt) ? rawVersion : '' }])
                       setDecisions(previous => ({ ...previous, [idx]: 'normal' }))
                     }}>{uiText("确认并添加解释")}</Button>}
 
@@ -1781,10 +2326,11 @@ function ChapterEditor({
         footer={<div className="chapter-result-actions">
           <Button danger disabled={simplifyBusy} onClick={() => {
             setCondensedText('')
+            setReceipts(old => ({ ...old, simplify: undefined }))
             setSimplifyResult(undefined)
             setSimplifyOpen(false)
           }}>{uiText("放弃精简结果")}</Button>
-          {simplifyTask ? <Button danger disabled={simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
+          {simplifyTask ? <Button danger disabled={!ownership.editable || simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
             {simplifyTask.cancelRequested ? uiText("正在取消") : uiText("取消精简")}
           </Button> : <Popconfirm title={uiText("重新精简将替换右侧精简内容")} okText={uiText("再次发起")} cancelText={uiText("取消")}
             disabled={!condensedText.trim()} onConfirm={() => void submitSimplification()}>
@@ -1800,14 +2346,18 @@ function ChapterEditor({
           </Popconfirm>
         </div>}
       >
+        {!rawText.trim() && <p>{uiText("请先输入原文")}</p>}
+        {simplifyResult?.summary && <p><strong>{uiText("精简说明")}</strong> <span>{simplifyResult.summary}</span></p>}
         {sourceChangedSinceSimplify && <Alert type="warning" showIcon message={uiText("原文已变更")} />}
+        {confirmSimplifyReplace && <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("精简结果")}
+          basis={simplifyResult?.source ?? null} current={rawText} result={condensedText} />}
         {simplifyResult?.resumed && <Alert type="info" showIcon message={uiText("无法核对本次任务使用的原文，请对照当前原文后再采用。")} />}
         <div className="chapter-result-compare">
           <label><span className="chapter-editor-label">{uiText("当前原文")}</span>
             <Input.TextArea aria-label={uiText("当前原文")} className="chapter-editor-text" value={rawText} readOnly />
           </label>
           <label><span className="chapter-editor-label">{uiText("精简内容")}</span>
-            <Input.TextArea aria-label={uiText("精简内容")} className="chapter-editor-text" value={condensedText} disabled={rawLocked || simplifyBusy}
+            <Input.TextArea aria-label={uiText("精简内容")} className="chapter-editor-text" value={condensedText} {...textAccess(rawLocked || simplifyBusy)}
               onChange={event => setCondensedText(event.target.value)} />
           </label>
         </div>
@@ -1846,30 +2396,44 @@ function ChapterEditor({
             {selected && hasUnsavedChanges && <Button type="primary" disabled={analysisBusy || actionsLoading || !!conflict} loading={saving}
               onClick={async () => {
                 if (await handleSave(true)) restoreDraft(selected)
-              }}>{uiText("先保存再恢复到草稿")}</Button>}
+              }}>{uiText(pending ? "核实保存结果并恢复到草稿" : "先保存再恢复到草稿")}</Button>}
           </Space>
         </>}
         styles={{ body: { maxHeight: '65vh', overflow: 'auto' } }}
       >
-        {historyError ? <Alert type="error" message={historyError} /> : !records ? <Spin /> :
+        {historyError ? <Alert type="error" message={uiText("历史版本读取失败")} /> : !records ? <Spin /> :
           !records.length ? <Empty description={uiText("暂无保存记录")} /> :
           <Space wrap style={{ maxHeight: '15vh', overflow: 'auto' }}>
             {records.map(item => <Button key={item.id} disabled={saving} aria-pressed={selected === item}
-              type={selected === item ? 'primary' : 'default'} onClick={() => setSelected(item)}>
+              type={selected === item ? 'primary' : 'default'} onClick={() => {
+                if (recordId === item.id) return
+                setRecords(undefined)
+                setLocateHistory(false)
+                setRecordId(item.id)
+              }}>
               {uiText("比较记录")} #{item.id} · {new Date(item.saved_at).toLocaleString(currentLanguage())}
             </Button>)}
           </Space>}
         {selected && <>
-          <Alert type="info" message={uiText("可选中文字复制。整条恢复将替换本地草稿，正式保存后才更新章节。")} />
+          <Alert type="info" message={uiText("可选中文字复制。整条恢复将替换本机的标题、原文、精简稿、补充解释、原文理解和人工决定。再次保存才更新章节，不会回滚项目资料、画布或文件。")} />
+          {rawText !== selected.raw_text && <Button aria-pressed={locateHistory}
+            onClick={() => setLocateHistory(value => !value)}>
+            {uiText(locateHistory ? "返回全文" : "定位原文变化")}
+          </Button>}
+          {locateHistory && <TextComparison navigate title={uiText("章节原文")}
+            beforeLabel={uiText("记录")} afterLabel={uiText("当前")}
+            state={{ before: selected.raw_text, after: rawText }} />}
           {([
             [uiText("章节名称"), chapterTitle, selected.title],
-            [uiText("章节原文"), rawText, selected.raw_text],
+            ...locateHistory ? [] : [[uiText("章节原文"), rawText, selected.raw_text] as const],
             [uiText("精简内容"), condensedText, selected.condensed_text],
             [uiText("补充解释"), explanations, selected.source_explanations],
             [uiText("故事身份"), identities, selected.understanding?.identities ?? []],
             [uiText("选段分类"), classifications, selected.understanding?.classifications ?? []],
-            [uiText("原文理解"), (restore ?? base)?.understanding, selected.understanding],
-            [uiText("人工决定"), (restore ?? base)?.manual_decisions, selected.manual_decisions],
+            [uiText("原文理解"), identityDraft?.impact.understanding ?? revision?.reading ?? reading, selected.understanding],
+            [uiText("人工决定"), identityDraft
+              ? [...((restore ?? base)?.manual_decisions ?? []), { ...identityDraft.change, confirmation: undefined }]
+              : (restore ?? base)?.manual_decisions, selected.manual_decisions],
           ] as const).map(([name, mine, theirs]) => (
             <section key={name}>
               <strong>{name}</strong>

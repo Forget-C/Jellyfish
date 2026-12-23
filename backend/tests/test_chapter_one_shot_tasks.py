@@ -18,6 +18,7 @@ from app.core.db import Base
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio import Chapter, Project
+from app.models.task import Task
 from app.task_worker import TaskWorker
 from tests.chapter_save import save_chapter
 from tests.one_shot_cutover import cutover_client
@@ -193,6 +194,8 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
     check_body = {"request_id": "check-source", "script_text": text, "source_explanations": notes}
     if chapter_id:
         check_body["chapter_id"] = chapter_id
+    else:
+        check_body.update(project_id="project", draft_id="draft29")
     assert (await client.post("/api/v1/script-processing/check-consistency-async", json=check_body)).status_code == 404
     assert (await client.post("/api/v1/script-processing/optimize-script-async", json=check_body)).status_code == 404
     for legacy_path in ("consistency-check", "optimization"):
@@ -236,9 +239,27 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
     assert (await client.post(repair_path, json=obsolete_policy)).status_code == 409
     missing_selection = {**repair, "consistency": {**repair["consistency"], "issues": []}}
     assert (await client.post(repair_path, json=missing_selection)).status_code == 422
+    assert (await client.post(repair_path, json=repair)).status_code == 409
+    repair["check_task_id"] = check_id
+    selection = repair["consistency"]["issues"][0]
+    for issues in [[dict(selection, excerpt=text)], [selection, selection], [dict(selection, description="改写全文")]]:
+        forged = dict(repair, consistency=dict(repair["consistency"], issues=issues))
+        assert (await client.post(repair_path, json=forged)).status_code == 409
+    assert (await client.post(repair_path, json=dict(repair, check_task_id="missing"))).status_code == 409
+    other = {**repair, "chapter_id": None, "draft_id": "other", "project_id": "project"}
+    assert (await client.post(repair_path, json=other)).status_code == 409
+    if chapter_id:
+        other_chapter = await client.post("/api/v1/studio/chapters", json={
+            "id": "other", "project_id": "project", "index": 2, "title": "同文", "raw_text": text,
+            "source_explanations": notes,
+        })
+        assert other_chapter.is_success, other_chapter.text
+        assert (await client.post(repair_path, json=dict(repair, chapter_id="other"))).status_code == 409
     accepted = await client.post(repair_path, json=repair)
     assert accepted.status_code == 201, accepted.text
     repair_id = accepted.json()["data"]["task_id"]
+    assert (await client.post(repair_path, json=repair)).json()["data"]["task_id"] == repair_id
+    assert (await client.post(repair_path, json=dict(repair, check_task_id="other"))).status_code == 409
     edited = await save_chapter(client, "/api/v1/studio/chapters/chapter", json={"raw_text": "另一入口改文。"})
     assert edited.is_success, edited.text
     await execute_chapter_tasks(sessions, monkeypatch, {"optimized_script_text": "灯已熄灭。雨停了。他来了。", "change_summary": "修复状态矛盾"})
@@ -248,12 +269,60 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
     assert output["result"]["optimized_script_text"] == "灯已熄灭。雨停了。他来了。"
     assert output["result"]["change_summary"] == "修复状态矛盾"
 
-    extra = await client.post(repair_path, json={**repair, "request_id": "out-of-scope"})
+    owner = {"chapter_id": chapter_id} if chapter_id else {"draft_id": "draft29", "project_id": "project"}
+    extra = await client.post(repair_path, json={**repair, **owner, "request_id": "out-of-scope"})
     assert extra.status_code == 201, extra.text
     await execute_chapter_tasks(sessions, monkeypatch, {"optimized_script_text": "灯已熄灭。天晴了。", "change_summary": "越界改文"})
     invalid_id = extra.json()["data"]["task_id"]
-    failed = (await client.get(f"/api/v1/film/tasks/{invalid_id}/result")).json()["data"]
-    assert failed["status"] == "failed" and failed["result"] is None
+    rejected = (await client.get(f"/api/v1/film/tasks/{invalid_id}/result")).json()["data"]
+    assert rejected["status"] == "succeeded"
+    assert rejected["result"] == {"rejection_reason": "outside_selection", "applicable": False}
+    path = f"{repair_path}/{invalid_id}/rejection"
+    headers = {"request-id": "out-of-scope"}
+    comparison = await client.get(path, params={"project_id": "project", **owner}, headers=headers)
+    assert comparison.json()["data"] == {
+        "source_text": text, "rejected_text": "灯已熄灭。天晴了。",
+        "rejection_reason": "outside_selection", "applicable": False,
+        "selected_ranges": [{"start": 0, "end": 8}],
+    }
+    for wrong in [{"chapter_id": "chapter", "draft_id": "draft29"}, {"draft_id": "other"},
+                  {"draft_id": "chapter"} if chapter_id else {"chapter_id": "chapter"}]:
+        response = await client.get(path, params={"project_id": "project", **wrong}, headers=headers)
+        assert response.status_code == 404
+
+    # 模拟旧任务丢失冻结依据。无法还原本轮范围时，即使持有原凭据也不得下发正文。
+    async with sessions.begin() as db:
+        row = await db.get(Task, invalid_id)
+        old_result = row.result
+        row.result = {**old_result, "rejection_reason": None}
+    detail = await client.get(f"/api/v1/film/tasks/{invalid_id}/result")
+    assert detail.status_code == 200
+    assert text not in detail.text and "天晴了" not in detail.text
+    async with sessions.begin() as db:
+        row = await db.get(Task, invalid_id)
+        row.result = old_result
+        snapshot = row.input_snapshot
+        inputs = snapshot["agent_input"]
+        row.input_snapshot = {**snapshot, "agent_input": {
+            **inputs, "consistency": {**inputs["consistency"], "source_version": "lost"}}}
+
+    async def assert_unavailable():
+        unavailable = await client.get(path, params={"project_id": "project", **owner}, headers=headers)
+        assert unavailable.status_code == 404
+        assert text not in unavailable.text and "天晴了" not in unavailable.text
+
+    await assert_unavailable()
+    async with sessions.begin() as db:
+        row = await db.get(Task, invalid_id)
+        row.input_snapshot = snapshot
+        row.result = {**old_result, "rejected_text": None}
+    await assert_unavailable()
+    if chapter_id:
+        async with sessions.begin() as db:
+            row = await db.get(Task, invalid_id)
+            row.result = old_result
+            await db.delete(await db.get(Chapter, chapter_id))
+        await assert_unavailable()
 
 
 @pytest.mark.asyncio
@@ -411,7 +480,7 @@ async def test_mysql_task_subscribers_resume_while_worker_is_running(monkeypatch
                          base_url="https://provider.invalid/v1"),
             ])
             await db.flush()
-            db.add_all([Chapter(id=chapter_id, project_id=project_id, index=1, title="章节", raw_text="旧文" if getattr(request, "param", None) == "legacy" else ""),
+            db.add_all([Chapter(id=chapter_id, project_id=project_id, index=1, title="章节", raw_text=""),
                         Model(id=model_id, provider_id=provider_id, name="gpt-4o", category="text")])
             await db.flush()
             settings = await db.get(ModelSettings, 1)
@@ -807,6 +876,9 @@ async def test_unsaved_analysis_is_scoped_to_draft_until_saved(chapter_task_clie
         task_id = response.json()['data']['task_id']
         assert task_id not in tasks
         tasks.add(task_id)
+        if chapter:
+            blocked = await save_chapter(client, path, json={'title': '重开后修改标题'})
+            assert blocked.status_code == 409 and '原文分析' in blocked.text
         await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
             dict(excerpt=text, category='剧情正文', mentions=[dict(excerpt='林渡', kind='姓名', name='林渡')], events=[
                 dict(action='走来', nature='实际发生', story_time='现在', layer='现实', audience='林渡走来')])]})
@@ -1277,6 +1349,18 @@ async def test_source_summary_groups_features_by_anchor(chapter_task_client, mon
     data = (await client.get(path)).json()['data']['understanding']
     assert data['summaries']['doctor']['features'] == {'戴面具': [0, 1]}
     assert data['features'][1]['exception'] == '午休'
+    history = (await client.get(path + '/history')).json()['data']
+    assert 'features' not in history[0]['understanding']['summaries']['doctor']
+    await save_chapter(client, path, json={'raw_text': ''.join(passages)})
+    saved = (await client.get(path + '/history')).json()['data']
+    assert saved[0]['understanding']['summaries']['doctor']['features'] == {'戴面具': [0, 1]}
+    edited = await save_chapter(client, path, json={'raw_text': '林渡摘面具。医生戴面具。'})
+    assert edited.status_code == 200, edited.text
+    records = (await client.get(path + '/history')).json()['data']
+    assert records[1:] == saved
+    latest = records[0]['understanding']
+    assert latest['features'][0]['needs_review']
+    assert latest['summaries']['doctor']['features'] == {'戴面具': [1]}
 
 
 @pytest.mark.asyncio
