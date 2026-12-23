@@ -124,6 +124,13 @@ def relocate(data, before, after):
                                           identities=[identity(row) for row in reading['identities']],
                                           questions=[move(row) for row in reading.get('questions', [])],
                                           empty=[move(row) for row in reading.get('empty', [])])
+        if reading.get('corrections'):
+            changes = []
+            for entry in reading['corrections']:
+                moved = {key: [local_fact(row) for row in entry[key]]
+                         for key in ('resolved', 'remaining', 'moves', 'conflicts')}
+                changes.append(dict(entry, **moved, evidence=[comparison(link) for link in entry['evidence']]))
+            result['identity_reading']['corrections'] = changes
         if reading.get('comparisons'):
             result['identity_reading']['comparisons'] = [comparison(row) for row in reading['comparisons']]
     if before.strip() != after.strip() and data.get('analyzed'):

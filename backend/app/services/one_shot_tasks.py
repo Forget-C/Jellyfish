@@ -137,6 +137,13 @@ async def create_one_shot_task(
                           == request_payload.get('interactive', False))
             if followup['intent'] != 'reanalyze_with_new_budget' and task_service.analysis_authorization_ended(previous):
                 raise HTTPException(409, '已撤回授权，请独立重新分析')
+            # 同一操作的后续任务带上阶段终态，切换专项或改建议都不能重开。
+            if followup['intent'] != 'reanalyze_with_new_budget' and (
+                    previous.input_snapshot.get('identity_stage_closed')
+                    or (previous.result or {}).get('identity_reading')):
+                if payload.get('identity_only'):
+                    raise HTTPException(409, '身份阶段已结束，请明确授权独立重新分析')
+                snapshot['identity_stage_closed'] = True
             if followup['intent'] == 'revise':
                 if same_basis or not previous.input_snapshot.get('source_agent'):
                     raise HTTPException(409, '请核对变更后的分析依据')
