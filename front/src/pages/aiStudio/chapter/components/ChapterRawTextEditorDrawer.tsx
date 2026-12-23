@@ -2007,12 +2007,23 @@ function ChapterEditor({
             </Button>
             <span role="status">{saveStatus}</span>
             {understanding && undoChange && <Button disabled={actionsLoading || analysisBusy || !!conflict || !!pending} onClick={() => {
-              if (undoChange.kind !== 'references') {
+              if (!canWrite()) return
+              if (undoChange.kind === 'classification') {
+                // 仅核对并还原本次改动的分类，保留其他条目的新增、删除和手改。
+                const previous = new Map(undoChange.before.map(row => [row.id, row]))
+                const affected = undoChange.after.filter(row => previous.get(row.id) !== row)
+                const ids = new Set(affected.map(row => row.id))
+                if (rawText !== undoChange.raw || !sameClassifications(classifications.filter(row => ids.has(row.id)), affected)) {
+                  message.warning(uiText('原文或分类已有修改，已保留当前分类。请逐项纠正。'))
+                  return
+                }
+                setClassifications(classifications.map(row => ids.has(row.id) ? previous.get(row.id) ?? row : row))
+              } else if (undoChange.kind !== 'references') {
                 if (rawText !== undoChange.raw || !sameClassifications(classifications, undoChange.after)) {
                   message.warning(uiText('原文或分类已有修改，已保留当前分类。请逐项纠正。'))
                   return
                 }
-                if (undoChange.kind === 'analysis') setDraftReading(undefined)
+                setDraftReading(undefined)
                 setClassifications(undoChange.before)
               } else if (rawText !== undoChange.raw || JSON.stringify(identities) !== JSON.stringify(undoChange.after)) {
                 message.warning(uiText('后续修改涉及身份或指向，已保留当前决定。请逐项纠正。'))
@@ -2110,6 +2121,7 @@ function ChapterEditor({
               setIdentities(next)
             }} items={classifications} raw={rawText} span={selectedRaw?.span}
               disabled={actionsLoading} onChange={(next, batch) => {
+                if (!canWrite() || (batch && (conflict || pending || analysisBusy))) return
                 if (batch) setUndoChange({ kind: 'classification', raw: rawText, before: classifications, after: next })
                 setClassifications(next)
               }} locate={selectInRaw} />}
