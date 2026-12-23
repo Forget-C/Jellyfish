@@ -72,6 +72,7 @@ def read_facts(llm, inputs):
     reply = ask(dict(raw_text=inputs.raw_text, classifications=inputs.classifications,
                      identities=inputs.identities, references=inputs.prior.get('references', []),
                      source_mentions=inputs.prior.get('source_mentions', []), explanations=inputs.explanations,
+                     fact_target=inputs.fact_target.model_dump() if inputs.fact_target else None,
                      suggestion=inputs.suggestion))
     try:
         body = json.loads(reply)
@@ -81,7 +82,17 @@ def read_facts(llm, inputs):
         relations = read_relations(body, inputs)
         if not events and not relations:
             raise ValueError('未提供剧情事实')
-        return AnalysisResult(classifications=[], events=events, relations=relations)
+        target = inputs.fact_target
+        if target and target.identity_id:
+            if (any(target.identity_id not in {p.get('identity_id') for p in event.model_dump()['participants']}
+                    for event in events)
+                    or any(target.identity_id not in (row['source'], row['target']) for row in relations)):
+                raise ValueError('超出对象范围')
+        if target and target.span:
+            spans = [(target.span.start, target.span.end)]
+            if any(not covered(row, spans) for row in [*(event.model_dump() for event in events), *relations]):
+                raise ValueError('超出事实目标')
+        return AnalysisResult(classifications=[], events=events, relations=relations, fact_target=target)
     except (KeyError, TypeError, ValueError) as error:
         raise DirectingOutputError('请核对剧情事实的分类、出处和逐处所指') from error
 

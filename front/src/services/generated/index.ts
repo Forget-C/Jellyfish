@@ -481,6 +481,7 @@ export type { ExplanationSync } from './models/ExplanationSync';
 export type { ExplanationUpdate } from './models/ExplanationUpdate';
 export type { ExtractionPreview } from './models/ExtractionPreview';
 export type { ExtractionSelection } from './models/ExtractionSelection';
+export type { FactTarget } from './models/FactTarget';
 export type { FileDetailRead } from './models/FileDetailRead';
 export type { FileRead } from './models/FileRead';
 export type { FileType } from './models/FileType';

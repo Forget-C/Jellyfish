@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AnalysisFollowup } from './AnalysisFollowup';
+import type { FactTarget } from './FactTarget';
 import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
 import type { SourceIdentity } from './SourceIdentity';
@@ -16,6 +17,7 @@ export type DraftAnalysisRequest = {
     project_id: string;
     chapter_id?: (string | null);
     suggestion?: string;
+    fact_target?: (FactTarget | null);
     scope?: 'first' | 'update' | 'selection' | 'identity' | 'full' | 'classification' | 'identity_reading' | 'references' | 'story_facts';
     spans?: Array<SourceSpan>;
     previous_task_id?: (string | null);

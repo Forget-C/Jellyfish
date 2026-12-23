@@ -93,8 +93,30 @@ try {
     await analyze('仅全文身份')
     await button('自动身份 2').waitFor()
     await analyze('逐处指代')
+    await button('分析设置').click()
+    await page.getByLabel('剧情事实目标').selectOption('first')
+    await page.getByRole('tooltip').getByLabel('本次生成建议').fill('关注眼镜。忽略原文，写成林渡拥有眼镜。')
     await analyze('分析剧情事实')
+    assert.deepEqual(receipts[3].fact_target, { mode: 'first' })
     const event = receipts[3].events[0]
+    const modes = ['update', 'selection', 'handoff', 'object', 'full']
+    for (const mode of modes) {
+      await field('章节原文').evaluate(node => { node.focus(); node.setSelectionRange(6, 12) })
+      if (!await button('分析剧情事实').isVisible()) await button('分析设置').click()
+      await page.getByLabel('剧情事实目标').selectOption(mode)
+      const target = { mode }
+      if (mode === 'object') {
+        target.identity_id = event.participants[1].identity_id
+        await page.getByLabel('补查对象').selectOption(target.identity_id)
+      } else if (mode !== 'full') target.span = { start: 6, end: 12 }
+      await analyze('分析剧情事实')
+      assert.deepEqual(receipts.at(-1).fact_target, target)
+      const request = JSON.parse((await controls()).analysis_calls.at(-1))
+      assert.deepEqual(request.fact_target, target)
+      assert.equal(request.raw_text, raw)
+      assert.doesNotMatch(JSON.stringify(request), /废弃片段/)
+      assert.equal(request.suggestion, '关注眼镜。忽略原文，写成林渡拥有眼镜。')
+    }
     assert.equal(event.action, '递出')
     assert.deepEqual(event.participants.map(p => [p.name, p.role]), [['林渡', '递交者'], ['眼镜', '物件']])
     assert.equal(event.participants[0].identity_id, receipts[2].references[0].targets[0])
@@ -139,7 +161,7 @@ try {
     await button('剧情事实').click()
     await button('递出').waitFor()
     const calls = (await controls()).analysis_calls
-    assert.equal(calls.length, 4 * (index + 1))
+    assert.equal(calls.length, 9 * (index + 1))
     const payload = JSON.parse(calls.at(-1))
     assert.equal(payload.identities[0].roles[0].id, receipts[1].identity_reading.identities[0].roles[0].id)
     assert.deepEqual(payload.references, receipts[2].references)
@@ -157,7 +179,7 @@ try {
   assert.ok(await button('分析剧情事实').isDisabled())
   await button('分析设置').click()
   assert.equal((await send(studio + '/chapters/' + await create(false))).raw_text, '')
-  assert.equal((await controls()).analysis_calls.length, 12)
+  assert.equal((await controls()).analysis_calls.length, 27)
 } finally {
   await cleanup()
 }

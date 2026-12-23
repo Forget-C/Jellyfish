@@ -285,7 +285,7 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         if confirmed := (values.get('understanding', chapter.understanding if chapter else None) or {}).get('confirmations'):
             expected.prior['confirmations'] = confirmed
     if (expected.model_dump(mode='json') != {
-            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'classification_only', 'identity_only', 'references_only', 'facts_only')}
+            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'fact_target', 'classification_only', 'identity_only', 'references_only', 'facts_only')}
             or task.result['classifications'] != values.get('source_classifications')):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
