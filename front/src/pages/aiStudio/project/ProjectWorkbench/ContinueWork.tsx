@@ -1,3 +1,4 @@
+import { useIdentityStore } from '../../../../store/useCurrentUser'
 import { Button } from 'antd'
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -9,10 +10,11 @@ export function ContinueWork({ projectId, hasChapters }: { projectId: string; ha
   const uiText = useUiText()
   const navigate = useNavigate()
   const [params] = useSearchParams()
+  const ready = useIdentityStore(state => state.status === 'ready')
   const browsing = params.has('canvases')
   const [recent, setRecent] = useState<Awaited<ReturnType<typeof recentCanvas>>>()
   useEffect(() => {
-    if (browsing) return
+    if (browsing || !ready) return
     let active = true
     const refresh = () => void recentCanvas(projectId).then(value => { if (active) setRecent(value) })
     const changed = (event: StorageEvent) => {
@@ -26,7 +28,7 @@ export function ContinueWork({ projectId, hasChapters }: { projectId: string; ha
       window.removeEventListener('storage', changed)
       window.removeEventListener('focus', refresh)
     }
-  }, [projectId, browsing])
+  }, [projectId, browsing, ready])
   const label = recent ? uiText("继续工作 · {{name}} · {{status}}", {
     name: recent.name, status: recent.draft ? uiText("创建中") : uiText("已交付"),
   }) : hasChapters ? uiText("查看章节") : uiText("创建第一章")

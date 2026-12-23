@@ -301,7 +301,7 @@ function ChapterWindow(props: ChapterWindowProps) {
   }, [prefix, projectId, chapterId, draftKey])
   const ownership = useCanvasEditOwnership(draftKey, verifyTakeover)
   if (ownership.state === 'checking') return null
-  return <DraftRecovery key={String(ownership.editable)} {...props} ownership={ownership}>
+  return <DraftRecovery key={String(ownership.state === 'editing')} {...props} ownership={ownership}>
     <ChapterEditor {...props} ownership={ownership} takeoverReceipt={takeoverReceipt} />
   </DraftRecovery>
 }
@@ -2289,7 +2289,7 @@ function ChapterEditor({
         {!checkOpen && sourceTaskError && <Alert type="warning" message={sourceTaskError} />}
         {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'
           ? "浏览器不支持编辑所有权保护，当前只读" : "当前窗口只读，接管后将重新读取章节内容。")}
-          action={ownership.state !== 'unsupported' && <Button loading={ownership.state === 'waiting'} onClick={ownership.takeEditing}>{uiText("接管编辑")}</Button>} />}
+          action={!ownership.readOnly && ownership.state !== 'unsupported' && <Button loading={ownership.state === 'waiting'} onClick={ownership.takeEditing}>{uiText("接管编辑")}</Button>} />}
         {creating && !hasUnsavedChanges && available.length > 0 && <Space wrap>
           {available.filter(item => item.key !== draftKey).map(({ key, name }, index) =>
             <Button key={key} disabled={actionsLoading} onClick={() => {

@@ -1220,6 +1220,8 @@ async def set_control(body: dict = Body(...)):
     if os.getenv('CHAPTER_IDENTITY_TEST') and 'subject' in body:
         control['subject'] = body['subject']
         control['denied_projects'] = body.get('denied_projects', [])
+        control['read_only'] = body.get('read_only', False)
+        control['membership_invalid'] = body.get('membership_invalid', False)
     if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
         control['denied_story_project'] = body['denied_story_project']
     if body.get('disconnect'):
@@ -1633,12 +1635,14 @@ if __name__ == '__main__':
     app.dependency_overrides[get_db] = database
     if os.getenv('CHAPTER_IDENTITY_TEST'):
         from app.api.identity import get_identity_provider
-        from app.core.identity import IdentityUnavailable, Principal, TenantMembership, UserIdentity, UnknownUser
+        from app.core.identity import IdentityUnavailable, InvalidMembership, Principal, TenantMembership, UserIdentity, UnknownUser
 
         class BrowserIdentity:
             """仅隔离浏览器服务可通过控制接口切换可信主体。"""
 
             async def current(self):
+                if control.get('membership_invalid'):
+                    raise InvalidMembership
                 subject = control.get('subject', ['default', 'admin'])
                 if not subject:
                     raise IdentityUnavailable
@@ -1659,7 +1663,7 @@ if __name__ == '__main__':
             async def access_for(self, principal, project_id):
                 if project_id in control.get("denied_projects", []):
                     return ProjectAccess.NONE
-                if principal.user.user_id == "reader":
+                if principal.user.user_id == "reader" or control.get("read_only"):
                     return ProjectAccess.READ
                 return ProjectAccess.OPERATE
 

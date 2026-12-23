@@ -1,5 +1,6 @@
+import { ProjectReadOnly } from '../../../store/usePageAccess'
 import { useUiText } from '../../../uiText'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 
 type HandoffAction = 'request' | 'save' | 'discard' | 'cancel'
 type HandoffResult = 'ready' | 'choice' | 'failed'
@@ -12,6 +13,9 @@ export function useCanvasEditOwnership(scope: string, verifyTakeover?: () => Pro
   const [state, setState] = useState<OwnershipState>('checking')
   const [message, setMessage] = useState('')
   const [ownerUrl, setOwnerUrl] = useState('')
+  const readOnly = useContext(ProjectReadOnly)
+  const writable = useRef(false)
+  writable.current = !readOnly
   const owned = useRef(false)
   const handoff = useRef<(action: HandoffAction) => Promise<HandoffResult>>(async () => 'failed')
   const actions = useRef({ take: () => {}, choose: (_action: HandoffAction) => {}, cancel: () => {}, locate: () => {} })
@@ -157,7 +161,8 @@ export function useCanvasEditOwnership(scope: string, verifyTakeover?: () => Pro
       release?.()
     }
   }, [uiText, scope, verifyTakeover])
-  return { state, message, ownerUrl, handoff, editable: state === 'editing', canEdit: () => owned.current,
+  return { state, message: readOnly ? uiText('项目只读，可复制自己的输入。') : message, ownerUrl, handoff,
+    readOnly, editable: !readOnly && state === 'editing', canEdit: () => owned.current && writable.current,
     takeEditing: () => actions.current.take(), chooseHandoff: (action: 'save' | 'discard') => actions.current.choose(action),
     cancelHandoff: () => actions.current.cancel(), locateOwner: () => actions.current.locate() }
 }

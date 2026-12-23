@@ -1,7 +1,7 @@
 import { useIdentityStore } from './useCurrentUser'
 import type { CurrentUser } from '../services/generated'
 
-type DraftArea = 'chapter' | 'simplification' | 'canvas' | 'card-clipboard'
+type DraftArea = 'chapter' | 'simplification' | 'canvas' | 'card-clipboard' | 'storyboard'
 
 function ownerPrefix(area: DraftArea, user: CurrentUser) {
   return `jellyfish:${area}:v1:owner:${encodeURIComponent(user.tenant_id)}:${encodeURIComponent(user.user_id)}:`
@@ -16,7 +16,7 @@ export function workDraftPrefix(area: DraftArea, user: CurrentUser, projectId: s
 function storageFor(key: string) {
   const { user } = useIdentityStore.getState()
   if (user && (key.startsWith(ownerPrefix('chapter', user)) || key.startsWith(ownerPrefix('canvas', user)))) return localStorage
-  if (user && (key.startsWith(ownerPrefix('simplification', user)) || key.startsWith(ownerPrefix('card-clipboard', user)))) return sessionStorage
+  if (user && (key.startsWith(ownerPrefix('simplification', user)) || key.startsWith(ownerPrefix('card-clipboard', user)) || key.startsWith(ownerPrefix('storyboard', user)))) return sessionStorage
   throw new DOMException('Unknown draft owner', 'SecurityError')
 }
 

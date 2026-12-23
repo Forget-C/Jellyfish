@@ -1,4 +1,10 @@
 {
+  "当前身份已改变，请重新进入工作区。": "Your identity changed. Reopen the workspace to continue.",
+  "当前身份已失效。": "Your membership is no longer valid.",
+  "重新进入工作区": "Reopen workspace",
+  "当前项目不可访问，已保留本机稿。": "This project is unavailable. Local drafts have been kept.",
+  "暂时无法核实资格，本机输入已保留。": "Access could not be verified. Your local edits have been kept.",
+  "项目只读，可复制自己的输入。": "This project is read-only. You can copy your edits.",
   "自动身份": "Automatic identities",
   "全文身份初判": "Initial identities across the chapter",
   "关闭清单": "Close list",
