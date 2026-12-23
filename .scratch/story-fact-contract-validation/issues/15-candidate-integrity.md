@@ -17,3 +17,5 @@
 ## Comments
 
 V1 合成复核通过。在 backend 运行 `python -m pytest --noconftest -q tests/agent_validation/{test_story_integrity,test_integrity,test_structure,test_event_relations}.py`，45 项通过。event_review.py 的 Pylint 10/10。沿用第 17 票交接和第 04 票引用检查，严格契约拒绝额外说明，候选回执区分未进入结构检查、未进入定位与已定位。合成 13 个事件的 15 条缺端分别命中双端 9 条、目标 6 条。128 份同形交接仅用于大响应对照，删尾后无新成果，已核验批次保留。未计量 Token，未使用真实响应，不代表真实第 80 票通过。
+
+- 审查后专项复验（分批运行，非最终同版回归）。test_story_integrity 增补三种遗漏。已固定正文改成背景、同段少一件既有事件和同一既有动作漏关系均不能以 final 完成。依据限于授权内仍能定位的人工分类与既有草稿依据。首次无目标时不能推导未提及的事实，也未证明改述后语义等价。
