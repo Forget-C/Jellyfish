@@ -131,7 +131,7 @@ def test_extension_during_takeover():
         waiting = get(task + '/result')
         key = waiting['task_id']
         decision = dict(task_id=key, question_id=waiting['result']['pending']['id'], action='extend', amount=1)
-        old = launch(interrupt='late')
+        old = launch(interrupt='repeat-late')
         try:
             approvals = race(client, dict(request_id=str(uuid4()), decision=decision))
             accepted = [a.raise_for_status().json()['data'] for a in approvals]
@@ -154,7 +154,7 @@ def test_extension_during_takeover():
             assert len(receipts) == 2
         finally:
             release.set()
-        assert old.wait(timeout=15) == 82
+        assert old.wait(timeout=15) == 83
         child = execute(client, worker, client.post(endpoint, json=body))
         assert child['status'] == 'succeeded'
         assert len(receipts) == 2

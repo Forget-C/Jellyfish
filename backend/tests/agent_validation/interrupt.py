@@ -16,6 +16,33 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
+    if (sys.argv[1] == 'repeat-late' and event == 'call'
+            and frame.f_code is BudgetedModel.invoke.__code__ and not calls):
+        budget = frame.f_locals['self'].budget
+        persist = budget.persist
+
+        async def repeat(pending):
+            # 复送原 Worker 已提交的同一回执，两次均走独立事务。
+            try:
+                await persist(pending)
+            except ValueError as error:
+                if pending is not False or '迟到回执已结算' not in str(error):
+                    raise
+                try:
+                    await persist(False)
+                except ValueError:
+                    os._exit(83)
+                raise
+
+        budget.persist = repeat
+
+    if event == 'call' and (
+            (sys.argv[1] == 'shared-requests' and frame.f_code is BudgetedModel.invoke.__code__)
+            or (sys.argv[1] == 'shared-tools' and frame.f_code is BudgetedModel.tool.__code__)):
+        budget = frame.f_locals['self'].budget
+        with open(os.path.join(os.environ['HOME'], 'arrival'), 'a', encoding='utf8') as log:
+            print(budget.operation_root, budget.task_id, file=log)
+        contenders.wait()
     if frame.f_code is BudgetedModel.invoke.__code__ and event == 'return' and value is not None:
         if sys.argv[1] == 'takeover' or (sys.argv[1] == 'edit-takeover' and calls == 2):
             os.kill(os.getpid(), signal.SIGSTOP)
@@ -52,7 +79,7 @@ def exit_after_job(frame, event, _value):
 
 
 if __name__ == '__main__':
-    if sys.argv[1] in ('takeover', 'late', 'edit-takeover'):
+    if sys.argv[1] in ('takeover', 'late', 'repeat-late', 'edit-takeover'):
         # Independent deployment identity for the overlapping Worker processes.
         os.environ.pop('JELLYFISH_DEV_RUNTIME_DIR')
         sys.setprofile(exit_after_job)
