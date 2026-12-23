@@ -5,6 +5,7 @@ import { IdeaGeneration, useIdeaGeneration, type IdeaWork } from './IdeaGenerati
 import { TextComparison } from "../../../../components/TextComparison"
 import { GenerationComparison } from "../../../../components/GenerationComparison"
 import { IdentityRoster, MentionReader } from './IdentityReading'
+import { StoryRoles, type RoleDraft } from './StoryRoles'
 import { AnalysisScope } from './AnalysisScope'
 import { RevisionImpact, reviewItems, useRevisionPreview } from './RevisionImpact'
 import type { IdentityDraft } from './IdentityChanges'
@@ -85,6 +86,7 @@ type LocalChapter = {
   raw: string
   condensed: string
   notes: SourceExplanation[]
+  roleDraft?: RoleDraft
   identities?: SourceIdentity[]
   classifications?: SourceClassification[]
 }
@@ -529,6 +531,7 @@ function ChapterEditor({
     syncMarks()
     return () => observer.disconnect()
   }, [showMarks, understanding, pane, syncMarks])
+  const [roleDraft, setRoleDraft] = useState<RoleDraft | undefined>(local?.roleDraft)
   const [identities, setIdentities] = useState<SourceIdentity[]>(local?.identities ?? [])
   const [relocate] = useState(sourceRelocation)
   const editRaw = (next: string) => {
@@ -1199,6 +1202,7 @@ function ChapterEditor({
           if (!active) return
           if (receipt.data) {
             original = receipt.data
+            setRoleDraft(undefined)
             if (local.identityDraft) {
               setIdentityDraft(undefined)
               restoredIdentities = receipt.data.source_identities ?? []
@@ -1484,7 +1488,7 @@ function ChapterEditor({
   })
 
   const currentText = useRef('')
-  const input = JSON.stringify([chapterTitle, rawText, condensedText, classifications, explanations, identities, identityDraft?.change])
+  const input = JSON.stringify([chapterTitle, rawText, condensedText, classifications, explanations, identities, identityDraft?.change, roleDraft])
   useLayoutEffect(() => { currentText.current = input }, [input])
 
   const readLatest = useCallback(async (id: string) => {
@@ -1524,6 +1528,7 @@ function ChapterEditor({
           title: chapterTitle.trim(), raw_text: rawText, condensed_text: condensedText,
           source_explanations: explanations,
           ...(identities.length ? { source_identities: identities } : {}),
+          role_changes: roleDraft?.changes,
           identity_changes: identityDraft && [identityDraft.change],
           draft_analysis: receipt,
           ...(receipt || classifications.length ? { source_classifications: classifications } : {}),
@@ -1538,10 +1543,10 @@ function ChapterEditor({
       if (!canWrite()) return false
       const continued = currentText.current !== (pending?.input ?? input) || latest.basis_version !== created.basis_version
       if (continued) {
-        const [title, raw, condensed, items, notes, mentions] = JSON.parse(currentText.current)
+        const [title, raw, condensed, items, notes, mentions, , roles] = JSON.parse(currentText.current)
         const key = prefix + 'edit:' + id
         if (localStorage.getItem(key)) throw new Error(uiText("该章节已有本地修改，请先核对。"))
-        localStorage.setItem(key, JSON.stringify({ base: created, title, raw, condensed, classifications: items, identities: mentions, notes }))
+        localStorage.setItem(key, JSON.stringify({ base: created, title, raw, condensed, classifications: items, identities: mentions, roleDraft: roles, notes }))
       }
       try { localStorage.removeItem(draftKey) } catch { message.warning(uiText("未能清除浏览器暂存")) }
       onCreate(latest, enter, continued)
@@ -1558,7 +1563,7 @@ function ChapterEditor({
       setSaving(false)
     }
   }, [actionsLoading, analysisBusy, canWrite, chapterTitle, classifications, condensedText, draftKey,
-    explanations, identities, identityDraft, input, onCreate, pending, prefix, projectId, rawText,
+    explanations, identities, roleDraft, identityDraft, input, onCreate, pending, prefix, projectId, rawText,
     readLatest, receipt, uiText])
 
   const rawChanged = rawText !== savedRawText
@@ -1573,6 +1578,7 @@ function ChapterEditor({
   const reading = receipt ? draftReading?.reading : readingMatches ? (restore ?? base)?.understanding : undefined
   const identityBasis = {
     restore_record_id: restore?.id,
+    role_changes: roleDraft?.changes,
     ...(restore || identitiesChanged ? { source_identities: identities } : {}),
     draft_analysis: receipt,
     ...(receipt || restore || classificationsChanged ? { source_classifications: classifications } : {}),
@@ -1582,7 +1588,7 @@ function ChapterEditor({
   const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
   const checks = reviewItems({ reading: (receipt ? draftReading?.reading : (restore ?? base)?.understanding) ?? {}, identities, classifications })
-  const sourceChanged = rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
+  const sourceChanged = !!roleDraft || rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
     || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
   const remaining = [chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
   const hasUnsavedChanges = hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
@@ -1594,7 +1600,7 @@ function ChapterEditor({
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        localStorage.setItem(draftKey, JSON.stringify({ understanding, pane, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
+        localStorage.setItem(draftKey, JSON.stringify({ understanding, pane, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
       } else if (stored.current) {
         localStorage.removeItem(draftKey)
       }
@@ -1608,7 +1614,7 @@ function ChapterEditor({
       setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
         : uiText("未能清除浏览器暂存"))
     }
-  }, [leaving, uiText, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [leaving, uiText, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -1618,6 +1624,7 @@ function ChapterEditor({
   useEffect(() => { setConfirmRaw(undefined) }, [rawText])
 
   const acceptBaseline = (data: ChapterRead, keepInput: boolean) => {
+    if (!keepInput) setRoleDraft(undefined)
     setBase(data)
     setSavedTitle(data.title)
     setSavedRawText(data.raw_text ?? '')
@@ -1836,6 +1843,7 @@ function ChapterEditor({
     setSimplifyResult(record.condensed_text ? {} : undefined)
     setExplanations(record.source_explanations)
     setClassifications(record.understanding?.classifications ?? [])
+    setRoleDraft(undefined)
     setIdentities(record.understanding?.identities ?? [])
     setSelectingFor(undefined)
     setEditingExplanation(undefined)
@@ -2010,6 +2018,21 @@ function ChapterEditor({
             }><Button>{uiText('分析设置')}</Button></Popover>}
             {reading && <MentionReader data={reading} people={[...identities, ...(reading.identity_reading?.identities ?? [])]} locate={selectInRaw} />}
             {reading?.identity_reading && <IdentityRoster data={reading} reading={reading.identity_reading} locate={selectInRaw} />}
+            <StoryRoles owners={[...identities, ...reading?.identity_reading?.identities ?? []]} raw={rawText}
+              groups={(restore ?? base)?.understanding?.story_roles} draft={roleDraft} stage={setRoleDraft}
+              disabled={!ownership.editable || actionsLoading || analysisBusy || !!conflict || !!identityDraft || !!pending}
+              preview={async role_changes => {
+                const response = chapterId
+                  ? await StudioChaptersService.chapterIdentityPreview({ chapterId, requestBody: { ...identityBasis, role_changes } })
+                  : await StudioChaptersService.newChapterIdentityPreview({ requestBody: {
+                    id: draftKey.slice((prefix + 'new:').length), project_id: projectId, index: 1,
+                    title: chapterTitle, raw_text: rawText, source_explanations: explanations,
+                    source_classifications: classifications, source_identities: identities,
+                    draft_analysis: receipt, role_changes,
+                  } })
+                if (!response.data) throw new Error(uiText("预览失败"))
+                return response.data
+              }} />
             {!analysis.task && admission.reason && <Space>
               <span role="status">{uiText(admission.reason)}</span>
               <Button onClick={admission.retry}>{uiText("重试")}</Button>
@@ -2184,7 +2207,7 @@ function ChapterEditor({
               restored: !!identityDraft && identityDraft === local?.identityDraft,
               draft: identityDraft,
               stage: draft => { setUndoChange(undefined); setIdentityDraft(draft) },
-              disabled: actionsLoading || analysisBusy || !!conflict,
+              disabled: actionsLoading || analysisBusy || !!conflict || !!roleDraft,
               preview: async change => {
                 const response = chapterId
                   ? await StudioChaptersService.chapterIdentityPreview({ chapterId, requestBody: { ...identityBasis, identity_changes: [change] } })

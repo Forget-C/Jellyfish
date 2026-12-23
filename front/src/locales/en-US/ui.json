@@ -6773,5 +6773,18 @@
   "剧情范围": "Story scope",
   "原阶段": "Original stage",
   "关系限定": "Relation qualifier",
-  "暂停的关系限定": "Suspended relation qualifier"
+  "暂停的关系限定": "Suspended relation qualifier",
+  "编辑{{name}}": "Edit {{name}}",
+  "细化{{name}}": "Refine {{name}}",
+  "调整前": "Before",
+  "阶段描述": "Stage description",
+  "角色出处": "Role evidence",
+  "请填写原文摘录": "Enter an exact source excerpt",
+  "阶段特征": "Stage traits",
+  "填写出处中的原词，用顿号分隔": "Use words from the excerpt, separated by 、",
+  "新增阶段": "Add stage",
+  "关闭角色": "Close roles",
+  "撤销角色调整": "Undo role edits",
+  "隐含默认角色": "Implicit default role",
+  "阶段特征须来自角色出处": "Stage traits must appear in the excerpt"
 }
