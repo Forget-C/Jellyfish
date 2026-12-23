@@ -17,7 +17,7 @@ from app.core.tenant_models import loader_criterion, tenant_criterion
 from app.core.identity import Principal
 from app.core.storage import storage_backend
 from app.core.tenant_storage import TenantStorageBackend
-from app.models.studio import Project
+from app.core.tenant_writes import prepare_write, validate_links
 
 
 class DataAccess(Protocol):
@@ -53,6 +53,12 @@ class TenantSession(Session):
     def __init__(self, *, principal: Principal, **kwargs):
         super().__init__(**kwargs)
         self._principal = principal
+
+    def merge(self, instance, *, load=True, options=None):
+        """merge 可复制整个脱离会话的对象图。受限会话只接受自身已加载的对象。"""
+        if inspect(instance).session is not self:
+            raise ValueError("对象必须在当前会话内重新加载")
+        return super().merge(instance, load=load, options=options)
 
     @property
     def tenant_id(self) -> str:
@@ -103,18 +109,22 @@ def _scope_queries(state: ORMExecuteState) -> None:
 @event.listens_for(TenantSession, "before_attach")
 def _reject_detached(_session: TenantSession, obj) -> None:
     # add() 可使后续 get() 直接命中缓存，跨会话传稳定 ID 并重新读取。
-    if isinstance(obj, Project) and inspect(obj).detached:
-        raise ValueError("项目必须在当前会话内重新加载")
+    if inspect(obj).detached:
+        raise ValueError("对象必须在当前会话内重新加载")
 
 
 @event.listens_for(TenantSession, "before_flush")
 def _scope_writes(session: TenantSession, _context, _instances) -> None:
     for obj in session.new | session.dirty | session.deleted:
-        if isinstance(obj, Project):
-            if obj in session.new and obj.tenant_id is None:
-                obj.tenant_id = session.tenant_id
-            if obj.tenant_id != session.tenant_id:
-                raise ValueError("项目不属于当前租户")
+        prepare_write(session, obj)
+
+
+@event.listens_for(TenantSession, "after_flush")
+def _check_references(session: TenantSession, context) -> None:
+    cache = {}
+    for state, (deleted, unchanged) in context.states.items():
+        if not deleted and not unchanged:
+            validate_links(session, state.object, cache)
 
 
 @dataclass(frozen=True)
