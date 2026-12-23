@@ -230,7 +230,17 @@ class MentionCandidate(BaseModel):
     uncertainty: str = Field(min_length=1)
 
 
+class IdentityQuestion(BaseModel):
+    """仅供创作者核对，不能作为上游修正指令。"""
+    model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
+    kind: Literal['漏人', '错合', '漏合', '新反证']
+    counterevidence: list[MentionQuote] = Field(min_length=1)
+    impact: str = Field(min_length=1)
+    suggestion: str = Field(min_length=1)
+
+
 class SourceMention(MentionQuote):
+    question: IdentityQuestion | None = None
     kind: Literal['姓名', '称谓', '描述']
     candidates: list[MentionCandidate] = []
 

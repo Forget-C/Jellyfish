@@ -70,8 +70,16 @@ def read_references(llm, inputs):
             raise ValueError('没有可用的指代位置')
     except ValueError as error:
         raise DirectingOutputError('请核对指代位置、目标与依据') from error
-    kept = {(r['start'], r['end']): r for r in previous}
+    # 同处疑问优先于本次自动指向，不能通过缩短摘录绕过。保留旧判断供核对。
+    questions = [item for item in mentions if item.get('question')]
+
+    def questioned(row):
+        return any(item['start'] < row['end'] and item['end'] > row['start'] for item in questions)
+
+    kept = {(r['start'], r['end']): dict(r, needs_review=True) if questioned(r) else r for r in previous}
     for row in refs:
+        if questioned(row):
+            continue
         key = row['start'], row['end']
         old = kept.get(key)
         if old and not old.get('needs_review') and old['certainty'] == '已确定' and row['certainty'] != '已确定':
