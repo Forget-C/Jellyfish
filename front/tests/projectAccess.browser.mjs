@@ -22,6 +22,19 @@ try {
   await page.getByRole('button', { name: /保\s*存$/ }).click()
   assert.equal((await saved).status(), 200)
 
+  await send(controls, { subject: ['default', 'reader'] })
+  await page.reload()
+  const name = page.getByRole('textbox', { name: '项目名称' })
+  await name.waitFor()
+  assert.equal(await name.inputValue(), '仅原租户改名')
+  await name.fill('无权改名')
+  const denied = page.waitForResponse(r => r.request().method() === 'PATCH')
+  await page.getByRole('button', { name: /保\s*存$/ }).click()
+  assert.equal((await denied).status(), 403)
+  await page.reload()
+  await name.waitFor()
+  assert.equal(await name.inputValue(), '仅原租户改名')
+
   await send(controls, { subject: ['other', 'admin'] })
   const requested = []
   page.on('request', r => {
