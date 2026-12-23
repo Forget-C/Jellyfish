@@ -22,7 +22,7 @@ from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.services.chapters.explanations import validate_explanations
 from app.services.chapters.script_operations import validate_repair_input
 from app.services.common import entity_not_found
-from app.services.one_shot_tasks import submit_one_shot_task
+from app.services.one_shot_tasks import find_one_shot_request, submit_one_shot_task
 from app.services.one_shot_agents import (
     CHAPTER_IDEA, EditorTarget, ChapterConsistencyInput, ChapterConsistencyRequest, ChapterRepairInput, ChapterRepairRequest, OneShotAgent,
     TextSimplificationRequest, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, SCRIPT_SIMPLIFICATION,
@@ -43,6 +43,20 @@ async def _lock_task_chapter(db: AsyncSession, chapter_id: str) -> Chapter:
     return chapter
 
 
+async def _guard_editor_request(db: AsyncSession, request_id: str, target_type: str, target_id: str) -> None:
+    """不同目标没有共同章节锁，按模型设置行串行核对编辑器请求归属。"""
+    if db.bind.dialect.name == "sqlite":
+        await db.execute(update(ModelSettings).where(ModelSettings.id == 1).values(id=ModelSettings.id))
+    await db.get(ModelSettings, 1, with_for_update=True)
+    conflict = await db.scalar(select(Task.id).where(
+        Task.kind.in_([op.key for op in (CHAPTER_IDEA, SCRIPT_SIMPLIFICATION, SCRIPT_REPAIR, SCRIPT_CONSISTENCY)]),
+        Task.input_snapshot["agent_request_id"].as_string() == request_id,
+        (Task.target_type != target_type) | (Task.target_id != target_id),
+    ).limit(1))
+    if conflict:
+        raise HTTPException(409, detail="task_request_conflict")
+
+
 async def _submit_editor_task(
     db: AsyncSession, *, operation: OneShotAgent, inputs: BaseModel, body: EditorTarget,
     relation_type: str, draft_type: str, metadata: dict | None = None,
@@ -50,6 +64,8 @@ async def _submit_editor_task(
     """Serialize submission by chapter, or replay a draft task by its request ID."""
     metadata = metadata or {}
     chapter_id, request_id = body.chapter_id, body.request_id
+    await _guard_editor_request(db, request_id, relation_type if chapter_id else draft_type,
+                                chapter_id or body.draft_id or request_id)
     if body.project_id or body.draft_id:
         if chapter_id or not body.project_id or not body.draft_id:
             raise HTTPException(422, detail="新建稿需同时提供项目和草稿标识，不能指定正式章节")
@@ -64,11 +80,6 @@ async def _submit_editor_task(
             metadata={**metadata, "chapter_id": chapter.id}, reject_active=True,
         )
 
-    # 草稿没有章节行。按默认模型设置行串行化草稿受理，复用原有请求重放校验。
-    if db.bind.dialect.name == "sqlite":
-        await db.execute(update(ModelSettings).where(ModelSettings.id == 1).values(id=ModelSettings.id))
-    if await db.get(ModelSettings, 1, with_for_update=True) is None:
-        raise HTTPException(400, detail="model_unavailable")
     return await submit_one_shot_task(
         db, operation=operation, request_id=request_id, inputs=inputs, target_type=draft_type,
         target_id=body.draft_id or request_id, project_id=body.project_id, metadata=metadata,
@@ -79,18 +90,36 @@ async def _submit_editor_task(
 
 async def create_idea_task(db: AsyncSession, body: IdeaRequest) -> TaskCreatedRead:
     """按项目串行受理，已建章标识不能作为新建稿使用。"""
-    if db.bind.dialect.name == "sqlite":
-        await db.execute(update(Project).where(Project.id == body.project_id).values(id=Project.id))
+    await _guard_editor_request(db, body.request_id, "chapter_idea", body.draft_id)
     if await db.get(Project, body.project_id, with_for_update=True) is None:
         raise HTTPException(404, detail=entity_not_found("Project"))
     if await db.get(Chapter, body.draft_id) is not None:
         raise HTTPException(409, detail="已建章节不能生成创意候选稿")
+    payload = body.model_dump(mode="json", exclude_none=True)
+    if body.retry_of_task_id:
+        replay = await find_one_shot_request(
+            db, operation=CHAPTER_IDEA, request_id=body.request_id, request_payload=payload,
+            target_type="chapter_idea", target_id=body.draft_id,
+        )
+        if replay:
+            return replay
+        source = await db.get(Task, body.retry_of_task_id)
+        if (not source or source.kind != CHAPTER_IDEA.key or source.target_type != "chapter_idea"
+                or source.target_id != body.draft_id or source.project_id != body.project_id):
+            raise HTTPException(404, detail="Task not found")
+        if (source.status != TaskStatus.failed or not source.input_snapshot.get("model_execution_basis")
+                or source.input_snapshot.get("agent_input") != body.model_dump(include={"idea", "draft", "suggestion"})):
+            raise HTTPException(409, detail="task_retry_basis_unavailable")
+        task, reused = await TaskService(db).retry(source.id, request_id=body.request_id, reject_active=True)
+        # 复用执行快照，同时让本轮请求与普通生成共用重放校验。
+        task.input_snapshot = {**task.input_snapshot, "agent_request_id": body.request_id, "agent_request": payload}
+        return TaskCreatedRead(task_id=task.id, status=TaskStatus(task.status), reused=reused)
     return await submit_one_shot_task(
         db, operation=CHAPTER_IDEA, request_id=body.request_id,
         inputs=IdeaInput(idea=body.idea, draft=body.draft, suggestion=body.suggestion),
         target_type="chapter_idea", target_id=body.draft_id, project_id=body.project_id,
         metadata={"project_id": body.project_id, "draft_id": body.draft_id},
-        request_payload=body.model_dump(mode="json"), reject_active=True, title="生成章节候选稿",
+        request_payload=payload, reject_active=True, title="生成章节候选稿",
     )
 
 
