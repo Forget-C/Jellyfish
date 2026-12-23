@@ -230,7 +230,7 @@ async def adopt_draft_analysis(db, values, chapter=None):
     # 建议和授权范围只约束本次执行，不进入章节事实。
     expected = basis(candidate, chapter)
     if inputs.get('references_only'):
-        for key in ('identity_reading', 'references', 'counterevidence', 'participants'):
+        for key in ('identity_reading', 'references', 'counterevidence', 'participants', 'source_mentions'):
             if key in inputs.get('prior', {}):
                 expected.prior[key] = inputs['prior'][key]
     if inputs.get('identity_only') and inputs.get('clue_project'):
@@ -243,7 +243,9 @@ async def adopt_draft_analysis(db, values, chapter=None):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
     if inputs.get('references_only'):
-        current = {**(current or {}), 'references': task.result['references']}
+        current = {**(current or {}), 'references': task.result['references'],
+                   'source_mentions': task.result.get('source_mentions', []),
+                   'mention_issues': task.result.get('mention_issues', [])}
         if not task.result.get('classification_progress'):
             if reading := task.result.get('identity_reading'):
                 current['identity_reading'] = reading

@@ -77,6 +77,11 @@ def relocate(data, before, after):
         # 自动分类只按所在句计算分析缺口，指代和人工判断仍核对相邻语境。
         return local_fact(row) if automatic_classification(row) else move(row)
 
+    def source_mention(row):
+        item = local_fact(row)
+        item['candidates'] = [dict(c, evidence=local_fact(c['evidence'])) for c in row['candidates']]
+        return item
+
     def mention(row):
         item = local_fact(row)
         if row.get('clues'):
@@ -135,7 +140,7 @@ def relocate(data, before, after):
             result['identity_reading']['comparisons'] = [comparison(row) for row in reading['comparisons']]
     if before.strip() != after.strip() and data.get('analyzed'):
         result['needs_update'] = True
-    for key, locate in [('mentions', mention), ('references', reference), ('events', event), ('features', local_fact),
+    for key, locate in [('source_mentions', source_mention), ('mentions', mention), ('references', reference), ('events', event), ('features', local_fact),
                         ('identities', identity), ('classifications', classification)]:
         if data.get(key):
             result[key] = [locate(row) for row in data[key]]

@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import { IdeaGeneration, useIdeaGeneration, type IdeaWork } from './IdeaGeneration'
 import { TextComparison } from "../../../../components/TextComparison"
 import { GenerationComparison } from "../../../../components/GenerationComparison"
-import { IdentityRoster } from './IdentityReading'
+import { IdentityRoster, MentionReader } from './IdentityReading'
 import { AnalysisScope } from './AnalysisScope'
 import { RevisionImpact, reviewItems, useRevisionPreview } from './RevisionImpact'
 import type { IdentityDraft } from './IdentityChanges'
@@ -780,7 +780,8 @@ function ChapterEditor({
               setUndoChange({ kind: 'analysis', raw, before: items, after: reading.classifications })
               setProgress({ raw, rows: reading.classifications, report: reading.classification_progress })
               setClassifications(reading.classifications)
-              setDraftReading({ reading: { identity_reading: reading.identity_reading, mentions: reading.mentions, references: reading.references,
+              setDraftReading({ reading: { source_mentions: reading.source_mentions, mention_issues: reading.mention_issues,
+                identity_reading: reading.identity_reading, mentions: reading.mentions, references: reading.references,
                 summaries: reading.summaries, events: reading.events, features: reading.features }, id: reading.draft_id, completed: taskId,
                 source: JSON.stringify([raw, reading.classifications, notes, mentions]) })
               setAnalysisId(undefined)
@@ -2007,7 +2008,8 @@ function ChapterEditor({
                 </p>)}
               </div>
             }><Button>{uiText('分析设置')}</Button></Popover>}
-            {reading?.identity_reading && <IdentityRoster reading={reading.identity_reading} locate={selectInRaw} />}
+            {reading && <MentionReader data={reading} people={[...identities, ...(reading.identity_reading?.identities ?? [])]} locate={selectInRaw} />}
+            {reading?.identity_reading && <IdentityRoster data={reading} reading={reading.identity_reading} locate={selectInRaw} />}
             {!analysis.task && admission.reason && <Space>
               <span role="status">{uiText(admission.reason)}</span>
               <Button onClick={admission.retry}>{uiText("重试")}</Button>
