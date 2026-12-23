@@ -49,9 +49,11 @@ def test_downstream_questions(kind):
         task = submit('references', followup=dict(intent='reanalyze_with_new_budget', task_id=initial['task_id']))
         assert task['status'] == 'succeeded' and task['result']['applied'], task.get('error')
         assert len(receipts) == 3
-        assert [t['function']['name'] for t in receipts[1]['request']['tools']] == ['search_source']
+        assert [t['function']['name'] for t in receipts[1]['request']['tools']] == ['search_source', 'submit_references']
         assert '扶住另一位' in receipts[-1]['request']['messages'][-1]['content']
         assert task['result']['budget']['task']['used']['corrections'] == 0
+        progress = task['result']['reference_progress']
+        assert progress['issues'][0]['issue'] == 'identity_question' and not progress['revisable']
         saved = read()['understanding']
         assert saved['identity_reading'] == upstream
         assert saved['source_mentions'] == task['result']['source_mentions']

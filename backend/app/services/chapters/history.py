@@ -246,6 +246,7 @@ async def adopt_draft_analysis(db, values, chapter=None):
     if inputs.get('references_only'):
         current = {**(current or {}), 'references': task.result['references'],
                    'source_mentions': task.result.get('source_mentions', []),
+                   'reference_progress': task.result.get('reference_progress'),
                    'mention_issues': task.result.get('mention_issues', [])}
         if not task.result.get('classification_progress'):
             if reading := task.result.get('identity_reading'):

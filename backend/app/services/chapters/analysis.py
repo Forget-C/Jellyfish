@@ -586,6 +586,7 @@ async def deliver_analysis(db, task, result):
         understanding.setdefault('_pending', {'original': chapter.understanding})
         understanding['references'] = result['references']
         understanding['source_mentions'] = result.get('source_mentions', [])
+        understanding['reference_progress'] = result.get('reference_progress')
         understanding['mention_issues'] = result.get('mention_issues', [])
         chapter.understanding = understanding
         return
