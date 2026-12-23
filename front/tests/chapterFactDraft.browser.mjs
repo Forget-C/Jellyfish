@@ -7,7 +7,7 @@ const events = [{ start: 0, excerpt: '林渡进门', action: '进门', nature: '
     { identity_id: 0, role: '行动者', start: 0, excerpt: '林渡' },
   ] }]
 const waits = [{ start: 5, excerpt: '有人走过', need: '行动', anchor: { start: 5, excerpt: '有人' } }]
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-fact-draft-', port: 15350, apiPort: 18350,
   env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_FACTS: JSON.stringify({ events, waits }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
@@ -16,8 +16,10 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     ] }) },
 })
 try {
-  const page = await device()
-  page.setDefaultTimeout(12000)
+  const context = await browser.newContext()
+  context.setDefaultTimeout(15000)
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
+  const page = await context.newPage()
   const tasks = []
   page.on('request', request => {
     if (request.url().endsWith('/analysis/tasks') && request.method() === 'POST') tasks.push(request.postDataJSON())
@@ -88,6 +90,21 @@ try {
   await button('进门').waitFor()
   await page.getByText(/有人走过/).first().waitFor()
   await text.fill(raw + '灯亮了。')
+  await page.getByText(/已暂存到本浏览器/).waitFor()
+  const other = await page.context().newPage()
+  const action = name => other.getByRole('button', { name, exact: true })
+  await other.goto(origin + '/projects/canvas-project?tab=chapters&newDraft=' + tasks[0].draft_id)
+  await action('接管编辑').click()
+  await button('接管编辑').waitFor()
+  assert.equal(await text.isEditable(), false)
+  assert.equal(await other.getByRole('textbox', { name: '章节原文', exact: true }).inputValue(), raw + '灯亮了。')
+  await action('故事理解').click()
+  await action('取消分析').waitFor()
+  await button('接管编辑').click()
+  await action('接管编辑').waitFor()
+  await other.close()
+  await button('故事理解').click()
+  await button('取消分析').waitFor()
   await text.focus()
   await send(controls, { pause_worker: false })
   await button('查看旧分析').waitFor()
@@ -119,7 +136,16 @@ try {
   assert.ok(response.ok(), await response.text())
   const path = studio + '/chapters/' + (await response.json()).data.id
   assert.equal((await send(path)).raw_text, raw + '灯亮了。')
-  assert.equal((await send(path + '/history')).length, 1)
+  const history = await send(path + '/history')
+  assert.equal(history.length, 1)
+  await page.goto(origin + '/projects/canvas-project?tab=chapters&edit=' + tasks[0].draft_id)
+  await text.fill(raw + '未保存的尾声。')
+  await button('放弃草稿').click()
+  await button('放弃修改并继续').click()
+  await page.reload()
+  await button(/门前 · 编辑章节/).click()
+  assert.equal(await text.inputValue(), raw + '灯亮了。')
+  assert.deepEqual(await send(path + '/history'), history)
   assert.equal(tasks.length, 6)
   assert.ok(tasks.every(request => request.draft_id === tasks[0].draft_id))
   assert.equal((await send(api + '/api/v1/film/tasks?target_type=chapter_draft_analysis')).items.length, 5)

@@ -1,3 +1,4 @@
+import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
@@ -35,43 +36,9 @@ const button = name => page.getByRole('button', { name, exact: true })
 const field = name => page.getByRole('textbox', { name, exact: true })
 const url = origin + '/projects/canvas-project?tab=chapters'
 const controls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
-const create = async idea => {
-  const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
-  await button('创建并继续').click()
-  if (idea) await button('确认创建').click()
-  return (await (await created).json()).data.id
-}
 try {
   for (const [index, title] of ['创意取用', '直接输入', '编辑已有'].entries()) {
-    await page.goto(url)
-    await button(/新建章节/).click()
-    await page.getByRole('radio', { name: index ? '已有章节内容' : '从创意开始' }).check()
-    await field('章节名称').fill(title)
-    if (!index) {
-      await field('最初创意').fill('两人相遇')
-      await field('章节原文').fill('开头')
-      await button('生成候选稿').click()
-      assert.equal(await field('候选稿').inputValue(), candidate)
-      await button('核对候选稿').click()
-      await button('局部取用').click()
-      for (const [name, action, end] of [['候选选段', '选用此段', raw.length], ['正文位置', '指定位置', 2]]) {
-        await field(name).evaluate((node, n) => { node.focus(); node.setSelectionRange(0, n) }, end)
-        await button(action).click()
-      }
-      await button('预览局部取用').click()
-      await button('应用选段').click()
-    } else await field('章节原文').fill(raw)
-    const open = async () => {
-      await page.goto(url)
-      await button(new RegExp(title + ' · 编辑章节')).click()
-    }
-    let id
-    if (index === 2) {
-      id = await create(false)
-      await open()
-    }
-    assert.equal(await field('章节原文').inputValue(), raw)
-    await button('故事理解').click()
+    let { id, open } = await enterUnderstanding({ page, url, index, title, raw, candidate })
     const receipts = []
     const tasks = []
     const analyze = async name => {
@@ -136,7 +103,7 @@ try {
       await button('返回判断').click()
       assert.deepEqual(await selection(), [6, 7])
     }
-    if (!id) id = await create(!index)
+    if (!id) id = await createChapter(page, !index)
     else {
       await button('保存').click()
       await page.getByText('章节已保存').waitFor()
@@ -187,7 +154,7 @@ try {
   await button('分析设置').click()
   assert.ok(await button('分析剧情事实').isDisabled())
   await button('分析设置').click()
-  assert.equal((await send(studio + '/chapters/' + await create(false))).raw_text, '')
+  assert.equal((await send(studio + '/chapters/' + await createChapter(page, false))).raw_text, '')
   assert.equal((await controls()).analysis_calls.length, 27)
 } finally {
   await cleanup()

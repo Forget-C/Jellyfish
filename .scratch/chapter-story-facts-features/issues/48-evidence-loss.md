@@ -23,3 +23,5 @@
 - 合入 b4b049aa1 后在 4ab0ad9d6 运行上述两个关系浏览器场景及 chapterPartialAdoption.browser.mjs 通过。仅复验本票场景。后端上述四份测试及 test_chapter_history_api、test_fact_resume 的 redirected 单例共 105 项通过。前端类型检查通过，沿用既有 Vite CSS、动态导入和 Node 弃用警告。
 - 仅涉及章内关系、既有说明与保存入口，无新权限动作。自动恢复限于相同正文上恢复原解释或分类，原有待核对不会借此解除。跨章受限资料撤回、真实 S02d 失权和其他判断种类仍待联验，第三、四项保留。未调用真实模型、未验证 MySQL 交错。
 - 补测新增无关解释后原暂停原因被误写为用途分类变化。按依据组比较相同则保持原记录，复跑外聘顾问场景通过。test_chapter_history_api 和 test_chapter_relations 复验 88 项通过。两次全应用 Pylint 均为 10.00/10。
+
+- [62 复验](62-chapter-journeys.md) chapterFactHistory 两稿复验，删除必要支持只暂停受影响项，恢复历史仍保留原人工限制。受控策略降权阻止查证或采用。缺跨章单处资料失权和恢复及真实账号撤权交错，末两项保留。

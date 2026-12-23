@@ -1,5 +1,8 @@
+import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+
+for (const entry of [0, 1]) await verify('误认', true, entry)
 
 for (const stance of ['误认', '相信']) {
   await verify(stance)
@@ -7,11 +10,13 @@ for (const stance of ['误认', '相信']) {
 
 await verify('误认', true)
 
-async function verify(stance, later = false) {
+async function verify(stance, later = false, entry = 2) {
+  const draft = entry !== 2
   const believed = stance === '相信'
   const proof = '2024年1月1日眼镜归林渡所有。'
   const view = '2024年1月1日阿旧' + stance + '林渡拥有眼镜。'
   const raw = view + (believed || later ? proof : '')
+  const candidate = raw + '\n废弃片段：他归还眼镜。'
   const identities = ['林渡', '眼镜', '阿旧'].map((name, index) => ({
     unit: 1, name, excerpt: ['林渡拥有','拥有眼镜','阿旧' + stance][index], attributes: { kind: index === 1 ? 'object' : 'person' }, reason: '直接出现',
   }))
@@ -31,7 +36,9 @@ async function verify(stance, later = false) {
   const relations = [{ ...quote(believed || later ? proof : raw), source: 0, target: 1, code: 'owns', scope: '现实', period: { change: 'observed', when } }]
   const { api, studio, origin, device, browser, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-ownership-', port: 15332, apiPort: 18332,
-    env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: later ? identities.slice(1) : identities }),
+    env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
+      CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({ idea: { candidate } }),
+      CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: later && !draft ? identities.slice(1) : identities }),
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
       CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify(later ? { relations } : { events }),
       CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify(later ? { events, relations } : { relations }),
@@ -46,18 +53,10 @@ async function verify(stance, later = false) {
     const button = name => page.getByRole('button', { name, exact: true })
     const field = name => page.getByRole('textbox', { name, exact: true })
     const url = origin + '/projects/canvas-project?tab=chapters'
-    await page.goto(url)
-    await button(/新建章节/).click()
-    await page.getByRole('radio', { name: '已有章节内容' }).check()
-    await field('章节名称').fill('归属')
-    await field('章节原文').fill(raw)
-    const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
-    await button('创建并继续').click()
-    const id = (await (await created).json()).data.id
+    let { id, open: edit } = await enterUnderstanding({ page, url, index: entry, title: '归属', raw, candidate })
     const read = () => send(studio + '/chapters/' + id)
     const open = async () => {
-      await page.goto(url)
-      await button(/归属 · 编辑章节/).click()
+      await edit()
       await button('故事理解').click()
     }
     const analyze = async name => {
@@ -70,13 +69,12 @@ async function verify(stance, later = false) {
       assert.equal(result.status, 'succeeded', JSON.stringify(result))
       return result.result
     }
-    await open()
     await button('内容分类').click()
     await analyze('仅内容分类')
     await button('故事身份').click()
     const people = (await analyze('仅全文身份')).identity_reading.identities
     await button('自动身份 ' + people.length).first().waitFor()
-    if (later) {
+    if (later && !draft) {
       const start = raw.indexOf('林渡')
       await send(studio + '/chapters/' + id, { source_identities: [
         { id: 'lin', name: '林渡', start, end: start + 2, excerpt: '林渡', source: 'manual',
@@ -87,9 +85,9 @@ async function verify(stance, later = false) {
     }
     await analyze('逐处指代')
     const history = () => send(studio + '/chapters/' + id + '/history')
-    const initial = await history()
+    const initial = draft ? undefined : await history()
     const thought = await analyze('分析剧情事实')
-    assert.deepEqual(await history(), initial)
+    if (!draft) assert.deepEqual(await history(), initial)
     if (later) {
       await button('剧情事实').click()
       const group = page.getByRole('region', { name: '对象关系' })
@@ -97,10 +95,28 @@ async function verify(stance, later = false) {
       await group.getByText('处理判断', { exact: true }).click()
       await group.getByLabel('决定理由').fill('以同日归属为准')
       await button('采用本章决定').click()
-      await button('保存').click()
-      await page.getByText('章节已保存').waitFor()
+      if (draft) id = await createChapter(page, !entry)
+      else {
+        await button('保存').click()
+        await page.getByText('章节已保存').waitFor()
+      }
       const before = await read()
       await open()
+      if (draft) {
+        assert.equal(before.manual_decisions[0].reason, '以同日归属为准')
+        const [record] = await history()
+        await analyze('分析剧情事实')
+        const after = await read()
+        assert.deepEqual(after.manual_decisions, before.manual_decisions)
+        assert.equal(after.understanding.relations[0].review_reason, 'mistaken_ownership')
+        assert.equal(after.understanding.relations[0].pending_review, true)
+        assert.deepEqual(after.understanding.relations[0].decision, before.understanding.relations[0].decision)
+        await button('剧情事实').click()
+        await group.getByText('与误认冲突').waitFor()
+        await group.getByText(/人工决定.*以同日归属为准/).waitFor()
+        assert.deepEqual(await history(), [record])
+        return
+      }
       await button('故事身份').click()
       await field('章节原文').fill(raw + '补记。')
       await field('章节原文').fill(raw)

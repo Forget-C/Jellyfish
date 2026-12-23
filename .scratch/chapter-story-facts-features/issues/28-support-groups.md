@@ -21,3 +21,5 @@
 - Chrome、隔离 SQLite、实际 Worker、本地受控提供方运行 chapterRelations.browser.mjs 通过。实际分类、全文身份和逐处指代后，任职关系有一组独立出处和一组需合读的名册及适用说明，重试后公开读取一致。保存重开显示同一判断，三处引文分别返回原文。chapterFactCitations.browser.mjs 通过，同一句分别用于两项行动，展示两处指代的推断来源、间接支持及理由，并核对宽窄屏定位。
 - V1 运行 test_chapter_relations、test_chapter_evidence、test_story_evidence、test_reference_chain 共 77 项通过。覆盖改稿缺组、拒绝越界合读、同源和循环、指错对象、分期反证、认可不提升力度、递交不能证明拥有。合成断链区分不可读、查询失败和原文未说明。uv run --no-sync pylint app 10.00/10，pnpm --dir front run typecheck 通过。
 - 未覆盖每类判断的解释与人工决定逐项回读、跨章资料及真实撤权。S02d 只同步到节点一，需联验章节读取与分析任务每次工具送达、保存重读及失权后旧片段隐藏，核对各失败原因在界面的区分。V1 使用预标语义，不证明实际模型能发现误判。
+
+- [62 复验](62-chapter-journeys.md) 三入口从任职两端返回直接依据和合读说明，人工纠正只作用于该组。逐处指代专项复核引用的解释，误认专项复核反证。受控其他主体无法读取章节、历史和原任务。仍缺各类判断逐项回读、跨章单处失权与真实撤权对照。
