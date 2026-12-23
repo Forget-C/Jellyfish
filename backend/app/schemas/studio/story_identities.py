@@ -4,7 +4,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.story_attributes import validate
+from app.core.story_attributes import attributes, validate
+
+Statement = Literal["affirmed", "denied", "disputed"]
 
 
 ShortText = Annotated[str, Field(max_length=255, pattern=r"\S")]
@@ -31,12 +33,26 @@ class StoryWrite(BaseModel):
     attributes: dict[str, str | list[str] | None]
 
     alias_conditions: list[AliasCondition] | None = None
+    dispositions: dict[str, str] = Field(default_factory=dict)
+    statements: dict[str, list[Statement]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def check_conditions(self):
         """Use occurrence order because even identical words can have different contexts."""
         if self.alias_conditions is not None and len(self.alias_conditions) != len(self.attributes.get("aliases", [])):
             raise ValueError("称谓与使用条件应逐项对应")
+        return self
+
+    @model_validator(mode="after")
+    def statement_scope(self):
+        """Only supplied specialty values can be denied or disputed."""
+        fields = attributes(self.attributes["kind"])
+        for key in self.statements:
+            states = self.statements[key]
+            value = self.attributes.get(key)
+            if (value is None or not fields[key].kinds or fields[key].required
+                    or len(states) != (len(value) if isinstance(value, list) else 1)):
+                raise ValueError(f"{key}: invalid statement scope")
         return self
 
     @field_validator("attributes")
@@ -57,6 +73,8 @@ class StoryFact(BaseModel):
     value: str | None
     condition: AliasCondition | None = None
     decision_id: str
+    sources: list[str] = Field(default_factory=list)
+    statement: Statement = "affirmed"
     origin: Literal["manual"] = "manual"
     confirmation: Literal["confirmed"] = "confirmed"
     validity: Literal["valid"] = "valid"
@@ -71,6 +89,8 @@ class StoryIdentity(BaseModel):
     request_id: str
     attributes: dict[str, str | list[str] | None]
     facts: list[StoryFact]
+    dispositions: dict[str, str] = Field(default_factory=dict)
+    statements: dict[str, list[Statement]] = Field(default_factory=dict)
 
 
 class StoryList(BaseModel):

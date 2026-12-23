@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.core.story_attributes import attributes, kinds
+from app.core.story_attributes import Attribute, attributes, kinds
 from app.schemas.studio.story_identities import ShortText, StoryFact, StoryIdentity
 
 
@@ -56,3 +56,6 @@ class CandidateResults(BaseModel):
     empty: bool
     fields: dict[str, str]
     pages: list[CandidatePage]
+    definitions: dict[str, Attribute] = Field(default_factory=lambda: {
+        key: spec for kind in kinds() for key, spec in attributes(kind).items()
+    })

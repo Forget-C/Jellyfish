@@ -9,6 +9,7 @@ import { WorkspaceDrafts, useWorkspaceDraft } from '../../../directing/Workspace
 import { ProjectContentToolbar } from '../ProjectContentToolbar'
 import { AliasContext, conditions, StoryAliases } from './StoryAliases'
 import { StorySearch } from './StorySearch'
+import { KindPreview, StoryAttributes, statements, type Definitions } from './StoryAttributes'
 import './story.css'
 
 const kinds: Record<string, string> = {
@@ -25,6 +26,7 @@ export function StoryTab({ projectId }: { projectId: string }) {
 
 function StoryEditor({ projectId }: { projectId: string }) {
   const t = useUiText()
+  const [definitions, setDefinitions] = useState<Definitions>({})
   const [results, setResults] = useState<CandidateResults>()
   const [query, setQuery] = useState<CandidateQuery>({})
   const page = results?.pages[0]
@@ -34,6 +36,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [decision, setDecision] = useState<StoryIdentity>()
+  const [target, setTarget] = useState<string>()
   const [detail, showDetail] = useState(false)
 
   function open(item?: StoryIdentity) {
@@ -41,13 +44,14 @@ function StoryEditor({ projectId }: { projectId: string }) {
     select(item)
     setError('')
     setDraft({ request_id: crypto.randomUUID(), expected_revision: item?.revision ?? 0, identity_id: item?.id,
-      alias_conditions: conditions(item), attributes: item?.attributes ?? { display_name: '', kind: null } })
+      statements: item?.statements, alias_conditions: conditions(item), attributes: item?.attributes ?? { display_name: '', kind: null } })
   }
 
   useEffect(() => {
     const request = api.searchStoryIdentities({ projectId, requestBody: { queries: [query] } })
     void request.then(({ data }) => {
       if (!data || data.project_id !== projectId) throw new Error(t('读取故事资料失败'))
+      setDefinitions(data.definitions ?? {})
       setResults(data)
       const first = data.pages[0]?.items?.[0]
       if (!draft && first) open(first)
@@ -66,7 +70,18 @@ function StoryEditor({ projectId }: { projectId: string }) {
     if (!draft) return
     const attributes = { ...values, [key]: value }
     if (value === '' && key !== 'display_name') delete attributes[key]
-    if (key === 'kind' && value !== 'other') delete attributes.category
+    if (key === 'kind') {
+      const losesValue = Object.keys(values).some(field => definitions[field]?.kinds?.length
+        && !definitions[field].kinds?.includes(String(value)))
+      if (dirty && (losesValue || draft.dispositions)) {
+        setError(t('请先保存当前属性或清空不适用的输入，再改类'))
+        return
+      }
+      if (!dirty && selected && values.kind) {
+        setTarget(String(value ?? ''))
+        return
+      }
+    }
     setDraft({ ...draft, request_id: crypto.randomUUID(), attributes })
   }
 
@@ -89,7 +104,9 @@ function StoryEditor({ projectId }: { projectId: string }) {
     }
   }
 
-  const dirty = !!draft && (JSON.stringify(draft.alias_conditions) !== JSON.stringify(conditions(selected)) || JSON.stringify(values) !== JSON.stringify(selected?.attributes ?? { display_name: '', kind: null }))
+  const dirty = !!draft && (JSON.stringify(draft.alias_conditions) !== JSON.stringify(conditions(selected))
+    || JSON.stringify(values) !== JSON.stringify(selected?.attributes ?? { display_name: '', kind: null })
+    || JSON.stringify(draft.statements ?? {}) !== JSON.stringify(selected?.statements ?? {}))
   const transition = useWorkspaceDraft({ name: t('故事资料'), dirty, busy: saving, save, discard: () => open(selected) })
   const choose = (item?: StoryIdentity) => transition(() => { open(item); showDetail(true) })
   const search = (next: CandidateQuery) => transition(() => {
@@ -133,7 +150,10 @@ function StoryEditor({ projectId }: { projectId: string }) {
         <label>{t('类型')}<select aria-label={t('类型')} value={kind} onChange={event => edit('kind', event.target.value || null)}>
           {Object.entries(kinds).map(([key, name]) => <option key={key} value={key}>{t(name)}</option>)}
         </select></label>
-        {kind === 'other' && text('category')}
+
+        {target !== undefined && selected && <KindPreview definitions={definitions} draft={draft} target={target}
+          facts={selected.facts} cancel={() => setTarget(undefined)}
+          update={change => { setDraft(change); setTarget(undefined) }} />}
         {text('identification')}
         {text('summary')}
         {['experiences', 'identifying_traits'].map(key => {
@@ -143,20 +163,21 @@ function StoryEditor({ projectId }: { projectId: string }) {
             onChange={event => edit(key, event.target.value ? event.target.value.split('\n') : [])} /></label>
         })}
         <StoryAliases draft={draft} change={setDraft} />
+        <StoryAttributes key={draft.identity_id + kind} draft={draft} definitions={definitions} update={setDraft} />
         <Button type="primary" aria-label={t('保存设定')} loading={saving} disabled={!dirty} onClick={() => void save()}>{t('保存设定')}</Button>
         {selected && <details><summary>{t('已保存的创作者决定')}</summary>
-          {selected.facts.map(fact => <p key={fact.id}>{t(labels[fact.field] ?? fact.field)} · {
+          {selected.facts.map(fact => <p key={fact.id}>{t(labels[fact.field] ?? definitions[fact.field]?.label ?? fact.field)} · {
             fact.field === 'kind' ? t(kinds[fact.value ?? '']) : fact.value
-          }<AliasContext value={fact.condition} /><br /><small>{t('人工设定 · 已确认 · 依据有效')}</small><br />
-            <button type="button" className="story-source" onClick={async () => {
+          }<AliasContext value={fact.condition} />{fact.statement && fact.statement !== 'affirmed' && ' · ' + t(statements[fact.statement])}<br /><small>{t('人工设定 · 已确认 · 依据有效')}</small><br />
+            {[fact.decision_id, ...(fact.sources ?? [])].map(source => <button key={source} type="button" className="story-source" onClick={async () => {
               try {
-                const { data } = await api.getStoryDecision({ projectId, requestId: fact.decision_id })
+                const { data } = await api.getStoryDecision({ projectId, requestId: source })
                 if (data?.id === selected.id) setDecision(data)
               } catch (reason) { setError(apiErrorMessage(reason)) }
-            }}>{fact.decision_id}</button></p>)}
+            }}>{source}</button>)}</p>)}
           {decision && decision.id === selected.id && <aside role="status">
             <strong>{t('决定时的设定')}</strong>
-            {decision.facts.map(fact => <div key={fact.id}>{t(labels[fact.field] ?? fact.field)} · {
+            {decision.facts.map(fact => <div key={fact.id}>{t(labels[fact.field] ?? definitions[fact.field]?.label ?? fact.field)} · {
               fact.field === 'kind' ? t(kinds[fact.value ?? '']) : fact.value
             }<AliasContext value={fact.condition} /></div>)}
           </aside>}

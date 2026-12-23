@@ -184,3 +184,63 @@ async def test_project_candidate_pages(studio):
     assert limited[1]['status'] == 'limited'
     (await client.post(path, json=create())).raise_for_status()
     assert (await client.post(search, json=next_body)).status_code == 409
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_attribute_statements(studio):
+    client, _ = studio
+    path = await project(client)
+    command = {**create(), 'attributes': {'display_name': '渡', 'kind': 'person', 'occupations': ['渔夫', '木匠']},
+               'statements': {'occupations': ['denied', 'disputed']}}
+    receipt = (await client.post(path, json=command)).raise_for_status().json()['data']
+    assert [f['statement'] for f in receipt['facts'] if f['field'] == 'occupations'] == ['denied', 'disputed']
+    for invalid in ({'occupations': ['denied']}, {'model': ['disputed']}, {'kind': ['denied']}):
+        response = await client.post(path, json={**command, 'request_id': str(uuid4()), 'statements': invalid})
+        assert response.status_code == 422
+    assert (await client.post(path, json={**command, 'statements': {}})).status_code == 409
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_kind_change_requires_dispositions(studio):
+    client, _ = studio
+    path = await project(client)
+    first = {**create(), 'attributes': {'display_name': '渡', 'kind': 'person', 'occupations': ['渔夫', '木匠'],
+                                       'aliases': ['老渡'], 'species': '水族', 'identification': '蓝衣'}}
+    before = (await client.post(path, json=first)).raise_for_status().json()['data']
+    one, two = [f for f in before['facts'] if f['field'] == 'occupations']
+    change = {**create(), 'identity_id': before['id'], 'expected_revision': 1,
+              'attributes': {'display_name': '渡', 'kind': 'creature', 'aliases': ['老渡'], 'species': '水族',
+                             'identification': '蓝衣，曾为渔夫'}}
+    assert (await client.post(path, json=change)).status_code == 422
+    change['dispositions'] = {one['id']: 'abilities', two['id']: 'remove'}
+    assert (await client.post(path, json=change)).status_code == 422
+    change['dispositions'][one['id']] = 'identification'
+    after = (await client.post(path, json=change)).raise_for_status().json()['data']
+    assert after['id'] == before['id']
+    assert next(f for f in after['facts'] if f['field'] == 'identification')['sources'] == [first['request_id']]
+    assert all(f in after['facts'] for f in before['facts'] if f['field'] in ('aliases', 'species'))
+    assert (await client.post(path, json=first)).json()['data'] == before
+    stale = {**first, 'identity_id': before['id'], 'request_id': str(uuid4()), 'expected_revision': 1}
+    assert (await client.post(path, json=stale)).status_code == 409
+    assert (await client.get(path + '/' + before['id'])).json()['data'] == after
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_append_identification_keeps_original_decisions(studio):
+    client, _ = studio
+    path = await project(client)
+    first = {**create(), 'attributes': {'display_name': '渡', 'kind': 'person', 'identification': '蓝衣'}}
+    before = (await client.post(path, json=first)).raise_for_status().json()['data']
+    add = {**create(), 'identity_id': before['id'], 'expected_revision': 1,
+           'attributes': {**first['attributes'], 'occupations': ['船工']}}
+    added = (await client.post(path, json=add)).raise_for_status().json()['data']
+    fact = next(f for f in added['facts'] if f['field'] == 'occupations')
+    change = {**create(), 'identity_id': before['id'], 'expected_revision': 2,
+              'attributes': {'display_name': '渡', 'kind': 'creature', 'identification': '蓝衣，曾为船工'},
+              'dispositions': {fact['id']: 'identification'}}
+    after = (await client.post(path, json=change)).raise_for_status().json()['data']
+    assert set(next(f for f in after['facts'] if f['field'] == 'identification')['sources']) == {
+        first['request_id'], add['request_id']}

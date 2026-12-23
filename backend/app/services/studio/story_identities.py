@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.studio.story_search import StorySearchBatch, CandidateResults
 from app.services.studio.story_search import candidates
+from app.core.story_attributes import attributes
 from app.models import Project, StoryDecision
 from app.schemas.studio.story_identities import AliasCondition, StoryFact, StoryIdentity, StoryList, StoryQuery, StoryWrite
 from app.schemas.studio.story_relations import DirectRelations, RelationWrite, StoryRelation
@@ -107,8 +108,11 @@ class ProjectStoryGraph:
         if prior:
             original = StoryIdentity.model_validate(prior)
             target = original.id if original.revision > 1 else None
-            if (alias_conditions(original) != (change.alias_conditions or [AliasCondition()] * len(change.attributes.get("aliases", [])))
-                    or original.attributes != change.attributes or original.revision != change.expected_revision + 1
+            conditions = change.alias_conditions or [AliasCondition()] * len(change.attributes.get("aliases", []))
+            same_values = original.attributes == change.attributes and original.statements == change.statements
+            if (alias_conditions(original) != conditions or not same_values
+                    or original.dispositions != change.dispositions
+                    or original.revision != change.expected_revision + 1
                     or target != (str(change.identity_id) if change.identity_id else None)):
                 raise HTTPException(409, "请求标识已用于其他设定")
             return original
@@ -135,13 +139,47 @@ def alias_conditions(item: StoryIdentity):
     return [f.condition or AliasCondition() for f in item.facts if f.field == "aliases"]
 
 
+def transfer_sources(previous: StoryIdentity | None, change: StoryWrite):
+    """Account for every retired value exactly once against the locked revision."""
+    fields = attributes(change.attributes["kind"])
+    facts = previous.facts if previous else []
+    retired = {fact.id: fact for fact in facts if fact.field != "identity" and fact.field not in fields}
+    if retired.keys() != change.dispositions.keys():
+        raise HTTPException(422, "请逐项处理不再适用的属性")
+    sources = defaultdict(list)
+    for key, fact in retired.items():
+        target = change.dispositions[key]
+        if target == "remove":
+            continue
+        values = change.attributes.get(target)
+        if target == "identification" and values and fact.value in values:
+            index = 0
+        elif target in fields and fields[target].kinds and values:
+            entries = values if isinstance(values, list) else [values]
+            states = change.statements.get(target, ["affirmed"] * len(entries))
+            index = next((i for i, value in enumerate(entries) if value == fact.value and states[i] == fact.statement
+                          and (target, i) not in sources), None)
+        else:
+            index = None
+        if index is None:
+            raise HTTPException(422, f"{fact.field} → {target}：请核对归类后的值与状态")
+        sources[target, index].extend([fact.decision_id, *fact.sources])
+    note = change.attributes.get("identification")
+    if ("identification", 0) in sources:
+        for fact in facts:
+            if fact.field == "identification" and fact.value in note:
+                sources["identification", 0].extend([fact.decision_id, *fact.sources])
+    return sources
+
+
 def build_receipt(project_id: str, identity_id: str, change: StoryWrite, previous: StoryIdentity | None):
     """Keep evidence for unchanged values, even if multi-valued fields were reordered."""
     if previous and change.alias_conditions is None and any(c != AliasCondition() for c in alias_conditions(previous)):
         raise HTTPException(409, "请核对并提交称谓条件")
+    sources = transfer_sources(previous, change)
     existing = defaultdict(deque)
     for fact in previous.facts if previous else []:
-        existing[fact.field, fact.value, fact.condition].append(fact)
+        existing[fact.field, fact.value, fact.condition, fact.statement].append(fact)
     facts = []
     decision_id = str(change.request_id)
     for field, values in {"identity": identity_id, **change.attributes}.items():
@@ -149,9 +187,16 @@ def build_receipt(project_id: str, identity_id: str, change: StoryWrite, previou
             condition = change.alias_conditions[index] if field == "aliases" and change.alias_conditions else None
             if condition == AliasCondition():
                 condition = None
-            matches = existing[field, value, condition]
-            facts.append(matches.popleft() if matches else StoryFact(
-                id=str(uuid4()), field=field, value=value, condition=condition, decision_id=decision_id,
+            statement = change.statements[field][index] if field in change.statements else "affirmed"
+            matches = existing[field, value, condition, statement]
+            transferred = sources[field, index]
+            if matches and not transferred:
+                facts.append(matches.popleft())
+                continue
+            facts.append(StoryFact(
+                sources=list(dict.fromkeys(transferred)),
+                id=str(uuid4()), field=field, value=value, condition=condition, statement=statement, decision_id=decision_id,
             ))
     return StoryIdentity(project_id=project_id, id=identity_id, revision=change.expected_revision + 1,
-                         request_id=decision_id, attributes=change.attributes, facts=facts)
+                         request_id=decision_id, attributes=change.attributes, facts=facts,
+                         statements=change.statements, dispositions=change.dispositions)

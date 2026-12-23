@@ -21,3 +21,10 @@
 .story-grid .story-relations { border-top: 1px solid var(--app-border); padding-top: 14px; grid-template-columns: minmax(0, 1fr); }
 .story-relations select { max-width: 100%; min-width: 0; }
 .story-relations label.ant-checkbox-wrapper { display: flex; }
+.story-property { display: grid; gap: 6px; min-width: 0; }
+.story-property-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.story-property-row .ant-input { flex: 1 1 9rem; }
+.story-property-row small { flex-basis: 100%; }
+.story-preview { overflow-wrap: anywhere; }
+.story-preview label { display: grid; gap: 4px; margin: 12px 0; }
+.story-preview select { padding: 6px; color: inherit; background: var(--app-surface, Canvas); border: 1px solid var(--app-border); border-radius: 6px; }

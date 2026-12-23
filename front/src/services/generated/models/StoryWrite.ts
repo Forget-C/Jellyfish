@@ -12,4 +12,6 @@ export type StoryWrite = {
     identity_id?: (string | null);
     attributes: Record<string, (string | Array<string> | null)>;
     alias_conditions?: (Array<AliasCondition> | null);
+    dispositions?: Record<string, string>;
+    statements?: Record<string, Array<'affirmed' | 'denied' | 'disputed'>>;
 };

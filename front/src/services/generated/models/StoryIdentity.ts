@@ -13,4 +13,6 @@ export type StoryIdentity = {
     request_id: string;
     attributes: Record<string, (string | Array<string> | null)>;
     facts: Array<StoryFact>;
+    dispositions?: Record<string, string>;
+    statements?: Record<string, Array<'affirmed' | 'denied' | 'disputed'>>;
 };

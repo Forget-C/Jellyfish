@@ -171,6 +171,7 @@ export type { AssetPromptReference } from './models/AssetPromptReference';
 export type { AssetReferenceImage } from './models/AssetReferenceImage';
 export type { AssetSummary } from './models/AssetSummary';
 export type { AssetViewAngle } from './models/AssetViewAngle';
+export type { Attribute } from './models/Attribute';
 export type { AudioCapability } from './models/AudioCapability';
 export type { AudioContentCard } from './models/AudioContentCard';
 export type { AudioTrackCard } from './models/AudioTrackCard';
