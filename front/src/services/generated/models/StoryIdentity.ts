@@ -17,4 +17,5 @@ export type StoryIdentity = {
     dispositions?: Record<string, string>;
     statements?: Record<string, Array<'affirmed' | 'denied' | 'disputed'>>;
     roles?: Array<StoryRole>;
+    merged_into?: (string | null);
 };

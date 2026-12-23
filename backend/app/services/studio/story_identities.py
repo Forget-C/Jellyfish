@@ -82,7 +82,7 @@ class ProjectStoryGraph:
         """Only explicit project settings may appear in this list."""
         await self.project()
         identity_id = str(request.identity_id) if request.identity_id else None
-        query = self.current_receipts()
+        query = self.current_receipts(include_merged=bool(identity_id))
         if identity_id:
             query = query.where(StoryDecision.identity_id == identity_id)
         items = (await self.db.scalars(query)).all()
@@ -100,15 +100,16 @@ class ProjectStoryGraph:
         finally:
             await rows.close()
 
-    def current_receipts(self):
+    def current_receipts(self, *, include_merged=False):
         latest = select(StoryDecision.identity_id, func.max(StoryDecision.revision).label("revision")).where(
             StoryDecision.project_id == self.project_id
         ).group_by(StoryDecision.identity_id).subquery()
-        return select(StoryDecision.receipt).where(
+        query = select(StoryDecision.receipt).where(
             StoryDecision.project_id == self.project_id,
             StoryDecision.identity_id == latest.c.identity_id,
             StoryDecision.revision == latest.c.revision,
         ).order_by(StoryDecision.identity_id)
+        return query if include_merged else query.where(StoryDecision.receipt["merged_into"].as_string().is_(None))
 
     async def decision(self, request_id: UUID) -> StoryIdentity:
         """Return the original setting even after a later edit."""
@@ -144,7 +145,7 @@ class ProjectStoryGraph:
             data = await self.db.scalar(select(StoryDecision.receipt).where(
                 StoryDecision.project_id == self.project_id, StoryDecision.identity_id == identity_id,
             ).order_by(StoryDecision.revision.desc()).limit(1).with_for_update())
-            if not data:
+            if not data or data.get("merged_into"):
                 raise HTTPException(404, "故事身份不存在")
             previous = StoryIdentity.model_validate(data)
         if change.expected_revision != (previous.revision if previous else 0):

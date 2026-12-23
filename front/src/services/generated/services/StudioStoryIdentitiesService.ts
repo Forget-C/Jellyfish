@@ -3,8 +3,12 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ApiResponse_CandidateResults_ } from '../models/ApiResponse_CandidateResults_';
+import type { ApiResponse_MergePreview_ } from '../models/ApiResponse_MergePreview_';
+import type { ApiResponse_MergeReceipt_ } from '../models/ApiResponse_MergeReceipt_';
 import type { ApiResponse_StoryIdentity_ } from '../models/ApiResponse_StoryIdentity_';
 import type { ApiResponse_StoryList_ } from '../models/ApiResponse_StoryList_';
+import type { MergeCommand } from '../models/MergeCommand';
+import type { MergePair } from '../models/MergePair';
 import type { StorySearchBatch } from '../models/StorySearchBatch';
 import type { StoryWrite } from '../models/StoryWrite';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -120,6 +124,56 @@ export class StudioStoryIdentitiesService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/projects/{project_id}/story-identities/search',
+            path: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 核对合并双方与受影响的关系
+     * @returns ApiResponse_MergePreview_ Successful Response
+     * @throws ApiError
+     */
+    public static previewIdentityMerge({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: MergePair,
+    }): CancelablePromise<ApiResponse_MergePreview_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-identities/merge/preview',
+            path: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 确认合并项目身份
+     * @returns ApiResponse_MergeReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static commitIdentityMerge({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: MergeCommand,
+    }): CancelablePromise<ApiResponse_MergeReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-identities/merge',
             path: {
                 'project_id': projectId,
             },

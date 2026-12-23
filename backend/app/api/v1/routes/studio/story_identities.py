@@ -6,6 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_db
 from app.schemas.common import ApiResponse, success_response
+from app.schemas.studio.story_merge import MergeCommand, MergePair, MergePreview, MergeReceipt
+from app.services.studio import story_merge
 from app.schemas.studio.story_identities import StoryIdentity, StoryList, StoryQuery, StoryWrite
 from app.schemas.studio.story_search import StorySearchBatch, CandidateResults
 from app.services.studio.story_identities import ProjectStoryGraph
@@ -41,3 +43,13 @@ async def get_decision(request_id: UUID, graph: ProjectStoryGraph = Depends(proj
 @router.post("/search", operation_id="searchStoryIdentities", summary="批量检索项目故事身份候选")
 async def search_identities(batch: StorySearchBatch, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[CandidateResults]:
     return success_response(await graph.search(batch))
+
+
+@router.post("/merge/preview", operation_id="previewIdentityMerge", summary="核对合并双方与受影响的关系")
+async def preview_merge(pair: MergePair, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[MergePreview]:
+    return success_response(await story_merge.preview(graph, pair))
+
+
+@router.post("/merge", operation_id="commitIdentityMerge", summary="确认合并项目身份")
+async def merge(change: MergeCommand, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[MergeReceipt]:
+    return success_response(await story_merge.commit(graph, change))

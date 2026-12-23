@@ -116,6 +116,7 @@ class StoryIdentity(BaseModel):
     dispositions: dict[str, str] = Field(default_factory=dict)
     statements: dict[str, list[Statement]] = Field(default_factory=dict)
     roles: list[StoryRole] = Field(default_factory=list)
+    merged_into: str | None = None
 
 
 class StoryList(BaseModel):

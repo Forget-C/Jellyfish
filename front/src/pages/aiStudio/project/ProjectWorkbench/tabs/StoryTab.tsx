@@ -1,3 +1,4 @@
+import { StoryLookup, StoryMerge } from './StoryMerge'
 import { StoryEvidence } from './StoryEvidence'
 import { StoryRelations } from './StoryRelations'
 import { useEffect, useState } from 'react'
@@ -149,6 +150,9 @@ function StoryEditor({ projectId }: { projectId: string }) {
       {draft && <fieldset disabled={saving}>
         <Button className="story-back" onClick={() => transition(() => { showDetail(false); if (!items.length) setDraft(undefined) })}>{t('返回列表')}</Button>
         {selected && <small>{selected.id}</small>}
+        <StoryLookup key={selected?.request_id} projectId={projectId} choose={choose} />
+        {selected && <StoryMerge key={"merge-" + selected.id} current={selected} disabled={dirty || saving} definitions={definitions}
+          saved={item => { open(item); setQuery({ ...query, cursor: undefined }); refreshReviews(n => n + 1) }} />}
         {text('display_name')}
         <label>{t('类型')}<select aria-label={t('类型')} value={kind} onChange={event => edit('kind', event.target.value || null)}>
           {Object.entries(kinds).map(([key, name]) => <option key={key} value={key}>{t(name)}</option>)}
@@ -176,10 +180,10 @@ function StoryEditor({ projectId }: { projectId: string }) {
             {[fact.decision_id, ...(fact.sources ?? [])].map(source => <button key={source} type="button" className="story-source" onClick={async () => {
               try {
                 const { data } = await api.getStoryDecision({ projectId, requestId: source })
-                if (data?.id === selected.id) setDecision(data)
+                if (data?.project_id === projectId) setDecision(data)
               } catch (reason) { setError(apiErrorMessage(reason)) }
             }}>{source}</button>)}</p>)}
-          {decision && decision.id === selected.id && <aside role="status">
+          {decision && decision.project_id === projectId && <aside role="status">
             <strong>{t('决定时的设定')}</strong>
             {decision.facts.map(fact => <div key={fact.id}>{t(labels[fact.field] ?? definitions[fact.field]?.label ?? fact.field)} · {
               fact.field === 'kind' ? t(kinds[fact.value ?? '']) : fact.value
