@@ -368,7 +368,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       scene.shooting_strategy !== draft.scenes[i].shooting_strategy ||
       scene.continuity_text !== draft.scenes[i].continuity_text ||
       (scene.predecessor_id && scene.continuity_text && toggled.has(scene.predecessor_id)))
-    if (!await confirmImpact(changed.map(item => item.id), toggled, undefined, scenes)) return false
+    if (!await confirmImpact(changed.map(item => item.id), { toggled, proposed: scenes })) return false
     return autosave(scenes, 'configure')
   }
   const saveContinuity = async (scene: DraftScene, text: string) => {
@@ -398,8 +398,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           if (await saveContinuity(scene, text)) close?.()
         } else {
           const changed = scene.continuity_text !== text
-          const accepted = await confirmImpact(changed ? [scene.id] : [], undefined,
-            uiText("仅生成「{{scene}}」", { scene: scene.title }), undefined, {
+          const accepted = await confirmImpact(changed ? [scene.id] : [], { loss: uiText("仅生成「{{scene}}」", { scene: scene.title }),
               title: uiText("核对承接与生成范围"), okText: uiText("确认生成"), details: <p>{text}</p>,
             })
           if (!accepted) return
@@ -588,7 +587,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     const { message } = loss([scene.id])
     const warning = [message, count && uiText("将清除本场已确认的 {{count}} 个对象及其参考。本场和依赖它的后场需要重新生成。", { count })]
       .filter(Boolean).join(' ')
-    if (!await confirmImpact(count ? [scene.id] : [], undefined, warning, undefined, {
+    if (!await confirmImpact(count ? [scene.id] : [], { loss: warning,
       title: uiText(action === 'skip' ? "跳过本场对象参考" : "放弃剩余候选"),
       okText: uiText(action === 'skip' ? "确认跳过" : "确认放弃"),
     })) return

@@ -53,6 +53,11 @@ dev = [
     "httpx>=0.27.0",
     "langchain-openai>=0.2.0",
     "pylint>=4.0.5",
+    "opentelemetry-sdk>=1.39",
+    "opentelemetry-exporter-otlp-proto-http>=1.39",
+    "opentelemetry-instrumentation-fastapi>=0.60b0",
+    "opentelemetry-instrumentation-httpx>=0.60b0",
+    "opentelemetry-instrumentation-threading>=0.60b0",
 ]
 
 [tool.pytest.ini_options]

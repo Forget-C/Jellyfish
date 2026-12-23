@@ -1,0 +1,132 @@
+"""只在一次执行内还原逐字查证的短引用。"""
+from threading import Lock
+from secrets import token_urlsafe
+
+from app.services.directing.errors import DirectingOutputError
+
+
+class Evidence:
+    """按授权片段分别搜索，任何上下文都不跨越片段边界。"""
+
+    def __init__(self, inputs, *, questions=None):
+        self.questions = questions
+        self.credited = set()
+        self.text = inputs.raw_text
+        self.spans = tuple((a, b) for a, b in (inputs.authorized or [(0, len(self.text))]))
+        self.references = {}
+        self.positions = {}
+        self.lock = Lock()
+
+    def restore(self, result):
+        """同一授权输入的已核实查证结果恢复原引用，供后续回读。"""
+        with self.lock:
+            for row in result.get('matches', []):
+                start, end = row['start'], row['end']
+                if not any(a <= start < end <= b and self.text[start:end] == row['excerpt']
+                           and self.text[max(a, start - 32):min(b, end + 32)] == row['context']
+                           for a, b in self.spans):
+                    raise DirectingOutputError('无法还原授权原文，请重新查证')
+            for gain in result.get('gains', []):
+                self.credited.add(tuple(gain['problem']))
+            for row in result.get('matches', []):
+                key = row['reference']
+                self.references[key] = row
+                self.positions[row['start'], row['end']] = key
+
+    def query(self, query='', reference='', offset=0):
+        """按字面查找，或回读本次执行已经发出的短引用。"""
+        with self.lock:
+            result = self._query(query, reference, offset)
+            if self.questions and (questions := self.questions()):
+                result['gains'] = self._gains(questions, result, query)
+            return result
+
+    def _gains(self, questions, result, query):
+        """必要字面条件由业务指定。只有查遍授权材料才能据此排除。"""
+        gains = []
+        for key, literal, reason in questions:
+            if key in self.credited:
+                continue
+            if reason == '排除候选':
+                if result['status'] == '范围内无匹配' and query == literal:
+                    self.credited.add(key)
+                    gains.append(dict(problem=key, reason=reason, checked=[list(span) for span in self.spans]))
+                continue
+            left, right = key[:2]
+            for row in result.get('matches', []):
+                start = self.text.find(literal, max(left, row['start']), min(right, row['end']))
+                if start >= 0:
+                    self.credited.add(key)
+                    gains.append(dict(problem=key, reason=reason, range=[start, start + len(literal)],
+                                      reference=row['reference']))
+                    break
+        return gains
+
+    def _query(self, query, reference, offset):
+        if reference and not query and offset == 0:
+            row = self.references.get(reference)
+            return dict(status='完整', matches=[row]) if row else dict(status='引用无效')
+        if reference or not query.strip() or offset < 0:
+            return dict(status='查询无效')
+        if offset > len(self.text):
+            return dict(status='查询失败')
+        if offset and not any(a <= offset < b for a, b in self.spans):
+            return dict(status='无权访问')
+        return self._page(query, offset)
+
+    def _page(self, query, offset):
+        matches, reused = [], []
+        for a, b in self.spans:
+            start = self.text.find(query, max(offset, a), b)
+            while start >= 0:
+                if len(matches) + len(reused) == 20:
+                    return dict(status='仍有剩余' if matches else '已提供',
+                                matches=matches, references=reused, next_offset=start)
+                end = start + len(query)
+                if key := self.positions.get((start, end)):
+                    reused.append(key)
+                else:
+                    key = token_urlsafe(9)
+                    row = dict(start=start, end=end, excerpt=query, reference=key,
+                               context=self.text[max(a, start - 32):min(b, end + 32)])
+                    self.positions[start, end] = key
+                    self.references[key] = row
+                    matches.append(row)
+                start = self.text.find(query, start + 1, b)
+        if reused:
+            return dict(status='完整' if matches else '已提供', matches=matches, references=reused)
+        if not matches and offset:
+            # 这次调用未核对游标之前的授权原文，不能据此排除整个目标。
+            unchecked = [[a, min(b, offset)] for a, b in self.spans if a < offset]
+            if unchecked:
+                return dict(status='后续范围无匹配', matches=[], unchecked=unchecked)
+        return dict(status='完整' if matches else '范围内无匹配', matches=matches)
+
+
+class Exploration:
+    """按业务缺口累计空转。无指向的工具只消耗首个仍可推进的缺口。"""
+
+    def __init__(self):
+        self.misses = {}
+        self.stopped = {}
+
+    def observe(self, problems, tool, result, *, reread=False):
+        """只接受业务核实的增量。引用回读、失败与参数错误不消耗语义机会。"""
+        gains = result.get('gains', [])
+        for gain in gains:
+            key = tuple(gain['problem'])
+            if key not in self.stopped or gain['reason'] in ('反证', '人工依据'):
+                self.misses.pop(key, None)
+                self.stopped.pop(key, None)
+        focus = next((key for key in problems if key not in self.stopped), None)
+        if focus is not None and not gains and not (tool == 'search_source' and reread):
+            status = result.get('status')
+            if status == '无权访问':
+                self.stopped[focus] = status
+            elif status not in ('引用无效', '查询无效', '查询失败', '无权访问或参数无效'):
+                self.misses[focus] = self.misses.get(focus, 0) + 1
+                if self.misses[focus] >= 2:
+                    self.stopped[focus] = '无进展'
+        if problems and all(key in self.stopped for key in problems):
+            return self.stopped[problems[0]]
+        return None

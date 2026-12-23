@@ -1,0 +1,104 @@
+"""Explicit story identities under the studio project's existing access scope."""
+from dataclasses import dataclass
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.dependencies import get_db
+from app.schemas.common import ApiResponse, success_response
+from app.schemas.studio.story_removal import RemovalCommand, RemovalPreview, RemovalReceipt, RemovalTarget
+from app.schemas.studio.story_merge import MergeCommand, MergePair, MergePreview, MergeReceipt
+from app.services.studio import story_merge, story_role_change, story_removal
+from app.schemas.studio.story_role_change import RoleCommand, RolePlan, RolePreview, RoleReceipt
+from app.schemas.studio.story_identities import StoryIdentity, StoryList, StoryQuery, StoryWrite
+from app.schemas.studio.story_search import StorySearchBatch, CandidateResults
+from app.services.studio.story_identities import ProjectStoryGraph
+
+router = APIRouter(prefix="/projects/{project_id}/story-identities")
+
+
+@dataclass(frozen=True)
+class StoryAccess:
+    """A trusted, project-specific grant. Read permission alone never allows a write."""
+
+    project_id: str
+    read: bool = True
+    write: bool = False
+
+
+def story_access(project_id: str) -> StoryAccess:
+    """Studio currently runs as a single local editor without per-user accounts."""
+    return StoryAccess(project_id, write=True)
+
+
+def project_graph(project_id: str, access: StoryAccess = Depends(story_access),
+                  db: AsyncSession = Depends(get_db, scope="function")) -> ProjectStoryGraph:
+    """Verify the route against the server grant before looking up any project data."""
+    if access.project_id != project_id or not access.read:
+        raise HTTPException(403, "无权读取故事资料")
+    return ProjectStoryGraph(db, project_id)
+
+
+def writable_graph(graph: ProjectStoryGraph = Depends(project_graph),
+                   access: StoryAccess = Depends(story_access)) -> ProjectStoryGraph:
+    """Authorize previews and commits on every request, including receipt replay."""
+    if access.project_id != graph.project_id or not access.write:
+        raise HTTPException(403, "无权修改故事资料")
+    return graph
+
+
+@router.get("", operation_id="listStoryIdentities", summary="读取项目故事身份（最多 20 项，超出时请分页检索）",
+            responses={409: {"description": "身份超过 20 项，请使用 searchStoryIdentities 分页检索"}})
+async def list_identities(graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[StoryList]:
+    return success_response(await graph.identities(StoryQuery()))
+
+
+@router.get("/{identity_id}", operation_id="getStoryIdentity", summary="读取身份设定与依据")
+async def get_identity(identity_id: UUID, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[StoryIdentity]:
+    return success_response((await graph.identities(StoryQuery(identity_id=identity_id))).items[0])
+
+
+@router.post("", operation_id="saveStoryIdentity", summary="提交独立项目设定")
+async def save_identity(change: StoryWrite, graph: ProjectStoryGraph = Depends(writable_graph)) -> ApiResponse[StoryIdentity]:
+    return success_response(await graph.submit(change))
+
+
+@router.get("/decisions/{request_id}", operation_id="getStoryDecision", summary="回查创作者决定与原始回执")
+async def get_decision(request_id: UUID, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[StoryIdentity]:
+    return success_response(await graph.decision(request_id))
+
+
+@router.post("/search", operation_id="searchStoryIdentities", summary="批量检索项目故事身份候选")
+async def search_identities(batch: StorySearchBatch, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[CandidateResults]:
+    return success_response(await graph.search(batch))
+
+
+@router.post("/merge/preview", operation_id="previewIdentityMerge", summary="核对合并双方与受影响的关系")
+async def preview_merge(pair: MergePair, graph: ProjectStoryGraph = Depends(writable_graph)) -> ApiResponse[MergePreview]:
+    return success_response(await story_merge.preview(graph, pair))
+
+
+@router.post("/merge", operation_id="commitIdentityMerge", summary="确认合并项目身份")
+async def merge(change: MergeCommand, graph: ProjectStoryGraph = Depends(writable_graph)) -> ApiResponse[MergeReceipt]:
+    return success_response(await story_merge.commit(graph, change))
+
+
+@router.post("/role-change/preview", operation_id="previewRoleChange", summary="核对故事角色及关联范围")
+async def role_preview(plan: RolePlan, graph: ProjectStoryGraph = Depends(writable_graph)) -> ApiResponse[RolePreview]:
+    return success_response(await story_role_change.preview(graph, plan))
+
+
+@router.post("/role-change", operation_id="commitRoleChange", summary="确认故事角色拆并或改派")
+async def role_change(change: RoleCommand, graph: ProjectStoryGraph = Depends(writable_graph)) -> ApiResponse[RoleReceipt]:
+    return success_response(await story_role_change.commit(graph, change))
+
+
+@router.post("/remove/preview", operation_id="previewIdentityRemoval", summary="核对身份移除影响")
+async def removal_preview(target: RemovalTarget, graph: ProjectStoryGraph = Depends(writable_graph)) -> ApiResponse[RemovalPreview]:
+    return success_response(await story_removal.preview(graph, target))
+
+
+@router.post("/remove", operation_id="commitIdentityRemoval", summary="移除无有效引用的项目身份")
+async def remove(change: RemovalCommand, graph: ProjectStoryGraph = Depends(writable_graph)) -> ApiResponse[RemovalReceipt]:
+    return success_response(await story_removal.commit(graph, change))

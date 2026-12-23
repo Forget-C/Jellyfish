@@ -7,6 +7,25 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.source_explanations import SourceClassification, SourceMarker, SourceUse
 
 
+class SourceIncrement(BaseModel):
+    """按指定层级和资源批准一项额度。"""
+    model_config = ConfigDict(extra='forbid')
+    scope: Literal['task', 'operation']
+    resource: Literal['requests', 'input', 'output', 'tools', 'seconds', 'corrections']
+    amount: int = Field(strict=True, gt=0)
+
+
+class SourceDecision(BaseModel):
+    """仅能答复当前任务正在等待的事项。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    task_id: str
+    question_id: str
+    action: Literal['answer', 'deny', 'unknown', 'refuse', 'defer', 'stop', 'reject', 'revoke', 'extend']
+    amount: int | None = Field(None, strict=True, gt=0)
+    increments: list[SourceIncrement] | None = Field(None, min_length=1, max_length=12, exclude_if=lambda v: v is None)
+    answer: str | None = Field(None, min_length=1, max_length=500)
+
+
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
     authorized: list[list[int]] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -191,3 +210,7 @@ class AnalysisResult(BaseModel):
     mentions: list[LocatedMention] = []
     events: list[LocatedEvent] = []
     features: list[LocatedFeature] = []
+    pending_relations: list[tuple[int, int, int]] = Field(default_factory=list, exclude_if=lambda value: not value)
+    pending_events: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    stages: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    correction_stop: str | None = Field(default=None, exclude_if=lambda value: value is None)

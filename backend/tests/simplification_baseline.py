@@ -1,0 +1,278 @@
+"""Explicit process acceptance for the synthetic simplification workload."""
+
+import asyncio
+from contextlib import ExitStack, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from hashlib import sha256
+from pathlib import Path
+import os
+import socket
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+import time
+import unittest
+
+import httpx
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from tests.isolated_mysql import TARGET_ENV, isolated_mysql_url, isolated_storage_environment
+from tests.worker_process import (
+    BACKEND,
+    sqlite_worker_environment,
+    start_test_worker,
+    validate_worker_environment,
+)
+
+TEXT = "下了一整晚的雨，终于停了。"
+RESULT = {"simplified_script_text": "雨停了。", "simplification_summary": "保留天气转折。"}
+USAGE = {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
+
+
+RECEIPTS = {
+    "success": USAGE,
+    "cached": {**USAGE, "prompt_tokens_details": {"cached_tokens": 40}},
+    "zero": {"prompt_tokens": 0, "prompt_tokens_details": {"cached_tokens": 0}},
+    "missing": None,
+    "invalid": {"total_tokens": "invalid"},
+}
+
+
+async def seed(url, port):
+    from app.models import Base
+    from app.models.studio import Project, Chapter
+    from app.models.llm import Model, ModelSettings, Provider
+
+    engine = create_async_engine(url)
+    try:
+        async with engine.begin() as connection:
+            if engine.dialect.name == 'mysql':
+                from sqlalchemy import inspect
+                if await connection.run_sync(lambda conn: inspect(conn).get_table_names()):
+                    raise ValueError('MySQL verification requires a fresh empty database')
+            await connection.run_sync(Base.metadata.create_all)
+        async with async_sessionmaker(engine).begin() as db:
+            db.add(
+                Provider(
+                    id="provider",
+                    provider_key="openai",
+                    name="fixture",
+                    api_key="synthetic",
+                    base_url=f"http://127.0.0.1:{port}/v1",
+                )
+            )
+            await db.flush()
+            db.add(Project(id="project", name="项目", style="真人都市"))
+            await db.flush()
+            db.add(Chapter(id="chapter", project_id="project", index=1, title="章节", raw_text=""))
+            db.add(Model(id="model", provider_id="provider", name="gpt-4o", category="text"))
+            await db.flush()
+            db.add(ModelSettings(id=1, default_text_model_id="model"))
+    finally:
+        await engine.dispose()
+
+
+def handler(requests, case):
+    class Provider(BaseHTTPRequestHandler):
+        def do_POST(self):
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(payload)
+            outcome = case(payload) if callable(case) else case
+            if outcome is None:  # Worker terminated after sending the request.
+                return
+            message = {"role": "assistant", "content": json.dumps(RESULT)}
+            response = {
+                "id": "chatcmpl-example",
+                "object": "chat.completion",
+                "model": "gpt-4o",
+                "created": 1700000000,
+                "usage": RECEIPTS.get(outcome),
+                "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+            }
+            if outcome == "missing":
+                del response["usage"]
+            if outcome == "failure":
+                response = {"error": {"message": "synthetic rejection", "type": "invalid_request_error"}}
+            self.send_response(400 if outcome == "failure" else 200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(response).encode())
+
+    return Provider
+
+
+def stop(process):
+    process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise
+
+
+def wait_for(process, check):
+    deadline = time.monotonic() + 35
+    while process.poll() is None and time.monotonic() < deadline:
+        try:
+            if check():
+                return
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            pass
+        time.sleep(0.1)
+    raise RuntimeError(f"Process exited or timed out (exit={process.poll()})")
+
+
+@contextmanager
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant=''):
+    """Keep the API and disposable database alive across Worker launches."""
+    api_module = ["uvicorn", "app.main:app"]
+    if variant and (variant not in ('C', 'D', 'E', 'F') or candidate_requests is None):
+        raise ValueError('增强策略须使用隔离候选入口')
+    if candidate_requests is not None:
+        selection = dict(worker_env or {})
+        if variant:
+            selection.pop('JELLYFISH_SOURCE_LIMITS', None)
+        if ((mysql and (variant != "C" or candidate_requests != 3)) or reload_api or (BACKEND / ".env").exists()
+                or type(candidate_requests) is not int or candidate_requests not in ((3, 4, 5, 6, 8, 12) if variant == "C" else (3, 8, 12))
+                or selection != {"JELLYFISH_SOURCE_AGENT": "1"} or api_env):
+            raise ValueError("需要隔离测试库、共享原文分析和固定候选额度")
+        api_module = ["tests.agent_validation.candidate_api", str(candidate_requests)]
+        if variant:
+            api_module.extend(["--variant", variant])
+    requests = []
+    with ExitStack() as stack:
+        root = Path(stack.enter_context(TemporaryDirectory())).resolve()
+        database = root / "tasks.db"
+        database.touch()
+        env = {
+            key: value
+            for key, value in sqlite_worker_environment(database).items()
+            if key in {"DATABASE_URL", "S3_BUCKET_NAME", "S3_ENDPOINT_URL", "S3_ORPHAN_CLEANUP_SCOPE", "PATH"}
+        }
+        env.update(HOME=str(root), MCP_ENABLED="false", JELLYFISH_DEV_RUNTIME_DIR=str(root / "runtime"))
+        sqlite_root = None if mysql else root
+        if mysql:
+            target = isolated_mysql_url(os.environ.get(TARGET_ENV))
+            if target.host != '127.0.0.1' or (BACKEND / '.env').exists():
+                raise ValueError('MySQL verification requires loopback and no backend/.env')
+            env.update(isolated_storage_environment(), DATABASE_URL=os.environ[TARGET_ENV])
+            database = None
+        validate_worker_environment(env, sqlite_root=sqlite_root)
+        server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), provider_handler(requests, case)))
+        Thread(target=server.serve_forever, daemon=True).start()
+        stack.callback(server.shutdown)
+        asyncio.run(seed(env["DATABASE_URL"], server.server_port))
+        sock = stack.enter_context(socket.socket())
+        sock.bind(("127.0.0.1", 0))
+        api = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                *api_module,
+                "--fd",
+                str(sock.fileno()),
+                "--log-level",
+                "warning",
+                *(["--reload", "--reload-dir", str(root)] if reload_api else []),
+            ],
+            cwd=BACKEND,
+            env={**env, **{k: v for k, v in (worker_env or {}).items()
+                           if k in ("JELLYFISH_SOURCE_AGENT", "JELLYFISH_SOURCE_LIMITS")},
+                 **{k: v for k, v in (api_env or {}).items() if k.startswith("OTEL_")}},
+            pass_fds=(sock.fileno(),),
+            stderr=diagnostics,
+        )
+        stack.callback(stop, api)
+        client = stack.enter_context(
+            httpx.Client(base_url=f"http://127.0.0.1:{sock.getsockname()[1]}", trust_env=False)
+        )
+        wait_for(api, lambda: client.get("/health").is_success)
+
+        def launch(*, interrupt=None):
+            options = {k: v for k, v in (worker_env or {}).items() if k.startswith("OTEL_") or k == "JELLYFISH_SOURCE_AGENT"}
+            if interrupt:
+                isolated = {**env, **options}
+                validate_worker_environment(isolated, sqlite_root=sqlite_root)
+                worker = subprocess.Popen([sys.executable, '-m', 'tests.agent_validation.interrupt', interrupt],
+                                          cwd=BACKEND, env=isolated, stderr=diagnostics)
+            else:
+                worker = start_test_worker({**env, **options}, sqlite_root=sqlite_root, stderr=diagnostics)
+            stack.callback(stop, worker)
+            return worker
+
+        yield client, database, requests, launch
+
+
+def run_case(case, *, api_env=None, worker_env=None, headers=None, request_id=None, corrupt_context=False):
+    """Submit before launching the Worker so the queue boundary is observable."""
+    with workload(case, api_env, worker_env) as (client, database, requests, launch):
+        path = "/api/v1/text/simplification/tasks"
+        body = {"request_id": request_id or case, "script_text": TEXT}
+        first = client.post(path, json=body, headers=headers).raise_for_status()
+        task_id = first.json()["data"]["task_id"]
+        replay = client.post(path, json=body).raise_for_status()
+        conflict = client.post(path, json={**body, "script_text": "改文"})
+        task = f"/api/v1/film/tasks/{task_id}"
+        if corrupt_context:
+            # Simulate a damaged legacy row only in this disposable SQLite fixture.
+            with sqlite3.connect(database) as conn:
+                conn.execute(
+                    "UPDATE tasks SET input_snapshot=json_set(input_snapshot, '$._traceparent', ?) WHERE id=?",
+                    ("!" * 55, task_id),
+                )
+            conn.close()
+        worker = launch()
+
+        def status():
+            return client.get(task + "/status").raise_for_status().json()["data"]
+
+        wait_for(worker, lambda: status()["status"] in {"failed", "succeeded"})
+        result = client.get(task + "/result").raise_for_status().json()["data"]
+        final = status()
+        public = json.dumps([first.json(), replay.json(), conflict.json(), result, final, requests])
+        if "traceparent" in public:
+            raise AssertionError("Trace context leaked into task receipts or provider inputs")
+        evidence = {key: result[key] for key in ("status", "result", "usage", "error", "error_code")}
+        evidence.update(
+            same_task=task_id == replay.json()["data"]["task_id"] == final["task_id"] == result["task_id"],
+            http=[first.status_code, replay.status_code, conflict.status_code],
+            task_status=final["status"],
+            provider_usage=RECEIPTS.get(case),
+            requests=[sha256(json.dumps(item, sort_keys=True).encode()).hexdigest() for item in requests],
+        )
+        print(json.dumps(evidence, ensure_ascii=False))
+        return evidence
+
+
+class Baseline(unittest.TestCase):
+    def check_case(self, case):
+        evidence = run_case(case)
+        self.assertTrue(evidence["same_task"])
+        self.assertEqual(evidence["http"], [201, 201, 409])
+        self.assertEqual(evidence["task_status"], evidence["status"])
+        self.assertIsNone(evidence["usage"])
+        expected = ["f2a8fe51aa3d28829caf21b51a06e1165eceae162601c04311929d9e2c8c1713"]
+        if case == "failure":
+            expected.append("1927d9fa2bb055f81131f1e29a9984297629555e3f87c71a78eb2aa9297111f5")
+        self.assertEqual(evidence["requests"], expected)
+        return evidence
+
+    def test_failure(self):
+        evidence = self.check_case("failure")
+        self.assertEqual(evidence["status"], "failed")
+        self.assertEqual(evidence["error_code"], "submission_failed")
+        self.assertEqual(evidence["error"], "供应商请求失败，HTTP 400")
+        self.assertIsNone(evidence["result"])
+
+    def test_success(self):
+        evidence = self.check_case("success")
+        self.assertEqual(evidence["status"], "succeeded")
+        self.assertEqual(evidence["result"], RESULT)
+
+
+if __name__ == "__main__":
+    unittest.main()

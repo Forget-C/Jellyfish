@@ -8,6 +8,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
 import logging
+import os
 import signal
 from threading import Event
 from time import monotonic
@@ -44,7 +45,7 @@ from app.models.generation_canvas import CanvasRunNode
 from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError
-from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, active_budget
+from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, SourceQuestion, active_budget
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.chapters.storyboard_delivery import advance_delivery
 from app.services.directing.storyboard_assembly import validate_storyboard
@@ -148,6 +149,7 @@ class TaskWorker:
 
     def __init__(self, sessions=async_session_maker, *, limits: WorkerLimits | None = None, client: httpx.AsyncClient | None = None):
         """注入数据库和 HTTP 客户端，便于使用真实事务与模拟供应商验证。"""
+        self.tracing = None
         self.sessions = sessions
         self.limits = limits or WorkerLimits()
         self.worker_id = uuid4().hex
@@ -274,7 +276,12 @@ class TaskWorker:
                     if claimed:
                         if task.execution_mode == "remote":
                             remote_count += 1
-                        self._start(task.id, phase, self._execute(task.id))
+                        if self.tracing:
+                            from app.observability import execute_task
+                            operation = execute_task(self.tracing, task, self._execute)
+                        else:
+                            operation = self._execute(task.id)
+                        self._start(task.id, phase, operation)
             available = self.limits.poll - list(self.phases.values()).count("poll")
             due = list(await db.scalars(select(Task.id).where(
                 Task.status == "running", Task.execution_mode == "remote", Task.id.not_in(list(self.jobs)),
@@ -343,12 +350,18 @@ class TaskWorker:
                     elif budget := ChapterBudget.for_task(task, self.limits.execution_seconds):
                         async def persist(pending):
                             async with self.sessions.begin() as db:
-                                await TaskService(db).record_chapter_request(budget, self.worker_id, pending)
+                                active = await TaskService(db).record_chapter_request(budget, self.worker_id, pending)
+                            if active is False:
+                                raise ValueError('迟到回执已结算，原执行已停止')
 
                         async def verify():
                             async with self.sessions() as db:
                                 await resolve_chapter_model(db, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
+                                if budget.source_agent:
+                                    from app.services.chapters.analysis import verify_analysis_basis
+                                    await verify_analysis_basis(db, task)
 
+                        budget.worker_id = self.worker_id
                         budget.verify = verify
                         budget.persist = persist
                         token = active_budget.set(budget)
@@ -417,10 +430,20 @@ class TaskWorker:
                         await service.finish(task_id, error_code="execution_interrupted", error="执行进程已停止，请重新提交")
                     await db.commit()
             raise
+        except SourceQuestion as error:
+            async with self.sessions.begin() as db:
+                await TaskService(db).pause_source(task_id, self.worker_id, error.args[0])
         except ChapterModelChanged as error:
             await self._fail(task_id, 'chapter_model_changed', f'{error}，已停止后续请求。请核对模型后再继续。')
         except BudgetExceeded as error:
-            await self._stop_chapter_budget(task_id, str(error))
+            budget = active_budget.get()
+            interactive = budget and budget.source_agent and budget.interactive
+            if error.resource and interactive and not budget.variant and not budget.usage.get('pending_output'):
+                item = dict(question=str(error), scope=error.scope, resource=error.resource)
+                async with self.sessions.begin() as db:
+                    await TaskService(db).pause_source(task_id, self.worker_id, item)
+            else:
+                await self._stop_chapter_budget(task_id, str(error))
         except TimeoutError:
             if token and not active_budget.get().remaining_seconds:
                 await self._stop_chapter_budget(task_id, active_budget.get().time_error)
@@ -453,6 +476,12 @@ class TaskWorker:
         async with self.sessions.begin() as db:
             task = await db.get(Task, task_id, with_for_update=True)
             budget = active_budget.get()
+            if (budget.source_agent and budget.interactive and reason == budget.time_error
+                    and (task.storyboard_interaction or {}).get('request_state') != 'pending'):
+                scope = 'operation' if reason.startswith('操作总预算') else 'task'
+                await TaskService(db).pause_source(task_id, self.worker_id,
+                    dict(question=reason, scope=scope, resource='seconds'))
+                return
             result = dict(task.result or {})
             if task.target_type == 'storyboard_draft':
                 result.update(stop_reason=reason, request_limit=budget.requests, seconds_limit=budget.limit_seconds,
@@ -1848,8 +1877,11 @@ class TaskWorker:
                 if not ready:
                     raise DirectingOutputError('任务已取消，停止结构纠错')
             args = {**args, 'structure_checkpoint': checkpoint}
-        future = asyncio.wrap_future(self.text_pool.submit(execute, llm, args) if execute else
-                                     self.text_pool.submit(generate_script_result, task.kind, llm, args))
+        work = (execute, llm, args) if execute else (generate_script_result, task.kind, llm, args)
+        if self.tracing and task.kind == "script_simplify":
+            from app.worker_tracing import execute_thread
+            work = (execute_thread, self.tracing, *work)
+        future = asyncio.wrap_future(self.text_pool.submit(*work))
         self.text_threads[task.id] = future
 
         def done(completed):
@@ -1901,9 +1933,17 @@ async def main() -> None:
         asyncio.get_running_loop().add_signal_handler(sig, worker.stopping.set)
     try:
         with process_identity('worker', worker_id=worker.worker_id):
+            if endpoint := os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
+                try:
+                    from app.observability import start_worker
+                    start_worker(worker, endpoint)
+                except Exception:
+                    logger.warning("Optional Worker tracing unavailable.")
             await worker.run()
     finally:
         await close_db()
+        if worker.tracing:
+            worker.tracing.shutdown()
 
 
 if __name__ == "__main__":

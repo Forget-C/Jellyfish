@@ -5,11 +5,12 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.workspace import SourceSpan
+from app.core.contracts.source_analysis import SourceDecision
 from app.core.contracts.task import TaskStatus
 from app.models.llm import ModelSettings
 from app.models.studio import Chapter, Project
@@ -117,8 +118,18 @@ async def create_text_optimization_task(db: AsyncSession, body: ChapterRepairReq
     )
 
 
+class AnalysisFollowup(BaseModel, extra='forbid'):
+    """针对最近一次分析选择关联重试、更新依据或独立分析（会新增消耗，费用未知）。"""
+    task_id: str
+    intent: Literal['retry', 'revise', 'reanalyze_with_new_budget']
+    accept_duplicate_charge: StrictBool = False
+
+
 class SourceAnalysisRequest(TaskRetryRequest):
     """重新分析必须显式选择范围，位置按保存版本的 Unicode 码点计数。"""
+    followup: AnalysisFollowup | None = None
+    interactive: bool = False
+    decision: SourceDecision | None = None
     scope: Literal['first', 'update', 'selection', 'identity', 'full'] = 'first'
     spans: list[SourceSpan] = []
     basis_version: str | None = None
@@ -132,6 +143,10 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
     from app.services.one_shot_tasks import find_one_shot_request
 
     chapter = await _lock_task_chapter(db, chapter_id)
+    if body.decision:
+        if body.scope != 'first' or body.spans or body.basis_version or body.interactive or body.followup:
+            raise HTTPException(422, '答复不能改变授权范围')
+        return await TaskService(db).answer_source(chapter, body.decision)
     request = dict(operation=SOURCE_ANALYSIS, target_type='chapter_analysis', target_id=chapter.id,
                    request_id=body.request_id, request_payload=body.model_dump(exclude_defaults=True))
     if prior := await find_one_shot_request(db, **request):
@@ -140,8 +155,24 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
         raise HTTPException(422, '请先填写章节原文')
     inputs = basis(chapter)
     inputs.authorized = authorize(chapter, body)
-    if body.scope == 'first' and (chapter.understanding or {}).get('analyzed'):
-        raise HTTPException(409, '本章已有分析结果')
+    first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')
+    retry = body.followup and body.followup.intent == 'retry'
+    if first_done or retry:
+        from app.schemas.studio.projects import ChapterRead
+        from app.core.contracts.source_analysis import AnalysisInput
+
+        parent = await db.get(Task, body.followup.task_id) if retry else None
+        version = ChapterRead.model_validate(chapter).basis_version
+        if (parent and parent.target_id == chapter.id and parent.target_type == 'chapter_analysis'
+                and (parent.storyboard_interaction or {}).get('partial_basis_version') == version):
+            # 仅复用同范围局部采用前的输入。当前版本和范围仍须通过本次授权校验。
+            original = AnalysisInput.model_validate(parent.input_snapshot['agent_input'])
+            if original.authorized != inputs.authorized:
+                raise HTTPException(409, '分析范围已变化，请重新确认')
+            inputs = original
+            request['snapshot_metadata'] = dict(partial_basis_version=version)
+        elif first_done:
+            raise HTTPException(409, '本章已有分析结果')
     return await submit_one_shot_task(db, **request, inputs=inputs, metadata={'chapter_id': chapter.id},
                                       project_id=chapter.project_id, reject_active=True,
                                       title={'first': '分析原文', 'update': '更新分析'}.get(body.scope, '重新分析'))
@@ -149,6 +180,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
 
 class DraftAnalysisRequest(TaskRetryRequest):
     """本地草稿只提交分析所需的依据。"""
+    followup: AnalysisFollowup | None = None
     project_id: str
     chapter_id: str | None = None
     draft_id: UUID
@@ -181,4 +213,5 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest):
     return await submit_one_shot_task(
         db, operation=SOURCE_ANALYSIS, inputs=basis(draft, chapter), request_id=body.request_id,
         target_type='chapter_draft_analysis', target_id=target, project_id=body.project_id,
+        request_payload=body.model_dump(mode='json', exclude_defaults=True) if body.followup else None,
         metadata=owner, reject_active=True, title='分析原文')

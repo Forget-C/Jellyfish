@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AnalysisFollowup } from './AnalysisFollowup';
 import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
 import type { SourceIdentity } from './SourceIdentity';
@@ -10,6 +11,7 @@ import type { SourceIdentity } from './SourceIdentity';
  */
 export type DraftAnalysisRequest = {
     request_id: string;
+    followup?: (AnalysisFollowup | null);
     project_id: string;
     chapter_id?: (string | null);
     draft_id: string;

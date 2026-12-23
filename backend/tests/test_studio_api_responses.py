@@ -73,9 +73,10 @@ class _FakeStudioDB:
         raise TypeError(f"Unsupported object type: {type(obj)!r}")
 
     async def scalars(self, stmt):
-        """This fixture has no canvases; preserve the real project deletion guard."""
+        """This fixture has neither canvases nor pending analysis tasks."""
         from app.models.generation_canvas import GenerationCanvas
-        assert stmt.column_descriptions[0]['entity'] is GenerationCanvas
+        from app.models.task import Task
+        assert stmt.column_descriptions[0]['entity'] in (GenerationCanvas, Task)
         return []
 
     async def execute(self, _stmt):  # noqa: ANN001

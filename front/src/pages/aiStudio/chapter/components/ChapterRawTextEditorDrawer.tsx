@@ -1,3 +1,5 @@
+import { TextComparison } from "../../../../components/TextComparison"
+import { GenerationComparison } from "../../../../components/GenerationComparison"
 import { AnalysisScope } from './AnalysisScope'
 import { RevisionImpact, reviewItems, useRevisionPreview } from './RevisionImpact'
 import type { IdentityDraft } from './IdentityChanges'
@@ -34,6 +36,7 @@ import { TASK_COPY } from '../../components/taskCopy'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { sourceSlice, textareaSpan } from '../../directing/sourceSelection'
 import { useCanvasEditOwnership, type CanvasEditOwnership } from '../../generationCanvas/useCanvasEditOwnership'
+import { useModelConfirmation, useToolAdmission } from '../../directing/StoryboardToolAdmission'
 import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
 
 import { ResourceEditorFrame } from '../../assets/components/ResourceEditorFrame'
@@ -447,7 +450,10 @@ function ChapterEditor({
   const [explanationVersion, setExplanationVersion] = useState('')
   const [decisions, setDecisions] = useState<Record<number, string>>({})
   const [intent, setIntent] = useState<Record<number, string>>({})
-  const [repairPreview, setRepairPreview] = useState<{ text: string; source: string; explanationVersion?: string; policyVersion?: number; reviewVersion?: string }>()
+  const repairInstructions = JSON.stringify(Object.entries(decisions).filter(([, decision]) => decision === "repair")
+    .map(([index]) => [index, intent[Number(index)] ?? ""]))
+  const requestedInstructions = useRef<string | undefined>(undefined)
+  const [repairPreview, setRepairPreview] = useState<{ instructions?: string; text: string; source: string; explanationVersion?: string; policyVersion?: number; reviewVersion?: string }>()
   useEffect(() => {
     let active = true
     setRawVersion(''); setExplanationVersion('')
@@ -552,7 +558,7 @@ function ChapterEditor({
           return
         }
         setShowRepairPreview(true)
-        setRepairPreview({ text: optimized, source: String(result?.source_text ?? ''), explanationVersion: result?.explanation_version, policyVersion: result?.policy_version, reviewVersion: result?.review_version })
+        setRepairPreview({ instructions: requestedInstructions.current, text: optimized, source: String(result?.source_text ?? ''), explanationVersion: result?.explanation_version, policyVersion: result?.policy_version, reviewVersion: result?.review_version })
       },
       onFailed: (errorMessage) => {
         setSourceTaskError(errorMessage)
@@ -643,19 +649,22 @@ function ChapterEditor({
     },
   })
   const analysisBusy = submittingAnalysis || !!analysis.task || readingAnalysis
+  const admission = useToolAdmission()
+  const confirmAnalysisModel = useModelConfirmation()
   const submitAnalysis = async (options?: Pick<SourceAnalysisRequest, "scope" | "spans">) => {
     if (!canWrite()) return
     setSubmittingAnalysis(true)
     try {
       const request_id = crypto.randomUUID()
       const id = creating ? draftKey.slice((prefix + 'new:').length) : draftReading?.id ?? crypto.randomUUID()
-      const { data } = chapterId && !hasUnsavedChanges
-        ? await StudioChaptersService.analyzeChapterSource({ chapterId, requestBody: { request_id, ...options, basis_version: options && base?.basis_version } })
-        : await StudioChaptersService.analyzeChapterDraft({ requestBody: {
+      const accepted = await confirmAnalysisModel(xStoryboardModel => chapterId && !hasUnsavedChanges
+        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, ...options, basis_version: options && base?.basis_version } })
+        : StudioChaptersService.analyzeChapterDraft({ xStoryboardModel, requestBody: {
           request_id, project_id: projectId, chapter_id: chapterId, draft_id: id, raw_text: rawText,
           source_classifications: classifications, source_explanations: explanations, source_identities: identities,
-        } })
-      if (!canWrite()) return
+        } }))
+      if (!accepted || !canWrite()) return
+      const { data } = accepted
       setDraftReading(hasUnsavedChanges || creating ? { id, source: analysisSource } : undefined)
       setAnalysisId(data?.task_id)
       analysis.trackTaskData(data)
@@ -764,7 +773,7 @@ function ChapterEditor({
   const reportOutdated = !!consistencyResult && (consistencyResult.check_scope !== 'source_consistency'
     || consistencyResult.review_version !== reviewVersion || consistencyResult.policy_version !== SOURCE_POLICY_VERSION
     || consistencyResult.source_version !== rawVersion || consistencyResult.explanation_version !== explanationVersion)
-  const repairOutdated = !!repairPreview && (reportOutdated || repairPreview.reviewVersion !== reviewVersion
+  const repairOutdated = !!repairPreview && (reportOutdated || !repairPreview.source || repairPreview.instructions !== repairInstructions || repairPreview.reviewVersion !== reviewVersion
     || repairPreview.policyVersion !== SOURCE_POLICY_VERSION || repairPreview.source !== rawText
     || repairPreview.explanationVersion !== explanationVersion)
   const confirmRecheck = !!repairPreview || Object.keys(decisions).length > 0 || Object.values(intent).some(value => value.trim())
@@ -1009,6 +1018,7 @@ function ChapterEditor({
     setOptimizingScript(true)
     try {
       const input = { script_text: rawText, consistency: { ...consistencyResult, issues: selected }, source_explanations: explanations }
+      requestedInstructions.current = repairInstructions
       const request = sourceTaskRequest('repair', input)
       await executeAsyncTaskCreate({
         request: async () => {
@@ -1214,13 +1224,14 @@ function ChapterEditor({
     setClassifications(rows => keepInput ? reconcileClassifications(rows, data) : data.source_classifications ?? [])
   }
 
+  const saveLabel = uiText(pending && !saving ? "核实保存结果" : "保存")
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
   const handleSave = async (confirmed = false): Promise<boolean> => {
     if (!canWrite() || !chapterId || actionsLoading || canvasCount === undefined) return false
     if (analysisBusy || conflict || !base) return false
     if (!hasUnsavedChanges && !base.understanding_unsaved) return true
     if (!chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
-    if (impact && !confirmed) { setConfirmRaw(rawText); return false }
+    if (!pending && impact && !confirmed) { setConfirmRaw(rawText); return false }
     setSaving(true); setSaveError('')
     try {
       if (pending) {
@@ -1236,10 +1247,15 @@ function ChapterEditor({
             setIdentities(data.source_identities ?? [])
           }
           message.success(uiText("上次提交已保存，后续输入仍保留在编辑器中。"))
+          onSaved?.({ title: data.title, rawText: data.raw_text ?? '', condensedText: data.condensed_text ?? '' })
           return currentText.current === pending.input
         }
+        // 核实只读回执，未找到时由作者决定是否重新保存。
+        setPending(undefined)
+        setSaveError(uiText("未查到保存回执，请重新保存。"))
+        return false
       }
-      const request = pending?.input === input ? pending : { input, requestId: crypto.randomUUID() }
+      const request = { input, requestId: crypto.randomUUID() }
       flushSync(() => setPending(request))
       const saved = await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({ chapterId, requestBody: {
         request_id: request.requestId,
@@ -1274,8 +1290,13 @@ function ChapterEditor({
       message.success(uiText("章节已保存"))
       return true
     } catch (cause) {
-      setSaveError(apiErrorMessage(cause))
-      if (cause instanceof ApiError && cause.status < 500) setPending(undefined)
+      if (pending) {
+        setSaveError(uiText("保存结果未知"))
+        return false
+      }
+      const rejected = cause instanceof ApiError && cause.status < 500 && cause.status !== 408
+      setSaveError(rejected ? apiErrorMessage(cause) : uiText("保存结果未知"))
+      if (rejected) setPending(undefined)
       if (cause instanceof ApiError && cause.status === 409) {
         try {
           const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
@@ -1392,8 +1413,8 @@ function ChapterEditor({
           : <Space wrap>
           <Button ref={historyTrigger} icon={<HistoryOutlined aria-hidden />} disabled={actionsLoading}
             onClick={() => setHistoryOpen(true)}>{uiText("版本历史")}</Button>
-          <Button aria-label={uiText("保存")} type="primary" icon={<SaveOutlined aria-hidden />} loading={saving}
-            disabled={analysisBusy || actionsLoading || !!conflict || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{uiText("保存")}</Button>
+          <Button aria-label={saveLabel} type="primary" icon={<SaveOutlined aria-hidden />} loading={saving}
+            disabled={analysisBusy || actionsLoading || !!conflict || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{saveLabel}</Button>
         </Space>}
       >
         {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'
@@ -1436,6 +1457,10 @@ function ChapterEditor({
           {ownership.editable && hasUnsavedChanges && !protectedLocally && <Alert type="warning" showIcon
             message={uiText("浏览器暂存失败，最近输入未受保护。离开前请保存或复制。")} />}
           <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
+            {!analysis.task && admission.reason && <Space>
+              <span role="status">{uiText(admission.reason)}</span>
+              <Button onClick={admission.retry}>{uiText("重试")}</Button>
+            </Space>}
             {(analysis.task ? <Space>
               <span role="status">{uiText('分析中')} {analysis.task.progress}%</span>
               <Button disabled={analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
@@ -1447,8 +1472,8 @@ function ChapterEditor({
               {hasUnsavedChanges ? <span>{uiText('保存后可选择更新范围')}</span>
                 : <AnalysisScope raw={rawText} items={classifications} identities={identities}
                   reading={base?.understanding ?? {}} selected={selectedRaw?.span}
-                  disabled={actionsLoading || analysisBusy || !!conflict || !rawText.trim()} submit={submitAnalysis} />}
-            </Space> : <Button loading={submittingAnalysis} disabled={actionsLoading || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
+                  disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!conflict || !rawText.trim()} submit={submitAnalysis} />}
+            </Space> : <Button loading={submittingAnalysis} disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
               onClick={() => void submitAnalysis()}>{uiText('分析原文')}</Button>)}
             <Space wrap>
               {lastCheckAt !== undefined && <span className="chapter-editor-check-time">
@@ -1675,17 +1700,12 @@ function ChapterEditor({
         </div>}
       >
         {sourceTaskError && <Alert type="error" showIcon message={sourceTaskError} />}
-        {(reportOutdated || (displayedRepair && repairOutdated)) && <Alert type="warning" showIcon message={uiText("检查结果已过期或为旧版检查，请重新检查后修复")} />}
+        {(reportOutdated || (displayedRepair && repairOutdated)) && <Alert type="warning" showIcon message={uiText("原文、解释、处理意见或检查规则已变化，请重新检查后修复")} />}
         {displayedRepair ? <div ref={checkContent} tabIndex={-1}>
-          <h3>{uiText("原文异常修复预览")}</h3>
-          <div className="chapter-result-compare">
-            <label><span className="chapter-editor-label">{uiText("修改前")}</span>
-              <Input.TextArea className="chapter-editor-text" readOnly value={displayedRepair.source} />
-            </label>
-            <label><span className="chapter-editor-label">{uiText("修改后")}</span>
-              <Input.TextArea className="chapter-editor-text" readOnly value={displayedRepair.text} />
-            </label>
-          </div>
+          {repairOutdated ? <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("原文异常修复预览")}
+            basis={displayedRepair.source || null} current={rawText} result={displayedRepair.text} /> : <TextComparison navigate title={uiText("原文异常修复预览")} subject={chapterTitle.trim() || chapterId}
+            beforeLabel={uiText("修改前")} afterLabel={uiText("修改后")}
+            state={{ before: displayedRepair.source, after: displayedRepair.text }} />}
         </div> : consistencyResult && <div ref={checkContent} tabIndex={-1} className="space-y-3">
           <Space wrap>
             <Tag color={consistencyIssues.length ? 'red' : 'green'}>

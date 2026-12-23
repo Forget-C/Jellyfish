@@ -28,7 +28,7 @@ export function useStoryboardObjectDeletion(projectId: string, chapterId: string
     const warning = modified ? loss + ' ' + uiText("此对象的未保存修改也将丢弃。") : loss
     const name = draft.scenes.find(row => row.id === scene)?.title + ' · ' + (previous?.name || item.candidate.name)
     const quick = !previous && !staged && !modified
-    if (!quick && !await confirmImpact(previous ? [scene] : [], undefined, warning, undefined, {
+    if (!quick && !await confirmImpact(previous ? [scene] : [], { loss: warning,
       title: uiText("删除对象 · {{name}}", { name }), okText: uiText("确认删除"),
     })) return
     const location = { projectId, chapterId, draftId: draft.id }

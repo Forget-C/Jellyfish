@@ -532,9 +532,16 @@ async def adopt_cross_scene_objects(chapter_id: str, project_id: str, draft_id: 
     return success_response(await storyboard_generation.adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body))
 
 
+async def analysis_retry_db(x_storyboard_model: str | None = Header(default=None, max_length=64),
+                            db: AsyncSession = Depends(get_db, scope='function')) -> AsyncSession:
+    """换模确认只传递给当前请求，不写进草稿或默认设置。"""
+    db.info['storyboard_model'] = x_storyboard_model
+    return db
+
+
 @router.post("/drafts/analysis/tasks", operation_id="analyze_chapter_draft", status_code=201)
 async def analyze_chapter_draft(
-    body: chapter_tasks.DraftAnalysisRequest, db: AsyncSession = Depends(get_db, scope="function"),
+    body: chapter_tasks.DraftAnalysisRequest, db: AsyncSession = Depends(analysis_retry_db),
 ) -> ApiResponse[TaskCreatedRead]:
     """分析未保存的章节内容，成果仅归本次草稿。"""
     return created_response(await chapter_tasks.submit_draft_analysis(db, body))
@@ -542,7 +549,7 @@ async def analyze_chapter_draft(
 
 @router.post("/{chapter_id}/analysis/tasks", operation_id="analyze_chapter_source", status_code=201)
 async def analyze_chapter_source(
-    chapter_id: str, body: chapter_tasks.SourceAnalysisRequest, db: AsyncSession = Depends(get_db, scope="function"),
+    chapter_id: str, body: chapter_tasks.SourceAnalysisRequest, db: AsyncSession = Depends(analysis_retry_db),
 ) -> ApiResponse[TaskCreatedRead]:
     """主动分析已保存的原文，按授权范围更新。"""
     return created_response(await chapter_tasks.submit_analysis(db, chapter_id, body))

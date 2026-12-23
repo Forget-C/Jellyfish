@@ -70,8 +70,21 @@ export function browserCleanup(resources) {
   return cleanup
 }
 
+const pollMs = 250
+
+/** 并发建表时可设 CANVAS_BROWSER_MYSQL_STARTUP_MS=90000。默认仍等待 80 次，SQLite 不受影响。 */
+export function browserStartupAttempts(env) {
+  const value = env.CANVAS_BROWSER_MYSQL_STARTUP_MS
+  if (value === undefined || !env.CANVAS_BROWSER_DATABASE_URL?.startsWith('mysql+aiomysql://')) return 80
+  const ms = Number(value)
+  assert.ok(Number.isSafeInteger(ms) && ms > 0, 'CANVAS_BROWSER_MYSQL_STARTUP_MS 必须是正整数')
+  return Math.ceil(ms / pollMs)
+}
+
 /** 交付旅程各自启动真实 Worker 与独立数据库，多个设备只共享后端。 */
 export async function chapterDeliveryRuntime({ prefix, port, apiPort, env }) {
+  const settings = { ...process.env, ...env }
+  const attempts = browserStartupAttempts(settings)
   const { chromium } = await import('playwright')
   const { createServer } = await import('vite')
   const root = fileURLToPath(new URL('..', import.meta.url))
@@ -80,7 +93,7 @@ export async function chapterDeliveryRuntime({ prefix, port, apiPort, env }) {
   const studio = api + '/api/v1/studio'
   const cwd = join(root, '../backend')
   const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.generation_canvas_runtime_browser_server'], {
-    cwd, env: { ...process.env, ...env, PYTHONPATH: cwd, CANVAS_BROWSER_SCENE_OBJECTS: '1',
+    cwd, env: { ...settings, PYTHONPATH: cwd, CANVAS_BROWSER_SCENE_OBJECTS: '1',
       CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'),
       CANVAS_BROWSER_PORT: String(apiPort) }, stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -89,9 +102,9 @@ export async function chapterDeliveryRuntime({ prefix, port, apiPort, env }) {
   const cleanup = browserCleanup(() => ({ browser, server, backend }))
   try {
     for (let attempt = 0; ; attempt++) {
-      if (backend.exitCode !== null || attempt === 80) throw new Error('isolated backend unavailable: ' + output)
+      if (backend.exitCode !== null || attempt === attempts) throw new Error('isolated backend unavailable: ' + output)
       try { if ((await fetch(studio + '/generation-canvases')).ok) break } catch {}
-      await delay(250)
+      await delay(pollMs)
     }
     server = await createServer({ root, cacheDir: join(output, 'vite-cache'),
       server: { host: '127.0.0.1', port, strictPort: true, proxy: { '/api': api } } })

@@ -1,0 +1,38 @@
+.text-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 16px;
+  margin-block-start: 12px;
+}
+.reading-pane, .text-comparison textarea.ant-input {
+  margin-block-start: 6px;
+  line-height: 1.7;
+  height: clamp(100px, 46dvh, 520px);
+  resize: none;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .reading-pane, .text-comparison textarea.ant-input { height: clamp(84px, 22dvh, 260px); }
+}
+.reading-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.reading-pane {
+  overflow-y: auto;
+  white-space: pre-wrap;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 8px;
+}
+.reading-pane mark {
+  background: #fff1b8;
+  color: #342809;
+  text-decoration: underline;
+}
+.reading-pane mark[data-side="before"] { text-decoration: line-through; }
+.reading-pane mark:empty::before { content: '∅'; }
+.reading-pane mark[aria-current="true"], .reading-pane:focus-visible,
+.reading-controls button:focus-visible { outline: 2px solid #3984ed; }

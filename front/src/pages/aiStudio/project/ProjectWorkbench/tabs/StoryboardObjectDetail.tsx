@@ -1,3 +1,4 @@
+import { TextComparison } from '../../../../../components/TextComparison'
 import { reliableExcerpt } from './objectSummary'
 import { EditOutlined, SwapOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
@@ -10,7 +11,7 @@ import { StudioChaptersService, type AssetSummary, type ProductionMapping, type 
 import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { buildFileDownloadUrl } from '../../../assets/utils'
-import { xStoryboardWindow } from '../../../directing/storyboardWindow'
+import { storyboardWriteRejected, xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { storyboardImpact, useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { objectKinds, ObjectResourceControls } from '../../../directing/StoryboardObjectCards'
 import { sourceSlice, textareaSpan } from '../../../directing/sourceSelection'
@@ -27,9 +28,16 @@ export type MemberText = Record<TextField, string> & AppearanceChange & {
 
 type UpdateEditor = { value?: MemberText; change: (value: MemberText) => void }
 
+export function updateFields(current: MemberText, incoming: MemberText, proposed?: string | null) {
+  const fields: (TextField | 'appearance')[] = []
+  if (current.name !== incoming.name) fields.push('name')
+  if (proposed && proposed !== (current.appearance_id || 'default')) fields.push('appearance')
+  if (current.description !== incoming.description) fields.push('description')
+  return fields
+}
+
 export function updateIncomplete(current: MemberText, incoming: MemberText, proposed?: string | null, value?: MemberText) {
-  return !value || (['name', 'description'] as const).some(key => current[key] !== incoming[key] && !value.choices?.[key]) ||
-    !!proposed && proposed !== (current.appearance_id || 'default') && !value.choices?.appearance
+  return !value || updateFields(current, incoming, proposed).some(key => !value.choices?.[key])
 }
 
 function UpdateFields({ editor, current, incoming, busy, options, proposed }: {
@@ -42,6 +50,7 @@ function UpdateFields({ editor, current, incoming, busy, options, proposed }: {
     const name = key === 'name'
     const choice = value.choices?.[key]
     const different = current[key] !== incoming[key]
+    const title = uiText(name ? "本场名称" : "本场描述")
     const select = (next: Choice) => editor.change({
       ...value, choices: { ...value.choices, [key]: next },
       [key]: next === 'new' ? incoming[key] : next === 'keep' ? current[key] : value.custom?.[key] ?? current[key],
@@ -53,17 +62,19 @@ function UpdateFields({ editor, current, incoming, busy, options, proposed }: {
         editor.change({ ...value, [key]: text, custom: { ...value.custom, [key]: text } })
       },
     }
-    return <div>
+    return <div data-update-field={key}>
       {different && <>
-        <p>{uiText(name ? "当前名称" : "当前描述")} · {current[key]}</p>
-        <p>{uiText(name ? "新名称" : "新描述")} · {incoming[key]}</p>
-        <Radio.Group value={choice ?? null} disabled={busy} onChange={event => select(event.target.value)}>
+        <TextComparison compact title={title}
+          beforeLabel={uiText(name ? "当前名称" : "当前描述")}
+          afterLabel={uiText(name ? "新名称" : "新描述")}
+          state={{ before: current[key], after: incoming[key] }} />
+        <Radio.Group aria-label={title} value={choice ?? null} disabled={busy} onChange={event => select(event.target.value)}>
           <Radio value="keep">{uiText(name ? "保留当前名称" : "保留当前描述")}</Radio>
           <Radio value="new">{uiText(name ? "使用新名称" : "使用新描述")}</Radio>
           <Radio value="custom">{uiText(name ? "自定义名称" : "自定义描述")}</Radio>
         </Radio.Group>
       </>}
-      <label>{uiText(name ? "本场名称" : "本场描述")}
+      <label>{title}{!different && <span> · {uiText("未变")}</span>}
         {name ? <Input {...props} maxLength={255} status={!value.name.trim() ? 'error' : undefined} />
           : <Input.TextArea {...props} maxLength={2000} />}
       </label>
@@ -72,7 +83,7 @@ function UpdateFields({ editor, current, incoming, busy, options, proposed }: {
   }
   const original = current.appearance_id || 'default'
   return <>{field('name')}
-    {proposed && original !== proposed && <div>
+    {proposed && original !== proposed && <div data-update-field="appearance">
       <p>{uiText("当前形象")} · {options[original]?.name || uiText("默认形象")}</p>
       <p>{uiText("新形象")} · {options[proposed]?.name || uiText("默认形象")}</p>
       <Radio.Group value={value.choices?.appearance ?? null} disabled={busy}
@@ -83,7 +94,18 @@ function UpdateFields({ editor, current, incoming, busy, options, proposed }: {
         <Radio value="new">{uiText("使用新形象")}</Radio>
       </Radio.Group>
     </div>}
-    {field('description')}</>
+    {field('description')}
+    <section aria-label={uiText("组合预览")} style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+      <strong>{uiText("组合预览")}</strong>
+      <p>{uiText("形象")} · {proposed && original !== proposed && !value.choices?.appearance
+        ? uiText("待决定") : options[value.appearance_id || original]?.name || uiText("默认形象")}</p>
+      {(['name', 'description'] as const).map(key => {
+        const pending = current[key] !== incoming[key] && !value.choices?.[key]
+        const result = value[key].trim() || uiText(key === "name" ? "空值" : "清空")
+        return <p key={key}>{uiText(key === 'name' ? "本场名称" : "本场描述")} · {pending ? uiText("待决定") : result}</p>
+      })}
+    </section>
+  </>
 }
 
 export function formalAppearanceScenes(draft: DraftRead, story: string, appearance: string) {
@@ -146,14 +168,15 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
   const replaced = !!review && extraction === 'succeeded' && review.task_id !== draft.object_task_ids?.[scene.id]
   // 刷新归组期间仍禁用提交，但文本框只读以保留焦点和光标。
   const lockedInput = submitting || locked || replaced
-  const busy = lockedInput || !!refreshing
+  const [verifyUpdate, setVerifyUpdate] = useState<() => Promise<boolean>>()
+  const busy = lockedInput || !!refreshing || !!verifyUpdate
   const [error, setError] = useState('')
   const candidates = useCandidateEdits(projectId, chapterId, draft)
   const local = useCandidateText(candidates.save, data => { setError(''); onStaged?.(data) }, busy, setError)
   const auto = review && !previous && !groupHeading && onStaged ? local.editor(review) : undefined
   const candidateText = sharedText ?? auto
   const outdated = !!review && !updateEditor && ((!candidateText && draft.revision !== revision) || replaced)
-  const confirmImpact = useStoryboardImpact(draft)
+  const reviewImpact = useStoryboardImpact(draft)
   const [assets, setAssets] = useState<AssetSummary[]>()
   const [inputName, setName] = useState(candidateText?.initial?.name ?? current.name)
   const [custom, setCustom] = useState(candidateText?.initial?.description ?? current.description)
@@ -194,7 +217,7 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
   const options = draft.appearances?.[story] ?? {}
   const originalAppearance = previous?.appearance_id || staged?.appearance_id || item.appearance_id || review?.appearance_id || 'default'
   const [choice, setChoice] = useState<AppearanceChange>()
-  const appearance = localUpdate ?? (candidateText ? candidateText.initial : choice)
+  const appearance = updateEditor?.value ?? localUpdate ?? (candidateText ? candidateText.initial : choice)
   const appearanceId = appearance?.appearance_name ? 'new' : appearance?.appearance_id || originalAppearance
   const appearanceName = appearance?.appearance_name || options[appearanceId]?.name
   const extractedAppearance = review?.extracted_appearance_id === 'default' ? uiText("默认形象")
@@ -250,6 +273,9 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
   const referenceChanged = assetId !== (reference.asset_id ?? null) || (!!localAsset && expectedImage !== reference.image_file_id)
   const memberChanged = auto ? !!local.unsaved.length : mappingChanged || !!(adding && (span || kind !== target.item.kind)) || !!choice || identityChanged || (textChanged && !candidateText) || referenceChanged
+  const confirmImpact = (scenes: string[]) => reviewImpact(scenes, {
+    details: <p>{uiText("成员")} · {scene.title} · {previous?.name ?? current.name}</p>,
+  })
   const dirty = !!localUpdate || memberChanged || (!shared && profileChanged)
   const affected = [...(profileChanged ? profileScenes : []), ...(!auto && memberChanged ? [scene.id] : [])]
   useLayoutEffect(() => {
@@ -286,7 +312,7 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
         const changed = name.trim() !== previous.name || description.trim() !== previous.description ||
           appearanceId !== previous.appearance_id || referenceChanged
         if (changed && !await confirmImpact([scene.id])) return false
-        const { data } = await StudioChaptersService.adoptCrossSceneObjects({
+        const submit = () => StudioChaptersService.adoptCrossSceneObjects({
           projectId, chapterId, draftId: draft.id, xStoryboardWindow, requestBody: {
             revision: draft.revision, expected_impact: draft.object_impact, decisions: {
               [item.id]: { task_id: review.task_id, story_id: currentStory, review_update: true,
@@ -295,6 +321,39 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
             },
           },
         })
+        let data: DraftRead | null | undefined
+        try {
+          data = (await submit()).data
+        } catch (cause) {
+          if (storyboardWriteRejected(cause)) throw cause
+          // 只在下一修订用原请求匹配后端回执。读不到修订时禁止重写。
+          const verify = async (): Promise<boolean> => {
+            setSaving(true)
+            try {
+              const { data: latest } = await StudioChaptersService.storyboardCrossSceneObjects({
+                projectId, chapterId, draftId: draft.id,
+              })
+              if (latest?.revision === draft.revision) {
+                setVerifyUpdate(undefined)
+                setError(uiText("未查到保存回执，请重新保存。"))
+                return false
+              }
+              if (latest?.revision === draft.revision + 1) {
+                const receipt = await submit()
+                if (receipt.data) {
+                  setVerifyUpdate(undefined)
+                  onSaved(receipt.data)
+                  return true
+                }
+              }
+            } catch { /* 回读中断，保留原请求供作者继续核实。 */ }
+            finally { setSaving(false) }
+            setVerifyUpdate(() => verify)
+            setError(uiText("保存结果未知"))
+            return false
+          }
+          return await verify()
+        }
         if (!data) throw new Error(uiText("草稿保存失败"))
         onSaved(data)
         return true
@@ -424,8 +483,9 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
       {!!local.failed && !busy && <Button onClick={() => void local.retry()}>{uiText("重试暂存")}</Button>}
       {review && !auto && !previous && <Button disabled={disabled || !dirty}
         onClick={() => void save('stage')}>{uiText("暂存修改")}</Button>}
-      <Button type="primary" loading={saving} disabled={disabled || (saved && !dirty)}
-        onClick={() => void save()}>{uiText(adding ? "添加并确认" : saved || profileChanged ? "保存修改" : previous ? "确认更新" : "确认对象")}</Button>
+      {verifyUpdate ? <Button aria-label={uiText("核实保存结果")} type="primary" loading={saving} onClick={() => void verifyUpdate()}>{uiText("核实保存结果")}</Button>
+        : <Button type="primary" loading={saving} disabled={disabled || (saved && !dirty)}
+        onClick={() => void save()}>{uiText(adding ? "添加并确认" : saved || profileChanged ? "保存修改" : previous ? "确认更新" : "确认对象")}</Button>}
       </>}
     </header>
     <div className="storyboard-member-fields">

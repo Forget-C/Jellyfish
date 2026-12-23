@@ -40,8 +40,7 @@ export function useModelConfirmation() {
   }
 }
 
-export function StoryboardToolAdmission({ children, statusArea }: { children: ReactNode; statusArea: HTMLSpanElement | null }) {
-  const uiText = useUiText()
+export function useToolAdmission() {
   const [reason, setReason] = useState<string>()
   const [reload, setReload] = useState(0)
   useEffect(() => {
@@ -53,6 +52,12 @@ export function StoryboardToolAdmission({ children, statusArea }: { children: Re
     window.addEventListener('focus', refresh)
     return () => { active = false; window.removeEventListener('focus', refresh) }
   }, [reload])
+  return { reason, retry: () => setReload(value => value + 1) }
+}
+
+export function StoryboardToolAdmission({ children, statusArea }: { children: ReactNode; statusArea: HTMLSpanElement | null }) {
+  const uiText = useUiText()
+  const { reason, retry } = useToolAdmission()
   const label = reason === '默认文本模型需支持文本输入输出、工具调用和工具结果回传'
     ? uiText("需工具结果回传") : reason === '当前接入未通过工具调用和工具结果回传验证'
       ? uiText("未通过工具调用验证") : uiText("模型不可用")
@@ -61,7 +66,7 @@ export function StoryboardToolAdmission({ children, statusArea }: { children: Re
       <div className="storyboard-status-details">
         <p>{uiText(reason)}</p>
         <Space wrap>
-          <Button aria-label={uiText("重试")} onClick={() => setReload(value => value + 1)}>{uiText("重试")}</Button>
+          <Button aria-label={uiText("重试")} onClick={retry}>{uiText("重试")}</Button>
           <Button href="/models" target="_blank" rel="noopener noreferrer">{uiText("模型管理")}</Button>
         </Space>
       </div>

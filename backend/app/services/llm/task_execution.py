@@ -113,6 +113,7 @@ async def resolve_chapter_model(db: AsyncSession, basis: ModelExecutionBasis) ->
     except ProviderDataError as error:
         reason = {
             'task_provider_endpoint_changed': '原文本模型地址已变化',
+            'task_model_binding_changed': '原文本模型的供应商归属或类别已变化',
             'task_model_name_changed': '原文本模型型号已变化',
             'task_provider_unavailable': '原文本模型服务商已停用或不可用',
         }.get(str(error), '原文本模型已删除或接入已变化')

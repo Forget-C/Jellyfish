@@ -8,7 +8,7 @@ import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardRef
 import { AppstoreOutlined, ArrowRightOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
 import { useCandidateText } from './useCandidateText'
-import { updateIncomplete, formalAppearanceScenes, StoryboardObjectDetail, type MemberText, type AppearanceChange } from './StoryboardObjectDetail'
+import { updateFields, updateIncomplete, formalAppearanceScenes, StoryboardObjectDetail, type MemberText, type AppearanceChange } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
 import { confirmCandidates, confirmationRange, type ConfirmationScope, useCandidateEdits } from '../../../directing/useCandidateEdits'
@@ -259,8 +259,19 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const pendingUpdate = (item: CrossSceneItem) => {
     const old = previous(item)
     const value = formal[id(item)]
-    return !!old && updateIncomplete(old, item.candidate, item.extracted_appearance_id, value)
+    return !!old && (updateIncomplete(old, item.candidate, item.extracted_appearance_id, value) || !value.name.trim())
   }
+  // 进度只按本轮更新的业务字段计数，不受分组、筛选或高亮片段数量影响。
+  const updates = items.flatMap(item => {
+    const old = previous(item)
+    if (!old) return []
+    const fields = updateFields(old, item.candidate, item.extracted_appearance_id)
+    const value = formal[id(item)]
+    const remaining = fields.filter(key => !value?.choices?.[key] || (key === 'name' && !value.name.trim()))
+    return [{ item, fields, remaining }]
+  })
+  const totalFields = updates.reduce((sum, row) => sum + row.fields.length, 0)
+  const remainingFields = updates.reduce((sum, row) => sum + row.remaining.length, 0)
   const imageState = (item: CrossSceneItem) => imageConflict(item) ? '参考失效' : asset(item) ? '已绑定' : '未绑定'
   const appearanceChoice = (row: CrossSceneItem) => moves[id(row)] ?? formal[id(row)]
   const appearance = (row: CrossSceneItem) => {
@@ -432,7 +443,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     setAssets(values => Object.fromEntries(Object.entries(values).filter(([key]) =>
       items.some(row => id(row) === key && inUse(row)))))
   }
-  const incomplete = items.find(item => formal[id(item)] && pendingUpdate(item))
+  const incomplete = items.find(item => formal[id(item)]?.name.trim() && pendingUpdate(item))
   const invalidName = items.find(item => formal[id(item)] && !formal[id(item)].name.trim())
   const modified = items.filter(item => id(item) in formal || adjusted.includes(item) ||
     id(item) in assets && (asset(item) !== (item.asset_id ?? null) || expectedImage(item) !== (item.image_file_id ?? undefined)))
@@ -672,7 +683,10 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
           (value.appearance_id && value.appearance_id !== old.appearance_id) ||
           story(row) !== (old.story_id || old.id) || asset(row) !== old.asset_id || expectedImage(row) !== old.image_file_id
       })
-      if (!await confirmImpact([...sharedScenes, ...[...changed, ...adjusted.filter(inUse)].map(item => item.scene_id)])) return false
+      const affected = [...new Set([...changed, ...adjusted.filter(inUse)])]
+      if (!await confirmImpact([...sharedScenes, ...affected.map(item => item.scene_id)], {
+        details: affected.map(row => <p key={id(row)}>{uiText("成员")} · {title(row)} · {previous(row)?.name ?? row.candidate.name}</p>),
+      })) return false
       if (adoptedChanges) setFormalSave('saving')
       const submit = () => StudioChaptersService.adoptCrossSceneObjects({
         projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, expected_impact: draft.object_impact, safe_only: safe, decisions, group_changes, group_names, shared_descriptions: shared },
@@ -817,9 +831,10 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
         </div>
       </details>
     </>
-    if (!await confirmImpact(confirmed.map(row => row.scene_id), undefined,
-      uiText("删除整组成员及其暂存和未保存修改，保留项目资源。"), undefined,
-      { title: uiText("删除分组") + ' · ' + group.name, okText: uiText("确认删除"), details })) return
+    if (!await confirmImpact(confirmed.map(row => row.scene_id), {
+      loss: uiText("删除整组成员及其暂存和未保存修改，保留项目资源。"),
+      title: uiText("删除分组") + ' · ' + group.name, okText: uiText("确认删除"), details,
+    })) return
     const delete_group = { story_id: story(rows[0]), members: Object.fromEntries(rows.map(row => [id(row), row.task_id])) }
     await deleteMembers(rows, () => StudioChaptersService.adoptCrossSceneObjects({
       projectId, chapterId, draftId, xStoryboardWindow, requestBody: {
@@ -829,9 +844,10 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   }
   const dissolve = async (group: Group) => {
     if (disabled || group.members.some(row => row.read_only)) return
-    if (!await confirmImpact([], undefined,
-      uiText("将 {{count}} 个成员各自独立为新分组，保留形象、描述、参考图和确认状态。", { count: group.members.length }),
-      undefined, { title: uiText("解散分组") + ' · ' + group.name, okText: uiText("确认解散") })) return
+    if (!await confirmImpact([], {
+      loss: uiText("将 {{count}} 个成员各自独立为新分组，保留形象、描述、参考图和确认状态。", { count: group.members.length }),
+      title: uiText("解散分组") + ' · ' + group.name, okText: uiText("确认解散"),
+    })) return
     const independent = group.members.map(row => ({ row, key: 'new:' + crypto.randomUUID() }))
     setNames(values => ({ ...values, ...Object.fromEntries(independent.map(({ row, key }) => [key, row.candidate.name])) }))
     setStories(values => ({ ...values, ...Object.fromEntries(independent.map(({ row, key }) => [id(row), key])) }))
@@ -858,6 +874,19 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     }
     if (detail) switchMember(show)
     else show()
+  }
+  const nextUpdate = invalidName ?? incomplete ?? updates.find(row => row.remaining.length)?.item
+  const locateUpdate = (item: CrossSceneItem) => {
+    const field = updates.find(row => row.item === item)?.remaining[0]
+    clear(id(item))
+    openDetail(item)
+    requestAnimationFrame(() => {
+      const selector = item === invalidName ? '[data-update-field="name"] input:not([type=radio])'
+        : '[data-update-field="' + field + '"] input[type=radio]'
+      const input = panel.current?.querySelector<HTMLInputElement>(selector)
+      input?.focus()
+      input?.scrollIntoView({ block: 'center' })
+    })
   }
   const closeDetail = (target?: string) => {
     if (!detail) return
@@ -1255,7 +1284,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
         requestAnimationFrame(() => switchButton.current?.focus({ preventScroll: true }))
       }
     }}>
-      <Modal centered open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
+      <Modal centered transitionName="" open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
         focusTriggerAfterClose={false} onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}>
         {filters}
         {totals}
@@ -1322,7 +1351,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
         <small role="status">{uiText("对象已不存在")}</small>
         <Button type="link" onClick={returnToList}>{uiText("返回对象列表")}</Button>
       </Space>}
-      {(!!text.invalid.length || invalidName || incomplete) && !browsing && <Button onClick={() => openDetail(invalidName ?? incomplete ?? text.invalid[0].row)}>{uiText("定位")}</Button>}
+      {(!!text.invalid.length || invalidName || incomplete) && !browsing && <Button aria-label={uiText("定位")} onClick={() => invalidName || incomplete ? locateUpdate((invalidName ?? incomplete)!) : openDetail(text.invalid[0].row)}>{uiText("定位")}</Button>}
       {adoptedChanges || confirming ? <>
           {!adoptedChanges && <Button aria-label={uiText("取消")} disabled={saving} onClick={exitConfirmation}>{uiText("取消")}</Button>}
           <Button type="primary" disabled={disabled || range.changed || selecting || !!duplicate || (adoptedChanges && submission.some(unresolved)) || (!submission.length && !adjustment && !shared.length)}
@@ -1474,8 +1503,10 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
           })}
         </div>
         if (!plan.count) { Modal.info({ zIndex: 2200, title: uiText("撤销上次整理"), content: <>{summary}{details}</> }); return }
-        if (!await confirmImpact(plan.scenes, undefined, summary, undefined,
-          { title: uiText("撤销上次整理"), okText: uiText("确认撤销"), details })) return
+        if (!await confirmImpact(plan.scenes, {
+          loss: summary,
+          title: uiText("撤销上次整理"), okText: uiText("确认撤销"), details,
+        })) return
         setSaving(true)
         try {
           const { data } = await StudioChaptersService.undoStoryboardOrganization({
@@ -1509,6 +1540,14 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       }} />}
     <WorkspaceScrollPanel style={reportOpen && review?.report ? { display: 'none' } : undefined} ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
       className="storyboard-cross-scene">
+    {!!totalFields && !confirming && <Space wrap style={{ paddingInline: 12 }}>
+      <span role="status">{uiText("核对字段 {{done}}/{{total}} · 更新对象 {{count}}", {
+        done: totalFields - remainingFields, total: totalFields, count: updates.length,
+      })}</span>
+      {nextUpdate && <Button type="link" disabled={saving || detailDirty} style={{ whiteSpace: "normal", height: "auto", overflowWrap: "anywhere" }} onClick={() => locateUpdate(nextUpdate)}>
+        {uiText(invalidName ? "请填写本场名称" : "待决定")} · {title(nextUpdate)} · {nextUpdate.candidate.name}
+      </Button>}
+    </Space>}
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
     {range.changed && <ScopeReview disabled={disabled} accept={() => {
       select(additions.map(id))

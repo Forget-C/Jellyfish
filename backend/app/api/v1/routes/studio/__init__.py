@@ -17,6 +17,11 @@ from app.api.v1.routes.studio import (
     lab_chat,
     generation_prompts,
     projects,
+    story_identities,
+    story_relations,
+    story_changes,
+    story_splits,
+    story_evidence,
     prompts,
     project_assets,
 )
@@ -30,6 +35,10 @@ router.include_router(session_transport.router, prefix="/chat/sessions", tags=["
 router.include_router(chat_sessions.router, prefix="/chat/sessions", tags=["chat"])
 
 router.include_router(projects.router, prefix="/projects", tags=["studio/projects"])
+router.include_router(story_identities.router, tags=["studio/story-identities"])
+router.include_router(story_relations.router, tags=["studio/story-relations"])
+router.include_router(story_changes.router, tags=["studio/story-changes"])
+router.include_router(story_splits.router, tags=["studio/story-splits"])
 router.include_router(chapters.router, prefix="/chapters", tags=["studio/chapters"])
 
 router.include_router(project_assets.router, prefix="/project-assets", tags=["studio/project-assets"])
@@ -43,3 +52,4 @@ router.include_router(generation_tasks.router, prefix="/generation-tasks", tags=
 
 router.include_router(generation_canvases.router, prefix="/generation-canvases", tags=["studio/generation-canvases"])
 router.include_router(home.router, prefix="/home", tags=["studio/home"])
+router.include_router(story_evidence.router, tags=["studio/story-evidence"])

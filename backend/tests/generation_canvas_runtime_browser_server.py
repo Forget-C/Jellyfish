@@ -129,6 +129,13 @@ class ControlledModel:
 
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
+        if fixture := os.getenv("CANVAS_TEST_SOURCE_REVIEW"):
+            prompt = messages[1].content
+            control.setdefault("source_calls", []).append(prompt)
+            if control["fail_next"]:
+                raise ValueError("Controlled source recheck failure")
+            key = "repair" if prompt.startswith("## 一致性检查结果") else "check"
+            return AIMessage(content=json.dumps(json.loads(fixture)[key], ensure_ascii=False))
         if os.getenv('CANVAS_BROWSER_ANALYSIS'):
             if os.getenv('CANVAS_BROWSER_ANALYSIS_GATE'):
                 deadline = monotonic() + 40
@@ -1180,6 +1187,8 @@ async def read_control():
 
 @app.post('/test/runtime-controls')
 async def set_control(body: dict = Body(...)):
+    if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
+        control['denied_story_project'] = body['denied_story_project']
     if body.get('disconnect'):
         control['disconnect_epoch'] += 1
     if 'reject_canvas_receipts' in body and not database_url:
@@ -1316,6 +1325,8 @@ class HarnessProvider(BaseChatModel):
 
 
 def controlled_model(**params):
+    if os.getenv("CANVAS_TEST_SOURCE_REVIEW"):
+        return HarnessProvider(**params)
     if params.get('streaming') and params.get('callbacks') and 'http_async_client' in params:
         return HarnessProvider(**params)
     return ControlledModel(**params)
@@ -1558,5 +1569,14 @@ if __name__ == '__main__':
     asyncio.run(prepare())
     app.router.lifespan_context = lifespan
     app.dependency_overrides[get_db] = database
+    if os.getenv('STORY_ACCESS_TEST'):
+        from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
+
+        def authorized_story(project_id: str):
+            if project_id == control.get('denied_story_project'):
+                return StoryAccess(project_id, read=False)
+            return story_access(project_id)
+
+        app.dependency_overrides[story_access] = authorized_story
     uvicorn.run(app, host='127.0.0.1', port=int(os.environ.get('CANVAS_BROWSER_PORT', '8276')),
                 timeout_graceful_shutdown=5)

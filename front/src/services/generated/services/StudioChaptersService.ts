@@ -1891,12 +1891,17 @@ export class StudioChaptersService {
      */
     public static analyzeChapterDraft({
         requestBody,
+        xStoryboardModel,
     }: {
         requestBody: DraftAnalysisRequest,
+        xStoryboardModel?: (string | null),
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/drafts/analysis/tasks',
+            headers: {
+                'x-storyboard-model': xStoryboardModel,
+            },
             body: requestBody,
             mediaType: 'application/json',
             errors: {
@@ -1913,15 +1918,20 @@ export class StudioChaptersService {
     public static analyzeChapterSource({
         chapterId,
         requestBody,
+        xStoryboardModel,
     }: {
         chapterId: string,
         requestBody: SourceAnalysisRequest,
+        xStoryboardModel?: (string | null),
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/analysis/tasks',
             path: {
                 'chapter_id': chapterId,
+            },
+            headers: {
+                'x-storyboard-model': xStoryboardModel,
             },
             body: requestBody,
             mediaType: 'application/json',

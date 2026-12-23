@@ -157,6 +157,7 @@
 ## 开发与维护指南
 
 - [本地开发](guides/local-development.md)
+- [本机 Phoenix 与后端独立联验](../../deploy/phoenix/README.md)
 - [贡献指南](guides/contributing.md)
 - [前端说明](guides/frontend.md)
 - [后端说明](guides/backend.md)

@@ -1,0 +1,191 @@
+"""Optional development tracing, loaded only by serving processes."""
+
+import logging
+import re
+
+from opentelemetry import trace
+from opentelemetry.context import Context
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import ReadableSpan, SpanLimits, TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace.sampling import DEFAULT_ON
+from opentelemetry.trace import SpanContext, Status
+
+ROUTE = "/text/simplification/tasks"
+ANALYSIS_ROUTE = "/studio/chapters/drafts/analysis/tasks"
+RETRY_ROUTE = "/studio/chapters/{chapter_id}/simplification/tasks/{task_id}/retry"
+
+
+def _identity(context):
+    if context is None:
+        return None
+    return SpanContext(context.trace_id, context.span_id, context.is_remote, context.trace_flags)
+
+
+def _identifiers(task):
+    attributes = {"task.id": task.id, "operation.name": task.kind}
+    # Only expose the editor's UUID form, never arbitrary caller-provided text.
+    request_id = task.input_snapshot.get("retry_request_id") or task.input_snapshot.get("agent_request_id")
+    if isinstance(request_id, str) and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", request_id):
+        attributes["request.id"] = request_id
+    return attributes
+
+
+def _traced_task(task):
+    return task.kind == "script_simplify" or task.target_type == "chapter_draft_analysis"
+
+
+def trace_receipt(task, reused):
+    """Annotate replay requests without replacing the original execution parent."""
+    if not _traced_task(task):
+        return
+    trace.get_current_span().set_attributes(_identifiers(task))
+    if reused:
+        return
+    carrier = {}
+    TraceContextTextMapPropagator().inject(carrier)
+    if "traceparent" in carrier:
+        task.input_snapshot["_traceparent"] = carrier["traceparent"]
+
+
+async def execute_task(provider, task, execute):
+    """Scope the consumer to this job, never the scheduler or another job."""
+    if not _traced_task(task):
+        await execute(task.id)
+        return
+    value = task.input_snapshot.get("_traceparent")
+    carrier = {"traceparent": value} if isinstance(value, str) and len(value) == 55 else {}
+    parent = TraceContextTextMapPropagator().extract(carrier, context=Context())
+    with provider.get_tracer(__name__).start_as_current_span(
+        "task.execute", context=parent, kind=trace.SpanKind.CONSUMER,
+        attributes=_identifiers(task), record_exception=False, set_status_on_exception=False,
+    ):
+        await execute(task.id)
+
+
+class RequestBatch(BatchSpanProcessor):
+    """Only enqueue allowlisted request and task metadata."""
+
+    def on_end(self, span):
+        attributes = span.attributes
+        route = attributes.get("http.route", "")
+        method = attributes.get("http.request.method", attributes.get("http.method"))
+        if span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute":
+            self._enqueue(span, span.name, self._identifiers(attributes))
+            return
+        if span.instrumentation_scope.name == "app.worker_tracing":
+            safe = {key: attributes[key] for key in (
+                "openinference.span.kind", "llm.token_count.prompt", "llm.token_count.completion",
+                "llm.token_count.total", "llm.token_count.prompt_details.cache_read",
+            ) if key in attributes}
+            self._enqueue(span, span.name, safe)
+            return
+        if span.kind == trace.SpanKind.CLIENT and method == "POST":
+            from app.worker_tracing import in_model_call
+            if in_model_call():
+                safe = {"http.request.method": method}
+                self._http_status(attributes, safe)
+                self._enqueue(span, method, safe)
+            return
+        if not route.endswith((ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE)) or method != "POST":
+            return
+        safe = {"http.route": route, "http.request.method": method}
+        safe.update(self._identifiers(attributes))
+        self._http_status(attributes, safe)
+        for event in span.events:
+            if event.name == "exception":
+                error = event.attributes.get("exception.type")
+                safe["error.type"] = error if error in ("RuntimeError", "ValueError", "TypeError") else "Exception"
+                break
+        self._enqueue(span, f"POST {route}", safe)
+
+    @staticmethod
+    def _http_status(attributes, safe):
+        code = attributes.get("http.response.status_code", attributes.get("http.status_code"))
+        if isinstance(code, int):
+            safe["http.response.status_code"] = code
+
+    @staticmethod
+    def _identifiers(attributes):
+        return {key: attributes[key] for key in ("task.id", "operation.name", "request.id") if key in attributes}
+
+    def _enqueue(self, span, name, safe):
+        super().on_end(ReadableSpan(
+            name=name, context=_identity(span.context), parent=_identity(span.parent),
+            resource=span.resource, attributes=safe, kind=span.kind,
+            start_time=span.start_time, end_time=span.end_time, status=Status(span.status.status_code),
+            instrumentation_scope=span.instrumentation_scope,
+        ))
+
+
+def _provider(service, exporter):
+    """Use an application-local provider so the SDK owns sampling decisions."""
+    provider = TracerProvider(
+        sampler=DEFAULT_ON,
+        span_limits=SpanLimits(max_span_attributes=512, max_attribute_length=131072, max_events=128),
+        resource=Resource({
+            "service.name": service,
+            "deployment.environment.name": "development",
+            "openinference.project.name": "jellyfish",
+        }),
+    )
+    provider.add_span_processor(RequestBatch(exporter))
+    return provider
+
+
+def instrument_api(app, exporter):
+    """Install the API provider on this application only."""
+    provider = _provider("jellyfish-api", exporter)
+    FastAPIInstrumentor.instrument_app(app, tracer_provider=provider, exclude_spans=["receive", "send"])
+    return provider
+
+
+def _safe_export_log(record):
+    """Drop untrusted receiver reasons, exception details and response text."""
+    record.msg = "Local trace export diagnostic. Check the development receiver."
+    record.args = ()
+    record.exc_info = record.exc_text = record.stack_info = None
+    return True
+
+
+def _exporter(endpoint):
+    """Restrict export to the local HTTP receiver."""
+    import requests
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+    if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/v1/traces", endpoint):
+        raise ValueError("Invalid local trace endpoint")
+    logging.getLogger(OTLPSpanExporter.__module__).addFilter(_safe_export_log)
+    session = requests.Session()
+    session.trust_env = False
+    session.max_redirects = 0
+    return OTLPSpanExporter(endpoint=endpoint, session=session, timeout=2)
+
+
+def instrument_worker(exporter):
+    """Configure the development SDK in the dedicated Worker process."""
+    from app.worker_tracing import install_hooks
+
+    provider = _provider("jellyfish-worker", exporter)
+    install_hooks(provider)
+    return provider
+
+
+def start_worker(worker, endpoint):
+    """Attach tracing only to the CLI execution instance."""
+    if worker.tracing is None:
+        worker.tracing = instrument_worker(_exporter(endpoint))
+
+
+def start_api(app, endpoint):
+    """Install once after the reload supervisor has forked."""
+    from app.services import task_service
+
+    if getattr(app.state, "tracing", None):
+        return
+    app.state.tracing = instrument_api(app, _exporter(endpoint))
+    task_service.trace_receipt = trace_receipt
+    # Starlette has already built the stack to dispatch the lifespan event.
+    app.middleware_stack = app.build_middleware_stack()

@@ -126,11 +126,15 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     list.current = node
     if (node) node.scrollTop = listTop.current
   }, [])
+  const detailTops = useRef(new Map<string, number>())
   const overviewTop = useRef(0)
   const rememberTop = (area: string, top: number) => {
     if (area === ':list') listTop.current = top
     if (!restored.current || selectedOnly || confirming) return
-    if (area === ':panel' && anchor.current.detail) area = ':detail'
+    if (area === ':panel' && anchor.current.detail) {
+      area = ':detail'
+      detailTops.current.set(JSON.stringify([anchor.current.member, anchor.current.task]), top)
+    }
     if (area === ':panel') overviewTop.current = top
     try { localStorage.setItem(browseKey + area, String(top)) } catch { /* 存储不可用时仍可浏览。 */ }
   }
@@ -265,7 +269,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
       } catch { /* 使用默认位置。 */ }
     }
     if (!first && showingDetail && (!anchor.current.detail || anchor.current.member !== key) && panel.current) {
-      panel.current.scrollTop = 0
+      panel.current.scrollTop = detailTops.current.get(JSON.stringify([key, target?.task_id])) ?? 0
     }
     restored.current = true
     if (initialFocus.current || missing) {

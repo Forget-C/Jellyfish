@@ -293,7 +293,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
       && (!note.scene_ids || note.scene_ids.includes(old.id))) || !values.some(item =>
       sameSpan(item.span, old.span) && item.predecessor_id === old.predecessor_id))
     const { ids, message } = lostCandidates(values)
-    if (!await confirmImpact(affected.map(item => item.id), undefined, gaps.length ? '' : message, values)) return
+    if (!await confirmImpact(affected.map(item => item.id), { loss: gaps.length ? '' : message, proposed: values })) return
     setSaving(true)
     setError('')
     try {
