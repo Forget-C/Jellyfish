@@ -11,6 +11,7 @@ import { WorkspaceDrafts, useWorkspaceDraft } from '../../../directing/Workspace
 import { ProjectContentToolbar } from '../ProjectContentToolbar'
 import { AliasContext, conditions, StoryAliases } from './StoryAliases'
 import { StoryRoles } from './StoryRoles'
+import { StorySplits } from './StorySplits'
 import { StorySearch } from './StorySearch'
 import { KindPreview, StoryAttributes, statements, type Definitions } from './StoryAttributes'
 import './story.css'
@@ -153,6 +154,8 @@ function StoryEditor({ projectId }: { projectId: string }) {
         <StoryLookup key={selected?.request_id} projectId={projectId} choose={choose} />
         {selected && <StoryMerge key={"merge-" + selected.id} current={selected} disabled={dirty || saving} definitions={definitions}
           saved={item => { open(item); setQuery({ ...query, cursor: undefined }); refreshReviews(n => n + 1) }} />}
+        {selected && <StorySplits key={"split-" + selected.id} identity={selected} definitions={definitions} dirty={dirty}
+          refresh={item => { open(item); setResults(undefined); setQuery({ ...query, cursor: undefined }); refreshReviews(n => n + 1) }} />}
         {text('display_name')}
         <label>{t('类型')}<select aria-label={t('类型')} value={kind} onChange={event => edit('kind', event.target.value || null)}>
           {Object.entries(kinds).map(([key, name]) => <option key={key} value={key}>{t(name)}</option>)}

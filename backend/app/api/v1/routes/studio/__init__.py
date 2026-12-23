@@ -20,6 +20,7 @@ from app.api.v1.routes.studio import (
     story_identities,
     story_relations,
     story_changes,
+    story_splits,
     story_evidence,
     prompts,
     project_assets,
@@ -37,6 +38,7 @@ router.include_router(projects.router, prefix="/projects", tags=["studio/project
 router.include_router(story_identities.router, tags=["studio/story-identities"])
 router.include_router(story_relations.router, tags=["studio/story-relations"])
 router.include_router(story_changes.router, tags=["studio/story-changes"])
+router.include_router(story_splits.router, tags=["studio/story-splits"])
 router.include_router(chapters.router, prefix="/chapters", tags=["studio/chapters"])
 
 router.include_router(project_assets.router, prefix="/project-assets", tags=["studio/project-assets"])

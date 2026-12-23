@@ -98,6 +98,7 @@ export type { ApiResponse_list_ModelCapabilityVerificationRead__ } from './model
 export type { ApiResponse_list_PromptCategoryOptionRead__ } from './models/ApiResponse_list_PromptCategoryOptionRead__';
 export type { ApiResponse_list_ProviderSupportedRead__ } from './models/ApiResponse_list_ProviderSupportedRead__';
 export type { ApiResponse_list_SequenceRead__ } from './models/ApiResponse_list_SequenceRead__';
+export type { ApiResponse_list_SplitReceipt__ } from './models/ApiResponse_list_SplitReceipt__';
 export type { ApiResponse_list_StoryboardDraftSummary__ } from './models/ApiResponse_list_StoryboardDraftSummary__';
 export type { ApiResponse_list_StoryboardTaskSummary__ } from './models/ApiResponse_list_StoryboardTaskSummary__';
 export type { ApiResponse_MediaModelDefaultsRead_ } from './models/ApiResponse_MediaModelDefaultsRead_';
@@ -142,6 +143,8 @@ export type { ApiResponse_SequenceRead_ } from './models/ApiResponse_SequenceRea
 export type { ApiResponse_ShootingCheckRead_ } from './models/ApiResponse_ShootingCheckRead_';
 export type { ApiResponse_ShootingExplanationRead_ } from './models/ApiResponse_ShootingExplanationRead_';
 export type { ApiResponse_SourceReceipt_ } from './models/ApiResponse_SourceReceipt_';
+export type { ApiResponse_SplitPreview_ } from './models/ApiResponse_SplitPreview_';
+export type { ApiResponse_SplitReceipt_ } from './models/ApiResponse_SplitReceipt_';
 export type { ApiResponse_StoryboardBasis_ } from './models/ApiResponse_StoryboardBasis_';
 export type { ApiResponse_StoryboardDiff_ } from './models/ApiResponse_StoryboardDiff_';
 export type { ApiResponse_StoryboardRetryBasis_ } from './models/ApiResponse_StoryboardRetryBasis_';
@@ -683,6 +686,11 @@ export type { SourceReceipt } from './models/SourceReceipt';
 export type { SourceReference } from './models/SourceReference';
 export type { SourceSpan } from './models/SourceSpan';
 export type { SourceWrite } from './models/SourceWrite';
+export type { SplitCommand } from './models/SplitCommand';
+export type { SplitLink } from './models/SplitLink';
+export type { SplitPreview } from './models/SplitPreview';
+export type { SplitReceipt } from './models/SplitReceipt';
+export type { SplitTarget } from './models/SplitTarget';
 export type { StageUsage } from './models/StageUsage';
 export type { StopGeneration } from './models/StopGeneration';
 export type { StoryAdjustment } from './models/StoryAdjustment';
@@ -830,4 +838,5 @@ export { StudioStoryChangesService } from './services/StudioStoryChangesService'
 export { StudioStoryEvidenceService } from './services/StudioStoryEvidenceService';
 export { StudioStoryIdentitiesService } from './services/StudioStoryIdentitiesService';
 export { StudioStoryRelationsService } from './services/StudioStoryRelationsService';
+export { StudioStorySplitsService } from './services/StudioStorySplitsService';
 export { TextService } from './services/TextService';
