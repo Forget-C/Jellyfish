@@ -82,7 +82,9 @@ class EventReview:
             reading = Reading.model_validate(body)
         except ValidationError as error:
             self.failure = '结构拒绝：' + '、'.join(
-                '.'.join(map(str, item['loc'])) or '响应' for item in error.errors())
+                ('.'.join(map(str, item['loc'])) or '响应')
+                + ('（非许可的排版说明）' if item['loc'][-1:] == ('references_note',) else '')
+                for item in error.errors())
             self.links.clear()
             return
         self.events = [event for row in reading.classifications for event in row.events]
@@ -196,6 +198,9 @@ def _parse_link(raw):
         reasons = {}
         for failure in error.errors():
             field = next(iter(failure['loc']), 'relation')
+            if failure['type'] == 'extra_forbidden':
+                reasons[field] = '未授权的额外字段'
+                continue
             reasons[field] = ('端点为空' if field in ('subject', 'target') and failure['type']
                               in ('missing', 'string_too_short') else '关系结构错误')
         return None, reasons
