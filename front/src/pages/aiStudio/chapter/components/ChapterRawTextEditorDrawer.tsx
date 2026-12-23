@@ -829,6 +829,8 @@ function ChapterEditor({
   const reportOutdated = !!consistencyResult && (consistencyResult.check_scope !== 'source_consistency'
     || consistencyResult.review_version !== reviewVersion || consistencyResult.policy_version !== SOURCE_POLICY_VERSION
     || consistencyResult.source_version !== rawVersion || consistencyResult.explanation_version !== explanationVersion)
+  const reviewOnly = reportOutdated ? [] : explanations.filter(item =>
+    item.source_version !== rawVersion || item.policy_version !== SOURCE_POLICY_VERSION)
   const repairOutdated = !!repairPreview && (reportOutdated || !repairPreview.source || repairPreview.instructions !== repairInstructions || repairPreview.reviewVersion !== reviewVersion
     || repairPreview.policyVersion !== SOURCE_POLICY_VERSION || repairPreview.source !== rawText
     || repairPreview.explanationVersion !== explanationVersion)
@@ -1829,6 +1831,10 @@ function ChapterEditor({
             </Tag>
             <span>{uiText("问题：")}{consistencyIssues.length}</span>
           </Space>
+          {reviewOnly.length > 0 && <div>
+            <strong>{uiText("未采用的解释，仅供检查")}</strong>
+            <ul>{reviewOnly.map(item => <li key={item.id}>{item.text}</li>)}</ul>
+          </div>}
           {consistencyResult.summary && <p>{consistencyResult.summary}</p>}
           {consistencyIssues.length === 0 ? (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("未发现原文一致性问题")} />
