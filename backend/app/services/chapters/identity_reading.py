@@ -15,6 +15,7 @@ from app.core.contracts.source_analysis import AnalysisResult
 from app.core.story_attributes import validate
 from app.schemas.source_explanations import PRONOUNS
 from app.services.chapters.analysis_scope import automatic_classification, covered, restrict
+from app.services.chapters.identity_groups import resolve_groups
 from app.services.chapters.source_agent import SearchArgs
 from app.services.chapters.source_evidence import Evidence
 from app.services.chat.harness import build_chat_agent
@@ -49,10 +50,20 @@ class Candidate(Citation):
     aliases: list[Alias] = []
 
 
+class Comparison(Citation):
+    """序号只用于本次初判。"""
+    left: int = Field(ge=1)
+    right: int = Field(ge=1)
+    basis: Literal['明示同一', '独有连续动作', '明确不同', '同时独立行动',
+                   '共有制服', '同名', '相同职业', '共用物件', '依据不足', '误认', '镜像', '分身', '不同时间']
+    condition: str | None = Field(None, min_length=1)
+
+
 class Roster(BaseModel):
     """一次通读的候选清单。"""
     model_config = ConfigDict(extra='forbid')
     identities: list[Candidate]
+    comparisons: list[Comparison] = []
     empty: list[Citation] = []
     questions: list[Citation] = []
 
@@ -103,6 +114,8 @@ def verify_roster(inputs, spans, roster):
     prior = [row for row in inputs.prior.get('identity_reading', []) if not row.get('needs_review')
              and covered(row, inputs.authorized) and inputs.raw_text[row['start']:row['end']] == row['excerpt']]
     questions = [locate(inputs.raw_text, spans, row) for row in roster.questions]
+    if roster.comparisons and not roster.identities:
+        raise ValueError('同异判断缺少身份')
     if not roster.identities:
         if prior or inputs.identities:
             raise ValueError('缺少必要身份')
@@ -130,6 +143,13 @@ def verify_roster(inputs, spans, roster):
                                   reason='仅有代词，缺少独立辨识依据'))
             continue
         rows.append(dict(item, id=str(uuid4()), source='automatic'))
+    pending = []
+    comparisons = [locate(inputs.raw_text, spans, link) for link in roster.comparisons]
+    if comparisons:
+        if len(rows) != len(roster.identities):
+            raise ValueError('同异判断引用未成立的身份')
+        rows, pending = resolve_groups(rows, comparisons, inputs.identities, prior)
+        questions.extend(pending)
     # 仅复用同一出处、同一名称的唯一标识。缺失旧判断不能自动删档。
     for previous in prior:
         matches = [row for row in rows if all(row[k] == previous[k] for k in ('start', 'end', 'name'))]
@@ -139,7 +159,8 @@ def verify_roster(inputs, spans, roster):
     for manual in inputs.identities:
         if not any(row['start'] <= manual['start'] and row['end'] >= manual['end'] for row in rows):
             raise ValueError('作者指定的身份尚未核对')
-    return dict(identities=rows, complete=bool(rows), questions=questions)
+    return dict(identities=rows, complete=bool(rows) and not pending,
+                questions=questions, **({'comparisons': comparisons} if comparisons else {}))
 
 
 def read_identities(llm, inputs):
