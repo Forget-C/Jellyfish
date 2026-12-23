@@ -1,0 +1,237 @@
+"""章内优先的辨识查证。项目只读，同名命中始终是候选。"""
+import asyncio
+from hashlib import sha256
+import json
+
+from fastapi import HTTPException
+from langchain_core.messages import ToolMessage
+from langchain_core.tools import tool
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.core.db import async_session_maker
+from app.models.studio import Chapter
+from app.schemas.studio.story_evidence import EvidenceQuery
+from app.schemas.studio.story_search import CandidateQuery, StorySearchBatch
+from app.schemas.studio.story_identities import StoryIdentity
+from app.services.chapters.analysis_scope import covered
+from app.services.studio.story_identities import ProjectStoryGraph
+
+
+class Question(BaseModel):
+    """项目查证必须由本章获准的原词或候选限定。"""
+    model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=128)
+    project: bool = False
+    offset: int = Field(0, ge=0)
+    source_id: str | None = Field(None, min_length=1, max_length=64)
+    summary_index: int | None = Field(None, ge=1, le=2147483647)
+    summary_line: int | None = Field(None, ge=1)
+    cursor: str | None = Field(None, max_length=80)
+
+
+class Batch(BaseModel):
+    """一次最多查十组不连续位置。"""
+    model_config = ConfigDict(extra='forbid')
+    queries: list[Question] = Field(min_length=1, max_length=10)
+
+
+def cited_source(facts, decisions, key):
+    """仅可沿命中事实的依据组查看指定决定，类别和出处须同时匹配。"""
+    sources = {(('identity' if isinstance(row, StoryIdentity) else 'relation'), str(row.request_id)): row
+               for row in decisions}
+    for fact in facts:
+        for group in fact['groups']:
+            for ref in group['sources']:
+                decision = sources.get((ref['kind'], key))
+                if ref['request_id'] == key and decision:
+                    name = decision.attributes['display_name'] if ref['kind'] == 'identity' else decision.semantic
+                    return dict(**ref, name=name, stance=group['stance'], fact_id=fact['id'])
+    return None
+
+
+async def summary_clue(db, project_id, query, *, lock=False):
+    """多行摘要压缩到一个命中和下一行引用。补取必须重新核对项目与命中范围。"""
+    stmt = select(Chapter.summary).where(
+        Chapter.project_id == project_id, Chapter.index == query.summary_index)
+    summary = await db.scalar(stmt.with_for_update() if lock else stmt)
+    if summary is None:
+        return dict(status='引用失效')
+    if not summary.strip():
+        return dict(status='资料未建立')
+    lines = summary.splitlines()
+    if query.summary_line:
+        if query.summary_line > len(lines):
+            return dict(status='引用失效')
+        if query.name not in lines[query.summary_line - 1]:
+            return dict(status='无权访问')
+    hits = (i for i in range(query.summary_line or 1, len(lines) + 1) if query.name in lines[i - 1])
+    if not (number := next(hits, None)):
+        return dict(status='范围内无匹配')
+    more = next(hits, None)
+    return dict(status='仍有剩余' if more else '完整', index=query.summary_index,
+                line=number, next_line=more, summary=lines[number - 1])
+
+
+async def project_matches(project_id, query):
+    """仅取命中的称谓条件及其正反证据，不返回整份项目档案。"""
+    async with async_session_maker() as db:
+        return await lookup_project(db, project_id, query)
+
+
+async def lookup_project(db, project_id, query, *, lock=False):
+    """查证和采用共用同一资料投影，采用时在写事务中重读。"""
+    if (query.summary_index and (query.source_id or query.cursor)) or (query.summary_line and not query.summary_index):
+        return dict(status='查询失败')
+    if query.summary_index:
+        return await summary_clue(db, project_id, query, lock=lock)
+    graph = ProjectStoryGraph(db, project_id)
+    if lock:
+        await graph.project(lock=True)
+    search = CandidateQuery(name=query.name, exact=True, cursor=query.cursor)
+    results = await graph.search(StorySearchBatch(queries=[search]))
+    if results.empty:
+        return dict(status='资料未建立')
+    page, = results.pages
+    items = []
+    for item, hits in zip(page.items, page.hits):
+        evidence = await graph.evidence(EvidenceQuery(kind='identity', subject_id=item.id))
+        keys = {hit.id for hit in hits}
+        facts = [fact.model_dump(mode='json', exclude_none=True) for fact in evidence.items if fact.id in keys]
+        if query.source_id:
+            if source := cited_source(facts, evidence.decisions, query.source_id):
+                return dict(status='完整', source=source)
+            continue
+        items.append(dict(id=item.id, name=item.attributes['display_name'], facts=facts))
+    if query.source_id and page.status not in ('more', 'limited'):
+        return dict(status='引用失效')
+    status = {'complete': '完整', 'no_match': '范围内无匹配', 'more': '仍有剩余', 'limited': '仍有剩余'}
+    return dict(status=status[page.status], items=items, next_cursor=page.next_cursor)
+
+
+def fingerprint(matches):
+    return sha256(json.dumps(matches, sort_keys=True).encode()).hexdigest()
+
+
+async def current_clues(db, project_id, checks, *, lock=False):
+    """只核对工具实际引用的项目资料。无法重读时不得将旧回包视为有效。"""
+    if checks and not project_id:
+        return False
+    for check in checks:
+        try:
+            matches = await lookup_project(db, project_id, Question.model_validate(check['query']), lock=lock)
+        except (HTTPException, ValidationError, TimeoutError):
+            return False
+        if fingerprint(matches) != check['digest']:
+            return False
+    return True
+
+
+def previous_rows(inputs):
+    """首轮与按名补查共用可读范围。整行传送前须同时核对角色、阶段疑问等所有嵌套出处。"""
+    def valid(ref):
+        return (not ref.get('needs_review') and covered(ref, inputs.authorized)
+                and inputs.raw_text[ref['start']:ref['end']] == ref['excerpt'])
+
+    return [row for row in inputs.prior.get('identity_reading', []) if valid(row)
+            and all(valid(ref) for key in ('aliases', 'evidence', 'roles', 'role_questions')
+                    for ref in row.get(key, []))]
+
+
+class IdentityClues:
+    """只有当前上下文仍包含同一项资料时才省略重发。"""
+
+    def __init__(self, llm, inputs, spans):
+        self.llm = llm
+        self.inputs = inputs
+        self.spans = spans
+        self.visible = []
+        self.prior = set()
+        self.checks = []
+
+    def current(self):
+        """在下一次外发或修正前重读，复核不新增模型请求。"""
+        async def verify():
+            async with async_session_maker() as db:
+                return await current_clues(db, self.inputs.clue_project, self.checks)
+        return not self.checks or asyncio.run_coroutine_threadsafe(verify(), self.llm.loop).result()
+
+    def observe(self, messages):
+        """压缩后按实际可见的工具消息重新计算。"""
+        rows = [row for msg in messages
+                if isinstance(msg, ToolMessage) and msg.name == 'identity_clues' and msg.status == 'success'
+                for row in json.loads(msg.content).get('results', [])]
+        self.visible = [row['project'] for row in rows if 'project' in row]
+        self.prior = {item['id'] for row in rows for item in row.get('prior', [])}
+
+    def _positions(self, question):
+        for unit, (left, right) in enumerate(self.spans, 1):
+            start = self.inputs.raw_text.find(question.name, max(left, question.offset), right)
+            while start >= 0:
+                yield dict(unit=unit, start=start, end=start + len(question.name))
+                start = self.inputs.raw_text.find(question.name, start + 1, right)
+
+    def _lookup(self, question):
+        """每页最多 20 个位置。无章内可读命中时拒绝项目查询，避免借工具遍历项目。
+        prior 和 visible 只简写当前上下文已见的记录，消息压缩后由 observe 重建。
+        """
+        def matches_name(row):
+            return (row['name'] == question.name
+                    or any(alias['excerpt'] == question.name for alias in row.get('aliases', [])))
+
+        local = [row['id'] for row in self.inputs.identities if matches_name(row)]
+        prior = []
+        for row in previous_rows(self.inputs):
+            if not matches_name(row):
+                continue
+            if row['id'] in self.prior:
+                local.append(row['id'])
+            else:
+                prior.append(row)
+                self.prior.add(row['id'])
+        positions = []
+        result = dict(positions=positions, candidates=local, prior=prior)
+        for position in self._positions(question):
+            if len(positions) == 20:
+                result.update(status='仍有剩余', next_offset=position['start'])
+                break
+            positions.append(position)
+        else:
+            result['status'] = '完整' if prior else '已提供' if positions or local else '范围内无匹配'
+        if not question.project:
+            return result
+        if not self.inputs.clue_project or not (positions or local or prior):
+            result['project'] = dict(status='无权访问')
+            return result
+        try:
+            matches = asyncio.run_coroutine_threadsafe(
+                project_matches(self.inputs.clue_project, question), self.llm.loop).result()
+        except HTTPException as exc:
+            matches = dict(status={403: '无权访问', 404: '引用失效', 409: '引用失效'}.get(exc.status_code, '查询失败'))
+        except (SQLAlchemyError, ValidationError, TimeoutError):
+            matches = dict(status='查询失败')
+        if matches.get('items') or matches.get('summary') or matches.get('source'):
+            check = dict(query=question.model_dump(exclude_defaults=True), digest=fingerprint(matches))
+            if check not in self.checks:
+                self.checks.append(check)
+        if matches.get('source') and matches in self.visible:
+            result['project'] = dict(status='已提供', reference=question.source_id)
+        elif matches.get('summary') and matches in self.visible:
+            result['project'] = dict(status='已提供', index=matches['index'], line=matches['line'])
+        elif matches.get('items') and matches in self.visible:
+            result['project'] = dict(status='已提供', references=[item['id'] for item in matches['items']])
+        else:
+            self.visible.append(matches)
+            result['project'] = matches
+        return result
+
+    def as_tool(self):
+        """仅允许查证，不接受项目标识或修改范围。"""
+        @tool(args_schema=Batch)
+        def identity_clues(queries: list[Question]) -> dict:
+            """先查章内原词 name 的位置和候选。必要时 project=true 查候选条件及反证，cursor 续查，source_id 查所列出处，summary_index 查指定章摘要，summary_line 按 next_line 补取。未查到不撤销依据，项目候选不自动关联。"""
+            return self.llm.identity_clues(queries, self._lookup)
+
+        identity_clues.handle_validation_error = lambda _: json.dumps(dict(status="查询失败"), ensure_ascii=False)
+        return identity_clues

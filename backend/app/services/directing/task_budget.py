@@ -136,6 +136,12 @@ def account_operation(root, row, budget, pending):
     previous = (row.storyboard_interaction or {}).get('budget_usage', {})
     for key in ('requests', 'input', 'output', 'corrections', 'tools'):
         used[key] = used.get(key, 0) + budget.usage[key] - previous.get(key, 0)
+    # 同一原文分析的身份回溯另有硬上限，不随追加额度、换任务或专项改变。
+    if budget.usage.get('identity_rounds'):
+        used['identity_rounds'] = (used.get('identity_rounds', 0)
+                                   + budget.usage['identity_rounds'] - previous.get('identity_rounds', 0))
+        if used['identity_rounds'] > 2:
+            raise BudgetExceeded('身份阶段已达两轮修正上限', 'operation', 'corrections')
     if used['tools'] > budget.operation_limits['tools']:
         raise BudgetExceeded('操作总预算：工具次数已达上限', 'operation', 'tools')
     if pending:
@@ -365,7 +371,9 @@ class ChapterBudget(ExecutionBudget):
             progress['search_results'] = list(self.usage.get('search_results', ()))
             if reason and self.usage.get('search_ranges'):
                 progress['search_ranges'] = deepcopy(self.usage['search_ranges'])
-        if reason and self.source_spans:
+        # 外发在途时接管者只能读取发送事务中的回执，须保留已核验分段或修正前初判。
+        identity_progress = self.usage.get('identity_rounds') or (self.analysis or {}).get('identity_batch')
+        if self.source_spans and (reason or (pending and identity_progress)):
             progress['unprocessed'] = self.source_spans
             if self.analysis and 'unprocessed' in self.analysis:
                 progress['unprocessed'] = self.analysis['unprocessed']
@@ -557,6 +565,24 @@ class BudgetedModel:
                     self.budget.stage['tools'] -= 1
                     raise
 
+    def identity_clues(self, queries, lookup):
+        """接管时按当前授权重核资料，仅复用同一回包中已结算的同参查证。"""
+        with self.tool_lock:
+            args = dict(identity_clues=[query.model_dump() for query in queries])
+            saved = next((row for row in self.budget.replay_searches if row['args'] == args), None)
+            if not saved:
+                self.tool()
+            result = dict(results=[lookup(query) for query in queries])
+            digest = sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+            if saved:
+                self.budget.replay_searches.remove(saved)
+                if digest != saved['digest']:
+                    raise DirectingOutputError('身份查证依据已变化，请核对后再继续')
+            elif self.budget.persist:
+                self.budget.current_response.setdefault('searches', []).append(dict(args=args, digest=digest))
+                asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
+            return result
+
     def search(self, evidence, query, reference, offset):
         """已核对原请求输入后，每个已完成的同参查证只回放一次，重建本轮引用。"""
         with self.tool_lock:
@@ -596,19 +622,22 @@ class BudgetedModel:
         self.budget.responses.clear()
         asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
 
-    def invoke(self, messages, *, tools=(), semantic=False):
+    def invoke(self, messages, *, tools=(), semantic=False, identity_round=False):
         """保留原始消息，纠错时重新报告实际余量。"""
         if self.budget.verify:
             asyncio.run_coroutine_threadsafe(self.budget.verify(), self.loop).result()
         if saved := self.budget.recover(messages):
             return saved
-        if semantic:
+        previous = deepcopy(self.budget.usage) if self.budget.operation_root else None
+        if identity_round:
+            self.budget.correct('semantic')
+            self.budget.usage['identity_rounds'] = self.budget.usage.get('identity_rounds', 0) + 1
+        elif semantic:
             self.budget.correct('semantic')
         elif not tools and any(isinstance(message, AIMessage) for message in messages):
             self.budget.correct()
         system = self.budget.model_system_message(messages[0])
         request = [system, *messages[1:]]
-        previous = deepcopy(self.budget.usage) if self.budget.operation_root else None
         with self.budget.request(request, tools) as (estimate, options):
             if self.budget.persist:
                 try:

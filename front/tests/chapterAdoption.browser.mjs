@@ -10,7 +10,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
 })
 console.log(output)
 try {
-  const page = await device({ permissions: ['clipboard-read', 'clipboard-write'] })
+  const page = await device({ hasTouch: true, permissions: ['clipboard-read', 'clipboard-write'] })
   const writes = []
   page.on('request', request => {
     if (request.url().includes('/studio/chapters') && request.method() === 'POST') writes.push(request.url())
@@ -125,6 +125,10 @@ try {
     assert.equal(await raw.inputValue(), edited)
     if (undo) await button('撤销整篇应用').click()
   }
+  await button('故事理解').tap()
+  await button('原文').tap()
+  assert.equal(await raw.inputValue(), edited)
+  await button('编辑原文').tap()
   await page.setViewportSize({ width: 1280, height: 850 })
   await raw.focus()
   await page.keyboard.press('ControlOrMeta+a')
@@ -132,6 +136,10 @@ try {
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), edited)
   const final = edited + '手写结尾。'
   await field('章节原文').fill(final)
+  await button('故事理解').press('Enter')
+  assert.equal(await raw.inputValue(), final)
+  await button('编辑原文').press('Enter')
+  assert.equal(await raw.inputValue(), final)
   const creation = page.waitForResponse(r => r.url().endsWith('/studio/chapters') && r.request().method() === 'POST')
   await button('创建并继续').click()
   assert.ok((await page.getByRole('dialog', { name: '确认创建' }).textContent()).includes(final))

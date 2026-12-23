@@ -78,7 +78,7 @@ def test_parallel_tools():
     assert report['operation']['used']['tools'] == report['task']['used']['tools'] == 1
 
 
-def exercise(limits, expected, reason, *, simulated=None, parallel=False):
+def exercise(limits, expected, reason, *, simulated=None, parallel=False, mysql=False):
     assert not (BACKEND / '.env').exists(), '须在无 backend/.env 的干净工作树运行'
     options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps(limits)}
     rounds = [([dict(type='function', id=f'call{i}', function=dict(name='load_source_method', arguments='{}'))],
@@ -90,7 +90,7 @@ def exercise(limits, expected, reason, *, simulated=None, parallel=False):
     def loopback(receipts, case):
         return provider(receipts, case, usage=simulated)
 
-    with workload(iter(rounds), worker_env=options, provider_handler=loopback) as (client, _, receipts, launch):
+    with workload(iter(rounds), worker_env=options, provider_handler=loopback, mysql=mysql) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 

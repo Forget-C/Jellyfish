@@ -1715,7 +1715,8 @@ async def test_long_source_resumes_only_verified_ranges(chapter_task_client, mon
 
 
 @pytest.mark.asyncio
-async def test_source_analysis_rejects_provider_truncation_even_with_valid_json(chapter_task_client, monkeypatch):
+@pytest.mark.parametrize('scope', ['first', 'classification'])
+async def test_source_analysis_rejects_provider_truncation_even_with_valid_json(chapter_task_client, monkeypatch, scope):
     client, sessions = chapter_task_client
     path = client.chapter_path
     await save_chapter(client, path, json={'raw_text': '林渡来了。'})
@@ -1726,7 +1727,9 @@ async def test_source_analysis_rejects_provider_truncation_even_with_valid_json(
             result.generations[0].message.response_metadata['finish_reason'] = 'length'
             return result
 
-    response = await client.post(path + '/analysis/tasks', json={'request_id': 'truncated-json'})
+    before = (await client.get(path)).json()['data']
+    response = await client.post(path + '/analysis/tasks', json={
+        'request_id': 'truncated-json', 'scope': scope, 'basis_version': before['basis_version']})
     task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
     data = dict(classifications=[dict(excerpt='林渡来了。', category='剧情正文')])
     await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(json.dumps(data)))
@@ -1985,3 +1988,345 @@ async def test_selection_avoids_moved_auto_identity(chapter_task_client, monkeyp
     assert moved['identity_id'] == old['understanding']['mentions'][0]['identity_id']
     assert new['identity_id'] != moved['identity_id']
     assert reading['references'][0]['targets'] == [new['identity_id']]
+
+
+@pytest.mark.asyncio
+async def test_draft_followup_keeps_mentions_outside_scope(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    url = '/api/v1/studio/chapters/drafts/analysis/tasks'
+    body = dict(request_id='new', project_id='project', draft_id=str(uuid4()), raw_text='林渡走来。天晴。')
+    first = (await client.post(url, json=body)).json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt='林渡走来。', category='剧情正文', mentions=[dict(excerpt='林渡', kind='姓名', name='林渡')]),
+        dict(excerpt='天晴。', category='剧情正文')]})
+    path = '/api/v1/film/tasks/'
+    initial = (await client.get(path + first + '/result')).json()['data']['result']
+    body.update(request_id='local', scope='selection', spans=[dict(start=5, end=8)],
+                previous_task_id=first, source_classifications=initial['classifications'], suggestion='检查天气')
+    assert (await client.post(url, json=dict(body, draft_id=str(uuid4())))).status_code == 409
+    response = await client.post(url, json=body)
+    assert response.status_code == 201, response.text
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [dict(excerpt='天晴。', category='拍摄要求')]})
+    tid = response.json()['data']['task_id']
+    result = (await client.get(path + tid + '/result')).json()['data']['result']
+    assert result['mentions'] == initial['mentions']
+    assert result['classifications'][1]['category'] == '拍摄要求'
+    saved = await client.post('/api/v1/studio/chapters', json=dict(
+        project_id='project', title='草稿', index=2, id=body['draft_id'], raw_text=body['raw_text'],
+        source_classifications=result['classifications'], draft_analysis=dict(task_id=tid, draft_id=body['draft_id'])))
+    assert saved.is_success, saved.text
+    assert saved.json()['data']['understanding']['mentions'] == initial['mentions']
+
+
+@pytest.mark.asyncio
+async def test_classification_only_keeps_open_ideas_separate_from_questions(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    raw = '镜01｜近景｜4秒\n结尾待补。\n甲？'
+    await save_chapter(client, path, json={'raw_text': raw})
+    version = (await client.get(path)).json()['data']['basis_version']
+    response = await client.post(path + '/analysis/tasks', json={
+        'request_id': 'classify', 'scope': 'classification', 'basis_version': version})
+    assert response.status_code == 201, response.text
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    messages = []
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            messages.extend(prompts)
+            return super()._generate(prompts, **kwargs)
+
+    generated = {'classifications': [
+        dict(excerpt='镜01', category='剧本结构', marker='镜号'),
+        dict(excerpt='｜近景', category='拍摄要求', marker='明示拍法'),
+        dict(excerpt='｜4秒', category='拍摄要求', marker='时长估算'),
+        dict(excerpt='结尾待补。', category='待定事项', scope='本章结尾'),
+        dict(excerpt='甲？', category='剧情正文', question='甲是台词还是角色名？'),
+    ]}
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(json.dumps(generated)))
+    result = (await client.get(task + '/result')).json()['data']
+    assert result['status'] == 'succeeded', result
+    assert 'events' not in messages[0].content and 'mentions' not in messages[0].content
+    actual = json.loads(messages[-1].content)
+    assert actual['raw_text'] == raw and 'identities' not in actual
+    assert actual['structure'][0]['marker'] == '镜01' and len(actual['units']) == 3
+    rows = (await client.get(path)).json()['data']['source_classifications']
+    assert rows[-2]['scope'] == '本章结尾' and not rows[-2].get('question')
+    assert rows[-1]['question'] == '甲是台词还是角色名？'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('bad', [
+    dict(category='剧本结构', marker='镜号'),
+    dict(category='文档信息', keep=['故事身份']),
+    dict(category='文档信息', question='是否为对白？'),
+    dict(category='剧情正文', events=[]),
+])
+async def test_classification_rejects_false_shot_or_loss_of_context(chapter_task_client, monkeypatch, bad):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    raw = '场记：镜01医生戴帽。'
+    await save_chapter(client, path, json={'raw_text': raw})
+    before = (await client.get(path)).json()['data']
+    response = await client.post(path + '/analysis/tasks', json={
+        'request_id': 'bad', 'scope': 'classification', 'basis_version': before['basis_version']})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [dict(excerpt=raw, **bad)]})
+    assert (await client.get(task + '/status')).json()['data']['status'] == 'failed'
+    assert (await client.get(path)).json()['data'] == before
+
+
+@pytest.mark.asyncio
+async def test_classification_only_preserves_independent_reading_before_and_after_save(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    url = '/api/v1/studio/chapters/drafts/analysis/tasks'
+    body = dict(request_id='draft', project_id='project', draft_id=str(uuid4()), raw_text='林渡走来。')
+    first = (await client.post(url, json=body)).json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt='林渡走来。', category='剧情正文', mentions=[dict(excerpt='林渡', kind='姓名', name='林渡')])]})
+    initial = (await client.get('/api/v1/film/tasks/' + first + '/result')).json()['data']['result']
+    body.update(request_id='draft-classify', scope='classification',
+                previous_task_id=first, source_classifications=initial['classifications'])
+    tid = (await client.post(url, json=body)).json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt='林渡走来。', category='剧情正文', keep=['故事身份'])]})
+    result = (await client.get('/api/v1/film/tasks/' + tid + '/result')).json()['data']['result']
+    assert result['mentions'] == initial['mentions']
+    saved = await client.post('/api/v1/studio/chapters', json=dict(
+        project_id='project', title='草稿', index=2, id=body['draft_id'], raw_text=body['raw_text'],
+        source_classifications=result['classifications'], draft_analysis=dict(task_id=tid, draft_id=body['draft_id'])))
+    assert saved.is_success, saved.text
+    data = saved.json()['data']
+    assert data['understanding']['mentions'] == initial['mentions']
+    path = '/api/v1/studio/chapters/' + body['draft_id']
+    response = await client.post(path + '/analysis/tasks', json={
+        'request_id': 'formal', 'scope': 'classification', 'basis_version': data['basis_version']})
+    assert response.status_code == 201
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt='林渡走来。', category='剧情正文', scope='本章')]})
+    chapter = (await client.get(path)).json()['data']
+    assert chapter['source_classifications'][0]['scope'] == '本章'
+    assert chapter['understanding']['mentions'] == initial['mentions']
+    removed = await save_chapter(client, path, json={'source_classifications': []})
+    assert removed.is_success, removed.text
+    current = (await client.get(path)).json()['data']
+    assert current['source_classifications'] == []
+    assert current['understanding']['mentions'] == initial['mentions']
+
+
+@pytest.mark.asyncio
+async def test_classification_sparse_update_keeps_reliable_rows_and_real_gap(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    raw = '镜01｜近景｜4秒\n林渡不是医生。\n结尾？'
+    await save_chapter(client, path, json={'raw_text': raw, 'source_classifications': [
+        dict(id='auto-0-3', start=0, end=3, excerpt='镜01', category='剧本结构', marker='镜号'),
+        dict(id='human', start=12, end=14, excerpt='不是', category='剧情正文', exclude=['分镜设计'])]})
+    before = (await client.get(path)).json()['data']
+    response = await client.post(path + '/analysis/tasks', json={
+        'request_id': 'sparse', 'scope': 'classification', 'basis_version': before['basis_version']})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(start=10, excerpt='林渡不是医生。', category='剧情正文', keep=['故事身份'])]})
+    result = (await client.get(task + '/result')).json()['data']
+    assert result['status'] == 'succeeded', result
+    saved = (await client.get(path)).json()['data']
+    rows = saved['source_classifications']
+    assert [row['excerpt'] for row in rows] == ['镜01', '林渡', '不是', '医生。']
+    assert [rows[0], rows[2]] == before['source_classifications']
+    assert saved['understanding']['needs_update']
+
+    next_task = await client.post(path + '/analysis/tasks', json={
+        'request_id': 'again', 'scope': 'classification', 'basis_version': saved['basis_version']})
+    task = '/api/v1/film/tasks/' + next_task.json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(start=0, excerpt='镜01', category='剧本结构', marker='镜号')]})
+    result = (await client.get(task + '/result')).json()['data']['result']
+    assert result['classification_progress']['unchanged'] == [{'start': 0, 'end': 3}]
+    assert (await client.get(path)).json()['data']['source_classifications'] == rows
+
+
+@pytest.mark.asyncio
+async def test_role_edits_require_same_identity_and_confirmed_links(chapter_task_client):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    text = '青年甲。老年甲。甲。'
+    person = dict(id='a', start=2, end=3, excerpt='甲', source='manual', name='甲', mentioned_only=False,
+                  references=[dict(start=i, end=i + 1, excerpt='甲') for i in (6, 8)])
+    other = dict(person, id='b', references=[])
+    initial = await save_chapter(client, path, json=dict(raw_text=text, source_identities=[person, other]))
+    assert initial.status_code == 200, initial.text
+    young = dict(id='y', start=0, end=3, excerpt='青年甲', name='青年', scope='早年', reason='开场')
+    old = dict(young, id='o', start=4, end=7, excerpt='老年甲', name='老年', scope='晚年')
+    for bad in [dict(old, end=8), dict(old, traits=['手杖']), dict(old, id='y'), dict(old, reason=' ')]:
+        invalid = await client.post(path + '/identity-preview', json=dict(role_changes=dict(edits={'a': [young, bad]})))
+        assert invalid.status_code == 422
+    changes = dict(edits={'a': [young, old]})
+    preview = await client.post(path + '/identity-preview', json=dict(role_changes=changes))
+    assert preview.status_code == 200, preview.text
+    assert not (await client.get(path)).json()['data']['understanding'].get('story_roles')
+    changes['confirmation'] = preview.json()['data']['confirmation']
+    assert (await save_chapter(client, path, json=dict(role_changes=dict(changes, confirmation='old')))).status_code == 409
+    saved = await save_chapter(client, path, json=dict(role_changes=changes))
+    assert saved.status_code == 200, saved.text
+    group = saved.json()['data']['understanding']['story_roles']['a']
+    assert [row['role_id'] for row in group['links']] == ['y', 'o', None]
+    invalid = await client.post(path + '/identity-preview', json=dict(role_changes=dict(edits={'b': [young]})))
+    assert invalid.status_code == 422
+    appended = await save_chapter(client, path, json=dict(raw_text=text + '次日。'))
+    assert appended.status_code == 200, appended.text
+    assert [row['role_id'] for row in appended.json()['data']['understanding']['story_roles']['a']['links']] == ['y', 'o', None]
+    chapters = path.rsplit('/', 1)[0]
+    next_chapter = dict(id='next', project_id='project', index=2, title='续章', raw_text=text,
+                        source_identities=[person], role_changes=dict(edits={'a': [dict(young, name='少年')]}))
+    preview = await client.post(chapters + '/identity-preview', json=next_chapter)
+    assert preview.status_code == 200, preview.text
+    next_chapter['role_changes']['confirmation'] = preview.json()['data']['confirmation']
+    created = await client.post(chapters, json=next_chapter)
+    assert created.is_success, created.text
+    assert created.json()['data']['understanding']['story_roles']['a']['roles'][0]['name'] == '少年'
+    assert (await client.get(path)).json()['data']['understanding'] == appended.json()['data']['understanding']
+
+
+@pytest.mark.asyncio
+async def test_confirm_only_selected_chapter_assignments(chapter_task_client):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    people = [dict(id=name, name=name, start=i, end=i+1, excerpt=name, source='manual', mentioned_only=False)
+              for i, name in enumerate('甲乙')]
+    saved = await save_chapter(client, path, json=dict(raw_text='甲乙', source_identities=people))
+    assert saved.is_success, saved.text
+
+    async def preview(keys):
+        return await client.post(path + '/identity-preview', json=dict(role_changes=dict(edits={}, selections=keys)))
+
+    options = await preview([])
+    assert options.is_success, options.text
+    rows = options.json()['data']['evidence']
+    assert [row['kind'] for row in rows] == ['identity', 'identity']
+    keys = [row['key'] for row in rows]
+    assert (await preview(['missing'])).status_code == 422
+    assert (await preview(keys[:1] * 2)).status_code == 422
+    token = (await preview(keys[:1])).json()['data']['confirmation']
+    changes = dict(edits={}, selections=keys, confirmation=token)
+    assert (await save_chapter(client, path, json=dict(role_changes=changes))).status_code == 409
+    changes['selections'] = keys[:1]
+    saved = await save_chapter(client, path, json=dict(role_changes=changes))
+    assert saved.is_success, saved.text
+    data = (await client.get(path)).json()['data']
+    assert [row['owner'] for row in data['understanding']['confirmations']] == ['甲']
+    assert data['source_identities'] == people
+    assert [row['confirmed'] for row in (await preview([])).json()['data']['evidence']] == [True, False]
+    assert all(row['effective'] for row in rows)
+    changed = [people[0], dict(people[1], name='乙二')]
+    query = dict(source_identities=changed, role_changes=dict(edits={}, selections=[]))
+    draft = await client.post(path + '/identity-preview', json=query)
+    pending = draft.json()['data']['evidence']
+    assert [row['effective'] for row in pending] == [True, False]
+    assert [row['confirmed'] for row in pending] == [True, False]
+    assert (await save_chapter(client, path, json=dict(role_changes=dict(edits={}, selections=[])))).status_code == 422
+    both = dict(edits={}, selections=keys, confirmation=(await preview(keys)).json()['data']['confirmation'])
+    assert (await save_chapter(client, path, json=dict(role_changes=both, source_identities=changed))).status_code == 422
+    assert (await save_chapter(client, path, json=dict(role_changes=both))).is_success
+    assert [row['owner'] for row in (await client.get(path)).json()['data']['understanding']['confirmations']] == ['甲', '乙']
+
+
+@pytest.mark.asyncio
+async def test_retain_unknown_without_confirming_an_identity(chapter_task_client):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    unresolved = dict(start=2, end=3, excerpt='他', targets=[], certainty='未知', reason='没看清',
+                      evidence=[dict(start=3, end=6, excerpt='没看清')])
+    person = dict(id='a', name='甲', start=0, end=1, excerpt='甲', source='manual', mentioned_only=False,
+                  references=[unresolved])
+    saved = await save_chapter(client, path, json=dict(raw_text='甲说他没看清。', source_identities=[person]))
+    assert saved.is_success, saved.text
+    changes = dict(edits={}, selections=[])
+    options = await client.post(path + '/identity-preview', json=dict(role_changes=changes))
+    identity, unknown = options.json()['data']['evidence']
+    assert identity['kind'] == 'identity'
+    assert unknown['name'] == '未知'
+    changes['selections'] = [unknown['key']]
+    preview = await client.post(path + '/identity-preview', json=dict(role_changes=changes))
+    changes['confirmation'] = preview.json()['data']['confirmation']
+    saved = await save_chapter(client, path, json=dict(role_changes=changes))
+    assert saved.is_success, saved.text
+    data = (await client.get(path)).json()['data']
+    assert data['source_identities'] == [person]
+    retained, = data['understanding']['confirmations']
+    assert retained['kind'] == 'reference'
+    assert retained['evidence'] == unresolved['evidence']
+
+
+@pytest.mark.asyncio
+async def test_role_reassignment_requires_effective_owners_and_exact_preview(chapter_task_client, monkeypatch):
+    from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
+
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    people = [dict(id=name, name=name, start=i, end=i+1, excerpt=name, source='manual', mentioned_only=False)
+              for i, name in enumerate('甲乙')]
+    saved = await save_chapter(client, path, json=dict(raw_text='甲乙相遇。', source_identities=people))
+    assert saved.is_success, saved.text
+    young = dict(id='y', start=0, end=1, excerpt='甲', name='青年', scope='早年', reason='开场')
+    old = dict(young, id='o', start=1, end=2, excerpt='乙', name='老年')
+
+    async def apply(owner, rows, source=None, invalid=False):
+        changes = dict(edits={owner: rows})
+        if source:
+            changes['reassignment'] = source
+        preview = await client.post(path + '/identity-preview', json=dict(role_changes=changes))
+        if invalid:
+            assert preview.status_code == 422, preview.text
+            return None
+        assert preview.is_success, preview.text
+        changes['confirmation'] = preview.json()['data']['confirmation']
+        response = await save_chapter(client, path, json=dict(role_changes=changes))
+        assert response.is_success, response.text
+        return (await client.get(path)).json()['data']['understanding']['story_roles']
+
+    await apply('甲', [young, old])
+    change = dict(edits={'甲': [young]}, reassignment='o')
+    preview = await client.post(path + '/identity-preview', json=dict(role_changes=change))
+    change['confirmation'] = preview.json()['data']['confirmation']
+    async with cutover_client(sessions, monkeypatch, include_app=True) as (limited, app):
+        app.dependency_overrides[story_access] = lambda: StoryAccess('project', read=False)
+        denied = await save_chapter(limited, path, json=dict(role_changes=change))
+        assert denied.status_code == 403, denied.text
+    stale = await save_chapter(client, path, json=dict(role_changes=dict(change, edits={'乙': [old]})))
+    assert stale.status_code == 409, stale.text
+    groups = await apply('甲', [young], 'o')
+    assert [r['id'] for r in groups['甲']['roles']] == ['y']
+    await apply('甲', [young], 'o', invalid=True)
+    await apply('甲', [young, old], 'y')
+    await apply('乙', [young], 'o', invalid=True)
+    await apply('丙', [old], 'o', invalid=True)
+    groups = await apply('乙', [old], 'o')
+    assert [r['id'] for r in groups['甲']['roles']] == ['y']
+    assert [r['id'] for r in groups['乙']['roles']] == ['o']
+    assert groups['乙']['links'][0]['role_id'] == 'o'
+
+
+@pytest.mark.asyncio
+async def test_reuse_confirmation_at_reliably_shifted_position(chapter_task_client):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    person = dict(id='lin', name='林渡', start=0, end=2, excerpt='林渡', source='manual', mentioned_only=False)
+    saved = await save_chapter(client, path, json=dict(raw_text='林渡进门。', source_identities=[person]))
+    assert saved.is_success, saved.text
+    changes = dict(edits={}, selections=[])
+
+    async def preview(**kwargs):
+        result = await client.post(path + '/identity-preview', json=dict(role_changes=changes, **kwargs))
+        assert result.is_success, result.text
+        return result.json()['data']
+
+    row, = (await preview())['evidence']
+    changes['selections'] = [row['key']]
+    changes['confirmation'] = (await preview())['confirmation']
+    assert (await save_chapter(client, path, json=dict(role_changes=changes))).is_success
+    changes = dict(edits={}, selections=[])
+    shifted, = (await preview(raw_text='灯亮。林渡进门。'))['evidence']
+    assert shifted['confirmed'] and shifted['start'] == 3
+    altered, = (await preview(source_identities=[dict(person, name='林远')]))['evidence']
+    assert not altered['confirmed']
