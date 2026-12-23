@@ -2,32 +2,36 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Empty, Input, Spin } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import { useUiText } from '../../../../../uiText'
-import { StudioStoryIdentitiesService as api, type StoryIdentity, type StoryWrite } from '../../../../../services/generated'
+import { StudioStoryIdentitiesService as api, type StoryIdentity, type CandidateQuery, type CandidateResults, type StoryWrite } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { WorkspaceDrafts, useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { ProjectContentToolbar } from '../ProjectContentToolbar'
+import { AliasContext, conditions, StoryAliases } from './StoryAliases'
+import { StorySearch } from './StorySearch'
 import './story.css'
 
 const kinds: Record<string, string> = {
   '': '待定', person: '人物', group: '群体或组织', creature: '生物', place: '场所', object: '物件', other: '其他独立存在',
 }
 const labels: Record<string, string> = {
-  identity: '身份成立', display_name: '显示名称', kind: '类型', identification: '辨识说明',
+  aliases: '称谓', identity: '身份成立', display_name: '显示名称', kind: '类型', identification: '辨识说明',
   summary: '简要设定', experiences: '经历', identifying_traits: '长期特征', category: '具体类别',
 }
 
 export function StoryTab({ projectId }: { projectId: string }) {
-  return <WorkspaceDrafts><StoryEditor projectId={projectId} /></WorkspaceDrafts>
+  return <WorkspaceDrafts><StoryEditor key={projectId} projectId={projectId} /></WorkspaceDrafts>
 }
 
 function StoryEditor({ projectId }: { projectId: string }) {
   const t = useUiText()
-  const [items, setItems] = useState<StoryIdentity[]>()
+  const [results, setResults] = useState<CandidateResults>()
+  const [query, setQuery] = useState<CandidateQuery>({})
+  const page = results?.pages[0]
+  const items = page?.items ?? []
   const [selected, select] = useState<StoryIdentity>()
   const [draft, setDraft] = useState<StoryWrite>()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [reload, setReload] = useState(0)
   const [decision, setDecision] = useState<StoryIdentity>()
   const [detail, showDetail] = useState(false)
 
@@ -36,20 +40,25 @@ function StoryEditor({ projectId }: { projectId: string }) {
     select(item)
     setError('')
     setDraft({ request_id: crypto.randomUUID(), expected_revision: item?.revision ?? 0, identity_id: item?.id,
-      attributes: item?.attributes ?? { display_name: '', kind: null } })
+      alias_conditions: conditions(item), attributes: item?.attributes ?? { display_name: '', kind: null } })
   }
 
   useEffect(() => {
-    const request = api.listStoryIdentities({ projectId })
+    const request = api.searchStoryIdentities({ projectId, requestBody: { queries: [query] } })
     void request.then(({ data }) => {
       if (!data || data.project_id !== projectId) throw new Error(t('读取故事资料失败'))
-      setItems(data.items)
-      if (data.items.length) open(data.items[0])
+      setResults(data)
+      const first = data.pages[0]?.items?.[0]
+      if (!draft && first) open(first)
     }).catch(reason => {
-      if (!request.isCancelled) setError(reason.status === 403 ? t('无权读取故事资料') : t('读取故事资料失败'))
+      if (!request.isCancelled) {
+        setResults(undefined)
+        setError(reason.status === 403 ? t('无权读取故事资料')
+          : reason.status === 409 ? t('资料或范围已变化，请重新查找') : t('读取故事资料失败'))
+      }
     })
     return () => request.cancel()
-  }, [projectId, reload])
+  }, [projectId, query])
 
   const values = draft?.attributes ?? {}
   function edit(key: string, value: string | null | string[]) {
@@ -67,7 +76,8 @@ function StoryEditor({ projectId }: { projectId: string }) {
     try {
       const { data } = await api.saveStoryIdentity({ projectId, requestBody: draft })
       if (!data || data.project_id !== projectId || data.request_id !== draft.request_id) throw new Error(t('未收到保存回执'))
-      setItems(current => [...(current ?? []).filter(item => item.id !== data.id), data])
+      setResults(undefined)
+      setQuery({ ...query, cursor: undefined })
       open(data)
       return true
     } catch (reason) {
@@ -78,29 +88,44 @@ function StoryEditor({ projectId }: { projectId: string }) {
     }
   }
 
-  const dirty = !!draft && JSON.stringify(values) !== JSON.stringify(selected?.attributes ?? { display_name: '', kind: null })
+  const dirty = !!draft && (JSON.stringify(draft.alias_conditions) !== JSON.stringify(conditions(selected)) || JSON.stringify(values) !== JSON.stringify(selected?.attributes ?? { display_name: '', kind: null }))
   const transition = useWorkspaceDraft({ name: t('故事资料'), dirty, busy: saving, save, discard: () => open(selected) })
   const choose = (item?: StoryIdentity) => transition(() => { open(item); showDetail(true) })
+  const search = (next: CandidateQuery) => transition(() => {
+    showDetail(false)
+    select(undefined)
+    setDraft(undefined)
+    setDecision(undefined)
+    setError('')
+    setResults(undefined)
+    setQuery(next)
+  })
   const kind = String(values.kind ?? '')
   const text = (key: string) => <label>{t(labels[key])}<Input maxLength={255} value={String(values[key] ?? '')}
     onChange={event => edit(key, event.target.value)} /></label>
   return <>
     <ProjectContentToolbar>
       <h1 className="app-page-title">{t('故事资料')}</h1>
-      <Button aria-label={t('新建身份')} type="primary" icon={<PlusOutlined />} disabled={!items || saving} onClick={() => choose()}>{t('新建身份')}</Button>
+      <Button aria-label={t('新建身份')} type="primary" icon={<PlusOutlined />} disabled={!results || saving} onClick={() => choose()}>{t('新建身份')}</Button>
     </ProjectContentToolbar>
-    {error && <Alert type="error" showIcon message={error} action={!items
-      ? <Button onClick={() => { setError(''); setReload(value => value + 1) }}>{t('重试')}</Button> : undefined} />}
-    {!items && !error && <Spin />}
-    {items && !items.length && !draft && <Empty description={t('尚无故事身份')} />}
-    {items && draft && <div className={'story-grid' + (detail ? ' story-detail' : '')}>
+    {error && <Alert type="error" showIcon message={error} action={!results
+      ? <Button onClick={() => { setError(''); setQuery({ ...query, cursor: undefined }) }}>{t('重试')}</Button> : undefined} />}
+    {!results && !error && <Spin />}
+    <div className={'story-grid' + (detail ? ' story-detail' : '')}>
       <section aria-label={t('身份列表')}>
-        {items.map(item => <button key={item.id} type="button" aria-pressed={selected?.id === item.id} onClick={() => choose(item)}>
+        <StorySearch fields={results?.fields ?? {}} kinds={kinds} search={search} />
+        {results?.empty && !draft && <Empty description={t('尚无故事身份')} />}
+        {!results?.empty && page?.status === 'no_match' && <Empty description={t('未找到匹配身份')} />}
+        {items.map((item, index) => <button key={item.id} type="button" aria-pressed={selected?.id === item.id} onClick={() => choose(item)}>
           <strong>{item.attributes.display_name}</strong>
           <span>{t(kinds[String(item.attributes.kind ?? '')])} · {item.attributes.identification || item.id}</span>
+          {page?.hits?.[index].map(hit => <span key={hit.id}>{hit.value}<AliasContext value={hit.condition} /></span>)}
         </button>)}
+        {page?.status === 'limited' && <Alert type="warning" message={t('已达读取上限，结果不完整')} />}
+        {page?.previous_cursor && <Button onClick={() => search({ ...query, cursor: page.previous_cursor })}>{t('上一页')}</Button>}
+        {page?.next_cursor && <Button onClick={() => search({ ...query, cursor: page.next_cursor })}>{t('下一页')}</Button>}
       </section>
-      <fieldset disabled={saving}>
+      {draft && <fieldset disabled={saving}>
         <Button className="story-back" onClick={() => transition(() => { showDetail(false); if (!items.length) setDraft(undefined) })}>{t('返回列表')}</Button>
         {selected && <small>{selected.id}</small>}
         {text('display_name')}
@@ -116,11 +141,12 @@ function StoryEditor({ projectId }: { projectId: string }) {
             value={Array.isArray(entries) ? entries.join('\n') : ''}
             onChange={event => edit(key, event.target.value ? event.target.value.split('\n') : [])} /></label>
         })}
+        <StoryAliases draft={draft} change={setDraft} />
         <Button type="primary" aria-label={t('保存设定')} loading={saving} disabled={!dirty} onClick={() => void save()}>{t('保存设定')}</Button>
         {selected && <details><summary>{t('已保存的创作者决定')}</summary>
           {selected.facts.map(fact => <p key={fact.id}>{t(labels[fact.field] ?? fact.field)} · {
             fact.field === 'kind' ? t(kinds[fact.value ?? '']) : fact.value
-          }<br /><small>{t('人工设定 · 已确认 · 依据有效')}</small><br />
+          }<AliasContext value={fact.condition} /><br /><small>{t('人工设定 · 已确认 · 依据有效')}</small><br />
             <button type="button" className="story-source" onClick={async () => {
               try {
                 const { data } = await api.getStoryDecision({ projectId, requestId: fact.decision_id })
@@ -131,10 +157,10 @@ function StoryEditor({ projectId }: { projectId: string }) {
             <strong>{t('决定时的设定')}</strong>
             {decision.facts.map(fact => <div key={fact.id}>{t(labels[fact.field] ?? fact.field)} · {
               fact.field === 'kind' ? t(kinds[fact.value ?? '']) : fact.value
-            }</div>)}
+            }<AliasContext value={fact.condition} /></div>)}
           </aside>}
         </details>}
-      </fieldset>
-    </div>}
+      </fieldset>}
+    </div>
   </>
 }

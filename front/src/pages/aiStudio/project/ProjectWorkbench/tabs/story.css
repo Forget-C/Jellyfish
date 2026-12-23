@@ -1,6 +1,6 @@
 .story-grid { display: grid; grid-template-columns: minmax(180px, 28%) minmax(0, 660px); gap: 24px; color: var(--app-text); overflow-wrap: anywhere; }
-.story-grid section button { display: grid; gap: 4px; width: 100%; text-align: left; padding: 12px; border: 1px solid transparent; border-bottom-color: var(--app-border); background: transparent; cursor: pointer; }
-.story-grid section button[aria-pressed=true] { border-color: #1677ff; border-radius: 8px; background: #1677ff10; }
+.story-grid section > button[aria-pressed] { display: grid; gap: 4px; width: 100%; text-align: left; padding: 12px; border: 1px solid transparent; border-bottom-color: var(--app-border); background: transparent; cursor: pointer; }
+.story-grid section > button[aria-pressed=true] { border-color: #1677ff; border-radius: 8px; background: #1677ff10; }
 .story-grid span:not(.ant-btn span), .story-grid small { color: var(--app-muted); }
 .story-grid fieldset { border: 0; min-width: 0; padding: 0; display: grid; gap: 14px; }
 .story-grid label { display: grid; gap: 6px; }
@@ -14,3 +14,7 @@
   .story-grid .story-back { display: inline-flex; }
 }
 .story-source { color: var(--app-primary, #1677ff); cursor: pointer; text-decoration: underline; text-align: left; overflow-wrap: anywhere; }
+.story-alias, .story-search { display: grid; gap: 8px; margin-bottom: 12px; }
+.story-alias { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); padding-block: 12px; border-top: 1px solid var(--app-border); }
+.story-search .ant-checkbox-wrapper { display: flex; }
+.story-grid section, .story-search > * { min-width: 0; }

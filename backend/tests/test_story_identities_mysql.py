@@ -131,3 +131,56 @@ async def test_read_author_decision_after_edit(studio):
     assert (await client.get(path + suffix)).raise_for_status().json()['data'] == first
     assert (fact['origin'], fact['confirmation'], fact['validity']) == ('manual', 'confirmed', 'valid')
     assert (await client.get(await project(client) + suffix)).status_code == 404
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_alias_conditions_preserve_independent_evidence(studio):
+    client, _ = studio
+    path = await project(client)
+    command = {**create(), 'attributes': {'display_name': '林渡', 'kind': 'person',
+                                          'aliases': ['林先生', '林先生', '老林']},
+               'alias_conditions': [{'speaker': '船夫', 'place': '码头'}, {'stage': '少年'}, {'note': '场合未知'}]}
+    first = (await client.post(path, json=command)).raise_for_status().json()['data']
+    aliases = [fact for fact in first['facts'] if fact['field'] == 'aliases']
+    assert aliases[0]['condition']['speaker'] == '船夫'
+    edit = {**command, 'identity_id': first['id'], 'expected_revision': 1, 'request_id': str(uuid4())}
+    edit['alias_conditions'][1]['stage'] = '青年'
+    assert (await client.post(path, json=command)).status_code == 409
+    second = (await client.post(path, json=edit)).raise_for_status().json()['data']
+    updated = [fact for fact in second['facts'] if fact['field'] == 'aliases']
+    assert updated[0] == aliases[0] and updated[2] == aliases[2]
+    assert updated[1]['decision_id'] == edit['request_id']
+    for invalid in ([], [{'wrong': 'x'}, {}, {}], [{'stage': ' '}, {}, {}]):
+        assert (await client.post(path, json={**edit, 'alias_conditions': invalid})).status_code == 422
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_project_candidate_pages(studio):
+    client, _ = studio
+    path = await project(client)
+    foreign = await project(client)
+    search = path + '/search'
+    query = {'name': '林先生', 'kind': 'person', 'keyword': '渡', 'filters': {'occupations': '船夫'}}
+    body = {'queries': [query, {'name': '林先生', 'exact': True}], 'limit': 1}
+    assert (await client.post(search, json=body)).raise_for_status().json()['data']['empty']
+    for target in (path, path, foreign):
+        item = {**create(), 'attributes': {'display_name': '林渡', 'kind': 'person', 'occupations': ['船夫'],
+                                           'aliases': ['林 先生']}}
+        (await client.post(target, json=item)).raise_for_status()
+    first, exact = (await client.post(search, json=body)).json()['data']['pages']
+    assert first['status'] == 'more' and exact['status'] == 'no_match'
+    assert any(hit['value'] == '林 先生' for hit in first['hits'][0])
+    next_body = {'queries': [{**query, 'cursor': first['next_cursor']}], 'limit': 1}
+    last = (await client.post(search, json=next_body)).json()['data']['pages'][0]
+    assert last['status'] == 'complete' and last['items'][0]['id'] != first['items'][0]['id']
+    assert (await client.post(foreign + '/search', json=next_body)).status_code == 409
+    assert (await client.post(search, json={**next_body, 'limit': 2})).status_code == 409
+    assert (await client.post(search, json={**body, 'limit': 0})).status_code == 422
+    assert (await client.post(search, json={'queries': [{}] * 11})).status_code == 422
+    assert (await client.post(search, json={'queries': [{'filters': {'bogus': 'x'}}]})).status_code == 422
+    limited = (await client.post(search, json={**body, 'scan_limit': 1})).json()['data']['pages']
+    assert limited[1]['status'] == 'limited'
+    (await client.post(path, json=create())).raise_for_status()
+    assert (await client.post(search, json=next_body)).status_code == 409

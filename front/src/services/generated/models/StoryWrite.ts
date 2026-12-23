@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AliasCondition } from './AliasCondition';
 /**
  * Create with revision zero, or submit the complete edited setting.
  */
@@ -10,4 +11,5 @@ export type StoryWrite = {
     expected_revision: number;
     identity_id?: (string | null);
     attributes: Record<string, (string | Array<string> | null)>;
+    alias_conditions?: (Array<AliasCondition> | null);
 };

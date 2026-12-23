@@ -1,10 +1,24 @@
 """Project-scoped manual settings and their per-value evidence."""
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.story_attributes import validate
+
+
+ShortText = Annotated[str, Field(max_length=255, pattern=r"\S")]
+
+
+class AliasCondition(BaseModel):
+    """Creator-supplied context for one occurrence, without inferring identities."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    speaker: ShortText | None = None
+    occasion: ShortText | None = None
+    place: ShortText | None = None
+    stage: ShortText | None = None
+    note: ShortText | None = None
 
 
 class StoryWrite(BaseModel):
@@ -15,6 +29,15 @@ class StoryWrite(BaseModel):
     expected_revision: int = Field(ge=0, strict=True)
     identity_id: UUID | None = None
     attributes: dict[str, str | list[str] | None]
+
+    alias_conditions: list[AliasCondition] | None = None
+
+    @model_validator(mode="after")
+    def check_conditions(self):
+        """Use occurrence order because even identical words can have different contexts."""
+        if self.alias_conditions is not None and len(self.alias_conditions) != len(self.attributes.get("aliases", [])):
+            raise ValueError("称谓与使用条件应逐项对应")
+        return self
 
     @field_validator("attributes")
     @classmethod
@@ -32,6 +55,7 @@ class StoryFact(BaseModel):
     id: str
     field: str
     value: str | None
+    condition: AliasCondition | None = None
     decision_id: str
     origin: Literal["manual"] = "manual"
     confirmation: Literal["confirmed"] = "confirmed"

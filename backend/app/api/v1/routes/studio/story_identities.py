@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.dependencies import get_db
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.story_identities import StoryIdentity, StoryList, StoryQuery, StoryWrite
+from app.schemas.studio.story_search import StorySearchBatch, CandidateResults
 from app.services.studio.story_identities import ProjectStoryGraph
 
 router = APIRouter(prefix="/projects/{project_id}/story-identities")
@@ -35,3 +36,8 @@ async def save_identity(change: StoryWrite, graph: ProjectStoryGraph = Depends(p
 @router.get("/decisions/{request_id}", operation_id="getStoryDecision", summary="回查创作者决定与原始回执")
 async def get_decision(request_id: UUID, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[StoryIdentity]:
     return success_response(await graph.decision(request_id))
+
+
+@router.post("/search", operation_id="searchStoryIdentities", summary="批量检索项目故事身份候选")
+async def search_identities(batch: StorySearchBatch, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[CandidateResults]:
+    return success_response(await graph.search(batch))

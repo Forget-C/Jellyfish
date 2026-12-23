@@ -2,8 +2,10 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ApiResponse_CandidateResults_ } from '../models/ApiResponse_CandidateResults_';
 import type { ApiResponse_StoryIdentity_ } from '../models/ApiResponse_StoryIdentity_';
 import type { ApiResponse_StoryList_ } from '../models/ApiResponse_StoryList_';
+import type { StorySearchBatch } from '../models/StorySearchBatch';
 import type { StoryWrite } from '../models/StoryWrite';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
@@ -98,6 +100,31 @@ export class StudioStoryIdentitiesService {
                 'request_id': requestId,
                 'project_id': projectId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 批量检索项目故事身份候选
+     * @returns ApiResponse_CandidateResults_ Successful Response
+     * @throws ApiError
+     */
+    public static searchStoryIdentities({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: StorySearchBatch,
+    }): CancelablePromise<ApiResponse_CandidateResults_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-identities/search',
+            path: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
