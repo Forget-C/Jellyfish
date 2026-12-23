@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.services.chapters.legacy_facts import recover_facts
 from app.services.chapters.fact_migration import migrate_facts
 from app.services.chapters.reference_support import retain_support
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
@@ -62,11 +63,18 @@ async def archive(db, chapter: Chapter, previous: ChapterContent | None = None):
     await db.flush()
 
 
+def _recover_record(row):
+    data = ChapterRecord(id=row.id, saved_at=row.created_at, **row.content)
+    data.understanding, data.manual_decisions = recover_facts(
+        data.understanding, data.raw_text, data.manual_decisions)
+    return data
+
+
 async def records(db, chapter_id: str) -> list[ChapterRecord]:
     """最新的保存记录排在前面。"""
     rows = await db.scalars(select(ChapterHistory).where(
         ChapterHistory.chapter_id == chapter_id).order_by(ChapterHistory.id.desc()))
-    return [ChapterRecord(id=row.id, saved_at=row.created_at, **row.content) for row in rows]
+    return [_recover_record(row) for row in rows]
 
 
 def apply_classifications(update: dict, chapter: Chapter | None = None):
@@ -287,6 +295,9 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         return
     task = await db.get(Task, receipt['task_id'])
     if not task or task.target_type != 'chapter_draft_analysis' or task.status != 'succeeded':
+        raise HTTPException(409, '草稿分析不可用')
+    # 升级前任务不能凭历史成功状态取得当前使用资格。
+    if task.is_legacy or not task.result or not task.input_snapshot.get('agent_input'):
         raise HTTPException(409, '草稿分析不可用')
     draft_id = str(receipt['draft_id'])
     project_id = values.get('project_id', chapter.project_id if chapter else None)
@@ -554,7 +565,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             ChapterHistory.chapter_id == chapter.id, ChapterHistory.id == record_id))
         if record is None:
             raise HTTPException(404, '章节保存记录不存在')
-        patch_model(chapter, ChapterContent.model_validate(record.content).model_dump())
+        patch_model(chapter, _recover_record(record).model_dump(exclude={'id', 'saved_at'}))
     validate_explanations(update.get('source_explanations', chapter.source_explanations) or [],
                           update.get('raw_text', chapter.raw_text))
     understanding = update.get('understanding', chapter.understanding) or {}

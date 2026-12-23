@@ -318,7 +318,7 @@ function ChapterEditor({
   const [extracting, setExtracting] = useState(false)
   const [checkingConsistency, setCheckingConsistency] = useState(false)
   const [optimizingScript, setOptimizingScript] = useState(false)
-  const [restore, setRestore] = useState(local?.restore)
+  const [restore, setRestore] = useState<ChapterRecord>()
   const [records, setRecords] = useState<ChapterRecord[]>()
   const [recordId, setRecordId] = useState<number>()
   const selected = records?.find(item => item.id === recordId)
@@ -1318,6 +1318,14 @@ function ChapterEditor({
         if (!appliedSimplify.current) {
           setCondensedText(local?.condensed ?? nextCondensed)
           setSimplifyResult((local?.condensed ?? nextCondensed) ? {} : undefined)
+        }
+        // 旧暂存只提供历史编号和用户输入，判断及其出处须按当前权限重新取回。
+        if (local?.restore) {
+          const history = await StudioChaptersService.chapterHistory({ chapterId })
+          if (!active) return
+          const record = history.data?.find(item => item.id === local.restore?.id)
+          if (!record) throw new Error(uiText('章节保存记录不存在'))
+          setRestore(record)
         }
         const tracked = await resume()
         const running = tracked ?? await loadActiveRelationTask('chapter_analysis', chapterId)
