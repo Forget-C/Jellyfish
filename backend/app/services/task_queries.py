@@ -15,6 +15,7 @@ from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_STATUS_EVENT, 
 from app.core.contracts.task_presentation import default_task_presentation
 from app.core.contracts.generation_delivery import DeliveredArtifact, GenerationDeliveryResult
 from app.models.task import Task, TaskEvent, TaskOutput
+from app.services.studio.asset_task_access import ANALYSIS_TARGETS, SLOT_TARGETS
 from app.services.task_sources import resolve_task_sources
 from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS, require_task_access
 from app.models.studio_prompts_files_timeline import FileItem
@@ -221,19 +222,28 @@ class TaskQueries:
             next_cursor = urlsafe_b64encode(json.dumps([created_at.isoformat(), output.task_id, output.ordinal]).encode()).decode()
         return TaskOutputPageRead(items=items, next_cursor=next_cursor)
 
+    async def _require_read(self, row) -> None:
+        """私稿由原发起人读取，资产即使没有项目导航也须回查真实父级。"""
+        if not isinstance(self.db, TenantAsyncSession):
+            return
+        if row.initiator_user_id != request_initiator(self.db):
+            raise HTTPException(404, "Task not found")
+        if row.project_id is not None or row.target_type in SLOT_TARGETS or row.target_type in ANALYSIS_TARGETS:
+            await require_task_access(self.db, row.project_id, task_id=row.id, action="read")
+
     async def status(self, task_id: str) -> TaskStatusRead:
         """单任务轮询同样只读取轻量字段。"""
-        row = (await self.db.execute(select(*_VIEW_COLUMNS, Task.initiator_user_id).where(Task.id == task_id))).first()
-        if row is None or (isinstance(self.db, TenantAsyncSession) and row.initiator_user_id != request_initiator(self.db)):
-            raise HTTPException(status_code=404, detail="Task not found")
-        await require_task_access(self.db, row.project_id, task_id=row.id, action="read")
-        return status_view(row)
+        status, _ = await self.event_head(task_id)
+        return status
 
     async def event_head(self, task_id: str) -> tuple[TaskStatusRead, int]:
-        """Read the status and replay head from one committed task version."""
-        row = (await self.db.execute(select(*_VIEW_COLUMNS, Task.event_cursor).where(Task.id == task_id))).first()
-        if row is None:
+        """单次读取状态与事件游标，核实原发起人及当前项目读权。"""
+        row = (await self.db.execute(select(
+            *_VIEW_COLUMNS, Task.initiator_user_id, Task.event_cursor,
+        ).where(Task.id == task_id))).first()
+        if row is None or row.id != task_id:
             raise HTTPException(status_code=404, detail="Task not found")
+        await self._require_read(row)
         return status_view(row), row.event_cursor
 
     async def result(self, task_id: str) -> TaskResultRead:
@@ -263,7 +273,8 @@ class TaskQueries:
         if not task_ids:
             return {}
         tasks = (await self.db.execute(select(
-            Task.id, Task.status, Task.stage, Task.progress, Task.cancel_requested_at,
+            Task.id, Task.initiator_user_id, Task.project_id, Task.target_type,
+            Task.status, Task.stage, Task.progress, Task.cancel_requested_at,
             Task.started_at, Task.finished_at, Task.kind, Task.result, Task.provider_task_id, Task.remote_status,
             Task.error_code, Task.error_message, Task.public_text_field, Task.retry_of_task_id,
             Task.input_snapshot["agent_output_version"].as_integer().label("agent_output_version"),
@@ -271,6 +282,8 @@ class TaskQueries:
             Task.input_snapshot["task_public_metadata"].label("public_metadata"),
             Task.input_snapshot["task_result_presentation"].label("presentation"),
         ).where(Task.id.in_(task_ids)))).all()
+        for task in tasks:
+            await self._require_read(task)
         rows = (await self.db.execute(select(
             TaskOutput.task_id, TaskOutput.ordinal, FileItem.id.label("file_id"), FileItem.type,
             FileItem.deleted_at, TaskOutput.delivery_status, TaskOutput.delivery_reason,

@@ -4,7 +4,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.task import TaskStatus
 from app.dependencies import get_db
@@ -83,20 +83,20 @@ async def get_task_status(task_id: str, db: AsyncSession = Depends(get_tenant_db
 async def task_events(
     task_id: str, cursor: int | None = Query(None, ge=0, le=2147483647),
     last_event_id: int | None = Header(None, ge=0, le=2147483647),
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ):
     """按事件序号续读，连接期间每次查询使用独立短事务。"""
     _, head = await TaskQueries(db).event_head(task_id)
     after = cursor if cursor is not None else last_event_id
     if after is not None and after > head:
         raise HTTPException(status_code=422, detail="invalid_task_event_cursor")
-    sessions = async_sessionmaker(db.bind, expire_on_commit=False)
+    sessions = db.access.sessions()
     return TaskEventStream(stream_task_events(sessions, task_id, after),
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.get("/tasks/{task_id}/result", response_model=ApiResponse[TaskResultRead], summary="查询任务结果")
-async def get_task_result(task_id: str, db: AsyncSession = Depends(get_db)) -> ApiResponse[TaskResultRead]:
+async def get_task_result(task_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[TaskResultRead]:
     """业务面板按需读取任务结果和已保存的部分产物。"""
     return success_response(await TaskQueries(db).result(task_id))
 

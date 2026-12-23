@@ -45,7 +45,7 @@ CHAPTER_ORDER_FIELDS = {"index", "title", "created_at", "updated_at", "status"}
     operation_id="retry_chapter_simplification_task",
 )
 async def retry_chapter_simplification_task(
-    chapter_id: str, task_id: str, body: TaskRetryRequest, db: AsyncSession = Depends(get_db, scope="function"),
+    chapter_id: str, task_id: str, body: TaskRetryRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskCreatedRead]:
     """沿用原先受理的章节精简输入创建新任务。"""
     return created_response(await chapter_tasks.retry_chapter_simplification_task(db, chapter_id, task_id, body))
