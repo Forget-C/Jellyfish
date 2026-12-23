@@ -68,37 +68,74 @@ def matching(project: str, request: DirectQuery, *, paused=False):
     return query
 
 
-async def direct(db, project, request, identities, access, *, paused=False):
+class LocalAdjacency:
+    """A single task and grant can retain up to 50 slices of at most 20 edges."""
+
+    def __init__(self):
+        self.basis = None
+        self.pages = {}
+
+    def bind(self, basis):
+        if basis != self.basis:
+            self.pages.clear()
+            self.basis = basis
+
+    def remember(self, key, items, names, more):
+        if len(self.pages) >= 50:
+            self.pages.pop(next(iter(self.pages)))
+        self.pages[key] = ([edge.model_copy() for edge in items], names, more)
+
+
+async def direct(db, project, request, identities, access, *, paused=False, adjacency=None):
     """Limit matching edges over the whole traversal, with one lookahead."""
     keys = {str(request.identity)}
     if request.peer:
         keys.add(str(request.peer))
-    query = matching(project, request, paused=paused)
-    if access.identities is not None:
-        if not keys.issubset(access.identities):
-            raise HTTPException(403, "无权查阅此关系")
-        query = query.where(Decision.source_id.in_(access.identities), Decision.target_id.in_(access.identities))
+    if access.identities is not None and not keys.issubset(access.identities):
+        raise HTTPException(403, "无权查阅此关系")
     basis = await read_basis(db, project, access)
+    if adjacency is not None:
+        adjacency.bind(basis)
     scope = [basis, paused, request.model_dump(mode="json", exclude={"cursor"})]
     offset = int(request.cursor.split("-")[0]) if request.cursor else 0
     if request.cursor and (offset >= request.scan_limit or request.cursor != cursor(scope, offset)):
         raise HTTPException(409, "授权、条件或读取依据已变化，请重新查阅")
     size = min(request.limit, request.scan_limit - offset)
-    rows = (await db.scalars(query.offset(offset).limit(size + 1))).all()
-    status = "complete" if rows else "no_match"
+    # Period and result limits apply after loading this ordered slice of neighbors.
+    key = (request.identity, request.peer, request.category, request.semantic, request.direction, paused, offset, size)
+    if adjacency is not None and key in adjacency.pages:
+        edges, names, more = adjacency.pages[key]
+        items = [edge.model_copy() for edge in edges]
+    else:
+        query = matching(project, request, paused=paused)
+        if access.identities is not None:
+            query = query.where(Decision.source_id.in_(access.identities), Decision.target_id.in_(access.identities))
+        items, names, more = await _neighbors(db, project, query, identities, keys, offset, size)
+        if adjacency is not None:
+            adjacency.remember(key, items, names, more)
+    status = "complete" if items else "no_match"
     continuation = None
-    if len(rows) > size:
-        rows.pop()
+    if more:
         status = "limited" if offset + size == request.scan_limit else "more"
         if status == "more":
             continuation = cursor(scope, offset + size)
+    roles = {key: [item.source, item.target] for key, item in relations().items() if item.category in ("kinship", "social", "organization")}
+    times = {}
+    if request.year_from is not None:
+        times = {str(item.id): common_period([item], request.year_from, request.year_to)[0] for item in items}
+    return DirectRelations(items=items, names=names, roles=roles, status=status, time_status=times,
+                           basis=basis, next_cursor=continuation)
+
+
+async def _neighbors(db, project, query, identities, keys, offset, size):
+    """Only load endpoint labels and bounded relation settings, never source documents."""
+    rows = (await db.scalars(query.offset(offset).limit(size + 1))).all()
+    more = len(rows) > size
+    if more:
+        rows.pop()
     for row in rows:
         keys.update((row["source_id"], row["target_id"]))
-    people = await db.scalars(identities.where(StoryDecision.identity_id.in_(keys)))
-    names = {row["id"]: row["attributes"]["display_name"] for row in people}
-    if names.keys() != keys:
-        raise HTTPException(404, "找不到本项目的关系端点")
-    roles = {key: [item.source, item.target] for key, item in relations().items() if item.category in ("kinship", "social", "organization")}
+    names = await endpoint_names(db, identities, keys)
     items = [StoryRelation.model_validate(row) for row in rows]
     # Keep historical decisions intact. Only established boundaries may prove overlap.
     by_id = {str(item.id): item for item in items}
@@ -109,8 +146,14 @@ async def direct(db, project, request, identities, access, *, paused=False):
         ))
         for key, field in missing:
             setattr(by_id[key], field, None)
-    times = {}
-    if request.year_from is not None:
-        times = {str(item.id): common_period([item], request.year_from, request.year_to)[0] for item in items}
-    return DirectRelations(items=items, names=names, roles=roles, status=status, time_status=times,
-                           basis=basis, next_cursor=continuation)
+    return items, names, more
+
+
+async def endpoint_names(db, identities, keys):
+    """Project only labels for the requested identities."""
+    people = await db.execute(identities.where(StoryDecision.identity_id.in_(keys)).with_only_columns(
+        StoryDecision.identity_id, StoryDecision.receipt["attributes"]["display_name"].as_string()))
+    names = dict(people.all())
+    if names.keys() != keys:
+        raise HTTPException(404, "找不到本项目的关系端点")
+    return names

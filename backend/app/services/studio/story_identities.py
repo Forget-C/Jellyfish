@@ -1,6 +1,7 @@
 """Read and write explicit creator decisions within one project transaction."""
 from collections import defaultdict, deque
-from typing import Protocol
+from contextlib import contextmanager
+from typing import Iterator, Protocol
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -21,7 +22,7 @@ from app.services.studio.story_relations import write_relation
 from app.services.studio.story_reviews import protect_identity
 from app.services.studio.common_neighbors import common_neighbors
 from app.services.studio.relation_paths import shortest_paths
-from app.services.studio.relation_query import RelationAccess, direct
+from app.services.studio.relation_query import LocalAdjacency, RelationAccess, direct
 
 
 class ProjectStoryGraphReader(Protocol):
@@ -49,7 +50,7 @@ class ProjectStoryGraphWriter(Protocol):
     async def save_relation(self, change: RelationWrite) -> StoryRelation: ...
 
 
-class ProjectStoryGraph:
+class _ProjectReader:
     """Use the caller's session and never commit independently."""
 
     def __init__(self, db: AsyncSession, project_id: str):
@@ -67,10 +68,6 @@ class ProjectStoryGraph:
 
     async def paths(self, query: PathQuery, *, access: RelationAccess = RelationAccess()) -> StoryPaths:
         return await shortest_paths(self, query, access)
-
-    async def save_relation(self, change: RelationWrite) -> StoryRelation:
-        await self.project(lock=True)
-        return await write_relation(self.db, self.project_id, change)
 
     async def project(self, *, lock=False):
         """Resolve the existing studio project before accessing any story data."""
@@ -118,6 +115,36 @@ class ProjectStoryGraph:
         if not row:
             raise HTTPException(404, "创作者决定不存在")
         return StoryIdentity.model_validate(row.receipt)
+
+
+class _LocalReader(_ProjectReader):
+    """Task-local adjacency, with no write interface."""
+
+    def __init__(self, db, project_id):
+        super().__init__(db, project_id)
+        self.adjacency = LocalAdjacency()
+
+    async def query_relations(self, query: DirectQuery, *, access: RelationAccess = RelationAccess()) -> DirectRelations:
+        return await direct(self.db, self.project_id, query, self.current_receipts(), access,
+                            adjacency=self.adjacency)
+
+
+class ProjectStoryGraph(_ProjectReader):
+    """Keep writes in the caller's transaction and direct reads uncached by default."""
+
+    @contextmanager
+    def local_reader(self) -> Iterator[ProjectStoryGraphReader]:
+        """Share only authorized adjacency across a batch of related reads."""
+        reader = _LocalReader(self.db, self.project_id)
+        try:
+            yield reader
+        finally:
+            reader.adjacency.pages.clear()
+            reader.adjacency = None
+
+    async def save_relation(self, change: RelationWrite) -> StoryRelation:
+        await self.project(lock=True)
+        return await write_relation(self.db, self.project_id, change)
 
     async def submit(self, change: StoryWrite) -> StoryIdentity:
         """Expand each independent value into a fact with a stable evidence reference."""

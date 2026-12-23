@@ -6,9 +6,8 @@ from uuid import UUID
 
 from fastapi import HTTPException
 
-from app.models import StoryDecision
 from app.schemas.studio.relation_paths import PathPeriod, PathQuery, PathStep, StoryPaths
-from app.services.studio.relation_query import read_basis
+from app.services.studio.relation_query import endpoint_names, read_basis
 from app.services.studio.story_periods import common_period
 
 
@@ -38,10 +37,7 @@ async def shortest_paths(graph, query: PathQuery, access) -> StoryPaths:
     if access.identities is not None and not endpoints.issubset(access.identities):
         raise HTTPException(403, "无权查阅此关系")
     basis = await read_basis(graph.db, graph.project_id, access)
-    people = await graph.db.scalars(graph.current_receipts().where(StoryDecision.identity_id.in_(endpoints)))
-    names = {row["id"]: row["attributes"]["display_name"] for row in people}
-    if names.keys() != endpoints:
-        raise HTTPException(404, "找不到本项目的关系端点")
+    names = await endpoint_names(graph.db, graph.current_receipts(), endpoints)
 
     parents = defaultdict(list)
     start = (query.identity, ())
