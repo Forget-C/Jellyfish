@@ -146,6 +146,9 @@ class ControlledModel:
             if control.get('organization_sources') and 'script_text' in json.loads(messages[1].content):
                 return AIMessage(content=self._respond(messages, **options).content)
             control.setdefault('analysis_calls', []).append(messages[1].content)
+            if os.getenv('CANVAS_BROWSER_ANALYSIS_TIMEOUT') and len(control['analysis_calls']) == 1:
+                from httpx import ReadTimeout
+                raise ReadTimeout('controlled analysis timeout')
             if os.getenv('CANVAS_BROWSER_ANALYSIS_GATE'):
                 deadline = monotonic() + 40
                 while not Path(os.environ['CANVAS_BROWSER_DATABASE']).with_suffix('.ready').exists():
