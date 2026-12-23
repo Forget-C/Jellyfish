@@ -6,7 +6,7 @@ const { api, origin, studio, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'home-access-', port: 19231, apiPort: 18231, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
-  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const page = await device({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const switchUser = (tenant, user, denied = []) => send(controls, { subject: [tenant, user], denied_projects: denied })
@@ -33,7 +33,8 @@ try {
   await send(canvases, { name: '其他成员的清单' })
   const uploaded = await page.request.post(studio + '/files/upload', { multipart: {
     project_id: visible[0], usage_kind: 'upload', source_ref: 'visible',
-    file: { name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('sample') },
+    file: { name: 'sample.png', mimeType: 'image/png', buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwCFgAAAHUASELh2rEAAAAAElFTkSuQmCC', 'base64') },
   } })
   assert.equal(uploaded.status(), 201, await uploaded.text())
   const file = studio + '/files/' + (await uploaded.json()).data.id
@@ -56,7 +57,7 @@ try {
   assert.deepEqual(detail.usages.map(item => item.source_ref), ['visible'])
   assert.ok(!JSON.stringify(detail).includes(hidden[0]))
   await page.locator('.home-project-link').nth(2).waitFor()
-  assert.doesNotMatch(await page.locator('.home-activity-list').first().innerText(), /清单项目[03]/)
+  assert.doesNotMatch((await page.locator('.home-project-link').allTextContents()).join(), /清单项目[03]/)
   const own = await send(canvases + '?q=清单')
   assert.equal(own.pagination.total, 3)
   const rows = (await (await recent).json()).data
@@ -78,11 +79,11 @@ try {
   await page.getByText('清单项目1', { exact: true }).first().waitFor()
   assert.doesNotMatch(await page.locator('body').innerText(), /清单项目[03]/)
   await page.goto(origin + '/assets?tab=actor')
-  const search = page.getByRole('textbox', { name: '搜索演员' })
-  const found = page.waitForResponse(r => new URL(r.url()).searchParams.get('q') === '清单演员1')
+  await page.getByRole('link', { name: '清单演员1', exact: true }).first().waitFor()
+  const search = page.locator('.management-tools input:visible')
   await search.fill('清单演员1')
   await search.press('Enter')
-  assert.equal((await (await found).json()).data.pagination.total, 1)
+  await page.getByText('匹配 1 项', { exact: true }).waitFor()
   await page.getByText('清单演员1', { exact: true }).first().waitFor()
 } finally {
   await cleanup()
