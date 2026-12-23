@@ -2144,3 +2144,32 @@ async def test_classification_sparse_update_keeps_reliable_rows_and_real_gap(cha
     result = (await client.get(task + '/result')).json()['data']['result']
     assert result['classification_progress']['unchanged'] == [{'start': 0, 'end': 3}]
     assert (await client.get(path)).json()['data']['source_classifications'] == rows
+
+
+@pytest.mark.asyncio
+async def test_role_edits_require_same_identity_and_confirmed_links(chapter_task_client):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    text = '青年甲。老年甲。甲。'
+    person = dict(id='a', start=2, end=3, excerpt='甲', source='manual', name='甲', mentioned_only=False,
+                  references=[dict(start=i, end=i + 1, excerpt='甲') for i in (6, 8)])
+    other = dict(person, id='b', references=[])
+    initial = await save_chapter(client, path, json=dict(raw_text=text, source_identities=[person, other]))
+    assert initial.status_code == 200, initial.text
+    young = dict(id='y', start=0, end=3, excerpt='青年甲', name='青年', scope='早年', reason='开场')
+    old = dict(young, id='o', start=4, end=7, excerpt='老年甲', name='老年', scope='晚年')
+    for bad in [dict(old, end=8), dict(old, traits=['手杖']), dict(old, id='y'), dict(old, reason=' ')]:
+        invalid = await client.post(path + '/identity-preview', json=dict(role_changes=dict(edits={'a': [young, bad]})))
+        assert invalid.status_code == 422
+    changes = dict(edits={'a': [young, old]})
+    preview = await client.post(path + '/identity-preview', json=dict(role_changes=changes))
+    assert preview.status_code == 200, preview.text
+    assert not (await client.get(path)).json()['data']['understanding'].get('story_roles')
+    changes['confirmation'] = preview.json()['data']['confirmation']
+    assert (await save_chapter(client, path, json=dict(role_changes=dict(changes, confirmation='old')))).status_code == 409
+    saved = await save_chapter(client, path, json=dict(role_changes=changes))
+    assert saved.status_code == 200, saved.text
+    group = saved.json()['data']['understanding']['story_roles']['a']
+    assert [row['role_id'] for row in group['links']] == ['y', 'o', None]
+    invalid = await client.post(path + '/identity-preview', json=dict(role_changes=dict(edits={'b': [young]})))
+    assert invalid.status_code == 422

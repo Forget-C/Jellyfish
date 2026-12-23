@@ -119,6 +119,12 @@ def relocate(data, before, after):
         return item
 
     result = dict(data)
+    if groups := data.get('story_roles'):
+        result['story_roles'] = {
+            key: dict(roles=[local_fact(role) for role in group['roles']],
+                      links=[dict(local_fact(link), role_id=None) for link in group['links']])
+            for key, group in groups.items()
+        }
     if reading := data.get('identity_reading'):
         result['identity_reading'] = dict(reading, complete=False,
                                           identities=[identity(row) for row in reading['identities']],
