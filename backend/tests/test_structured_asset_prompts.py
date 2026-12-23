@@ -21,7 +21,7 @@ async def asset_db(monkeypatch):
     async def available_file(*, key):
         """使用本地替身验证引用逻辑，不访问对象存储。"""
         return StoredFileInfo(key=key, url="unused")
-    monkeypatch.setattr("app.services.studio.generation.asset_image.prompt_rules.storage.get_file_info", available_file)
+    monkeypatch.setattr("app.core.storage.get_file_info", available_file)
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -31,7 +31,7 @@ async def asset_db(monkeypatch):
     async with access.session() as db:
         db.add(Actor(id="actor", name="小林", age_appearance="约30岁", hair="黑色短发", supplementary_info="左眉疤痕", style=ProjectStyle.real_people_city,
                      references=[{"file_id": "front", "role": "identity"}]))
-        db.add_all([FileItem(id=key, name=key, type=FileType.image, storage_key=key + ".png") for key in ("front", "replacement")])
+        db.add_all([FileItem(id=key, name=key, type=FileType.image, storage_key="files/" + key + ".png") for key in ("front", "replacement")])
         await db.flush()
         db.add_all([
             ActorImage(id=1, actor_id="actor", view_angle=AssetViewAngle.front, file_id="front"),

@@ -12,7 +12,7 @@ from app.core.contracts.asset_prompts import AssetPromptOptions
 from app.models.studio import AssetViewAngle
 from app.schemas.studio.assets import SceneCreate, PropCreate, CostumeCreate
 from app.schemas.studio.cast import ActorCreate, CharacterCreate
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
 from app.schemas.common import ApiResponse, success_response
 from app.services.generation.prompts import AssetImagePromptRenderInput, PromptRendererName, PromptRenderRequest, RenderedPromptSnapshot, prompt_renderer_registry
 
@@ -36,7 +36,7 @@ class DraftAssetPromptRenderBody(AssetPromptOptions):
 
 @router.post("/assets/draft/render", response_model=ApiResponse[RenderedPromptSnapshot], summary="预览未创建对象的图片提示词")
 async def render_draft_asset_image_prompt(
-    body: DraftAssetPromptRenderBody, db: AsyncSession = Depends(get_db),
+    body: DraftAssetPromptRenderBody, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[RenderedPromptSnapshot]:
     from app.services.studio.generation.asset_image.draft_preview import render_draft_preview
     snapshot = await render_draft_preview(db, entity_type=body.asset_type,
@@ -55,7 +55,7 @@ async def render_asset_image_prompt(
     asset_id: str,
     slot_id: int,
     body: AssetImagePromptRenderBody,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[RenderedPromptSnapshot]:
     """按固定资产槽位绑定 Renderer，避免请求体重复声明业务目标。"""
     snapshot = await prompt_renderer_registry.resolve(PromptRendererName.asset_image).render(

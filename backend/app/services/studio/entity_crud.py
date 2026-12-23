@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
-from app.models.studio import Chapter, Project
+from app.models.studio import Chapter, Project, PromptTemplate
 from app.services.common import entity_already_exists, entity_not_found
 from app.services.studio.entity_specs import DEFAULT_VIEW_ANGLES, LINK_MODEL_BY_ENTITY, entity_spec, normalize_entity_type
 from app.services.studio.entity_thumbnails import resolve_thumbnails
@@ -115,6 +115,17 @@ async def list_entities_paginated(
     return payload, total
 
 
+async def _check_template(db: AsyncSession, kind: str, template_id: str | None) -> None:
+    """先核实资产绑定的模板在本租户可用，预览时再按实际视角匹配。"""
+    if template_id is None:
+        return
+    from app.services.studio.image_tasks import asset_prompt_category
+    template = await db.get(PromptTemplate, template_id, with_for_update=True)
+    categories = {asset_prompt_category(relation_type=f"{kind}_image", is_front_view=front) for front in (True, False)}
+    if template is None or template.id != template_id or template.category not in categories:
+        raise HTTPException(400, "所选模板不属于当前资产类别")
+
+
 async def create_entity(
     db: AsyncSession,
     *,
@@ -161,6 +172,7 @@ async def create_entity(
 
     from app.services.studio.resource_references import validate_resource_references
     await validate_resource_references(db, entity_type_norm, link_project_id, data.get("references", []), saving=True)
+    await _check_template(db, entity_type_norm, data.get("prompt_template_id"))
     obj = spec.model(**data)
     db.add(obj)
     await flush_resource(db)
@@ -260,6 +272,7 @@ async def update_entity(
         from app.services.studio.resource_references import validate_resource_references
         await validate_resource_references(db, entity_type_norm, obj.project_id, update_data["references"], saving=True)
 
+    await _check_template(db, entity_type_norm, update_data.get("prompt_template_id"))
     for key, value in update_data.items():
         setattr(obj, key, value)
     await flush_resource(db)

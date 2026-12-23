@@ -14,7 +14,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
+from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import PromptCategory, PromptTemplate
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio.prompts import (
@@ -63,7 +64,7 @@ _PROMPT_CATEGORY_ZH: dict[PromptCategory, tuple[str, str]] = {
     summary="提示词模板列表（分页）",
 )
 async def list_prompt_templates(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
     category: PromptCategory | None = Query(None, description="按类别过滤"),
     q: str | None = Query(None, description="关键字，过滤 name"),
     is_default: bool | None = Query(None, description="过滤是否为默认"),
@@ -101,7 +102,7 @@ async def list_prompt_templates(
 @router.get("/summaries", response_model=ApiResponse[PaginatedData[PromptTemplateSummary]],
             summary="按名称或简介搜索模板摘要")
 async def list_prompt_summaries(
-    db: AsyncSession = Depends(get_db), q: str = Query(""),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"), q: str = Query(""),
     page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100),
 ) -> ApiResponse[PaginatedData[PromptTemplateSummary]]:
     """对名称与简介做字面包含匹配，先稳定分页再交由界面分组。"""
@@ -131,12 +132,19 @@ async def list_prompt_categories() -> ApiResponse[list[PromptCategoryOptionRead]
 )
 async def get_prompt_template(
     template_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[PromptTemplateRead]:
     obj = await db.get(PromptTemplate, template_id)
     if obj is None:
         raise HTTPException(status_code=404, detail=entity_not_found("PromptTemplate"))
     return success_response(PromptTemplateRead.model_validate(obj))
+
+
+async def _template_admin(db: TenantAsyncSession = Depends(get_tenant_db, scope="function")) -> TenantAsyncSession:
+    """成员可读取模板用于创作，仅管理员能维护租户模板和默认选择。"""
+    if not db.access.principal.membership.is_tenant_admin:
+        raise HTTPException(403, "仅租户管理员可管理提示词模板")
+    return db
 
 
 # ---------- 创建 ----------
@@ -149,7 +157,7 @@ async def get_prompt_template(
 )
 async def create_prompt_template(
     body: PromptTemplateCreate,
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: AsyncSession = Depends(_template_admin, scope="function"),
 ) -> ApiResponse[PromptTemplateRead]:
     obj = await create_template(db, body)
     return created_response(PromptTemplateRead.model_validate(obj))
@@ -166,7 +174,7 @@ async def create_prompt_template(
 async def update_prompt_template(
     template_id: str,
     body: PromptTemplateUpdate,
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: AsyncSession = Depends(_template_admin, scope="function"),
 ) -> ApiResponse[PromptTemplateRead]:
     obj = await apply_template_changes(db, template_id, body.model_dump(exclude_unset=True))
     return success_response(PromptTemplateRead.model_validate(obj))
@@ -181,7 +189,7 @@ async def update_prompt_template(
 )
 async def delete_prompt_template(
     template_id: str,
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: AsyncSession = Depends(_template_admin, scope="function"),
 ) -> ApiResponse[None]:
     obj = await editable_template(db, template_id)
     if obj.is_system:

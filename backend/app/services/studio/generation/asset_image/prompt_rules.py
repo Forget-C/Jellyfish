@@ -2,7 +2,6 @@
 
 from fastapi import HTTPException
 
-from app.core import storage
 from app.core.contracts.asset_prompts import AssetPromptReference
 from app.models.studio import FileItem, FileType
 
@@ -58,7 +57,7 @@ async def resolve_prompt_references(db, references: list[AssetPromptReference]) 
         if file is None or file.type != FileType.image or not file.storage_key:
             raise HTTPException(status_code=400, detail=f"参考图不可用：{file_id}")
         try:
-            await storage.storage_backend.get_file_info(key=file.storage_key)
+            await db.access.storage.get_file_info(key=file.storage_key)
         except Exception as error:
             raise HTTPException(status_code=400, detail=f"参考图文件无法访问：{file_id}") from error
     instructions = [

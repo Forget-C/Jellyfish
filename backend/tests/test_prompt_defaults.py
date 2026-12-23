@@ -8,7 +8,10 @@ import httpx
 import pytest
 from fastapi import Request
 
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
+from app.api.permissions import get_permission_policy
+from app.core.identity import SingleUserIdentityProvider
+from app.core.tenant_access import TenantAccess
 from app.main import app
 from app.models.task import Task
 from app.scripts.seed_system_data import _execute_seed
@@ -67,8 +70,11 @@ async def test_seeded_template_reaches_image_provider(baseline_client, image_sto
     await data(client.post(LLM + '/models', json={'id': model, 'name': 'image-' + model,
         'category': 'image', 'provider_id': model}), 201)
 
+    received = []
+
     def record(request):
         prompt = json.loads(request.content)['prompt'].encode()
+        received.append(prompt.decode())
         return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(prompt).decode()}]})
 
     async def slot(kind, angle, **fields):
@@ -169,14 +175,18 @@ async def test_seeded_template_reaches_image_provider(baseline_client, image_sto
                 assert response.status_code == 200 and response.content == prompt.encode()
         finally:
             worker.text_pool.shutdown(wait=True)
+    assert sorted(received) == sorted(prompt for _, prompt in jobs)
 
 async def overlapping_switches(client, sessions, path, first, last):
     """Hold the first API transaction open until a second request has its own connection."""
     holding, competing = asyncio.Event(), asyncio.Event()
 
+    access = TenantAccess(await SingleUserIdentityProvider().current(), sessions.kw["bind"],
+                          policy=get_permission_policy())
+
     async def separate_transactions(request: Request):
-        async with sessions.begin() as session:
-            await session.connection()
+        async with access.sessions().begin() as session:
+            await session.get(Task, "connection-probe")
             if request.headers['switch-order'] == 'last':
                 competing.set()
             yield session
@@ -189,9 +199,9 @@ async def overlapping_switches(client, sessions, path, first, last):
             await asyncio.wait_for(holding.wait(), timeout=5)
         return await client.patch(path + '/' + row['id'], json={'is_default': True}, headers={'switch-order': order})
 
-    app.dependency_overrides[get_db] = separate_transactions
+    app.dependency_overrides[get_tenant_db] = separate_transactions
     try:
         responses = await asyncio.gather(switch(first, 'first'), switch(last, 'last'))
         assert [r.status_code for r in responses] == [200, 200]
     finally:
-        del app.dependency_overrides[get_db]
+        del app.dependency_overrides[get_tenant_db]

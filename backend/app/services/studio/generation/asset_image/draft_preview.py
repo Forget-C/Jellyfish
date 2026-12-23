@@ -1,12 +1,13 @@
 """不落库的对象草稿生成预览。"""
 
 from types import SimpleNamespace
+from uuid import uuid4
 
 from fastapi import HTTPException
-from uuid import uuid4
 
 from app.core.contracts.asset_prompts import AssetPromptReference
 from app.core.contracts.media import ImageMediaInput, MediaReference
+from app.services.studio.asset_access import require_asset_scope
 from app.services.generation.prompts.types import PromptRendererName, RenderedPromptSnapshot
 from app.services.studio.entity_specs import entity_spec
 from app.services.studio.resource_references import validate_resource_references
@@ -20,7 +21,10 @@ async def render_draft_preview(db, *, entity_type, resource, view_angle, options
     values = spec.create_model.model_validate(resource).model_dump(exclude={"chapter_id", "adopt_reference"})
     asset = spec.model(**values)
     saved = await db.get(spec.model, asset.id)
+    await require_asset_scope(db, saved.project_id if saved is not None else asset.project_id, "read")
     if saved is not None:
+        if saved.id != asset.id or ("project_id" in resource and saved.project_id != asset.project_id):
+            raise HTTPException(400, "预览对象与项目不匹配")
         # 草稿覆盖事实，模板依据仍与正式提交保持一致。
         if not saved.details_editable and saved.origin != "created":
             # 名称可在草稿中编辑；其余事实来自保存值，且预览不得修改 ORM 对象。
