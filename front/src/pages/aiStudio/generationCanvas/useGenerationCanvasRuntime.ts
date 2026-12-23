@@ -24,7 +24,7 @@ type Pending = { cardId: string; command: CanvasRunSubmit }
 
 /** Runtime is an observation projection, never an editable CanvasDocument. Unknown
  * submission outcomes keep the exact durable command until its receipt is known. */
-export function useGenerationCanvasRuntime(projectId: string, canvasId: string | null, save: () => Promise<boolean>, canEdit: () => boolean, savedRevision?: number) {
+export function useGenerationCanvasRuntime(projectId: string, canvasId: string | null, save: () => Promise<boolean>, canEdit: () => boolean, savedRevision?: number, takeover = 0) {
   const uiText = useUiText()
   const scope = `${projectId}:${canvasId}`, key = canvasDraftKey(projectId, canvasId ?? '', 'run')
   const [snapshot, setSnapshot] = useState<RuntimeSnapshot>(empty)
@@ -101,7 +101,7 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
       },
     })
     return () => { stream.close(); if (s === state.current) state.current = { ...s, scope: '' } }
-  }, [uiText, scope, canvasId, key, projectId, refreshSnapshot])
+  }, [uiText, scope, canvasId, key, projectId, refreshSnapshot, takeover])
   // Ordinary saves can invalidate outputs without producing task events.
   useEffect(() => { if (savedRevision !== undefined) refreshSnapshot() }, [savedRevision, refreshSnapshot])
   const invalidate = (previewWasOpen = false) => {

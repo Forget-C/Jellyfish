@@ -1,13 +1,16 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath, withFixedSource } from './storyboard-canvas-fixture.mjs'
 
 // 从实际场次画布重开单用户版本的暂存，观察公开 API 的请求与正式修订。
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 'canvas-owner-', port: 19258, apiPort: 18258, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
-  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const page = await context.newPage()
   page.setDefaultTimeout(10000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
@@ -29,6 +32,51 @@ try {
     await page.goto(url)
     await page.getByRole('button', { name: '保存画布', exact: true }).waitFor({state: 'attached'})
   }
+  await enter('admin')
+  // 同一浏览器中方案的服务端凭据与画布的本机编辑锁互不抢占。
+  const chapter = canvas.scene.chapter_id
+  const draft = crypto.randomUUID()
+  const path = studio + '/chapters/' + chapter + '/storyboard-drafts/' + draft
+  await send(path + '?project_id=canvas-project', {
+    revision: 0, stage: 'division', scenes: [],
+    source_version: createHash('sha256').update('测试场次的固定原文。').digest('hex'),
+  }, 'PUT')
+  const tab = async target => {
+    const next = await page.context().newPage()
+    next.setDefaultTimeout(10000)
+    await next.goto(target)
+    return next
+  }
+  const draftUrl = origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter + '&draft=' + draft + '&step=division'
+  const plan = await tab(draftUrl)
+  const planInput = plan.getByLabel('画布名称', { exact: true })
+  await planInput.and(plan.locator(':enabled')).waitFor()
+  const second = await tab(url)
+  const take = second.getByRole('button', { name: '取得编辑权' })
+  await take.waitFor()
+  const checks = []
+  second.on('request', request => checks.push(request.url()))
+  await take.click()
+  await page.getByText('此画布当前只读', { exact: true }).waitFor()
+  await take.waitFor({ state: 'hidden' })
+  assert.ok(checks.some(url => url.endsWith('/users/me')), '画布接管须重新确认主体')
+  assert.ok(await planInput.isEnabled())
+  const viewer = await tab(draftUrl)
+  const takeover = viewer.getByRole('button', { name: '接管编辑', exact: true })
+  await takeover.waitFor()
+  const planChecks = []
+  viewer.on('request', request => planChecks.push(request.url()))
+  await takeover.click()
+  await planInput.and(plan.locator(':disabled')).waitFor()
+  assert.ok(planChecks.some(url => url.endsWith('/users/me')), '方案接管须重新确认主体')
+  const newName = viewer.getByLabel('画布名称', { exact: true })
+  await newName.fill('接管新名称')
+  await newName.press('Enter')
+  await viewer.getByText('已保存', { exact: true }).waitFor()
+  assert.ok(await second.getByRole('button', { name: '保存画布', exact: true }).isEnabled())
+  await viewer.close()
+  await second.close()
+  await plan.close()
   await enter('admin')
   await page.evaluate(({ key, saved }) => localStorage.setItem(key, JSON.stringify(saved)), { key, saved })
   await enter('other')

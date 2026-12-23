@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from uuid import UUID
+from json import dumps
+from uuid import UUID, uuid5
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import func, select
@@ -278,11 +279,17 @@ async def delete_chapter_canvas(chapter_id: str, project_id: str, canvas_id: str
     return empty_response()
 
 
+def _editor_window(db: TenantAsyncSession, window: UUID) -> UUID:
+    """用受信主体区分同一窗口的不同使用人，升级前未绑定的凭据须重新接管。"""
+    principal = db.access.principal
+    return uuid5(window, dumps([principal.membership.tenant_id, principal.user.user_id]))
+
+
 def editing_db(action: Action):
     """把已核权的窗口身份交给持有草稿行锁的写入服务。"""
     async def window(x_storyboard_window: UUID | None = Header(default=None),
                      db: TenantAsyncSession = Depends(workbench_db(action, detail=True), scope="function")) -> TenantAsyncSession:
-        db.info['storyboard_window'] = x_storyboard_window.hex if x_storyboard_window else None
+        db.info['storyboard_window'] = _editor_window(db, x_storyboard_window).hex if x_storyboard_window else None
         return db
 
     return window
@@ -304,7 +311,8 @@ async def storyboard_editor(chapter_id: str, project_id: str, draft_id: UUID, bo
     chapter = await require_chapter(db, chapter_id, "read" if checking else "update", lock=not checking)
     if chapter.project_id != project_id:
         raise HTTPException(404, "未找到该章节")
-    result = await storyboard_generation.editor_access(db, project_id, chapter_id, draft_id, x_storyboard_window, body)
+    window = _editor_window(db, x_storyboard_window)
+    result = await storyboard_generation.editor_access(db, project_id, chapter_id, draft_id, window, body)
     if checking and result.editable and not await allows_chapter(db, chapter, "update"):
         result.editable = False
     return success_response(result)

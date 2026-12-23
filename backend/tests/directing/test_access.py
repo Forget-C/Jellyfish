@@ -115,6 +115,12 @@ async def test_storyboard_reader_can_check_but_not_take_or_abandon(tmp_path):
         editor = path + "/editor" + query
         abandonment = path + "/abandonment" + query
         impact = (await client.get(abandonment, headers=first)).json()["data"]
+        # 同浏览器换人，旧窗口号不可作为新成员的编辑凭据。
+        team.user = "colleague"
+        check = await client.post(editor, json={"action": "check"}, headers=first)
+        assert not check.json()["data"]["editable"]
+        assert (await client.post(abandonment, json=impact, headers=first)).status_code == 409
+        team.user = "creator"
         team.access = ProjectAccess.READ
         check = await client.post(editor, json={"action": "check"}, headers=second)
         assert check.status_code == 200, check.text

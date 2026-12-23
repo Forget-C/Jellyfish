@@ -2,6 +2,7 @@ import { Alert, Button } from 'antd'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, StudioChaptersService, type DeliveryRequest, type DraftRead, type EditorAccess, type EditorCommand } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
+import { loadCurrentUser, useIdentityStore } from '../../../../../store/useCurrentUser'
 import { useUiText } from '../../../../../uiText'
 import { storyboardWriteRejected, xStoryboardWindow } from '../../../directing/storyboardWindow'
 
@@ -10,12 +11,14 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
   draft: DraftRead | undefined, update: (value: DraftRead) => void) {
   const uiText = useUiText()
   const [access, setAccess] = useState<EditorAccess>()
-  const key = 'storyboard-delivery:' + JSON.stringify([projectId, chapterId, draftId])
+  const user = useIdentityStore(state => state.user)
+  const key = user ? 'storyboard-delivery:' + JSON.stringify([user.tenant_id, user.user_id, projectId, chapterId, draftId]) : ''
   const [posting, setPosting] = useState<string>()
   const [unknown, setUnknown] = useState<{ key: string; body: DeliveryRequest }>()
   const checking = unknown?.key === key ? unknown.body : undefined
   useEffect(() => {
     try {
+      if (!key) return
       const stored = sessionStorage.getItem(key)
       if (stored) setUnknown({ key, body: JSON.parse(stored) })
     } catch { /* 存储不可用时仍可从服务端恢复已受理的请求。 */ }
@@ -32,7 +35,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
   const latestDraft = useRef(draft)
   latestDraft.current = draft
   const deliver = async (requestBody: DeliveryRequest) => {
-    if (!draftId || !draft || checking || posting === key || accepted) return
+    if (!key || !access?.editable || !draftId || !draft || checking || posting === key || accepted) return
     setPosting(key)
     try { sessionStorage.setItem(key, JSON.stringify(requestBody)) } catch { /* 不阻断提交。 */ }
     try {
@@ -64,7 +67,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
     setAccess(undefined)
     setLost(false)
     setError('')
-    if (!active || !draftId) return
+    if (!active || !draftId || !key) return
     const scope = { projectId, chapterId, draftId }
     const request = (requestBody: EditorCommand) => StudioChaptersService.storyboardEditor({
       ...scope, xStoryboardWindow, requestBody,
@@ -92,6 +95,10 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
           const { data } = await StudioChaptersService.storyboardDraft(scope)
           if (!disposed && data && (!data.delivering || data.verifying_delivery !== latestDraft.current.verifying_delivery)) update(data)
           return
+        }
+        if (action === 'take') {
+          const actor = await loadCurrentUser(true)
+          if (disposed || !actor || actor.tenant_id !== user?.tenant_id || actor.user_id !== user?.user_id) return
         }
         const { data } = await request({ action, epoch: current?.epoch })
         if (disposed || !data) return
@@ -137,7 +144,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
       clearTimeout(timer)
       if (current?.editable && !latestDraft.current?.delivering && !pendingCheck.current) void request({ action: 'release', epoch: current.epoch }).catch(() => {})
     }
-  }, [active, projectId, chapterId, draftId, accepted, checking, update, clear])
+  }, [active, projectId, chapterId, draftId, accepted, checking, update, clear, key, user?.tenant_id, user?.user_id])
 
   const verifying = !!checking || !!draft?.verifying_delivery
   const delivering = posting === key || accepted || verifying
@@ -148,7 +155,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
     const timer = setTimeout(() => setShowProgress(true), 900)
     return () => clearTimeout(timer)
   }, [draft?.id, delivering])
-  const readOnly = !!active && (!access?.editable || delivering)
+  const readOnly = !!active && (!key || !access?.editable || delivering)
   const canTake = active && !delivering && access && !access.editable
   const failed = !delivering && draft?.delivery_failed && !draft.expired_reference_ids?.length
   const status = verifying ? uiText("正在确认画布创建结果") : delivering && showProgress ? uiText("正在创建画布…")
