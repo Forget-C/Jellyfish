@@ -67,7 +67,34 @@ def _locate(inputs, ids, item, span):
     return _check_scope_and_disclosure(row, span, inputs.identities)
 
 
+def competing_participants(row, identities):
+    """跨角色的场景总述只能证明在场。没有进一步定位时，不能从多方中挑出某人或一组。"""
+    if row.get('explanation_ids') or row['origin'] != '模型推断':
+        return False
+    support = [cite for cite in row['evidence'] if not cite.get('purpose')]
+    if not support or any(cite.get('condition') for cite in support):
+        return False
+    people = [person for person in identities if (person.get('attributes') or {}).get('kind') == 'person']
+    if not set(row['targets']) <= {person['id'] for person in people}:
+        return False
+    for cite in support:
+        participants = set()
+        for person in people:
+            stages = [role['id'] for role in person.get('roles', [])
+                      if cite['start'] <= role['start'] and role['end'] <= cite['end']]
+            if stages:
+                participants.update((person['id'], stage) for stage in stages)
+            elif cite['start'] <= person['start'] and person['end'] <= cite['end']:
+                participants.add((person['id'], None))
+        # 两方之间有明确语序的动作可作为上下文。多方竞争需要更具体的出处或解释。
+        if len(participants) <= max(2, len(row['targets'])):
+            return False
+    return True
+
+
 def _check_scope_and_disclosure(row, span, identities):
+    if row['certainty'] == '已确定' and competing_participants(row, identities):
+        row['certainty'] = '有倾向'
     if row['scope'] == '群体本身':
         # 目标数量已经过校验，单个已知人物也不能替代群体。
         target = next(candidate for candidate in identities if candidate['id'] == row['targets'][0])

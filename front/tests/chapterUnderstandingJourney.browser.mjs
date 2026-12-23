@@ -156,12 +156,15 @@ try {
     assert.equal(chapter.understanding.identity_reading.rounds_used, 0)
     assert.deepEqual(chapter.understanding.references.map(row => [raw.slice(row.start, row.end), row.targets.map(t => names.get(t))]),
       references.map(row => [row.excerpt, row.targets.map(i => identities[i].name)]))
+    assert.deepEqual(chapter.understanding.references.slice(0, 4).map(row => [row.start, row.certainty]),
+      [36, 39, 41, 46].map(start => [start, '有倾向']))
+    assert.deepEqual(chapter.understanding.references.slice(4).map(row => row.certainty), Array(4).fill('已确定'))
     await open()
     await button('故事理解').click()
     if (!index) {
       // 用实际分析得到的两个代词核对批量调整，撤销后再保存独立确认。
       await button('待核对').click()
-      for (const text of ['他 · 林渡', '他 · 林宁']) {
+      for (const text of ['他 · 有倾向·林渡', '他 · 有倾向·林宁']) {
         const row = page.locator('section.chapter-classification').filter({
           has: page.locator('blockquote').filter({ hasText: text }),
         })
