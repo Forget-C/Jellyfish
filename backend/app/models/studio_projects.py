@@ -278,7 +278,10 @@ class ChapterSaveReceipt(Base, TimestampMixin):
     tenant_id: Mapped[str | None] = mapped_column(String(64))
     initiator_user_id: Mapped[str | None] = mapped_column(String(64))
 
-    request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    __table_args__ = (UniqueConstraint("tenant_id", "request_id", name="uq_chapter_save_request"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(64))
     chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey('chapters.id', ondelete='CASCADE'))
     fingerprint: Mapped[str] = mapped_column(String(64))
     result: Mapped[dict] = mapped_column(JSON)

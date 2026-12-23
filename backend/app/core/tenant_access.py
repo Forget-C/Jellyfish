@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from sqlalchemy import Column, Table, TextClause, event, inspect, literal
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql import visitors
 from sqlalchemy.sql.elements import ColumnClause
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -42,7 +43,7 @@ class TenantAsyncSession(AsyncSession):
         self._access = access
 
     @property
-    def access(self) -> DataAccess:
+    def access(self) -> TenantAccess:
         """仅共享不可变范围，不能并行共享活动事务。"""
         return self._access
 
@@ -143,3 +144,24 @@ class TenantAccess:
     def session(self) -> TenantAsyncSession:
         """与现有业务使用相同的手动刷新和事务约定。"""
         return TenantAsyncSession(self, self._engine)
+
+
+def request_initiator(db: AsyncSession) -> str | None:
+    """保存及制作回执的原用户。过渡期未接入的会话不能认领已有用户的请求。"""
+    if isinstance(db, TenantAsyncSession):
+        return db.access.principal.user.user_id
+    return None
+
+
+async def flush_request(db: AsyncSession, request, conflict: Exception) -> None:
+    """不同父级的请求可同时通过查重。仅转换请求唯一键冲突，整笔业务写入交由调用方回滚。"""
+    db.add(request)
+    try:
+        await db.flush()
+    except IntegrityError as error:
+        detail = str(error.orig)
+        table = request.__tablename__
+        if ("uq_chapter_save_request" in detail or "uq_directing_request" in detail
+                or f"UNIQUE constraint failed: {table}.tenant_id, {table}.request_id" in detail):
+            raise conflict from error
+        raise

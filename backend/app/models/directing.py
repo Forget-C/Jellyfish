@@ -192,10 +192,11 @@ class DirectingAction(Base, TimestampMixin):
     displayed_label: Mapped[str] = mapped_column(String(128), nullable=False)
     unit_id: Mapped[str] = mapped_column(String(64), nullable=False)
     review_revision_id: Mapped[str | None] = mapped_column(ForeignKey("directing_revisions.id", ondelete="RESTRICT"))
-    request_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    request_id: Mapped[str | None] = mapped_column(String(64))
     task_id: Mapped[str | None] = mapped_column(ForeignKey("tasks.id", ondelete="RESTRICT"), unique=True)
 
     __table_args__ = (
+        UniqueConstraint("tenant_id", "request_id", name="uq_directing_request"),
         CheckConstraint("action IN ('compile','execute')", name="ck_directing_action_kind"),
     )
 
