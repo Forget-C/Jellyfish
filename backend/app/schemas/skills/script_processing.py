@@ -50,6 +50,22 @@ class ScriptOptimizationResult(BaseModel):
     change_summary: str = Field(..., description="改动摘要（只围绕 issues）")
 
 
+class CheckedRepair(ScriptOptimizationResult):
+    """仅 Worker 可赋予拒绝状态。被拒正文与可应用结果互斥。"""
+
+    rejected_text: str | None = None
+    rejection_reason: Literal["outside_selection"] | None = None
+
+
+class RejectedRepairRead(BaseModel):
+    """原任务发起者可读取的只读对照。"""
+
+    source_text: str
+    rejected_text: str
+    rejection_reason: Literal["outside_selection"]
+    applicable: Literal[False] = False
+
+
 class ScriptSimplificationResult(BaseModel):
     """剧本精简输出：在保留剧情主体与连续性的前提下压缩篇幅。"""
 

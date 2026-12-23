@@ -252,8 +252,19 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
     assert extra.status_code == 201, extra.text
     await execute_chapter_tasks(sessions, monkeypatch, {"optimized_script_text": "灯已熄灭。天晴了。", "change_summary": "越界改文"})
     invalid_id = extra.json()["data"]["task_id"]
-    failed = (await client.get(f"/api/v1/film/tasks/{invalid_id}/result")).json()["data"]
-    assert failed["status"] == "failed" and failed["result"] is None
+    rejected = (await client.get(f"/api/v1/film/tasks/{invalid_id}/result")).json()["data"]
+    assert rejected["status"] == "succeeded"
+    assert rejected["result"] == {"rejection_reason": "outside_selection", "applicable": False}
+    comparison = await client.get(f"{repair_path}/{invalid_id}/rejection",
+                                  params={"project_id": "project", "chapter_id": "chapter"},
+                                  headers={"request-id": "out-of-scope"})
+    if chapter_id:
+        assert comparison.json()["data"] == {
+            "source_text": text, "rejected_text": "灯已熄灭。天晴了。",
+            "rejection_reason": "outside_selection", "applicable": False,
+        }
+    else:
+        assert comparison.status_code == 404
 
 
 @pytest.mark.asyncio
