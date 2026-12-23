@@ -80,6 +80,12 @@ def _check_scope_and_disclosure(row, span, identities):
             return None, 'duplicate_source'
     if any(group != 1 for group in groups.values()) and (row['concealed'] or span in groups):
         return None, 'invalid_reference_or_evidence'
+    # 独立组可能单独保留，每组都要有本层视角依据，不能仅凭外层姓名确定我或你。
+    if row['excerpt'] in ('我', '你') and row['certainty'] == '已确定':
+        contextual = {e.get('group', 1) for e in (row['evidence'][:-1] if row['concealed'] else row['evidence'])
+                      if e.get('condition') and not e.get('purpose') and _span(e) != span}
+        if set(groups.values()) - contextual:
+            row['certainty'] = '有倾向'
     if row['concealed']:
         support, restriction = row['evidence'][:-1], row['evidence'][-1]
         if row['certainty'] != '已确定' or restriction in support or not any(_span(e) != span for e in support):
