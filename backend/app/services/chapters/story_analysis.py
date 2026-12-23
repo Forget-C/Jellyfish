@@ -85,7 +85,10 @@ def _details(inputs, item, span):
             raise ValueError('陈述字段不符')
         statement = dict(words, **local(dict(start=words['start'], excerpt=words['excerpt'])))
         if 'intent_basis' in words:
-            statement['intent_basis'] = local(words['intent_basis'])
+            basis = local(words['intent_basis'])
+            if covered(basis, [(statement['start'], statement['end'])]):
+                raise ValueError('话语性质须有独立依据')
+            statement['intent_basis'] = basis
         details['statement'] = statement
     if 'steps' in item:
         if not isinstance(item['steps'], list):

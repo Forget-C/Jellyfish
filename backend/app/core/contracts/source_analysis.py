@@ -197,8 +197,7 @@ class LocatedStatement(ActionQuote):
     @model_validator(mode='after')
     def check_intent(self):
         """失实不能推出蓄意欺骗。"""
-        if (bool(self.intent) != bool(self.intent_basis)
-                or self.intent_basis and self.start <= self.intent_basis.start and self.intent_basis.end <= self.end):
+        if bool(self.intent) != bool(self.intent_basis):
             raise ValueError('话语性质须有独立依据')
         return self
 
