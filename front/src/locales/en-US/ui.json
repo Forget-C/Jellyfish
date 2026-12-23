@@ -6434,5 +6434,11 @@
   "返回正式关系": "Return to formal relationships",
   "查阅暂停关系": "View suspended relationships",
   "暂停关系仅供核对，请检查关系事实及两端身份成立依据。": "Suspended relationships are for review only. Check the relationship and the evidence for each identity.",
-  "原始设定": "Original setting"
+  "原始设定": "Original setting",
+  "依据待复核": "Evidence needs review",
+  "已更新出处": "Source updated",
+  "本项缺少完整支持或存在反证，已暂停采用。原确认保留。": "This fact lacks complete support or has counterevidence. Use is suspended and the original confirmation is retained.",
+  "已撤回": "Withdrawn",
+  "补回此项出处": "Restore source for this fact",
+  "撤回此项出处": "Withdraw source for this fact"
 }

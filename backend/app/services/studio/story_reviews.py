@@ -3,6 +3,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.orm import aliased
 
+from app.models.story_evidence import StoryPending
 from app.models import StoryRelationDecision, StoryReview as Review
 
 
@@ -14,6 +15,17 @@ def guards(project):
         ~select(newer.sequence).where(newer.project_id == project, newer.fact_id == Review.fact_id,
                                       newer.sequence > Review.sequence).exists(),
     )
+
+
+def unsupported_relation(project):
+    """Only an unsupported identity itself suspends incident edges."""
+    edge = StoryRelationDecision
+    return select(StoryPending).where(StoryPending.project_id == project, or_(
+        (StoryPending.kind == "relation") & (StoryPending.subject_id == edge.relation_id)
+        & StoryPending.field.not_in(("start_year", "end_year")),
+        (StoryPending.kind == "identity") & (StoryPending.field == "identity")
+        & or_(StoryPending.subject_id == edge.source_id, StoryPending.subject_id == edge.target_id),
+    )).exists()
 
 
 def blocked_relation(project):
@@ -42,7 +54,8 @@ async def protect_relation(db, project, change):
                     (edge.source_id == b) & (edge.target_id == a))
     newer = aliased(edge)
     query = select(edge).where(
-        edge.project_id == project, blocked_relation(project),
+        edge.project_id == project,
+        or_(blocked_relation(project), (edge.relation_id != str(change.relation_id)) & unsupported_relation(project)),
         ~select(newer.revision).where(newer.project_id == project, newer.relation_id == edge.relation_id,
                                       newer.revision > edge.revision).exists(),
         or_(edge.relation_id == str(change.relation_id),
@@ -57,4 +70,4 @@ async def protect_relation(db, project, change):
                 continue
             if change.condition and prior.receipt.get("condition") and change.condition != prior.receipt["condition"]:
                 continue
-        raise HTTPException(409, "存在未解决的反证或排除，请先核对原决定")
+        raise HTTPException(409, "存在待复核的依据、反证或排除，请先核对原决定")

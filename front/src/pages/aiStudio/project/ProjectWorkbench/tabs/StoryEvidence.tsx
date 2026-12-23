@@ -31,6 +31,7 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
   const [opened, setOpened] = useState(false)
   const [report, setReport] = useState<EvidenceReport>()
   const [change, setChange] = useState(() => draft(''))
+  const [sourceReceipt, setSourceReceipt] = useState('')
   const [saved, setSaved] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -60,6 +61,23 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
   function source(index: number, patch: Partial<DecisionRef>) {
     edit({ sources: change.sources.map((item, i) => i === index ? { ...item, ...patch } : item) })
   }
+  async function toggleSource(source: DecisionRef, withdrawn: boolean) {
+    if (!fact || busy) return
+    setBusy(true)
+    setSourceReceipt('')
+    try {
+      const request_id = crypto.randomUUID()
+      const { data } = await api.changeStorySource({ ...target, requestBody: {
+        request_id, source, withdrawn, fact_id: fact.id, expected_count: fact.changes?.length ?? 0,
+      } })
+      if (data?.request_id !== request_id || data.fact_id !== fact.id) throw new Error(t('未收到保存回执'))
+      setSourceReceipt(request_id)
+      reload(n => n + 1)
+      reviewed?.()
+    } catch (reason) {
+      setError(apiErrorMessage(reason))
+    } finally { setBusy(false) }
+  }
   async function save() {
     if (!fact || busy || change.sources.some(item => !item.request_id)) return false
     setBusy(true)
@@ -68,6 +86,7 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
       if (data?.request_id !== change.request_id || data.fact_id !== fact.id) throw new Error(t('未收到保存回执'))
       setChange(draft(fact.id))
       setSaved(data.request_id)
+      reviewed?.()
       reload(value => value + 1)
       return true
     } catch (reason) {
@@ -79,10 +98,10 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
   const value = (item: StoryFact) => item.field === 'semantic' ? t(roles[item.value ?? '']?.[0] ?? item.value ?? '')
     : item.value ?? t('待定')
   const label = (item: StoryFact) => t(fields[item.field] ?? definitions[item.field]?.label ?? item.field)
-  const status = (item: StoryFact) => [
+  const status = (item: StoryFact & { pending?: boolean }) => [
     item.origin === 'manual' ? t('人工设定') : item.origin,
     item.confirmation === 'confirmed' ? t('已确认') : item.confirmation,
-    item.validity === 'valid' ? t('依据有效') : item.validity,
+    item.pending ? t('依据待复核') : item.validity === 'valid' ? t('依据有效') : item.validity,
     t(statements[item.statement ?? 'affirmed']),
   ].join(' · ')
   const direction = (stance: string) => stance === 'support' ? t('支持') : t('反证')
@@ -90,9 +109,9 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
     <summary>{t(kind === 'identity' ? '身份事实依据' : '关系事实依据')}</summary>
     <fieldset disabled={busy}>
       {report && <label>{t('核对事实')}<select aria-label={t('核对事实')} value={change.fact_id} disabled={dirty || reviewing}
-        onChange={e => { setSaved(''); setChange(draft(e.target.value)) }}>
+        onChange={e => { setSaved(''); setSourceReceipt(''); setChange(draft(e.target.value)) }}>
         {!fact && <option value={change.fact_id}>{t('原事实已变化')}</option>}
-        {report.items.map(item => <option key={item.id} value={item.id}>{label(item)} · {value(item)}</option>)}
+        {report.items.map(item => <option key={item.id} value={item.id}>{label(item)} · {value(item)}{item.pending && ' · ' + t('依据待复核')}</option>)}
       </select></label>}
       {report?.distinctions?.map(item => <div key={item.request_id}>
         {t('已明确区分身份')} · {item.subject_id === subject.id ? item.peer_id : item.subject_id} · {item.reason}
@@ -103,13 +122,19 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
       {fact && <>
         <div>{value(fact)} · {kind === 'identity' ? t('项目设定') : fact.scope}<AliasContext value={fact.condition} /></div>
         <small>{status(fact)}</small>
+        {sourceReceipt && <small role="status">{t('已更新出处')} · {sourceReceipt}</small>}
+        {fact.pending && <Alert type="warning" message={t('本项缺少完整支持或存在反证，已暂停采用。原确认保留。')} />}
         {fact.groups.map(group => <div key={group.sources[0].kind + group.sources[0].request_id}>
           <strong>{direction(group.stance)} · {t(group.sources.length > 1 ? '须合读' : '独立成立')}</strong>
           {group.sources.map(ref => {
             const original = report?.decisions.find(item => item.request_id === ref.request_id &&
               ('facts' in item ? 'identity' : 'relation') === ref.kind)
+            const withdrawn = fact.withdrawn?.some(item => item.kind === ref.kind && item.request_id === ref.request_id)
             return <details key={ref.kind + ref.request_id}>
-              <summary className="story-source">{ref.request_id}</summary>
+              <summary className="story-source">{ref.request_id}{withdrawn && ' · ' + t('已撤回')}</summary>
+              <Button disabled={dirty || reviewing} onClick={() => void toggleSource(ref, !withdrawn)}>
+                {t(withdrawn ? '补回此项出处' : '撤回此项出处')}
+              </Button>
               {original && ('facts' in original ? original.facts.map(item =>
                 <div key={item.id}>{label(item)} · {value(item)}<AliasContext value={item.condition} /></div>)
                 : <div>{original.evidence} · {original.scope} · {original.term} · {original.kinship_type}</div>)}

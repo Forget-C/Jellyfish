@@ -49,11 +49,34 @@ class EvidenceGroup(BaseModel):
     sources: list[DecisionRef]
 
 
+class SourceWrite(BaseModel):
+    """Change a citation only while the same fact and source history are current."""
+
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+    fact_id: UUID
+    source: DecisionRef
+    withdrawn: bool = Field(strict=True)
+    expected_count: int = Field(strict=True, ge=0)
+
+
+class SourceReceipt(SourceWrite):
+    """Snapshot of the outcome, including any existing review guard."""
+
+    kind: Subject
+    subject_id: UUID
+    pending: bool
+    blocked: bool
+
+
 class EvidenceFact(StoryFact):
     """A single value with its original and supplementary groups."""
 
     scope: str
     groups: list[EvidenceGroup]
+    changes: list[SourceReceipt] = Field(default_factory=list)
+    withdrawn: list[DecisionRef] = Field(default_factory=list)
+    pending: bool = False
     reviews: list[ReviewReceipt] = Field(default_factory=list)
     blocked: bool = False
 

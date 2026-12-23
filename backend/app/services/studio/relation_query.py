@@ -8,11 +8,12 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import aliased
 
 from app.core.story_relations import relations
+from app.models.story_evidence import StorySourceChange, StoryEvidence, StoryPending
 from app.models import Project, StoryDecision, StoryReview
 from app.models import StoryRelationDecision as Decision
 from app.schemas.studio.story_relations import DirectRelations, DirectQuery, StoryRelation
 from app.services.studio.story_search import cursor
-from app.services.studio.story_reviews import blocked_relation
+from app.services.studio.story_reviews import blocked_relation, unsupported_relation
 
 
 @dataclass(frozen=True)
@@ -30,7 +31,7 @@ async def read_basis(db, project, access):
     if await db.scalar(select(Project.id).where(Project.id == project).with_for_update(read=True)) != project:
         raise HTTPException(404, "项目不存在")
     counts = [await db.scalar(select(func.count()).select_from(model).where(model.project_id == project))
-              for model in (StoryDecision, Decision, StoryReview)]
+              for model in (StoryDecision, Decision, StoryReview, StorySourceChange, StoryEvidence)]
     allowed = sorted(access.identities) if access.identities is not None else None
     return sha256(json.dumps([project, access.grant, allowed, counts]).encode()).hexdigest()
 
@@ -40,9 +41,10 @@ def matching(project: str, request: DirectQuery, *, paused=False):
     newer = aliased(Decision)
     identity = str(request.identity)
     source, target = Decision.source_id, Decision.target_id
+    suspended = or_(blocked_relation(project), unsupported_relation(project))
     query = select(Decision.receipt).where(
         Decision.project_id == project,
-        blocked_relation(project) if paused else ~blocked_relation(project),
+        suspended if paused else ~suspended,
         or_(source == identity, target == identity),
         Decision.receipt["confirmed_setting"].as_boolean().is_(True),
         ~select(newer.revision).where(newer.project_id == project, newer.relation_id == Decision.relation_id,
@@ -109,6 +111,15 @@ async def direct(db, project, request, identities, access, *, paused=False):
         raise HTTPException(404, "找不到本项目的关系端点")
     roles = {key: [item.source, item.target] for key, item in relations().items() if item.category in ("kinship", "social", "organization")}
     items = [StoryRelation.model_validate(row) for row in rows]
+    # Keep historical decisions intact. Only established boundaries may prove overlap.
+    by_id = {str(item.id): item for item in items}
+    if by_id:
+        missing = await db.execute(select(StoryPending.subject_id, StoryPending.field).where(
+            StoryPending.project_id == project, StoryPending.kind == "relation",
+            StoryPending.subject_id.in_(by_id), StoryPending.field.in_(("start_year", "end_year")),
+        ))
+        for key, field in missing:
+            setattr(by_id[key], field, None)
     times = {}
     if request.year_from is not None:
         times = {str(item.id): _overlap(item, request.year_from, request.year_to) for item in items}

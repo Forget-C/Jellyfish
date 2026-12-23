@@ -3,8 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AliasCondition } from './AliasCondition';
+import type { DecisionRef } from './DecisionRef';
 import type { EvidenceGroup } from './EvidenceGroup';
 import type { ReviewReceipt } from './ReviewReceipt';
+import type { SourceReceipt } from './SourceReceipt';
 /**
  * A single value with its original and supplementary groups.
  */
@@ -21,6 +23,9 @@ export type EvidenceFact = {
     validity?: string;
     scope: string;
     groups: Array<EvidenceGroup>;
+    changes?: Array<SourceReceipt>;
+    withdrawn?: Array<DecisionRef>;
+    pending?: boolean;
     reviews?: Array<ReviewReceipt>;
     blocked?: boolean;
 };

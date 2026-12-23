@@ -2,11 +2,12 @@
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.story_relations import Endpoint, assess, relations
 from app.models import StoryDecision
+from app.models.story_evidence import StoryPending
 from app.models import StoryRelationDecision as Decision
 from app.schemas.studio.story_relations import DirectQuery, RelationWrite, StoryRelation
 from app.services.studio.relation_query import matching
@@ -113,6 +114,12 @@ async def write_relation(db: AsyncSession, project: str, change: RelationWrite) 
         category=definition.category, symmetric=definition.symmetric, revision=revision + 1,
         evidence_start=(existing.evidence_start or revision) if existing else None,
     )
+    if change.relation_id:
+        # An explicit new assertion replaces the old fact IDs, never their source history.
+        await db.execute(delete(StoryPending).where(
+            StoryPending.project_id == project, StoryPending.kind == "relation",
+            StoryPending.subject_id == str(change.relation_id),
+        ))
     db.add(Decision(project_id=project, request_id=str(receipt.request_id), relation_id=str(receipt.id),
                     source_id=str(receipt.source_id), target_id=str(receipt.target_id),
                     revision=receipt.revision, receipt=receipt.model_dump(mode="json")))

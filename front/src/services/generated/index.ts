@@ -138,6 +138,7 @@ export type { ApiResponse_SceneObjectTaskRead_ } from './models/ApiResponse_Scen
 export type { ApiResponse_SequenceRead_ } from './models/ApiResponse_SequenceRead_';
 export type { ApiResponse_ShootingCheckRead_ } from './models/ApiResponse_ShootingCheckRead_';
 export type { ApiResponse_ShootingExplanationRead_ } from './models/ApiResponse_ShootingExplanationRead_';
+export type { ApiResponse_SourceReceipt_ } from './models/ApiResponse_SourceReceipt_';
 export type { ApiResponse_StoryboardBasis_ } from './models/ApiResponse_StoryboardBasis_';
 export type { ApiResponse_StoryboardDiff_ } from './models/ApiResponse_StoryboardDiff_';
 export type { ApiResponse_StoryboardRetryBasis_ } from './models/ApiResponse_StoryboardRetryBasis_';
@@ -662,8 +663,10 @@ export type { SourceExplanation } from './models/SourceExplanation';
 export type { SourceIdentity } from './models/SourceIdentity';
 export type { SourceIncrement } from './models/SourceIncrement';
 export type { SourceNote } from './models/SourceNote';
+export type { SourceReceipt } from './models/SourceReceipt';
 export type { SourceReference } from './models/SourceReference';
 export type { SourceSpan } from './models/SourceSpan';
+export type { SourceWrite } from './models/SourceWrite';
 export type { StageUsage } from './models/StageUsage';
 export type { StopGeneration } from './models/StopGeneration';
 export type { StoryAdjustment } from './models/StoryAdjustment';

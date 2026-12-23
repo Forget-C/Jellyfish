@@ -37,3 +37,29 @@ class StoryReview(Base):
     sequence: Mapped[int]
     blocked: Mapped[bool]
     receipt: Mapped[dict] = mapped_column(JSON)
+
+
+class StorySourceChange(Base):
+    """A withdrawal only concerns one citation of one atomic fact."""
+
+    __tablename__ = "story_source_changes"
+    __table_args__ = (Index("uq_story_source_sequence", "project_id", "fact_id", "sequence", unique=True),)
+
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    fact_id: Mapped[str] = mapped_column(String(36))
+    sequence: Mapped[int]
+    receipt: Mapped[dict] = mapped_column(JSON)
+
+
+class StoryPending(Base):
+    """Current unsupported facts for bounded reads, updated under the project lock."""
+
+    __tablename__ = "story_pending"
+    __table_args__ = (Index("ix_story_pending_subject", "project_id", "subject_id"),)
+
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    fact_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    subject_id: Mapped[str] = mapped_column(String(36))
+    kind: Mapped[str] = mapped_column(String(16))
+    field: Mapped[str] = mapped_column(String(64))

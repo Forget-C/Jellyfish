@@ -4,8 +4,9 @@ from uuid import UUID, uuid5
 from fastapi import HTTPException
 from sqlalchemy import or_, select
 
+from app.models.story_evidence import StoryPending, StorySourceChange
 from app.models import StoryEvidence, StoryReview, StoryDecision, StoryRelationDecision
-from app.schemas.studio.story_evidence import DecisionRef, EvidenceFact, EvidenceGroup, EvidenceReport, EvidenceWrite, Subject, ReviewReceipt, ReviewWrite
+from app.schemas.studio.story_evidence import DecisionRef, EvidenceFact, EvidenceGroup, EvidenceReport, EvidenceWrite, Subject, ReviewReceipt, ReviewWrite, SourceReceipt, SourceWrite
 from app.schemas.studio.story_identities import StoryFact
 from app.services.studio.story_identities import ProjectStoryGraph
 
@@ -70,6 +71,16 @@ async def report(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID) -> E
     ).order_by(StoryEvidence.request_id))
     for row in rows:
         by_id[row.fact_id].groups.append(EvidenceGroup.model_validate(row.receipt))
+    changes = await graph.db.scalars(select(StorySourceChange.receipt).where(
+        StorySourceChange.project_id == graph.project_id, StorySourceChange.fact_id.in_(by_id),
+    ).order_by(StorySourceChange.sequence))
+    for entry in changes:
+        change = SourceReceipt.model_validate(entry)
+        fact = by_id[str(change.fact_id)]
+        fact.changes.append(change)
+        apply_source(fact, change)
+    for fact in items:
+        assess_groups(fact)
     refs = {source for item in items for group in item.groups for source in group.sources}
     history, distinctions = [], {}
     criteria = StoryReview.subject_id == str(subject_id)
@@ -117,6 +128,9 @@ async def attach(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID, chan
     await _decisions(graph, change.sources)
     graph.db.add(StoryEvidence(project_id=graph.project_id, request_id=str(change.request_id),
                                subject_id=str(subject_id), kind=kind, fact_id=str(change.fact_id), receipt=payload))
+    fact.groups.append(EvidenceGroup(stance=change.stance, sources=change.sources))
+    assess_groups(fact)
+    await index_pending(graph, kind, subject_id, fact)
     await graph.db.flush()
     return change
 
@@ -168,3 +182,57 @@ async def review_fact(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID,
                              sequence=len(fact.reviews) + 1, blocked=blocked, receipt=receipt.model_dump(mode="json")))
     await graph.db.flush()
     return receipt
+
+
+def apply_source(fact, change):
+    """A group survives only if all its required sources remain available."""
+    if change.withdrawn:
+        fact.withdrawn.append(change.source)
+    else:
+        fact.withdrawn.remove(change.source)
+
+
+def assess_groups(fact):
+    """Require independent support and no complete opposing group."""
+    withdrawn = set(fact.withdrawn)
+    complete = {group.stance for group in fact.groups if not withdrawn.intersection(group.sources)}
+    fact.pending = complete != {"support"}
+
+
+async def change_source(graph, kind, subject_id, change: SourceWrite) -> SourceReceipt:
+    """Keep replay immutable and never transfer a restoration to another assertion."""
+    await graph.project(lock=True)
+    previous = await graph.db.get(StorySourceChange, (graph.project_id, str(change.request_id)))
+    if previous:
+        saved = SourceReceipt.model_validate(previous.receipt)
+        if (saved.kind != kind or saved.subject_id != subject_id
+                or saved.model_dump(include=set(SourceWrite.model_fields)) != change.model_dump()):
+            raise HTTPException(409, "请求标识已用于其他出处操作")
+        return saved
+    current = await report(graph, kind, subject_id)
+    fact = next((item for item in current.items if item.id == str(change.fact_id)), None)
+    if not fact or len(fact.changes) != change.expected_count:
+        raise HTTPException(409, "事实或出处已变化，请重新查证")
+    if not any(change.source in group.sources for group in fact.groups):
+        raise HTTPException(422, "本项事实未引用该出处")
+    if (change.source in fact.withdrawn) == change.withdrawn:
+        raise HTTPException(409, "出处状态已变化，请重新查证")
+    apply_source(fact, change)
+    assess_groups(fact)
+    receipt = SourceReceipt(**change.model_dump(), kind=kind, subject_id=subject_id,
+                            pending=fact.pending, blocked=fact.blocked)
+    graph.db.add(StorySourceChange(project_id=graph.project_id, fact_id=fact.id, sequence=len(fact.changes) + 1,
+                                   request_id=str(change.request_id), receipt=receipt.model_dump(mode="json")))
+    await index_pending(graph, kind, subject_id, fact)
+    await graph.db.flush()
+    return receipt
+
+
+async def index_pending(graph, kind, subject_id, fact):
+    """Project source availability independently of human review decisions."""
+    prior = await graph.db.get(StoryPending, (graph.project_id, fact.id))
+    if fact.pending and not prior:
+        graph.db.add(StoryPending(project_id=graph.project_id, fact_id=fact.id, kind=kind,
+                                  subject_id=str(subject_id), field=fact.field))
+    elif prior and not fact.pending:
+        await graph.db.delete(prior)

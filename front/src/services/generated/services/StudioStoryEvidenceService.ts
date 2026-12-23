@@ -5,8 +5,10 @@
 import type { ApiResponse_EvidenceReport_ } from '../models/ApiResponse_EvidenceReport_';
 import type { ApiResponse_EvidenceWrite_ } from '../models/ApiResponse_EvidenceWrite_';
 import type { ApiResponse_ReviewReceipt_ } from '../models/ApiResponse_ReviewReceipt_';
+import type { ApiResponse_SourceReceipt_ } from '../models/ApiResponse_SourceReceipt_';
 import type { EvidenceWrite } from '../models/EvidenceWrite';
 import type { ReviewWrite } from '../models/ReviewWrite';
+import type { SourceWrite } from '../models/SourceWrite';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -88,6 +90,37 @@ export class StudioStoryEvidenceService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/projects/{project_id}/story-evidence/{kind}/{subject_id}/review',
+            path: {
+                'kind': kind,
+                'subject_id': subjectId,
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 撤回或恢复单项事实的出处
+     * @returns ApiResponse_SourceReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static changeStorySource({
+        kind,
+        subjectId,
+        projectId,
+        requestBody,
+    }: {
+        kind: 'identity' | 'relation',
+        subjectId: string,
+        projectId: string,
+        requestBody: SourceWrite,
+    }): CancelablePromise<ApiResponse_SourceReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-evidence/{kind}/{subject_id}/source',
             path: {
                 'kind': kind,
                 'subject_id': subjectId,
