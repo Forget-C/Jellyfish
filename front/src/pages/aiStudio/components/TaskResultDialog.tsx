@@ -1,3 +1,4 @@
+import { FileDeletionProgress } from '../files/components/FileDeletionProgress'
 import { Alert, Descriptions, Empty, Modal, Spin, Typography } from 'antd'
 import { useEffect, useState } from 'react'
 import { FilmService, type TaskDisplayField, type TaskDisplaySection, type StageUsage, type TaskUsage, type TaskResultRead } from '../../../services/generated'
@@ -36,7 +37,7 @@ function renderResultSection(section: TaskDisplaySection, result: TaskResultRead
       {description}
       <ol className="space-y-2 pl-5">
         {[...result.outputs].sort((left, right) => left.ordinal - right.ordinal).map((output) => <li key={output.ordinal}>
-          {output.deleted ? uiText("文件已删除") : <MediaPreview fileId={output.file_id} type={output.media_type} />}
+          {output.deleted ? <FileDeletionProgress key={output.file_id} fileId={output.file_id} /> : <MediaPreview fileId={output.file_id} type={output.media_type} />}
         </li>)}
       </ol>
     </section>
