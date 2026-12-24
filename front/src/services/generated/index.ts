@@ -420,6 +420,7 @@ export type { CrossSceneItem } from './models/CrossSceneItem';
 export type { CrossSceneOverview } from './models/CrossSceneOverview';
 export type { CurrentUser } from './models/CurrentUser';
 export type { DecisionRef } from './models/DecisionRef';
+export type { DefaultActorRequest } from './models/DefaultActorRequest';
 export type { DeleteCardEdit } from './models/DeleteCardEdit';
 export type { DeliveredArtifact } from './models/DeliveredArtifact';
 export type { DeliveredArtifactPublishState } from './models/DeliveredArtifactPublishState';

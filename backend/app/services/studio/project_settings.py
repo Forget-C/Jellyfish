@@ -1,10 +1,10 @@
 """项目设置和封面变更的事务边界。"""
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenant_access import TenantAsyncSession
-from app.models.studio import Project
+from app.models.studio import Character, Project
 from app.models.types import ProjectStyle, ProjectVisualStyle
 from app.schemas.studio.projects import ProjectUpdate
 from app.services.common import entity_not_found, flush_and_refresh, patch_model
@@ -104,5 +104,12 @@ async def remove_project(db: TenantAsyncSession, project_id: str) -> None:
         await retire_cover(db, project.cover_file_id)
         from app.services.studio.task_retirement import retire_project_tasks
         await retire_project_tasks(db, project_id)
+        # MySQL 可能先级联删除演员，在同一事务中先解除本项目内部选角。
+        cast = await db.scalars(select(Character).where(
+            Character.project_id == project_id, Character.default_actor_id.is_not(None),
+        ).with_for_update().execution_options(populate_existing=True))
+        for character in cast:
+            character.default_actor_id = None
+        await db.flush()
         await db.delete(project)
         await db.flush()

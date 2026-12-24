@@ -277,6 +277,10 @@ class Character(Base, TimestampMixin):
 
     __tablename__ = "characters"
 
+    default_actor_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("actors.id", ondelete="RESTRICT", name="fk_character_default_actor"), index=True,
+    )
+
     details_editable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
 
     origin: Mapped[str] = mapped_column(String(16), nullable=False, default="created", server_default="created")

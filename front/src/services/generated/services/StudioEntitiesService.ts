@@ -15,6 +15,7 @@ import type { CharacterCreate } from '../models/CharacterCreate';
 import type { CharacterUpdate } from '../models/CharacterUpdate';
 import type { CostumeCreate } from '../models/CostumeCreate';
 import type { CostumeUpdate } from '../models/CostumeUpdate';
+import type { DefaultActorRequest } from '../models/DefaultActorRequest';
 import type { EntityNameExistenceCheckRequest } from '../models/EntityNameExistenceCheckRequest';
 import type { ImageSourceRequest } from '../models/ImageSourceRequest';
 import type { LibraryCopyRequest } from '../models/LibraryCopyRequest';
@@ -26,6 +27,32 @@ import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioEntitiesService {
+    /**
+     * Set Character Default Actor
+     * 指定或解除本项目演员，不修改角色设定、照片或来源。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static setCharacterDefaultActor({
+        entityId,
+        requestBody,
+    }: {
+        entityId: string,
+        requestBody: DefaultActorRequest,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/entities/character/{entity_id}/default-actor',
+            path: {
+                'entity_id': entityId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
     /**
      * Create Asset Analysis Task
      * 分析编辑器中的资产描述并返回任务回执。

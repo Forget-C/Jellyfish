@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
-from app.models.studio import Chapter, Project, PromptTemplate
+from app.models.studio import Actor, Character, Chapter, Project, PromptTemplate
 from app.services.common import entity_already_exists, entity_not_found
 from app.services.studio.entity_specs import DEFAULT_VIEW_ANGLES, LINK_MODEL_BY_ENTITY, entity_spec, normalize_entity_type
 from app.services.studio.entity_thumbnails import resolve_thumbnails
@@ -298,6 +298,10 @@ async def delete_entity(
     if obj is None:
         return
     await require_asset_scope(db, obj.project_id, "delete")
+    if entity_type == "actor" and obj.project_id is not None:
+        casting = select(Character.id).where(Character.default_actor_id == obj.id).limit(1).with_for_update()
+        if await db.scalar(casting) is not None:
+            raise HTTPException(409, "演员仍是角色的默认演员，请先换选或解除选角")
     from app.services.studio.resource_references import require_no_saved_references
     await require_no_saved_references(db, {"source_kind": entity_type, "source_id": obj.id}, label=f"来源对象「{obj.name}」")
     if obj.project_id is None:
@@ -321,3 +325,18 @@ async def flush_resource(db: AsyncSession) -> None:
         if code in {1555, 2067} or args and args[0] == 1062:
             raise HTTPException(409, "当前范围内已存在同名对象或重复身份") from error
         raise
+
+
+async def set_default_actor(db: AsyncSession, character_id: str, actor_id: str | None) -> None:
+    """锁定角色与明确指定的项目演员，选角独立于图片来源的详情编辑权限。"""
+    character = await db.get(Character, character_id, with_for_update=True, populate_existing=True)
+    if character is None or character.id != character_id:
+        raise HTTPException(404, "角色不存在")
+    await require_asset_scope(db, character.project_id, "update")
+    if actor_id is not None:
+        actor = await db.get(Actor, actor_id, with_for_update=True, populate_existing=True)
+        if actor is None or actor.project_id != character.project_id or actor.id != actor_id:
+            raise HTTPException(422, "请选择有效的本项目演员")
+    await require_asset_scope(db, character.project_id, "update")
+    character.default_actor_id = actor_id
+    await db.flush()

@@ -141,6 +141,7 @@ class CharacterUpdate(BaseModel):
 
 
 class CharacterRead(SourceInfo, CharacterBase):
+    default_actor_id: str | None = None
     details_editable: bool = False
     created_at: datetime | None = None
     style: ProjectStyle | None = None

@@ -25,6 +25,22 @@ from app.core.contracts.asset_prompts import AssetPromptReference
 router = APIRouter()
 
 
+class DefaultActorRequest(BaseModel):
+    """明确传 null 解除选角，省略字段不生效。"""
+
+    actor_id: str | None = Field(..., min_length=1, max_length=64)
+
+
+@router.put("/character/{entity_id}/default-actor", operation_id="set_character_default_actor")
+async def set_character_default_actor(
+    entity_id: str, body: DefaultActorRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[None]:
+    """指定或解除本项目演员，不修改角色设定、照片或来源。"""
+    from app.services.studio.entity_crud import set_default_actor
+    await set_default_actor(db, entity_id, body.actor_id)
+    return empty_response()
+
+
 @router.post(
     "/{entity_type}/{entity_id}/analysis/tasks",
     response_model=ApiResponse[TaskCreatedRead],
