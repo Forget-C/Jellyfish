@@ -66,6 +66,7 @@ class GenerateLook(AssetPromptOptions):
     """从已保存套别重新渲染并提交一个视角。"""
 
     request_id: UUID
+    look_image_id: str | None = Field(None, min_length=1, max_length=64, description="局部修改所选的定妆照成员")
     actual_actor_id: str | None = Field(None, min_length=1, max_length=64)
     model_id: str = Field(min_length=1)
     view_angle: str = Field(pattern="^(FRONT|LEFT|TOP|BACK)$")
@@ -75,6 +76,7 @@ class LookGenerationRead(BaseModel):
     """仅任务私有读取者可见提交时的实际输入。"""
 
     actual_actor: LookActorRead | None = None
+    look_image_id: str | None = Field(None, min_length=1, max_length=64, description="局部修改所选的定妆照成员")
     references: list[AssetPromptReference]
     execution_prompt: str
     model_name: str

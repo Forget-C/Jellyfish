@@ -23,7 +23,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   onState: (state: { dirty: boolean; busy: boolean }) => void
   saveRef: Ref<() => Promise<boolean>>
   generationDisabled: boolean
-  onGenerate: (look: CharacterLookRead) => void
+  onGenerate: (look: CharacterLookRead, source?: CharacterLookRead['images'][number]) => void
   projectId?: string
   characterId: string
   characterName?: string
@@ -349,6 +349,11 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
                 className="mb-3 flex flex-wrap items-center gap-2">
                 <Image width={90} alt={selected.name} src={buildFileDownloadUrl(image.file_id)} />
                 {label}
+                <Button disabled={saving || generationDisabled ||
+                  selected.tasks?.some(task => ['queued', 'running'].includes(task.status))} onClick={() => {
+                  onClose()
+                  onGenerate(selected, image)
+                }}>{t('局部修改')}</Button>
                 {batch && <Button onClick={() => setRecordId(batch.task_id)}>{t('本图生成记录')}</Button>}
                 {image.source === 'derived' && <Tag>{t('衍生')}</Tag>}
                 {image.source === 'upload' && <Tag>{t('上传')}</Tag>}

@@ -13,5 +13,6 @@ export type AssetPromptAudit = {
     variables: Record<string, string>;
     execution_prompt: string;
     reference_file_ids: Array<string>;
+    look_image_id?: (string | null);
     actual_actor?: (LookActorRead | null);
 };

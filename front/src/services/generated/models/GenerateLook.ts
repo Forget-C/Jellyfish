@@ -49,6 +49,10 @@ export type GenerateLook = {
      */
     additional_instruction?: string;
     request_id: string;
+    /**
+     * 局部修改所选的定妆照成员
+     */
+    look_image_id?: (string | null);
     actual_actor_id?: (string | null);
     model_id: string;
     view_angle: string;
