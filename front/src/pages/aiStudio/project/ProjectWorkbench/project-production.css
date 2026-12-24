@@ -11,6 +11,7 @@
 .project-chapter-list .chapter-table .ant-table-cell { border-bottom: 0; }
 .project-chapter-list .chapter-table .ant-table-thead > tr > th { background: #f7f8fb; }
 .chapter-list-production { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.chapter-list-summary { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .chapter-list-production .chapter-title-link { color: var(--app-text); font-weight: 650; }
 .chapter-list-production .chapter-title-link:hover { color: var(--app-accent); }
 .chapter-list-state { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
