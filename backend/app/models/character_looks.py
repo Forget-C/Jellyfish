@@ -1,0 +1,32 @@
+"""制作角色定妆照。图片选择只在所属套内生效。"""
+from sqlalchemy import ForeignKey, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.db import Base
+
+
+class CharacterLook(Base):
+    """同一角色的建套重试以请求标识去重。"""
+
+    __tablename__ = "character_looks"
+    __table_args__ = (UniqueConstraint("character_id", "request_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    character_id: Mapped[str] = mapped_column(ForeignKey("characters.id"))
+    name: Mapped[str] = mapped_column(String(255))
+    request_id: Mapped[str] = mapped_column(String(36))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+
+
+class CharacterLookImage(Base):
+    """成员、文件和来源分别保留身份。"""
+
+    __tablename__ = "character_look_images"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    look_id: Mapped[str] = mapped_column(ForeignKey("character_looks.id"), index=True)
+    file_id: Mapped[str] = mapped_column(ForeignKey("files.id"), index=True)
+    source: Mapped[str] = mapped_column(String(32))
+    view_angle: Mapped[str] = mapped_column(String(32))
+    is_primary: Mapped[bool]
+    is_view_default: Mapped[bool]

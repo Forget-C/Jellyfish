@@ -298,6 +298,10 @@ async def delete_entity(
     if obj is None:
         return
     await require_asset_scope(db, obj.project_id, "delete")
+    if entity_type == "character":
+        from app.models.character_looks import CharacterLook
+        if await db.scalar(select(CharacterLook.id).where(CharacterLook.character_id == obj.id).limit(1)):
+            raise HTTPException(409, "请先处理角色的定妆照")
     if entity_type == "actor" and obj.project_id is not None:
         casting = select(Character.id).where(Character.default_actor_id == obj.id).limit(1).with_for_update()
         if await db.scalar(casting) is not None:

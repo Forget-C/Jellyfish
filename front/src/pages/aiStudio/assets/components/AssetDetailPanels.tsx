@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Button, Image, Input, Modal, Tag, Tooltip, Tabs } from 'antd'
 import { AppstoreOutlined, CheckCircleOutlined, EditOutlined, EyeOutlined, PictureOutlined, StarOutlined } from '@ant-design/icons'
 import { ASSET_FIELDS, type AssetFacts, type StructuredAssetType } from './AssetFactsFields'
+import { CharacterLooks } from './CharacterLooks'
 import { ResourceImage } from './ResourceImage'
 import { buildFileDownloadUrl } from '../utils'
 import { AssetImageParameters } from './AssetImageParameters'
@@ -77,6 +78,7 @@ export function AssetPictures({ type, assetId, images: members, emptyMessage, di
   const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: ({ RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[value] ?? value }))]
   return <div className="actor-pictures">
     <div className="actor-picture-heading"><h2>{type === 'character' ? uiText("档案照") : uiText("图片")}</h2>
+      {type === 'character' && assetId && <CharacterLooks key={assetId} characterId={assetId} views={views} />}
       {hasUnavailable && selected && <span>{uiText("部分档案照不可用")} {retry}</span>}
     </div>
     {feedback}

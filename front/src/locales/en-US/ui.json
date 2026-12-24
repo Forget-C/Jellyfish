@@ -1,4 +1,11 @@
 {
+  "套名": "Look name",
+  "定妆照": "Looks",
+  "新建定妆照": "Create look",
+  "保存定妆照": "Save look",
+  "暂无定妆照": "No looks yet",
+  "请输入套名": "Enter a look name",
+  "请上传定妆照图片": "Upload an image for this look",
   "默认演员 · {{name}}": "Default actor · {{name}}",
   "未选角": "Uncast",
   "保存选角": "Save casting",
