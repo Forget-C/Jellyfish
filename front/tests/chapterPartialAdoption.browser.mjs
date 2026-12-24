@@ -147,13 +147,57 @@ try {
   const reason = '需再查接收结果'
   await form.getByLabel('决定理由').fill(reason)
   assert.match(await form.innerText(), /林渡结束持有.*阿旧开始持有/)
-  await form.getByText('采用本章决定').click()
+  const statement = page.getByText('处理陈述', { exact: true }).locator('..')
+  await statement.locator('summary').click()
+  await statement.getByLabel('决定理由').fill('原话明确')
+  const action = page.getByText('处理事件', { exact: true }).last().locator('..')
+  await action.locator('summary').click()
+  await action.getByLabel('处理方式').selectOption('纠正理解')
+  await action.getByLabel('决定理由').fill('  ')
+  const batch = page.getByRole('region', { name: '批量核对' })
+  await batch.locator('summary').click({ timeout: 3000 })
+  await batch.getByText('本次纳入 0').waitFor()
+  assert.match(await batch.innerText(), /只读.*递给阿旧/)
+  assert.match(await batch.innerText(), /单独决定/)
+  assert.match(await batch.innerText(), /请填写决定理由/)
+  assert.ok(await batch.getByRole('checkbox', { name: /请填写决定理由/ }).isDisabled())
+  await action.getByLabel('决定理由').fill('说话对象尚未明确')
+  const custom = batch.getByRole('checkbox', { name: /纠正理解/ })
+  await custom.check()
+  await batch.getByText('本次纳入 1').waitFor()
+  await custom.uncheck()
+  await batch.getByRole('checkbox', { name: /处理交接/ }).check()
+  await batch.getByRole('checkbox', { name: /处理陈述/ }).check()
+  await page.getByRole('combobox', { name: '按参与者查看行动' }).click()
+  await page.locator('.ant-select-item-option-content').filter({ hasText: '左镜' }).click()
+  assert.match(await batch.innerText(), /筛选隐藏.*原话明确/)
+  assert.match(await batch.innerText(), /林渡结束持有.*阿旧开始持有/)
+  assert.match(await batch.innerText(), /本次纳入 2/)
+  assert.match(await batch.innerText(), /未纳入.*纠正理解.*说话对象尚未明确/)
+  await batch.getByText('应用所选决定到编辑稿').click()
   assert.deepEqual((await send(chapter)).understanding.events, first.events)
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
-  const paused = (await send(chapter)).understanding
+  const saved = await send(chapter)
+  const paused = saved.understanding
+  // 一条仍有效，另一条沿用决定前的旧依据。即使带上最新章节版本也不能覆盖已保存决定。
+  for (const version of [basis_version, saved.basis_version]) {
+    const rejected = await page.request.patch(chapter, { data: {
+      expected_basis_version: version, request_id: crypto.randomUUID(),
+      relation_decisions: [
+        { subject: 'event', action: '暂缓', reason: '另待核对', evidence: [paused.events[1]] },
+        { subject: 'transfer', action: '确认当前判断', reason: '沿用旧依据', evidence: [first.events[0]] },
+      ],
+    } })
+    assert.equal(rejected.status(), 409)
+    assert.deepEqual(await send(chapter), saved)
+  }
   assert.deepEqual(paused.events[0].judgments, { transfer: { action: '暂缓', reason, pending_review: true } })
-  assert.deepEqual(paused.events.slice(1), first.events.slice(1))
+  assert.deepEqual(paused.events[1], first.events[1])
+  assert.deepEqual(paused.events[2].judgments, { statement: { action: '确认当前判断', reason: '原话明确', pending_review: false } })
+  await page.getByText('未采用的决定理由', { exact: true }).click()
+  await page.getByText('说话对象尚未明确', { exact: true }).first().waitFor()
+  await button('清除此理由').click()
   assert.deepEqual(paused.fact_waits, first.fact_waits)
   await open()
   await button('剧情事实').click()

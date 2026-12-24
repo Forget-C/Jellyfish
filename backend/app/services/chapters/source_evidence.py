@@ -34,9 +34,11 @@ class Evidence:
             return
         payload = json.loads(request[1].content)
         base = payload.get('segment_start', 0)
-        visible = payload['raw_text']
+        visible = payload.get('raw_text', '')
         reading = usage.setdefault('reading', [])
         seen = {i for item in reading for a, b in item['new_text'] for i in range(a, b)}
+        if 'raw_text' not in payload:
+            seen.update(self._excerpt_positions(payload))
         for origin, result in reversed(replies):
             positions, fresh = [], []
             for row in result.get('matches', []):
@@ -56,6 +58,18 @@ class Evidence:
                         fresh.append([i, i + 1])
             reading.append(dict(origin=origin, request=usage['requests'], status=result.get('status'),
                                 positions=positions, new_text=fresh))
+
+    def _excerpt_positions(self, value):
+        """大纲复用的事件、疑问及嵌套依据已随请求发出，不把原句重复计入新增正文。"""
+        if isinstance(value, dict):
+            start = value.get('passage_start', value.get('start'))
+            excerpt = value.get('excerpt')
+            if isinstance(start, int) and isinstance(excerpt, str) and self.text.startswith(excerpt, start):
+                yield from range(start, start + len(excerpt))
+            value = list(value.values())
+        if isinstance(value, list):
+            for item in value:
+                yield from self._excerpt_positions(item)
 
     def restore(self, result):
         """同一授权输入的已核实查证结果恢复原引用，供后续回读。"""
