@@ -363,6 +363,7 @@ async function verify(stance, later = false, entry = 2) {
     await button('剧情事实').click()
     await button('核对此事件的关系').click()
     assert.match(await review.innerText(), /人工决定.*确认当前判断.*保留待查归属/)
+    assert.match(await review.innerText(), /物主仍未证实.*剧情事实.*正向依据/)
     assert.match(await review.innerText(), /反证.*林渡拥有眼镜/)
     const saved = await read()
     assert.equal(saved.raw_text, raw)

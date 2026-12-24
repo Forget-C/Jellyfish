@@ -1,5 +1,5 @@
 import { sameSpan } from '../../directing/sourceSelection'
-import { causeLabels, evidenceButtonStyle, reviewCause } from './ChapterStoryFacts'
+import { causeLabels, evidenceButtonStyle, reviewCause, type FactReceipt } from './ChapterStoryFacts'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Button } from 'antd'
 import { useState } from 'react'
@@ -26,7 +26,7 @@ type Judgment = {
 }
 
 /** 只索引当前稿可读的判断。人工指向覆盖同位置的自动结果，选段查询仍可查到已确定项。 */
-export function reviewIndex(reading: AutomaticReading, identities: SourceIdentity[], classifications: SourceClassification[], explanations: Map<string, string>, raw: string) {
+export function reviewIndex(reading: AutomaticReading, identities: SourceIdentity[], classifications: SourceClassification[], explanations: Map<string, string>, raw: string, receipt?: FactReceipt) {
   const roster = reading.identity_reading
   const names = [...identities, ...roster?.identities ?? [],
     ...(reading.mentions ?? []).map(item => ({ ...item, id: item.identity_id }))]
@@ -230,9 +230,22 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
         before: views.length ? uiText('误认') + ' · ' + views.map(view => view.excerpt).join('、') : uiText('尚未证实'),
         after: label + ' · ' + uiText(issue),
       } : undefined,
-      suggestion: views.length ? uiText('仍可使用误认事件，请另查实际归属') : undefined,
+      suggestion: views.length ? uiText('仍可使用误认事件。仅凭误认，物主仍未证实。请回到剧情事实核对同一时期拥有关系的正向依据。')
+        : subject.code === 'owns' && subject.pending_review
+          ? uiText('这项判断不能证明拥有。请回到剧情事实核对物主的正向依据，已核实的交接仍可使用。') : undefined,
       evidence: subject.needs_review ? [] : [...jointSources(subject).map(item => ({ ...item, purpose: '需合读' })),
         ...views.map(view => ({ ...view, purpose: '反证' }))] })
+  }
+  // 沿用本次专项查漏的位置，不把名词修饰语或已确认的身份当成归属依据。
+  for (const stage of receipt?.stages ?? []) {
+    for (const { start, excerpt, need } of stage.questions ?? []) {
+      if (need !== '归属限定') continue
+      const subject = { start, excerpt, end: start + Array.from(excerpt).length }
+      if (valid(subject) && !rows.some(row => row.label === uiText(need) && sameSpan(row.subject, subject))) {
+        rows.push({ subject, label: uiText(need), reason: uiText('剧情事实'), pending: true,
+          suggestion: uiText('这项判断不能证明拥有。请回到剧情事实核对物主的正向依据，已核实的交接仍可使用。') })
+      }
+    }
   }
   return rows
 }
