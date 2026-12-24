@@ -37,6 +37,12 @@ const displayFields = [
 ] as const
 
 type Picture = { id: number; file_id?: string | null; view_angle?: string; is_primary?: boolean; is_view_default?: boolean }
+
+/** 仅核对入库预览中的有效成员和选择，忽略空位和列表顺序。 */
+function profileSnapshot(images: Picture[]) {
+  return JSON.stringify(images.filter(row => row.file_id).sort((a, b) => a.id - b.id)
+    .map(row => [row.id, row.file_id, row.view_angle, row.is_primary, row.is_view_default]))
+}
 type GenerationState = { taskId?: string; status: string; error?: string; slotId?: number; candidate?: boolean; originalFile?: string }
 export type Resource = AssetFacts & { default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
 type Props = {
@@ -114,6 +120,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const [references, setReferences] = useState<AssetPromptReference[]>([])
   const [purpose, setPurpose] = useState<'subject' | 'costume' | 'prop'>('subject')
   const [pickerReturn, setPickerReturn] = useState<'editor' | 'generation'>('editor')
+  const [profileAdded, setProfileAdded] = useState(false)
+  useEffect(() => { setProfileAdded(false) }, [page, assetId, open])
   const [publishName, setPublishName] = useState('')
   const [adoptionIndex, setAdoptionIndex] = useState<number>()
   const [generation, setGeneration] = useState<AssetImagePromptRenderBody>({})
@@ -496,6 +504,17 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     if (!resource?.project_id || busy || dirty) return
     setBusy(true); setError('')
     try {
+      if (kind === 'character') {
+        const epoch = loadEpoch.current
+        const latest = await readResourceImages(kind, resource.id)
+        if (epoch !== loadEpoch.current) return
+        if (profileSnapshot(latest) !== profileSnapshot(images)) {
+          setImages(latest)
+          setProfileAdded(false)
+          setError(uiText("档案照已变化，请重新核对后再入库。"))
+          return
+        }
+      }
       const response = await StudioEntitiesService.publishEntityToLibraryApiV1StudioEntitiesEntityTypeEntityIdPublishToLibraryPost({
         entityType: kind, entityId: resource.id, requestBody: { name: publishName.trim() },
       })
@@ -805,8 +824,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={open} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : uiText("项目专属")}</Tag> : null}</>}
       escapeToParent={page !== 'editor' && (!fullDetail || page === 'publish')}
       backLabel={fullDetail && page !== 'publish' || page === 'editor' ? uiText("返回") : uiText("返回对象")} onClose={fullDetail && page !== 'publish' ? () => { if (busy || generating || analysisBusy || dirty) setCloseRequested(true); else void closeEditor() } : close} actionsRef={setReferenceToolbar}
-      actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{uiText("保存设定")}</Button>)}{resource?.project_id && (resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button> : <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => { setPublishName(resource.name); setPage('publish') }}>{uiText("进入资产库")}</Button>)}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
-        <Button type="primary" loading={busy} disabled={!publishName.trim() || !images.some(image => image.file_id)} onClick={() => void publish()}>{uiText("确认入库")}</Button>
+      actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{uiText("保存设定")}</Button>)}{resource?.project_id && (resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button> : <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => { setPublishName(resource.name); setPage('publish') }}>{uiText("进入资产库")}</Button>)}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
+        <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || !images.some(image => image.file_id)} onClick={() => void publish()}>{uiText("确认入库")}</Button>
       </> : (page === 'adopt' ? <>
         {!isDrawer && <Button onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
         <Button loading={busy} onClick={() => void (!assetId ? saveAndClose() : save())}>{resource ? uiText("保存不采用") : uiText("仅创建不采用")}</Button>
@@ -830,7 +849,13 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         <label>{uiText("副本名称")}<Input aria-label={uiText("副本名称")} maxLength={255} value={publishName} onChange={event => setPublishName(event.target.value)} /></label>
         {kind === 'character' ? <Alert type="info" message={uiText("将角色转为独立演员，只复制下列档案照并保留主图和各视角默认图。定妆照、角色设定、选角和生成记录留在项目中。")} />
           : <p>{uiText("原项目对象保留，副本后续分别维护。将复制名称和全部有效图片，保留主图及各视角默认图，不复制基础设定或生成历史。")}</p>}
-        {!busy && !images.some(image => image.file_id) && <Alert type="warning" message={kind === 'character' ? uiText("请先补充有效档案照，再将角色转为演员。") : uiText("请先添加或生成有效图片，再进入资产库。")} />}
+        {!busy && !imageError && !images.some(image => image.file_id) && <Alert type="warning" message={kind === 'character' ? uiText("请先补充有效档案照，再将角色转为演员。") : uiText("请先添加或生成有效图片，再进入资产库。")} />}
+        {kind === 'character' && resource && !busy && !imageError && !images.some(image => image.file_id) && <Space wrap>
+          <Button onClick={() => setLooksOpen(true)}>{uiText("从定妆照补选")}</Button>
+          <Button onClick={() => setProfile({ id: resource.id })}>{uiText("从参考图补选")}</Button>
+        </Space>}
+        {profileAdded && !imageError && <Alert type="success" message={uiText("档案照已保存，请核对后确认入库。")} />}
+        {imageError && <Alert type="error" message={imageError} action={resource && <Button onClick={() => void reloadImages(resource.id)}>{uiText("重试读取图片")}</Button>} />}
         <div className="resource-reference-grid">{images.filter(image => image.file_id).map(image => <div key={image.id}><Image src={buildFileDownloadUrl(image.file_id!)} alt={uiText("入库图片 {{id}}", { id: image.id })} />{image.view_angle && angleLabel(image.view_angle)}{image.is_primary && <Tag>{uiText("主图")}</Tag>}{image.is_view_default && <Tag>{uiText("视角默认")}</Tag>}</div>)}</div>
       </div> : page === 'adopt' ? <div className="resource-editor-fields"><h3>{uiText("是否使用参考主体作为主图？")}</h3><p>{uiText("选择一张图片后将复制为当前对象的独立主图；当前已有图片继续保留。")}</p>
         <div className="resource-reference-grid">{subjectImages.map((reference, index) => <Button className="resource-reference-tile" key={`${reference.file_id}:${index}`} aria-pressed={adoptionIndex === index}
@@ -865,14 +890,17 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     </AssetGenerationDialog>}
     {open && kind === 'character' && assetId && <CharacterLooks onGenerate={openGeneration}
       onProfile={image => setProfile({ id: assetId, image })}
-      generationDisabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length}
+      generationDisabled={page === 'publish' || openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length}
       key={assetId} characterId={assetId}
       projectId={resource?.project_id ?? undefined} characterName={resource?.name} views={views}
       selectionDisabled={selectionDisabled} open={looksOpen} onClose={() => setLooksOpen(false)} onState={setLookState} saveRef={saveLook} />}
     {open && profile && profile.id === assetId && resource?.id === assetId && <ProfileImageDialog
       characterId={assetId} characterName={resource.name} projectId={resource.project_id ?? undefined}
       references={references} initial={profile.image} saving={busy} setSaving={setBusy}
-      onClose={() => setProfile(undefined)} onSaved={() => reloadImages(assetId)} />}
+      onClose={() => setProfile(undefined)} onSaved={async () => {
+        if (page === 'publish') { setProfileAdded(true); setError('') }
+        await reloadImages(assetId)
+      }} />}
     {open && <AssetDetailLeaveGuard navigationManaged={draftHost.managed} dirty={dirty || lookState.dirty} busy={busy || generating || lookState.busy} detecting={analysisBusy} canCancelDetection={analysisBusy && !analysisCancelling} cancellingDetection={analysisCancelling} partialSave={false}
       closeRequested={closeRequested} onContinue={() => setCloseRequested(false)} onClose={closeEditor} save={saveBeforeLeaving} cancelDetection={() => analysisCancel.current()} />}
   </>
