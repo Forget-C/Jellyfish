@@ -7,8 +7,10 @@ from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
 from app.models.types import AssetViewAngle
 from app.schemas.common import ApiResponse, success_response
-from app.schemas.studio.character_looks import CharacterLookRead
+from app.schemas.studio.character_looks import CharacterLookRead, ConfirmLookUploads, LookUploadBatch
 from app.services.studio.character_looks import create_look, list_looks
+
+from app.services.studio.look_uploads import append_uploads, confirm_uploads, stage_upload
 
 router = APIRouter(prefix="/character/{character_id}/looks")
 
@@ -29,3 +31,28 @@ async def upload_look(
 ) -> ApiResponse[CharacterLookRead]:
     """以一张上传图建立定妆照，同次重试须保持原内容。"""
     return success_response(await create_look(db, character_id, str(request_id), name, view_angle, file))
+
+
+@router.post("/uploads", operation_id="stage_character_look_upload")
+async def upload_image(
+    character_id: str, file: UploadFile, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[UUID]:
+    """上传一张待确认的造型图，返回与用户和角色绑定的回执。"""
+    return success_response(await stage_upload(db, character_id, file))
+
+
+@router.post("/confirm-uploads", operation_id="confirm_character_look_uploads")
+async def confirm_images(
+    character_id: str, body: ConfirmLookUploads, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """按用户确认的列表顺序发布已上传的造型图。"""
+    return success_response(await confirm_uploads(db, character_id, body))
+
+
+@router.post("/{look_id}/uploads", operation_id="append_character_look_uploads")
+async def append_images(
+    character_id: str, look_id: str, body: LookUploadBatch,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """向明确选定的已有套别补图，保留原有选择。"""
+    return success_response(await append_uploads(db, character_id, look_id, body))
