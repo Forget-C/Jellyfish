@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Input, Modal, Pagination, Radio, Space, Spin } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { StudioEntitiesService } from '../../../../services/generated'
@@ -20,6 +20,9 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
   const [current, setCurrent] = useState<Actor>()
   const [open, setOpen] = useState(false)
   const [choice, setChoice] = useState<Actor | null>(null)
+  const [expected, setExpected] = useState(actorId)
+  const [conflict, setConflict] = useState(false)
+  const choiceRef = useRef(choice)
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
   const [actors, setActors] = useState<Actor[]>([])
@@ -61,10 +64,27 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
         setOpen(false)
         return
       }
-      if (characterId) await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id } })
+      if (characterId) await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id, expected_actor_id: expected } })
       onSaved(id)
-      setOpen(false)
+      setExpected(id)
+      setConflict(false)
+      if (!characterId || choiceRef.current === choice) setOpen(false)
     } catch (reason) {
+      if (characterId && apiErrorMessage(reason) === '当前选角已变化，请核对后重试。') {
+        try {
+          const { data } = await StudioEntitiesApi.get('character', characterId)
+          if (data?.id === characterId) {
+            const latest = data.default_actor_id ?? null
+            onSaved(latest)
+            setExpected(latest)
+            setConflict(true)
+            return
+          }
+        } catch (refreshError) {
+          setError(apiErrorMessage(refreshError))
+          return
+        }
+      }
       setError(t(apiErrorMessage(reason)))
     } finally {
       setSaving(false)
@@ -75,20 +95,27 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
     <Button block className="mb-2" disabled={disabled || !!actorId && current?.id !== actorId} onClick={() => {
       setPage(1)
       setQuery('')
-      setChoice(actorId ? current ?? null : null)
+      setExpected(actorId)
+      setConflict(false)
+      choiceRef.current = actorId ? current ?? null : null
+      setChoice(choiceRef.current)
       setOpen(true)
     }}><span className="truncate" title={onRecord ? undefined : name}>{onRecord ? t('记录实际演员') : batch ? t('本次演员 · {{name}}', { name }) : t('默认演员 · {{name}}', { name })}</span></Button>
     <Modal title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
-      okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
-      okButtonProps={{ disabled: (choice?.id ?? null) === actorId || loading }}>
+      okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? conflict ? t('核对后保存') : t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
+      okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading }}>
       <Space direction="vertical" className="w-full">
         {onRecord && <div>{t('记录后保留当时的演员信息，不会更改默认选角。')}</div>}
         {characterId && <Button disabled={saving} onClick={() => { setOpen(false); setImporting(true) }}>{t('从资产库导入演员')}</Button>}
         <Input allowClear placeholder={t('搜索名称或描述')} disabled={saving} value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} />
+        {conflict && <Alert type="warning" message={t('当前选角已变化，请核对后重试。')} description={t('默认演员 · {{name}}', { name })} />}
         {error && <Alert type="error" message={error} />}
-        {loading ? <Spin /> : <Radio.Group value={choice?.id ?? null} disabled={saving}
-          onChange={e => setChoice(actors.find(item => item.id === e.target.value) ?? null)}>
+        {loading ? <Spin /> : <Radio.Group value={choice?.id ?? null} disabled={saving && !characterId}
+          onChange={e => {
+            choiceRef.current = actors.find(item => item.id === e.target.value) ?? null
+            setChoice(choiceRef.current)
+          }}>
           <Space direction="vertical">
             {actors.map(item => <Radio key={item.id} value={item.id} className="break-all">{item.name}</Radio>)}
             {!actors.length && !error && <span>{t('暂无数据')}</span>}
@@ -111,7 +138,7 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
           throw new Error(t('当前选角已变化，请核对后重试。'))
         }
         if (latest !== id) {
-          await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id } })
+          await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id, expected_actor_id: latest } })
         }
         onSaved(id)
       }} />}

@@ -7,4 +7,8 @@
  */
 export type DefaultActorRequest = {
     actor_id: (string | null);
+    /**
+     * 编辑前的选角，null 表示未选角
+     */
+    expected_actor_id?: (string | null);
 };

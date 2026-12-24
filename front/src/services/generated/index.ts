@@ -559,6 +559,7 @@ export type { LibraryCopyRequest } from './models/LibraryCopyRequest';
 export type { LogLevel } from './models/LogLevel';
 export type { LookActorChoice } from './models/LookActorChoice';
 export type { LookActorRead } from './models/LookActorRead';
+export type { LookEditValues } from './models/LookEditValues';
 export type { LookGenerationRead } from './models/LookGenerationRead';
 export type { LookImageRead } from './models/LookImageRead';
 export type { LookOrigin } from './models/LookOrigin';

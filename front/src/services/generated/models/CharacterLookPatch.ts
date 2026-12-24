@@ -3,8 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AssetPromptReference } from './AssetPromptReference';
+import type { LookEditValues } from './LookEditValues';
 /**
- * 只更新请求中出现的字段，套名不能清空。
+ * 按字段核对修改前的值。
  */
 export type CharacterLookPatch = {
     references?: Array<AssetPromptReference>;
@@ -14,4 +15,5 @@ export type CharacterLookPatch = {
     props?: (string | null);
     requirements?: (string | null);
     name?: (string | null);
+    expected?: (LookEditValues | null);
 };
