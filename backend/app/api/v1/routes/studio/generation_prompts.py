@@ -31,6 +31,8 @@ class DraftAssetPromptRenderBody(AssetPromptOptions):
     asset_type: Literal["actor", "character", "prop", "scene", "costume"]
     resource: ActorCreate | CharacterCreate | SceneCreate | PropCreate | CostumeCreate
     view_angle: AssetViewAngle = AssetViewAngle.front
+    look_id: str | None = Field(None, min_length=1, description="当前角色的定妆照套别，未选套别时预览档案照")
+    model_id: str | None = Field(None, min_length=1, description="已选图片模型，检查是否接受本次输入")
     image_id: int | None = Field(None, ge=1, description="局部修改预览所用的当前对象图片")
 
 
@@ -41,7 +43,8 @@ async def render_draft_asset_image_prompt(
     from app.services.studio.generation.asset_image.draft_preview import render_draft_preview
     snapshot = await render_draft_preview(db, entity_type=body.asset_type,
         resource=body.resource.model_dump(exclude_unset=True), view_angle=body.view_angle, image_id=body.image_id,
-        options=AssetPromptOptions.model_validate(body.model_dump(exclude={"asset_type", "resource", "view_angle", "image_id"})))
+        look_id=body.look_id, model_id=body.model_id,
+        options=AssetPromptOptions.model_validate(body.model_dump(include=set(AssetPromptOptions.model_fields))))
     return success_response(snapshot)
 
 

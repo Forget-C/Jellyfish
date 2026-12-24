@@ -17,11 +17,13 @@ const notes = [
 ] as const
 
 /** 定妆照单独提交，上传中的文件不进入正式套别。 */
-export function CharacterLooks({ projectId, characterId, characterName, views, selectionDisabled, open, onClose, onState, saveRef }: {
+export function CharacterLooks({ projectId, characterId, characterName, views, selectionDisabled, generationDisabled, onGenerate, open, onClose, onState, saveRef }: {
   open: boolean
   onClose: () => void
   onState: (state: { dirty: boolean; busy: boolean }) => void
   saveRef: Ref<() => Promise<boolean>>
+  generationDisabled: boolean
+  onGenerate: (look: CharacterLookRead) => void
   projectId?: string
   characterId: string
   characterName?: string
@@ -157,6 +159,10 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
         {selected && <Button disabled={saving} onClick={() => setDraft({ name: selected.name, references: selected.references,
           ...Object.fromEntries(notes.map(([key]) => [key, selected[key]])),
         })}>{t('编辑定妆照')}</Button>}
+        {selected && <Button disabled={saving || generationDisabled} onClick={() => {
+          onClose()
+          onGenerate(selected)
+        }}>{t('生成定妆照')}</Button>}
         {selected && <Button disabled={saving} onClick={() => setUpload({ id: crypto.randomUUID(), target: selected })}>{t('追加图片')}</Button>}
         <Button type="primary" disabled={saving || !looks} onClick={() => {
           setUpload({ id: crypto.randomUUID() })

@@ -7,6 +7,13 @@ from fastapi import HTTPException
 
 from app.core.contracts.asset_prompts import AssetPromptReference
 from app.core.contracts.media import ImageMediaInput, MediaReference
+from app.core.contracts.generation import ImageGenerationOperationInput
+from app.core.integrations.media_validation import validate_media_parameters
+from app.models.llm import ModelCategoryKey, Provider
+from app.services.llm.provider_resolver import resolve_provider_config_from_provider
+from app.services.llm.task_execution import freeze_generation_config
+from app.services.studio.image_tasks import resolve_image_model
+from app.models.character_looks import CharacterLook
 from app.services.studio.asset_access import require_asset_scope
 from app.services.generation.prompts.types import PromptRendererName, RenderedPromptSnapshot
 from app.services.studio.entity_specs import entity_spec
@@ -15,7 +22,34 @@ from app.services.studio.generation.asset_image.build_base import _build_asset_p
 from app.services.studio.generation.asset_image.prompt_rules import resolve_prompt_references
 
 
-async def render_draft_preview(db, *, entity_type, resource, view_angle, options, image_id=None):
+async def validate_preview_model(db, model_id: str, media: ImageMediaInput, prompt: str) -> None:
+    """沿用提交时的模型和适配器参数校验，不请求提供方。"""
+    try:
+        model = await resolve_image_model(db, model_id)
+        provider = await db.get(Provider, model.provider_id)
+        if provider is None:
+            raise HTTPException(422, "请选择可用的图片模型")
+        config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.image)
+        frozen = freeze_generation_config(model, provider, config)
+    except HTTPException as exc:
+        if exc.status_code in {401, 403}:
+            raise
+        raise HTTPException(422, "请选择可用的图片模型") from exc
+    try:
+        validate_media_parameters(frozen, ImageGenerationOperationInput(), media, prompt, image_purpose="asset_image")
+    except ValueError as exc:
+        raise HTTPException(422, "所选模型不支持本次输入，请调整参考图片或更换图片模型") from exc
+
+
+def look_description(description, look):
+    """让套别及其保存的制作要求进入同一份角色设定。"""
+    fields = (("定妆照", look.name), ("造型说明", look.description), ("妆发", look.hair_makeup),
+              ("服装", look.costume), ("道具与配饰", look.props), ("其他要求", look.requirements))
+    return "\n".join([description, *(f"{label}：{value}" for label, value in fields if value)]).strip()
+
+
+async def render_draft_preview(db, *, entity_type, resource, view_angle, options, image_id=None,
+                               look_id=None, model_id=None):
     """复用正式生成的模板及参考校验，仅使用内存中的对象与视角。"""
     spec = entity_spec(entity_type)
     values = spec.create_model.model_validate(resource).model_dump(exclude={"chapter_id", "adopt_reference"})
@@ -42,6 +76,16 @@ async def render_draft_preview(db, *, entity_type, resource, view_angle, options
         asset.details_editable = saved.details_editable
         asset.prompt_template_id = getattr(saved, "prompt_template_id", None)
         asset.project_id = saved.project_id
+    description = "" if getattr(asset, "source_character_id", None) and not asset.details_editable else asset.description
+    if look_id is not None:
+        if entity_type != "character" or saved is None or image_id is not None or options.mode != "generate":
+            raise HTTPException(422, "请选择已保存角色的定妆照")
+        look = await db.get(CharacterLook, look_id)
+        if look is None or look.id != look_id or look.character_id != saved.id:
+            raise HTTPException(404, "当前角色下找不到该定妆照，请重新选择")
+        description = look_description(description, look)
+        if options.references is None:
+            options.references = [AssetPromptReference.model_validate(item) for item in look.references or []]
     image = SimpleNamespace(view_angle=view_angle, prompt_overrides={}, file_id=None)
     if image_id is not None:
         image = await db.get(spec.image_model, image_id)
@@ -55,12 +99,16 @@ async def render_draft_preview(db, *, entity_type, resource, view_angle, options
         [reference.model_dump(exclude_none=True) for reference in references])
     files, instruction = await resolve_prompt_references(db, references)
     prompt, template_id, version, variables = await _build_asset_prompt(db,
-        relation_type=f"{entity_type}_image", name=asset.name, description="" if getattr(asset, "source_character_id", None) and not asset.details_editable else asset.description,
+        relation_type=f"{entity_type}_image", name=asset.name, description=description,
         tags=getattr(asset, "tags", None), visual_style=options.visual_style or asset.visual_style, style=options.style or asset.style,
         image_row=image,
         template_id=getattr(asset, "prompt_template_id", None),
         reference_instruction=instruction, options=options)
+    media = ImageMediaInput(references=[
+        MediaReference(file_id=file_id, media_kind="image", ordinal=i) for i, file_id in enumerate(files)
+    ])
+    if model_id is not None:
+        await validate_preview_model(db, model_id, media, prompt)
     return RenderedPromptSnapshot(render_id=str(uuid4()), renderer=PromptRendererName.asset_image,
         execution_prompt=prompt, variables_snapshot=variables, template_id=template_id, template_version=version,
-        recommended_media=ImageMediaInput(references=[MediaReference(file_id=file_id, media_kind="image", ordinal=i)
-                                                     for i, file_id in enumerate(files)]))
+        recommended_media=media)

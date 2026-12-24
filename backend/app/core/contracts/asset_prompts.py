@@ -33,7 +33,7 @@ class AssetPromptReference(BaseModel):
 
 
 class AssetPromptOptions(BaseModel):
-    """单次生图设置；临时风格仅用于图片来源对象，不覆盖档案或槽位视角。"""
+    """单次生图设置；角色和图片来源对象可设临时风格，不覆盖档案或槽位视角。"""
 
     model_config = ConfigDict(extra="forbid")
     style: ProjectStyle | None = None
