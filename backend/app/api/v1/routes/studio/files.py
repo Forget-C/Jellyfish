@@ -20,6 +20,7 @@ from app.schemas.common import ApiResponse, PaginatedData, created_response, emp
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate, FileUsageRead
 from app.services.studio.file_access import require_file_project
 from app.services.studio.file_join import check_file_join, file_join_targets, join_file_project
+from app.services.studio.file_locations import asset_locations
 from app.services.studio.file_metadata import file_ownership_summary
 from app.services.studio.files import build_file_service
 from app.services.task_queries import TaskQueries
@@ -199,6 +200,7 @@ async def get_file_detail(
     return success_response(FileDetailRead(
         projects=projects, usage_count=usage_count,
         generation_task_id=await TaskQueries(db).generation_task_id(file_id),
+        asset_locations=await asset_locations(db, view.id),
         **asdict(view), usages=[FileUsageRead.model_validate(usage) for usage in usages],
     ))
 
