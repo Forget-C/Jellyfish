@@ -1,4 +1,5 @@
 // 隔离环境和受控主体见 backend/tests/support/file_media_access.py。
+import { openCanvasSettings } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -26,6 +27,10 @@ const browser = await chromium.launch()
 try {
   const image = await upload('ordinary')
   const path = files + '/' + image.id
+  const unused = async () => (await data(await admin.get(files, {
+    params: { q: run, usage_status: 'unused' },
+  }))).items.map(item => item.id)
+  assert.deepEqual(await unused(), [image.id])
   console.log(run, image.id)
   await data(await admin.post(studio + '/projects', { data: { id: a, name: a, style: '真人都市' } }))
   const context = await browser.newContext({ locale: 'zh-CN' })
@@ -41,14 +46,31 @@ try {
     await edit.getByTitle(image.name, { exact: true }).click()
     await edit.getByRole('dialog').waitFor({ state: 'hidden' })
   }
-  await select('设置封面')
+  const canvases = studio + '/generation-canvases'
+  const canvas = await data(await admin.post(canvases, { data: { name: run } }))
+  const drawing = await context.newPage()
+  await drawing.goto(web + '/canvases/' + canvas.id)
+  const settings = await openCanvasSettings(drawing)
+  await settings.getByRole('button', { name: '从文件管理选择' }).click()
+  await drawing.getByTitle(image.name, { exact: true }).click()
+  await settings.getByRole('img', { name: '画布封面预览' }).evaluate(img => img.decode())
   const page = await context.newPage()
-  await page.goto(web + '/files')
-  await page.getByRole('button', { name: '预览' + image.name }).click()
-  await page.getByRole('button', { name: '删除文件', exact: true }).click()
-  await page.getByRole('button', { name: '确认删除' }).click()
-  await page.getByText(/保存或放弃/).waitFor()
-  assert.deepEqual(await (await admin.get(path + '/download')).body(), buffer)
+  async function checkDraft() {
+    await page.goto(web + '/files')
+    await page.getByRole('button', { name: '预览' + image.name }).click()
+    await page.getByRole('button', { name: '删除文件', exact: true }).click()
+    await page.getByRole('button', { name: '确认删除' }).click()
+    await page.getByText(/保存或放弃/).waitFor()
+    assert.deepEqual(await (await admin.get(path + '/download')).body(), buffer)
+  }
+  await checkDraft()
+  await settings.getByRole('button', { name: '取消', exact: true }).click()
+  await settings.waitFor({ state: 'hidden' })
+  assert.notEqual((await data(await admin.get(canvases + '/' + canvas.id))).document.cover_file_id, image.id)
+  await drawing.close()
+  await select('设置封面')
+  await checkDraft()
+  console.log('canvas and project draft protected', canvas.id)
   const remote = await browser.newPage({ locale: 'zh-CN' })
   remote.setDefaultTimeout(10000)
   await remote.addInitScript(url => { window.__ENV = { BACKEND_URL: url } }, baseURL)
@@ -60,6 +82,7 @@ try {
   await remote.getByText(/删除申请已受理/).waitFor()
   assert.equal((await data(await admin.get(path))).deletion_status, 'pending')
   assert.equal((await admin.get(path + '/download')).status(), 410)
+  assert.deepEqual(await unused(), [])
   const other = { 'X-Synth-Tenant': 'other' }
   assert.equal((await admin.get(path, { headers: other })).status(), 404)
   assert.equal((await admin.get(path, { headers: { 'X-Synth-User': 'reader' } })).status(), 404)
@@ -109,6 +132,8 @@ try {
     assert.equal((await admin.get(path + '/download')).status(), 410)
     assert.deepEqual(await (await admin.get(files + '/' + same.id + '/download')).body(), buffer)
     assert.deepEqual(await (await admin.get(files + '/' + neighbor.id + '/download', { headers: other })).body(), buffer)
+    assert.deepEqual(await unused(), [same.id])
+    console.log('unused before, pending, deleted', image.id, [], same.id)
     console.log('deleted, controls readable')
   }
 } finally {
