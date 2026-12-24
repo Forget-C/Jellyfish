@@ -21,12 +21,21 @@ export function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) =>
           && typeof item.name === 'string' && typeof item.excerpt === 'string'
           && Number.isInteger(item.start) && Number.isInteger(item.end)
           && typeof item.mentioned_only === 'boolean' && item.source === 'manual')))
+      && (draft.relationDrafts === undefined || (Array.isArray(draft.relationDrafts)
+        && draft.relationDrafts.every((item: NonNullable<LocalChapter['relationDrafts']>[number]) =>
+          typeof item?.action === 'string' && typeof item.reason === 'string' && Array.isArray(item.evidence)
+          && item.evidence.every(row => row && typeof row === 'object' && !Array.isArray(row)))))
       && (draft.classifications === undefined || (Array.isArray(draft.classifications)
         && draft.classifications.every((item: SourceClassification) => typeof item?.id === 'string'
           && typeof item.excerpt === 'string' && typeof item.category === 'string'
           && Array.isArray(item.keep) && Array.isArray(item.exclude))))
       && Array.isArray(draft.notes) && draft.notes.every((note: SourceExplanation) =>
         typeof note?.id === 'string' && typeof note.text === 'string' && typeof note.source_version === 'string')) {
+      // 旧建章回执的比较快照尚无第九项。仅补空决定，保持原请求内容与编号。
+      if (old === undefined && typeof draft.pending?.input === 'string') {
+        const fields = JSON.parse(draft.pending.input)
+        if (Array.isArray(fields) && fields.length === 8) draft.pending.input = JSON.stringify([...fields, []])
+      }
       const request = draft.unverifiedSimplify
       if (request && (typeof request.source !== 'string' || typeof request.requestId !== 'string')) delete draft.unverifiedSimplify
       const selection = draft.selection

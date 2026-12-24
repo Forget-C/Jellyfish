@@ -318,7 +318,7 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
     if not receipt:
         return
     task = await db.get(Task, receipt['task_id'])
-    if not task or task.target_type != 'chapter_draft_analysis' or task.status != 'succeeded':
+    if not task or task.target_removed or task.target_type != 'chapter_draft_analysis' or task.status != 'succeeded':
         raise HTTPException(409, '草稿分析不可用')
     # 升级前任务不能凭历史成功状态取得当前使用资格。
     if task.is_legacy or not task.result or not task.input_snapshot.get('agent_input'):

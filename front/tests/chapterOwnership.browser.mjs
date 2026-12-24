@@ -201,7 +201,7 @@ async function verify(stance, later = false, entry = 2) {
         assert.ok((await page.request.post(api + '/test/runtime-controls', { data: { subject: ['default', user], denied_actions } })).ok())
       }
       const saving = () => page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/' + id))
-      await subject('reader')
+      await subject('admin', ['update'])
       const denied = saving()
       await button('保存').click()
       assert.equal((await denied).status(), 403)

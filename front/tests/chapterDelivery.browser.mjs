@@ -1155,7 +1155,9 @@ try {
   if (context) {
     const entity = api + '/api/v1/studio/entities/'
     await request(entity + 'actor', 'POST', { id: 'storyboard-library', name: '阿青' })
-    await request(entity + 'actor/storyboard-library/images', 'POST', { file_id: 'object-browser-image', is_primary: true })
+    assert.equal((await fetch(entity + 'actor/storyboard-library/images', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file_id: 'object-browser-image', is_primary: true }) })).status, 403)
+    await request(entity + 'actor/storyboard-library/images', 'POST', { file_id: 'storyboard-library-image', is_primary: true })
     const newScheme = async () => {
       const id = crypto.randomUUID()
       const path = chapters + '/chapter-a/storyboard-drafts/' + id
@@ -1617,8 +1619,9 @@ try {
   await request(controls, 'POST', { storyboard_review_release: 1000 })
   const lateId = partialState.runs.find(run => run.status === 'running').task_id
   const lateResult = api + '/api/v1/film/tasks/' + lateId + '/result'
-  for (let i = 0; i < 100 && (await request(lateResult)).status === 'running'; i++) await delay(150)
-  assert.equal((await request(lateResult)).status, 'cancelled')
+  // 放弃使目标失效，不能再通过旧任务号读取状态或结果。
+  assert.equal((await fetch(lateResult)).status, 404)
+  assert.equal((await fetch(api + '/api/v1/film/tasks/' + lateId)).status, 404)
   assert.equal((await fetch(partialPath)).status, 404)
   assert.equal((await request(cancelOne)).runs.length, 4)
   const firstWrite = await openQueue([queueScenes[1]])

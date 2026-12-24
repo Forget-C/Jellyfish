@@ -11,6 +11,7 @@ from app.core.contracts.task import TaskStatus
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.integrations.model_capabilities import describe_operation
 from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider
+from app.models.studio import Chapter
 from app.models.task import Task
 from app.schemas.task import TaskCreatedRead
 from app.services.chapters.analysis_order import analysis_order
@@ -59,6 +60,10 @@ async def submit_one_shot_task(
     )
     if replay is not None:
         return replay
+    # 原回执仍可查回。建章与新稿受理共用项目锁，后到的请求不能再启动分析。
+    if (target_type == 'chapter_draft_analysis' and metadata.get('chapter_id') is None
+            and await db.get(Chapter, metadata['draft_id']) is not None):
+        raise HTTPException(409, '已建章节不能作为新建稿提交')
     return await create_one_shot_task(
         db, operation=operation, request_id=request_id, inputs=inputs, target_type=target_type, target_id=target_id,
         project_id=project_id, metadata=metadata, reject_active=reject_active, model_id=model_id,

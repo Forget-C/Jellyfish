@@ -718,7 +718,7 @@ try {
   assert.equal(await button('定位场次 2 原文').getAttribute('aria-pressed'), 'true')
   await reader.getByText('晴。街', { exact: true }).click()
   assert.equal(await distribution.getByRole('button', { name: '未覆盖原文 4–6' }).getAttribute('aria-pressed'), 'true')
-  await distribution.getByRole('button', { name: '未覆盖原文 401–785' }).click()
+  await distribution.getByRole('button', { name: '未覆盖原文 402–784' }).click()
   await button('定位未覆盖原文').click()
   assert.equal(await distribution.getByRole('button', { name: '未覆盖原文 4–6' }).getAttribute('aria-pressed'), 'true')
   await reader.getByText('🌧雨。', { exact: true }).evaluate((start, end) => {
@@ -729,7 +729,7 @@ try {
   await page.waitForFunction(async () => await navigator.clipboard.readText() === '🌧雨。晴。街巷灯火。\n街巷灯火。')
   await button('取消选区').click()
   await button('确认划分').click()
-  await page.getByRole('dialog', { name: '离开划分' }).getByText(/4–6.*401–785/).waitFor()
+  await page.getByRole('dialog', { name: '离开划分' }).getByText(/4–6.*402–784/).waitFor()
   await button('继续划分').click()
   await page.setViewportSize({ width: 390, height: 844 })
   await button('场次列表').waitFor()

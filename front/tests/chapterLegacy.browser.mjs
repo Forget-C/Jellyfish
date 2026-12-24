@@ -103,14 +103,16 @@ try {
   await page.waitForFunction(() => document.querySelector('textarea[aria-label="章节原文"]')?.value === '旧稿正文')
   assert.equal(await read(old + extra), null)
   assert.deepEqual(await read(other), draft)
-  const damaged = { ...formal, raw: '仅复制这一段', notes: '损坏' }
-  await seed(old + key, damaged)
-  await edit()
-  await page.getByText(/旧稿损坏/).waitFor({ timeout: 3000 })
-  await page.getByText('仅复制这一段', { exact: true }).waitFor()
-  await button('继续打开章节').click()
-  assert.equal(await raw.inputValue(), formal.raw)
-  assert.deepEqual(await read(old + key), damaged)
+  for (const invalid of [{ notes: '损坏' }, { relationDrafts: {} }, { relationDrafts: [{ action: '确认', reason: '', evidence: [null] }] }]) {
+    const damaged = { ...formal, raw: '仅复制这一段', ...invalid }
+    await seed(old + key, damaged)
+    await edit()
+    await page.getByText(/旧稿损坏/).waitFor({ timeout: 3000 })
+    await page.getByText('仅复制这一段', { exact: true }).waitFor()
+    await button('继续打开章节').click()
+    assert.equal(await raw.inputValue(), formal.raw)
+    assert.deepEqual(await read(old + key), damaged)
+  }
 
   // 升级前的正式基线已过期，编辑入口须先核对，不因打开旧稿发生正式写入。
   const mismatch = { ...formal, base: { ...base, id: crypto.randomUUID() }, raw: '其他章节内容' }

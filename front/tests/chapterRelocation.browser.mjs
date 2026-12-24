@@ -47,12 +47,18 @@ try {
   assert.ok(await button('他 · 第 ' + (first + 1) + '–' + (first + 1) + ' 字').isDisabled())
   await raw.fill(text)
   assert.ok(await button('他 · 第 ' + (first + 1) + '–' + (first + 1) + ' 字').isEnabled())
-  const moved = '门卫起身。他说走。\n\n' + text.replace('门。', '门！')
+  const moved = '门卫起身。他说走。\n\n' + text
+  // 断句标点变化须复核，恢复相同上下文后才能迁移。
+  await raw.fill(moved.replace('门。', '门！'))
+  assert.ok(await button('他 · 第 ' + (first + 1) + '–' + (first + 1) + ' 字').isDisabled())
   await raw.fill(moved)
   const position = moved.indexOf('他', moved.indexOf('林渡')) + 1
   assert.equal(await button('他 · 第 ' + position + '–' + position + ' 字').count(), 1)
   await button('编辑原文').click()
   await page.getByText('第 3 行 · 第 2 处', { exact: true }).waitFor({ timeout: 3000 })
+  await page.getByText('含义待核对', { exact: true }).waitFor()
+  await button('编辑解释 1').click()
+  await button('确认此解释').click()
   await page.getByText('已确认', { exact: true }).waitFor()
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
@@ -98,8 +104,8 @@ try {
   await select(second, second + 1)
   await button('选段指向此身份').click()
   await raw.fill('\n\n' + repeated.replaceAll('门。', '门！'))
-  const shifted = second + 3
-  assert.equal(await button('他 · 第 ' + shifted + '–' + shifted + ' 字').count(), 1)
+  // 两处同文都改变了相邻标点，不能仅凭原出现次序自动改派。
+  assert.ok(await button('他 · 第 ' + (second + 1) + '–' + (second + 1) + ' 字').isDisabled())
 } finally {
   await cleanup()
 }

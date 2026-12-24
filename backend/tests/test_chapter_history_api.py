@@ -654,12 +654,13 @@ async def test_old_task_without_verifiable_input_cannot_supply_draft_facts(tmp_p
 
 
 async def test_restore_keeps_existing_plan_take_and_media_protection(tmp_path):
-    from tests.directing.test_store import output, setup_story
+    from tests.directing.test_store import output, setup_story, workbench_sessions
 
     path = CHAPTERS + '/ch1'
     overview = '/api/v1/studio/projects/p1/directing/chapters/ch1/overview'
     async with database(tmp_path) as sessions, client_for(sessions) as api:
-        async with sessions.begin() as db:
+        scoped = await workbench_sessions(sessions)
+        async with scoped.begin() as db:
             store, _, _, _, prompts = await setup_story(db)
             await output(db, prompts[0])
             await store.register_take(prompt_revision_id=prompts[0], task_id='task1', output_ordinal=0)

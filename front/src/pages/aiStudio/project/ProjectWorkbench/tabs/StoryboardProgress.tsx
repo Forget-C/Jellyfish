@@ -72,7 +72,8 @@ export function useSceneProgress(draft: DraftRead, selected: DraftScene[], scene
       <span><span>{row.number}</span> <strong title={row.scene.title}>{row.scene.title}</strong></span>
       <span><Tag color={row.done ? 'success' : row.failed ? 'error' : row.todo ? 'warning' : undefined}>{row.status}</Tag>{row.shots}{row.issue === 'unavailable' && <Tag color="warning">{uiText("模型不可用")}</Tag>}</span>
     </Button>)}
-    <Select className="storyboard-scene-picker" aria-label={uiText("查看场次")} value={current?.scene.id}
+    <Select className="storyboard-scene-picker"
+      getPopupContainer={(node: HTMLElement) => node.closest<HTMLElement>('.resource-editor-drawer') ?? node.ownerDocument.body} aria-label={uiText("查看场次")} value={current?.scene.id}
       onChange={choose} options={rows.map(row => ({ value: row.scene.id, label: [row.number, row.status, row.shots, row.scene.title].join(' · ') }))} />
   </nav>
   return { current, blocker, summary, navigation, completed, nextTodo, todoCount: todos.length }

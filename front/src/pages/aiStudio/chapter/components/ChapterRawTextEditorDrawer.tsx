@@ -1849,12 +1849,12 @@ function ChapterEditor({
       if (latest.draft_instance_id !== created.draft_instance_id) return false
       const continued = currentText.current !== (pending?.input ?? input) || latest.basis_version !== created.basis_version
       if (continued) {
-        const [title, raw, condensed, items, notes, mentions, , roles] = JSON.parse(currentText.current)
+        const [title, raw, condensed, items, notes, mentions, , roles, decisions] = JSON.parse(currentText.current)
         const user = useIdentityStore.getState().user
         if (!user) return false
         const key = workDraftPrefix('chapter', user, projectId, created.draft_instance_id) + 'edit:' + id
         if (readWorkDraft(key)) throw new Error(uiText("该章节已有本地修改，请先核对。"))
-        writeWorkDraft(key, { base: created, title, raw, condensed, classifications: items, identities: mentions, roleDraft: roles, notes })
+        writeWorkDraft(key, { base: created, title, raw, condensed, classifications: items, identities: mentions, roleDraft: roles, relationDrafts: decisions, notes })
       }
       try {
         removeWorkDraft(draftKey)

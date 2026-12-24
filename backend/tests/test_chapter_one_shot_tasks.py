@@ -2045,6 +2045,12 @@ async def test_draft_followup_keeps_mentions_outside_scope(chapter_task_client, 
         source_classifications=result['classifications'], draft_analysis=dict(task_id=tid, draft_id=body['draft_id'])))
     assert saved.is_success, saved.text
     assert saved.json()['data']['understanding']['mentions'] == initial['mentions']
+    replay = await client.post(url, json=body)
+    assert replay.json()['data']['task_id'] == tid, replay.text
+    removed = await client.delete('/api/v1/studio/chapters/' + body['draft_id'])
+    assert removed.is_success, removed.text
+    assert (await client.post(url, json=dict(body, request_id='after-delete'))).status_code == 409
+
 
 
 @pytest.mark.asyncio
@@ -2626,3 +2632,26 @@ async def test_legacy_analysis_same_second(chapter_task_client, linked):
 
     assert (await start(order[-1])).status_code == 409
     assert (await start(order[0])).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_late_draft_analysis_after_creation(chapter_task_client):
+    client, _ = chapter_task_client
+    key = str(uuid4())
+    payload = dict(id=key, project_id='project', title='已经建章', index=4, raw_text='花开了。')
+    assert (await client.post('/api/v1/studio/chapters', json=payload)).status_code == 201
+    late = dict(request_id='late-analysis', project_id='project', draft_id=key, raw_text='花开了。')
+    response = await client.post('/api/v1/studio/chapters/drafts/analysis/tasks', json=late)
+    assert response.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_stale_summary_save(chapter_task_client):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    version = (await client.get(path)).json()['data']['basis_version']
+    payload = dict(expected_basis_version=version, summary='当前摘要', request_id='summary-new')
+    assert (await client.patch(path, json=payload)).is_success
+    stale = dict(payload, request_id='summary-old', summary='迟到摘要')
+    assert (await client.patch(path, json=stale)).status_code == 409
+    assert (await client.get(path)).json()['data']['summary'] == '当前摘要'

@@ -428,7 +428,7 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
     previous = None
     if body.previous_task_id:
         previous = await db.get(Task, body.previous_task_id)
-        if (not previous or previous.target_type != 'chapter_draft_analysis' or previous.target_id != target
+        if (not previous or previous.target_removed or previous.target_type != 'chapter_draft_analysis' or previous.target_id != target
                 or previous.status != TaskStatus.succeeded or not inputs.authorized):
             raise HTTPException(409, '草稿分析归属或依据不符')
         require_task_initiator(db, previous)

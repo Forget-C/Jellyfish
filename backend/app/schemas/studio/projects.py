@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import json
 from typing import Any, Literal
 from uuid import UUID
 
@@ -239,10 +240,9 @@ class ChapterRead(ChapterBase):
         """正式内容、理解与人工决定的完整编辑基线。"""
         basis = chapter_basis_version(self.raw_text, [item.model_dump() for item in self.source_explanations or []],
                                       self.title, self.condensed_text, self.understanding, self.manual_decisions)
-        # 旧章继续使用原版本，不能因升级使旧回执失效。
-        if not self.draft_instance_id:
-            return basis
-        return sha256(f"{self.draft_instance_id}:{basis}".encode()).hexdigest()
+        # 旧回执按请求编号查回。新写入还须核实序号、摘要、状态和章节实例。
+        fields = [self.draft_instance_id, basis, self.index, self.summary, self.status.value]
+        return sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
 
     next_canvas_name: str = Field(default="", description="当前预计的下一个画布名称")
     canvas_count: int | None = Field(None, description="已交付章节画布数")

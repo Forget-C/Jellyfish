@@ -61,8 +61,17 @@ try {
   await page.getByText('无权发起本次分析。仍可查看本机输入，保存需有编辑权限。').first().waitFor({ timeout: 3000 })
   assert.equal((await send(controls)).analysis_calls.length, 3)
   // 保持同一受控主体的编辑权，只撤销任务执行权。
+  const reopen = async () => {
+    await page.reload()
+    await button(/新建章节/).click()
+    await button('续写 · 门前').click()
+    await button('故事理解').click()
+  }
   const noExecution = { subject: ['default', 'admin'], denied_actions: ['execute'] }
+  // 身份变化会冻结旧窗口，恢复发起人后重新进入私人稿。
   await send(controls, noExecution)
+  await reopen()
+  if (!await button('分析剧情事实').isVisible()) await button('分析设置').click()
   const forbidden = page.waitForResponse(r => r.url().endsWith('/drafts/analysis/tasks'))
   await button('分析剧情事实').click()
   assert.equal((await forbidden).status(), 403)
@@ -70,12 +79,6 @@ try {
   assert.equal((await send(controls)).analysis_calls.length, 3)
   await send(controls, { subject: ['default', 'admin'], pause_worker: true })
   const defaults = api + '/api/v1/llm/model-settings'
-  const reopen = async () => {
-    await page.reload()
-    await button(/新建章节/).click()
-    await button('续写 · 门前').click()
-    await button('故事理解').click()
-  }
   await send(defaults, { default_text_model_id: null }, 'PUT')
   await reopen()
   await page.getByText('请设置默认文本模型', { exact: true }).first().waitFor()
@@ -126,7 +129,10 @@ try {
   await button('关闭旧分析').click()
   await page.getByText(/已暂存到本浏览器/).waitFor()
   await send(defaults, { default_text_model_id: null }, 'PUT')
+  // 身份变化会冻结旧窗口，恢复发起人后重新进入私人稿。
   await send(controls, noExecution)
+  await reopen()
+  if (!await button('分析剧情事实').isVisible()) await button('分析设置').click()
   await reopen()
   await page.getByText('请设置默认文本模型', { exact: true }).first().waitFor()
   assert.equal(await text.inputValue(), raw + '灯亮了。')

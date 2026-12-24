@@ -190,8 +190,11 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   // 说明可与场次相交，扫描并集时只推进最远的右端点。
   const gaps: (SourceSpan & { text: string })[] = []
   let cursor = 0
+  let covered = 0
   const ranges = [...scenes, ...notes].map(item => item.span).sort((a, b) => a.start - b.start)
   for (const range of [...ranges, { start: chars.length, end: chars.length }]) {
+    // 间隙边缘的空白无需补选，也不计入已覆盖的区间并集。
+    covered += Math.max(0, range.end - Math.max(cursor, range.start))
     if (range.start > cursor) {
       let end = range.start
       while (cursor < end && !chars[cursor].trim()) cursor++
@@ -482,7 +485,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     if (candidate || conversion || (!initial.revision && scenes.length && original.markers.length)) return missing ? uiText("{{count}} 场 · 待确认 · 未覆盖 {{missing}} 字", { count, missing })
       : uiText("{{count}} 场 · 待确认 · 全部覆盖", { count })
     if (!missing) return uiText("{{count}} 场 · 全部覆盖", { count })
-    return uiText("{{count}} 场 · 已覆盖 {{covered}} 字 · 未覆盖 {{missing}} 字", { count, covered: chars.length - missing, missing })
+    return uiText("{{count}} 场 · 已覆盖 {{covered}} 字 · 未覆盖 {{missing}} 字", { count, covered, missing })
   }
   const wide = Grid.useBreakpoint().md
   const scopeNotice = !running && (automatic || (!candidate && !revised)) && !readOnly && <Alert type="info" role="note"

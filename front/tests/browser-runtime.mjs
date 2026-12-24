@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer as createProbe } from 'node:net'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -92,11 +93,19 @@ export async function chapterDeliveryRuntime({ prefix, port, apiPort, env }) {
   const api = 'http://127.0.0.1:' + apiPort
   const studio = api + '/api/v1/studio'
   const cwd = join(root, '../backend')
+  // 其他用例的后端也可能响应同一路径，先排除端口已占用的情况。
+  const probe = createProbe()
+  probe.listen(apiPort, '127.0.0.1')
+  await once(probe, 'listening')
+  await new Promise(resolve => probe.close(resolve))
   const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.generation_canvas_runtime_browser_server'], {
     cwd, env: { ...settings, PYTHONPATH: cwd, CANVAS_BROWSER_SCENE_OBJECTS: '1',
       CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'),
       CANVAS_BROWSER_PORT: String(apiPort) }, stdio: ['ignore', 'pipe', 'pipe'],
   })
+  const stopChild = () => { if (backend.exitCode === null && backend.signalCode === null) backend.kill('SIGTERM') }
+  process.once('exit', stopChild)
+  backend.once('close', () => process.off('exit', stopChild))
   captureBackend(backend, output)
   let server, browser
   const cleanup = browserCleanup(() => ({ browser, server, backend }))
