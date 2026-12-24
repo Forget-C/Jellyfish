@@ -34,6 +34,10 @@ export function FilesTab() {
 
   const { chapters, loading: chaptersLoading } = useChapters(projectId)
 
+  const uploadInput = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(false)
+  const [uploadFailed, setUploadFailed] = useState(false)
+  const [refresh, setRefresh] = useState(0)
   const [chapterTitle, setChapterTitle] = useState<string | undefined>(undefined)
   const page = useRef(0)
   const generation = useRef(0)
@@ -115,7 +119,34 @@ export function FilesTab() {
     if (panel) panel.scrollTop = 0
     void loadFiles()
     return () => { generation.current += 1; request.current?.cancel() }
-  }, [loadFiles])
+  }, [loadFiles, refresh])
+
+  useEffect(() => {
+    setUploadFailed(false)
+    setUploading(false)
+    return () => { upload.current?.cancel() }
+  }, [projectId])
+
+  const upload = useRef<ReturnType<typeof StudioFilesService.uploadFileApiApiV1StudioFilesUploadPost>>()
+  const uploadFile = async (file: File) => {
+    if (!projectId || uploading) return
+    setUploading(true)
+    setUploadFailed(false)
+    const pending = StudioFilesService.uploadFileApiApiV1StudioFilesUploadPost({
+      formData: { file: file as unknown as string, project_id: projectId },
+    })
+    upload.current = pending
+    try {
+      await pending
+      if (pending.isCancelled) return
+      setChapterTitle(undefined)
+      setRefresh(value => value + 1)
+    } catch {
+      if (!pending.isCancelled) setUploadFailed(true)
+    } finally {
+      if (!pending.isCancelled) setUploading(false)
+    }
+  }
 
   useEffect(() => {
     const root = pageRoot.current?.closest('.project-workbench-content')
@@ -162,6 +193,12 @@ export function FilesTab() {
             onChange={value => { setChapterTitle(value ?? undefined) }} loading={chaptersLoading} />
         </div>
         <Space wrap>
+          <input hidden type="file" ref={uploadInput} accept="image/*,video/*,audio/*" onChange={event => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (file) void uploadFile(file)
+          }} />
+          <Button type="primary" loading={uploading} onClick={() => uploadInput.current?.click()}>{uiText("上传文件")}</Button>
           <span className="project-files-count">{uiText("已加载")} {files.length}{total > 0 ? uiText(" / 共 {{total}}", { total }) : ''} {uiText("个文件")}</span>
           {batchMode && <Button onClick={() => setSelectedIds(new Set(files.map(file => file.id)))}>{uiText("选择已加载文件")}</Button>}
           {batchMode && <Button type="primary" aria-label={uiText("批量下载（{{size}}）", { size: selectedIds.size })} icon={<DownloadOutlined />} disabled={selectedIds.size === 0}
@@ -172,6 +209,7 @@ export function FilesTab() {
           <Button type="link" onClick={() => navigate('/files')}>{uiText("前往文件管理")}</Button>
         </Space>
       </ProjectContentToolbar>
+      {uploadFailed && <Alert type="error" showIcon message={uiText("上传失败")} />}
       {error && files.length === 0 && <Alert type="error" showIcon message={error} action={<Button onClick={() => void loadFiles()}>{uiText("重试读取文件")}</Button>} />}
         <Spin spinning={filesLoading && files.length === 0}>
           {files.length === 0 && !filesLoading && !error ? (
