@@ -2,12 +2,14 @@ import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await storyRuntime({
+const { api, studio, origin, device, cleanup } = await storyRuntime({
+  env: { PORTRAIT_BROWSER_FIXTURE: '1' },
   prefix: 'jellyfish-character-looks-', port: 15104, apiPort: 18104,
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
-  const { send } = storyboardRequests(page)
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', {
     id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
   })
@@ -31,6 +33,9 @@ try {
   const image = saved.images[0]
   assert.equal(image.view_angle, 'BACK')
   assert.equal(image.source, 'upload')
+  assert.equal(image.actual_actor, null)
+  assert.deepEqual(saved.references, [])
+  assert.equal(saved.derived_from, null)
   assert.equal(image.is_primary, true)
   assert.equal(image.is_view_default, true)
   assert.deepEqual(await send(url), [saved])
@@ -97,6 +102,10 @@ try {
   assert.deepEqual(await (await another.request.get(photo + '/download')).body(), portrait)
   assert.equal((await send(entity)).default_actor_id, null)
   assert.deepEqual((await send(entity + '/images')).items, [])
+  assert.deepEqual((await send(url + '?include_pending=true')).map(item => item.tasks), [[], []])
+  const runtime = await send(controls)
+  assert.deepEqual(runtime.media_calls, [])
+  assert.deepEqual(runtime.calls, [])
   assert.deepEqual(writes, [new URL(url).pathname, new URL(url).pathname])
   console.log({ saved, look, writes })
 } finally {
