@@ -30,7 +30,9 @@ def authorized_ranges(chapter, body):
         return []
     if body.scope in ('full', 'classification', 'identity_reading', 'references', 'story_facts', 'outline') and not body.spans:
         return [[0, len(chapter.raw_text)]]
-    if body.scope in ('first', 'full', 'classification', 'identity_reading', 'story_facts', 'outline') or not body.spans:
+    if body.scope == 'outline':
+        raise HTTPException(422, '片段不能生成全章大纲，请使用全章范围')
+    if body.scope in ('first', 'full', 'classification', 'identity_reading', 'story_facts') or not body.spans:
         raise HTTPException(422, '请选择分析范围')
     spans = []
     for span in sorted(body.spans, key=lambda s: s.start):
