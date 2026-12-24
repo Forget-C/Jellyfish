@@ -19,6 +19,7 @@ const member = await request.newContext({ baseURL, extraHTTPHeaders: headers })
 async function grant(source, target) {
   await writeFile(grants + '.new', JSON.stringify({ default: { operator: { [a]: source, [b]: target } } }))
   await rename(grants + '.new', grants)
+  console.log(run, new Date().toISOString(), source, target)
 }
 async function data(response) {
   assert.ok(response.ok(), await response.text())
@@ -57,13 +58,28 @@ try {
     await grant('read', 'operate')
     const target = await browser.newPage({ locale: 'zh-CN', extraHTTPHeaders: headers })
     target.setDefaultTimeout(10000)
-    await target.goto(web + '/projects/' + b + '?tab=actors')
-    await target.getByRole('button', { name: '新建', exact: true }).click()
-    await target.getByText('从资产库导入').click()
-    await target.getByLabel('选择library-' + run).click()
-    const importing = target.waitForResponse(r => r.url().endsWith('/image-source') && r.request().method() === 'POST')
-    await target.getByRole('button', { name: '导入', exact: true }).click()
-    const local = await data(await importing)
+    async function selectCopy() {
+      await target.goto(web + '/projects/' + b + '?tab=actors')
+      await target.getByRole('button', { name: '新建', exact: true }).click()
+      await target.getByText('从资产库导入').click()
+      await target.getByLabel('选择library-' + run).click()
+    }
+    async function confirmCopy() {
+      const receipt = target.waitForResponse(r => r.url().endsWith('/image-source') && r.request().method() === 'POST')
+      await target.getByRole('button', { name: '导入', exact: true }).click()
+      return receipt
+    }
+    await selectCopy()
+    await grant('read', 'read')
+    assert.equal((await confirmCopy()).status(), 403)
+    for (const collection of [actors, files]) {
+      assert.equal((await data(await admin.get(collection + '?project_id=' + b))).pagination.total, 0)
+    }
+    assert.equal(await picture(library.id), shared)
+    assert.deepEqual(await (await member.get(files + '/' + shared + '/download')).body(), buffer)
+    await grant('read', 'operate')
+    await selectCopy()
+    const local = await data(await confirmCopy())
     const copied = await picture(local.id)
     console.log(run, image.id, shared, copied)
     assert.equal(new Set([image.id, shared, copied]).size, 3)

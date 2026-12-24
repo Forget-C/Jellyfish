@@ -14,6 +14,7 @@ async function allowRead(...ids) {
   const reader = Object.fromEntries(ids.map(id => [id, 'read']))
   await writeFile(grants + '.new', JSON.stringify({ default: { reader } }))
   await rename(grants + '.new', grants)
+  console.log(run, new Date().toISOString(), 'reader', ids)
 }
 
 const studio = '/api/v1/studio'
@@ -115,10 +116,12 @@ try {
   const preview = fresh.getByRole('button', { name: '预览' + video.name })
   await preview.waitFor()
   await allowRead()
-  const deniedPreview = fresh.waitForRequest(req => req.url() === backend + video.download)
+  const deniedPreview = fresh.waitForResponse(res => res.url() === detail && res.request().method() === 'GET')
   await preview.click()
-  await deniedPreview
-  await fresh.getByRole('dialog').getByText('无法预览此文件').waitFor()
+  assert.equal((await deniedPreview).status(), 404)
+  const unavailable = fresh.getByRole('dialog')
+  await unavailable.getByText('文件不可用', { exact: true }).waitFor()
+  await unavailable.locator('video').waitFor({ state: 'detached' })
   async function assertDenied(client) {
     for (const item of [image, audio, video]) {
       for (const [path, headers] of [
