@@ -68,14 +68,15 @@ def _deliveries(inputs, scope, progress):
     return usable, pending, waiting, expired
 
 
-def _review_ownership(inputs, usable, waiting, findings):
+def _review_ownership(inputs, usable, waiting, findings, scope):
     """正向读证只提出交付要求，必须在本章实读到同一有效关系才能满足。"""
     questions, limits = [], []
     for finding in findings:
         if finding.claim.code != 'owns':
             raise ValueError('请核对拥有关系')
         row, = read_relations(dict(relations=[finding.claim]), inputs, events=usable['events'])
-        if any(not fact_source(inputs, ref.locate(inputs.raw_text)) for ref in finding.counter):
+        counter = [ref.locate(inputs.raw_text) for ref in finding.counter]
+        if any(not covered(span, scope) or not fact_source(inputs, span) for span in counter):
             raise ValueError('归属反证不可用')
         if row.get('period', {}).get('change') in ('ended', 'denied'):
             continue
@@ -89,6 +90,8 @@ def _review_ownership(inputs, usable, waiting, findings):
             need = '暂缓未解决归属'
         elif positive and not matches:
             need = '补交拥有关系'
+        elif not positive and finding.kind in ('待辨', '客观归属'):
+            need = '核实真实归属'
         else:
             if not positive:
                 limits.append(dict(start=row['start'], excerpt=row['excerpt'], reason=finding.reason,
@@ -123,7 +126,7 @@ def review_coverage(inputs: AnalysisInput, readings: list[Reading], *,
     usable, pending, waiting, expired = _deliveries(inputs, scope, progress.model_dump() if progress else {})
     events = [LocatedEvent.model_validate(row) for row in usable['events']]
     findings, empty = _findings(readings, units)
-    ownership_questions, limits = _review_ownership(inputs, usable, waiting, ownership or [])
+    ownership_questions, limits = _review_ownership(inputs, usable, waiting, ownership or [], scope)
     findings.extend(limits)
     stage = fact_stage(inputs, units, events, usable['relations'], [], empty)
     questions = [dict(start=a, excerpt=text[a:b], need='核实原文分类')

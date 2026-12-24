@@ -153,3 +153,31 @@ def test_source_only_supporting_custody_or_mistake_leaves_ownership_unknown():
         assert not result['usable']['relations'] and not result['questions']
         assert result['findings'] == [dict(start=0, excerpt=text, reason='原文未说明物主',
                                            target='眼镜', restricted='拥有', kind=kind)]
+
+
+def test_ownership_review_rejects_out_of_scope_counterevidence():
+    import pytest
+    from app.core.contracts.source_analysis import FactTarget
+    from app.services.chapters.review_coverage import Reading, review_coverage
+
+    sentence = '旅客拥有眼镜。'
+    inputs = chapter(sentence + '实际只是代管。', '旅客')
+    inputs.fact_target = FactTarget(mode='selection', span=dict(start=0, end=len(sentence)))
+    evidence = Finding(claim=claim(sentence, '旅客'), kind='代管', reason='另有证据',
+                       counter=[dict(start=len(sentence), excerpt='实际只是代管。')])
+    with pytest.raises(ValueError, match='归属反证'):
+        review_coverage(inputs, [Reading(start=0, excerpt=sentence, state='checked')], ownership=[evidence])
+
+
+def test_unresolved_owner_or_counterevidence_is_not_verified_absence():
+    from app.services.chapters.review_coverage import Reading, review_coverage
+
+    text = '林渡转交眼镜，却又声称是自己的。'
+    inputs = chapter(text, '林渡')
+    inputs.prior['events'] = [dict(start=0, end=len(text), excerpt=text, action='转交', nature='实际发生',
+                                   story_time='待定', layer='现实', audience='可见', is_fact=True)]
+    for kind, counter in [('待辨', []), ('客观归属', [dict(start=2, excerpt='转交')])]:
+        evidence = Finding(claim=claim(text, '林渡'), kind=kind, reason='自称与经手不能证明拥有', counter=counter)
+        result = review_coverage(inputs, [Reading(start=0, excerpt=text, state='checked')], ownership=[evidence])
+        assert not result['complete'] and not result['usable']['relations']
+        assert result['questions'][0]['need'] == '核实真实归属'

@@ -1949,10 +1949,11 @@ function ChapterEditor({
   const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
   const currentReadingForReview = identityDraft?.impact.understanding ?? revision?.reading ?? reviewReading
+  const factReceipt = reading && progress?.raw === rawText && progress?.rows === classifications ? progress.facts : undefined
   const checks = useMemo(() => reviewIndex(currentReadingForReview ?? {}, comparedIdentities, classifications,
     new Map(explanations.filter(note => note.source_version === rawVersion && note.policy_version === SOURCE_POLICY_VERSION)
-      .map(note => [note.id, note.text])), rawText),
-    [rawText, currentReadingForReview, comparedIdentities, classifications, explanations, rawVersion])
+      .map(note => [note.id, note.text])), rawText, factReceipt),
+    [rawText, factReceipt, currentReadingForReview, comparedIdentities, classifications, explanations, rawVersion])
   const sourceChanged = !!relationDrafts.length || !!roleDraft || rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
     || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
   const remaining = [chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
@@ -2698,7 +2699,7 @@ function ChapterEditor({
                 explain: row => { if (canWrite()) { setUnderstanding(false); addExplanation(row) } },
               }}
               previousFacts={classificationsChanged && !readingTextChanged ? (restore ?? base)?.understanding : undefined}
-              factReceipt={reading && progress?.raw === rawText && progress?.rows === classifications ? progress.facts : undefined}
+              factReceipt={factReceipt}
               classificationReceipt={progress?.raw === rawText && progress?.rows === classifications ? progress.report : undefined}
               identityActions={{
               restored: !!identityDraft && identityDraft === local?.identityDraft,
