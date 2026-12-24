@@ -23,6 +23,7 @@ function FileOwnership({ fileId }: { fileId: string }) {
   if (detail === undefined) return <Skeleton active paragraph={false} />
   if (!detail) return <Alert type="warning" message={uiText("无法读取文件详情")} />
   return <div>
+    <p style={{ overflowWrap: 'anywhere' }}>#{detail.id}</p>
     <p>{uiText("项目归属")}　{Object.entries(detail.projects ?? {}).map(([id, name]) =>
       <a key={id} href={`/projects/${encodeURIComponent(id)}?tab=files`} style={{ marginInlineEnd: 8, overflowWrap: 'anywhere' }}>{name}</a>)}</p>
     <p>{detail.usage_count === 0 ? uiText("未使用 · 0 处") : uiText("使用情况未核清")}</p>
@@ -72,6 +73,7 @@ function FileCard({ file, selected, onSelect, onPreview }: {
         <h2 id={titleId} title={name}>{name}</h2>
         <div className="file-card-meta">
           <span>{uiText(type)}</span>
+          <span title={file.id}>#{file.id.slice(0, 8)}</span>
           <span title={createdAt}>{createdAt}</span>
         </div>
         <div className="file-card-tags" title={tags.length ? tags.join('、') : undefined}>
@@ -86,6 +88,9 @@ function FileCard({ file, selected, onSelect, onPreview }: {
 
 export default function FileManager() {
   const uiText = useUiText()
+  const uploadInput = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(false)
+  const [uploadFailed, setUploadFailed] = useState(false)
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
   const [tagFilter, setTagFilter] = useState<string>()
@@ -117,6 +122,21 @@ export default function FileManager() {
   }, [filtered, busy, error, more, load])
   const selected = new Set(selectedIds)
   const refresh = () => { void data.load(true) }
+  const uploadPersonalFile = async (file: File) => {
+    setUploading(true)
+    setUploadFailed(false)
+    try {
+      const result = await StudioFilesService.uploadFileApiApiV1StudioFilesUploadPost({
+        formData: { file: file as unknown as string },
+      })
+      if (!result.data?.id) throw new Error(uiText("上传失败"))
+      refresh()
+    } catch {
+      setUploadFailed(true)
+    } finally {
+      setUploading(false)
+    }
+  }
   const searchFiles = (value: string) => setQuery(value.trim())
   const previewUrl = preview ? buildFileDownloadUrl(preview.id) : undefined
   const countLabel = filtered ? data.more ? uiText("已找到 {{length}} 项 · 已检查 {{scanned}} 项", { length: visible.length, scanned: data.scanned }) : uiText("共 {{length}} 个文件", { length: visible.length })
@@ -157,12 +177,21 @@ export default function FileManager() {
           {DEMO_MODE && <Tag>{uiText("示例数据")}</Tag>}
         </div>
         <div className="file-toolbar-actions management-primary">
+          {!DEMO_MODE && <>
+            <input hidden type="file" ref={uploadInput} accept="image/*,video/*,audio/*" onChange={event => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (file) void uploadPersonalFile(file)
+            }} />
+            <Button type="primary" disabled={busy} loading={uploading} onClick={() => uploadInput.current?.click()}>{uiText("上传文件")}</Button>
+          </>}
           <Button type="text" icon={<ReloadOutlined />} loading={loadStatus === 'loading'} onClick={refresh}>{uiText("刷新")}</Button>
           <Button aria-expanded={batchMode} onClick={toggleBatchMode}>
             {batchMode ? uiText("退出批量管理") : uiText("批量管理")}
           </Button>
         </div>
       </PageToolbar>
+      {uploadFailed && <Alert type="error" showIcon message={uiText("上传失败")} />}
       {batchMode && (
         <div className="file-batch-actions management-surface">
           <span role="status">{uiText("已选")} {selected.size} {uiText("项")}</span>
