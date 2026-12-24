@@ -58,6 +58,10 @@ export type DraftAssetPromptRenderBody = {
     resource: (ActorCreate | CharacterCreate | SceneCreate | PropCreate | CostumeCreate);
     view_angle?: AssetViewAngle;
     /**
+     * 局部修改所选的定妆照成员
+     */
+    look_image_id?: (string | null);
+    /**
      * 当前角色的定妆照套别，未选套别时预览档案照
      */
     look_id?: (string | null);

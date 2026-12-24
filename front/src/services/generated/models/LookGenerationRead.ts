@@ -9,6 +9,10 @@ import type { LookActorRead } from './LookActorRead';
  */
 export type LookGenerationRead = {
     actual_actor?: (LookActorRead | null);
+    /**
+     * 局部修改所选的定妆照成员
+     */
+    look_image_id?: (string | null);
     references: Array<AssetPromptReference>;
     execution_prompt: string;
     model_name: string;

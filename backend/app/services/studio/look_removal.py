@@ -51,6 +51,13 @@ async def remove_look_image(db: TenantAsyncSession, character_id: str, look_id: 
         BorrowedLookImage.image_id == target.id,
     ).limit(1).with_for_update()) is not None:
         raise HTTPException(409, "其他角色仍在借用这张图片，请先解除借用")
+    # 同一文件亦可用于档案照。仅保护当前套中被局部修改锁定的具体成员。
+    if await db.scalar(select(Task.id).where(
+        Task.target_type == "character_look_image_slot", Task.target_id == target.look_id,
+        Task.target_removed.is_(False), Task.status.in_(["queued", "running"]),
+        Task.input_snapshot["asset_prompt_audit"]["look_image_id"].as_string() == target.id,
+    ).limit(1)):
+        raise HTTPException(409, "图片正在局部修改，请等待任务结束")
     if len(images) == 1:
         await _check_last_image(db, target)
     # 已消费的上传回执不可再用于追加。

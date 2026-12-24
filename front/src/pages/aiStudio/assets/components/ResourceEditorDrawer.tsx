@@ -141,7 +141,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const [previewBusy, setPreviewBusy] = useState(false)
   const [previewError, setPreviewError] = useState('')
   const [previewRetry, setPreviewRetry] = useState(0)
-  const [editingImage, setEditingImage] = useState<Picture>()
+  const [editingImage, setEditingImage] = useState<Picture | CharacterLookRead['images'][number]>()
   const [candidates, setCandidates] = useState<{ fileId: string; angle: Angle; originalFile?: string }[]>([])
   const [images, setImages] = useState<Picture[]>([])
   const [imageError, setImageError] = useState('')
@@ -184,7 +184,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         const response = await StudioGenerationPromptsService.renderDraftAssetImagePromptApiV1StudioGenerationPromptsAssetsDraftRenderPost({ requestBody: {
           ...editingGeneration, asset_type: kind, view_angle: angle,
           ...(kind === 'character' && fullDetail ? { look_id: generationLook?.id, model_id: selectedModel } : {}),
-          ...(editingGeneration.mode === 'edit' && editingImage ? { image_id: editingImage.id } : {}),
+          ...(editingGeneration.mode === 'edit' && editingImage ? typeof editingImage.id === 'string' ? { look_image_id: editingImage.id } : { image_id: editingImage.id } : {}),
           resource: { id: resource?.id ?? draftId.current, ...payload, ...draftStyles, ...((resource ? resource.project_id : projectId) ? { project_id: resource ? resource.project_id : projectId } : {}) } as DraftAssetPromptRenderBody['resource'],
         } })
         if (!response.data) throw new Error(uiText("预览结果缺失"))
@@ -428,7 +428,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         const errors: string[] = []
         // 每个角度独立受理。回执不明时保留原请求编号，避免重复生成。
         for (const view_angle of selected) {
-          const input = { ...config, model_id: selectedModel, view_angle, actual_actor_id: batchActor }
+          const input = { ...config, model_id: selectedModel, view_angle, actual_actor_id: batchActor,
+            look_image_id: editing && typeof editingImage?.id === 'string' ? editingImage.id : undefined }
           const key = JSON.stringify([target.id, generationLook.id, input])
           const request_id = lookReceipts.current.get(key) ?? crypto.randomUUID()
           lookReceipts.current.set(key, request_id)
@@ -707,6 +708,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         }} />
   const generationPanel = <div className="resource-editor-fields asset-generation-fields">
         {fullDetail && kind === 'character' && <strong className="break-all">{name} · {generationLook ? uiText("定妆照") + ' · ' + generationLook.name : uiText("档案照")}</strong>}
+        {generationLook && editingImage && editingGeneration.mode === 'edit' &&
+          <div><Image width={90} src={buildFileDownloadUrl(editingImage.file_id!)} /> {angles.find(angle => angle.value === editingImage.view_angle)?.label}</div>}
         {generationLook && resource?.project_id && <DefaultActor projectId={resource.project_id} batch
           actorId={batchActor} disabled={busy || generating} onSaved={setBatchActor} />}
         <div className="asset-generation-basics">
@@ -736,7 +739,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         {!fullDetail && <p>{uiText("默认图片模型：")}{typeof modelName === 'object' ? modelName.name : uiText(modelName)}{uiText("。生成设置在关闭对象后恢复默认。")}{modelName === '读取失败' && <Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型信息")}</Button>}</p>}
 
       </div>
-  const openGeneration = (look?: CharacterLookRead, retry?: LookTaskRead) => {
+  const openGeneration = (look?: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number]) => {
     const changed = look?.id !== generationLook?.id
     setError('')
     setBatchActor(retry?.generation?.actual_actor?.id ?? null)
@@ -750,7 +753,13 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     }
     if (retry) setEditingAngles([retry.view_angle])
     acceptedAngles.current.clear()
-    setEditingImage(undefined)
+    setEditingImage(source)
+    if (source) {
+      setEditingAngles([source.view_angle])
+      setEditingGeneration({ mode: 'edit', references: [{ file_id: source.file_id, role: 'design' }], edit_instruction: '' })
+      setPage('generation')
+      return
+    }
     const config: AssetImagePromptRenderBody = { ...(changed ? {} : normalGenerationConfig.current), mode: undefined }
     if (!imageBased && kind !== 'character') { delete config.style; delete config.visual_style }
     if (retry?.generation) config.references = retry.generation.references

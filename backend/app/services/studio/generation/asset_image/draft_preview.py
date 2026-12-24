@@ -13,7 +13,8 @@ from app.models.llm import ModelCategoryKey, Provider
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.task_execution import freeze_generation_config
 from app.services.studio.image_tasks import resolve_image_model
-from app.models.character_looks import CharacterLook
+from app.models.character_looks import CharacterLook, CharacterLookImage
+from app.services.studio.character_looks import require_look_file
 from app.services.studio.asset_access import require_asset_scope
 from app.services.generation.prompts.types import PromptRendererName, RenderedPromptSnapshot
 from app.services.studio.entity_specs import entity_spec
@@ -48,8 +49,20 @@ def look_description(description, look):
     return "\n".join([description, *(f"{label}：{value}" for label, value in fields if value)]).strip()
 
 
+async def _bind_edit_source(db, look, image_id, angle, options):
+    """仅允许所选成员的文件作为依据，预览和提交均不得回退到默认图片。"""
+    image = await db.get(CharacterLookImage, image_id) if image_id else None
+    if not image or image.id != image_id or image.look_id != look.id or image.view_angle != angle:
+        raise HTTPException(422, "原图已不可用或不属于当前套别与视角，请重新选择")
+    source = [AssetPromptReference(file_id=image.file_id, role="design")]
+    if options.references is not None and options.references != source:
+        raise HTTPException(422, "局部修改只能使用选中的原图")
+    await require_look_file(db, image.file_id)
+    options.references = source
+
+
 async def render_draft_preview(db, *, entity_type, resource, view_angle, options, image_id=None,
-                               look_id=None, model_id=None):
+                               look_id=None, look_image_id=None, model_id=None):
     """复用正式生成的模板及参考校验，仅使用内存中的对象与视角。"""
     spec = entity_spec(entity_type)
     values = spec.create_model.model_validate(resource).model_dump(exclude={"chapter_id", "adopt_reference"})
@@ -77,14 +90,18 @@ async def render_draft_preview(db, *, entity_type, resource, view_angle, options
         asset.prompt_template_id = getattr(saved, "prompt_template_id", None)
         asset.project_id = saved.project_id
     description = "" if getattr(asset, "source_character_id", None) and not asset.details_editable else asset.description
+    if look_image_id is not None and (not look_id or options.mode != "edit"):
+        raise HTTPException(422, "请选择待修改图片所属的定妆照")
     if look_id is not None:
-        if entity_type != "character" or saved is None or image_id is not None or options.mode != "generate":
+        if entity_type != "character" or saved is None or image_id is not None:
             raise HTTPException(422, "请选择已保存角色的定妆照")
         look = await db.get(CharacterLook, look_id)
         if look is None or look.id != look_id or look.character_id != saved.id:
             raise HTTPException(404, "当前角色下找不到该定妆照，请重新选择")
         description = look_description(description, look)
-        if options.references is None:
+        if options.mode == "edit":
+            await _bind_edit_source(db, look, look_image_id, view_angle, options)
+        elif options.references is None:
             options.references = [AssetPromptReference.model_validate(item) for item in look.references or []]
     image = SimpleNamespace(view_angle=view_angle, prompt_overrides={}, file_id=None)
     if image_id is not None:

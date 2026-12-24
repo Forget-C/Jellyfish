@@ -80,4 +80,5 @@ class AssetPromptAudit(BaseModel):
     variables: dict[str, str]
     execution_prompt: str
     reference_file_ids: list[str]
+    look_image_id: str | None = None
     actual_actor: LookActorRead | None = None

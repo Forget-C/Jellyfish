@@ -23,7 +23,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   onState: (state: { dirty: boolean; busy: boolean }) => void
   saveRef: Ref<() => Promise<boolean>>
   generationDisabled: boolean
-  onGenerate: (look: CharacterLookRead, retry?: LookTaskRead) => void
+  onGenerate: (look: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number]) => void
   projectId?: string
   characterId: string
   characterName?: string
@@ -340,8 +340,14 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
             } as Record<string, string>)[task.status] ?? task.status)}</Tag>{task.error} {task.task_id}
             {task.status === 'failed' && task.generation && selected.tasks?.find(item => item.view_angle === task.view_angle) === task &&
               <Button size="small" disabled={saving || generationDisabled} onClick={() => {
+                const sourceId = task.generation?.look_image_id
+                const source = selected.images.find(image => image.id === sourceId)
+                if (sourceId && (!source || source.file_id !== task.generation?.references[0]?.file_id)) {
+                  setError(t('图片不可用'))
+                  return
+                }
                 onClose()
-                onGenerate(selected, task)
+                onGenerate(selected, task, source)
               }}>{t('重试此角度')}</Button>}
             {task.generation && <Button type="link" onClick={() => setRecordId(task.task_id)}>{t('生成记录')}</Button>}
           </div>)}
@@ -354,6 +360,11 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
                 className="mb-3 flex flex-wrap items-center gap-2">
                 <Image width={90} alt={selected.name} src={buildFileDownloadUrl(image.file_id)} />
                 {label}
+                <Button disabled={saving || generationDisabled ||
+                  selected.tasks?.some(task => ['queued', 'running'].includes(task.status))} onClick={() => {
+                  onClose()
+                  onGenerate(selected, undefined, image)
+                }}>{t('局部修改')}</Button>
                 {batch && <Button onClick={() => setRecordId(batch.task_id)}>{t('本图生成记录')}</Button>}
                 {image.source === 'derived' && <Tag>{t('衍生')}</Tag>}
                 {image.source === 'upload' && <Tag>{t('上传')}</Tag>}

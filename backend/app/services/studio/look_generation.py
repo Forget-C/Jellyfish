@@ -33,7 +33,7 @@ def _generation_inputs(row, access):
     snapshot = row.input_snapshot
     audit = snapshot.get("asset_prompt_audit") or {}
     return LookGenerationRead(
-        actual_actor=audit.get("actual_actor"), references=snapshot.get("asset_references") or [],
+        look_image_id=audit.get("look_image_id"), actual_actor=audit.get("actual_actor"), references=snapshot.get("asset_references") or [],
         execution_prompt=snapshot["execution_prompt"], model_name=snapshot["model_name"],
         file_id=row.file_id if row.delivery_status == "published" else None,
     )
@@ -119,10 +119,10 @@ async def submit_look(db, character_id, look_id, body):
                 if getattr(role, key) is not None}
     options = AssetPromptOptions.model_validate(body.model_dump(include=set(AssetPromptOptions.model_fields)))
     preview = await render_draft_preview(db, entity_type="character", resource=resource, view_angle=body.view_angle,
-                                         look_id=look.id, model_id=body.model_id, options=options)
+                                         look_id=look.id, look_image_id=body.look_image_id, model_id=body.model_id, options=options)
     media = preview.recommended_media
     actor = await look_actor_snapshot(db, role, body.actual_actor_id) if body.actual_actor_id else None
-    audit = AssetPromptAudit(actual_actor=actor, render_id=preview.render_id, template_id=preview.template_id,
+    audit = AssetPromptAudit(look_image_id=body.look_image_id, actual_actor=actor, render_id=preview.render_id, template_id=preview.template_id,
         template_version=preview.template_version, variables=preview.variables_snapshot,
         execution_prompt=preview.execution_prompt, reference_file_ids=[ref.file_id for ref in media.references])
     command = GenerationCommand(modality="image", operation="image_generation", delivery="async_polling",
