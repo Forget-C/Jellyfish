@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
-import { Alert, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
+import { Alert, message, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { StudioCharacterLooksService, type CastingDifference, type DeriveLook, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead } from '../../../../services/generated'
 import { ResourceComparison } from '../../../../components/ResourceComparison'
@@ -93,7 +93,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     if (draft.references && draft.references !== selected.references) requestBody.references = draft.references
   }
   const canDerive = !!derivation?.name.trim() && !!derivation.images.length && !selectionDisabled
-  const dirty = derivation ? !!(derivation.name || derivation.images.length || derivation.references?.length || notes.some(([key]) => derivation[key]))
+  const dirty = derivation ? !!(derivation.target_character_id || derivation.name || derivation.images.length || derivation.references?.length || notes.some(([key]) => derivation[key]))
     : borrow ? !!(borrow.choice || borrow.purpose.trim()) : preparation ? !!preparation.name.trim() : upload ? uploadDirty : Object.keys(requestBody).length > 0
   useLayoutEffect(() => {
     onState({ dirty, busy: saving })
@@ -181,6 +181,11 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         characterId, lookId: selected.id, requestBody: derivation,
       })
       if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      if (data.character_id !== characterId) {
+        leave(selected.id)
+        void message.success(t('新套已保存到目标角色'))
+        return true
+      }
       setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
       leave(data.id)
       return true
@@ -303,7 +308,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
       {error && <Alert type="error" message={error} />}
       {open && projectId && !derivation && !borrow && !draft && !upload && !preparation &&
         <BorrowedImages key={characterId} characterId={characterId} disabled={saving || selectionDisabled} setSaving={setSaving} />}
-      {derivation && selected ? <DeriveLookForm source={selected} value={derivation} onChange={setDerivation} disabled={saving} />
+      {derivation && selected ? <DeriveLookForm projectId={projectId} characterName={characterName} source={selected} value={derivation} onChange={setDerivation} disabled={saving} />
         : borrow && projectId ? <BorrowPicker projectId={projectId} characterId={characterId}
         draft={borrow} onChange={setBorrow} disabled={saving} /> : preparation ? <label>{t('新套名称')}<Input autoFocus disabled={saving} maxLength={255}
         value={preparation.name} onChange={e => setPreparation({ ...preparation, name: e.target.value })} /></label>
