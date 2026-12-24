@@ -103,8 +103,10 @@ try {
   assert.deepEqual(await read(), before)
   assert.equal((await send(role)).default_actor_id, c.id)
   assert.equal((await review())[0].retained, true)
-  const next = await upload('雨衣', 140)
-  await send(member(next) + '/actor', { actor_id: a.id }, 'PUT')
+  const next = await send(looks + '/' + work.id + '/derive', {
+    request_id: crypto.randomUUID(), name: '夜班',
+    images: [{ image_id: work.images[0].id, file_id: work.images[0].file_id, actor_id: a.id }],
+  })
   const latest = await review()
   assert.equal(latest.length, 2)
   assert.equal(latest.find(row => row.image_id === next.images[0].id).retained, false)

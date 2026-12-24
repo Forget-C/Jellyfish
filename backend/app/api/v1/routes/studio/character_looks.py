@@ -8,7 +8,7 @@ from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
 from app.models.types import AssetViewAngle
 from app.schemas.task import TaskCreatedRead
-from app.schemas.studio.character_looks import CastingDifference, GenerateLook, PrepareLook
+from app.schemas.studio.character_looks import CastingDifference, DeriveLook, GenerateLook, PrepareLook
 from app.services.studio.look_generation import generation_looks, prepare_look, submit_look
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.character_looks import (
@@ -18,6 +18,7 @@ from app.services.studio.character_looks import (
     casting_differences, create_look, list_looks, record_look_actor, retain_look_image, select_look_image, update_look,
 )
 from app.services.studio.look_borrowing import borrow_image, borrowed_images, release_image
+from app.services.studio.look_derivation import derive_look
 from app.services.studio.look_removal import remove_look_image
 from app.services.studio.look_uploads import append_uploads, confirm_uploads, stage_upload
 
@@ -145,6 +146,14 @@ async def remove_image(
 ) -> ApiResponse[list[CharacterLookRead]]:
     """移除一个定妆照成员，保留原件，返回当前可用套别。"""
     return success_response(await remove_look_image(db, character_id, look_id, image_id))
+
+
+@router.post("/{look_id}/derive", operation_id="derive_character_look")
+async def derive(
+    character_id: str, look_id: str, body: DeriveLook, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """将本角色造型中勾选的内容保存为独立套别。"""
+    return success_response(await derive_look(db, character_id, look_id, body))
 
 
 @router.get("/casting-differences", operation_id="list_casting_differences")

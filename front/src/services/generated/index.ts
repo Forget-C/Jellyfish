@@ -445,6 +445,8 @@ export type { DeliveredArtifactPublishState } from './models/DeliveredArtifactPu
 export type { DeliveredScene } from './models/DeliveredScene';
 export type { DeliveredShot } from './models/DeliveredShot';
 export type { DeliveryRequest } from './models/DeliveryRequest';
+export type { DeriveImage } from './models/DeriveImage';
+export type { DeriveLook } from './models/DeriveLook';
 export type { DescriptionTextPayload } from './models/DescriptionTextPayload';
 export type { DesignField } from './models/DesignField';
 export type { DesignFieldDocument } from './models/DesignFieldDocument';
@@ -559,6 +561,7 @@ export type { LookActorChoice } from './models/LookActorChoice';
 export type { LookActorRead } from './models/LookActorRead';
 export type { LookGenerationRead } from './models/LookGenerationRead';
 export type { LookImageRead } from './models/LookImageRead';
+export type { LookOrigin } from './models/LookOrigin';
 export type { LookTaskRead } from './models/LookTaskRead';
 export type { LookUploadBatch } from './models/LookUploadBatch';
 export type { LookUploadChoice } from './models/LookUploadChoice';

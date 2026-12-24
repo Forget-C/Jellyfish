@@ -43,7 +43,7 @@ async def list_looks(db: TenantAsyncSession, character_id: str) -> list[Characte
     for look, image in rows:
         if look.id not in result:
             result[look.id] = CharacterLookRead(
-                id=look.id, character_id=character_id, name=look.name, images=[],
+                id=look.id, character_id=character_id, name=look.name, images=[], derived_from=look.derived_from,
                 references=look.references or [], description=look.description, hair_makeup=look.hair_makeup,
                 costume=look.costume, props=look.props, requirements=look.requirements,
             )

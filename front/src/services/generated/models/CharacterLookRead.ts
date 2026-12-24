@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { AssetPromptReference } from './AssetPromptReference';
 import type { LookImageRead } from './LookImageRead';
+import type { LookOrigin } from './LookOrigin';
 import type { LookTaskRead } from './LookTaskRead';
 /**
  * 管理视图可包含准备中的套别，此时 images 为空。
@@ -15,6 +16,7 @@ export type CharacterLookRead = {
     costume?: (string | null);
     props?: (string | null);
     requirements?: (string | null);
+    derived_from?: (LookOrigin | null);
     tasks?: Array<LookTaskRead>;
     id: string;
     character_id: string;
