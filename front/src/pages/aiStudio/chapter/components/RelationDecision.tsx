@@ -25,6 +25,7 @@ export const eventSubjects: Record<Subject, string> = {
 
 export function RelationDecision(props: ({ subject: Subject; evidence: [Event] } |
   { subject?: undefined; evidence: ChapterRelation[] }) & {
+  hideExplanation?: boolean
   actions: RelationActions
   label: string
 }) {
@@ -76,7 +77,7 @@ export function RelationDecision(props: ({ subject: Subject; evidence: [Event] }
           {['确认当前判断', '分期保留', ...(relation ? ['补充适用限制', '核实不存在并移除'] : []), '纠正理解', '有意留白', '暂缓', '明确排除'].map(value =>
             <option key={value} value={value} disabled={value === '分期保留' && !relation?.period}>{t(value)}</option>)}
         </select></label>
-        <Button size="small" disabled={actions.disabled} onClick={() => actions.explain(row)}>{t('补充原意解释')}</Button>
+        {!props.hideExplanation && <Button size="small" disabled={actions.disabled} onClick={() => actions.explain(row)}>{t('补充原意解释')}</Button>}
       </Space>
       <Input.TextArea aria-label={t(restriction ? action : '决定理由')} maxLength={1000} readOnly={actions.disabled} value={reason}
         placeholder={t(restriction ? '在原有限制上追加，不解除原限制' : action === '纠正理解' ? '填写纠正后的理解及理由' : '决定理由')} onChange={e => edit(e.target.value)} />

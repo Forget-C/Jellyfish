@@ -5,14 +5,14 @@ import { Button, Input, Space } from 'antd'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReferenceEvidence, SourceClassification, SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { uiText, useUiText } from '../../../../uiText'
-import { eventSubjects } from './RelationDecision'
-import { jointSources } from './ChapterRelations'
+import { eventSubjects, RelationDecision, type RelationActions } from './RelationDecision'
+import { groupEvidence, jointSources, type ChapterRelation } from './ChapterRelations'
 import i18n from '../../../../i18n'
 import { identityLabel, referenceLabel } from './ReferenceDecision'
 import type { AutomaticReading } from './ReferenceReader'
 
 type Citation = ReferenceEvidence & { purpose?: string; condition?: string }
-type Judgment = {
+export type Judgment = {
   subject: ReferenceEvidence
   label: string
   reason?: string
@@ -21,6 +21,7 @@ type Judgment = {
   identityAnchor?: ReferenceEvidence
   people?: string[]
   notes?: string[]
+  relationGroup?: ChapterRelation[]
   decision?: string
   pending?: boolean
   gap?: boolean
@@ -273,6 +274,13 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
       notes: reference?.notes, suggestion: [uiText(action), ...retained].join(' · '),
       evidence: reference?.evidence, identityAnchor: anchor })
   }
+  const groupsByRelation = new Map<ChapterRelation, ChapterRelation[]>()
+  for (const group of groupEvidence(reading.relations ?? [])) {
+    if (group.every(row => valid(row) && jointSources(row).every(valid)
+      && [row.source, row.target].every(id => names.some(person => person.id === id && valid(person))))) {
+      for (const row of group) groupsByRelation.set(row, group)
+    }
+  }
   for (const subject of reading.relations ?? []) {
     const views = subject.needs_review ? [] : subject.conflicting_views ?? []
     const label = [name(subject.source), i18n.language.startsWith('en') ? subject.forward_en : subject.forward,
@@ -283,7 +291,7 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
       : subject.review_reason === 'direction' ? '关系方向冲突' : '待语义复核'
     const decision = subject.decision
     const closed = decision && ['有意留白', '明确排除', '纠正理解'].includes(decision.action)
-    rows.push({ subject, label, reason, people: [subject.source, subject.target], pending: subject.pending_review && !closed,
+    rows.push({ subject, label, reason, relationGroup: groupsByRelation.get(subject), people: [subject.source, subject.target], pending: subject.pending_review && !closed,
       decision: decision && [uiText('人工决定'), uiText(decision.action), decision.reason].join(' · '),
       comparison: subject.pending_review ? {
         before: views.length ? uiText('误认') + ' · ' + views.map(view => view.excerpt).join('、') : uiText('尚未证实'),
@@ -314,7 +322,9 @@ export function touchesSelection(row: Judgment, span?: SourceSpan) {
     !c.needs_review && c.start < span.end && c.end > span.start)
 }
 
-export function ReviewNavigation({ target, clearTarget, rows, span, locate, visible, reviewIdentity }: {
+export function ReviewNavigation({ editSource, actions, target, clearTarget, rows, span, locate, visible, reviewIdentity }: {
+  editSource: (issue: Judgment, explain: boolean) => void
+  actions?: RelationActions
   target?: Judgment
   clearTarget: () => void
   reviewIdentity: (anchor: SourceSpan) => void
@@ -368,7 +378,7 @@ export function ReviewNavigation({ target, clearTarget, rows, span, locate, visi
     </Space>}
     {!entries.length && (needle || filter !== '全部疑问') && <p role="status">{t('无匹配结果')}</p>}
     {unavailable && <section role="status" tabIndex={-1} ref={focus}>
-      {t('依据失效')} · {t('请重新选择疑问')}
+      {t('依据失效')} · {target.label} · {t('请重新选择疑问')}
     </section>}
     {[true, false].map(queue => {
       const group = entries.filter(({ row }) => !!pending(row) === queue)
@@ -392,6 +402,14 @@ export function ReviewNavigation({ target, clearTarget, rows, span, locate, visi
             <Button type="link" onClick={() => row.identityAnchor && reviewIdentity(row.identityAnchor)}>
               {t('返回故事身份')}</Button>}
           {row.evidence?.map((quote, i) => <span key={i}>{link(quote)}</span>)}
+          {actions && state !== '不再适用' && <Space wrap>
+            <Button size="small" disabled={actions.disabled} onClick={() => editSource(row, true)}>{t('补充原意解释')}</Button>
+            <Button size="small" disabled={actions.disabled} onClick={() => editSource(row, false)}>{t('修改正文')}</Button>
+          </Space>}
+          {actions && row.relationGroup && !row.decision && <>
+            {row.relationGroup.filter(item => item !== row.subject).map((item, i) => <span key={i}>{link(item)}</span>)}
+            <RelationDecision hideExplanation actions={actions} label={row.label} evidence={row.relationGroup} />
+          </>}
           {queue && <Button type="link" aria-label={t(state === '暂缓' ? "继续核对" : "暂缓")} onClick={() => setLater(state === '暂缓' ? later.filter(id => id !== key) : [...later, key])}>
             {t(state === '暂缓' ? '继续核对' : '暂缓')}</Button>}
         </details>)}

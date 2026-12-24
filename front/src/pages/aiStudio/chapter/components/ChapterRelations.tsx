@@ -51,7 +51,7 @@ function comparePeriods(rows: ChapterRelation[]) {
 }
 
 // 每处出处单独失效，同一判断只展示和参与日期核对一次。
-function groupEvidence(rows: ChapterRelation[]) {
+export function groupEvidence(rows: ChapterRelation[]) {
   const groups = new Map<string, ChapterRelation[]>()
   for (const row of rows) {
     const key = JSON.stringify([row.code, row.source, row.target, row.scope, row.restriction,

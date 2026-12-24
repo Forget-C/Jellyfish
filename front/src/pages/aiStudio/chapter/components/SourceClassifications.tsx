@@ -1,7 +1,7 @@
 import type { RelationActions } from './RelationDecision'
 import { ChapterRelations } from './ChapterRelations'
 import { ChapterStoryFacts, type FactReceipt } from './ChapterStoryFacts'
-import { ReviewNavigation, touchesSelection, type reviewIndex } from './ReviewNavigation'
+import { ReviewNavigation, touchesSelection, type Judgment, type reviewIndex } from './ReviewNavigation'
 import { ClassificationProgress, type ClassificationReceipt } from './ClassificationProgress'
 import { TextComparison } from '../../../../components/TextComparison'
 import { identityLabel } from './ReferenceDecision'
@@ -25,7 +25,9 @@ type Batch = { items: SourceClassification[]; raw: string } & (
   { category: SourceClassification['category'] } | { key: 'keep' | 'exclude'; purpose: Purpose }
 )
 
-export function SourceClassifications({ readOnly, relationActions, factReceipt, checks, classificationReceipt, identityActions, reading, previousFacts, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
+export function SourceClassifications({ returnIssue, editSource, readOnly, relationActions, factReceipt, checks, classificationReceipt, identityActions, reading, previousFacts, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
+  returnIssue?: Judgment
+  editSource: (issue: Judgment, explain: boolean) => void
   readOnly: boolean
   relationActions: RelationActions
   checks: ReturnType<typeof reviewIndex>
@@ -45,8 +47,8 @@ export function SourceClassifications({ readOnly, relationActions, factReceipt, 
   disabled: boolean
 }) {
   const uiText = useUiText()
-  const [tab, setTab] = useState('内容分类')
-  const [target, setTarget] = useState<typeof checks[number]>()
+  const [tab, setTab] = useState(returnIssue ? '待核对' : '内容分类')
+  const [target, setTarget] = useState<Judgment | undefined>(returnIssue)
   const openIssue = (issue?: typeof checks[number]) => {
     setTarget(issue)
     setTab('待核对')
@@ -171,7 +173,7 @@ export function SourceClassifications({ readOnly, relationActions, factReceipt, 
           {[uiText('核对身份'), identityLabel(person, people), row.label, row.subject.start + 1].join(' · ')}
         </Button>
       }) ?? [])}
-    <ReviewNavigation target={target} clearTarget={() => setTarget(undefined)} visible={tab === '待核对'} rows={checks} span={span} locate={locate}
+    <ReviewNavigation editSource={editSource} actions={readOnly ? undefined : relationActions} target={target} clearTarget={() => setTarget(undefined)} visible={tab === '待核对'} rows={checks} span={span} locate={locate}
       reviewIdentity={anchor => { setTab('故事身份'); locate(anchor) }} />
     <ReviewReferences readOnly={readOnly} visible={tab === '待核对'} key={JSON.stringify([raw, readOnly, !!identityActions.draft])} empty={!pending} {...{ span, raw, identities, reading, locate, onIdentities }}
       disabled={disabled || identityActions.disabled || !!identityActions.draft} />

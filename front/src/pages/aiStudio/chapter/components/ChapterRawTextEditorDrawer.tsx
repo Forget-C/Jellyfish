@@ -9,7 +9,7 @@ import { loadCurrentUser, useCurrentUser, useIdentityStore } from '../../../../s
 import { useTranslation } from 'react-i18next'
 import type { UnsubmittedReasons } from './RelationDecision'
 import type { FactReceipt } from './ChapterStoryFacts'
-import { reviewIndex } from './ReviewNavigation'
+import { reviewIndex, type Judgment } from './ReviewNavigation'
 import { undoReferenceBatch } from './ReferenceDecision'
 import type { ClassificationReceipt } from './ClassificationProgress'
 import { TaskResultDialog } from '../../components/TaskResultDialog'
@@ -631,6 +631,10 @@ function ChapterEditor({
     switchPane('body')
     setSelectionTarget({ span, fromStart })
   }
+  const [returnIssue, setReturnIssue] = useState<Judgment>()
+  useEffect(() => {
+    if (understanding || !open) setReturnIssue(undefined)
+  }, [understanding, open])
   const [returnPoint, setReturnPoint] = useState<{ raw: string; pane: EditorPane; restore: () => void }>()
   // 只保留最近一次跳转的原生选区和视口，正文变化后不套用旧偏移。
   const locateJudgment = (span: SourceSpan, reopen?: () => void) => {
@@ -2570,6 +2574,10 @@ function ChapterEditor({
               onClick={() => { setUnderstanding(false); switchPane('body') }}>{uiText("编辑原文")}</Button>
             <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("故事理解")}</Button>
+            {!understanding && returnIssue && <Button onClick={() => {
+              setUnderstanding(true)
+              switchPane('explanations')
+            }}>{uiText('返回疑问')}</Button>}
             <Button type="link" aria-expanded={showHelp} onClick={() => setShowHelp(value => !value)}>
               {uiText("功能说明")}
             </Button>
@@ -2703,7 +2711,15 @@ function ChapterEditor({
                 {protectedLocally && <span role="status"> · {uiText("已暂存到本浏览器，清除数据或换设备后无法恢复。")}</span>}
               </div>
             </section>
-            {understanding && <SourceClassifications readOnly={!ownership.editable}
+            {understanding && <SourceClassifications readOnly={!ownership.editable} returnIssue={returnIssue}
+              editSource={(issue, explain) => {
+                if (!canWrite() || issue.subject.needs_review || sourceSlice(rawText, issue.subject) !== issue.subject.excerpt) return
+                setReturnIssue(issue)
+                setReturnPoint(undefined)
+                setUnderstanding(false)
+                if (explain) addExplanation(issue.subject)
+                else selectInRaw(issue.subject)
+              }}
               relationActions={{
                 unsubmitted, updateReasons: next => { if (canWrite()) updateReasons(next) }, drafts: relationDrafts,
                 stage: next => { if (canWrite()) setRelationDrafts(next) },
