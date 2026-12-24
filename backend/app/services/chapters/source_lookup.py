@@ -63,6 +63,9 @@ def summarize(data, text):
         # 只刷新既有冲突的出处，不能在重读时撤回已采用的归属。
         review_ownership([row for row in result["relations"] if row.get("conflicting_views")],
                          data.get("events", []))
+    if result.get('outline'):
+        from app.services.chapters.revision import check_outline
+        result['outline'] = check_outline(result)
     if summaries:
         result['summaries'] = summaries
     else:

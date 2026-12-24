@@ -30,7 +30,7 @@ async function checkOutline(scenario) {
     { kind: '未决线索', text: '来者是谁？', events: [1] }] : []
   const summary = first + '。'
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 'chapter-outline-', port: 25626, apiPort: 28626,
+    prefix: 'chapter-outline-', port: 25632, apiPort: 28632,
     env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
       CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
@@ -148,6 +148,31 @@ async function checkOutline(scenario) {
     assert.equal(payload.questions[0].waits.length, 1)
     if (critical) assert.equal(payload.questions[0].waits[0].clue.candidates.length, 2)
     if (detailed) {
+      await button('剧情事实').click()
+      await page.getByText('处理事件', { exact: true }).click()
+      await page.getByLabel('决定理由').fill('核实来者是否推门')
+      await page.reload()
+      await button('故事理解').click()
+      await page.getByText('阿旧的眼镜被来者戴着。', { exact: true }).waitFor()
+      await page.getByText('未采用的决定理由', { exact: true }).click({ timeout: 3000 })
+      await page.getByText('核实来者是否推门', { exact: true }).waitFor()
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+      await page.evaluate(() => {
+        const write = Storage.prototype.setItem
+        Storage.prototype.setItem = function (key, value) {
+          if (this === localStorage && key.startsWith('jellyfish:chapter:')) throw new DOMException('Full', 'QuotaExceededError')
+          return write.call(this, key, value)
+        }
+      })
+      await button('编辑大纲').click()
+      await page.getByLabel('未决线索 2').fill('来者为何戴着眼镜？')
+      await button('复制当前文字').click()
+      await page.getByText('已复制当前文字').waitFor()
+      const copied = await page.evaluate(() => navigator.clipboard.readText())
+      for (const value of ['阿旧的眼镜被来者戴着。', '来者为何戴着眼镜？', '核实来者是否推门']) assert.ok(copied.includes(value), copied)
+      await page.reload()
+      await page.getByText('未采用的决定理由', { exact: true }).click()
+      await button('清除此理由').click()
       const path = studio + '/chapters/' + id
       const history = () => send(path + '/history')
       const find = q => send(studio + '/chapters?project_id=canvas-project&q=' + encodeURIComponent(q))
@@ -235,8 +260,17 @@ async function checkOutline(scenario) {
       await search.fill('门外人影')
       await row.getByText(/镜片反映门外人影/).waitFor()
       await search.clear()
-      await button(/匿名来访 · 编辑章节/).click()
-      assert.equal(await input.inputValue(), raw)
+      const moved = await send(path, { raw_text: '\n' + raw }, 'PATCH')
+      assert.equal(moved.understanding.outline.events[0].start, 1)
+      const changed = await send(path, { raw_text: raw.replace('推门', '敲门') }, 'PATCH')
+      assert.equal(changed.understanding.outline.summary, revised.summary)
+      assert.ok(changed.understanding.outline.items[1].needs_review)
+      const fresh = await device()
+      await fresh.goto(url)
+      await fresh.getByRole('button', { name: /匿名来访 · 编辑章节/ }).click()
+      assert.equal(await fresh.getByRole('textbox', { name: '章节原文', exact: true }).inputValue(), changed.raw_text)
+      await fresh.getByRole('button', { name: '故事理解', exact: true }).click()
+      await fresh.getByText('依据已变化，待核对', { exact: true }).first().waitFor()
     }
     console.log(scenario, 'passed')
   } finally {
