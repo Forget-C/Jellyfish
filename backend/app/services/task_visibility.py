@@ -11,7 +11,7 @@ from app.models.experiment_sessions import ExperimentSession
 from app.models.generation_canvas import GenerationCanvas
 from app.models.studio import Project
 from app.models.task import Task
-from app.services.studio.asset_task_access import ANALYSIS_TARGETS, SLOT_TARGETS, verified_task_project
+from app.services.studio.asset_task_access import ASSET_IMAGE_TARGETS, ASSET_TASK_TARGETS, verified_task_project
 from app.services.task_sources import resolve_task_sources
 
 
@@ -30,9 +30,9 @@ TARGET_COLUMNS = (
     ).correlate(Task).scalar_subquery().label("session_owner"),
     Task.is_legacy, Task.target_removed, Task.created_at, Task.input_snapshot["target_parent_id"].as_string().label("target_parent_id"),
 )
-_SHARED = {*SLOT_TARGETS, "directing_chapter", "directing_sequence", "directing_unit", "directing_image",
+_SHARED = {*ASSET_IMAGE_TARGETS, "directing_chapter", "directing_sequence", "directing_unit", "directing_image",
            "canvas_node", "canvas_check_report"}
-_SOURCE_REQUIRED = (_SHARED - SLOT_TARGETS.keys()) | {
+_SOURCE_REQUIRED = (_SHARED - ASSET_IMAGE_TARGETS) | {
     "chapter_analysis", "script_simplification", "consistency_check", "script_optimization",
     "storyboard_draft", "storyboard_division", "storyboard_objects",
 }
@@ -58,7 +58,7 @@ async def task_reads(db: TenantAsyncSession, rows) -> dict[str, TaskRead]:
             if legacy_admin:
                 allowed[row.id] = TaskRead.LEGACY
             continue
-        if row.target_type in SLOT_TARGETS or row.target_type in ANALYSIS_TARGETS:
+        if row.target_type in ASSET_TASK_TARGETS:
             try:
                 project = await verified_task_project(db, row.id, project, "read")
             except HTTPException as exc:

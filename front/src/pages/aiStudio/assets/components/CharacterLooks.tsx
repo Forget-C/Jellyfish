@@ -39,15 +39,24 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
   const selected = looks?.find(item => item.id === selectedId) ?? looks?.[0]
   const [draft, setDraft] = useState<CharacterLookPatch>()
   const [upload, setUpload] = useState<{ id: string; target?: CharacterLookRead }>()
+  const [preparation, setPreparation] = useState<{ name: string; request_id: string }>()
   const [saving, setSaving] = useState(false)
   useEffect(() => {
-    if (!open) return
-    const request = StudioCharacterLooksService.listCharacterLooks({ characterId })
-    request.then(({ data }) => setLooks(data ?? [])).catch(e => {
-      if (!request.isCancelled) setError(apiErrorMessage(e))
-    })
-    return () => request.cancel()
-  }, [open, characterId])
+    if (!open || saving || draft || upload || preparation) return
+    let active = true
+    let timer: number | undefined
+    const refresh = () => {
+      StudioCharacterLooksService.listCharacterLooks({ characterId, includePending: true }).then(({ data }) => {
+        if (!active) return
+        setLooks(data ?? [])
+        if (data?.some(item => item.tasks?.some(task => ['queued', 'running'].includes(task.status)))) {
+          timer = window.setTimeout(refresh, 1500)
+        }
+      }).catch(e => { if (active) setError(apiErrorMessage(e)) })
+    }
+    refresh()
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [open, characterId, saving, draft, upload, preparation])
   const [pending, setPending] = useState<{ id?: string; trigger: Element | null }>()
   const requestBody: CharacterLookPatch = {}
   if (selected && draft) {
@@ -59,11 +68,12 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
     }
     if (draft.references && draft.references !== selected.references) requestBody.references = draft.references
   }
-  const dirty = upload ? uploadDirty : Object.keys(requestBody).length > 0
+  const dirty = preparation ? !!preparation.name.trim() : upload ? uploadDirty : Object.keys(requestBody).length > 0
   useLayoutEffect(() => {
     onState({ dirty, busy: saving })
   }, [onState, dirty, saving])
   const leave = (id?: string) => {
+    setPreparation(undefined)
     setPending(undefined)
     setError('')
     if (id) setSelectedId(id)
@@ -74,7 +84,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
   const requestLeave = (id?: string) => {
     if (saving || id && id === selected?.id) return
     if (dirty) setPending({ id, trigger: document.activeElement })
-    else if (draft || upload || id) leave(id)
+    else if (draft || upload || preparation || id) leave(id)
     else {
       onClose()
       setLooks(undefined)
@@ -103,7 +113,23 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
       setSaving(false)
     }
   }
-  const save = async () => upload ? await submitUpload.current?.() ?? false : update()
+  const prepare = async (generate = false) => {
+    if (!preparation?.name.trim() || saving) return false
+    setSaving(true)
+    try {
+      const { data } = await StudioCharacterLooksService.prepareCharacterLook({ characterId, requestBody: preparation })
+      if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      setSelectedId(data.id)
+      setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
+      leave()
+      if (generate) { onClose(); onGenerate(data) }
+      return true
+    } catch (e) {
+      setError(apiErrorMessage(e))
+      return false
+    } finally { setSaving(false) }
+  }
+  const save = async () => preparation ? prepare() : upload ? await submitUpload.current?.() ?? false : update()
   useImperativeHandle(saveRef, () => save)
   useWorkspaceDraft({ name: t('定妆照'), dirty, busy: saving, save, discard: () => leave() })
   const changeImage = async (imageId: string, choice: 'primary' | 'view-default' | 'remove') => {
@@ -127,7 +153,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
     } catch (e) {
       setError(apiErrorMessage(e))
       try {
-        const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId })
+        const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId, includePending: true })
         setLooks(data ?? [])
       } catch {
         // 回执与重读都失败时，不再展示未经核实的旧选择。
@@ -146,9 +172,12 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
         event.stopPropagation()
         requestLeave()
       }}>{node}</div>}
-      maskClosable={!upload && !draft} closable={!saving} keyboard={!saving}
+      maskClosable={!upload && !draft && !preparation} closable={!saving} keyboard={!saving}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
-      footer={draft ? <Space key="edit">
+      footer={preparation ? <Space>
+        <Button disabled={saving} onClick={() => requestLeave()}>{t('取消新建')}</Button>
+        <Button type="primary" disabled={!dirty} loading={saving} onClick={() => void prepare(true)}>{t('保存并配置生成')}</Button>
+      </Space> : draft ? <Space key="edit">
         <Button disabled={saving} onClick={() => requestLeave()}>{t('取消编辑')}</Button>
         <Button type="primary" loading={saving} onClick={update}>{t('保存定妆照')}</Button>
       </Space> : upload ? <Space key="create">
@@ -156,19 +185,23 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
         <Button type="primary" loading={saving} form={upload.id} htmlType="submit">{t('保存定妆照')}</Button>
       </Space> : <Space key="browse" wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t("返回档案照")}</Button>
-        {selected && <Button disabled={saving} onClick={() => setDraft({ name: selected.name, references: selected.references,
+        {!!selected?.images.length && <Button disabled={saving} onClick={() => setDraft({ name: selected.name, references: selected.references,
           ...Object.fromEntries(notes.map(([key]) => [key, selected[key]])),
         })}>{t('编辑定妆照')}</Button>}
-        {selected && <Button disabled={saving || generationDisabled} onClick={() => {
+        {selected && <Button disabled={saving || generationDisabled ||
+          selected.tasks?.some(task => ['queued', 'running'].includes(task.status))} onClick={() => {
           onClose()
           onGenerate(selected)
         }}>{t('生成定妆照')}</Button>}
-        {selected && <Button disabled={saving} onClick={() => setUpload({ id: crypto.randomUUID(), target: selected })}>{t('追加图片')}</Button>}
+        {!!selected?.images.length && <Button disabled={saving} onClick={() => setUpload({ id: crypto.randomUUID(), target: selected })}>{t('追加图片')}</Button>}
+        <Button disabled={saving || generationDisabled || !looks} onClick={() => setPreparation({
+          name: '', request_id: crypto.randomUUID(),
+        })}>{t('生成新套')}</Button>
         <Button type="primary" disabled={saving || !looks} onClick={() => {
           setUpload({ id: crypto.randomUUID() })
         }}>{t('新建定妆照')}</Button>
       </Space>}>
-      {selected && looks && !upload && (
+      {selected && looks && !upload && !preparation && (
         <div className="mb-3 flex flex-wrap gap-2">
           {looks.map(look => <Button key={look.id} autoInsertSpace={false} aria-pressed={look.id === selected.id}
             className="h-auto max-w-full whitespace-normal break-all"
@@ -177,7 +210,9 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
         </div>
       )}
       {error && <Alert type="error" message={error} />}
-      {draft ? <Space direction="vertical" className="w-full">
+      {preparation ? <label>{t('新套名称')}<Input autoFocus disabled={saving} maxLength={255}
+        value={preparation.name} onChange={e => setPreparation({ ...preparation, name: e.target.value })} /></label>
+        : draft ? <Space direction="vertical" className="w-full">
         <label>{t('套名')}<Input value={draft.name ?? ''} disabled={saving} maxLength={255}
           onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
         <LookReferences projectId={projectId} value={draft.references} disabled={saving}
@@ -195,6 +230,12 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
         }} /> : !looks ? !error && <Spin /> : !selected ? t('暂无定妆照') :
         <section className="mb-3">
           {selectionDisabled && <p>{t('对象设定尚未保存，请先保存再调整图片选择。')}</p>}
+          {!selected.images.length && <p>{t('尚无可用图片')}</p>}
+          {selected.tasks?.map(task => <div key={task.task_id} className="mb-2 break-all" role="status">
+            {t(views.find(([value]) => value === task.view_angle)?.[1] ?? task.view_angle)} · <Tag>{t(({
+              queued: '排队中', running: '生成中', succeeded: '生成成功', failed: '生成失败', cancelled: '已取消',
+            } as Record<string, string>)[task.status] ?? task.status)}</Tag>{task.error} {task.task_id}
+          </div>)}
           <Image.PreviewGroup key={selected.id}>
             {selected.images.map((image, index) => {
               const label = t(views.find(([value]) => value === image.view_angle)?.[1] ?? image.view_angle)

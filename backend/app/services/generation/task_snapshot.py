@@ -25,6 +25,9 @@ def split_snapshot(snapshot: ResolvedGenerationSnapshot) -> tuple[dict, str, str
         data["target_parent_id"] = target.entity_id
     if target.kind == GenerationTargetKind.asset_image_slot:
         target_type = f"{target.asset_type}_image_slot"
+    if target.look_angle:
+        target_type = "character_look_image_slot"
+        data["look_angle"] = target.look_angle
     inputs = []
     media = snapshot.media
     if isinstance(media, ImageMediaInput):
@@ -60,6 +63,8 @@ def restore_snapshot(task: Task, inputs: Sequence[tuple[TaskInput, FileItem]]) -
     target = {"kind": target_type, "entity_id": parent_id or task.target_id}
     if parent_id is not None:
         target["slot_id"] = task.target_id
+    if target_type == "character_look_image_slot":
+        target.update(kind="asset_image_slot", asset_type="character", look_angle=data.pop("look_angle"))
     for asset_type in ("actor", "character", "scene", "prop", "costume"):
         if target_type == f"{asset_type}_image_slot":
             target.update(kind="asset_image_slot", asset_type=asset_type)

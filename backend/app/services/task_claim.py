@@ -15,7 +15,7 @@ from app.core.tenant_access import TenantAccess, TenantSession
 from app.models.directing import StoryboardDraft
 from app.models.generation_canvas import CanvasCheckReport, CanvasRunNode, GenerationCanvas
 from app.models.studio import Chapter, Project
-from app.services.studio.asset_task_access import ANALYSIS_TARGETS, SLOT_TARGETS
+from app.services.studio.asset_task_access import ASSET_TASK_TARGETS
 from app.services.task_sources import resolve_task_sources
 from app.models.task import Task
 from app.services.task_service import (
@@ -63,7 +63,7 @@ async def _execution_target(db, task_id):
         if not project or project.created_at > task.created_at:
             return False
     kind = task.target_type
-    if kind in SLOT_TARGETS or kind in ANALYSIS_TARGETS or kind == "experiment_session":
+    if kind in ASSET_TASK_TARGETS or kind == "experiment_session":
         # require_task_access 已逐项核实槽位、父资产、实验室及创建时间。
         return True
     if kind in {"storyboard_clues", "storyboard_notes", "storyboard_note_extraction", "storyboard_organization"}:

@@ -4,8 +4,9 @@
 /* eslint-disable */
 import type { AssetPromptReference } from './AssetPromptReference';
 import type { LookImageRead } from './LookImageRead';
+import type { LookTaskRead } from './LookTaskRead';
 /**
- * 只返回有可用图片的套别。
+ * 管理视图可包含准备中的套别，此时 images 为空。
  */
 export type CharacterLookRead = {
     references?: Array<AssetPromptReference>;
@@ -14,6 +15,7 @@ export type CharacterLookRead = {
     costume?: (string | null);
     props?: (string | null);
     requirements?: (string | null);
+    tasks?: Array<LookTaskRead>;
     id: string;
     character_id: string;
     name: string;

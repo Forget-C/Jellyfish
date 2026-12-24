@@ -21,6 +21,7 @@ class CharacterLook(Base):
     requirements: Mapped[str | None] = mapped_column(Text)
     references: Mapped[list[dict] | None] = mapped_column(JSON(none_as_null=True))
     request_id: Mapped[str] = mapped_column(String(36))
+    awaiting_first_image: Mapped[bool] = mapped_column(default=False, server_default="0")
     fingerprint: Mapped[str] = mapped_column(String(64))
 
 
