@@ -307,7 +307,8 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
     const decision = subject.decision
     const closed = decision && ['有意留白', '明确排除', '纠正理解'].includes(decision.action)
     rows.push({ subject, label, reason, relationGroup: groupsByRelation.get(subject), people: [subject.source, subject.target], pending: subject.pending_review && !closed,
-      decision: decision && [uiText('人工决定'), uiText(decision.action), decision.reason].join(' · '),
+      decision: decision && [uiText('人工决定'), uiText(decision.action), decision.reason,
+        subject.pending_review && uiText('暂停原判自动使用')].filter(Boolean).join(' · '),
       comparison: subject.pending_review ? {
         before: views.length ? uiText('误认') + ' · ' + views.map(view => view.excerpt).join('、') : uiText('尚未证实'),
         after: label + ' · ' + uiText(issue),

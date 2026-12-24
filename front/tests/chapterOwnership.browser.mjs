@@ -146,6 +146,15 @@ async function verify(stance, later = false, entry = 2) {
       await group.getByRole('button', { name: '核对关系' }).click()
       const pending = page.getByRole('region', { name: '当前疑问' })
       assert.match(await pending.innerText(), /林工程师.*拥有.*眼镜/)
+      assert.match(await pending.innerText(), /人工决定.*以同日归属为准/)
+      assert.match(await pending.innerText(), /暂停原判自动使用/)
+      assert.equal(await pending.getByText('处理判断', { exact: true }).count(), 0)
+      const repeated = await page.request.patch(studio + '/chapters/' + id, { data: {
+        expected_basis_version: after.basis_version, request_id: crypto.randomUUID(),
+        relation_decisions: [{ action: '确认当前判断', reason: '再次保留', evidence: [row] }],
+      } })
+      assert.equal(repeated.status(), 409)
+      assert.deepEqual(await read(), after)
       await button('剧情事实').click()
       await button('核对此事件的关系').click()
       assert.deepEqual((await read()).understanding.relations, [row])
@@ -375,6 +384,19 @@ async function verify(stance, later = false, entry = 2) {
       await button('采用本章决定').click()
       await review.getByText('人工决定 · ' + action + ' · 保留待查归属').waitFor()
       assert.equal(await field('章节原文').inputValue(), raw)
+      await review.getByText('仅撤回这组待保存决定，保留其他意见和原判的使用限制。').waitFor({ timeout: 3000 })
+      if (action === '纠正理解') {
+        const preview = page.getByText('核对待撤回的事实决定', { exact: true })
+        await preview.click({ timeout: 3000 })
+        const discard = button('撤回全部待保存事实决定')
+        await discard.waitFor()
+        await field('章节原文').fill(raw + '补记。')
+        assert.ok(!await discard.isVisible())
+        await page.getByText('依据已变化，请重新核对待保存决定。').waitFor()
+        await field('章节原文').fill(raw)
+        await review.locator('summary').first().click()
+        await review.getByText('人工决定 · 纠正理解 · 保留待查归属').waitFor()
+      }
       await button('撤回待保存决定').click()
     }
     assert.deepEqual(await read(), unchanged)
