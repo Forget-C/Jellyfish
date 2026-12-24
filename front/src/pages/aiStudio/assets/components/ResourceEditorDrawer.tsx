@@ -21,6 +21,7 @@ import { useTaskUiStore } from '../../components/taskUiStore'
 import { ResourceImage } from './ResourceImage'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
 import { AssetGenerationDialog } from './AssetGenerationDialog'
+import { ProfileImageDialog, type ProfileSelection } from './ProfileImageDialog'
 import { CharacterLooks } from './CharacterLooks'
 import { views, AssetFields, AssetPictures, AssetDetailLayout, CharacterFields } from './AssetDetailPanels'
 import { DefaultActor } from './DefaultActor'
@@ -301,6 +302,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     finally { lock.current = false; setBusy(false) }
   }
   // 定妆照独立保存，离开页面时与角色档案共用一个路由拦截器。
+  const [profile, setProfile] = useState<{ id: string; image?: ProfileSelection }>()
+  useEffect(() => { setProfile(undefined) }, [open, assetId])
   const [looksOpen, setLooksOpen] = useState(false)
   const [lookState, setLookState] = useState({ dirty: false, busy: false })
   const saveLook = useRef<() => Promise<boolean>>(null)
@@ -719,7 +722,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   </>} /> : <AssetFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} type={kind} name={name} onName={setName} facts={facts} onFacts={setFacts} description={description} onDescription={setDescription}
     disabled={detailsLocked || busy || generating || analysisBusy || loadFailed} onAnalysis={resource && !detailsLocked ? () => { if (kind !== 'actor' || analysisCompleted || analysisError) setAnalysisOpen(true); else setAnalysisRequest(value => value + 1) } : undefined} analysisBusy={analysisBusy} analysisCancelling={analysisCancelling} analysisCompleted={analysisCompleted} analysisError={analysisError} onCancelAnalysis={() => void analysisCancel.current()}  styles={detailStyles} />)
   const selectionDisabled = dirty || busy || generating || analysisBusy || loadFailed
-  const detailPictures = <AssetPictures onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={selectionDisabled}
+  const detailPictures = <AssetPictures onProfile={() => resource && setProfile({ id: resource.id })} onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={selectionDisabled}
     emptyMessage={kind !== 'character' ? undefined : !resource || imageError || loadFailed ? '' : generating || activeTasks.length ? uiText("档案照生成中，请等待") : uiText("暂无档案照，请补充图片")}
     onPrimary={setPrimary} onEdit={image => {
       if (generationLook) {
@@ -814,10 +817,15 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       {Object.entries(tasks).filter(([, task]) => task?.status === 'failed').map(([angle, task]) => <Alert key={angle} type="error" message={`${angleLabel(angle)}：${task?.error}`} />)}
     </AssetGenerationDialog>}
     {open && kind === 'character' && assetId && <CharacterLooks onGenerate={openGeneration}
+      onProfile={image => setProfile({ id: assetId, image })}
       generationDisabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length}
       key={assetId} characterId={assetId}
       projectId={resource?.project_id ?? undefined} characterName={resource?.name} views={views}
       selectionDisabled={selectionDisabled} open={looksOpen} onClose={() => setLooksOpen(false)} onState={setLookState} saveRef={saveLook} />}
+    {open && profile && profile.id === assetId && resource?.id === assetId && <ProfileImageDialog
+      characterId={assetId} characterName={resource.name} projectId={resource.project_id ?? undefined}
+      references={references} initial={profile.image} saving={busy} setSaving={setBusy}
+      onClose={() => setProfile(undefined)} onSaved={() => reloadImages(assetId)} />}
     {open && <AssetDetailLeaveGuard navigationManaged={draftHost.managed} dirty={dirty || lookState.dirty} busy={busy || generating || lookState.busy} detecting={analysisBusy} canCancelDetection={analysisBusy && !analysisCancelling} cancellingDetection={analysisCancelling} partialSave={false}
       closeRequested={closeRequested} onContinue={() => setCloseRequested(false)} onClose={closeEditor} save={saveBeforeLeaving} cancelDetection={() => analysisCancel.current()} />}
   </>

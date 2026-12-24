@@ -1,4 +1,13 @@
 {
+  "图片复制失败，请重试": "Could not copy the image. Please try again.",
+  "将独立复制所选图片，来源后续换图不会影响档案。": "An independent copy keeps your profile photo unchanged if the original is replaced.",
+  "长期参考": "Saved reference",
+  "请只选择一张参考图": "Choose a single reference image.",
+  "档案照视角": "Profile photo angle",
+  "确认补入档案": "Confirm addition",
+  "取消补选": "Cancel selection",
+  "补入档案照": "Add to profile",
+  "从参考图补选": "Add from reference",
   "请选择可用的图片模型": "Choose an available image model.",
   "所选模型不支持本次输入，请调整参考图片或更换图片模型": "This model cannot use these inputs. Adjust the reference images or choose another model.",
   "当前角色下找不到该定妆照，请重新选择": "This look is unavailable for this character. Choose another look.",
