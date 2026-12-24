@@ -6,13 +6,12 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import select
 
-from app.core.contracts.storage import StorageFailure
 from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import Character, FileUsage
 from app.schemas.studio.character_looks import CharacterLookRead, ConfirmLookUploads, LookUploadBatch
 from app.services.studio.asset_access import require_asset_scope
-from app.services.studio.character_looks import list_looks, require_character, validated_upload
+from app.services.studio.character_looks import list_looks, require_character, validated_upload, verify_image_storage
 from app.services.studio.files import require_available_file, upload_file
 
 
@@ -49,12 +48,7 @@ async def _publish(db: TenantAsyncSession, role: Character, look_id: str, batch:
         ).with_for_update())
         if usage is None:
             raise HTTPException(409, "请重新核对上传图片")
-        try:
-            info = await db.access.storage.get_file_info(key=item.storage_key)
-        except StorageFailure as exc:
-            raise HTTPException(409, "上传文件不可用，请重新核对") from exc
-        if not info.size or info.size != item.size_bytes:
-            raise HTTPException(409, "上传文件不完整，请重新核对")
+        await verify_image_storage(db.access.storage, item, "上传文件")
         usage.usage_kind = "character_look"
         db.add(CharacterLookImage(id=image_id, look_id=look_id, file_id=item.id,
                                   source="upload", view_angle=row.view_angle, is_primary=not existing and index == 0,

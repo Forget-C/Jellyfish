@@ -77,7 +77,7 @@ try {
   await input('道具与配饰').clear()
   const written = page.waitForRequest(r => r.method() === 'PATCH')
   await click('保存定妆照')
-  assert.deepEqual((await written).postDataJSON(), { props: null, requirements: '淋湿、微笑、临时伤妆' })
+  assert.deepEqual((await written).postDataJSON(), { props: null, requirements: '淋湿、微笑、临时伤妆', expected: { props: '腕表', requirements: '淋湿' } })
   await page.getByText('淋湿、微笑、临时伤妆', { exact: true }).waitFor()
   await click('返回档案照')
   await page.goto(home)
@@ -90,7 +90,7 @@ try {
   await show('雨天工装', work.images[0].file_id)
   await page.getByText('淋湿、微笑、临时伤妆', { exact: true }).waitFor()
   assert.equal((await send(first)).length, 2)
-  assert.deepEqual(await read(work.id), { ...updated, props: null, requirements: '淋湿、微笑、临时伤妆' })
+  assert.deepEqual(await read(work.id), { ...updated, props: null, requirements: '淋湿、微笑、临时伤妆', expected: { props: '腕表', requirements: '淋湿' } })
   assert.deepEqual(await read(dinner.id), evening)
   assert.deepEqual(await send(other), [second])
   // Keep a real download in flight while moving back to the previous look.

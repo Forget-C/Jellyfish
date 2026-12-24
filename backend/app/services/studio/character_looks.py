@@ -114,7 +114,7 @@ async def update_look(db: TenantAsyncSession, character_id: str, look_id: str,
     if LookEditValues.model_validate(current) != patch.expected:
         raise HTTPException(409, "定妆照已变化，请核对后重试。")
     if "references" in changes:
-        await validate_resource_references(db, "character", role.project_id, changes["references"], saving=True)
+        await validate_look_references(db, role.project_id, changes["references"])
     for field, value in changes.items():
         setattr(look, field, value or None)
     await db.flush()
@@ -124,15 +124,28 @@ async def update_look(db: TenantAsyncSession, character_id: str, look_id: str,
     raise HTTPException(409, "定妆照已不可用")
 
 
+async def validate_look_references(db, project_id, references):
+    """长期造型依据除归属和成员关系外，还须核实原件。"""
+    await validate_resource_references(db, "character", project_id, references, saving=True,
+                                       missing_image="参考图片已失效，请移除或重新选择")
+    for file_id in sorted({ref["file_id"] for ref in references}):
+        await require_look_file(db, file_id)
+
+
 async def require_look_file(db: TenantAsyncSession, file_id: str) -> None:
     """在文件行锁内核对实际存储，避免改选或移除不可核实的成员。"""
     item = await require_available_file(db, file_id=file_id, expected_type="image")
+    await verify_image_storage(db.access.storage, item)
+
+
+async def verify_image_storage(storage, item, label="图片"):
+    """按已核实文件登记的不可变存储键及大小检查原件。"""
     try:
-        info = await db.access.storage.get_file_info(key=item.storage_key)
+        info = await storage.get_file_info(key=item.storage_key)
     except StorageFailure as exc:
-        raise HTTPException(409, "图片不可用，请重新核对") from exc
+        raise HTTPException(409, f"{label}不可用，请重新核对") from exc
     if not info.size or info.size != item.size_bytes:
-        raise HTTPException(409, "图片不完整，请重新核对")
+        raise HTTPException(409, f"{label}不完整，请重新核对")
 
 
 async def select_look_image(db: TenantAsyncSession, character_id: str, look_id: str,

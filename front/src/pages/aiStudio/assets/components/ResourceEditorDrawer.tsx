@@ -229,6 +229,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     setDraftActor(null)
     normalGenerationConfig.current = {}
     setGenerationLook(undefined)
+    setBatchActor(null)
     acceptedAngles.current.clear()
     setOpeningDetails(false)
     setAnalysisRequest(0); setAnalysisError(''); setAnalysisCompleted(false)
@@ -438,6 +439,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
               characterId: target.id, lookId: generationLook.id, requestBody: { ...input, request_id },
             })
             if (!data) throw new Error(uiText('任务未受理'))
+            acceptedAngles.current.add(view_angle)
             lookReceipts.current.delete(key)
           } catch (cause) {
             failed.push(view_angle)
@@ -714,7 +716,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
           actorId={batchActor} disabled={busy || generating} onSaved={setBatchActor} />}
         <div className="asset-generation-basics">
           {fullDetail && <label>{uiText("图片模型")}<Select className="w-full" aria-label={uiText("图片模型")} value={selectedModel} options={imageModels.map(model => ({ value: model.id, label: model.name }))} onChange={setSelectedModel} />{modelsFailed && <Alert type="error" message={uiText("读取图片模型失败")} action={<Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型列表")}</Button>} />}</label>}
-          {editingGeneration.mode !== 'edit' && <div className="asset-generation-angles" role="group" aria-label={uiText("本次生成角度")}><span>{uiText("本次生成角度")}</span><Checkbox.Group options={angles.map(angle => ({ ...angle, label: uiText(angle.label), disabled: editingAngles.length === 1 && editingAngles[0] === angle.value }))} value={editingAngles} onChange={values => { if (values.length) setEditingAngles(values as Angle[]) }} /></div>}
+          {editingGeneration.mode !== 'edit' && <div className="asset-generation-angles" role="group" aria-label={uiText("本次生成角度")}><span>{uiText("本次生成角度")}</span><Checkbox.Group options={angles.map(angle => ({ ...angle, label: uiText(angle.label), disabled: (!!generationLook && acceptedAngles.current.has(angle.value)) || (editingAngles.length === 1 && editingAngles[0] === angle.value) }))} value={editingAngles} onChange={values => { if (values.length) setEditingAngles(values as Angle[]) }} /></div>}
         </div>
         {editingGeneration.mode === 'edit' && <><p>{uiText("局部修改仅处理当前一张图片，原图保留。")}</p><label>{uiText("修改要求")}<Input.TextArea aria-label={uiText("修改要求")} value={editingGeneration.edit_instruction ?? ''}
           onChange={event => setEditingGeneration(value => ({ ...value, edit_instruction: event.target.value }))} /></label><label>{uiText("保持内容")}<Input.TextArea aria-label={uiText("保持内容")} value={editingGeneration.preserve_instruction ?? ''}
@@ -742,12 +744,13 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const openGeneration = (look?: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number]) => {
     const changed = look?.id !== generationLook?.id
     setError('')
-    setBatchActor(retry?.generation?.actual_actor?.id ?? null)
+    if (changed || retry) setBatchActor(retry?.generation?.actual_actor?.id ?? null)
     setGenerationLook(look)
     setShowPreview(false)
     setPreviews({})
     setPreviewError('')
     if (changed) {
+      normalGenerationConfig.current = {}
       setEditingAngles(['FRONT'])
       setSelectedModel(defaultModel.current)
     }
@@ -760,7 +763,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       setPage('generation')
       return
     }
-    const config: AssetImagePromptRenderBody = { ...(changed ? {} : normalGenerationConfig.current), mode: undefined }
+    const config: AssetImagePromptRenderBody = { ...normalGenerationConfig.current, mode: undefined }
     if (!imageBased && kind !== 'character') { delete config.style; delete config.visual_style }
     if (retry?.generation) config.references = retry.generation.references
     if (config.references === undefined) config.references = look?.references ?? defaultReferences()

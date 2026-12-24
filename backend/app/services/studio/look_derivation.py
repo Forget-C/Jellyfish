@@ -9,8 +9,7 @@ from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import FileUsage
 from app.schemas.studio.character_looks import CharacterLookRead, DeriveLook, LookNotes, LookOrigin
-from app.services.studio.resource_references import validate_resource_references
-from app.services.studio.character_looks import list_looks, require_character, require_look_file
+from app.services.studio.character_looks import list_looks, require_character, require_look_file, validate_look_references
 
 
 async def _selected_images(db, role, source, choices):
@@ -48,7 +47,7 @@ async def _selected_notes(db, role, source, body):
             raise HTTPException(409, "参考图片已变化，请重新选择")
         available.remove(ref)
     if references:
-        await validate_resource_references(db, "character", role.project_id, references, saving=True)
+        await validate_look_references(db, role.project_id, references)
         notes["references"] = references
     return notes
 
