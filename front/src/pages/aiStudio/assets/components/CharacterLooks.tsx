@@ -265,7 +265,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     }
   }
   return <>
-    <Modal title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={() => requestLeave()}
+    <Modal centered title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={() => requestLeave()}
       modalRender={node => <div onKeyDown={event => {
         // 取消浏览器刷新后，焦点仍在编辑区时由本层处理退出，避免被其他浮层截走。
         if (!draft || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing
@@ -274,21 +274,25 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         requestLeave()
       }}>{node}</div>}
       maskClosable={!derivation && !borrow && !upload && !draft && !preparation} closable={!saving} keyboard={!saving}
-      styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
-      footer={derivation ? <Space>
+      styles={{
+        container: { display: 'flex', flexDirection: 'column', maxHeight: 'calc(100dvh - 32px)' },
+        header: { flex: 'none', marginInlineEnd: 32, maxHeight: '20dvh', overflowY: 'auto' },
+        body: { overflowY: 'auto', overscrollBehavior: 'contain' },
+      }}
+      footer={derivation ? <Space wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t('取消衍生')}</Button>
         <Button type="primary" loading={saving} disabled={!canDerive} onClick={saveDerivation}>{t('保存新套')}</Button>
-      </Space> : borrow ? <Space>
+      </Space> : borrow ? <Space wrap>
         <Button autoInsertSpace={false} disabled={saving} onClick={() => requestLeave()}>{t('取消')}</Button>
         <Button type="primary" loading={saving} disabled={selectionDisabled || !borrow.choice || !borrow.purpose.trim()}
           onClick={saveBorrow}>{t(borrow.replacing ? '确认替换' : '确认借用')}</Button>
-      </Space> : preparation ? <Space>
+      </Space> : preparation ? <Space wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t('取消新建')}</Button>
         <Button type="primary" disabled={!dirty} loading={saving} onClick={() => void prepare(true)}>{t('保存并配置生成')}</Button>
-      </Space> : draft ? <Space key="edit">
+      </Space> : draft ? <Space key="edit" wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t('取消编辑')}</Button>
         <Button type="primary" loading={saving} onClick={update}>{t('保存定妆照')}</Button>
-      </Space> : upload ? <Space key="create">
+      </Space> : upload ? <Space key="create" wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t(upload.target ? '取消追加' : '取消新建')}</Button>
         <Button type="primary" loading={saving} form={upload.id} htmlType="submit">{t('保存定妆照')}</Button>
       </Space> : <Space key="browse" wrap>

@@ -78,7 +78,7 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
       setChoice(actorId ? current ?? null : null)
       setOpen(true)
     }}><span className="truncate" title={onRecord ? undefined : name}>{onRecord ? t('记录实际演员') : batch ? t('本次演员 · {{name}}', { name }) : t('默认演员 · {{name}}', { name })}</span></Button>
-    <Modal title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}
+    <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
       okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
       okButtonProps={{ disabled: (choice?.id ?? null) === actorId || loading }}>
