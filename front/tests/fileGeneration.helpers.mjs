@@ -62,7 +62,7 @@ export async function createImageProvider(client) {
       download = { ready, started }
       return { release, requested }
     }
-    return { id, calls, images, holdRequests, holdSecondImage, failRequests: () => { fail = true }, close: () => server.close() }
+    return { id, port: server.address().port, calls, images, holdRequests, holdSecondImage, failRequests: () => { fail = true }, close: () => server.close() }
   } catch (error) {
     server.close()
     throw error
