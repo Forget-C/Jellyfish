@@ -13,7 +13,7 @@ import { Button, Checkbox, Input, Select, Space } from 'antd'
 import { SourceIdentities } from './SourceIdentities'
 import type { ReferenceEvidence, SourceIdentity, SourceClassification, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
-import { sourceSlice } from '../../directing/sourceSelection'
+import { sameSpan, sourceSlice } from '../../directing/sourceSelection'
 
 const categories: SourceClassification['category'][] = [
   '剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息',
@@ -49,6 +49,10 @@ export function SourceClassifications({ returnIssue, editSource, readOnly, relat
   const uiText = useUiText()
   const [tab, setTab] = useState(returnIssue ? '待核对' : '内容分类')
   const [target, setTarget] = useState<Judgment | undefined>(returnIssue)
+  const [reference, setReference] = useState<SourceSpan>()
+  // 只重开原专项同一条待核对记录，指向变更不代表原疑问已解决。
+  const current = target?.referenceAnchor && checks.filter(row => row.referenceAnchor
+    && sameSpan(row.referenceAnchor, target.referenceAnchor) && row.label === target.label && JSON.stringify(row.subject) === JSON.stringify(target.subject))
   const openIssue = (issue?: typeof checks[number]) => {
     setTarget(issue)
     setTab('待核对')
@@ -173,9 +177,14 @@ export function SourceClassifications({ returnIssue, editSource, readOnly, relat
           {[uiText('核对身份'), identityLabel(person, people), row.label, row.subject.start + 1].join(' · ')}
         </Button>
       }) ?? [])}
-    <ReviewNavigation editSource={editSource} actions={readOnly ? undefined : relationActions} target={target} clearTarget={() => setTarget(undefined)} visible={tab === '待核对'} rows={checks} span={span} locate={locate}
-      reviewSource={(anchor, issue, destination) => { setTab(destination); locate(anchor, () => openIssue(issue)) }} />
-    <ReviewReferences readOnly={readOnly} visible={tab === '待核对'} key={JSON.stringify([raw, readOnly, !!identityActions.draft])} empty={!pending} {...{ span, raw, identities, reading, locate, onIdentities }}
+    <ReviewNavigation editSource={editSource} actions={readOnly ? undefined : relationActions} target={current?.length === 1 ? current[0] : target} clearTarget={() => setTarget(undefined)} visible={tab === '待核对'} rows={checks} span={span} locate={locate}
+      reviewSource={(anchor, issue, destination) => {
+        setTab(destination)
+        setReference(destination === '逐处指代' ? anchor : undefined)
+        locate(anchor, () => openIssue(issue))
+      }} />
+    <ReviewReferences focus={tab === '逐处指代' ? reference : undefined}
+      readOnly={readOnly} visible={tab === '待核对' || tab === '逐处指代'} key={JSON.stringify([raw, readOnly, !!identityActions.draft])} empty={!pending} {...{ span, raw, identities, reading, locate, onIdentities }}
       disabled={disabled || identityActions.disabled || !!identityActions.draft} />
     {tab === '故事身份' && <IdentityChanges locate={locate} identities={identities} reading={reading} actions={identityActions} />}
     {(tab === '故事身份' || tab === '剧情事实') && <ChapterRelations actions={relationActions} review={review} {...{ identities, reading, raw, locate }} />}

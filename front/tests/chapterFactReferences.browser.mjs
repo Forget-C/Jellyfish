@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const raw = '林渡扶着周宁。他扶起他，松了手。他拿走自己的手机，桌上亮着台灯。蒙面人推门。黑衣人是林渡，此时不露脸。黑衣人转身。来者没看清。另一个人是谁故意不说明。有人走过。另一位林先生带来雨伞，林渡还在屋里。屋里人称林渡为林工。'
+const raw = '林渡扶着周宁。他扶起他，扶人者身穿蓝衣，松了手。他拿走自己的手机，桌上亮着台灯。蒙面人推门。黑衣人是林渡，此时不露脸。黑衣人转身。来者没看清。另一个人是谁故意不说明。有人走过。另一位林先生带来雨伞，林渡还在屋里。屋里人称林渡为林工。'
 const identities = ['林渡', '周宁', '手机', '台灯', '蒙面人'].map((name, i) => ({
   unit: 1, name, excerpt: i ? name : '林渡扶着', attributes: { kind: [2, 3].includes(i) ? 'object' : 'person' }, reason: '直接出现',
 }))
@@ -23,20 +23,21 @@ const event = (excerpt, action, ...people) => ({
   })),
 })
 const events = [
-  event('他扶起他', '扶起', [0, '他', 0], [1, '他', 3]),
+  event('他扶起他，扶人者身穿蓝衣', '扶起', [0, '他', 0], [1, '他', 3]),
   event('松了手', '松', [0, '松了手', 0]),
   event('他拿走自己的手机', '拿走', [0, '他', 0], [2, '手机', 6]),
   event('桌上亮着台灯', '亮着', [3, '台灯', 4]),
   event('蒙面人推门', '推门', [4, '蒙面人', 0]),
   event('黑衣人转身', '转身', [0, '黑衣人', 0]),
 ]
+events[0].participants[0].features = [{ kind: '外貌', detail: '蓝衣', purpose: '辨认', duration: '阶段性' }]
 const watched = event('林渡扶着周宁', '扶着', [0, '林渡扶着', 0], [1, '周宁', 4])
 const relations = [0, 1].map(source => ({
   code: 'owns', source, target: 2, start: events[2].start, excerpt: events[2].excerpt, scope: '进门时',
 }))
 const waits = [
   ['来者没看清', '来者', '状态'], ['另一个人是谁故意不说明', '另一个人', '关系'],
-  ['有人走过', '有人', '行动'], ['他扶起他', '他', '具体阶段'],
+  ['有人走过', '有人', '行动'], ['他扶起他，扶人者身穿蓝衣', '他', '具体阶段'],
 ].map(([excerpt, anchor, need]) => ({ start: raw.indexOf(excerpt), excerpt, need,
   anchor: { start: raw.indexOf(excerpt), excerpt: anchor } }))
 const clue = '另一位林先生带来雨伞，林渡还在屋里'
@@ -143,6 +144,9 @@ try {
   assert.match(await problem.innerText(), /候选.*林渡/)
   assert.match(await problem.innerText(), /反证.*林渡还在屋里/)
   await page.getByText(/遗漏物件.*带来什么/).first().waitFor()
+  await problem.getByRole('button', { name: '暂缓', exact: true }).click()
+  assert.match(await problem.locator('summary').innerText(), /暂缓/)
+  await problem.getByRole('button', { name: '继续核对' }).click()
   await problem.getByRole('button', { name: '返回故事身份' }).click()
   assert.equal(await button('故事身份').getAttribute('aria-pressed'), 'true')
   assert.equal(await page.getByRole('textbox', { name: '章节原文', exact: true }).evaluate(node =>
@@ -159,6 +163,7 @@ try {
   assert.equal(await button('剧情事实').getAttribute('aria-pressed'), 'true')
   await button('返回判断').click()
   await missing.locator('summary').waitFor()
+  assert.deepEqual((await send(chapter)).understanding, after.understanding)
   const updated = (await analyze('逐处指代')).references
   assert.equal(updated.find(row => row.start === events[2].start).certainty, '已确定')
   const revised = (await send(chapter)).understanding
@@ -202,6 +207,33 @@ try {
   assert.equal(concealed.participants[0].reference_issue, '归属待核对')
   assert.equal(concealed.participants[0].excerpt, '黑衣人')
   assert.deepEqual(preview.understanding.events[2], revised.events[2])
+  await button('核对疑问').click()
+  assert.equal(await missing.count(), 0)
+  const stage = questions.locator('details').filter({ hasText: '他扶起他，扶人者身穿蓝衣 · 具体阶段' })
+  await stage.locator('summary').click()
+  const initialCalls = (await calls()).length
+  await stage.getByRole('button', { name: '核对此处指代' }).click({ timeout: 3000 })
+  assert.equal(await result.locator('section.chapter-classification').count(), 1)
+  await result.getByLabel('仅此处指向').selectOption({ label: '周宁' })
+  await button('返回判断').click()
+  await stage.getByText(/原判.*周宁/).first().waitFor()
+  assert.match(await stage.innerText(), /具体阶段.*待核对/)
+  const other = result.locator('section.chapter-classification').filter({ hasText: '第 11–11 字' })
+  await other.getByText('查看依据与反证').click()
+  await other.getByLabel('确定程度').selectOption('有意留白')
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  const manual = await send(chapter)
+  const decisions = manual.source_identities.flatMap(item => item.references ?? []).sort((a, b) => a.start - b.start)
+  assert.deepEqual(decisions.map(ref => [ref.start, ref.certainty ?? '已确定', ref.targets]), [
+    [7, '已确定', [first.events[1].participants[1].identity_id]], [10, '有意留白', []],
+  ])
+  const [actor, patient] = manual.understanding.events.find(row => row.action === '扶起').participants
+  assert.equal(actor.name, '周宁')
+  assert.equal(actor.features[0].detail, '蓝衣')
+  assert.equal(patient.reference_issue, '归属待核对')
+  assert.deepEqual(manual.understanding.events.find(row => row.action === '亮着'), first.events[3])
+  assert.equal((await calls()).length, initialCalls)
 } finally {
   await cleanup()
 }

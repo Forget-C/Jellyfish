@@ -18,6 +18,7 @@ export type Judgment = {
   reason?: string
   suggestion?: string
   evidence?: Citation[]
+  referenceAnchor?: ReferenceEvidence
   factAnchor?: ReferenceEvidence
   identityAnchor?: ReferenceEvidence
   people?: string[]
@@ -263,7 +264,7 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
         people: [person.identity_id, targets[0]],
         comparison: { before: name(person.identity_id), after: name(targets[0]) },
         suggestion: [uiText('影响行动归属，请核对该处指代和剧情事实。'), ...impact].join(' · '),
-        identityAnchor: reference, evidence: [reference, ...reference.evidence ?? []] })
+        referenceAnchor: reference, identityAnchor: reference, evidence: [reference, ...reference.evidence ?? []] })
     }
   }
   for (const subject of reading.fact_waits ?? []) {
@@ -304,7 +305,7 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
         after: [uiText(status), candidates?.length && uiText('候选') + ' · ' + candidates.join('、'),
           clue?.counter && uiText('反证') + ' · ' + clue.counter].filter(Boolean).join(' · ') },
       notes: reference?.notes, suggestion: [uiText(action), ...retained].join(' · '),
-      evidence, identityAnchor: anchor })
+      referenceAnchor: reference && valid(anchor) ? anchor : undefined, evidence, identityAnchor: anchor })
   }
   const groupsByRelation = new Map<ChapterRelation, ChapterRelation[]>()
   for (const group of groupEvidence(reading.relations ?? [])) {
@@ -430,6 +431,9 @@ export function ReviewNavigation({ editSource, actions, target, clearTarget, row
           {row.notes?.map((note, i) => <p key={i}>{t('补充解释')} · {note}</p>)}
           {row.suggestion && <p>{row.suggestion}</p>}
           {link(row.subject)}
+          {row.referenceAnchor && state !== '不再适用' &&
+            <Button type="link" onClick={() => row.referenceAnchor && reviewSource(row.referenceAnchor, row, '逐处指代')}>
+              {t('核对此处指代')}</Button>}
           {row.factAnchor && <Button type="link" onClick={() => row.factAnchor && reviewSource(row.factAnchor, row, '剧情事实')}>
             {t('核对剧情事实')}</Button>}
           {row.identityAnchor && !row.subject.needs_review &&
