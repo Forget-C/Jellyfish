@@ -24,6 +24,10 @@ export class StudioFilesService {
      * @throws ApiError
      */
     public static listFilesApiApiV1StudioFilesGet({
+        generatedFrom,
+        generatedUntil,
+        minSizeBytes,
+        maxSizeBytes,
         usageStatus,
         q,
         order,
@@ -36,6 +40,22 @@ export class StudioFilesService {
         canvasId,
         chapterTitle,
     }: {
+        /**
+         * 生成输出登记时间下限，含端点，须带时区
+         */
+        generatedFrom?: (string | null),
+        /**
+         * 生成输出登记时间上限，含端点，须带时区
+         */
+        generatedUntil?: (string | null),
+        /**
+         * 最小字节数，含端点
+         */
+        minSizeBytes?: (number | null),
+        /**
+         * 最大字节数，含端点
+         */
+        maxSizeBytes?: (number | null),
         /**
          * 未使用包含已核清的仅历史项
          */
@@ -73,6 +93,10 @@ export class StudioFilesService {
             method: 'GET',
             url: '/api/v1/studio/files',
             query: {
+                'generated_from': generatedFrom,
+                'generated_until': generatedUntil,
+                'min_size_bytes': minSizeBytes,
+                'max_size_bytes': maxSizeBytes,
                 'usage_status': usageStatus,
                 'q': q,
                 'order': order,

@@ -34,6 +34,9 @@ export function FileOwnership({ fileId, allowJoin, projectId, onRemoved }: {
     <p style={{ overflowWrap: 'anywhere' }}>#{detail.id}</p>
     <p>{uiText("项目归属")}　{Object.entries(detail.projects ?? {}).map(([id, name]) =>
       <a key={id} href={`/projects/${encodeURIComponent(id)}?tab=files`} style={{ marginInlineEnd: 8, overflowWrap: 'anywhere' }}>{name}</a>)}</p>
+    <p>{detail.generated_at ? uiText('生成时间（UTC）') + ' ' + detail.generated_at.slice(0, 19).replace('T', ' ')
+      : uiText('生成时间未知')}</p>
+    <p>{detail.size_bytes == null ? uiText('文件大小未知') : uiText('文件大小') + ' ' + detail.size_bytes + ' B'}</p>
     <p>{summary}</p>
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />

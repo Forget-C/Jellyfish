@@ -1,10 +1,11 @@
+import { FileRangeFilter, type FileRanges } from './FileRangeFilter'
 import { FilePositionFilter } from './FilePositionFilter'
 import { Button, Input, Select } from 'antd'
 import { useUiText } from '../../../../uiText'
 import type { FileRead, FileType } from '../../../../services/generated'
 
 type UsageFilter = Exclude<FileRead['usage_status'], 'unknown' | null | undefined>
-export type FileFiltersValue = { usageStatus?: UsageFilter; search?: string; query?: string; tag?: string; fileType?: FileType; projectId?: string; chapterTitle?: string; chapterId?: string; canvasId?: string }
+export type FileFiltersValue = { ranges?: FileRanges; usageStatus?: UsageFilter; search?: string; query?: string; tag?: string; fileType?: FileType; projectId?: string; chapterTitle?: string; chapterId?: string; canvasId?: string }
 
 export function FileFilters({ value, tags, onChange, projectId }: {
   projectId?: string
@@ -39,7 +40,9 @@ export function FileFilters({ value, tags, onChange, projectId }: {
         { value: 'in_use', label: uiText("使用中") },
       ]} />}
     {import.meta.env.VITE_USE_MOCK !== 'true' && <FilePositionFilter value={value} onChange={onChange} projectId={projectId} />}
-    {(value.usageStatus || value.query || value.tag || value.fileType || value.projectId || value.chapterTitle || value.chapterId || value.canvasId) && <Button onClick={() => onChange({})}>{uiText("清除筛选")}</Button>}
+    {import.meta.env.VITE_USE_MOCK !== 'true' && <FileRangeFilter value={value.ranges}
+      onChange={ranges => onChange({ ...value, ranges })} />}
+    {(value.ranges || value.usageStatus || value.query || value.tag || value.fileType || value.projectId || value.chapterTitle || value.chapterId || value.canvasId) && <Button onClick={() => onChange({})}>{uiText("清除筛选")}</Button>}
   </>
 }
 
