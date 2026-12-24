@@ -5,6 +5,7 @@ import { StudioCharacterLooksService, type AssetViewAngle, type CharacterLookPat
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { buildFileDownloadUrl } from '../utils'
 
+import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
 import { LookUploadForm } from './LookUploadForm'
 
 const notes = [
@@ -35,28 +36,38 @@ export function CharacterLooks({ characterId, characterName, views }: {
     })
     return () => request.cancel()
   }, [open, characterId])
-  const cancel = () => {
-    if (saving) return
-    setError('')
-    if (draft) {
-      setDraft(undefined)
-    } else if (upload) {
-      setUpload(undefined)
-    } else {
-      setOpen(false)
-      setLooks(undefined)
-    }
-  }
-  const update = async () => {
-    if (!selected || !draft) return
-    const requestBody: CharacterLookPatch = {}
-    if (!draft.name?.trim()) return setError(t('请输入套名'))
-    if (draft.name.trim() !== selected.name) requestBody.name = draft.name.trim()
+  const [pending, setPending] = useState<{ id?: string }>()
+  const requestBody: CharacterLookPatch = {}
+  if (selected && draft) {
+    const name = draft.name?.trim() ?? ''
+    if (name !== selected.name) requestBody.name = name
     for (const [field] of notes) {
       const value = draft[field]?.trim() || null
       if (value !== selected[field]) requestBody[field] = value
     }
-    if (!Object.keys(requestBody).length) return cancel()
+  }
+  const dirty = Object.keys(requestBody).length > 0
+  const leave = (id?: string) => {
+    setPending(undefined)
+    setError('')
+    if (id) setSelectedId(id)
+    setDraft(undefined)
+    setUpload(undefined)
+  }
+  const requestLeave = (id?: string) => {
+    if (saving || id && id === selected?.id) return
+    if (dirty) setPending({ id })
+    else if (draft || upload || id) leave(id)
+    else {
+      setOpen(false)
+      setLooks(undefined)
+      setError('')
+    }
+  }
+  const update = async () => {
+    if (!selected || !draft) return false
+    if (!draft.name?.trim()) { setError(t('请输入套名')); return false }
+    if (!dirty) { leave(); return true }
     setSaving(true)
     setError('')
     try {
@@ -66,25 +77,27 @@ export function CharacterLooks({ characterId, characterName, views }: {
       if (!data) throw new Error(t('结果不明，请用原请求重试'))
       setLooks(previous => previous?.map(item => item.id === data.id ? data : item))
       setDraft(undefined)
+      return true
     } catch (e) {
       setError(apiErrorMessage(e))
+      return false
     } finally {
       setSaving(false)
     }
   }
   return <>
     <Button onClick={() => setOpen(true)}>{t('定妆照')}</Button>
-    <Modal title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={cancel}
+    <Modal title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={() => requestLeave()}
       maskClosable={!upload && !draft} closable={!saving} keyboard={!saving}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
       footer={draft ? <Space key="edit">
-        <Button disabled={saving} onClick={cancel}>{t('取消编辑')}</Button>
+        <Button disabled={saving} onClick={() => requestLeave()}>{t('取消编辑')}</Button>
         <Button type="primary" loading={saving} onClick={update}>{t('保存定妆照')}</Button>
       </Space> : upload ? <Space key="create">
-        <Button disabled={saving} onClick={cancel}>{t(upload.target ? '取消追加' : '取消新建')}</Button>
+        <Button disabled={saving} onClick={() => requestLeave()}>{t(upload.target ? '取消追加' : '取消新建')}</Button>
         <Button type="primary" loading={saving} form={upload.id} htmlType="submit">{t('保存定妆照')}</Button>
       </Space> : <Space key="browse" wrap>
-        <Button onClick={cancel}>{t('返回档案照')}</Button>
+        <Button onClick={() => requestLeave()}>{t('返回档案照')}</Button>
         {selected && <Button onClick={() => setDraft({ name: selected.name,
           ...Object.fromEntries(notes.map(([key]) => [key, selected[key]])),
         })}>{t('编辑定妆照')}</Button>}
@@ -93,6 +106,14 @@ export function CharacterLooks({ characterId, characterName, views }: {
           setUpload({ id: crypto.randomUUID() })
         }}>{t('新建定妆照')}</Button>
       </Space>}>
+      {selected && looks && !upload && (
+          <div className="mb-3 flex flex-wrap gap-2">
+            {looks.map(look => <Button key={look.id} autoInsertSpace={false} aria-pressed={look.id === selected.id}
+              className="h-auto max-w-full whitespace-normal break-all"
+              type={look.id === selected.id ? 'primary' : 'default'}
+              disabled={saving} onClick={() => requestLeave(look.id)}>{look.name}</Button>)}
+          </div>
+      )}
       {error && <Alert type="error" message={error} />}
       {draft ? <Space direction="vertical" className="w-full">
         <label>{t('套名')}<Input value={draft.name ?? ''} disabled={saving} maxLength={255}
@@ -108,12 +129,6 @@ export function CharacterLooks({ characterId, characterName, views }: {
           setUpload(undefined)
         }} /> : !looks ? !error && <Spin /> : !selected ? t('暂无定妆照') :
         <section className="mb-3">
-          <div className="mb-3 flex flex-wrap gap-2">
-            {looks.map(look => <Button key={look.id} autoInsertSpace={false} aria-pressed={look.id === selected.id}
-              className="h-auto max-w-full whitespace-normal break-all"
-              type={look.id === selected.id ? 'primary' : 'default'}
-              onClick={() => setSelectedId(look.id)}>{look.name}</Button>)}
-          </div>
           {selected.images.map(image => <Space key={image.id} wrap>
             <Image width={90} alt={selected.name} src={buildFileDownloadUrl(image.file_id)} />
             {t(views.find(([value]) => value === image.view_angle)?.[1] ?? image.view_angle)}
@@ -127,5 +142,8 @@ export function CharacterLooks({ characterId, characterName, views }: {
           </div>)}</dl>
         </section>}
     </Modal>
+    <AssetDetailLeaveGuard navigationManaged dirty={dirty} busy={saving} detecting={false}
+      canCancelDetection={false} cancellingDetection={false} partialSave={false} cancelDetection={async () => false}
+      closeRequested={!!pending} onContinue={() => setPending(undefined)} onClose={() => leave(pending?.id)} save={update} />
   </>
 }
