@@ -62,6 +62,7 @@ export function RelationDecision(props: ({ subject: Subject; evidence: [Event] }
   if (decision) return <div>
     <strong>{[subject && t(eventSubjects[subject]), t('人工决定'), t(decision.action), decision.reason].filter(Boolean).join(' · ')}</strong>
     {pending && <div>{t('暂停原判自动使用')}</div>}
+    {draft && <div>{t('仅撤回这组待保存决定，保留其他意见和原判的使用限制。')}</div>}
     {draft && <Button ref={undo} disabled={actions.disabled} type="link"
       onClick={() => actions.stage(actions.drafts.filter(change => change !== draft))}>{t('撤回待保存决定')}</Button>}
   </div>
