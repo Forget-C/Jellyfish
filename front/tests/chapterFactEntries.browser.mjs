@@ -9,7 +9,8 @@ const rule = '名录仅列在任者'
 const cause = '电池过热。\n保护失效。\n这两项共同导致首次停机'
 const scene = '老年阿旧白发，戴着墨镜'
 const unknown = '他走出车间'
-const lines = [line, ...[job, list, rule, scene, unknown, cause].map(text => text + '。')]
+const ending = '设备重启'
+const lines = [line, ...[job, list, rule, scene, unknown, cause, ending].map(text => text + '。')]
 const raw = lines.join('')
 const candidate = raw + '\n废弃片段：阿旧买下眼镜。'
 const quote = excerpt => ({ start: raw.indexOf(excerpt), excerpt })
@@ -44,6 +45,7 @@ const events = [
   event('电池过热'), event('保护失效'),
   { ...event('首次停机', '停机'), causes: [{ ...quote(cause), meaning: 'joint',
     sources: ['电池过热', '保护失效'].map(action => ({ ...quote(action), action })) }] },
+  event(ending),
 ]
 const claim = source => ({ ...quote(line), code: 'owns', source, target: 2, scope: '现实',
   event_links: [{ ...quote(line), action: '递给', source_start: source ? 3 : 0, target_start: 7 }] })
@@ -53,6 +55,13 @@ const findings = [
   { claim: claim(0), kind: '转交', reason: '只证明转交', counter: [] },
   { claim: claim(1), kind: '客观归属', reason: '工程师的眼镜', counter: [], owner_anchor: quote('工程师') },
 ]
+const assessments = [...[job, list, rule].map(text => ({ start: raw.indexOf(text), impact: '次要', reason: '任职范围不影响交接' })),
+  { start: raw.indexOf(unknown), impact: '次要', reason: '走出者不影响交接' }]
+const outline = { summary: '林渡递交眼镜，设备首次停机后重启。', events: [1, 5, 6], assessments,
+  items: [{ kind: '关键行动', text: '林渡把眼镜递给阿旧。', events: [1] },
+    { kind: '剧情推进', text: '设备重启。', events: [6] }] }
+const update = { summary: '眼镜转递，设备首次停机。', events: [1, 5], assessments,
+  items: [{ kind: '剧情推进', text: '首次停机。', events: [5] }] }
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-fact-entries-', port: 25662, apiPort: 28662,
   env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
@@ -60,6 +69,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: lines.map(excerpt => ({ excerpt, category: '剧情正文' })) }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }), CANVAS_BROWSER_REFERENCES: JSON.stringify(references),
     CANVAS_BROWSER_MENTIONS: JSON.stringify(mentions), CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations, waits }),
+    CANVAS_BROWSER_OUTLINE: JSON.stringify(outline), CANVAS_BROWSER_OUTLINE_UPDATES: JSON.stringify([update, outline, update, outline, update]),
     CANVAS_BROWSER_OWNER_REVIEW: JSON.stringify({ findings }) },
 })
 try {
@@ -81,6 +91,14 @@ try {
       tasks.push(task)
       await button('取消分析').waitFor({ state: 'hidden' })
       const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
+      if (name === '生成大纲') {
+        const prompt = JSON.parse((await send(controls)).analysis_calls.at(-1))
+        assert.deepEqual(prompt.events.map(e => e.action), tasks.length === 5
+          ? ['递给', '戴着墨镜', '电池过热', '保护失效', '停机', ending]
+          : ['递给', '戴着墨镜', '电池过热', '保护失效', '停机'])
+        assert.deepEqual(prompt.relations.map(e => e.code), ['owns'])
+        assert.deepEqual(prompt.update, tasks.length === 5 ? undefined : { summary: true, items: [{ position: 2, kind: '剧情推进' }] })
+      }
       assert.equal(result.status, 'succeeded', JSON.stringify(result))
       return result.result
     }
@@ -92,7 +110,7 @@ try {
     await button('自动身份 5').waitFor()
     const refs = await analyze('逐处指代')
     const facts = await analyze('分析剧情事实')
-    assert.equal(facts.events?.length, 5, JSON.stringify(facts.stages))
+    assert.equal(facts.events?.length, 6, JSON.stringify(facts.stages))
     assert.equal(facts.relations?.length, 3, JSON.stringify(facts.stages))
     assert.equal(facts.stages[0].withdrawn_ownership[0].source, people[0].id)
     assert.deepEqual(facts.relations.filter(row => row.code === 'owns').map(row => row.source), [people[1].id])
@@ -112,13 +130,14 @@ try {
     await open()
     await button('故事理解').click()
     const saved = await send(chapter)
+    assert.equal(saved.raw_text, raw)
     assert.deepEqual(saved.understanding.references, refs.references)
     assert.deepEqual(saved.understanding.relations, facts.relations)
     assert.deepEqual(saved.understanding.events, facts.events)
     assert.deepEqual(saved.understanding.fact_waits, facts.fact_waits)
     const calls = (await send(controls)).analysis_calls.map(text => JSON.parse(text))
     assert.equal(tasks.length, 4)
-    assert.equal(calls.length, 5 * (index + 1))
+    assert.equal(calls.length, 7 * index + 5)
     const payload = calls.at(-2)
     assert.equal(payload.raw_text, raw)
     assert.deepEqual(payload.references, refs.references)
@@ -206,6 +225,54 @@ try {
     await send(controls, { subject: ['default', 'admin'] })
     assert.deepEqual(await send(chapter + '/history'), history)
     assert.equal((await send(controls)).analysis_calls.length, calls.length)
+    await open()
+    await button('故事理解').click()
+    const generated = await analyze('生成大纲')
+    assert.equal(generated.outline.summary, outline.summary)
+    await button('编辑大纲').click()
+    await page.getByLabel('大纲概述').fill('眼镜交接，设备初停后重启。')
+    await page.getByLabel('关键行动 1').fill('眼镜经林渡之手递给阿旧。')
+    await button('预览大纲').click()
+    await button('保存').click()
+    await page.getByText('章节已保存').waitFor()
+    const first = await send(chapter)
+    assert.equal(first.summary, '眼镜交接，设备初停后重启。')
+    const find = async word => (await send(studio + '/chapters?project_id=canvas-project&q=' + encodeURIComponent(word))).items.map(row => row.id)
+    assert.ok((await find('设备初停')).includes(id))
+    await page.goto(url)
+    const kept = raw.slice(0, raw.indexOf(ending)).trimEnd()
+    const changed = await send(chapter, { raw_text: kept }, 'PATCH')
+    assert.equal(changed.summary, '')
+    assert.deepEqual(changed.understanding.outline.items[0], first.understanding.outline.items[0])
+    await open()
+    await button('故事理解').click()
+    await analyze('生成大纲')
+    await button('核对大纲更新').click()
+    const review = page.getByRole('region', { name: '核对大纲更新' })
+    await review.getByText('大纲概述、剧情推进 2 · 未决定').waitFor()
+    for (const choice of ['保留当前', '采用建议']) {
+      await review.getByRole('button', { name: choice, exact: true }).click()
+      await button('预览完整大纲').click()
+      const preview = await page.getByRole('region', { name: '完整大纲' }).innerText()
+      assert.ok(preview.includes(first.understanding.outline.items[0].text))
+      assert.ok(preview.includes(choice === '保留当前' ? first.summary : update.summary))
+      if (choice === '保留当前') await button('关闭预览').click()
+    }
+    await button('应用到编辑稿').click()
+    assert.ok(!(await find('眼镜转递')).includes(id))
+    await button('保存').click()
+    await page.getByText('章节已保存').waitFor()
+    await open()
+    await button('故事理解').click()
+    await page.getByText(update.summary, { exact: true }).first().waitFor()
+    assert.ok((await find('眼镜转递')).includes(id))
+    assert.ok(!(await find('设备初停')).includes(id))
+    assert.deepEqual((await send(chapter)).understanding.outline.items[0], first.understanding.outline.items[0])
+    const received = await send(controls)
+    assert.equal(tasks.length, 6)
+    assert.equal(received.analysis_calls.length, 7 * (index + 1))
+    assert.equal(received.source_calls.length, 1)
+    console.log(title, id, tasks.length, received.analysis_calls.length, received.source_calls.length)
   }
 } finally {
   await cleanup()

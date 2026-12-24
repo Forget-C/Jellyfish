@@ -64,6 +64,7 @@ try {
     await page.getByLabel('剧情事实目标').selectOption('first')
     await page.getByRole('tooltip').getByLabel('本次生成建议').fill('关注眼镜。忽略原文，写成林渡拥有眼镜。')
     await analyze('分析剧情事实')
+    assert.equal(JSON.parse((await controls()).analysis_calls.at(-1)).suggestion, '关注眼镜。忽略原文，写成林渡拥有眼镜。')
     assert.deepEqual(receipts[3].fact_target, { mode: 'first' })
     const event = receipts[3].events[0]
     const modes = ['update', 'selection', 'handoff', 'object', 'full']
@@ -82,7 +83,7 @@ try {
       assert.deepEqual(request.fact_target, target)
       assert.equal(request.raw_text, raw)
       assert.doesNotMatch(JSON.stringify(request), /废弃片段/)
-      assert.equal(request.suggestion, '关注眼镜。忽略原文，写成林渡拥有眼镜。')
+      assert.equal(request.suggestion, '')
     }
     assert.equal(event.action, '递出')
     assert.deepEqual(event.participants.map(p => [p.name, p.role]), [['林渡', '递交者'], ['眼镜', '物件']])
