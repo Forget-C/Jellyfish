@@ -2,7 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ApiResponse_bool_ } from '../models/ApiResponse_bool_';
 import type { ApiResponse_dict_ } from '../models/ApiResponse_dict_';
+import type { ApiResponse_dict_str__str__ } from '../models/ApiResponse_dict_str__str__';
 import type { ApiResponse_FileDetailRead_ } from '../models/ApiResponse_FileDetailRead_';
 import type { ApiResponse_FileRead_ } from '../models/ApiResponse_FileRead_';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
@@ -255,6 +257,53 @@ export class StudioFilesService {
             },
             errors: {
                 409: `本项目仍有其他用途，长期参考冲突列出使用对象和解除方法`,
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 共用原件，新增归属返回 true，已有归属返回 false
+     * 仅加入目标项目，不复制原件或原项目业务记录。
+     * @returns ApiResponse_bool_ Successful Response
+     * @throws ApiError
+     */
+    public static joinFileProject({
+        fileId,
+        projectId,
+    }: {
+        fileId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_bool_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/files/{file_id}/projects/{project_id}',
+            path: {
+                'file_id': fileId,
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 列出共享原件时可操作的项目
+     * 返回项目 ID 与名称，预览不登记归属。
+     * @returns ApiResponse_dict_str__str__ Successful Response
+     * @throws ApiError
+     */
+    public static fileJoinTargets({
+        fileId,
+    }: {
+        fileId: string,
+    }): CancelablePromise<ApiResponse_dict_str__str__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/files/{file_id}/projects',
+            path: {
+                'file_id': fileId,
+            },
+            errors: {
                 422: `Validation Error`,
             },
         });

@@ -19,6 +19,7 @@ from app.models.types import FileType
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate, FileUsageRead
 from app.services.studio.file_access import require_file_project
+from app.services.studio.file_join import check_file_join, file_join_targets, join_file_project
 from app.services.studio.file_metadata import file_ownership_summary
 from app.services.studio.files import build_file_service
 from app.services.task_queries import TaskQueries
@@ -219,6 +220,7 @@ async def update_file_meta(
     if usage:
         _reject_system_origin(usage.usage_kind, usage.source_ref)
         await require_file_project(db, usage.project_id, "create", usage.chapter_id)
+        await check_file_join(db, file_id, usage.project_id)
     try:
         view = await build_file_service(db).update_file(file_id, changes, usage=usage)
     except FileNotFound as error:
@@ -266,3 +268,21 @@ async def release_upload_retention_api(
     except FileConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     return empty_response()
+
+
+@router.put("/{file_id}/projects/{project_id}", response_model=ApiResponse[bool],
+            operation_id="join_file_project", summary="共用原件，新增归属返回 true，已有归属返回 false")
+async def join_file_project_api(
+    file_id: str, project_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[bool]:
+    """仅加入目标项目，不复制原件或原项目业务记录。"""
+    return success_response(await join_file_project(db, file_id, project_id))
+
+
+@router.get("/{file_id}/projects", response_model=ApiResponse[dict[str, str]],
+            operation_id="file_join_targets", summary="列出共享原件时可操作的项目")
+async def file_join_targets_api(
+    file_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[dict[str, str]]:
+    """返回项目 ID 与名称，预览不登记归属。"""
+    return success_response(await file_join_targets(db, file_id))

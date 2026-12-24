@@ -100,7 +100,7 @@ try {
   const nextPage = await browser.newPage({ locale: 'zh-CN' })
   nextPage.setDefaultTimeout(20000)
   await nextPage.addInitScript(url => { window.__ENV = { BACKEND_URL: url } }, backend)
-  await generateImages({ ...options, page: nextPage })
+  const another = await generateImages({ ...options, page: nextPage })
   const independent = (await get(files + query)).items.filter(item => !items.some(old => old.id === item.id))
   assert.equal(independent.length, 2)
   const repeated = await get(files + '/' + independent[0].id)
@@ -109,7 +109,11 @@ try {
   const second = id + '-reader'
   await post(studio + '/projects', { id: second, name: second, style: '真人都市' })
   const filePath = files + '/' + repeated.id
-  await data(await client.patch(filePath, { data: { usage: { project_id: second, usage_kind: 'upload' } } }))
+  const join = filePath + '/projects/' + second
+  assert.equal((await client.put(join)).status(), 403)
+  await nextPage.goto(web + '/files')
+  await data(await client.delete(another.path + query + '&expected_revision=1'))
+  assert.equal(await data(await client.put(join)), true)
   await writeFile(grants + '.new', JSON.stringify({ default: { reader: { [second]: 'read' } } }))
   await rename(grants + '.new', grants)
   const headers = { 'X-Synth-User': 'reader' }
