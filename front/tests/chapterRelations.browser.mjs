@@ -79,6 +79,8 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
   const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-relations-', port: 15262, apiPort: 18262,
     env: { ...(family ? { CHAPTER_IDENTITY_TEST: '1' } : {}), JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
+      ...(ended && { CANVAS_BROWSER_OUTLINE: JSON.stringify({ summary: '林渡在甲厂短暂任职。', relations: [1],
+        items: [{ kind: '重要变化', text: '林渡离职', relations: [1] }] }) }),
       CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations: settingText
         ? relations.filter(r => r.qualifiers.position !== '外聘顾问') : relations }),
       CANVAS_BROWSER_UPDATED_FACTS: JSON.stringify({ relations: [relations[0], relations.at(-2)] }),
@@ -149,6 +151,17 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
     assert.deepEqual([record.source, record.target], people.slice(0, 2).map(item => item.id))
     assert.deepEqual((await read()).understanding.relations, facts.relations)
     assert.deepEqual((await analyze('分析剧情事实')).relations, facts.relations)
+    if (ended) {
+      const { outline } = await analyze('生成大纲')
+      assert.deepEqual(outline.items[0].relations, [record])
+      assert.deepEqual((await read()).understanding.outline, outline)
+      const item = page.getByText('林渡离职', { exact: true }).locator('..')
+      for (const excerpt of [appointment, departure]) {
+        await item.getByRole('button', { name: excerpt, exact: true }).click()
+        assert.equal(await field('章节原文').evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), excerpt)
+        await button('返回判断').click()
+      }
+    }
     await button('保存').click()
     await page.getByText('章节已保存').waitFor()
     await open()
@@ -369,6 +382,10 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       await group.getByText('共同有效日期 · 2024-01-02').waitFor()
       await compare.nth(1).check()
       await group.getByText('未证实共同有效日期').waitFor()
+      await group.getByText('前一段已结束，不能据此认定持续成立').waitFor()
+      await compare.nth(0).uncheck()
+      await compare.nth(3).check()
+      await group.getByText('这些关系在剧情中何时同时成立？').waitFor()
       const decide = async (index, action, reason) => {
         await group.getByText('处理判断', { exact: true }).nth(index).click({ timeout: 3000 })
         await group.getByLabel('处理方式').selectOption(action)

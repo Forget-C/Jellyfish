@@ -393,6 +393,7 @@ export type { ChapterCanvasBasis } from './models/ChapterCanvasBasis';
 export type { ChapterCanvasSummary } from './models/ChapterCanvasSummary';
 export type { ChapterConsistencyRequest } from './models/ChapterConsistencyRequest';
 export type { ChapterCreate } from './models/ChapterCreate';
+export type { ChapterOutlineEdit } from './models/ChapterOutlineEdit';
 export type { ChapterOverview } from './models/ChapterOverview';
 export type { ChapterRead } from './models/ChapterRead';
 export type { ChapterRecord } from './models/ChapterRecord';

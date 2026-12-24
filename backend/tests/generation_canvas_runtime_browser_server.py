@@ -161,6 +161,14 @@ class ControlledModel:
                 return AIMessage(content=fixture, response_metadata={'finish_reason': 'stop'})
             if fixture := os.getenv('CANVAS_BROWSER_FACTS'):
                 payload = json.loads(messages[1].content)
+                if 'questions' in payload and 'events' in payload and os.getenv('CANVAS_BROWSER_OUTLINE'):
+                    reply = os.environ['CANVAS_BROWSER_OUTLINE']
+                    if updates := os.getenv('CANVAS_BROWSER_OUTLINE_UPDATES'):
+                        index = control.get('outline_calls', 0)
+                        control['outline_calls'] = index + 1
+                        if index:
+                            reply = json.dumps(json.loads(updates)[index - 1], ensure_ascii=False)
+                    return AIMessage(content=reply, response_metadata={'finish_reason': 'stop'})
                 if 'review_objects' in payload:
                     review = json.loads(os.getenv('CANVAS_BROWSER_OWNER_REVIEW', '{"findings":[]}'))
                     for finding in review['findings']:

@@ -150,6 +150,7 @@ function ChaptersContent() {
             { title: uiText("章节名称"), key: 'title', width: '38%', render: (_, chapter) => {
               return <div className="chapter-list-production">
                 <Button type="link" className="chapter-title-link" aria-label={uiText("{{index}}. {{title}} · 编辑章节", { index: chapter.index, title: chapter.title })} onClick={() => openEditor(chapter.id)}>{chapter.index}. {chapter.title}</Button>
+                {chapter.summary?.trim() && <p className="chapter-list-summary"><strong>{chapter.summaryFromOutline ? uiText("大纲概述") : uiText("历史摘要")}</strong> {chapter.summary}</p>}
               </div>
             } },
             { title: uiText("原文预览"), key: 'preview', responsive: ['lg'], render: (_, chapter) => <p className="chapter-table-preview">{chapter.rawText || uiText("未填写原文")}</p> },

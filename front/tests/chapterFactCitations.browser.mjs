@@ -69,7 +69,7 @@ try {
     await page.setViewportSize({ width, height: 800 })
     if (width === 375) await button('原文').click()
     await input.evaluate(el => { el.scrollTop = 180 })
-    for (const [label, excerpt] of [['坐下', table], [/林渡（主体）/, '他'], [/乙组林渡。 · /, '乙组林渡。'], [/场一 🎬/, title]]) {
+    for (const [label, excerpt] of [['坐下', table], [/林渡（主体）/, '他'], [/乙组林渡。 · /, '乙组林渡。'], [/^场一 🎬/, title]]) {
       const top = await input.evaluate(el => el.scrollTop)
       if (width === 375) await button('结果').click()
       await button(label).click()

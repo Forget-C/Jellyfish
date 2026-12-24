@@ -411,3 +411,20 @@ def test_update_cannot_revalidate_a_group_across_the_selection(mode):
         read_relations(dict(relations=[claim]), inputs)
     inputs.fact_target = FactTarget(mode=mode, span=dict(start=0, end=len(inputs.raw_text)))
     assert len(read_relations(dict(relations=[claim]), inputs)) == 1
+
+
+@pytest.mark.parametrize('scope,restriction,when,conflict', [
+    ('现实', '', '2024年1月2日', True),
+    ('现实', '', '2024年1月3日', False),
+    ('现实', '仅在排练期间', '2024年1月2日', False),
+    ('梦境', '', '2024年1月2日', False),
+    ('假设', '', '2024年1月2日', False),
+])
+def test_mentor_direction_only_competes_in_matching_period(scope, restriction, when, conflict):
+    inputs = family('林渡从2024年1月1日到2024年1月3日指导铜表，2024年1月2日交换师徒身份。')
+    first = dict(LINK, code='mentor', excerpt=inputs.raw_text, scope='现实', restriction='',
+                 period=dict(change='started', when='2024年1月1日', until='2024年1月3日'))
+    second = dict(first, source='w', target='p', scope=scope, restriction=restriction,
+                  period=dict(change='started', when=when))
+    rows = read_relations(dict(relations=[first, second]), inputs)
+    assert [row.get('review_reason') for row in rows] == (['direction'] * 2 if conflict else [None, None])

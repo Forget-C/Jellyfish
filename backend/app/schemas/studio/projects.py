@@ -168,9 +168,19 @@ class ChapterRelationDecision(BaseModel):
     reason: str = Field(pattern=r'\S', max_length=1000)
 
 
+class ChapterOutlineEdit(BaseModel):
+    """编辑文字或选用已核验的更新建议。原大纲仅用于校验顺序和依据。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    original: dict
+    summary: str = Field(pattern=r'\S')
+    items: list[str]
+    adopt: list[int] = Field(default_factory=list, description="采用建议的范围。0 为概述，线索从 1 开始。")
+
+
 class ChapterCreate(ChapterBase):
     project_instance_id: str | None = Field(None, description="打开新建稿时核实的项目实例")
     role_changes: RoleChanges | None = None
+    outline_edit: ChapterOutlineEdit | None = None
     relation_decisions: list[ChapterRelationDecision] | None = None
     identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
@@ -188,6 +198,7 @@ class ChapterCreate(ChapterBase):
 
 class ChapterUpdate(BaseModel):
     role_changes: RoleChanges | None = None
+    outline_edit: ChapterOutlineEdit | None = None
     relation_decisions: list[ChapterRelationDecision] | None = None
     identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
@@ -220,6 +231,7 @@ class ChapterRead(ChapterBase):
     draft_instance_id: str | None = Field(None, description="区分同号重建章节的本机暂存范围")
     understanding: dict | None = None
     understanding_unsaved: bool = False
+    summary_from_outline: bool = Field(False, description="摘要来自正式保存的章节大纲")
     manual_decisions: list[dict] = Field(default_factory=list)
 
     @field_validator("understanding", mode="before")

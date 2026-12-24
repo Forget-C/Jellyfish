@@ -332,7 +332,8 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         raise HTTPException(409, '草稿分析归属不符')
     inputs = task.input_snapshot['agent_input']
     reading = task.result.get('identity_reading') or {}
-    if inputs.get('facts_only'):
+    uses_facts = inputs.get('facts_only') or inputs.get('outline_only')
+    if uses_facts:
         reading = inputs.get('prior', {})
     await verify_reading(db, project_id, readable_project, reading)
     candidate = Chapter(raw_text=values.get('raw_text', chapter.raw_text if chapter else ''),
@@ -347,14 +348,14 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         candidate.understanding['identities'] = inputs['identities']
     # 建议和授权范围只约束本次执行，不进入章节事实。
     expected = basis(candidate, chapter)
-    if inputs.get('facts_only'):
+    if uses_facts:
         from app.services.chapters.story_analysis import fact_basis
         previous_id = task.input_snapshot.get('agent_request', {}).get('previous_task_id')
         if previous_id:
             previous = await db.get(Task, previous_id)
-            expected.prior = fact_basis(previous.result)
+            expected.prior = fact_basis(previous.result, outline=inputs.get('outline_only'))
         elif chapter and chapter.raw_text == candidate.raw_text:
-            expected.prior = fact_basis(chapter.understanding or {})
+            expected.prior = fact_basis(chapter.understanding or {}, outline=inputs.get('outline_only'))
         else:
             expected.prior = {}
     if inputs.get('references_only'):
@@ -365,23 +366,23 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         for key in ('identity_reading', 'references', 'counterevidence', 'participants', 'source_mentions'):
             if key in inputs.get('prior', {}):
                 expected.prior[key] = inputs['prior'][key]
-    if (inputs.get('identity_only') or inputs.get('facts_only')) and inputs.get('clue_project'):
+    if (inputs.get('identity_only') or uses_facts) and inputs.get('clue_project'):
         expected.clue_project = project_id
     if inputs.get('identity_only') and 'identity_reading' in inputs.get('prior', {}):
         expected.prior['identity_reading'] = inputs['prior']['identity_reading']
         if confirmed := (values.get('understanding', chapter.understanding if chapter else None) or {}).get('confirmations'):
             expected.prior['confirmations'] = confirmed
     if (expected.model_dump(mode='json') != {
-            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'fact_target', 'classification_only', 'identity_only', 'references_only', 'facts_only')}
+            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'fact_target', 'classification_only', 'identity_only', 'references_only', 'facts_only', 'outline_only')}
             or task.result['classifications'] != values.get('source_classifications')):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
     if withdrawal_conflict(current or {}, task.result.get('identity_reading') or {}):
         raise HTTPException(409, '旧身份存在人工确认或关联，请先核对')
-    if inputs.get('facts_only'):
+    if uses_facts:
         values['understanding'] = {**(current or {}), **{key: task.result[key] for key in
             ('identity_reading', 'source_mentions', 'references', 'mention_issues', 'reference_progress',
-             'events', 'relations', 'fact_waits', 'features', 'mentions') if key in task.result}}
+             'events', 'relations', 'fact_waits', 'features', 'mentions', 'outline') if key in task.result}}
         if task.result.get('classification_progress'):
             values['understanding']['analyzed'] = True
         return
@@ -559,6 +560,50 @@ def recheck_mentions(rows, text, identities, previous):
     return result
 
 
+def formal_summary(outline):
+    """检索只看概述自身的依据，附属线索单独待核对。"""
+    return '' if outline.get('needs_review') else outline['summary']
+
+
+def apply_outline_edit(values, chapter=None):
+    """按正式章、历史恢复稿或已核验草稿中的原顺序编辑，禁止替换出处。"""
+    edit = values.pop('outline_edit', None)
+    if not edit:
+        return
+    state = values.get('understanding', chapter.understanding if chapter else None) or {}
+    outline = state.get('outline')
+    if not outline or outline != edit['original']:
+        raise HTTPException(409, '大纲依据已变化，请重新核对')
+    if any(not text.strip() for text in edit['items']):
+        raise HTTPException(422, '大纲内容不能为空')
+    result = deepcopy(outline)
+    positions = edit.get('adopt', [])
+    selected = set(positions)
+    rows = [result, *result.get('items', [])]
+    if len(selected) != len(positions) or not selected.issubset(range(len(rows))):
+        raise HTTPException(422, '请选择有效的大纲范围')
+    for index in selected:
+        row = rows[index]
+        proposal = row.get('proposal')
+        if not proposal or proposal.get('needs_review'):
+            raise HTTPException(422, '请选择有效的大纲建议')
+        if not selected.issuperset(row.get('proposal_group', [])):
+            raise HTTPException(422, '请一并核对关联的大纲建议')
+        items = row.get('items')
+        row.clear()
+        row.update(proposal)
+        if items is not None and 'items' not in proposal:
+            row['items'] = items
+    if len(result.get('items', [])) != len(edit['items']):
+        raise HTTPException(409, '大纲依据已变化，请重新核对')
+    if result['summary'] != edit['summary']:
+        result.update(summary=edit['summary'], manual=True)
+    for row, text in zip(result.get('items', []), edit['items'], strict=True):
+        if row['text'] != text:
+            row.update(text=text, manual=True)
+    values['understanding'] = dict(state, outline=result)
+
+
 async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_project=None):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
     if update.pop('project_id', chapter.project_id) != chapter.project_id:
@@ -604,8 +649,12 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
         initiators = []
     validate_explanations(update.get('source_explanations', chapter.source_explanations) or [],
                           update.get('raw_text', chapter.raw_text))
-    understanding = update.get('understanding', chapter.understanding) or {}
     text = update.get('raw_text', chapter.raw_text)
+    # 同次改稿先对原坐标核验编辑基线，再将采用后的引用随正文一起迁移。
+    edited = bool(update.get('outline_edit') and text != chapter.raw_text and not update.get('draft_analysis'))
+    if edited and not preview:
+        apply_outline_edit(update, chapter)
+    understanding = update.get('understanding', chapter.understanding) or {}
     if text != chapter.raw_text and understanding:
         understanding = relocate(understanding, chapter.raw_text, text)
         update['understanding'] = understanding
@@ -642,7 +691,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             await verify_reading(db, chapter.project_id, readable_project, reading)
     if update.get('draft_analysis'):
         initiators.append(request_initiator(db))
-    decision = any(update.get(key) for key in ('identity_changes', 'role_changes', 'draft_analysis', 'relation_decisions'))
+    decision = edited or any(update.get(key) for key in ('identity_changes', 'role_changes', 'draft_analysis', 'relation_decisions', 'outline_edit'))
     await adopt_draft_analysis(db, update, chapter, readable_project)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
@@ -668,10 +717,16 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     if preview:
         return impact
     apply_relation_decisions(update, chapter)
+    apply_outline_edit(update, chapter)
     patch_model(chapter, update)
     # 旧章可能尚无查证摘要。仅重建派生信息不能构成首次改稿。
     if chapter.raw_text != previous.raw_text or chapter.understanding != previous.understanding:
         chapter.understanding = summarize(chapter.understanding, chapter.raw_text)
+    # 列表与检索共用原摘要列。正式大纲移除后不沿用其概述。
+    if outline := (chapter.understanding or {}).get('outline'):
+        chapter.summary = formal_summary(outline)
+    elif (previous.understanding or {}).get('outline'):
+        chapter.summary = ''
     await flush_and_refresh(db, chapter)
     await archive(db, chapter, previous, restored_from=record_id, decision=decision, initiators=initiators)
     from app.services.task_service import TaskService
@@ -793,7 +848,10 @@ async def create(db, body, readable_project=None):
     apply_roles(values)
     apply_changes(values)
     apply_relation_decisions(values)
+    apply_outline_edit(values)
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
+    if outline := (values["understanding"] or {}).get("outline"):
+        values["summary"] = formal_summary(outline)
     try:
         obj = await create_and_refresh(db, Chapter(**values, draft_instance_id=uuid4().hex))
     except IntegrityError as exc:
@@ -803,7 +861,7 @@ async def create(db, body, readable_project=None):
         ):
             raise HTTPException(400, entity_already_exists("Chapter")) from exc
         raise
-    await archive(db, obj, decision=bool(body.identity_changes or body.role_changes or body.draft_analysis or body.relation_decisions),
+    await archive(db, obj, decision=bool(body.identity_changes or body.role_changes or body.draft_analysis or body.relation_decisions or body.outline_edit),
                   initiators=[request_initiator(db)] if body.draft_analysis else [])
     return await record_result(db, obj, body)
 

@@ -6,7 +6,7 @@ from typing import Literal
 from uuid import uuid4
 
 from langchain.agents.middleware import ModelResponse, wrap_model_call
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -19,7 +19,7 @@ from app.services.chapters.confirmation_review import protect_fields
 from app.services.chapters.identity_clues import IdentityClues, previous_rows
 from app.services.chapters.identity_groups import connected_groups, resolve_groups
 from app.services.chapters.source_agent import SearchArgs
-from app.services.chapters.source_evidence import Evidence
+from app.services.chapters.source_evidence import Evidence, Exploration
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.assistant_skills import skill_catalog
@@ -598,14 +598,23 @@ def reconsider(budget, ask, inputs, spans, roster):
 def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownership_review=False):
     """共用受控查证和计量。只有全文身份阶段可携带项目查证工具。"""
     evidence = Evidence(inputs)
+    watch = Exploration() if method == 'chapter-outline' or ownership_review else None
 
     @tool(args_schema=SearchArgs)
     def search_source(query: str = '', reference: str = '', offset: int = 0) -> dict:
         """按 query 查授权原文或按 reference 回读。"""
         if llm.budget.source_agent:
-            return llm.search(evidence, query, reference, offset)
-        llm.tool()
-        return evidence.query(query, reference, offset)
+            result = llm.search(evidence, query, reference, offset)
+        else:
+            llm.tool()
+            result = evidence.query(query, reference, offset)
+        if method == 'chapter-outline' and (matches := result.get('matches')):
+            # 仅命中本章原句时附上有效的全章解释与本处解释。
+            notes = [note for note in inputs.explanations if note.get('start') is None or any(
+                note['start'] < row['end'] and row['start'] < note['end'] for row in matches)]
+            if notes:
+                return dict(result, explanations=compact_explanations(notes))
+        return result
 
     skill = skill_catalog(Path(__file__).with_name('skills'))[method]
     instructions = skill.instructions()
@@ -631,7 +640,17 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
             clues.observe(request.messages)
         if dependencies and not dependencies.current():
             raise DirectingOutputError('身份查证依据已变化，请核对后再继续')
-        response = llm.invoke([system, *request.messages], tools=active,
+        if watch:
+            # 同轮并行查询只判断一次。定位成功仍需模型判断，不能据此认定已完成。
+            results = []
+            for row in reversed(request.messages):
+                if not isinstance(row, ToolMessage):
+                    break
+                results.append(json.loads(row.content))
+            if results and not any(result.get('matches') for result in results):
+                if watch.observe([(method,)], 'search_source', results[0]):
+                    raise DirectingOutputError('补查无进展，请核对原文依据后再继续')
+        response = llm.invoke([system, *request.messages], tools=active, evidence=evidence if watch else None,
                               semantic=bool(submissions and submissions.correcting)
                               or (ownership_review and len(request.messages) == 1),
                               identity_round=correcting and len(request.messages) == 1)
@@ -641,6 +660,12 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
         if (response.response_metadata.get('finish_reason', expected) != expected or response.invalid_tool_calls
                 or any(call['name'] not in {item['function']['name'] for item in active} for call in response.tool_calls)):
             raise DirectingOutputError('原文分析输出截断或工具调用无效')
+        if watch and response.tool_calls and not llm.budget.recovering:
+            # 只读补查不能直接交付。余量不足以接收结果时，避免扣减无用工具。
+            budget = llm.budget.report()
+            if any(not budget[layer]['remaining'][key] for layer in ('task', 'operation')
+                   for key in ('requests', 'input', 'output', 'seconds')):
+                raise DirectingOutputError('剩余额度不足以接收补查结果，尚未完成判断，请核对后再继续')
         return ModelResponse(result=[response])
 
     agent = build_chat_agent(llm.model, tools=tools, middleware=[decide], system_prompt=system.content)

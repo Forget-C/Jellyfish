@@ -229,9 +229,11 @@ def locate_references(passages, mentions, inputs, base, stop):
 
 def analyze(llm, inputs):
     """一次综合判断整章，拒绝遗漏、改写或打乱顺序的结果。"""
-    if inputs.facts_only:
+    if inputs.outline_only or inputs.facts_only:
+        from app.services.chapters.outline import read_outline
         from app.services.chapters.story_analysis import read_facts
-        return read_facts(llm, model_input(inputs))
+        reader = read_outline if inputs.outline_only else read_facts
+        return reader(llm, model_input(inputs))
     if inputs.references_only:
         from app.services.chapters.reference_reading import read_references
         return read_references(llm, inputs)
@@ -433,9 +435,9 @@ def matches_analysis_basis(chapter, task):
     if chapter is None or chapter.project_id != task.project_id:
         return False
     current = basis(chapter).model_dump(mode='json')
-    if snapshot.pop('facts_only', False):
+    if snapshot.pop('facts_only', False) or snapshot.pop('outline_only', False):
         from app.services.chapters.story_analysis import fact_basis
-        current['prior'] = fact_basis(chapter.understanding or {})
+        current['prior'] = fact_basis(chapter.understanding or {}, outline=task.input_snapshot['agent_input'].get('outline_only'))
     if snapshot.pop('references_only', False):
         from app.services.chapters.reference_reading import previous_references
         current['prior'] = previous_references(chapter.understanding or {})
@@ -543,7 +545,7 @@ def classification_progress(inputs, rows, submitted):
 async def _deliver_draft(db, task, result, scoped):
     inputs = task.input_snapshot['agent_input']
     result.update(task.input_snapshot['task_public_metadata'])
-    if inputs.get('facts_only'):
+    if inputs.get('facts_only') or inputs.get('outline_only'):
         from app.services.chapters.story_analysis import deliver_draft_facts
         await deliver_draft_facts(db, task, inputs, result)
         return
@@ -593,7 +595,7 @@ async def deliver_analysis(db, task, result):
 
     inputs = task.input_snapshot['agent_input']
     checks = (result.get('identity_reading') or {}).get('project_checks')
-    if inputs.get('facts_only'):
+    if inputs.get('facts_only') or inputs.get('outline_only'):
         checks = inputs.get('prior', {}).get('project_checks')
     if checks:
         project = inputs.get('clue_project')
@@ -614,6 +616,11 @@ async def deliver_analysis(db, task, result):
         if scoped:
             result['not_applied_reason'] = '原文分析依据已变化，请核对后重新提交'
         return
+    _apply_analysis(chapter, task, result, spans, scoped)
+
+
+def _apply_analysis(chapter, task, result, spans, scoped):
+    """在已锁定、依据一致的章节上仅更新本次任务负责的部分。"""
     existing = chapter.source_classifications
     result['applied'] = True
     understanding = dict(chapter.understanding or {})
@@ -625,7 +632,11 @@ async def deliver_analysis(db, task, result):
     if task.initiator_user_id and task.initiator_user_id not in initiators:
         initiators.append(task.initiator_user_id)
     pending.update(initiators=initiators)
+    # 大纲也可能采用本轮事实。保留后续成果时不能再单独撤销其依据和发起人。
     pending.pop('undo_facts', None)
+    if task.input_snapshot['agent_input'].get('outline_only'):
+        chapter.understanding = dict(understanding, _pending=pending, outline=result['outline'])
+        return
     understanding['_pending'] = pending
     if task.input_snapshot['agent_input'].get('facts_only'):
         from app.services.chapters.story_analysis import merge_facts
@@ -637,7 +648,8 @@ async def deliver_analysis(db, task, result):
             # 只保留最后一次交付前的事实，不嵌套历次待保存快照。
             pending['undo_facts'] = dict(task_id=task.id, initiators=previous_initiators, before={
                 key: understanding[key] for key in ('events', 'relations', 'fact_waits') if key in understanding})
-            merge_facts(understanding, result, chapter.manual_decisions or [])
+            merge_facts(understanding, result, chapter.manual_decisions or [],
+                        snapshot=task.input_snapshot['agent_input'])
             before = pending['undo_facts']['before']
             if all(before.get(key, []) == understanding.get(key, []) for key in ('events', 'relations', 'fact_waits')):
                 result.update(applied=False, unchanged=True)

@@ -2,25 +2,26 @@
 from contextlib import contextmanager
 import json
 from hashlib import sha256
+from threading import Event
 from uuid import uuid4
 
 import pytest
 
-from tests.simplification_baseline import stop, workload
+from tests.simplification_baseline import stop, wait_for, workload
 from .controlled import CHAPTER, provider
 from .test_admission import execute
 
 
 @contextmanager
-def facts_task(raw, identities=None, *, prepare=None, interrupt=None):
+def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparisons=None, passages=None, mysql=False):
     # 空列表表示经公开编辑准备人工身份，不再追加自动身份。
-    replies = [(json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop')]
+    replies = [(json.dumps(dict(classifications=[dict(excerpt=text, category='剧情正文') for text in passages or [raw]])), 'stop')]
     if identities is None:
         identities = [dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]
     if identities:
-        replies.append((json.dumps(dict(identities=identities)), 'stop'))
+        replies.append((json.dumps(dict(identities=identities, comparisons=comparisons or [])), 'stop'))
     with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
-                  provider_handler=provider) as (client, _, receipts, launch):
+                  provider_handler=provider, mysql=mysql) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -33,19 +34,39 @@ def facts_task(raw, identities=None, *, prepare=None, interrupt=None):
         worker = launch()
         followup = {}
 
-        def analyze(scope):
+        def analyze(scope, *, cancel=False, **options):
             nonlocal worker
             before = read()
             resume = interrupt and scope == 'story_facts'
             if resume:
                 stop(worker)
+            if cancel:
+                release = Event()
+                count = len(receipts)
+                answer, delivery = replies[-1]
+
+                def hold(_):
+                    release.wait(30)
+                    return answer
+
+                replies[-1] = (hold, delivery)
             accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
-                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup))
+                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup, **options))
             if resume:
                 assert launch(interrupt=interrupt).wait(timeout=45) == 81
                 assert read() == before
                 worker = launch()
-            task = execute(client, worker, accepted)
+            if cancel:
+                path = '/api/v1/film/tasks/' + accepted.raise_for_status().json()['data']['task_id']
+                try:
+                    wait_for(worker, lambda: len(receipts) > count)
+                    client.post(path + '/cancel', json={}).raise_for_status()
+                finally:
+                    release.set()
+                wait_for(worker, lambda: client.get(path + '/status').json()['data']['status'] == 'cancelled')
+                task = client.get(path + '/result').raise_for_status().json()['data']
+            else:
+                task = execute(client, worker, accepted)
             followup['followup'] = dict(task_id=task['task_id'], intent='reanalyze_with_new_budget')
             return task
 
@@ -171,3 +192,49 @@ def test_large_fact_delivery(delivery):
             replies.append((json.dumps(dict(events=rows)), 'length'))
             assert analyze('story_facts')['status'] == 'failed'
             assert read()['understanding'] == saved['understanding']
+
+
+def test_rejected_transfer_cannot_be_erased_by_a_plain_action():
+    with facts_task('阿旧递出书。灯亮。') as (read, analyze, event, batch, replies, receipts):
+        batch(event('灯亮'))
+        batch(dict(event('递出书'), transfer=dict(giver=0)))
+        replies.append((json.dumps(dict(events=[event('递出书')])), 'stop'))
+        task = analyze('story_facts')
+        assert task['status'] == 'succeeded', task
+        issue = json.loads(receipts[-1]['request']['messages'][-1]['content'])['issue']
+        result = task['result']
+        assert not result['goal']['complete']
+        assert result['stages'][0]['questions'] == [dict(start=2, excerpt='递出书', need='核对退回的交接结果')]
+        assert result['correction_stop'] == issue
+        assert [row['action'] for row in read()['understanding']['events']] == ['递出书', '灯亮']
+
+
+def test_rejected_ownership_cannot_be_relabelled_as_custody():
+    from app.services.chapters.story_analysis import FactBatches
+    from .test_chapter_relations import chapter, LINK
+
+    batches = FactBatches(chapter())
+    with pytest.raises(ValueError):
+        batches.submit(json.dumps(dict(relations=[dict(LINK, source='unresolved')])))
+    result = batches.submit(json.dumps(dict(relations=[dict(LINK, code='keeps')])))
+    assert not result.stages[0]['complete']
+    assert result.stages[0]['questions'] == [dict(start=0, excerpt='林渡拥有铜表。', need='核对退回的拥有关系')]
+    repaired = batches.submit(json.dumps(dict(relations=[LINK])))
+    assert not repaired.stages[0]['questions']
+    assert repaired.stages[0]['pending_review'] == [1]
+
+
+def test_same_sentence_other_item_does_not_resolve_failed_ownership():
+    from app.services.chapters.story_analysis import FactBatches
+    from .test_chapter_relations import chapter, LINK
+
+    text = '林渡拥有铜表，另有一支笔。'
+    basis = chapter(text)
+    basis.identities.append(dict(id='pen', name='笔', start=text.index('笔'), end=text.index('笔') + 1,
+                                 excerpt='笔', attributes=dict(kind='object')))
+    batches = FactBatches(basis)
+    failed = dict(LINK, excerpt=text, source='unresolved')
+    with pytest.raises(ValueError):
+        batches.submit(json.dumps(dict(relations=[failed])))
+    result = batches.submit(json.dumps(dict(relations=[dict(LINK, excerpt=text, target='pen')])))
+    assert result.stages[0]['questions'] == [dict(start=0, excerpt=text, need='核对退回的拥有关系')]

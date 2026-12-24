@@ -7,8 +7,9 @@ from langchain_core.tools import tool
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.source_analysis import AnalysisResult, ContextFeature, LocatedEvent, StateEvidence
-from app.core.story_relations import Endpoint
+from app.core.story_relations import Endpoint, relations as relation_catalog
 from app.models.task import Task
+from app.services.chapters.candidate_json import parse_candidate
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.event_causes import check_causes, locate_causes
 from app.services.chapters.identity_reading import can_recheck, reading_agent
@@ -27,9 +28,13 @@ from app.services.story_facts.information import Judgment, Listener
 from app.services.story_facts.periods import StoryTime
 
 
-def fact_basis(data):
+def fact_basis(data, *, outline=False):
     """已有事实参与迟到核对，不能被另一批结果覆盖。"""
     prior = previous_references(data)
+    if outline and data.get('outline'):
+        prior['outline_basis'] = [data['outline']]
+    if features := data.get('features'):
+        prior['features'] = features
     if checks := (data.get('identity_reading') or {}).get('project_checks'):
         prior['project_checks'] = checks
     return dict(prior, fact_waits=data.get('fact_waits', []),
@@ -332,17 +337,55 @@ def read_facts(llm, inputs):
         if isinstance(error, BudgetExceeded) or not batches.result:
             raise
         return batches.partial(str(error))
-    objects = sorted({row['target'] for row in result.relations
-                      if row['code'] == 'owns' and not row.get('review_reason')})
-    if objects:
+    risks = [row for row in result.relations if row['code'] == 'owns' and not row.get('review_reason')]
+    if risks:
         llm.budget.verified_batch = (0, result)
         if not llm.budget.recovering and not can_recheck(llm.budget.report(), []):
             result.stages[0]['review_stop'] = '复核额度不足，尚缺客观归属依据'
             return result
         _, _, reread = reading_agent(llm, inputs, 'story-facts', ownership_review=True)
         evidence = {k: v for k, v in payload.items() if k not in ('suggestion', 'resolved_waits')}
-        result = restore_owner(batches, reread(dict(evidence, review_objects=objects)))
+        # 只提供物件及原文起止坐标，不提示首判人选、方向、置信度或纠正意见。
+        spans = {(ref['start'], ref['start'] + len(ref['excerpt']))
+                 for row in risks for ref in (row, *row.get('joint_sources', []), *row.get('event_links', []))}
+        evidence.update(review_objects=sorted({row['target'] for row in risks}), review_spans=sorted(spans))
+        result = restore_owner(batches, reread(evidence))
     return result
+
+
+def _returned_needs(inputs, batch):
+    """只定位获准的退回项，不把失败候选当作事实或采用依据。"""
+    catalog = relation_catalog()
+    known = {identity['id'] for identity in inputs.identities}
+    target = inputs.fact_target
+    for group in ('events', 'relations'):
+        for row in batch.get(group, []):
+            if not isinstance(row, dict):
+                continue
+            try:
+                anchor = Anchor(start=row.get('start'), excerpt=row.get('excerpt'))
+                span = anchor.locate(inputs.raw_text)
+            except ValueError:
+                continue
+            if not fact_source(inputs, span):
+                continue
+            if target and target.span and not covered(span, [(target.span.start, target.span.end)]):
+                continue
+            if group == 'events':
+                if target and target.identity_id:
+                    actors = row.get('participants')
+                    if not isinstance(actors, list) or not any(
+                            isinstance(p, dict) and p.get('identity_id') == target.identity_id for p in actors):
+                        continue
+                if 'transfer' in row:
+                    yield (anchor.start, anchor.excerpt, 'transfer', None), '核对退回的交接结果'
+            elif isinstance(code := row.get('code'), str) and code in catalog:
+                if target and target.identity_id and target.identity_id not in (row.get('source'), row.get('target')):
+                    continue
+                item = row.get('source' if row.get('reverse') else 'target')
+                if not isinstance(item, str) or item not in known or catalog[code].symmetric:
+                    item = None
+                yield (anchor.start, anchor.excerpt, code, item), f'核对退回的{catalog[code].forward}关系'
 
 
 class FactBatches:
@@ -352,6 +395,7 @@ class FactBatches:
     def __init__(self, inputs):
         self.inputs = inputs
         self.body = {}
+        self.returned = {}
         self.result = None
         self.rejected = None
 
@@ -376,7 +420,7 @@ class FactBatches:
     def submit(self, reply):
         """只在完整校验通过后替换进度。"""
         try:
-            batch = json.loads(reply)
+            batch = parse_candidate(reply)
         except ValueError as error:
             raise DirectingOutputError('剧情事实无法解析') from error
         if not isinstance(batch, dict) or any(not isinstance(rows, list) for rows in batch.values()):
@@ -393,14 +437,34 @@ class FactBatches:
         for rows in combined.values():
             if all(isinstance(row, dict) and isinstance(row.get('start'), int) for row in rows):
                 rows.sort(key=lambda row: row['start'])
-        result = _verify(self.inputs, combined)
+        try:
+            result = self._check(combined)
+        except DirectingOutputError as error:
+            for key, need in _returned_needs(self.inputs, batch):
+                self.returned[key] = need, str(error)
+            raise
         self.body, self.result = combined, result
         self.rejected = None
         return result
 
+    def _check(self, body):
+        """保留独立成果，不能通过退回后只报普通行动消除交接或关系疑问。"""
+        result = _verify(self.inputs, body)
+        stage = result.stages[0]
+        delivered = {(event.start, event.excerpt, 'transfer', None) for event in result.events if event.transfer}
+        delivered.update((row['start'], row['excerpt'], row['code'], target)
+                         for row in result.relations for target in (None, row['target']))
+        for key, (need, reason) in self.returned.items():
+            if key not in delivered:
+                start, excerpt, _, _ = key
+                stage['questions'].append(dict(start=start, excerpt=excerpt, need=need))
+                stage['complete'] = False
+                result.correction_stop = reason
+        return result
+
     def verify_replacement(self, events, relations):
         """先核对完整修订，失败保留工具已确认的原批次。"""
-        return _verify(self.inputs, dict(self.body, events=events, relations=relations))
+        return self._check(dict(self.body, events=events, relations=relations))
 
     def partial(self, reason):
         """末批失败时只接纳与完整原句一致且无其他依赖的现场动作。"""
@@ -429,7 +493,7 @@ def _verify(inputs, body):
     resolved = list(resolved_waits(inputs))
     units = source_units(inputs)
     try:
-        if not isinstance(body, dict) or set(body) - {'events', 'relations', 'waits', 'no_additions'}:
+        if not isinstance(body, dict) or set(body) - {'events', 'relations', 'waits', 'no_additions', 'readings'}:
             raise ValueError('返回格式错误')
         waits = []
         events = []
@@ -476,6 +540,9 @@ def _verify(inputs, body):
                 waits.append(dict(row, status='待核对', reason='所指已明确，仍需独立关系依据'))
         deferred = check_causes(events, inputs.prior.get('events', []))
         stage = fact_stage(inputs, units, events, relations, waits, empty)
+        if body.get('readings'):
+            from .review_coverage import reading_progress
+            stage['readings'] = reading_progress(units, body['readings'], empty)
         # 记录本批候选规模及结构核验范围。实际新增由交付时的合并结果决定。
         submitted = body.get('events', [])
         stage.update(candidates=dict(events=len(submitted), relations=len(body.get('relations', [])),
@@ -560,7 +627,7 @@ def _merge_relation(items, candidate, removed, update):
     return 'adopted'
 
 
-def merge_facts(current, result, decisions=()):
+def merge_facts(current, result, decisions=(), *, snapshot=None):
     """按变化更新可重核失效依据。遗漏不撤回，重复提交不重复写入。"""
     result['adopted_events'] = []
     changes = {}
@@ -595,6 +662,9 @@ def merge_facts(current, result, decisions=()):
     if result.get('stages'):
         result['goal'] = dict(complete=all(stage['complete'] for stage in result['stages']),
                               adopted_events=result['adopted_events'], **changes)
+        if snapshot:
+            from .review_coverage import record_coverage
+            record_coverage(snapshot, current, result)
 
 
 async def deliver_draft_facts(db, task, inputs, result):
@@ -610,7 +680,11 @@ async def deliver_draft_facts(db, task, inputs, result):
     else:
         result['references'] = kept.get('references', [])
         result['source_mentions'] = kept.get('source_mentions', [])
-    merge_facts(kept, result, inputs.get('decisions', []))
+    if not inputs.get('outline_only'):
+        merge_facts(kept, result, inputs.get('decisions', []), snapshot=inputs)
+        if kept.get('outline'):
+            from .revision import check_outline
+            result['outline'] = check_outline(kept)
     result['classifications'] = inputs['classifications']
     result['events'] = kept.get('events', [])
     if 'fact_waits' in kept:

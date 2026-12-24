@@ -28,8 +28,10 @@ def authorized_ranges(chapter, body):
     """草稿直接冻结提交正文，正式稿在调用前另核对保存版本。"""
     if body.scope == 'first' and not body.spans:
         return []
-    if body.scope in ('full', 'classification', 'identity_reading', 'references', 'story_facts') and not body.spans:
+    if body.scope in ('full', 'classification', 'identity_reading', 'references', 'story_facts', 'outline') and not body.spans:
         return [[0, len(chapter.raw_text)]]
+    if body.scope == 'outline':
+        raise HTTPException(422, '片段不能生成全章大纲，请使用全章范围')
     if body.scope in ('first', 'full', 'classification', 'identity_reading', 'story_facts') or not body.spans:
         raise HTTPException(422, '请选择分析范围')
     spans = []

@@ -121,6 +121,16 @@ def _event_links(claim, link, events):
     return sorted(result, key=lambda item: tuple(item.values()))
 
 
+def _same_period(left, right):
+    """明确日期按左闭右开区间核对。未标日期时仅保留同一出处的同范围核对。"""
+    if any(left.get(k) != right.get(k) for k in ('scope', 'restriction')):
+        return False
+    if not left.get('on_date') or not right.get('on_date'):
+        return all(left.get(k) == right.get(k) for k in ('period', 'start', 'end', 'excerpt'))
+    early, late = sorted((left, right), key=lambda row: row['on_date'])
+    return early['on_date'] == late['on_date'] or (early.get('until_date') or '') > late['on_date']
+
+
 def mark_ownership_conflicts(rows):
     """同一时段内，否定同一归属或其他人同时独占才构成冲突。"""
     owners = [row for row in rows if row['code'] == 'owns' and row.get('review_reason') in (None, 'exclusive')
@@ -130,7 +140,7 @@ def mark_ownership_conflicts(rows):
             continue
         exclusive = owner['qualifiers'].get('share') in ('100%', '100％', '全部', '独有', '独占', '十成')
         for other in owners:
-            if any(owner[k] != other[k] for k in ('target', 'scope', 'restriction')):
+            if owner['target'] != other['target']:
                 continue
             same = owner['source'] == other['source']
             if other['period']['change'] == 'denied':
@@ -138,8 +148,7 @@ def mark_ownership_conflicts(rows):
                     continue
             elif same or not exclusive:
                 continue
-            early, late = sorted((owner, other), key=lambda r: r['on_date'])
-            if early['on_date'] == late['on_date'] or (early.get('until_date') or '') > late['on_date']:
+            if _same_period(owner, other):
                 owner['review_reason'] = other['review_reason'] = 'exclusive'
 
 
@@ -281,10 +290,12 @@ def read_relations(body, inputs, waits=None, *, events=()):
     known = [old for old in inputs.prior.get('relations', [])
              if not old.get('needs_review') and not old.get('pending_review')]
     known.extend(row for row in rows if not row.get('pending_review'))
-    directions = {(row['source'], row['target'], row['scope']) for row in known if row['code'] == 'mentor'}
+    mentors = [row for row in known if row['code'] == 'mentor'
+               and row.get('period', {}).get('change') not in ('ended', 'denied')]
     for row in rows:
-        if (row['code'] == 'mentor' and not row.get('pending_review')
-                and (row['target'], row['source'], row['scope']) in directions):
+        if row in mentors and any(
+                other['source'] == row['target'] and other['target'] == row['source']
+                and _same_period(row, other) for other in mentors):
             row.update(pending_review=True, review_reason='direction')
     return [row for row in rows if not any(_coarse_duplicate(row, other) for other in rows)]
 

@@ -321,7 +321,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             if plan and prompt + len(str(plan)) + 128 < min(llm.budget.input_cap, left_now['input']):
                 llm.budget.review_plan = plan
         try:
-            response = llm.invoke(messages, tools=schemas, semantic=semantic)
+            response = llm.invoke(messages, tools=schemas, semantic=semantic, evidence=evidence)
         except BudgetExceeded as error:
             if enhanced and llm.budget.interactive and error.resource and (not receipt or receipt.report.issues):
                 ask_extension(llm.budget, error, request.messages, prompt, delivery, events)

@@ -104,3 +104,89 @@ def test_unreadable_origin_is_distinct_from_absence_and_query_failure():
     assert not result.support and not result.counter and not result.verified
     assert result.breaks == {'转述': ('归属', 'not_readable'), '名册': ('名册', 'query_failed'),
                              '时间': ('时间', 'unspecified')}
+
+
+def test_joint_origins_regrouped_in_reports_do_not_add_support():
+    source = '眼镜归工号七所有。\n林渡递出眼镜。\n工程师的工号是七。\n产权证载明工程师拥有眼镜。\n更正函称产权属于工厂。'
+    title, _, identity, deed, correction = source_units(source)
+    first = Selection(title, '眼镜归工号七所有')
+    last = Selection(identity, '工程师的工号是七')
+    citations = check_citations(source, {
+        '登记': [first], '身份': [last], '复读': [last, first],
+        '证件': [Selection(deed, '工程师拥有眼镜')],
+        '更正': [Selection(correction, '产权属于工厂')],
+    })
+    links = {key: EvidenceLink() for key in citations.parts}
+    links.update(摘要=EvidenceLink('复读'), 转述=EvidenceLink('摘要'), 回传=EvidenceLink('转述'),
+                 循环=EvidenceLink('循环'))
+    claim = '工程师是物主'
+    joint = EvidenceGroup(claim, '现在', '原文', '间接', {'登记', '身份'})
+    reports = [EvidenceGroup(claim, '现在', key, '间接', {key}) for key in ('复读', '摘要', '转述', '回传')]
+    direct = EvidenceGroup(claim, '现在', '原文', '直接', {'证件'})
+    counter = EvidenceGroup(claim, '现在', '原文', '直接', {'更正'}, refutes=True)
+    cycle = EvidenceGroup(claim, '现在', '回传', '直接', {'循环'})
+    groups = [joint, *reports, direct, counter, cycle]
+    review = review_chapter_evidence(claim, '现在', groups, citations, links)
+    assert review.support == {frozenset({'登记', '身份'}): [joint, *reports], frozenset({'证件'}): [direct]}
+    assert review.counter == {frozenset({'更正'}): [counter]}
+    assert review.breaks == {'循环': ('循环', 'cycle')}
+
+
+def test_location_target_and_semantic_strength_remain_distinct_in_partial_read():
+    source = '他代管。他代管。隐藏内容。林渡递交。'
+    unit, = source_units(source)
+    citations = check_citations(source, {
+        '同句': [Selection(unit, '他代管。')],
+        '首句': [Selection(unit, '他代管。', offset=0)],
+        '次句': [Selection(unit, '他代管。', offset=4)],
+        '跨界': [Selection(unit, '代管。林渡')],
+        '末句': [Selection(unit, '林渡递交。')],
+    }, readable=[(0, 8), (13, 18)])
+    links = {'同句': EvidenceLink(), '跨界': EvidenceLink(),
+             '首句': EvidenceLink(target='林渡', expected='工程师'),
+             '次句': EvidenceLink(target='工程师', expected='工程师', strength='弱线索'),
+             '末句': EvidenceLink(pending=True)}
+    groups = [EvidenceGroup('工程师是物主', '现在', '原文', '直接', {key}) for key in links]
+    review = review_chapter_evidence('工程师是物主', '现在', groups, citations, links)
+    assert review.verified == {'首句': [(0, 4)], '次句': [(4, 8)], '末句': [(13, 18)]}
+    assert review.breaks == {'同句': ('同句', 'ambiguous'), '跨界': ('跨界', 'not_readable'),
+                             '首句': ('首句', 'wrong_target'), '末句': ('末句', 'pending')}
+    assert not review.support
+    assert [group.origins for group in review.clues] == [{'次句'}]
+    assert '隐藏内容' not in repr(review)
+
+
+def test_unavailable_links_cannot_expose_restricted_locations_or_report_text():
+    source = '户籍登记。'
+    unit, = source_units(source)
+    citations = check_citations(source, {'资料': [Selection(unit, '户籍登记')],
+                                         '未找到': [Selection(unit, '产权登记')]})
+    links = {'资料': EvidenceLink(unavailable='not_readable'), '摘要': EvidenceLink('资料'),
+             '原件': EvidenceLink(unavailable='invalidated'), '重查': EvidenceLink(unavailable='query_failed'),
+             '未找到': EvidenceLink()}
+    groups = [EvidenceGroup('物主', '现在', '受限转述内容' if key == '摘要' else '档案', '直接', {key})
+              for key in ('摘要', '原件', '重查', '未找到')]
+    review = review_chapter_evidence('物主', '现在', groups, citations, links)
+    assert review.breaks == {'摘要': ('资料', 'not_readable'), '原件': ('原件', 'invalidated'),
+                             '重查': ('重查', 'query_failed'), '未找到': ('未找到', 'quote_mismatch')}
+    assert not review.verified and not review.support
+    assert '受限转述内容' not in repr(review)
+
+
+def test_only_unread_material_in_complete_support_or_counter_is_a_semantic_gain():
+    source = '林渡转交。\n工程师拥有。\n他戴眼镜。'
+    old, new, weak = source_units(source)
+    citations = check_citations(source, {'交接': [Selection(old, '转交')],
+                                         '物主': [Selection(new, '工程师拥有')],
+                                         '线索': [Selection(weak, '戴眼镜')]})
+    links = {key: EvidenceLink() for key in citations.parts}
+    groups = [EvidenceGroup('物主交接', '现在', '原文', '间接', {'交接', '物主'}),
+              EvidenceGroup('物主交接', '现在', '原文', '弱线索', {'线索'})]
+    review = review_chapter_evidence('物主交接', '现在', groups, citations, links)
+    assert review.new_evidence([(0, 5)]) == {(6, 11)}
+    assert not review.new_evidence([(0, 12)])
+    assert review.new_evidence([(0, 8), (10, 12)]) == {(8, 10)}
+    import pytest
+
+    with pytest.raises(ValueError, match='已读范围'):
+        review.new_evidence([(8, 6)])

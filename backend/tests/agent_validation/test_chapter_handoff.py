@@ -134,3 +134,22 @@ def test_manual_exclusion_survives_delivery_without_sharing_mutable_decisions():
     assert use.excluded == ('c',) and use.origin == '人工决定'
     result.identities[0]['name'] = '修改结果'
     assert people[0]['name'] == '青年人'
+
+
+def test_outline_edit_does_not_revise_adopted_material():
+    from app.services.chapters.handoff import affected_consumers
+
+    adopted = chapter()
+    person, = chapter_handoff(adopted, '生成剧本').identities
+    adopted['understanding']['confirmations'] = [dict(person, confirmed=True)]
+    original = deepcopy(adopted)
+    current = deepcopy(adopted)
+    current['understanding']['outline'] = dict(summary='来者就是林渡。', events=[], manual=True)
+    uses = {'剧本': dict(identities=['a']), '方案': dict(references=[(quote('他'), '身份')]),
+            '画布': dict(references=[(quote('来者'), '保留留白')])}
+    assert not affected_consumers(adopted, current, uses)
+    assert chapter_handoff(current, '生成剧本', references=[(quote('来者'), '唯一主体')]).gaps
+    for operation in ('专业拍摄设计', '自动分镜'):
+        result = chapter_handoff(current, operation, adopted=adopted, **uses['方案'])
+        assert not result.gaps and not result.changed
+    assert adopted == original

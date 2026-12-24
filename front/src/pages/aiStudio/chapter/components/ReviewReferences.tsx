@@ -8,7 +8,10 @@ import { identityLabel, ReferenceDecision, propagateUncertainty, referenceLabel 
 import type { AutomaticReading } from './ReferenceReader'
 
 type Props = {
+  focus?: SourceSpan
   span?: SourceSpan
+  readOnly: boolean
+  visible: boolean
   empty: boolean
   raw: string
   identities: SourceIdentity[]
@@ -18,13 +21,14 @@ type Props = {
   onIdentities: (items: SourceIdentity[], batch?: boolean) => void
 }
 
-export function ReviewReferences({ span, empty, raw, identities, reading, disabled, locate, onIdentities }: Props) {
+export function ReviewReferences({ focus, readOnly, visible, span, empty, raw, identities, reading, disabled, locate, onIdentities }: Props) {
   const t = useUiText()
   const [opened, setOpened] = useState<string[]>([])
   const [checked, setChecked] = useState<string[]>([])
   const [deferred, setDeferred] = useState<string[]>([])
   const [preview, setPreview] = useState<{ target?: string; exclude?: boolean }>()
   const [feedback, setFeedback] = useState<{ items: SourceIdentity[]; lines: string[] }>()
+  if (!visible) return null
   const text = Array.from(raw)
   const valid = (ref: ReferenceEvidence) => !ref.needs_review && text.slice(ref.start, ref.end).join('') === ref.excerpt
   const mentions = reading?.mentions ?? []
@@ -67,6 +71,8 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
     const active = span && [ref, ...(ref.evidence ?? [])].some(item => item.start < span.end && item.end > span.start)
     return { identity, ref, key, revision, stale, status, clues, active, role: 'role' in row ? String(row.role) : '' }
   })
+  const displayed = focus ? rows.filter(row => row.ref.start === focus.start && row.ref.end === focus.end) : rows
+  if (focus && displayed.length !== 1) return <p>{t('依据失效')}</p>
   const priority = ['等待人工决定', '依据失效', '未处理', '保持独立', '已确定']
   const rank = (row: typeof rows[number]) => deferred.includes(row.revision) ? priority.length : row.active ? -1 : priority.indexOf(row.status)
   rows.sort((a, b) => rank(a) - rank(b) || a.ref.start - b.ref.start)
@@ -121,8 +127,8 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
     return [{ before, linked: !applicable.includes(before), state: { before: describe(before), after: describe(after) } }]
   }))
   return <>
-    <strong>{t('全部指代')} · {rows.length}</strong>
-    <Space wrap>
+    <strong>{focus ? t('核对此处指代') : t('全部指代') + ' · ' + rows.length}</strong>
+    {!focus && !readOnly && <Space wrap>
       <Button disabled={disabled || !selected.length} onClick={() => setPreview({})}>{t('确认已选位置')}</Button>
       <Button disabled={disabled || !selected.length} onClick={() => setPreview({ exclude: true })}>{t('排除已选指向')}</Button>
       <label>{t('批量指定指向')}
@@ -132,8 +138,8 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
           {candidates.filter(valid).map(item => <option key={item.id} value={item.id}>{identityLabel(item, candidates)}</option>)}
         </select>
       </label>
-    </Space>
-    {preview && !!selected.length && <div role="group" aria-label={t('批量核对')}>
+    </Space>}
+    {!focus && preview && !!selected.length && <div role="group" aria-label={t('批量核对')}>
       {plan.filter(item => item.status !== '可处理').map(({ ref, status }) =>
         <p key={position(ref)}>{position(ref)} · {ref.excerpt} · {t(status)} · {t('保留原决定')}</p>)}
       {rows.filter(row => row.stale && opened.includes(row.key)).map(({ ref, key }) =>
@@ -155,7 +161,7 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
       <Button onClick={() => setPreview(undefined)}>{t('取消预览')}</Button>
     </div>}
     {!preview && feedback?.items === identities && <div role="status">{feedback.lines.map(line => <p key={line}>{line}</p>)}</div>}
-    {rows.map(({ identity, ref, key, revision, stale, status, clues, role, active }) =>
+    {displayed.map(({ identity, ref, key, revision, stale, status, clues, role, active }) =>
       <section key={key} className="chapter-classification">
         {active && <span>{t('影响当前选段')}</span>}
         <strong>{t(status)} · {t(ref.origin ?? '人工决定')} · {t(ref.scope ?? '成员')}</strong>
@@ -163,10 +169,10 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
           {t('第 {{start}}–{{end}} 字', { start: ref.start + 1, end: ref.end })}
         </Button>
         <blockquote>{ref.excerpt} · {referenceLabel({ identity, reference: ref, identities: candidates })}</blockquote>
-        {deferred.includes(revision) ? <Button onClick={() => setDeferred(deferred.filter(id => id !== revision))}>
+        {!focus && deferred.includes(revision) ? <Button onClick={() => setDeferred(deferred.filter(id => id !== revision))}>
           {t('继续核对')}</Button> : <>
-          <Button onClick={() => setOpened([...opened, key])} disabled={opened.includes(key)}>{t('查看依据与反证')}</Button>
-          {opened.includes(key) && <>
+          {!focus && <Button onClick={() => setOpened([...opened, key])} disabled={opened.includes(key)}>{t('查看依据与反证')}</Button>}
+          {(focus || opened.includes(key)) && <>
             <p>{role} {ref.reason}</p>
             {clues.map((clue, index) => <div key={index}>
               <Button type="link" disabled={stale || !valid({ ...clue, excerpt: clue.quote })}
@@ -175,36 +181,38 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
             </div>)}
             <Space wrap>{(ref.evidence ?? []).map((citation, index) =>
               <Button key={index} disabled={!valid(citation)} onClick={() => locate(citation)}>{citation.excerpt}</Button>)}</Space>
-            <Checkbox disabled={disabled || stale}
-              checked={checked.includes(revision)} onChange={e => setChecked(e.target.checked
-                ? [...checked, revision] : checked.filter(id => id !== revision))}>{t('已核对此处')}</Checkbox>
-            <label>{t('仅此处指向')}
-              <select aria-label={t('仅此处指向')} value="" disabled={disabled || stale}
-                onChange={event => update([ref], { origin: '人工决定', certainty: '已确定',
-                  targets: [event.target.value], scope: '成员', concealed: false })}>
-                <option value="" disabled>{t('故事身份')}</option>
-                {candidates.filter(valid).map(item => <option key={item.id} value={item.id}
-                  disabled={ref.excluded?.includes(item.id)}>{identityLabel(item, candidates)}</option>)}
-              </select>
-            </label>
-            <ReferenceDecision identity={identity} reference={ref} identities={candidates.filter(valid)} disabled={disabled || stale}
-              update={change => update([ref], change)} />
-            <Input aria-label={t('补充解释')} disabled={disabled || stale} maxLength={1000} value={identity.references?.includes(ref) ? ref.reason ?? '' : ''}
-              onChange={event => update([ref], { origin: '人工决定', reason: event.target.value })} />
-            <Space wrap>
-              <Button aria-label={t('暂缓')} onClick={() => {
-                setChecked(checked.filter(id => id !== revision))
-                setDeferred([...deferred, revision])
-              }}>{t('暂缓')}</Button>
-              {identity.references?.includes(ref) && <Popconfirm title={t('解除此处保护')}
-                description={<>{identity.name} · {ref.excerpt} · {t(ref.origin ?? '人工决定')}
-                  <p>{t('仅移除此处的指向、排除和解释，保留身份及其他位置。')}</p></>}
-                okText={t('解除此处保护')} cancelText={t('取消')} disabled={disabled || stale}
-                onConfirm={() => onIdentities(identities.map(item => item === identity
-                  ? { ...item, references: item.references?.filter(other => other !== ref) } : item))}>
-                <Button disabled={disabled || stale}>{t('重新开放')}</Button>
-              </Popconfirm>}
-            </Space>
+            {!readOnly && <>
+              {!focus && <Checkbox disabled={disabled || stale}
+                checked={checked.includes(revision)} onChange={e => setChecked(e.target.checked
+                  ? [...checked, revision] : checked.filter(id => id !== revision))}>{t('已核对此处')}</Checkbox>}
+              <label>{t('仅此处指向')}
+                <select aria-label={t('仅此处指向')} value="" disabled={disabled || stale}
+                  onChange={event => update([ref], { origin: '人工决定', certainty: '已确定',
+                    targets: [event.target.value], scope: '成员', concealed: false })}>
+                  <option value="" disabled>{t('故事身份')}</option>
+                  {candidates.filter(valid).map(item => <option key={item.id} value={item.id}
+                    disabled={ref.excluded?.includes(item.id)}>{identityLabel(item, candidates)}</option>)}
+                </select>
+              </label>
+              <ReferenceDecision identity={identity} reference={ref} identities={candidates.filter(valid)} disabled={disabled || stale}
+                update={change => update([ref], change)} />
+              <Input aria-label={t('补充解释')} disabled={disabled || stale} maxLength={1000} value={identity.references?.includes(ref) ? ref.reason ?? '' : ''}
+                onChange={event => update([ref], { origin: '人工决定', reason: event.target.value })} />
+              <Space wrap>
+                {!focus && <Button aria-label={t('暂缓')} onClick={() => {
+                  setChecked(checked.filter(id => id !== revision))
+                  setDeferred([...deferred, revision])
+                }}>{t('暂缓')}</Button>}
+                {identity.references?.includes(ref) && <Popconfirm title={t('解除此处保护')}
+                  description={<>{identity.name} · {ref.excerpt} · {t(ref.origin ?? '人工决定')}
+                    <p>{t('仅移除此处的指向、排除和解释，保留身份及其他位置。')}</p></>}
+                  okText={t('解除此处保护')} cancelText={t('取消')} disabled={disabled || stale}
+                  onConfirm={() => onIdentities(identities.map(item => item === identity
+                    ? { ...item, references: item.references?.filter(other => other !== ref) } : item))}>
+                  <Button disabled={disabled || stale}>{t('重新开放')}</Button>
+                </Popconfirm>}
+              </Space>
+            </>}
           </>}
         </>}
       </section>)}

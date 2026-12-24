@@ -74,3 +74,14 @@ def test_occurrence_needs_specific_reference_and_scope():
             Occurrence(*args, shutdown.when)
     with pytest.raises(ValueError):
         Link((shutdown,), shutdown, "cause")
+
+
+def test_two_viewpoints_do_not_establish_a_shared_causal_guess():
+    from app.services.story_facts.information import Judgment, review_information
+
+    claim = dict(content='过热导致停机', scope='同一设备第二次停机')
+    views = [Judgment(**claim, records=[dict(actor=actor, stance='猜测', basis=basis, time='事后')])
+             for actor, basis in [('甲', '甲猜是过热'), ('乙', '乙也怀疑是过热')]]
+    proposed = Judgment(**claim, records=[], established=True, evidence='甲猜是过热')
+    assert review_information(proposed, views).objective == '缺少独立依据'
+    assert all(view.truth is None for view in views)

@@ -369,6 +369,8 @@ class ChapterBudget(ExecutionBudget):
         if self.source_agent:
             progress['accepted'] = self.accepted
             progress['search_results'] = list(self.usage.get('search_results', ()))
+            if self.usage.get('reading'):
+                progress['reading'] = deepcopy(self.usage['reading'])
             if reason and self.usage.get('search_ranges'):
                 progress['search_ranges'] = deepcopy(self.usage['search_ranges'])
         # 外发在途时接管者只能读取发送事务中的回执，须保留已核验分段或修正前初判。
@@ -422,6 +424,7 @@ class ChapterBudget(ExecutionBudget):
             view = self.report()
             view.pop('stages')
             view.pop('accepted')
+            view.pop('reading', None)  # 实收回执仅供核验，不重复外发或挤占后续判断额度。
             if self.review_plan:
                 text += f'计划预留（未扣费，查证后读取并修正）：{self.review_plan}。'
             text += '按待核实工作量为复核和必要修正留出额度。' + json.dumps(view, ensure_ascii=False)
@@ -650,7 +653,7 @@ class BudgetedModel:
         self.budget.responses.clear()
         asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
 
-    def invoke(self, messages, *, tools=(), semantic=False, identity_round=False):
+    def invoke(self, messages, *, tools=(), semantic=False, identity_round=False, evidence=None):
         """保留原始消息，纠错时重新报告实际余量。"""
         self._verify()
         if saved := self.budget.recover(messages):
@@ -685,6 +688,8 @@ class BudgetedModel:
                 raise
         self.budget.finish_request(response, estimate)
         self.budget.remember(response)
+        if evidence is not None:
+            evidence.received(request, self.budget.usage)
         if self.budget.persist:
             asyncio.run_coroutine_threadsafe(self.budget.persist(False), self.loop).result()
         return response

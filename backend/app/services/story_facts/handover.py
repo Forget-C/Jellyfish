@@ -48,3 +48,27 @@ def handover(action, when, giver, recipient, item, *, owner=None):
         change = "continued" if action == "长期受托保管" else "started"
         rows.append(Period(chapter_relation("keeps", recipient, item), change, when))
     return Handover(action, tuple(rows), pending)
+
+
+@dataclass(frozen=True)
+class HoldingReview:
+    """保留已核实动作，只列本次交接的持有差异。"""
+
+    action: str
+    missing: tuple[Period, ...]
+    unsupported: tuple[Period, ...]
+    pending: frozenset[str]
+
+
+def review_handover(result: Handover, changes: list[Period]) -> HoldingReview:
+    """调用方按单次行动和物件归集实际变化。分别检查两端，替代声明不能代替结束记录。"""
+    def holdings(periods):
+        return {(row.relation, row.change, row.when): row for row in periods
+                if row.relation.code == "holds" and row.change in ("started", "ended")}
+
+    expected = holdings(result.periods)
+    actual = holdings(changes)
+    return HoldingReview(result.action,
+                         tuple(row for key, row in expected.items() if key not in actual),
+                         tuple(row for key, row in actual.items() if key not in expected),
+                         result.pending & {"开始持有", "结束持有"})

@@ -43,6 +43,13 @@ export function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) =>
         || selection.start < 0 || selection.start >= selection.end || selection.end > Array.from(draft.raw).length)) {
         delete draft.selection
       }
+      if (draft.reasons !== undefined && (!Array.isArray(draft.reasons)
+        || !draft.reasons.every((entry: unknown) => Array.isArray(entry) && typeof entry[0] === 'string'
+          && typeof entry[1]?.label === 'string' && typeof entry[1].reason === 'string'
+          && typeof entry[1].action === 'string'))) {
+        delete draft.reasons
+        warn?.('damaged')
+      }
       const review = draft.review
       if (review && (!Array.isArray(review.report?.issues)
         || !review.report.issues.every((issue: { description: string }) => typeof issue?.description === 'string')

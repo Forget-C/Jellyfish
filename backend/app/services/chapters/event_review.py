@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from pydantic import ValidationError
 
 from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisResult, ObjectRelation, Reading
+from app.services.chapters.candidate_json import parse_candidate
 from app.services.chapters.analysis import validate_reading
 from app.services.chapters.ownership_review import affected_slots
 from app.services.chapters.source_lookup import SourceLookup
@@ -167,7 +168,7 @@ class EventReview:
         if not text or not text.strip():
             return EventReport(None, [], [], '空输出')
         try:
-            body = json.loads(text, object_pairs_hook=_unique_fields)
+            body = parse_candidate(text)
         except (ValueError, RecursionError):
             return EventReport(None, [], [], '无法解析')
         return cls(basis, body, required=required, window=window).report()
@@ -344,10 +345,3 @@ def endpoint_names(raw):
     if not isinstance(raw, dict):
         return ()
     return tuple(raw[k].strip() for k in ('subject', 'target') if isinstance(raw.get(k), str))
-
-
-def _unique_fields(pairs):
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError('重复字段')
-    return fields

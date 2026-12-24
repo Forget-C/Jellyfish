@@ -39,16 +39,19 @@ for (const row of events.slice(0, 2)) {
   row.transfer = { giver: giver.start, recipient: recipient.start, item: item.start }
 }
 const relations = [{ code: 'owns', source: 0, target: 2, ...quote(events[0].excerpt), scope: '交接时' }]
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-partial-', port: 15445, apiPort: 18445,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
     CANVAS_BROWSER_FACT_SEARCHES: JSON.stringify([raw.length, raw.length + 1].map(offset => ({ query: '镜', offset }))),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations }),
     CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events, relations }) },
 })
 try {
-  const page = await device()
+  const context = await browser.newContext()
+  context.setDefaultTimeout(15000)
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
+  const page = await context.newPage()
   const { send } = storyboardRequests(page)
   const button = name => page.getByRole('button', { name, exact: true })
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -104,6 +107,26 @@ try {
   const detail = page.getByRole('region', { name: '当前疑问' }).locator('details[open]')
   assert.match(await detail.innerText(), /仍可使用.*递给/)
   assert.match(await detail.innerText(), /左镜.*林渡结束持有.*阿旧开始持有/)
+  await button('剧情事实').click()
+  await button(/待核对 · .* · 那副镜/).click()
+  assert.match(await detail.innerText(), /仍可使用.*递给/)
+  assert.match(await detail.innerText(), /共同暂缓.*阿旧结束持有.*林渡开始持有/)
+  for (const word of ['那副镜', '阿旧', '林渡', '递给林渡']) {
+    assert.equal(await detail.getByRole('button', { name: word, exact: true }).count(), 1)
+  }
+  // 有实际可撤销结果时交接两次，确认原窗口失权后不能撤销。
+  const undo = button('撤销分析结果')
+  assert.ok(await undo.isEnabled())
+  const next = await context.newPage()
+  await next.goto(page.url())
+  await next.getByRole('button', { name: '接管编辑' }).click()
+  await button('接管编辑').waitFor()
+  assert.ok(!await undo.isVisible() || await undo.isDisabled())
+  assert.ok(await button('保存').isDisabled())
+  assert.deepEqual((await send(chapter)).understanding.events, first.events)
+  await button('接管编辑').click()
+  await next.getByRole('button', { name: '接管编辑' }).waitFor()
+  await next.close()
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   await open()
@@ -126,6 +149,11 @@ try {
   assert.equal(retry.unchanged, true)
   await button('剧情事实').click()
   await page.getByText('本次未改变剧情事实', { exact: true }).waitFor()
+  const progress = page.getByText('正文核对进度', { exact: true })
+  await progress.click()
+  assert.ok(retry.coverage.body.outcomes.checked.length)
+  assert.match(await progress.locator('..').innerText(), /已核对原句/)
+  await progress.click()
   assert.ok(await button('保存').isDisabled())
   const { understanding, basis_version, understanding_unsaved } = await send(chapter)
   assert.equal(basis_version, beforeRetry.basis_version)
@@ -134,6 +162,96 @@ try {
   assert.deepEqual(understanding.events, first.events)
   assert.deepEqual(understanding.fact_waits, first.fact_waits)
   assert.ok(!understanding.relations?.length)
+  const form = page.getByText('处理交接', { exact: true }).locator('..')
+  await form.locator('summary').click()
+  await form.getByLabel('处理方式').selectOption('暂缓')
+  const reason = '需再查接收结果'
+  await form.getByLabel('决定理由').fill(reason)
+  assert.match(await form.innerText(), /林渡结束持有.*阿旧开始持有/)
+  const statement = page.getByText('处理陈述', { exact: true }).locator('..')
+  await statement.locator('summary').click()
+  await statement.getByLabel('决定理由').fill('原话明确')
+  const action = page.getByText('处理事件', { exact: true }).last().locator('..')
+  await action.locator('summary').click()
+  await action.getByLabel('处理方式').selectOption('纠正理解')
+  await action.getByLabel('决定理由').fill('  ')
+  const batch = page.getByRole('region', { name: '批量核对' })
+  await batch.locator('summary').click({ timeout: 3000 })
+  await batch.getByText('本次纳入 0').waitFor()
+  assert.match(await batch.innerText(), /只读.*递给阿旧/)
+  assert.match(await batch.innerText(), /单独决定/)
+  assert.match(await batch.innerText(), /请填写决定理由/)
+  assert.ok(await batch.getByRole('checkbox', { name: /请填写决定理由/ }).isDisabled())
+  await action.getByLabel('决定理由').fill('说话对象尚未明确')
+  const custom = batch.getByRole('checkbox', { name: /纠正理解/ })
+  await custom.check()
+  await batch.getByText('本次纳入 1').waitFor()
+  await custom.uncheck()
+  await batch.getByRole('checkbox', { name: /处理交接/ }).check()
+  await batch.getByRole('checkbox', { name: /处理陈述/ }).check()
+  await page.getByRole('combobox', { name: '按参与者查看行动' }).click()
+  await page.locator('.ant-select-item-option-content').filter({ hasText: '左镜' }).click()
+  assert.match(await batch.innerText(), /筛选隐藏.*原话明确/)
+  assert.match(await batch.innerText(), /林渡结束持有.*阿旧开始持有/)
+  assert.match(await batch.innerText(), /本次纳入 2/)
+  assert.match(await batch.innerText(), /未纳入.*纠正理解.*说话对象尚未明确/)
+  await batch.getByText('逐项核对').click({ timeout: 4000 })
+  assert.match(await batch.innerText(), /1 \/ 2/)
+  await batch.getByText('下一项').click()
+  assert.match(await batch.innerText(), /2 \/ 2/)
+  await batch.getByText('上一项').click()
+  await batch.getByText('返回总览').click()
+  await batch.getByText('应用所选决定到编辑稿').click()
+  assert.deepEqual((await send(chapter)).understanding.events, first.events)
+  const access = async denied_actions => {
+    const result = await page.request.post(api + '/test/runtime-controls', {
+      data: { subject: ['default', 'admin'], denied_actions },
+    })
+    assert.ok(result.ok())
+  }
+  const saving = () => page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith(new URL(chapter).pathname))
+  await access(['update'])
+  const denied = saving()
+  await button('保存').click()
+  assert.equal((await denied).status(), 403)
+  assert.deepEqual(await send(chapter + '/history'), history)
+  assert.deepEqual((await send(chapter)).understanding, understanding)
+  await access([])
+  await button('核实保存结果').click()
+  const retried = saving()
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  const decisions = response => response.request().postDataJSON().relation_decisions
+  assert.equal(decisions(await denied).length, 2)
+  assert.deepEqual(decisions(await retried), decisions(await denied))
+  assert.deepEqual((await send(chapter + '/history')).slice(1), history)
+  const saved = await send(chapter)
+  const paused = saved.understanding
+  // 一条仍有效，另一条沿用决定前的旧依据。即使带上最新章节版本也不能覆盖已保存决定。
+  for (const version of [basis_version, saved.basis_version]) {
+    const rejected = await page.request.patch(chapter, { data: {
+      expected_basis_version: version, request_id: crypto.randomUUID(),
+      relation_decisions: [
+        { subject: 'event', action: '暂缓', reason: '另待核对', evidence: [paused.events[1]] },
+        { subject: 'transfer', action: '确认当前判断', reason: '沿用旧依据', evidence: [first.events[0]] },
+      ],
+    } })
+    assert.equal(rejected.status(), 409)
+    assert.deepEqual(await send(chapter), saved)
+  }
+  assert.deepEqual(paused.events[0].judgments, { transfer: { action: '暂缓', reason, pending_review: true } })
+  assert.deepEqual(paused.events[1], first.events[1])
+  assert.deepEqual(paused.events[2].judgments, { statement: { action: '确认当前判断', reason: '原话明确', pending_review: false } })
+  await page.getByText('未采用的决定理由', { exact: true }).click()
+  await page.getByText('说话对象尚未明确', { exact: true }).first().waitFor()
+  await button('清除此理由').click()
+  assert.deepEqual(paused.fact_waits, first.fact_waits)
+  await open()
+  await button('剧情事实').click()
+  assert.equal(await button('暂缓 · 左镜 · 林渡结束持有 · 阿旧开始持有').count(), 1)
+  await button('待核对 · 关系 · 他').click()
+  assert.match(await detail.innerText(), /仍可使用.*递给/)
+  assert.doesNotMatch(await detail.innerText(), /开始持有/)
 } finally {
   await cleanup()
 }

@@ -136,6 +136,15 @@ class Chapter(Base, TimestampMixin):
         return bool((self.understanding or {}).get('_pending'))
 
     @property
+    def summary_from_outline(self) -> bool:
+        """待保存的自动分析不改变正式摘要来源。"""
+        state = self.understanding or {}
+        if pending := state.get('_pending'):
+            state = (pending.get('original') or {}) if isinstance(pending, dict) else {}
+        outline = state.get('outline')
+        return bool(outline and not outline.get('needs_review'))
+
+    @property
     def source_classifications(self):
         """向编辑器公开分类，其他理解内容由各自的业务入口维护。"""
         return (self.understanding or {}).get("classifications", [])

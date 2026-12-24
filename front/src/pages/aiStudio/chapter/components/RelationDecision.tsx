@@ -6,7 +6,8 @@ import { useUiText } from '../../../../uiText'
 import type { EvidenceReading } from './IdentityEvidence'
 import type { ChapterRelation } from './ChapterRelations'
 
-export type UnsubmittedReasons = Map<string, { label: string; reason: string; action: ChapterRelationDecision['action'] }>
+export type UnsubmittedReason = { included?: boolean; label: string; reason: string; action: ChapterRelationDecision['action'] }
+export type UnsubmittedReasons = Map<string, UnsubmittedReason>
 
 export type RelationActions = {
   unsubmitted: UnsubmittedReasons
@@ -14,6 +15,7 @@ export type RelationActions = {
   drafts: ChapterRelationDecision[]
   stage: (changes: ChapterRelationDecision[]) => void
   explain: (span: SourceSpan) => void
+  allowNotes?: boolean
   disabled: boolean
 }
 
@@ -25,6 +27,7 @@ export const eventSubjects: Record<Subject, string> = {
 
 export function RelationDecision(props: ({ subject: Subject; evidence: [Event] } |
   { subject?: undefined; evidence: ChapterRelation[] }) & {
+  hideExplanation?: boolean
   actions: RelationActions
   label: string
 }) {
@@ -61,6 +64,7 @@ export function RelationDecision(props: ({ subject: Subject; evidence: [Event] }
   if (decision) return <div>
     <strong>{[subject && t(eventSubjects[subject]), t('人工决定'), t(decision.action), decision.reason].filter(Boolean).join(' · ')}</strong>
     {pending && <div>{t('暂停原判自动使用')}</div>}
+    {draft && <div>{t('仅撤回这组待保存决定，保留其他意见和原判的使用限制。')}</div>}
     {draft && <Button ref={undo} disabled={actions.disabled} type="link"
       onClick={() => actions.stage(actions.drafts.filter(change => change !== draft))}>{t('撤回待保存决定')}</Button>}
   </div>
@@ -76,9 +80,9 @@ export function RelationDecision(props: ({ subject: Subject; evidence: [Event] }
           {['确认当前判断', '分期保留', ...(relation ? ['补充适用限制', '核实不存在并移除'] : []), '纠正理解', '有意留白', '暂缓', '明确排除'].map(value =>
             <option key={value} value={value} disabled={value === '分期保留' && !relation?.period}>{t(value)}</option>)}
         </select></label>
-        <Button size="small" disabled={actions.disabled} onClick={() => actions.explain(row)}>{t('补充原意解释')}</Button>
+        {!props.hideExplanation && <Button size="small" disabled={actions.disabled} onClick={() => actions.explain(row)}>{t('补充原意解释')}</Button>}
       </Space>
-      <Input.TextArea aria-label={t(restriction ? action : '决定理由')} maxLength={1000} readOnly={actions.disabled} value={reason}
+      <Input.TextArea aria-label={t(restriction ? action : '决定理由')} maxLength={1000} readOnly={actions.disabled && !actions.allowNotes} value={reason}
         placeholder={t(restriction ? '在原有限制上追加，不解除原限制' : action === '纠正理解' ? '填写纠正后的理解及理由' : '决定理由')} onChange={e => edit(e.target.value)} />
       <TextComparison compact title={t('人工决定')} beforeLabel={t('原判')} afterLabel={t('本次待核对')}
         state={{ before: [label, relation?.scope, ...Object.values(relation?.qualifiers ?? {}), relation?.period?.when, relation?.period?.until,

@@ -12,6 +12,15 @@ def quote_context(text, start, end):
     return left[-3:], right[:3]
 
 
+def reading_context(text, start, end):
+    """已断句处的空行不改变章内判断，句中新增断行仍需核对。"""
+    left, right = quote_context(text, start, end)
+    for parts in (left, right):
+        if len(parts) == 3:
+            parts[1] = parts[1].strip('\r\n') or '\n'
+    return left, right
+
+
 def sentence_context(text, start, end):
     """独立提及、特征及线索按所在句核对，不因邻句内容变化失效。"""
     left, right = quote_context(text, start, end)
@@ -42,7 +51,7 @@ def relocate(data, before, after):
     # 在完整句后追加独立句，不改变前句的语境。重复位置仍在全稿中核对。
     appended = after.startswith(before) and before.endswith(('。', '！', '？', '!', '?'))
 
-    def move(row, field='excerpt', *, contextual=True, context=quote_context):
+    def move(row, field='excerpt', *, contextual=True, context=reading_context):
         if row.get('needs_review'):
             return dict(row)
         quote = row[field]
@@ -101,8 +110,8 @@ def relocate(data, before, after):
         return item
 
     def classification(row):
-        # 自动分类只按所在句计算分析缺口，指代和人工判断仍核对相邻语境。
-        return local_fact(row) if automatic_classification(row) else move(row)
+        # 自动分类只按所在句计算分析缺口，人工分类还要核对相邻断行。
+        return local_fact(row) if automatic_classification(row) else move(row, context=quote_context)
 
     def source_mention(row):
         item = local_fact(row)
@@ -247,4 +256,44 @@ def relocate(data, before, after):
                         ('identities', identity), ('classifications', classification)]:
         if data.get(key):
             result[key] = [locate(row) for row in data[key]]
+    if data.get("outline"):
+        result["outline"] = check_outline(result, event=event, relation=relation)
     return result
+
+
+def check_outline(data, *, event=None, relation=None):
+    """只对照成文时可见的因果，其余事实仍须完整相符。"""
+    def present(key, item):
+        for current in data.get(key, []):
+            if current == item:
+                return True
+            if key == 'events' and 'causes' in item and current.get('causes'):
+                if (dict(current, causes=item['causes']) == item
+                        and all(link in current['causes'] for link in item['causes'])):
+                    return True
+        return False
+
+    def check(row):
+        result = dict(row)
+        result.pop('proposal', None)
+        for key, move in (('events', event), ('relations', relation)):
+            if not row.get(key):
+                continue
+            sources = [move(item) if move else item for item in row[key]]
+            result[key] = sources
+            if any(not present(key, item) or item.get('needs_review') or item.get('pending_review')
+                   or item.get('reference_issue') or item.get('support_issue') for item in sources):
+                result['needs_review'] = True
+        if proposal := row.get('proposal'):
+            candidate = check(proposal)
+            if 'items' in proposal:
+                candidate['items'] = [check(item) for item in proposal['items']]
+            if not candidate.get('needs_review') and not any(
+                    item.get('needs_review') for item in candidate.get('items', [])):
+                result['proposal'] = candidate
+        return result
+
+    outline = check(data['outline'])
+    if outline.get('items'):
+        outline['items'] = [check(row) for row in outline['items']]
+    return outline

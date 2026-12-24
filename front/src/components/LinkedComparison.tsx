@@ -18,6 +18,7 @@ type Props = {
   batch?: Record<'scope' | 'excluded' | 'preview' | 'cancel' | 'submit', string>
   groups: readonly Group[]
   labels: Record<Choice | 'filter' | 'pending' | 'submit' | 'change' | 'keep' | 'accept', string>
+  deferLabel?: string
   processing?: boolean
   feedback?: string
   onSubmit: (submission: {
@@ -28,7 +29,7 @@ type Props = {
 }
 
 /** 每轮核对使用新 key。目标为已决定的完整组，业务控制提交锁与反馈，失败后保留输入。 */
-export function LinkedComparison({ groups, labels, batch, processing, feedback, onSubmit }: Props) {
+export function LinkedComparison({ groups, labels, batch, deferLabel, processing, feedback, onSubmit }: Props) {
   const [filter, setFilter] = useState('')
   const [choices, setChoices] = useState(new Map<string, Choice>())
   const [drafts, setDrafts] = useState(new Map<string, Map<string, string>>())
@@ -66,6 +67,11 @@ export function LinkedComparison({ groups, labels, batch, processing, feedback, 
             onClick={() => setChoices(new Map(choices).set(group.id, action))}>
             {actionLabel(action)}
           </Button>)}
+          {deferLabel && decision && <Button disabled={processing} onClick={() => {
+            const next = new Map(choices)
+            next.delete(group.id)
+            setChoices(next)
+          }}>{deferLabel}</Button>}
           {group.manual && <Button disabled={processing} onClick={group.manual.open}>{group.manual.label}</Button>}
         </Space>}
       </>}

@@ -96,6 +96,9 @@ try {
   await glasses.waitFor({ timeout: 3000 })
   const title = page.getByRole('textbox', { name: '章节名称', exact: true })
   await title.fill('交接 · 暂未保存')
+  const impact = page.getByText('撤销本轮剧情事实分析，恢复此前的事件、关系和待查事项。')
+  await impact.waitFor({ timeout: 3000 })
+  await page.getByText('事件 10 → 9', { exact: true }).waitFor({ timeout: 3000 })
   const undo = page.waitForRequest(r => r.method() === 'PATCH' && r.postDataJSON().undo_fact_task_id)
   await button('撤销分析结果').click()
   await glasses.waitFor({ state: 'hidden', timeout: 5000 })
@@ -163,6 +166,26 @@ try {
   const conflict = await send(chapter + '/identity-preview', { identity_changes: [{ ...change, target: first.events[0].transfer.started }] })
   assert.equal(conflict.understanding.events[0].needs_review, true)
   assert.deepEqual(conflict.understanding.events[0].transfer, first.events[0].transfer)
+  await button('待核对').click()
+  const recipient = page.locator('section.chapter-classification').filter({
+    has: page.locator('blockquote').filter({ hasText: '江涛 · 江涛' }),
+  }).first()
+  await recipient.getByText('查看依据与反证').click({ timeout: 3000 })
+  await recipient.getByLabel('仅此处指向').selectOption({ label: '阿旧' })
+  const issue = page.locator('details').filter({ has: page.locator('summary', { hasText: '指代与行动主体不一致' }) })
+  await issue.locator('summary').click({ timeout: 3000 })
+  assert.match(await issue.innerText(), /钥匙 · 林渡结束持有 · 江涛开始持有/)
+  assert.doesNotMatch(await issue.innerText(), /眼镜交给阿旧/)
+  const other = page.locator('section.chapter-classification').filter({
+    has: page.locator('blockquote').filter({ hasText: '阿旧 · 阿旧' }),
+  }).first()
+  await other.getByText('查看依据与反证').click({ timeout: 3000 })
+  await other.getByLabel('仅此处指向').selectOption({ label: '江涛' })
+  assert.equal(await issue.count(), 2)
+  const swapped = issue.filter({ hasText: '林渡把眼镜交给阿旧' })
+  await swapped.locator('summary').click({ timeout: 3000 })
+  assert.match(await swapped.innerText(), /接收方 · 阿旧 · → · 江涛/)
+  assert.doesNotMatch(await swapped.innerText(), /开始持有/)
 } finally {
   await cleanup()
 }

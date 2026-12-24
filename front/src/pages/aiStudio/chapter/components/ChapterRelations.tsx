@@ -38,14 +38,20 @@ function datedOn(row: ChapterRelation, day: string) {
     && (row.on_date === day || (row.on_date < day && row.until_date && day < row.until_date))
 }
 
-function sharedDay(rows: ChapterRelation[]) {
+/** 只把明确结束与后来建立当作分期证据，观察日期不同不能证明不重叠。 */
+function comparePeriods(rows: ChapterRelation[]) {
   const day = rows.map(row => row.on_date ?? '').sort().pop()
-  return day && rows.every(row => row.scope === rows[0].scope && row.restriction === rows[0].restriction
-    && !row.pending_review && datedOn(row, day)) ? day : null
+  if (rows.some(row => row.scope !== rows[0].scope || row.restriction !== rows[0].restriction)) {
+    return { question: '叙事范围或限制不同，请分别核对' }
+  }
+  if (day && rows.every(row => !row.pending_review && datedOn(row, day))) return { day }
+  const separate = rows.some(row => row.until_date && rows.some(other =>
+    other.period?.change === 'started' && other.on_date && other.on_date >= row.until_date!))
+  return { question: separate ? '前一段已结束，不能据此认定持续成立' : '这些关系在剧情中何时同时成立？' }
 }
 
 // 每处出处单独失效，同一判断只展示和参与日期核对一次。
-function groupEvidence(rows: ChapterRelation[]) {
+export function groupEvidence(rows: ChapterRelation[]) {
   const groups = new Map<string, ChapterRelation[]>()
   for (const row of rows) {
     const key = JSON.stringify([row.code, row.source, row.target, row.scope, row.restriction,
@@ -95,7 +101,7 @@ export function ChapterRelations({ actions, review, identities, reading, raw, lo
   const visible = related.filter(row => !day || ((!row.pending_review || row.code === 'owns') && datedOn(row, day)))
   const grouped = groupEvidence(visible)
   const comparing = grouped.map(([row]) => row).filter(row => checked.includes(JSON.stringify(row)))
-  const common = sharedDay(comparing)
+  const common = comparePeriods(comparing)
   return <section aria-label={uiText('对象关系')}>
     <strong>{uiText('对象关系')}</strong>
     {!!features.length && <Checkbox checked={featuresOnly} onChange={e => {
@@ -120,7 +126,8 @@ export function ChapterRelations({ actions, review, identities, reading, raw, lo
       <label>{uiText('剧情日期')} <Input type="date" value={day} style={{ width: 160 }}
         onChange={e => { setDay(e.target.value); setChecked([]) }} /></label>
       {day && !visible.some(row => !row.pending_review) && <span>{uiText('当日无已证实的关系')}</span>}
-      {comparing.length > 1 && <div>{common ? uiText('共同有效日期') + ' · ' + common : uiText('未证实共同有效日期')}</div>}
+      {comparing.length > 1 && <div>{common.day ? uiText('共同有效日期') + ' · ' + common.day
+        : uiText('未证实共同有效日期') + ' · ' + uiText(common.question!)}</div>}
     </div>}
     {grouped.map(evidence => {
       const row = evidence[0]

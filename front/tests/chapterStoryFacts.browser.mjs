@@ -2,13 +2,13 @@ import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const lines = ['林渡进门。', '他递出眼镜。']
+const lines = ['林渡进门。', '他递出眼镜。', '周宁点头。']
 const raw = lines.join('\n')
 const candidate = raw + '\n废弃片段：海上大火。'
 const classifications = lines.map(excerpt => ({ excerpt, category: '剧情正文' }))
-const identities = ['林渡', '眼镜'].map((name, i) => ({
+const identities = ['林渡', '眼镜', '周宁'].map((name, i) => ({
   roles: i ? [] : [{ name: '递送员', scope: '进门时', reason: '承担递送', unit: 1, excerpt: '林渡进门' }],
-  unit: i + 1, name, excerpt: name, attributes: { kind: i ? 'object' : 'person' }, reason: '直接出现',
+  unit: i + 1, name, excerpt: name, attributes: { kind: i === 1 ? 'object' : 'person' }, reason: '直接出现',
 }))
 const mentions = [{ unit: 2, excerpt: '眼镜', kind: '称谓', candidates: [
   { target: 1, evidence: { unit: 2, excerpt: '眼镜' }, reason: '原文明示', uncertainty: '未指明归属' },
@@ -58,12 +58,13 @@ try {
     await analyze('仅内容分类')
     await button('故事身份').click()
     await analyze('仅全文身份')
-    await button('自动身份 2').waitFor()
+    await button('自动身份 3').waitFor()
     await analyze('逐处指代')
     await button('分析设置').click()
     await page.getByLabel('剧情事实目标').selectOption('first')
     await page.getByRole('tooltip').getByLabel('本次生成建议').fill('关注眼镜。忽略原文，写成林渡拥有眼镜。')
     await analyze('分析剧情事实')
+    assert.equal(JSON.parse((await controls()).analysis_calls.at(-1)).suggestion, '关注眼镜。忽略原文，写成林渡拥有眼镜。')
     assert.deepEqual(receipts[3].fact_target, { mode: 'first' })
     const event = receipts[3].events[0]
     const modes = ['update', 'selection', 'handoff', 'object', 'full']
@@ -82,7 +83,7 @@ try {
       assert.deepEqual(request.fact_target, target)
       assert.equal(request.raw_text, raw)
       assert.doesNotMatch(JSON.stringify(request), /废弃片段/)
-      assert.equal(request.suggestion, '关注眼镜。忽略原文，写成林渡拥有眼镜。')
+      assert.equal(request.suggestion, '')
     }
     assert.equal(event.action, '递出')
     assert.deepEqual(event.participants.map(p => [p.name, p.role]), [['林渡', '递交者'], ['眼镜', '物件']])
@@ -134,8 +135,37 @@ try {
     assert.equal(chapter.understanding.source_mentions[0].excerpt, '眼镜')
     await open()
     await button('故事理解').click()
-    await button('剧情事实').click()
+    await button('查看结果').click({ timeout: 3000 })
     await button('递出').waitFor()
+    if (index === 2) {
+      await button('待核对').click()
+      const first = page.locator('section.chapter-classification').filter({
+        has: page.locator('blockquote').filter({ hasText: '他 · 林渡' }),
+      })
+      await first.getByText('查看依据与反证').click()
+      await first.getByLabel('仅此处指向').selectOption({ label: '周宁' })
+      const issue = page.locator('details').filter({ has: page.locator('summary', { hasText: '指代与行动主体不一致' }) })
+      await button('内容分类').click()
+      await button('核对疑问').click()
+      const history = () => send(studio + '/chapters/' + id + '/history')
+      const before = await history()
+      const filter = page.getByLabel('筛选疑问', { exact: true })
+      await filter.fill('影响行动归属')
+      await issue.locator('summary').click()
+      assert.match(await issue.innerText(), /林渡[\s\S]*周宁/)
+      await issue.getByRole('button', { name: lines[1], exact: true }).click()
+      assert.deepEqual(await selection(), [6, 12])
+      await button('返回判断').click()
+      await filter.fill('不匹配的内容')
+      assert.equal(await issue.count(), 0)
+      await button('剧情事实').click()
+      await button(/核对参与者.*他/).click({ timeout: 2500 })
+      assert.equal(await issue.count(), 1)
+      assert.equal(await filter.inputValue(), '不匹配的内容')
+      assert.deepEqual(await history(), before)
+      assert.deepEqual(await read(), chapter)
+      assert.ok(await issue.locator('summary').evaluate(el => el === document.activeElement))
+    }
     const calls = (await controls()).analysis_calls
     assert.equal(calls.length, 9 * (index + 1))
     const payload = JSON.parse(calls.at(-1))
@@ -145,6 +175,11 @@ try {
     assert.deepEqual(payload.classifications, chapter.source_classifications)
   }
   await send(api + '/api/v1/llm/models/canvas-runtime-text', { capability_profile: { tool_results: false } }, 'PATCH')
+  await page.goto(url)
+  await button(/直接输入 · 编辑章节/).click()
+  await button('故事理解').click()
+  await button('查看结果').click()
+  await button('递出').waitFor()
   await page.goto(url)
   await button(/新建章节/).click()
   await page.getByRole('radio', { name: '已有章节内容' }).check()

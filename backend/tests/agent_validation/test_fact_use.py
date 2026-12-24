@@ -49,7 +49,9 @@ def test_only_the_actual_actor_and_position_can_support_knowledge(stance):
     assert result.stance == stance and result.scope == '午间'
     assert (result.status == '可用') == (stance == '已知')
     event['judgments'] = dict(cognition=dict(pending_review=True))
-    assert not project_event(state, 0, 'knowledge', 'b').sources
+    pending = project_event(state, 0, 'knowledge', 'b')
+    assert pending.status == '待核对' and pending.questions and not pending.stance and not pending.sources
+    assert project_event(state, 0, 'knowledge', 'a').status == '无匹配'
 
 
 def test_changed_recipient_and_missing_sound_do_not_authorize_a_conclusion():
@@ -73,3 +75,18 @@ def test_adopted_script_basis_is_not_a_live_reference_to_the_chapter():
     state['relations'][0]['pending_review'] = True
     assert project_event(state, 0, 'return').status == '待核对'
     assert adopted.model_dump() == before
+
+
+def test_outline_cannot_supply_owner_or_resolve_a_separate_uncertain_reference():
+    unresolved = dict(ACTION, participants=[dict(ACTION['participants'][0], needs_review=True)])
+    state = dict(events=[ACTION, unresolved], outline=dict(summary='阿旧是物主。', manual=True, events=[ACTION]),
+                 candidates=[OWNER], raw_reply='原始回复', tools=['工具历史'])
+    delivered = project_event(state, 0, 'action')
+    assert delivered.status == '可用' and len(delivered.sources) == 1
+    returned = project_event(state, 0, 'return')
+    assert returned.status == '待核对' and not returned.owner and returned.questions
+    assert returned.sources == delivered.sources
+    for purpose in ('action', 'return', 'knowledge'):
+        blocked = project_event(state, 1, purpose, 'a')
+        assert blocked.status == '失效' and not blocked.sources and not blocked.participants
+    assert project_event(state, 0, 'knowledge', 'b').status == '无匹配'
