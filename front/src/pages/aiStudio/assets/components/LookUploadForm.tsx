@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useState, type Ref } from 'react'
 import { Alert, Button, Image, Input, Radio, Space, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { StudioCharacterLooksService, type AssetViewAngle, type CharacterLookRead } from '../../../../services/generated'
@@ -24,7 +24,9 @@ function Thumbnail({ file }: { file: File }) {
 }
 
 /** 单图新建仍可直接提交。批量上传按行更新，确认时始终取画面中的顺序。 */
-export function LookUploadForm({ characterId, views, target, formId, saving, setSaving, onSaved }: {
+export function LookUploadForm({ characterId, views, target, formId, saving, setSaving, onSaved, onDirty, saveRef }: {
+  onDirty: (dirty: boolean) => void
+  saveRef: Ref<() => Promise<boolean>>
   characterId: string
   views: ReadonlyArray<readonly [AssetViewAngle, string]>
   target?: CharacterLookRead
@@ -68,12 +70,15 @@ export function LookUploadForm({ characterId, views, target, formId, saving, set
       next.filter(row => !row.uploadId && !row.uploading && !row.error).forEach(row => void upload(row))
     }
   }
+  const dirty = !!name.trim() || rows.length > 0 || angle !== 'FRONT'
+  useLayoutEffect(() => onDirty(dirty), [onDirty, dirty])
   const submit = async () => {
-    if (saving) return
-    if (!target && !name.trim()) return setError(t('请输入套名'))
-    if (!rows.length) return setError(t('请上传定妆照图片'))
-    if (rows.some(row => row.uploading)) return setError(t('上传中'))
-    if (rows.some(row => row.error)) return setError(t('请重试或移除上传失败的图片'))
+    if (saving) return false
+    const invalid = !target && !name.trim() ? t('请输入套名')
+      : !rows.length ? t('请上传定妆照图片')
+      : rows.some(row => row.uploading) ? t('上传中')
+      : rows.some(row => row.error) ? t('请重试或移除上传失败的图片') : ''
+    if (invalid) { setError(invalid); return false }
     setSaving(true)
     setError('')
     try {
@@ -92,16 +97,19 @@ export function LookUploadForm({ characterId, views, target, formId, saving, set
           })
       if (!data) throw new Error(t('结果不明，请用原请求重试'))
       onSaved(data)
+      return true
     } catch (e) {
       if (!target && rows.length === 1 && !rows[0].uploadId) {
         update(rows[0].id, { error: apiErrorMessage(e) })
       } else {
         setError(apiErrorMessage(e))
       }
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useImperativeHandle(saveRef, () => submit)
   const radios = (row?: Row) => <Radio.Group value={row?.angle ?? angle} disabled={saving}
     onChange={e => row ? update(row.id, { angle: e.target.value }) : setAngle(e.target.value)}>
     {views.map(([value, label]) => <Radio key={value} value={value}>{t(label)}</Radio>)}
