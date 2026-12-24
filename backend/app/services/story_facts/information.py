@@ -119,3 +119,59 @@ class Judgment(BaseModel):
         if any(item.stance == '误认' for item in self.cognition):
             return False
         return self.established
+
+
+class InformationReview(BaseModel):
+    """按提出的判断保留可回查的各方原记录，缺证不等于证伪。"""
+    proposal: Judgment
+    sources: tuple[Judgment, ...]
+    objective: Literal['未提出', '冲突', '有据', '缺少独立依据']
+    unsupported: tuple[Statement | Cognition, ...]
+
+    @property
+    def questions(self):
+        """只问候选所引出处能否支持该判断，不推定人物已经知情。"""
+        subject = f'「{self.proposal.content}」（{self.proposal.scope}）'
+        questions = []
+        for record in self.unsupported:
+            kind = '认知' if isinstance(record, Cognition) else '陈述及其接收情况'
+            questions.append(f'「{record.basis}」能否支持{record.actor}在{record.time}对'
+                             f'{subject}的{kind}（{record.stance}）？')
+        if self.objective in ('冲突', '缺少独立依据'):
+            questions.append(f'{subject}的客观判断存在{self.objective}问题，有何独立依据？')
+        return tuple(questions)
+
+
+def _supports(record, source):
+    if isinstance(record, Cognition):
+        return record in source.cognition
+    # 可以只提及部分听众，但接收情况必须来自同一次发言。
+    return any(
+        original.model_copy(update={'listeners': record.listeners}) == record
+        and all(listener in original.listeners for listener in record.listeners)
+        for original in source.statements
+    )
+
+
+def _objective(proposal, relevant):
+    # 明示误认排除同范围的判断，但不能反向充当独立的客观出处。
+    truth = proposal.truth
+    if truth is not None and any(item.truth is not None and item.truth != truth for item in relevant):
+        return '冲突'
+    if proposal.established is None:
+        return '未提出'
+    if any(item.established == truth and item.evidence == proposal.evidence for item in relevant):
+        return '有据'
+    return '缺少独立依据'
+
+
+def review_information(proposal: Judgment, sources: list[Judgment]) -> InformationReview:
+    """对照已核实的同一内容和剧情范围，不按输入顺序推断后续改信。"""
+    relevant = tuple(item for item in sources
+                     if item.content == proposal.content and item.scope == proposal.scope)
+    return InformationReview(
+        proposal=proposal, sources=relevant,
+        objective=_objective(proposal, relevant),
+        unsupported=tuple(record for record in proposal.records
+                          if not any(_supports(record, item) for item in relevant)),
+    )

@@ -87,3 +87,72 @@ def test_incomplete_or_unheard_clarification_cannot_establish_acceptance():
         with pytest.raises(ValueError):
             Judgment(content='林渡拥有眼镜', scope='早上', records=[
                 dict(actor='乙', stance='肯定', time='午后', basis='澄清', listeners=[listener])])
+
+
+def test_review_requires_personal_reception_and_response_at_the_claimed_time():
+    from app.services.story_facts.information import review_information
+
+    claim = dict(content='工程师拥有眼镜', scope='交接')
+    words = dict(actor='林渡', stance='肯定', time='午后', basis='当众澄清')
+    reply = dict(actor='阿旧', time='傍晚', channel='直接', basis='听清', understood=True,
+                 response='拒信', response_basis='摇头拒绝')
+    source = Judgment(**claim, records=[dict(words, listeners=[
+        dict(actor='乙', channel='旁听', time='午后', basis='路人听见'),
+        dict(actor='阿旧', channel='直接', time='午后', basis='赶到', fragment='工程师'),
+        reply, dict(reply, time='次日', response='接受', basis='重听', response_basis='点头承认'),
+    ])])
+    changed = dict(actor='阿旧', time='次日', stance='相信', basis='点头承认')
+    proposal = Judgment(**claim, records=[
+        dict(words, listeners=[dict(actor='阿旧', channel='直接', time='午后', basis='赶到')]),
+        dict(changed, time='午后'), dict(changed, time='傍晚'), changed,
+        dict(actor='阿旧', time='傍晚', stance='拒信', basis='摇头拒绝'),
+    ])
+    result = review_information(proposal, [source])
+    assert result.unsupported == proposal.records[:3]
+    assert result.sources == (source,)
+    assert not review_information(source, [source]).unsupported
+
+
+def test_review_keeps_opposing_claims_and_checks_independent_objective_support():
+    from app.services.story_facts.information import review_information
+
+    claim = dict(content='林渡拥有眼镜', scope='交接')
+    speech = dict(actor='林渡', stance='肯定', basis='自称', time='午后')
+    debate = Judgment(**claim, records=[
+        speech, dict(speech, actor='乙', source='林渡', basis='转述'),
+        dict(speech, actor='丙', stance='否认', basis='反驳'),
+        dict(speech, actor='甲', stance='相信', basis='独白'),
+        dict(speech, actor='丁', stance='猜测', basis='猜想'),
+    ])
+    objective = Judgment(**claim, records=[], established=True, evidence='契约')
+    mistaken = Judgment(**claim, records=[dict(speech, actor='戊', stance='误认', basis='明示误认')])
+    result = review_information(objective, [debate])
+    assert result.objective == '缺少独立依据'
+    assert result.sources == (debate,) and result.sources[0].truth is None
+    assert review_information(debate, [debate, objective]).objective == '未提出'
+    assert review_information(objective, [debate, objective]).objective == '有据'
+    assert review_information(objective, [objective, mistaken]).objective == '冲突'
+    assert review_information(mistaken, [objective]).objective == '冲突'
+    assert review_information(objective.model_copy(update={'evidence': '自称'}),
+                              [debate, objective]).objective == '缺少独立依据'
+
+
+def test_review_does_not_backdate_disclosure_or_give_a_character_audience_knowledge():
+    from app.services.story_facts.information import review_information
+
+    claim = dict(content='钥匙在井底', scope='失踪当夜')
+    late = dict(actor='阿旧', stance='已知', time='次日', basis='次日找到钥匙')
+    disclosure = Judgment(**claim, established=True, evidence='后段旁白', records=[
+        dict(actor='乙', time='当夜', stance='肯定', basis='独语', listeners=[
+            dict(actor='观众', time='当夜', channel='观众', basis='旁白'),
+            dict(actor='阿旧', time='当夜', channel='未听见', basis='已经离开'),
+        ]), late,
+    ])
+    early = dict(late, time='当夜', basis='后段旁白')
+    proposal = Judgment(**claim, records=[early, late])
+    unrelated = [Judgment(**dict(claim, **change), records=[early]) for change in (
+        dict(content='戒指在井底'), dict(scope='梦中'))]
+    result = review_information(proposal, [*unrelated, disclosure])
+    assert result.sources == (disclosure,)
+    assert result.unsupported == (proposal.records[0],)
+    assert result.questions == ('「后段旁白」能否支持阿旧在当夜对「钥匙在井底」（失踪当夜）的认知（已知）？',)
