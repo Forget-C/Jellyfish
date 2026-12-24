@@ -44,6 +44,7 @@ try {
   const actor = await create('actor', '江涛')
   const other = await create('actor', '吴凡')
   const profile = await reference('character', character, 'blue')
+  const alternate = await reference('character', character, 'purple')
   const subject = await reference('actor', actor, 'yellow')
   const coat = await reference('costume', await create('costume', '大衣'), 'orange')
   const glasses = await reference('prop', await create('prop', '眼镜'), 'lime')
@@ -82,6 +83,10 @@ try {
   await send(controls, { unavailable_media_key: null })
   const first = await submit()
   assert.ok(first.ok(), await first.text())
+  const submitted = first.request().postDataJSON()
+  assert.equal(submitted.actual_actor_id, actor.id)
+  assert.equal(submitted.model_id, 'story-image-model')
+  assert.deepEqual(submitted.references, saved)
   const task = (await first.json()).data.task_id
   await page.getByText('生成成功', { exact: true }).waitFor({ timeout: 20000 })
   const history = async () => (await send(looks + '?include_pending=true'))[0]
@@ -106,6 +111,7 @@ try {
     assert.equal(body.model, 'gpt-image-1')
     assert.equal(body.model, input.model_name)
     assert.equal(body.n, 1)
+    assert.match(prompt, /视角：正面。/)
     assert.equal(body.images.length, refs.length)
     body.images.forEach(({ image_url }, i) => {
       assert.ok(Buffer.from(image_url.split(',')[1], 'base64').equals(bytes.get(refs[i].file_id)))
@@ -130,6 +136,7 @@ try {
   await send(controls, { media_hold: true })
   const second = await send(target + '/tasks', { ...config, actual_actor_id: other.id, request_id: crypto.randomUUID() })
   await send(role + '/default-actor', { actor_id: actor.id }, 'PUT')
+  await send(role + '/images/' + alternate.source_image_id, { is_primary: true, is_view_default: true }, 'PATCH')
   await send(target, { requirements: '雾天' }, 'PATCH')
   await send(entities + 'actor/' + other.id, { name: '吴凡新名' }, 'PATCH')
   await send(controls, { media_hold: false })
@@ -143,6 +150,8 @@ try {
   const final = await history()
   assert.equal(final.images.length, 3)
   assert.equal(final.images.find(item => item.source === 'upload').actual_actor, null)
+  const portraits = (await send(role + '/images')).items
+  assert.ok(portraits.some(item => item.file_id === alternate.file_id && item.is_primary && item.is_view_default))
   assert.equal(final.requirements, '雾天')
   assert.deepEqual(final.references, saved)
   assert.equal((await send(role)).default_actor_id, actor.id)
