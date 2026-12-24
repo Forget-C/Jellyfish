@@ -24,7 +24,11 @@ def test_outline():
     with facts_task('阿旧出场。灯亮。', prepare=prepare) as (read, analyze, event, _, replies, receipts):
         replies.append((json.dumps(dict(events=[event('灯亮')],
                                      no_additions=[dict(start=0, excerpt='阿旧出场。', reason='无新增')])), 'stop'))
-        assert analyze('story_facts')['result']['goal']['complete']
+        facts = analyze('story_facts')['result']
+        assert facts['goal']['complete']
+        assert facts['coverage']['body']['outcomes']['no_additions'] == [[0, 5]]
+        assert facts['coverage']['body']['outcomes']['checked'] == [[5, 8]]
+        assert facts['coverage']['complete']
         chapter = read()
         before = chapter['understanding']
         count = len(receipts)
@@ -136,6 +140,9 @@ def test_draft_outline():
         facts = analyze('story_facts')
         result = analyze('outline')
         assert result['outline'] == dict(summary='阿旧登场。', events=facts['events'])
+        replies.append((json.dumps(dict(events=[event])), 'stop'))
+        resumed = analyze('story_facts')
+        assert resumed['outline'] == result['outline']
         assert result['identity_reading'] == reading
         assert result['events'] == facts['events']
         assert client.get(url + '/' + body['draft_id']).status_code == 404
@@ -193,7 +200,8 @@ def test_outline_needs_full_reading_even_with_manual_person_and_old_summary():
 
 def test_outline_excludes_disputed_cause_but_keeps_result():
     raw = '阿旧出场。电池过热且保护失效导致停机。'
-    with facts_task(raw) as (read, analyze, event, _, replies, receipts):
+    clients = []
+    with facts_task(raw, prepare=lambda api, _: clients.append(api)) as (read, analyze, event, _, replies, receipts):
         cause = dict(start=5, excerpt=raw[5:-1], meaning='cause',
                      sources=[dict(start=5, excerpt='电池过热', action='电池过热')])
         rows = [event('阿旧出场'), event('电池过热'), event('保护失效'), dict(event('停机'), causes=[cause])]
@@ -206,6 +214,11 @@ def test_outline_excludes_disputed_cause_but_keeps_result():
         assert not payload['events'][-1].get('causes')
         assert task['result']['outline']['events'][0]['action'] == '停机'
         assert read()['understanding']['events'] == facts
+        api, = clients
+        api.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'], title='故障')).raise_for_status()
+        assert read()['summary'] == '发生停机。'
+        listed = api.get('/api/v1/studio/chapters', params=dict(project_id='project', q='发生停机'))
+        assert listed.json()['data']['items'][0]['summary'] == '发生停机。'
 
 
 def test_outline_preserves_negation_and_memory():
@@ -393,7 +406,12 @@ def test_outline_employment_end():
             return read()
 
         save(raw)
-        moved = save('\n' + raw)
+        original = read()['understanding']['outline']
+        edit = dict(original=original, summary=original['summary'], items=['有人关灯。'])
+        client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'], raw_text='\n' + raw,
+                                        outline_edit=edit)).raise_for_status()
+        moved = read()
+        assert moved['understanding']['outline']['items'][0]['manual']
         assert moved['understanding']['outline']['relations'][0]['start'] == 1
         changed = save(raw.replace('林渡关灯', '阿旧关灯'))
         assert changed['summary'] == '林渡曾任铜表厂厂长。', str(changed['understanding']['relations'])
@@ -404,3 +422,36 @@ def test_outline_employment_end():
         assert outline['needs_review']
         assert outline['relations'][0]['until_date'] == '2024-02-01'
         assert len(receipts) == count
+
+
+def test_manual_outline_reorder_and_merge():
+    clients = []
+    with facts_task('阿旧出场。灯亮。门开。', prepare=lambda api, _: clients.append(api)) as (
+            read, analyze, event, _, replies, _):
+        api, = clients
+        replies.append((json.dumps(dict(events=[event('阿旧出场'), event('灯亮'), event('门开')])), 'stop'))
+        analyze('story_facts')
+
+        def generate(items):
+            replies.append((json.dumps(dict(summary='阿旧登场。', events=[1], items=items)), 'stop'))
+            task = analyze('outline')
+            assert task['status'] == 'succeeded', task.get('error')
+            return read()['understanding']['outline']
+
+        def save(original, items, adopt):
+            edit = dict(original=original, summary='阿旧到场。', items=items, adopt=adopt)
+            api.patch(CHAPTER, json=dict(outline_edit=edit, expected_basis_version=read()['basis_version'])).raise_for_status()
+
+        lamp = dict(kind='未决线索', text='谁开灯？', events=[2])
+        door = dict(kind='未决线索', text='谁开门？', events=[3])
+        save(generate([lamp, door]), [lamp['text'], door['text']], [])
+        updated = generate([dict(door, text='门外是谁？'), dict(lamp, text='灯是谁开的？')])
+        assert updated['summary'] == '阿旧到场。'
+        assert [item['proposal']['text'] for item in updated['items']] == ['灯是谁开的？', '门外是谁？']
+        merged = generate([dict(lamp, text='谁开了灯和门？', events=[2, 3])])
+        assert len(merged['items']) == 2
+        assert merged['proposal']['items'][0]['text'] == '谁开了灯和门？'
+        save(merged, ['谁点灯开门？'], [0])
+        item, = read()['understanding']['outline']['items']
+        assert item['manual'] and item['text'] == '谁点灯开门？'
+        assert [row['action'] for row in item['events']] == ['灯亮', '门开']

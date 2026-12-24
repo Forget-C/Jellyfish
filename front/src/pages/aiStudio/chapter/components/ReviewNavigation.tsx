@@ -31,6 +31,31 @@ export type Judgment = {
   comparison?: { before: string; after: string }
 }
 
+function repeatedEvents(actual: NonNullable<AutomaticReading['events']>, valid: (row: ReferenceEvidence) => boolean) {
+  const rows: Judgment[] = []
+  // 分批交付时可能没有叙述链接。仅在参与对象和职责均明确且一致时询问次数。
+  const groups = new Map<string, typeof actual>()
+  for (const event of actual) {
+    if (event.participants.length < 2 || event.time_links?.length
+      || event.participants.some(p => !p.identity_id || !valid(p) || p.reference_issue)) continue
+    const roles = event.participants.map(p => JSON.stringify([p.identity_id, p.role, p.additional_roles])).sort()
+    const key = JSON.stringify([event.action, event.story_time, event.restriction, roles])
+    const group = groups.get(key) ?? []
+    group.push(event)
+    groups.set(key, group)
+  }
+  for (const [subject, ...others] of groups.values()) {
+    const evidence = others.filter(other => !sameSpan(subject, other)
+      && (!subject.outcome || !other.outcome || subject.outcome.excerpt === other.outcome.excerpt)
+      && !subject.accounts?.some(account => valid(account) && sameSpan(account, other))
+      && !other.accounts?.some(account => valid(account) && sameSpan(account, subject)))
+    if (evidence.length) rows.push({ subject, evidence, pending: true,
+      label: uiText('是复述还是另一次行动？'), reason: [subject.action, subject.story_time].join(' · '),
+      suggestion: uiText('请核对发生时间与结果，原有行动分别保留。') })
+  }
+  return rows
+}
+
 /** 只索引当前稿可读的判断。人工指向覆盖同位置的自动结果，选段查询仍可查到已确定项。 */
 export function reviewIndex(reading: AutomaticReading, identities: SourceIdentity[], classifications: SourceClassification[], explanations: Map<string, string>, raw: string, receipt?: FactReceipt) {
   const roster = reading.identity_reading
@@ -59,26 +84,7 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
         evidence: [link, ...link.sources.map(source => ({ ...source, purpose: causeLabels[link.meaning] })), ...others] })
     }
   }
-  // 分批交付时可能没有叙述链接。仅在参与对象和职责均明确且一致时询问次数。
-  const groups = new Map<string, typeof actual>()
-  for (const event of actual) {
-    if (event.participants.length < 2 || event.time_links?.length
-      || event.participants.some(p => !p.identity_id || !valid(p) || p.reference_issue)) continue
-    const roles = event.participants.map(p => JSON.stringify([p.identity_id, p.role, p.additional_roles])).sort()
-    const key = JSON.stringify([event.action, event.story_time, event.restriction, roles])
-    const group = groups.get(key) ?? []
-    group.push(event)
-    groups.set(key, group)
-  }
-  for (const [subject, ...others] of groups.values()) {
-    const evidence = others.filter(other => !sameSpan(subject, other)
-      && (!subject.outcome || !other.outcome || subject.outcome.excerpt === other.outcome.excerpt)
-      && !subject.accounts?.some(account => valid(account) && sameSpan(account, other))
-      && !other.accounts?.some(account => valid(account) && sameSpan(account, subject)))
-    if (evidence.length) rows.push({ subject, evidence, pending: true,
-      label: uiText('是复述还是另一次行动？'), reason: [subject.action, subject.story_time].join(' · '),
-      suggestion: uiText('请核对发生时间与结果，原有行动分别保留。') })
-  }
+  rows.push(...repeatedEvents(actual, valid))
   for (const subject of [...reading.events ?? [], ...reading.features ?? []]) {
     if ('action' in subject && valid(subject)) {
       const evidence = subject.accounts?.filter(valid).map(account => {

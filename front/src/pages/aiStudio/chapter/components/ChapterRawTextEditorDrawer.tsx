@@ -2550,6 +2550,7 @@ function ChapterEditor({
                   || !!conflict || !!pending || !ownership.editable || !rawText.trim()}
                   onClick={() => submitAnalysis({ scope: 'outline' })}>{uiText('生成大纲')}</Button>
                 <p>{uiText('仅生成本章大纲。复用已有身份、角色、指代和剧情事实，必要时补查本章原句与有效解释。生成与补查共用本次额度，可能产生费用。建议仅影响本次重点和措辞，不改设定、事实、项目或剧本。')}</p>
+                <p>{uiText('当前无法取得本次可用额度。')}</p>
                 <p>{uiText('本稿已有记录')} · {uiText('全文身份')} {reading?.identity_reading?.identities.length ?? 0}
                   {' · '}{uiText('事件')} {reading?.events?.length ?? 0}
                   {' · '}{uiText('关系')} {reading?.relations?.length ?? 0}

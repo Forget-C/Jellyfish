@@ -262,7 +262,17 @@ def relocate(data, before, after):
 
 
 def check_outline(data, *, event=None, relation=None):
-    """按整份事实核对。保留失效摘录供比较，禁止用原位的另一人或少一端的关系替代。"""
+    """只对照成文时可见的因果，其余事实仍须完整相符。"""
+    def present(key, item):
+        for current in data.get(key, []):
+            if current == item:
+                return True
+            if key == 'events' and 'causes' in item and current.get('causes'):
+                if (dict(current, causes=item['causes']) == item
+                        and all(link in current['causes'] for link in item['causes'])):
+                    return True
+        return False
+
     def check(row):
         result = dict(row)
         result.pop('proposal', None)
@@ -271,12 +281,15 @@ def check_outline(data, *, event=None, relation=None):
                 continue
             sources = [move(item) if move else item for item in row[key]]
             result[key] = sources
-            if any(item not in data.get(key, []) or item.get('needs_review') or item.get('pending_review')
+            if any(not present(key, item) or item.get('needs_review') or item.get('pending_review')
                    or item.get('reference_issue') or item.get('support_issue') for item in sources):
                 result['needs_review'] = True
         if proposal := row.get('proposal'):
             candidate = check(proposal)
-            if not candidate.get('needs_review'):
+            if 'items' in proposal:
+                candidate['items'] = [check(item) for item in proposal['items']]
+            if not candidate.get('needs_review') and not any(
+                    item.get('needs_review') for item in candidate.get('items', [])):
                 result['proposal'] = candidate
         return result
 

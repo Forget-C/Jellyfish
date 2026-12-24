@@ -4,8 +4,9 @@ import { checkLayouts } from './chapterOutlineLayouts.mjs'
 import { enterUnderstanding } from './chapter-entry.mjs'
 
 const during = process.argv.find(arg => arg.startsWith('--during='))?.split('=')[1]
+const merged = process.argv.includes('--merged')
 const layouts = process.argv.includes('--layouts')
-const port = layouts ? 25650 : { outline: 25634, discard: 25635, raw: 25637, reason: 25638 }[during] ?? 25672
+const port = merged ? 25673 : layouts ? 25650 : { outline: 25634, discard: 25635, raw: 25637, reason: 25638 }[during] ?? 25672
 const linked = layouts || process.argv.includes('--linked')
 const revised = (layouts ? '走廊尽头的灯忽明忽暗。'.repeat(35) : '') + '一束微光。\n灯亮了。'
 const kept = '阿旧出场。灯亮。'
@@ -23,7 +24,9 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     ] }),
     CANVAS_BROWSER_FACTS: JSON.stringify({ events, no_additions: [{ start: 0, excerpt: '阿旧出场。', reason: '无新增' }] }),
     CANVAS_BROWSER_OUTLINE: JSON.stringify({ summary: '灯亮了。', events: [linked ? 2 : 1], items, assessments }),
-    CANVAS_BROWSER_OUTLINE_UPDATES: JSON.stringify([{ ...(linked && { summary: revised, events: [1] }), items: [{ ...items[0], text: '灯为何亮起？' }], assessments }]) },
+    CANVAS_BROWSER_OUTLINE_UPDATES: JSON.stringify(merged
+      ? [{ summary: '灯亮门开。', events: [1, 2], items: [{ ...items[0], text: '是谁开灯开门？', events: [1, 2] }], assessments }]
+      : [{ ...(linked && { summary: revised, events: [1] }), items: [{ ...items[0], text: '灯为何亮起？' }], assessments }]) },
 })
 async function exercise() {
   const page = await device()
@@ -35,6 +38,7 @@ async function exercise() {
   const path = studio + '/chapters/' + id
   const analyze = async (name, discard = false) => {
     if (!await button(name).isVisible()) await button('分析设置').click()
+    if (name === '生成大纲') await page.getByText('当前无法取得本次可用额度。').waitFor()
     const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
     await button(name).click()
     const response = await receipt
@@ -64,6 +68,33 @@ async function exercise() {
   const find = q => send(studio + '/chapters?project_id=canvas-project&q=' + encodeURIComponent(q))
   const countCalls = async () => (await send(controls)).analysis_calls.length
   const before = await countCalls()
+  if (merged) {
+    await open()
+    await button('故事理解').click()
+    await analyze('生成大纲')
+    await button('核对大纲更新').click()
+    const review = page.getByRole('region', { name: '核对大纲更新' })
+    for (const choice of ['保留当前', '采用建议']) {
+      await review.getByRole('button', { name: choice }).click()
+      await button('预览完整大纲').click()
+      const text = await page.getByRole('region', { name: '完整大纲' }).innerText()
+      for (const line of choice === '保留当前' ? wording : ['灯亮门开。', '是谁开灯开门？']) assert.ok(text.includes(line))
+      await button('关闭预览').click()
+    }
+    await review.getByRole('button', { name: '自定义', exact: true }).click()
+    await page.getByRole('region', { name: '完整大纲' }).getByLabel('未决线索 1').fill('谁点灯开门？')
+    await button('应用到编辑稿').press('Enter')
+    assert.equal((await send(path)).summary, wording[0])
+    const save = page.waitForResponse(r => r.url().endsWith('/chapters/' + id) && r.request().method() === 'PATCH')
+    await button('保存').click()
+    assert.ok((await save).ok())
+    const current = await send(path)
+    assert.equal(current.summary, '灯亮门开。')
+    assert.deepEqual(current.understanding.outline.items.map(item => item.text), ['谁点灯开门？'])
+    assert.equal(await countCalls(), before + 1)
+    console.log('merged outline passed')
+    return
+  }
   const changed = await send(path, { raw_text: kept }, 'PATCH')
   assert.ok(changed.understanding.outline.items[1].needs_review)
   assert.equal((await send(path)).summary, linked ? '' : wording[0])
@@ -185,7 +216,8 @@ async function exercise() {
     await unchanged()
     if (name !== '自定义') await button('关闭预览').click()
   }
-  await button('应用到编辑稿').click()
+  await button('应用到编辑稿').press('Enter')
+  assert.ok(await button('编辑大纲').evaluate(el => el === document.activeElement))
   await page.getByText('谁点亮了灯？', { exact: true }).waitFor()
   await unchanged()
   const receipt = page.waitForResponse(r => r.url().endsWith('/chapters/' + id) && r.request().method() === 'PATCH')

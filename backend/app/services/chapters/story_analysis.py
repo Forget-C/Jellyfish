@@ -493,7 +493,7 @@ def _verify(inputs, body):
     resolved = list(resolved_waits(inputs))
     units = source_units(inputs)
     try:
-        if not isinstance(body, dict) or set(body) - {'events', 'relations', 'waits', 'no_additions'}:
+        if not isinstance(body, dict) or set(body) - {'events', 'relations', 'waits', 'no_additions', 'readings'}:
             raise ValueError('返回格式错误')
         waits = []
         events = []
@@ -540,6 +540,9 @@ def _verify(inputs, body):
                 waits.append(dict(row, status='待核对', reason='所指已明确，仍需独立关系依据'))
         deferred = check_causes(events, inputs.prior.get('events', []))
         stage = fact_stage(inputs, units, events, relations, waits, empty)
+        if body.get('readings'):
+            from .review_coverage import reading_progress
+            stage['readings'] = reading_progress(units, body['readings'], empty)
         # 记录本批候选规模及结构核验范围。实际新增由交付时的合并结果决定。
         submitted = body.get('events', [])
         stage.update(candidates=dict(events=len(submitted), relations=len(body.get('relations', [])),
@@ -624,7 +627,7 @@ def _merge_relation(items, candidate, removed, update):
     return 'adopted'
 
 
-def merge_facts(current, result, decisions=()):
+def merge_facts(current, result, decisions=(), *, snapshot=None):
     """按变化更新可重核失效依据。遗漏不撤回，重复提交不重复写入。"""
     result['adopted_events'] = []
     changes = {}
@@ -659,6 +662,9 @@ def merge_facts(current, result, decisions=()):
     if result.get('stages'):
         result['goal'] = dict(complete=all(stage['complete'] for stage in result['stages']),
                               adopted_events=result['adopted_events'], **changes)
+        if snapshot:
+            from .review_coverage import record_coverage
+            record_coverage(snapshot, current, result)
 
 
 async def deliver_draft_facts(db, task, inputs, result):
@@ -675,7 +681,10 @@ async def deliver_draft_facts(db, task, inputs, result):
         result['references'] = kept.get('references', [])
         result['source_mentions'] = kept.get('source_mentions', [])
     if not inputs.get('outline_only'):
-        merge_facts(kept, result, inputs.get('decisions', []))
+        merge_facts(kept, result, inputs.get('decisions', []), snapshot=inputs)
+        if kept.get('outline'):
+            from .revision import check_outline
+            result['outline'] = check_outline(kept)
     result['classifications'] = inputs['classifications']
     result['events'] = kept.get('events', [])
     if 'fact_waits' in kept:

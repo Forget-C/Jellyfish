@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
-import { Button } from 'antd'
+import { Button, Input } from 'antd'
 import { LinkedComparison } from '../../../../components/LinkedComparison'
 import { useUiText } from '../../../../uiText'
 import type { AutomaticReading } from './ReferenceReader'
@@ -9,7 +9,8 @@ type Group = ComponentProps<typeof LinkedComparison>['groups'][number]
 type Submission = Parameters<ComponentProps<typeof LinkedComparison>['onSubmit']>[0]
 
 /** 只按章节给定的范围操作，展示层差异和筛选均不改变采用边界。 */
-export function OutlineComparison({ outline, disabled, onEdit }: {
+export function OutlineComparison({ outline, disabled, onEdit, reviewButton }: {
+  reviewButton: ComponentProps<typeof Button>['ref']
   outline: Outline; disabled: boolean; onEdit: (next: Outline) => void
 }) {
   const t = useUiText()
@@ -26,8 +27,22 @@ export function OutlineComparison({ outline, disabled, onEdit }: {
   }, [trial])
   const rows = [outline, ...(outline.items ?? [])]
   const subject = rows.map((row, index) => 'kind' in row ? t(row.kind) + ' ' + index : t('大纲概述'))
+  const whole = outline.proposal?.items ? outline.proposal as Outline : undefined
+  const wording = (draft: Outline) => [draft.summary, ...(draft.items ?? []).map(item =>
+    t(item.kind) + ' · ' + item.text)].join('\n')
   const groups: Group[] = []
   rows.forEach((row, index) => {
+    if (whole && index === 0) {
+      groups.push({ id: '0', allowed: ['before', 'after'],
+        manual: { label: t('自定义'), open: () => {
+          trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+          setTrial({ intent: 'submit', targets: ['0'], decisions: [
+            { id: '0', choice: 'custom', values: [{ id: '0', value: wording(whole) }] },
+          ] })
+        } },
+        items: [{ id: '0', subject: t('完整大纲'), before: wording(outline), after: wording(whole) }] })
+      return
+    }
     if (!row.proposal) return
     const positions = row.proposal_group ?? [index]
     if (positions[0] !== index) return
@@ -46,9 +61,12 @@ export function OutlineComparison({ outline, disabled, onEdit }: {
       }),
     })
   })
-  if (!groups.length) return null
   const decisions = new Map(trial?.decisions.flatMap(decision =>
     decision.values.map(entry => [Number(entry.id), { choice: decision.choice, text: entry.value }] as const)))
+  const [custom, setCustom] = useState<Outline>()
+  if (!groups.length) return null
+  const choice = decisions.get(0)?.choice
+  const complete = whole && (choice === 'custom' ? custom ?? whole : choice === 'after' ? whole : outline)
   const preview = rows.map((row, i) => {
     const decision = decisions.get(i)
     const change = decision && decision.choice !== 'before'
@@ -67,12 +85,13 @@ export function OutlineComparison({ outline, disabled, onEdit }: {
       const entry = preview[i + 1]
       return entry.change ? { ...row.proposal, kind: row.kind, text: entry.text, manual: entry.manual } : row
     })
-    onEdit({ ...summary, items })
+    trigger.current = null
+    onEdit(complete ? { ...complete } : { ...summary, items })
     setTrial(undefined)
     setOpen(false)
   }
   return <>
-    <Button onClick={() => setOpen(!open)}>{t(open ? '收起核对' : '核对大纲更新')}</Button>
+    <Button ref={reviewButton} onClick={() => setOpen(!open)}>{t(open ? '收起核对' : '核对大纲更新')}</Button>
     <section hidden={!open} aria-label={t('核对大纲更新')}>
       <div hidden={!!trial}>
         <p>{t('共享依据的更新一并处理。保留原文不会恢复失效依据。')}</p>
@@ -86,12 +105,22 @@ export function OutlineComparison({ outline, disabled, onEdit }: {
       </div>
       {trial && <section aria-label={t('完整大纲')}>
         <strong ref={heading} tabIndex={-1}>{t('完整大纲')}</strong>
-        {preview.map((entry, i) => <p key={i} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+        {complete ? choice === 'custom' ? <>
+          <Input.TextArea aria-label={t('大纲概述')} autoSize value={complete.summary}
+            onChange={event => setCustom({ ...complete, summary: event.target.value, manual: true })} />
+          {complete.items?.map((item, i) => <label key={i}>{t(item.kind)} {i + 1}
+            <Input.TextArea autoSize value={item.text} onChange={event => setCustom({ ...complete,
+              items: complete.items?.map((row, j) => i === j ? { ...row, text: event.target.value, manual: true } : row) })} />
+          </label>)}
+        </> : <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{wording(complete)}</p>
+          : preview.map((entry, i) => <p key={i} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
           {subject[i]} · {entry.label}<br />{entry.text}
         </p>)}
         <p>{t('应用只改变编辑稿，保存后才会更新章节列表。')}</p>
         <Button onClick={() => setTrial(undefined)}>{t('关闭预览')}</Button>
-        <Button disabled={disabled || preview.some(entry => !entry.text.trim())} onClick={apply}>{t('应用到编辑稿')}</Button>
+        <Button disabled={disabled || (complete
+          ? !complete.summary.trim() || complete.items?.some(item => !item.text.trim())
+          : preview.some(entry => !entry.text.trim()))} onClick={apply}>{t('应用到编辑稿')}</Button>
       </section>}
     </section>
   </>

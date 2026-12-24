@@ -13,7 +13,7 @@ from .fact_references import Anchor, fact_source
 
 class Reading(Anchor):
     """原文处理记录，独立于判断引用。"""
-    state: str
+    state: Literal['checked', 'reused', 'no_additions', 'unprocessed', 'failed', 'truncated', 'review']
     reason: Literal['有意留白', '原文未交代', '无此事实', '缺证'] | None = None
 
 
@@ -148,3 +148,73 @@ def review_coverage(inputs: AnalysisInput, readings: list[Reading], *,
     return dict(stop=stop, waiting=waiting, expired=expired, progress=pending,
                 questions=questions, findings=findings, body=body, usable=usable, scope=scope,
                 complete=complete, chapter_complete=complete and scope == [(0, len(text))])
+
+
+def reading_progress(units, submitted, empty):
+    """实读进度按完整目标句定位，不能代替核实为空或要求系统自行复用。"""
+    allowed = {(unit['start'], unit['excerpt']) for unit in units}
+    seen = {item['start'] for item in empty}
+    readings = []
+    for item in submitted:
+        row = Reading.model_validate(item)
+        if ((row.start, row.excerpt) not in allowed or row.start in seen
+                or row.reason or row.state in ('reused', 'no_additions')):
+            raise ValueError('请按目标原句分别说明阅读进度')
+        seen.add(row.start)
+        readings.append(row.model_dump(exclude_none=True))
+    return readings
+
+
+def _readings(inputs, stages, result):
+    """已有核验反馈优先于交付推断。暂缓采用的独立批次也保留阅读进度。"""
+    empty = {row['start']: row['reason'] for stage in stages for row in stage.get('no_additions', [])}
+    observed = {row['start']: row for stage in stages for row in stage.get('readings', [])}
+    for unit in source_units(inputs):
+        start = unit['start']
+        end = start + len(unit['excerpt'])
+        if start in observed:
+            yield Reading.model_validate(observed[start])
+        elif start in empty:
+            if empty[start] == '有意留白':
+                yield Reading(**unit, state='checked', reason=empty[start])
+            else:
+                yield Reading(**unit, state='no_additions')
+        else:
+            state = 'unprocessed'
+            for stage in stages:
+                rows = stage.get('verified', result)
+                if any(row['start'] < end and row['end'] > start
+                       for key in ('events', 'relations', 'fact_waits') for row in rows.get(key, [])):
+                    state = 'checked'
+                    break
+            yield Reading(**unit, state=state)
+
+
+def record_coverage(snapshot, current, result):
+    """按实交范围分别报告正文与采用后的事实。对象专项不推算整段进度。"""
+    from .reference_reading import reading_identities
+
+    inputs = AnalysisInput.model_validate(snapshot)
+    if not inputs.authorized or (inputs.fact_target and inputs.fact_target.identity_id):
+        return
+    inputs.identities = reading_identities(inputs)
+    inputs.prior.update({key: current.get(key, []) for key in ('events', 'relations', 'fact_waits')})
+    stages = result['stages']
+    readings = list(_readings(inputs, stages, result))
+    findings = [Finding.model_validate(item) for stage in stages for item in stage.pop('review_findings', [])]
+    try:
+        report = review_coverage(inputs, readings, ownership=findings, stop=result.get('correction_stop'))
+    except ValueError:
+        # 独立依据在正式合并后可能已无法定位，不能阻断其他成果交付。
+        report = review_coverage(inputs, [Reading(start=r.start, excerpt=r.excerpt, state='review')
+                                          for r in readings], stop='合并后的依据待核对')
+    body = report['body']
+    for stage in stages:
+        for question in stage.get('questions', []):
+            if question not in report['questions']:
+                report['questions'].append(question)
+    complete = report['complete'] and result['goal']['complete'] and not report['questions']
+    result['coverage'] = dict(body=dict(outcomes=body.outcomes, checked=body.checked, errors=body.body_errors),
+                              scope=report['scope'], questions=report['questions'], findings=report['findings'],
+                              stop=report['stop'], complete=complete, chapter_complete=complete and report['chapter_complete'])
+    result['goal']['complete'] = complete

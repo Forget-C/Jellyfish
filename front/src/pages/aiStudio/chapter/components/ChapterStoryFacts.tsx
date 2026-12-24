@@ -9,7 +9,14 @@ import { sameSpan } from '../../directing/sourceSelection'
 import type { Feature } from './IdentityEvidence'
 import type { AutomaticReading } from './ReferenceReader'
 
+const progressLabels: Record<string, string> = {
+  checked: '已核对原句', reused: '已复用原句', review: '原句待查', failed: '失败',
+  truncated: '阅读截断', unprocessed: '未处理', no_additions: '核实为空',
+}
+type Question = { start: number; excerpt: string; need: string }
+
 export type FactReceipt = {
+  coverage?: { questions: Question[]; body: { outcomes: Record<string, [number, number][]> } }
   budget?: { search_results?: string[] }
   unchanged?: boolean
   goal?: { complete: boolean; protected_relations?: number[]; unchanged_relations?: number[] }
@@ -17,7 +24,7 @@ export type FactReceipt = {
   draft_id?: string
   fact_target?: { span?: SourceSpan }
   stages?: {
-    questions?: { start: number; excerpt: string; need: string }[]
+    questions?: Question[]
     no_additions?: { start: number; excerpt: string; reason: string }[]
     ownership_reviews?: {
       index: number; kind: string; reason: string; counter?: ReferenceEvidence[]; adopted: boolean
@@ -80,6 +87,7 @@ export function ChapterStoryFacts({ participants: conflicts, notes, factActions,
   const uiText = useUiText()
   const english = useTranslation().i18n.language.startsWith('en')
   const [selected, select] = useState<string>()
+  const [step, setStep] = useState<number>()
   const [preview, setPreview] = useState(false)
   const text = Array.from(raw)
   const valid = (item: ReferenceEvidence) => !item.needs_review && item.start >= 0
@@ -194,6 +202,8 @@ export function ChapterStoryFacts({ participants: conflicts, notes, factActions,
     }
     return [{ id, note, change, label, status, comparison }]
   })) : []
+  const comparisons = scope.flatMap(item => item.comparison ? [item.comparison] : [])
+  const active = step === undefined ? undefined : comparisons[step]
   const chosen = scope.flatMap(item => item.change ? [item.change] : [])
   // 只展示同一对象、同一角色在正文中的观察间隔。叙述顺序不保证剧情先后。
   const states = choice ? rows.flatMap(({ row, participants }) =>
@@ -203,16 +213,27 @@ export function ChapterStoryFacts({ participants: conflicts, notes, factActions,
         : [])).sort((a, b) => a.state.start - b.state.start) : []
   const target = receipt?.fact_target?.span
   // 只展示任务回执中定位仍有效的逐句核对结果。选段之外不推断已读或未读。
-  const coverage = receipt?.stages?.flatMap(stage => [
-    ...stage.questions?.map(row => ({ ...row, label: uiText('待核实的事实'), detail: row.need })) ?? [],
-    ...stage.no_additions?.map(row => ({ ...row, label: uiText('核实为空'), detail: row.reason })) ?? [],
-  ]).sort((a, b) => a.start - b.start)
+  const questions = receipt?.coverage?.questions ?? receipt?.stages?.flatMap(stage => stage.questions ?? []) ?? []
+  const coverage = [
+    ...questions.map(row => ({ ...row, label: uiText('待核实的事实'), detail: row.need })),
+    ...receipt?.stages?.flatMap(stage => stage.no_additions?.map(row =>
+      ({ ...row, label: uiText('核实为空'), detail: row.reason })) ?? []) ?? [],
+  ].sort((a, b) => a.start - b.start)
   return <>
     {target && (target.start > 0 || target.end < text.length) && <div>
       <p>{uiText('仅核对所选正文，其他范围未进入本次查漏')}</p>
       <Button type="link" onClick={() => locate(target)}>{target.start + 1}–{target.end}</Button>
     </div>}
-    {coverage?.map((row, i) => {
+    {receipt?.coverage && <details>
+      <summary>{uiText('正文核对进度')}</summary>
+      {Object.entries(receipt.coverage.body.outcomes).map(([state, spans]) => <div key={state}>
+        {uiText(progressLabels[state])} · {spans.length}
+        {spans.map(([start, end]) => <Button type="link" key={start} onClick={() => locate({ start, end })}>
+          {start + 1}–{end}
+        </Button>)}
+      </div>)}
+    </details>}
+    {coverage.map((row, i) => {
       const anchor = { ...row, end: row.start + Array.from(row.excerpt).length }
       return valid(anchor) && <div key={i}>
         <Button type="link" style={evidenceButtonStyle} onClick={() => locate(anchor)}>
@@ -245,33 +266,44 @@ export function ChapterStoryFacts({ participants: conflicts, notes, factActions,
       aria-label={uiText('按参与者查看行动')} placeholder={uiText('按参与者查看行动')}
       value={choice ? selected : undefined} onChange={select} options={Array.from(options, ([value, { label }]) => ({ value, label }))} />}
     {events.length > 0 && <section aria-label={uiText('批量核对')}>
-      <details onToggle={e => setPreview(e.currentTarget.open)}>
+      <details onToggle={e => { setPreview(e.currentTarget.open); setStep(undefined) }}>
         <summary>{uiText('批量核对')}</summary>
         {preview && <>
           <p>{uiText('先在各项填写决定理由，再勾选要一起应用的判断。交接两端共同生效。')}</p>
           <strong>{uiText('本次纳入 {{total}}', { total: chosen.length })}</strong>
-          {scope.map(({ id, label, status, change, note }) => <div key={id}>
-            <label>
-              <input type="checkbox" disabled={!!status} checked={!!change} onChange={e => {
-                if (note) factActions.updateReasons(new Map(factActions.unsubmitted).set(id, { ...note, included: e.target.checked }))
-              }} />
-              {!change && uiText('未纳入') + ' · '}{label}
-            </label>
-          </div>)}
-          {events.map(({ row }, index) => row.outcome && <div key={index}>
-            {uiText('未纳入')} · {uiText('只读')} · {uiText('结果')} · {row.outcome.excerpt}
-          </div>)}
-          {reading?.fact_waits?.map((wait, index) => <div key={index}>
-            {uiText('未纳入')} · {uiText('单独决定')} · {wait.anchor.excerpt} · {wait.reason}
-          </div>)}
-          {!!chosen.length && <ListComparison scope={uiText('人工决定')} beforeLabel={uiText('原判')}
-            afterLabel={uiText('本次待核对')} groups={scope.flatMap(item => item.comparison ? [item.comparison] : [])} />}
-          <Button disabled={!chosen.length} onClick={() => {
-            const next = new Map(factActions.unsubmitted)
-            for (const item of scope) if (item.change) next.delete(item.id)
-            factActions.stage([...factActions.drafts, ...chosen])
-            factActions.updateReasons(next)
-          }}>{uiText('应用所选决定到编辑稿')}</Button>
+          {comparisons.length > 1 && <Button onClick={() => setStep(active ? undefined : 0)}>
+            {uiText(active ? '返回总览' : '逐项核对')}
+          </Button>}
+          {active && step !== undefined ? <section aria-live="polite">
+            <strong>{active.subject} · {step + 1} / {comparisons.length}</strong>
+            <ListComparison scope={uiText('人工决定')} beforeLabel={uiText('原判')}
+              afterLabel={uiText('本次待核对')} groups={[active]} />
+            <Button disabled={!step} onClick={() => setStep(step - 1)}>{uiText('上一项')}</Button>
+            <Button disabled={step === comparisons.length - 1} onClick={() => setStep(step + 1)}>{uiText('下一项')}</Button>
+          </section> : <>
+            {scope.map(({ id, label, status, change, note }) => <div key={id}>
+              <label>
+                <input type="checkbox" disabled={!!status} checked={!!change} onChange={e => {
+                  if (note) factActions.updateReasons(new Map(factActions.unsubmitted).set(id, { ...note, included: e.target.checked }))
+                }} />
+                {!change && uiText('未纳入') + ' · '}{label}
+              </label>
+            </div>)}
+            {events.map(({ row }, index) => row.outcome && <div key={index}>
+              {uiText('未纳入')} · {uiText('只读')} · {uiText('结果')} · {row.outcome.excerpt}
+            </div>)}
+            {reading?.fact_waits?.map((wait, index) => <div key={index}>
+              {uiText('未纳入')} · {uiText('单独决定')} · {wait.anchor.excerpt} · {wait.reason}
+            </div>)}
+            {!!chosen.length && <ListComparison scope={uiText('人工决定')} beforeLabel={uiText('原判')}
+              afterLabel={uiText('本次待核对')} groups={comparisons} />}
+            <Button disabled={!chosen.length} onClick={() => {
+              const next = new Map(factActions.unsubmitted)
+              for (const item of scope) if (item.change) next.delete(item.id)
+              factActions.stage([...factActions.drafts, ...chosen])
+              factActions.updateReasons(next)
+            }}>{uiText('应用所选决定到编辑稿')}</Button>
+          </>}
         </>}
       </details>
     </section>}

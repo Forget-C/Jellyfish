@@ -122,6 +122,8 @@ def review_candidates(inputs, result, reply):
     except ValueError:
         # 不能跳过无法定位的反证后仅凭其余支持放行。
         evidence.clear()
+    if evidence:
+        stage['review_findings'] = [finding.model_dump(exclude_none=True) for finding in findings]
     # 逐条定位保留独立证据，合并检查互斥。复核中的新判断不能直接写入章节。
     objective = [claim for claim, basis in evidence if basis['kind'] == '客观归属']
     mark_ownership_conflicts([*result.relations, *objective])

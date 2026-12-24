@@ -97,3 +97,20 @@ def measure(task, deliveries, mode, start, raw):
     repeated = sum(len(raw) for row in deliveries[1:] if raw in str(row['request']['messages']))
     print(mode, '输出上限', limits, '重复正文字数', repeated,
           '等待秒数', round(monotonic() - start, 3), budget['task']['used'])
+
+
+def test_read_sentence_can_still_lack_a_fact():
+    """阅读和交付分别核对。已读第二句并不代表已交付第二句的判断。"""
+    with facts_task('阿旧出场。灯亮。') as (read, analyze, event, _, replies, _):
+        checked = dict(start=5, excerpt='灯亮。', state='checked')
+        for invalid in [dict(checked, start=0), dict(checked, state='invented')]:
+            replies.append((json.dumps(dict(events=[event('阿旧出场')], readings=[invalid])), 'stop'))
+            assert analyze('story_facts')['status'] == 'failed'
+        replies.append((json.dumps(dict(events=[event('阿旧出场')], readings=[checked])), 'stop'))
+        task = analyze('story_facts')
+        assert task['status'] == 'succeeded', task
+        report = task['result']['coverage']
+        assert report['body']['checked'] == [[0, 8]]
+        assert not report['complete'] and not task['result']['goal']['complete']
+        assert report['questions'] == [dict(start=5, excerpt='灯亮。', need='核实有无新增')]
+        assert [row['action'] for row in read()['understanding']['events']] == ['阿旧出场']

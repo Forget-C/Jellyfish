@@ -648,7 +648,8 @@ def _apply_analysis(chapter, task, result, spans, scoped):
             # 只保留最后一次交付前的事实，不嵌套历次待保存快照。
             pending['undo_facts'] = dict(task_id=task.id, initiators=previous_initiators, before={
                 key: understanding[key] for key in ('events', 'relations', 'fact_waits') if key in understanding})
-            merge_facts(understanding, result, chapter.manual_decisions or [])
+            merge_facts(understanding, result, chapter.manual_decisions or [],
+                        snapshot=task.input_snapshot['agent_input'])
             before = pending['undo_facts']['before']
             if all(before.get(key, []) == understanding.get(key, []) for key in ('events', 'relations', 'fact_waits')):
                 result.update(applied=False, unchanged=True)

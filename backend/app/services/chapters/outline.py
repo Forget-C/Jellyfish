@@ -251,28 +251,47 @@ def group_proposals(outline):
             rows[index]['proposal_group'] = sorted(positions)
 
 
-def preserve_wording(previous, replacements, scope):
-    """按已冻结的顺序逐项核对。人工文字失去依据后，建议与旧文并列供核对。"""
-    def replace(row, proposal):
-        return dict(row, proposal=proposal)
+def _without_proposal(row):
+    return {key: value for key, value in row.items() if key not in ('proposal', 'proposal_group')}
 
-    if not scope:
-        if any(row.get('manual') for row in [previous, *previous.get('items', [])]):
-            return previous
+
+def _matches(row, candidate):
+    """多项更新须由相同类型及完整事实唯一定位，不能依赖返回顺序。"""
+    return (row['kind'] == candidate['kind'] and all(
+        len(row.get(key, [])) == len(candidate.get(key, []))
+        and all(item in candidate.get(key, []) for item in row.get(key, []))
+        for key in ('events', 'relations')))
+
+
+def preserve_wording(previous, replacements, scope):
+    """只有明确限定的单项补写可以改变依据。无法配对时交付完整对照稿。"""
+    items = [_without_proposal(row) for row in previous.get('items', [])]
+    if not scope and not any(row.get('manual') for row in [previous, *items]):
         return replacements
-    candidates = replacements.pop('items', [])
-    targets = scope['update']['items']
-    if len(candidates) != len(targets):
-        raise DirectingOutputError('请逐项核对本次更新的大纲范围')
-    items = list(previous.get('items', []))
-    for target, candidate in zip(targets, candidates, strict=True):
-        if target['kind'] != candidate['kind']:
-            raise DirectingOutputError('请核对本次更新的大纲类型')
-        index = target['position'] - 1
-        items[index] = replace(items[index], candidate)
-    result = replace(previous, replacements) if scope['update']['summary'] else dict(previous)
+    base = _without_proposal(previous)
     if items:
-        result['items'] = items
+        base['items'] = items
+    candidates = replacements.pop('items', [])
+    summary = not scope or scope['update']['summary']
+    indices = ([target['position'] - 1 for target in scope['update']['items']]
+               if scope else list(range(len(items))))
+    if indices and not candidates:
+        raise DirectingOutputError('请逐项核对本次更新的大纲范围')
+    pairs = {}
+    for index in indices:
+        matches = [j for j, candidate in enumerate(candidates) if _matches(items[index], candidate)]
+        if scope and len(indices) == len(candidates) == 1 and items[index]['kind'] == candidates[0]['kind']:
+            matches = [0]
+        if len(matches) == 1:
+            pairs[index] = matches[0]
+    if len(indices) != len(candidates) or len(set(pairs.values())) != len(indices):
+        # 保留范围外条目及原顺序，不把候选强行绑到旧位置。
+        preserved = [row for i, row in enumerate(items) if i not in indices]
+        candidate = replacements if summary else {k: v for k, v in base.items() if k != 'items'}
+        return dict(base, proposal=dict(candidate, items=[*preserved, *candidates]), proposal_group=[0])
+    result = dict(base, proposal=replacements) if summary else base
+    for index, j in pairs.items():
+        items[index] = dict(items[index], proposal=candidates[j])
     group_proposals(result)
     return result
 
@@ -306,6 +325,8 @@ def read_outline(llm, inputs):
         if overview.items:
             outline['items'] = [dict(kind=item.kind, text=item.text.strip(), **item.resolve(events, relations, item.text))
                                 for item in overview.items]
+    except DirectingOutputError:
+        raise
     except (ValueError, IndexError) as error:
         raise DirectingOutputError('请核对概述与所引事实') from error
     decisions = {item.start: item for item in overview.assessments}

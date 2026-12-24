@@ -560,6 +560,11 @@ def recheck_mentions(rows, text, identities, previous):
     return result
 
 
+def formal_summary(outline):
+    """检索只看概述自身的依据，附属线索单独待核对。"""
+    return '' if outline.get('needs_review') else outline['summary']
+
+
 def apply_outline_edit(values, chapter=None):
     """按正式章、历史恢复稿或已核验草稿中的原顺序编辑，禁止替换出处。"""
     edit = values.pop('outline_edit', None)
@@ -567,7 +572,7 @@ def apply_outline_edit(values, chapter=None):
         return
     state = values.get('understanding', chapter.understanding if chapter else None) or {}
     outline = state.get('outline')
-    if not outline or outline != edit['original'] or len(outline.get('items', [])) != len(edit['items']):
+    if not outline or outline != edit['original']:
         raise HTTPException(409, '大纲依据已变化，请重新核对')
     if any(not text.strip() for text in edit['items']):
         raise HTTPException(422, '大纲内容不能为空')
@@ -587,8 +592,10 @@ def apply_outline_edit(values, chapter=None):
         items = row.get('items')
         row.clear()
         row.update(proposal)
-        if items is not None:
+        if items is not None and 'items' not in proposal:
             row['items'] = items
+    if len(result.get('items', [])) != len(edit['items']):
+        raise HTTPException(409, '大纲依据已变化，请重新核对')
     if result['summary'] != edit['summary']:
         result.update(summary=edit['summary'], manual=True)
     for row, text in zip(result.get('items', []), edit['items'], strict=True):
@@ -642,8 +649,12 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
         initiators = []
     validate_explanations(update.get('source_explanations', chapter.source_explanations) or [],
                           update.get('raw_text', chapter.raw_text))
-    understanding = update.get('understanding', chapter.understanding) or {}
     text = update.get('raw_text', chapter.raw_text)
+    # 同次改稿先对原坐标核验编辑基线，再将采用后的引用随正文一起迁移。
+    edited = bool(update.get('outline_edit') and text != chapter.raw_text and not update.get('draft_analysis'))
+    if edited and not preview:
+        apply_outline_edit(update, chapter)
+    understanding = update.get('understanding', chapter.understanding) or {}
     if text != chapter.raw_text and understanding:
         understanding = relocate(understanding, chapter.raw_text, text)
         update['understanding'] = understanding
@@ -680,7 +691,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             await verify_reading(db, chapter.project_id, readable_project, reading)
     if update.get('draft_analysis'):
         initiators.append(request_initiator(db))
-    decision = any(update.get(key) for key in ('identity_changes', 'role_changes', 'draft_analysis', 'relation_decisions', 'outline_edit'))
+    decision = edited or any(update.get(key) for key in ('identity_changes', 'role_changes', 'draft_analysis', 'relation_decisions', 'outline_edit'))
     await adopt_draft_analysis(db, update, chapter, readable_project)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
@@ -713,8 +724,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
         chapter.understanding = summarize(chapter.understanding, chapter.raw_text)
     # 列表与检索共用原摘要列。正式大纲移除后不沿用其概述。
     if outline := (chapter.understanding or {}).get('outline'):
-        # 只看概述自身的依据，附属线索单独待核对。
-        chapter.summary = '' if outline.get('needs_review') else outline['summary']
+        chapter.summary = formal_summary(outline)
     elif (previous.understanding or {}).get('outline'):
         chapter.summary = ''
     await flush_and_refresh(db, chapter)
@@ -841,7 +851,7 @@ async def create(db, body, readable_project=None):
     apply_outline_edit(values)
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
     if outline := (values["understanding"] or {}).get("outline"):
-        values["summary"] = "" if outline.get("needs_review") else outline["summary"]
+        values["summary"] = formal_summary(outline)
     try:
         obj = await create_and_refresh(db, Chapter(**values, draft_instance_id=uuid4().hex))
     except IntegrityError as exc:

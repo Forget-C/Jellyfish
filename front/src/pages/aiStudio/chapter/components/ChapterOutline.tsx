@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ComponentRef } from 'react'
 import { Button, Input } from 'antd'
 import type { SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -19,6 +19,14 @@ export function ChapterOutline({ reading, identities, locate, draft, disabled, o
   const people = [...identities, ...(reading.identity_reading?.identities ?? [])]
   const [editing, setEditing] = useState(false)
   const outline = draft ?? reading.outline
+  const editButton = useRef<ComponentRef<typeof Button>>(null)
+  const reviewButton = useRef<ComponentRef<typeof Button>>(null)
+  const restoreFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (!restoreFocus.current) return
+    restoreFocus.current = false
+    ;(reviewButton.current ?? editButton.current)?.focus()
+  }, [outline])
   if (!outline) return null
   const source = (row: SourceSpan, label: string) =>
     <Button type="link" style={evidenceButtonStyle} onClick={() => locate(row)}>{label}</Button>
@@ -60,7 +68,7 @@ export function ChapterOutline({ reading, identities, locate, draft, disabled, o
       ? <p>{uiText('更新前，待核对')} · {row.previous_text}</p>
       : <small>{uiText('沿用已有依据')}</small>
   return <section>
-    <Button disabled={disabled} onClick={() => setEditing(!editing)}>
+    <Button ref={editButton} disabled={disabled} onClick={() => setEditing(!editing)}>
       {uiText(editing ? '预览大纲' : '编辑大纲')}
     </Button>
     {(draft || editing) && <p>{uiText('编辑仅改变大纲表述。要修改设定，请通过下方依据核对原文或剧情事实。')}</p>}
@@ -79,6 +87,10 @@ export function ChapterOutline({ reading, identities, locate, draft, disabled, o
       {status(item)}
       {!item.needs_review && <>{events(item.events)}{relations(item.relations)}</>}
     </div>)}
-    <OutlineComparison key={JSON.stringify(outline)} outline={outline} disabled={disabled} onEdit={onEdit} />
+    <OutlineComparison key={JSON.stringify(outline)} outline={outline} disabled={disabled}
+      reviewButton={reviewButton} onEdit={next => {
+        restoreFocus.current = true
+        onEdit(next)
+      }} />
   </section>
 }
