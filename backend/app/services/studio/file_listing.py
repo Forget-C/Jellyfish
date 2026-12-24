@@ -97,10 +97,10 @@ async def _directory_metadata(db, ids):
             scope[row.file_id].add(row.project_id)
         elif row.project_id:
             missing.add(row.file_id)
-    canvases = await canvas_locations(db, scope)
+    canvases, incomplete_canvases = await canvas_locations(db, scope)
     tasks, generated, incomplete = await TaskQueries(db).files_locations(ids)
     used, blocked = await _assets(db, ids, projects)
-    blocked.update(incomplete, missing)
+    blocked.update(incomplete, missing, incomplete_canvases)
     owned = set(await db.scalars(known_upload_ids(ids)))
     directing = {key for key, entries in usages.items() if any(
         row.usage_kind in {"directing_take", "directing_reference"} for row in entries
@@ -113,7 +113,7 @@ async def _directory_metadata(db, ids):
     for key in ids:
         fixed, pending = await fixed_locations(db, key, usages[key]) if key in directing else ([], [])
         active = bool(key in used or fixed or canvases[key] or any(t.state != "history" for t in tasks[key]))
-        complete = admin and not pending and canvases[key] is not None and key not in blocked
+        complete = admin and not pending and key not in blocked
         if complete and not active:
             known = bool(key in owned or scope[key] or tasks[key])
             complete = known and await verified_registrations(db, canvases[key], fixed, usages[key])

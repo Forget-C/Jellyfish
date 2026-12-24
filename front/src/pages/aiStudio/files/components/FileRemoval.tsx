@@ -1,5 +1,5 @@
 import { useFileConfirmation } from './useFileConfirmation'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Alert, Button, Space } from 'antd'
 import { ApiError, type FileDetailRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -13,10 +13,11 @@ export function FileRemoval({ file, projectId: fixedProject, onRemoved }: {
   const uiText = useUiText()
   const [status, setStatus] = useState<'idle' | 'confirm' | 'saving' | 'blocked' | 'unknown' | 'reversed'>('idle')
   const [selected, setSelected] = useState('')
+  const trigger = useRef<HTMLButtonElement>(null)
   const targets = file.removal_project_ids ?? []
   if (!targets.length || (fixedProject && !targets.includes(fixedProject))) return null
   const projectId = fixedProject ?? selected
-  if (status === 'idle') return <Button onClick={() => setStatus('confirm')}>{uiText("从项目移除")}</Button>
+  if (status === 'idle') return <Button ref={trigger} onClick={() => setStatus('confirm')}>{uiText("从项目移除")}</Button>
 
   const saving = status === 'saving'
   async function remove() {
@@ -48,7 +49,11 @@ export function FileRemoval({ file, projectId: fixedProject, onRemoved }: {
       {status === 'unknown' && <Alert type="error" message={uiText("未能确认移除结果，请重新打开文件核对归属和权限。")} />}
     </>}
     <Space wrap>
-      <Button disabled={saving} onClick={() => { setSelected(''); setStatus('idle') }}>{uiText("取消")}</Button>
+      <Button autoFocus={!!fixedProject} disabled={saving} onClick={() => {
+        setSelected('')
+        setStatus('idle')
+        requestAnimationFrame(() => trigger.current?.focus())
+      }}>{uiText("取消")}</Button>
       {projectId && <Button type="primary" loading={saving} disabled={status === 'unknown'} onClick={remove}>{uiText("确认移除")}</Button>}
     </Space>
   </section>

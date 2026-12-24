@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from app.core.contracts.file_service import FileConflict, FileDeleted, FileNotFound
 from app.core.contracts.storage import StoredFileMissing
 from app.core.tenant_access import TenantAsyncSession
-from app.services.studio.file_usages import verified_canvas_usage
+from app.services.studio.file_usages import ordinary_ownership, verified_canvas_usage
 from app.models.task import Task, TaskInput, TaskOutput
 from app.models.generation_canvas import GenerationCanvas
 from app.services.generation_canvas.file_usage import current_file_usage
@@ -22,9 +22,7 @@ async def _shareable_projects(db, usages):
     """只有普通原件的归属可以作为共享授权依据。对画布登记另核真伪，仍保留专属和未知保护。"""
     origins = set()
     for row in usages:
-        if row.project_id and (row.usage_kind == "upload" or (
-            row.usage_kind in {"generation_upload", "generated"} and not row.source_ref
-        )):
+        if row.project_id and ordinary_ownership(row):
             origins.add(row.project_id)
         elif row.usage_kind not in {"canvas_history", "canvas_content", "canvas_run"} or not await verified_canvas_usage(db, row):
             raise HTTPException(403, "无权共享此文件")

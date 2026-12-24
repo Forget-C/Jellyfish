@@ -59,7 +59,9 @@ export function FilesTab() {
   }, projectId, refresh)
   const { files, busy: filesLoading, more: hasMore, filtered, load: loadFiles } = data
   const error = data.error ? uiText("读取项目文件失败，请重试") : ''
-  const fileReturn = useFileReturn(pageRoot, () => void data.load(true, true))
+  const refreshFiles = () => void loadFiles(true, true)
+  const retryFiles = data.error === 'refresh' ? refreshFiles : () => void loadFiles()
+  const fileReturn = useFileReturn(pageRoot, refreshFiles)
   const viewport = useFileViewport(pageRoot, files.length)
   const openPreview = (file: FileRead) => {
     fileReturn.remember()
@@ -164,7 +166,7 @@ export function FilesTab() {
         </Space>
       </ProjectContentToolbar>
       {uploadFailed && <Alert type="error" showIcon message={uiText("上传失败")} />}
-      {error && files.length === 0 && <Alert type="error" showIcon message={error} action={<Button onClick={() => void loadFiles()}>{uiText("重试读取文件")}</Button>} />}
+      {error && files.length === 0 && <Alert type="error" showIcon message={error} action={<Button onClick={retryFiles}>{uiText("重试读取文件")}</Button>} />}
         <Spin spinning={filesLoading && files.length === 0}>
           {files.length === 0 && !filesLoading && !error ? (
             <Empty
@@ -229,7 +231,7 @@ export function FilesTab() {
         </Spin>
 
         <div ref={sentinel} className="project-files-load-status" role="status">
-          {error && files.length > 0 && <Alert type="error" showIcon message={error} action={<Button onClick={() => void loadFiles()}>{uiText("重试读取文件")}</Button>} />}
+          {error && files.length > 0 && <Alert type="error" showIcon message={error} action={<Button onClick={retryFiles}>{uiText("重试读取文件")}</Button>} />}
           {filesLoading ? uiText("正在加载文件…") : error ? null : hasMore ?
             <Button onClick={() => void loadFiles()}>{filtered ? uiText("继续检索") : uiText("加载更多")}</Button> : files.length > 0 ? uiText("已显示全部 {{length}} 个文件", { length: files.length }) : null}
         </div>

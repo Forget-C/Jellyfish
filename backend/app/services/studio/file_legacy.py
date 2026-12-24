@@ -18,6 +18,27 @@ from app.services.studio.files import build_file_service
 from app.services.studio.file_receipts import file_confirmation, save_confirmation
 
 
+def reject_system_origin(usage_kind: str | None, source_ref: str | None) -> None:
+    """项目生成归属和画布处理来源只能由实际保存流程登记。"""
+    kind = (usage_kind or '').strip().casefold()
+    if kind == 'generated':
+        raise HTTPException(status_code=422, detail='生成文件归属由系统记录')
+    parts = (source_ref or '').split(':', 2)
+    if (kind == 'generation_upload' and len(parts) == 3
+            and parts[1].casefold() in {'media', 'processor', 'frame'}):
+        raise HTTPException(status_code=422, detail='画布媒体来源由系统记录')
+
+
+async def update_file_metadata(db: TenantAsyncSession, file_id: str, changes: FilePatch,
+                               usage: FileUsageUpdate | None, request_id: UUID | None):
+    """已确认的旧用途请求只读取现状，不重放附带的元信息变更。"""
+    if usage:
+        reject_system_origin(usage.usage_kind, usage.source_ref)
+        if not await confirm_legacy_usage(db, file_id, usage, changes, request_id):
+            changes, usage = {}, None
+    return await build_file_service(db).update_file(file_id, changes, usage=usage)
+
+
 async def confirm_legacy_usage(db: TenantAsyncSession, file_id: str, usage: FileUsageUpdate,
                                changes: FilePatch, request_id: UUID | None) -> bool:
     """旧用途写入也可能建立归属。无请求号时相同参数只能确认一次，反转后须显式给新号。"""

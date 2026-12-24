@@ -21,6 +21,13 @@ from app.models.studio import (
 from app.models.types import FileUsageKind
 
 
+def ordinary_ownership(row: FileUsage | FileUsageRecord) -> bool:
+    """共用授权和可见登记的普通归属。删除仍须另行核实上传来源。"""
+    return row.usage_kind == "upload" or (
+        row.usage_kind in {"generation_upload", "generated"} and not row.source_ref
+    )
+
+
 async def verified_canvas_usage(db, row: FileUsage | FileUsageRecord) -> bool:
     """核对项目画布的实际引用或任务输入输出。单独登记来源不能赋予共享资格。"""
     canvas_id, _, source = row.source_ref.partition(":")
