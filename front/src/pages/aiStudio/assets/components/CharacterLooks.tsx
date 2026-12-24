@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Alert, message, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
-import { StudioCharacterLooksService, type CastingDifference, type DeriveLook, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead } from '../../../../services/generated'
+import { StudioCharacterLooksService, type CastingDifference, type DeriveLook, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead, type LookTaskRead } from '../../../../services/generated'
 import { ResourceComparison } from '../../../../components/ResourceComparison'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
@@ -23,7 +23,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   onState: (state: { dirty: boolean; busy: boolean }) => void
   saveRef: Ref<() => Promise<boolean>>
   generationDisabled: boolean
-  onGenerate: (look: CharacterLookRead) => void
+  onGenerate: (look: CharacterLookRead, retry?: LookTaskRead) => void
   projectId?: string
   characterId: string
   characterName?: string
@@ -338,6 +338,11 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
             {t(views.find(([value]) => value === task.view_angle)?.[1] ?? task.view_angle)} · <Tag>{t(({
               queued: '排队中', running: '生成中', succeeded: '生成成功', failed: '生成失败', cancelled: '已取消',
             } as Record<string, string>)[task.status] ?? task.status)}</Tag>{task.error} {task.task_id}
+            {task.status === 'failed' && task.generation && selected.tasks?.find(item => item.view_angle === task.view_angle) === task &&
+              <Button size="small" disabled={saving || generationDisabled} onClick={() => {
+                onClose()
+                onGenerate(selected, task)
+              }}>{t('重试此角度')}</Button>}
             {task.generation && <Button type="link" onClick={() => setRecordId(task.task_id)}>{t('生成记录')}</Button>}
           </div>)}
           <Image.PreviewGroup key={selected.id}>
