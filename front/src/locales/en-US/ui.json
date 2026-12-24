@@ -560,6 +560,8 @@
   "分类覆盖": "Classification coverage",
   "结构标记": "Structure markers",
   "分类覆盖按非空白字符统计，身份和指代需另行核对。": "Coverage counts non-whitespace characters. Check identities and references separately.",
+  "生成大纲": "Generate outline",
+  "复用本章全文身份和剧情事实，必要时查证原句。关键所指缺失时请先核对。": "Use this chapter’s identities and facts, checking the source as needed. Resolve key references first.",
   "仅全文身份": "Read identities only",
   "更新全文身份": "Update chapter identities",
   "重新分析全文身份": "Reanalyze chapter identities",

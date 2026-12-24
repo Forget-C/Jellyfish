@@ -2462,6 +2462,11 @@ function ChapterEditor({
                   disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!roleDraft || !!conflict || !!pending
                     || !ownership.editable || !rawText.trim() || !classifications.length}
                   submit={fact_target => submitAnalysis({ scope: 'story_facts', fact_target })} />
+                <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!roleDraft
+                  || !!conflict || !!pending || !ownership.editable || !rawText.trim()}
+                  onClick={() => submitAnalysis({ scope: 'outline' })}>{uiText('生成大纲')}</Button>
+                <p>{uiText('复用本章全文身份和剧情事实，必要时查证原句。关键所指缺失时请先核对。')}</p>
+                {typeof reading?.outline?.summary === 'string' && <p>{reading.outline.summary}</p>}
                 <label>{uiText('本次生成建议')}
                   <Input.TextArea allowClear maxLength={2000} value={analysisSuggestion}
                     aria-label={uiText('本次生成建议')} placeholder={uiText('选填，仅指导本次生成')}
