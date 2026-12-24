@@ -28,6 +28,7 @@ export class StudioFilesService {
         generatedUntil,
         minSizeBytes,
         maxSizeBytes,
+        shortcut,
         usageStatus,
         q,
         order,
@@ -56,6 +57,10 @@ export class StudioFilesService {
          * 最大字节数，含端点
          */
         maxSizeBytes?: (number | null),
+        /**
+         * 未选用历史成果或来源卡已删除
+         */
+        shortcut?: ('unselected' | 'deleted_card' | null),
         /**
          * 未使用包含已核清的仅历史项
          */
@@ -97,6 +102,7 @@ export class StudioFilesService {
                 'generated_until': generatedUntil,
                 'min_size_bytes': minSizeBytes,
                 'max_size_bytes': maxSizeBytes,
+                'shortcut': shortcut,
                 'usage_status': usageStatus,
                 'q': q,
                 'order': order,

@@ -118,6 +118,9 @@ try {
     assert.deepEqual((await filtered(state)).items.map(row => [row.id, row.usage_status]), [[first, 'history']])
     assert.equal((await data(await client.get(files + '?project_id=' + second + '&usage_status=' + state, { headers }))).pagination.total, 0)
   }
+  const shortcuts = value => get(files + query + '&shortcut=' + value)
+  assert.deepEqual((await shortcuts('unselected')).items.map(row => row.id), [first])
+  assert.equal((await data(await client.get(files + '?project_id=' + second + '&shortcut=unselected', { headers }))).pagination.total, 0)
   const active = await filtered('in_use')
   assert.equal(active.pagination.total, 3)
   assert.equal(active.items.find(row => row.id === saved)?.usage_status, 'in_use')
@@ -302,6 +305,34 @@ try {
   await writeFile(grants + '.new', '{}')
   await rename(grants + '.new', grants)
   assert.equal((await client.get(files + '/' + first, { headers })).status(), 404)
+  assert.equal((await shortcuts('deleted_card')).pagination.total, 0)
+  const source = await get(path + query)
+  await data(await client.put(path + query, { data: {
+    request_id: randomUUID(), expected_revision: source.revision,
+    document: { ...source.document, cards: source.document.cards.filter(card => card.id !== 'm') },
+  } }))
+  const deleted = await shortcuts('deleted_card&canvas_id=' + canvas.id)
+  assert.equal(deleted.pagination.total, 4)
+  assert.equal(deleted.items.find(row => row.id === saved)?.usage_status, 'in_use')
+  assert.equal((await shortcuts('deleted_card&canvas_id=' + other.id)).pagination.total, 0)
+  assert.equal((await client.get(files + query + '&shortcut=invalid')).status(), 422)
+  for (const entry of ['/projects/' + id + '?tab=files', '/files']) {
+    await preview.goto(web + entry)
+    const select = async label => {
+      await preview.getByRole('combobox', { name: '按使用状态筛选' }).click()
+      await preview.locator('.ant-select-item-option-content:visible').filter({ hasText: label }).click()
+    }
+    await select('未选用历史成果')
+    await preview.getByRole('button', { name: '预览' + deleted.items.find(row => row.id === fresh[0].file_id).name, exact: true }).waitFor()
+    await select('来源卡已删除')
+    await preview.getByRole('button', { name: '预览' + item.name, exact: true }).click()
+    await preview.getByRole('dialog').getByText('使用中 · 1 处', { exact: true }).waitFor()
+    await preview.getByRole('button', { name: '查看生成任务' }).click()
+    await preview.getByRole('dialog', { name: '任务结果' }).waitFor()
+    await preview.reload()
+    await preview.getByRole('button', { name: '预览' + item.name, exact: true }).waitFor()
+  }
+  assert.deepEqual(await (await client.get(files + '/' + saved + '/download')).body(), images[1])
   console.log('exclusive protected', actor)
 } finally {
   provider?.close()

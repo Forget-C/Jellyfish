@@ -44,6 +44,7 @@ async def list_files_api(
     generated_until: AwareDatetime | None = Query(None, description="生成输出登记时间上限，含端点，须带时区"),
     min_size_bytes: int | None = Query(None, ge=0, le=2**63-1, description="最小字节数，含端点"),
     max_size_bytes: int | None = Query(None, ge=0, le=2**63-1, description="最大字节数，含端点"),
+    shortcut: Literal["unselected", "deleted_card"] | None = Query(None, description="未选用历史成果或来源卡已删除"),
     usage_status: Literal["unused", "history", "in_use"] | None = Query(None, description="未使用包含已核清的仅历史项"),
     q: str | None = Query(None, description="关键字，过滤 name"),
     order: str | None = Query(None),
@@ -72,8 +73,8 @@ async def list_files_api(
     items, total = await list_file_usage(db, usage_status, FileListQuery(
         q=q, order=order, is_desc=is_desc, page=page, page_size=page_size,
         project_id=project_id, file_type=file_type,
-        position_ids=await position_file_ids(db, project_id, chapter_id, chapter_title, canvas_id),
-    ), FileRanges(generated_from, generated_until, min_size_bytes, max_size_bytes))
+        position_ids=await position_file_ids(db, project_id, chapter_id, chapter_title, canvas_id, shortcut),
+    ), FileRanges(generated_from, generated_until, min_size_bytes, max_size_bytes, shortcut))
     return paginated_response(
         items, page=page, page_size=page_size, total=total,
     )

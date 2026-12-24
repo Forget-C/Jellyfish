@@ -28,6 +28,7 @@ class FileRanges:
     end: datetime | None
     minimum: int | None
     maximum: int | None
+    shortcut: str | None = None
 
 
 async def _candidates(db, query, ranges):
@@ -128,13 +129,15 @@ async def list_file_usage(db, status, query, ranges):
     service = build_file_service(db)
     if status in {"unused", "history"} and not db.access.principal.membership.is_tenant_admin:
         return [], 0
-    timed = ranges.start or ranges.end
+    timed = ranges.start or ranges.end or ranges.shortcut == "unselected"
     if status or timed or ranges.minimum is not None or ranges.maximum is not None:
         matches = await _candidates(db, query, ranges)
         if status or timed:
             states, measurements = await _directory_metadata(db, matches)
             if timed:
                 matches = {key for key in matches if measurements[key]["generated_at"] is not None}
+            if ranges.shortcut == "unselected":
+                matches = {key for key in matches if states[key] == "history"}
             if status:
                 matches = {key for key in matches if states[key] == status or (
                     status == "unused" and states[key] == "history"
