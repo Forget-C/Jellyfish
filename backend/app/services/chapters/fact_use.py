@@ -96,11 +96,15 @@ def _return(result, event, rows):
 
 def _knowledge(result, event, person):
     """只读指定人物当时的认知。接收与理解可供核查，不能代替知情。"""
+    missing = FactUse(status='无匹配')
     for subject, role in [('cognition', '认知者'), ('reception', '听者')]:
         record = event.get(subject)
-        if not record or event.get('judgments', {}).get(subject, {}).get('pending_review'):
+        if not record:
             continue
         if not any(p.identity_id == person and role in (p.role, *p.additional_roles) for p in result.participants):
+            continue
+        if event.get('judgments', {}).get(subject, {}).get('pending_review'):
+            missing = FactUse(status='待核对', questions=['需核对本人的认知或接收依据'])
             continue
         result.participants = [p for p in result.participants if p.identity_id == person]
         result.sources = [FactSource(**item) for item in (record, record['basis'])]
@@ -114,7 +118,7 @@ def _knowledge(result, event, person):
         result.status = '待核对'
         result.questions.append('缺少本人已知的依据')
         return result
-    return FactUse(status='无匹配')
+    return missing
 
 
 def project_event(state, index, purpose, person=None):
