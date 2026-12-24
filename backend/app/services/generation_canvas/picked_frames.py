@@ -16,7 +16,7 @@ from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.events import append_event, event_head
 from app.services.generation_canvas.media_processing import processing_sources, published_videos
 from app.services.generation_canvas.video_frames import frame_at_position
-from app.services.studio.file_usages import upsert_file_usage
+from app.services.generation_canvas.saved_media import register_processed_media
 from app.services.studio.files import require_available_file
 
 
@@ -95,8 +95,8 @@ async def confirm_frame(store, canvas_id, card_id, command):
                         type=FileType.image, name=f'选帧-{command.at_ms}ms', content_type='image/png',
                         size_bytes=len(frame), tags=[], storage_key=media_key))
         await db.flush()
-        await upsert_file_usage(db, file_id=file_id, project_id=canvas.project_id, chapter_id=None,
-                                usage_kind='generation_upload', source_ref=f'{canvas_id}:media:{card_id}')
+        await register_processed_media(db, file_id=file_id, project_id=canvas.project_id,
+                                       canvas_id=canvas_id, card_id=card_id)
         canvas.frame_selections = {**(canvas.frame_selections or {}), card_id: {
             'file_id': file_id, 'source_version': command.source_version, 'at_ms': command.at_ms}}
         await append_event(db, head, 'processor.updated', payload=target)

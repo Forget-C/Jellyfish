@@ -476,5 +476,7 @@ async def test_deletion_waits_for_saved_media_processing(runtime, image_storage,
     deleted = await delete_canvas()
     assert deleted.status_code == 200, deleted.text
     details = (await runtime.client.get('/files/' + frame['file_id'])).json()['data']
-    assert not details['usages']
+    retained, = details['usages']
+    assert retained['project_id'] == runtime.project_id and retained['usage_kind'] == 'generated'
+    assert not retained['source_ref']
     assert (await runtime.client.delete('/projects/' + runtime.project_id)).status_code in (200, 204)
