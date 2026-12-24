@@ -90,7 +90,7 @@ try {
   await show('雨天工装', work.images[0].file_id)
   await page.getByText('淋湿、微笑、临时伤妆', { exact: true }).waitFor()
   assert.equal((await send(first)).length, 2)
-  assert.deepEqual(await read(work.id), { ...updated, props: null, requirements: '淋湿、微笑、临时伤妆', expected: { props: '腕表', requirements: '淋湿' } })
+  assert.deepEqual(await read(work.id), { ...updated, props: null, requirements: '淋湿、微笑、临时伤妆' })
   assert.deepEqual(await read(dinner.id), evening)
   assert.deepEqual(await send(other), [second])
   // Keep a real download in flight while moving back to the previous look.

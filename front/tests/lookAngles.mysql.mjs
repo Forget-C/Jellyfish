@@ -103,5 +103,16 @@ try {
     const file = await page.request.get(studio + '/files/' + img.file_id + '/download')
     assert.equal((await file.body()).readUInt32BE(16), 82 + index)
   }
+  const other = await send(entity + '/looks/prepare', { name: '清晨', request_id: crypto.randomUUID() })
+  const same = { ...body, request_id: crypto.randomUUID() }
+  const attempts = await Promise.all([after, other].map(async look => {
+    const peer = await device()
+    return peer.request.post(studio + entity + '/looks/' + look.id + '/tasks', { data: same })
+  }))
+  assert.deepEqual(attempts.map(response => response.status()).sort(), [200, 409])
+  for (let n = 0; n < 100 && (await request(controls)).media_calls.length < 5; n++) {
+    await new Promise(resolve => setTimeout(resolve, 200))
+  }
+  assert.equal((await request(controls)).media_calls.length, 5)
   console.log({ project_id, role: role.id, look: after.id, submissions, tasks: final.tasks })
 } finally { await cleanup() }

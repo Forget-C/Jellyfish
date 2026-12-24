@@ -2,7 +2,6 @@
 from hashlib import sha256
 from uuid import uuid4
 
-from anyio import to_thread
 from fastapi import HTTPException
 from sqlalchemy import select
 
@@ -18,10 +17,9 @@ from app.schemas.task import TaskCreatedRead
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
 from app.services.studio.asset_access import require_asset_scope
-from app.services.studio.character_looks import list_looks, look_actor_snapshot, require_character, require_look_file
+from app.services.studio.character_looks import list_looks, look_actor_snapshot, require_character
 from app.services.studio.files import require_available_file
 from app.services.studio.generation.asset_image.draft_preview import render_draft_preview
-from app.services.studio.image_upload import image_format
 from app.services.studio.resource_references import validate_resource_references
 from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.services.task_service import require_task_access, require_task_initiator
@@ -107,13 +105,14 @@ async def submit_look(db, character_id, look_id, body):
     role, look = await require_generation_look(db, character_id, look_id)
     digest = sha256(body.model_dump_json().encode()).hexdigest()
     existing = await db.scalar(select(Task).where(
-        Task.target_type == "character_look_image_slot", Task.target_id == look.id,
+        Task.target_type == "character_look_image_slot", Task.project_id == role.project_id,
+        Task.input_snapshot["target_parent_id"].as_string() == role.id,
         Task.input_snapshot["asset_image_request"]["id"].as_string() == str(body.request_id),
     ).with_for_update())
     if existing:
         require_task_initiator(db, existing)
         await require_task_access(db, role.project_id, task_id=existing.id)
-        if existing.input_snapshot["asset_image_request"]["digest"] != digest:
+        if existing.target_id != look.id or existing.input_snapshot["asset_image_request"]["digest"] != digest:
             raise HTTPException(409, "任务请求已变化，请重新核对")
         return TaskCreatedRead(task_id=existing.id, status=existing.status, reused=True)
     resource = {key: getattr(role, key) for key in ("id", "name", "description", "style", "visual_style", "project_id")
@@ -150,8 +149,6 @@ async def _validate_look_inputs(db, role, snapshot):
     if audit and audit.actual_actor:
         await look_actor_snapshot(db, role, audit.actual_actor.id)
     await validate_resource_references(db, "character", role.project_id, refs, saving=True)
-    for ref in refs:
-        await require_look_file(db, ref["file_id"])
 
 
 async def publish_look_image(db, snapshot, file_id):
@@ -166,8 +163,6 @@ async def publish_look_image(db, snapshot, file_id):
             raise
         return False
     file = await require_available_file(db, file_id=file_id, expected_type="image")
-    data = await db.access.storage.download_file(key=file.storage_key)
-    await to_thread.run_sync(image_format, data)
     images = (await db.scalars(select(CharacterLookImage).where(
         CharacterLookImage.look_id == look.id).with_for_update())).all()
     member = CharacterLookImage(id=str(uuid4()), look_id=look.id, file_id=file.id, view_angle=target.look_angle,
