@@ -7,9 +7,8 @@ from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
 from app.models.types import AssetViewAngle
 from app.schemas.common import ApiResponse, success_response
-from app.schemas.studio.character_looks import CharacterLookRead, ConfirmLookUploads, LookUploadBatch
-from app.services.studio.character_looks import create_look, list_looks
-
+from app.schemas.studio.character_looks import CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookUploadBatch
+from app.services.studio.character_looks import create_look, list_looks, update_look
 from app.services.studio.look_uploads import append_uploads, confirm_uploads, stage_upload
 
 router = APIRouter(prefix="/character/{character_id}/looks")
@@ -56,3 +55,11 @@ async def append_images(
 ) -> ApiResponse[CharacterLookRead]:
     """向明确选定的已有套别补图，保留原有选择。"""
     return success_response(await append_uploads(db, character_id, look_id, body))
+
+@router.patch("/{look_id}", operation_id="update_character_look")
+async def edit_look(
+    character_id: str, look_id: str, patch: CharacterLookPatch,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """局部更新当前角色指定套别的名称或造型说明。"""
+    return success_response(await update_look(db, character_id, look_id, patch))

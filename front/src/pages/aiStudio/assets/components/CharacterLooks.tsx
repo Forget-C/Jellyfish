@@ -1,19 +1,28 @@
 import { useEffect, useState } from 'react'
 import { Alert, Button, Image, Input, Modal, Radio, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
-import { StudioCharacterLooksService, type AssetViewAngle, type CharacterLookRead } from '../../../../services/generated'
+import { StudioCharacterLooksService, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { buildFileDownloadUrl } from '../utils'
 
+const notes = [
+  ['description', '造型说明'], ['hair_makeup', '妆发'], ['costume', '服装'],
+  ['props', '道具与配饰'], ['requirements', '其他要求'],
+] as const
+
 /** 定妆照单独提交，取消新建不会上传文件或改动角色设定。 */
-export function CharacterLooks({ characterId, views }: {
+export function CharacterLooks({ characterId, characterName, views }: {
   characterId: string
+  characterName?: string
   views: ReadonlyArray<readonly [AssetViewAngle, string]>
 }) {
   const t = useUiText()
   const [open, setOpen] = useState(false)
   const [looks, setLooks] = useState<CharacterLookRead[]>()
   const [error, setError] = useState('')
+  const [selectedId, setSelectedId] = useState('')
+  const selected = looks?.find(item => item.id === selectedId) ?? looks?.[0]
+  const [draft, setDraft] = useState<CharacterLookPatch>()
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [file, setFile] = useState<File>()
@@ -31,7 +40,9 @@ export function CharacterLooks({ characterId, views }: {
   const cancel = () => {
     if (saving) return
     setError('')
-    if (creating) {
+    if (draft) {
+      setDraft(undefined)
+    } else if (creating) {
       setCreating(false)
       setName('')
       setFile(undefined)
@@ -53,7 +64,33 @@ export function CharacterLooks({ characterId, views }: {
       })
       if (!data) throw new Error(t('结果不明，请用原请求重试'))
       setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
+      setSelectedId(data.id)
       cancel()
+    } catch (e) {
+      setError(apiErrorMessage(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+  const update = async () => {
+    if (!selected || !draft) return
+    const requestBody: CharacterLookPatch = {}
+    if (!draft.name?.trim()) return setError(t('请输入套名'))
+    if (draft.name.trim() !== selected.name) requestBody.name = draft.name.trim()
+    for (const [field] of notes) {
+      const value = draft[field]?.trim() || null
+      if (value !== selected[field]) requestBody[field] = value
+    }
+    if (!Object.keys(requestBody).length) return cancel()
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await StudioCharacterLooksService.updateCharacterLook({
+        characterId, lookId: selected.id, requestBody,
+      })
+      if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      setLooks(previous => previous?.map(item => item.id === data.id ? data : item))
+      setDraft(undefined)
     } catch (e) {
       setError(apiErrorMessage(e))
     } finally {
@@ -62,35 +99,60 @@ export function CharacterLooks({ characterId, views }: {
   }
   return <>
     <Button onClick={() => setOpen(true)}>{t('定妆照')}</Button>
-    <Modal title={t(creating ? '新建定妆照' : '定妆照')} open={open} onCancel={cancel}
-      maskClosable={!creating} closable={!saving} keyboard={!saving}
+    <Modal title={<span className="break-all">{characterName} · {t(creating ? '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={cancel}
+      maskClosable={!creating && !draft} closable={!saving} keyboard={!saving}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
-      footer={creating ? <Space>
+      footer={draft ? <Space key="edit">
+        <Button disabled={saving} onClick={cancel}>{t('取消编辑')}</Button>
+        <Button type="primary" loading={saving} onClick={update}>{t('保存定妆照')}</Button>
+      </Space> : creating ? <Space key="create">
         <Button disabled={saving} onClick={cancel}>{t('取消新建')}</Button>
         <Button type="primary" loading={saving} onClick={save}>{t('保存定妆照')}</Button>
-      </Space> : <Button type="primary" disabled={!looks} onClick={() => {
-        setRequestId(crypto.randomUUID())
-        setCreating(true)
-      }}>{t('新建定妆照')}</Button>}>
+      </Space> : <Space key="browse" wrap>
+        <Button onClick={cancel}>{t('返回档案照')}</Button>
+        {selected && <Button onClick={() => setDraft({ name: selected.name,
+          ...Object.fromEntries(notes.map(([key]) => [key, selected[key]])),
+        })}>{t('编辑定妆照')}</Button>}
+        <Button type="primary" disabled={!looks} onClick={() => {
+          setRequestId(crypto.randomUUID())
+          setCreating(true)
+        }}>{t('新建定妆照')}</Button>
+      </Space>}>
       {error && <Alert type="error" message={error} />}
-      {creating ? <Space direction="vertical" className="w-full">
+      {draft ? <Space direction="vertical" className="w-full">
+        <label>{t('套名')}<Input value={draft.name ?? ''} disabled={saving} maxLength={255}
+          onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
+        {notes.map(([field, label]) => <label key={field}>{t(label)}
+          <Input.TextArea autoSize={{ minRows: 2, maxRows: 6 }} value={draft[field] ?? ''} maxLength={16000}
+            disabled={saving} onChange={e => setDraft({ ...draft, [field]: e.target.value })} />
+        </label>)}
+      </Space> : creating ? <Space direction="vertical" className="w-full">
         <label>{t('套名')}<Input value={name} disabled={saving} maxLength={255} onChange={e => setName(e.target.value)} /></label>
         <Radio.Group value={angle} disabled={saving} onChange={e => setAngle(e.target.value)}>
           {views.map(([value, label]) => <Radio key={value} value={value}>{t(label)}</Radio>)}
         </Radio.Group>
         <label>{t('上传图片')}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif"
           className="block max-w-full" disabled={saving} onChange={e => setFile(e.target.files?.[0])} /></label>
-      </Space> : !looks ? !error && <Spin /> : !looks.length ? t('暂无定妆照') : looks.map(look =>
-        <section key={look.id} className="mb-3">
-          <h3 className="break-all">{look.name}</h3>
-          {look.images.map(image => <Space key={image.id} wrap>
-            <Image width={90} alt={look.name} src={buildFileDownloadUrl(image.file_id)} />
+      </Space> : !looks ? !error && <Spin /> : !selected ? t('暂无定妆照') :
+        <section className="mb-3">
+          <div className="mb-3 flex flex-wrap gap-2">
+            {looks.map(look => <Button key={look.id} autoInsertSpace={false} aria-pressed={look.id === selected.id}
+              className="h-auto max-w-full whitespace-normal break-all"
+              type={look.id === selected.id ? 'primary' : 'default'}
+              onClick={() => setSelectedId(look.id)}>{look.name}</Button>)}
+          </div>
+          {selected.images.map(image => <Space key={image.id} wrap>
+            <Image width={90} alt={selected.name} src={buildFileDownloadUrl(image.file_id)} />
             {t(views.find(([value]) => value === image.view_angle)?.[1] ?? image.view_angle)}
             {image.source === 'upload' && <Tag>{t('上传')}</Tag>}
             {image.is_primary && <Tag>{t('主图')}</Tag>}
             {image.is_view_default && <Tag>{t('视角默认')}</Tag>}
           </Space>)}
-        </section>)}
+          <dl>{notes.map(([field, label]) => selected[field] && <div key={field} className="mt-2">
+            <dt className="font-medium">{t(label)}</dt>
+            <dd className="whitespace-pre-wrap break-all">{selected[field]}</dd>
+          </div>)}</dl>
+        </section>}
     </Modal>
   </>
 }

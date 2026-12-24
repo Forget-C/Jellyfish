@@ -4,7 +4,12 @@
 /* eslint-disable */
 import type { ApiResponse_CharacterLookRead_ } from '../models/ApiResponse_CharacterLookRead_';
 import type { ApiResponse_list_CharacterLookRead__ } from '../models/ApiResponse_list_CharacterLookRead__';
+import type { ApiResponse_UUID_ } from '../models/ApiResponse_UUID_';
 import type { Body_create_character_look } from '../models/Body_create_character_look';
+import type { Body_stage_character_look_upload } from '../models/Body_stage_character_look_upload';
+import type { CharacterLookPatch } from '../models/CharacterLookPatch';
+import type { ConfirmLookUploads } from '../models/ConfirmLookUploads';
+import type { LookUploadBatch } from '../models/LookUploadBatch';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -52,6 +57,116 @@ export class StudioCharacterLooksService {
             },
             formData: formData,
             mediaType: 'multipart/form-data',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Upload Image
+     * 上传一张待确认的造型图，返回与用户和角色绑定的回执。
+     * @returns ApiResponse_UUID_ Successful Response
+     * @throws ApiError
+     */
+    public static stageCharacterLookUpload({
+        characterId,
+        formData,
+    }: {
+        characterId: string,
+        formData: Body_stage_character_look_upload,
+    }): CancelablePromise<ApiResponse_UUID_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/uploads',
+            path: {
+                'character_id': characterId,
+            },
+            formData: formData,
+            mediaType: 'multipart/form-data',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Confirm Images
+     * 按用户确认的列表顺序发布已上传的造型图。
+     * @returns ApiResponse_CharacterLookRead_ Successful Response
+     * @throws ApiError
+     */
+    public static confirmCharacterLookUploads({
+        characterId,
+        requestBody,
+    }: {
+        characterId: string,
+        requestBody: ConfirmLookUploads,
+    }): CancelablePromise<ApiResponse_CharacterLookRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/confirm-uploads',
+            path: {
+                'character_id': characterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Append Images
+     * 向明确选定的已有套别补图，保留原有选择。
+     * @returns ApiResponse_CharacterLookRead_ Successful Response
+     * @throws ApiError
+     */
+    public static appendCharacterLookUploads({
+        characterId,
+        lookId,
+        requestBody,
+    }: {
+        characterId: string,
+        lookId: string,
+        requestBody: LookUploadBatch,
+    }): CancelablePromise<ApiResponse_CharacterLookRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/uploads',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Edit Look
+     * 局部更新当前角色指定套别的名称或造型说明。
+     * @returns ApiResponse_CharacterLookRead_ Successful Response
+     * @throws ApiError
+     */
+    public static updateCharacterLook({
+        characterId,
+        lookId,
+        requestBody,
+    }: {
+        characterId: string,
+        lookId: string,
+        requestBody: CharacterLookPatch,
+    }): CancelablePromise<ApiResponse_CharacterLookRead_> {
+        return __request(OpenAPI, {
+            method: 'PATCH',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

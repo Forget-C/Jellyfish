@@ -12,3 +12,15 @@
 - [ ] 单独改名并编辑工装的妆发、服装、普通配饰与其他要求。允许仅用文字，也能明确清空可选说明。未提交字段、已有图片、原始来源与另一套说明不变。
 - [ ] 分别追加淋湿、表情或临时伤妆说明，修改本身不新建、拆分或合并套别。由制作者决定是否另建一套，不据此变更故事阶段。
 - [ ] 切换不同角色或套别后核对当前编辑目标，慢到的上一套读取结果不得把名称、说明和图片显示在新目标上。
+
+## Comments
+
+第 08 票从 b1d87ef06 开始，实施 f58548c05，合入演员导入 394e36ef7 后在 073b59c6f 复验。局部证据不替代 41 同版验收。
+
+- 使用 Node 24.22.1、Chrome、MySQL 8.0.39、真实 Worker 和隔离媒体目录。前后端及 MySQL 端口 15108、18108、33108，按 01 约定逐轮新建 jellyfish_check_s05a08_ 前缀空库，设置 CANVAS_TEST_PYTHON 和 CANVAS_BROWSER_DATABASE_URL 后在 front 运行 `node tests/lookManagement.mysql.mjs`。
+- 第一次 PATCH 返回 404，增加按角色和套别局部更新后，晚宴单独保存说明成功。其他角色下访问同一套返回 404，空白或 null 套名和试图修改角色归属均为 422。PATCH 不接受图片和来源字段。同一角色一次读取套别，切换只改变当前标识。
+- 首次浏览器点到预览，无切换功能。补入口后双字套名被自动加空格，关闭按钮文字自动间隔。慢图测试曾在图片可见后才监听完成事件，改为先观察请求。合入后首轮保存已生效，重复点击已选套后未找到编辑按钮，直接核对选中状态与图片后仍复现。给浏览、新建、编辑的按钮组独立 React key 后再次编辑通过。
+- 同版复跑 04 的 `characterLooks.mysql.mjs`，临时替换为本票端口及目录前缀，建套、重放、原件保护、取消及 390×844 重开通过。未调用模型。
+- FastAPI TestClient 读取本树 /openapi.json 后运行 `pnpm --dir front run openapi:gen`，排除无关末尾空行。合入后 `pnpm --dir front run typecheck` 通过。隔离空库 `alembic upgrade head` 和 current、heads 确认唯一头 a18ef24b1670 接 c4a24d9d348b，未做存量升级。后端 `uv run pytest -q tests/test_asset_access_api.py tests/test_image_source_assets_api.py` 45 通过、1 跳过。`uv run pylint app` 仍报本票未改的 schemas/studio/projects.py:244 E1101 和 services/chapters/tasks.py:431 R0916。
+- 林渡工装 09526267-e451-4531-ac1f-399f5550f540 改名雨天工装，保留原图、上传来源、妆发和服装。第二次仅提交 props 清空及 requirements 追加微笑和临时伤妆。林渡晚宴 070339d1-16ff-4a2b-9de3-b351ae9a672d 和周青工装 7fed234e-bf75-4d16-906c-52c92e61abef 未改。角色重开后核对各自文件标识。Chrome 网络延迟 1200ms，切回工装后旧晚宴图片才返回 200，当前画面仍为工装及已保存要求。未注入独立套别元数据延迟，套间切换本身不发起元数据请求。未单独比对故事阶段，编辑只写当前套的文字。
+- 最终脚本复跑通过，明确断言弹窗所属角色，晚宴图片再次延迟返回 200。
