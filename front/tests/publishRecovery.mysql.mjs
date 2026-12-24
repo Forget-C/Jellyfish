@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
-const { api, studio, device, output, cleanup } = await storyRuntime({
-  env: { PORTRAIT_BROWSER_FIXTURE: '1' },
+const { api, studio, origin, device, output, cleanup } = await storyRuntime({
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' },
   prefix: 'jellyfish-s05a30-', port: 15130, apiPort: 18130,
 })
 try {
@@ -50,10 +50,33 @@ try {
   await stale(second, { is_primary: true })
   await stale(first, { file_id: await upload('purple') })
   const data = await preview()
+  await page.goto(origin + '/projects/' + project_id + '?tab=roles')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('林渡').click()
+  await button('进入资产库').click()
+  const name = page.getByLabel('副本名称')
+  await name.fill(data.name)
+  await page.getByAltText(/^入库图片 /).nth(2).waitFor()
+  const subject = ['default', 'admin']
+  await send(controls, { subject, read_only: true })
+  const denied = page.waitForResponse(response => response.url().endsWith('/publish-to-library'))
+  await button('确认入库').click()
+  assert.equal((await denied).status(), 403)
+  assert.equal(await name.inputValue(), data.name)
+  await send(controls, { subject: ['default', 'member'] })
+  assert.equal((await page.request.post(publish, { data })).status(), 403)
+  await send(controls, { subject })
+  assert.ok(!(await send(role)).library_copy_id)
   const before = await readdir(join(output, 'media'))
   await send(controls, { unavailable_media_key: 'files/' + second.file_id + '.png' })
-  const failure = await page.request.post(publish, { data })
+  const pending = page.waitForResponse(response => response.url().endsWith('/publish-to-library'))
+  await page.getByRole('button', { name: /确认入库/ }).click()
+  const failure = await pending
+  assert.deepEqual(failure.request().postDataJSON(), {
+    ...data, expected_profile_images: [...data.expected_profile_images].sort((a, b) => a.id - b.id),
+  })
   assert.equal(failure.status(), 503, await failure.text())
+  assert.equal(await name.inputValue(), data.name)
   await send(controls, { unavailable_media_key: null })
   assert.ok(!(await send(role)).library_copy_id)
   const orphan = (await readdir(join(output, 'media'))).filter(name => !before.includes(name))
@@ -85,6 +108,7 @@ try {
   assert.equal((await fresh.send(actor)).name, data.name)
   assert.deepEqual(await images(actor), result)
   assert.equal((await readdir(join(output, 'media'))).length, before.length + 4)
+  assert.deepEqual((await send(controls)).media_calls, [])
   console.log({ id, orphan, actor: saved.id, files: result.map(image => image.file_id) })
 } finally {
   await cleanup()
