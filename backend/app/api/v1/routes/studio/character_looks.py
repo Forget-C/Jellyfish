@@ -7,6 +7,9 @@ from fastapi import APIRouter, Depends, Form, UploadFile
 from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
 from app.models.types import AssetViewAngle
+from app.schemas.task import TaskCreatedRead
+from app.schemas.studio.character_looks import GenerateLook, PrepareLook
+from app.services.studio.look_generation import generation_looks, prepare_look, submit_look
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.character_looks import (
     CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookActorChoice, LookImageRead, LookUploadBatch,
@@ -20,10 +23,29 @@ router = APIRouter(prefix="/character/{character_id}/looks")
 
 @router.get("", operation_id="list_character_looks")
 async def read_looks(
-    character_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+    character_id: str, include_pending: bool = False, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[list[CharacterLookRead]]:
     """列出当前角色的定妆照和有效图片。"""
+    if include_pending:
+        return success_response(await generation_looks(db, character_id))
     return success_response(await list_looks(db, character_id))
+
+
+@router.post("/prepare", operation_id="prepare_character_look")
+async def prepare(
+    character_id: str, body: PrepareLook, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """保存待生成的套名，空套不进入选图列表。"""
+    return success_response(await prepare_look(db, character_id, body))
+
+
+@router.post("/{look_id}/tasks", operation_id="generate_character_look")
+async def generate(
+    character_id: str, look_id: str, body: GenerateLook,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """按当前角色、套别及角度发起生成。"""
+    return success_response(await submit_look(db, character_id, look_id, body))
 
 
 @router.post("", operation_id="create_character_look")

@@ -36,6 +36,8 @@ async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
         kind, identity = row.target_type, row.target_id
         if kind and kind.endswith("_image_slot"):
             kind, identity = kind.removesuffix("_image_slot"), row.target_parent_id
+            if kind == "character_look":
+                kind = "character"
         elif kind in _SCRIPT_TARGETS:
             if identity and ":" in identity:
                 prefix, identity = identity.split(":", 1)

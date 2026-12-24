@@ -155,6 +155,10 @@ class GenerationEntityGate:
             revision = await db.get(DirectingRevision, target.entity_id)
             exists = revision is not None and revision.kind == "prompt" and revision.confirmed_at is not None
         elif target.kind == GenerationTargetKind.asset_image_slot:
+            if target.look_angle:
+                from app.services.studio.look_generation import require_generation_look
+                await require_generation_look(db, target.entity_id, target.slot_id)
+                return
             exists = target.slot_id is not None and await self.lock_asset_slot(
                 db,
                 slot_id=target.slot_id,
@@ -201,6 +205,9 @@ class GenerationEntityGate:
             revision = await db.get(DirectingRevision, target.entity_id)
             return revision.version if revision else None
         if target.kind == GenerationTargetKind.asset_image_slot and target.slot_id:
+            if target.look_angle:
+                # 新成员只发布一次，由任务输出的终态及唯一成员 ID 保护。
+                return 1
             numeric_id = int(target.slot_id)
             spec = entity_spec(target.asset_type)
             row = await db.get(spec.image_model, numeric_id)

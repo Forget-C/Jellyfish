@@ -32,6 +32,9 @@ async def retire_asset_tasks(db, kind, asset_id, slot_id=None):
     if slot_id is not None:
         await TaskService(db).retire_targets(and_(slot, Task.target_id == str(slot_id)))
         return
+    if kind == "character":
+        slot = or_(slot, and_(Task.target_type == "character_look_image_slot",
+                              Task.input_snapshot["target_parent_id"].as_string() == asset_id))
     analysis = and_(Task.target_type.in_([key for key, value in ANALYSIS_TARGETS.items() if value == kind]),
                     Task.target_id == f"{kind}_image:{asset_id}")
     await TaskService(db).retire_targets(or_(slot, analysis))

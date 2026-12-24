@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.contracts.asset_prompts import AssetPromptReference
+from app.core.contracts.asset_prompts import AssetPromptOptions, AssetPromptReference
 from app.models.types import AssetViewAngle
 
 
@@ -62,8 +62,35 @@ class CharacterLookPatch(LookNotes):
         return value
 
 
+class PrepareLook(BaseModel):
+    """首次生成前保存独立套别。"""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    request_id: UUID
+    name: str = Field(min_length=1, max_length=255)
+
+
+class GenerateLook(AssetPromptOptions):
+    """从已保存套别重新渲染并提交一个视角。"""
+
+    request_id: UUID
+    model_id: str = Field(min_length=1)
+    view_angle: str = Field(pattern="^(FRONT|LEFT|TOP|BACK)$")
+
+
+class LookTaskRead(BaseModel):
+    """套别下可恢复的任务进度。"""
+
+    task_id: str
+    view_angle: AssetViewAngle
+    status: str
+    error: str | None = None
+
+
 class CharacterLookRead(LookNotes):
-    """只返回有可用图片的套别。"""
+    """管理视图可包含准备中的套别，此时 images 为空。"""
+
+    tasks: list[LookTaskRead] = Field(default_factory=list)
 
     id: str
     character_id: str

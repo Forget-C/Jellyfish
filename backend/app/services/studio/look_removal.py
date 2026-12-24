@@ -14,6 +14,11 @@ from app.services.studio.resource_references import require_no_saved_references
 async def _check_last_image(db: TenantAsyncSession, image: CharacterLookImage) -> None:
     """失去最后一张图会令套别不可用，先核对当前参考和活动任务。"""
     await require_no_saved_references(db, {"file_id": image.file_id}, label="最后一张图片")
+    if await db.scalar(select(Task.id).where(
+        Task.target_type == "character_look_image_slot", Task.target_id == image.look_id,
+        Task.target_removed.is_(False), Task.status.in_(["queued", "running"]),
+    ).limit(1)):
+        raise HTTPException(409, "定妆照仍在生成，请等待任务结束")
     for relation in (TaskInput, TaskOutput):
         active = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
             relation.file_id == image.file_id, Task.status.in_(["queued", "running"]),

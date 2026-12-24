@@ -42,9 +42,10 @@ async def _profile_file(db, role, source):
         return file.id
 
     look = await db.get(CharacterLook, source.look_id, with_for_update=True)
+    if not look or look.id != source.look_id or look.character_id != role.id:
+        raise HTTPException(404, "定妆照图片不存在")
     image = await db.get(CharacterLookImage, source.image_id, with_for_update=True)
-    if (not look or look.id != source.look_id or look.character_id != role.id
-            or not image or image.id != source.image_id or image.look_id != look.id or image.file_id != source.file_id):
+    if not image or image.id != source.image_id or image.look_id != look.id or image.file_id != source.file_id:
         raise HTTPException(404, "定妆照图片不存在")
     await require_look_file(db, source.file_id)
     return image.file_id

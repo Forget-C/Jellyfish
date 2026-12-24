@@ -1468,7 +1468,8 @@ async def lifespan(_app):
                 while control['media_hold']:
                     await asyncio.sleep(.02)
                 result = BytesIO()
-                Image.new('RGB', (64, 96), 'teal').save(result, 'PNG')
+                look = '雪夜' in json.loads(request.content).get('prompt', '')
+                Image.new('RGB', (72 if look else 64, 96), 'navy' if look else 'teal').save(result, 'PNG')
                 return httpx.Response(200, json={'data': [{'b64_json': b64encode(result.getvalue()).decode()}]})
             if storyboard_video_fixture and request.method == 'POST':
                 control['media_calls'].append({'path': request.url.path, 'body': json.loads(request.content)})
