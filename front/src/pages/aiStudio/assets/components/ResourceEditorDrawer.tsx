@@ -807,10 +807,10 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       {error && <Alert type="error" showIcon message={error} action={loadFailed && <Button onClick={() => setLoadRetry(value => value + 1)}>{uiText("重试读取对象")}</Button>} />}
       {fullDetail && page !== 'publish' ? detailBody : page === 'publish' ? <div className="resource-editor-fields"><h3>{uiText("进入资产库 · 独立副本")}</h3>
         <label>{uiText("副本名称")}<Input aria-label={uiText("副本名称")} maxLength={255} value={publishName} onChange={event => setPublishName(event.target.value)} /></label>
-        <p>{uiText("原项目对象保留，副本后续分别维护。将复制名称和全部有效图片，保留主图及各视角默认图，不复制基础设定或生成历史。")}</p>
-        {kind === 'character' && <Alert type="info" message={uiText("角色将转化为以图片为基础的演员；名称可改，基础设定不可编辑，图片可继续生成和管理。")} />}
-        {!busy && !images.some(image => image.file_id) && <Alert type="warning" message={uiText("请先添加或生成有效图片，再进入资产库。")} />}
-        <div className="resource-reference-grid">{images.filter(image => image.file_id).map(image => <div key={image.id}><Image src={buildFileDownloadUrl(image.file_id!)} alt={uiText("入库图片 {{id}}", { id: image.id })} />{image.view_angle}{image.is_primary && <Tag>{uiText("主图")}</Tag>}</div>)}</div>
+        {kind === 'character' ? <Alert type="info" message={uiText("将角色转为独立演员，只复制下列档案照并保留主图和各视角默认图。定妆照、角色设定、选角和生成记录留在项目中。")} />
+          : <p>{uiText("原项目对象保留，副本后续分别维护。将复制名称和全部有效图片，保留主图及各视角默认图，不复制基础设定或生成历史。")}</p>}
+        {!busy && !images.some(image => image.file_id) && <Alert type="warning" message={kind === 'character' ? uiText("请先补充有效档案照，再将角色转为演员。") : uiText("请先添加或生成有效图片，再进入资产库。")} />}
+        <div className="resource-reference-grid">{images.filter(image => image.file_id).map(image => <div key={image.id}><Image src={buildFileDownloadUrl(image.file_id!)} alt={uiText("入库图片 {{id}}", { id: image.id })} />{image.view_angle && angleLabel(image.view_angle)}{image.is_primary && <Tag>{uiText("主图")}</Tag>}{image.is_view_default && <Tag>{uiText("视角默认")}</Tag>}</div>)}</div>
       </div> : page === 'adopt' ? <div className="resource-editor-fields"><h3>{uiText("是否使用参考主体作为主图？")}</h3><p>{uiText("选择一张图片后将复制为当前对象的独立主图；当前已有图片继续保留。")}</p>
         <div className="resource-reference-grid">{subjectImages.map((reference, index) => <Button className="resource-reference-tile" key={`${reference.file_id}:${index}`} aria-pressed={adoptionIndex === index}
           onClick={() => setAdoptionIndex(index)}><Image preview={false} src={buildFileDownloadUrl(reference.file_id)} alt={uiText("参考主体图片 {{value1}}", { value1: index + 1 })} />{reference.view_angle ? angleLabel(reference.view_angle) : uiText("未标注视角（采用时归入正面）")} {uiText("· 图片")} {index + 1}</Button>)}</div>
