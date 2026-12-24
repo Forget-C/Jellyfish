@@ -29,7 +29,7 @@ async function checkOutline(scenario) {
   const items = scenario === '有意留白' ? [{ kind: '关键行动', text: '来者开门', events: [1] },
     { kind: '未决线索', text: '来者是谁？', events: [1] }] : []
   const summary = first + '。'
-  const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  const { api, studio, origin, device, browser, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-outline-', port: 25632, apiPort: 28632,
     env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
@@ -261,6 +261,7 @@ async function checkOutline(scenario) {
       await row.getByText(/镜片反映门外人影/).waitFor()
       await search.clear()
       await checkHistory({ fresh: await device(), url, path, studio, id, send, history, find, current, revised, records, raw, controls })
+      await checkConcurrentOutline({ browser, device, url, path, send, current, raw })
       const moved = await send(path, { raw_text: '\n' + raw }, 'PATCH')
       assert.equal(moved.understanding.outline.events[0].start, 1)
       const changed = await send(path, { raw_text: raw.replace('推门', '敲门') }, 'PATCH')
@@ -360,4 +361,82 @@ async function checkHistory({ fresh, url, path, studio, id, send, history, find,
   assert.deepEqual(await history(), [record, ...retained])
   assert.deepEqual(await send(project), projectBefore)
   assert.deepEqual(await send(shooting), preparation)
+}
+
+async function checkConcurrentOutline({ browser, device, url, path, send, current, raw }) {
+  const context = await browser.newContext()
+  context.setDefaultTimeout(15000)
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
+  const local = await context.newPage()
+  const remote = await device()
+  const action = (tab, name) => tab.getByRole('button', { name, exact: true })
+  const edit = async (tab, summary, clue) => {
+    await tab.goto(url)
+    await action(tab, /匿名来访 · 编辑章节/).click()
+    await action(tab, '故事理解').click()
+    await action(tab, '编辑大纲').click()
+    await tab.getByLabel('大纲概述', { exact: true }).fill(summary)
+    await tab.getByLabel('未决线索 2').fill(clue)
+  }
+  const save = async (tab, status) => {
+    const result = tab.waitForResponse(r => r.url().endsWith(new URL(path).pathname) && r.request().method() === 'PATCH')
+    await action(tab, '保存').click()
+    const response = await result
+    assert.equal(response.status(), status, await response.text())
+  }
+  await edit(local, '本机概述', '本机疑问')
+  await edit(remote, '异端概述', '异端疑问')
+  await remote.getByLabel('关键行动 1').fill('另一设备改过的行动')
+  await save(remote, 200)
+  await save(local, 409)
+  await local.getByText('查看差异', { exact: true }).click()
+  const outline = async name => JSON.parse(await local.getByRole('region', { name: '原文理解', exact: true })
+    .getByRole('textbox', { name, exact: true }).textContent()).outline
+  assert.equal((await outline('本地')).summary, '本机概述')
+  assert.equal((await outline('本地')).items[1].text, '本机疑问')
+  assert.equal((await outline('最新')).summary, '异端概述')
+  assert.equal((await outline('最新')).items[1].text, '异端疑问')
+  await action(local, '保留本地修改').click()
+  await save(local, 200)
+  const latest = await send(path)
+  assert.equal(latest.raw_text, raw)
+  assert.equal(latest.summary, '本机概述')
+  assert.equal(latest.understanding.outline.items[0].text, '另一设备改过的行动')
+  assert.equal(latest.understanding.outline.items[1].text, '本机疑问')
+  // 仅延迟发送，接管时查不到回执，接管后由真实服务完成旧请求。
+  const next = await local.context().newPage()
+  next.setDefaultTimeout(12000)
+  await next.goto(local.url())
+  await action(next, '接管编辑').waitFor()
+  await local.getByLabel('大纲概述', { exact: true }).fill(current.summary)
+  for (const [i, item] of current.understanding.outline.items.entries()) {
+    await local.getByLabel(item.kind + ' ' + (i + 1)).fill(item.text)
+  }
+  const release = Promise.withResolvers()
+  const started = local.waitForRequest(r => r.method() === 'PATCH')
+  await local.route('**' + new URL(path).pathname, async route => {
+    if (route.request().method() === 'PATCH') await release.promise
+    await route.continue()
+  })
+  const pending = save(local, 200)
+  const title = next.getByLabel('章节名称', { exact: true })
+  try {
+    await started
+    await action(next, '接管编辑').click()
+    await action(local, '接管编辑').waitFor()
+    await action(next, '核实保存结果').waitFor()
+    await title.fill('接管后继续写')
+    assert.equal(await action(local, /^(核实保存结果|保存)$/).isEnabled(), false)
+    assert.equal(await action(local, '放弃草稿').count(), 0)
+    await local.getByText(current.summary, { exact: true }).first().waitFor()
+  } finally {
+    release.resolve()
+  }
+  await pending
+  await next.reload()
+  assert.equal(await title.inputValue(), '接管后继续写')
+  assert.equal((await send(path)).summary, current.summary)
+  await save(next, 200)
+  assert.equal((await send(path)).title, '接管后继续写')
+  await send(path, { title: '匿名来访' }, 'PATCH')
 }

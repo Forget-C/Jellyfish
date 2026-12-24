@@ -1525,6 +1525,7 @@ function ChapterEditor({
           if (!active) return
           if (receipt.data) {
             original = receipt.data
+            setOutlineDraft(undefined)
             setRelationDrafts([])
             setRoleDraft(undefined)
             if (local.identityDraft) {
@@ -2211,6 +2212,22 @@ function ChapterEditor({
     } finally {
       setCheckingConflict(false)
     }
+    // 仅表述变化时，按已核对的最新依据提交本机改过的字段。出处或建议变化仍交给服务端拒绝。
+    const nextOutline: AutomaticReading['outline'] = latest.understanding?.outline
+    if (keep && !restore && !receipt && outlineDraft && outlineBasis && nextOutline) {
+      const sources = ({ items, ...outline }: NonNullable<AutomaticReading['outline']>) =>
+        JSON.stringify([{ ...outline, summary: undefined, manual: undefined },
+          ...items?.map(item => ({ ...item, text: undefined, manual: undefined })) ?? []])
+      if (sources(outlineBasis) === sources(nextOutline)) {
+        setOutlineBasis(nextOutline)
+        setOutlineDraft({
+          ...(outlineDraft.summary === outlineBasis.summary && !!outlineDraft.proposal === !!outlineBasis.proposal
+            ? nextOutline : outlineDraft),
+          items: outlineDraft.items?.map((item, i) => item.text === outlineBasis.items?.[i].text
+            && !!item.proposal === !!outlineBasis.items?.[i].proposal ? nextOutline.items![i] : item),
+        })
+      }
+    }
     if (discardAdjustment) {
       setRelationDrafts([])
       setRoleDraft(undefined)
@@ -2450,7 +2467,7 @@ function ChapterEditor({
               [uiText("补充解释"), explanations, conflict.source_explanations ?? [], base?.source_explanations ?? []],
               [uiText("故事身份"), comparedIdentities, conflict.source_identities ?? [], base?.source_identities ?? []],
               [uiText("选段分类"), classifications, conflict.source_classifications ?? [], base?.source_classifications ?? []],
-              [uiText("原文理解"), comparedReading, conflict.understanding, base?.understanding],
+              [uiText("原文理解"), outlineDraft ? { ...comparedReading, outline: outlineDraft } : comparedReading, conflict.understanding, base?.understanding],
               [uiText("人工决定"), comparedDecisions, conflict.manual_decisions, base?.manual_decisions],
             ] as const).map(([name, mine, theirs, original]) => {
               const display = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value ?? null, null, 2)
