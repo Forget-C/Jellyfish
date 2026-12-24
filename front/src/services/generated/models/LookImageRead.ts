@@ -15,4 +15,3 @@ export type LookImageRead = {
     is_primary: boolean;
     is_view_default: boolean;
 };
-

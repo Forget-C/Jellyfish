@@ -12,4 +12,3 @@ export type CharacterLookRead = {
     name: string;
     images: Array<LookImageRead>;
 };
-
