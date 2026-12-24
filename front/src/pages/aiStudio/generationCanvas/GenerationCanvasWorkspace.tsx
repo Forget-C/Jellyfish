@@ -297,7 +297,7 @@ function OwnedCanvasWorkspace({
               currentOutputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
               disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />
               {!uncreated && <CanvasFiles key={'files:' + document.id} canvasId={document.id} projectId={projectId} menuTrigger={menuTrigger}
-                savedRevision={current?.revision} publication={publication}
+                chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
                 onLocate={cardId => setCardLocation({ scope, cardId, serial: Date.now() })} />}
             </>
             return <>
