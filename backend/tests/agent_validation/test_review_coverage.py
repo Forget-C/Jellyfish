@@ -125,3 +125,37 @@ def test_unadopted_only_does_not_imply_completion():
     result = review_coverage(inputs, [Reading(start=16, excerpt=END, state='no_additions')], progress=progress)
     assert not result['complete']
     assert not result['usable']['relations']
+
+
+def test_first_batches_follow_source_order_and_preserve_missing_qualifier():
+    lines = ['司机停车。', '乘客可能不再佩戴徽章。', '车门突然锁死。']
+    raw = ''.join(lines)
+    source_rows = [dict(start=raw.index(line), end=raw.index(line) + len(line), excerpt=line) for line in lines]
+    inputs = AnalysisInput(raw_text=raw, authorized=[[0, len(raw)]], identities=[], explanations=[], decisions=[],
+                           classifications=[dict(row, category='剧情正文') for row in source_rows])
+    inputs.prior['events'] = [dict(source_rows[0], action='停车', nature='实际发生', story_time='当日',
+                                   layer='现实', audience='可见', is_fact=True)]
+    readings = [Reading(start=row['start'], excerpt=row['excerpt'], state='checked') for row in source_rows]
+    report = review_coverage(inputs, readings[::-1])
+    assert report == review_coverage(inputs, readings)
+    assert not report['body'].body_errors and not report['chapter_complete']
+    assert report['questions'] == [dict(start=raw.index('可能'), excerpt='可能不再', need='核对可能性'),
+                                   dict(start=raw.index(lines[-1]), excerpt=lines[-1], need='核实有无新增')]
+
+
+def test_two_deliveries_can_share_one_sentence_without_double_reading():
+    inputs = source()
+    shared = dict(start=0, end=len(LINE), excerpt=LINE, nature='实际发生', story_time='同日',
+                  layer='现实', audience='可见', is_fact=True)
+    readings = [Reading(start=0, excerpt=LINE, state='checked'),
+                Reading(start=len(LINE), excerpt=END, state='no_additions')]
+    inputs.prior['events'] = [
+        dict(shared, action=verb, participants=[dict(start=LINE.index(item), end=LINE.index(item) + len(item),
+                                                    excerpt=item, identity_id=item, name=item, role='被递交物')])
+        for item, verb in [('钥匙', '递给'), ('镜子', '交给')]]
+    result = review_coverage(inputs, readings)
+    assert result['chapter_complete'] and result['usable']['events'] == inputs.prior['events']
+    assert result['findings'] == [dict(start=len(LINE), excerpt=END, reason='无新增')]
+    duplicate = review_coverage(inputs, [*readings, readings[0]])
+    assert duplicate['body'].body_errors == [('duplicate', (0, len(LINE)))]
+    assert not duplicate['complete']
