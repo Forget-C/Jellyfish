@@ -22,3 +22,4 @@
 - 首次执行 uv 缓存权限受限，授权后复用主树虚拟环境执行 uv run --no-sync。首次合集参数化节点少写函数名未收集，修正后重跑。全量 pylint app 未过，既有 app/schemas/studio/projects.py:255 E1101 和 app/services/chapters/tasks.py:442 R0916，未修改上述文件。
 - 同版 11 项通过，test_review_progress、test_review_failures、test_review_reading、test_outline_request、test_semantic_review、test_fact_combinations[split]。覆盖取消前后真实章节重读、旧手写概述保留、中断后选段补交、独立归属判断缺失时目标未达成与反证保留。原分段试验中 [52,75) 新正文在第 3 请求实收，归属与代管分别核对，4 次实验不计入 3 次交付。
 - 另跑 test_story_stop 与 test_fact_resume 定向 10 项通过，36 项未选。重复判断或 A→B→A 停止，保留独立事件。F637 三次触限目标仍未完成，原历史 0/6 不变。外发未知或取消后拒绝重试，撤权、正文或人工身份变化后不继续发送。未在大纲更新中逐项打断验证反证变化、采用回执、并行累计竞争及重试余量，第二、三项留空。以上无真实账号、真实费用或模型自主语义质量结论。
+- a57caf183 合入集成 1cc210f99 后，6a53e41e8 重跑 test_review_progress 4 项通过。同步前 10 项中另含 8 次实验上限下的删除未决关系拒绝用例，不作正式 3 次预算证据。
