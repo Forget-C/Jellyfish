@@ -30,7 +30,7 @@ def _adopted_input_reasons(compiled):
 
 async def current_file_usage(db, canvas, file_ids):
     """Observe one saved document and the same effective media as run precheck."""
-    if not file_ids:
+    if file_ids is not None and not file_ids:
         return {}
     document = CanvasDocument.model_validate(canvas.document)
     context = CanvasOutputContext(document)
@@ -40,7 +40,7 @@ async def current_file_usage(db, canvas, file_ids):
     usage = defaultdict(lambda: defaultdict(set))
 
     def add(file_id, card_id, reason):
-        if file_id in file_ids:
+        if file_ids is None or file_id in file_ids:
             usage[file_id][card_id].add(reason)
 
     for card in document.cards:

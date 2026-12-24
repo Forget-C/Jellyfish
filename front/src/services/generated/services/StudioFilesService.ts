@@ -6,6 +6,7 @@ import type { ApiResponse_bool_ } from '../models/ApiResponse_bool_';
 import type { ApiResponse_dict_ } from '../models/ApiResponse_dict_';
 import type { ApiResponse_dict_str__str__ } from '../models/ApiResponse_dict_str__str__';
 import type { ApiResponse_FileDetailRead_ } from '../models/ApiResponse_FileDetailRead_';
+import type { ApiResponse_FilePositions_ } from '../models/ApiResponse_FilePositions_';
 import type { ApiResponse_FileRead_ } from '../models/ApiResponse_FileRead_';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_FileRead__ } from '../models/ApiResponse_PaginatedData_FileRead__';
@@ -29,6 +30,8 @@ export class StudioFilesService {
         pageSize = 10,
         projectId,
         fileType,
+        chapterId,
+        canvasId,
         chapterTitle,
     }: {
         /**
@@ -48,6 +51,14 @@ export class StudioFilesService {
          */
         fileType?: (FileType | null),
         /**
+         * 按章节身份筛选
+         */
+        chapterId?: (string | null),
+        /**
+         * 按画布身份筛选当前卡片与画布成果
+         */
+        canvasId?: (string | null),
+        /**
          * 章节标题（精确匹配，与 project_id 联用）
          */
         chapterTitle?: (string | null),
@@ -63,7 +74,31 @@ export class StudioFilesService {
                 'page_size': pageSize,
                 'project_id': projectId,
                 'file_type': fileType,
+                'chapter_id': chapterId,
+                'canvas_id': canvasId,
                 'chapter_title': chapterTitle,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * List File Positions
+     * 返回文件目录中可按身份筛选的项目、章节和画布。
+     * @returns ApiResponse_FilePositions_ Successful Response
+     * @throws ApiError
+     */
+    public static filePositions({
+        projectId,
+    }: {
+        projectId?: (string | null),
+    }): CancelablePromise<ApiResponse_FilePositions_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/files/filters/positions',
+            query: {
+                'project_id': projectId,
             },
             errors: {
                 422: `Validation Error`,

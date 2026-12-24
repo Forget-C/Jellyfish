@@ -157,6 +157,7 @@ async def list_files_by_scope_paginated(
     allow_order_fields: set[str] | None = None,
     default_order: str = "created_at",
     file_type: str | None = None,
+    position_ids: set[str] | None = None,
 ) -> tuple[list[FileItem], int]:
     """按项目及可选章节标题过滤文件（标题多命中时并集），去重后分页。"""
     allow_fields = allow_order_fields or {"name", "created_at", "updated_at"}
@@ -181,6 +182,8 @@ async def list_files_by_scope_paginated(
         .where(FileItem.delete_requested_at.is_(None), FileItem.deleted_at.is_(None), FileItem.is_project_cover.is_(False))
     )
     grouped = _apply_scope_filters(grouped)
+    if position_ids is not None:
+        grouped = grouped.where(FileItem.id.in_(position_ids))
     if file_type is not None:
         grouped = grouped.where(FileItem.type == file_type)
     if qn:

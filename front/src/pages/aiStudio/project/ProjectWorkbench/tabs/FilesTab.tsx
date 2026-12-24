@@ -39,7 +39,6 @@ export function FilesTab() {
   const [uploading, setUploading] = useState(false)
   const [uploadFailed, setUploadFailed] = useState(false)
   const [refresh, setRefresh] = useState(0)
-  const [chapterTitle, setChapterTitle] = useState<string | undefined>(undefined)
   const pageRoot = useRef<HTMLDivElement>(null)
   const sentinel = useRef<HTMLDivElement>(null)
   const [batchMode, setBatchMode] = useState(false)
@@ -57,7 +56,7 @@ export function FilesTab() {
     setBatchMode(false)
     const panel = pageRoot.current?.closest('.project-workbench-content')
     if (panel) panel.scrollTop = 0
-  }, projectId, chapterTitle, refresh)
+  }, projectId, refresh)
   const { files, busy: filesLoading, more: hasMore, filtered, load: loadFiles } = data
   const error = data.error ? uiText("读取项目文件失败，请重试") : ''
   const viewport = useFileViewport(pageRoot, files.length)
@@ -89,7 +88,6 @@ export function FilesTab() {
       await pending
       if (pending.isCancelled) return
       setFilters({})
-      setChapterTitle(undefined)
       setRefresh(value => value + 1)
     } catch {
       if (!pending.isCancelled) setUploadFailed(true)
@@ -139,9 +137,14 @@ export function FilesTab() {
         <div className="project-content-toolbar-leading">
           <h1 className="app-page-title">{uiText("项目文件")}</h1>
           <Select className="project-files-filter" aria-label={uiText("按章节筛选文件")} allowClear placeholder={uiText("全部章节")} style={{ width: 200, maxWidth: '100%' }}
-            value={chapterTitle} options={chapters.map(c => ({ value: c.title, label: uiText("{{title}}（第{{index}}章）", { title: c.title, index: c.index }) }))}
-            onChange={value => { setChapterTitle(value ?? undefined) }} loading={chaptersLoading} />
-          <FileFilters value={filters} tags={data.tags} onChange={setFilters} />
+            value={filters.chapterTitle} options={[...new Set(chapters.map(c => c.title))].map(title => {
+              const matches = chapters.filter(c => c.title === title)
+              return { value: title, label: matches.length === 1
+                ? uiText("{{title}}（第{{index}}章）", { title, index: matches[0].index })
+                : uiText("{{title}}（全部同名章节）", { title }) }
+            })}
+            onChange={value => { setFilters({ ...filters, chapterTitle: value, chapterId: undefined, canvasId: undefined }) }} loading={chaptersLoading} />
+          <FileFilters projectId={projectId} value={filters} tags={data.tags} onChange={setFilters} />
         </div>
         <Space wrap>
           <input hidden type="file" ref={uploadInput} accept="image/*,video/*,audio/*" onChange={event => {

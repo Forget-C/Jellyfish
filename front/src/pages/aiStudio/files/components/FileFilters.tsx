@@ -1,10 +1,12 @@
+import { FilePositionFilter } from './FilePositionFilter'
 import { Button, Input, Select } from 'antd'
 import { useUiText } from '../../../../uiText'
 import type { FileType } from '../../../../services/generated'
 
-export type FileFiltersValue = { search?: string; query?: string; tag?: string; fileType?: FileType }
+export type FileFiltersValue = { search?: string; query?: string; tag?: string; fileType?: FileType; projectId?: string; chapterTitle?: string; chapterId?: string; canvasId?: string }
 
-export function FileFilters({ value, tags, onChange }: {
+export function FileFilters({ value, tags, onChange, projectId }: {
+  projectId?: string
   value: FileFiltersValue
   tags: string[]
   onChange: (filters: FileFiltersValue) => void
@@ -26,6 +28,7 @@ export function FileFilters({ value, tags, onChange }: {
     <Select<FileType> aria-label={uiText("按类型筛选")} placeholder={uiText("按类型筛选")}
       style={{ width: 120 }} allowClear value={value.fileType} onChange={fileType => onChange({ ...value, fileType })}
       options={[{ value: 'image', label: uiText("图片") }, { value: 'video', label: uiText("视频") }, { value: 'audio', label: uiText("音频") }]} />
-    {(value.query || value.tag || value.fileType) && <Button onClick={() => onChange({})}>{uiText("清除筛选")}</Button>}
+    {import.meta.env.VITE_USE_MOCK !== 'true' && <FilePositionFilter value={value} onChange={onChange} projectId={projectId} />}
+    {(value.query || value.tag || value.fileType || value.projectId || value.chapterTitle || value.chapterId || value.canvasId) && <Button onClick={() => onChange({})}>{uiText("清除筛选")}</Button>}
   </>
 }
