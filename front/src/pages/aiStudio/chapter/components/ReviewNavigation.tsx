@@ -272,11 +272,26 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
       && row.subject.excerpt === anchor.excerpt && !row.subject.needs_review)
     const reference = matching.length === 1 ? matching[0] : undefined
     const candidates = clue?.candidates.map(id => names.find(row => row.id === id)?.name ?? uiText('身份失效'))
-    const retained = (reading.events ?? []).filter(event => !event.needs_review && !event.judgments?.event?.pending_review && event.start === subject.start
+    const evidence: Citation[] = [...reference?.evidence ?? []]
+    const retained = (reading.events ?? []).filter(event => valid(event) && !event.reference_issue && !event.judgments?.event?.pending_review && event.start === subject.start
       && event.end === subject.end && event.excerpt === subject.excerpt).map(event => {
       const transfer = event.judgments?.transfer?.pending_review ? undefined : event.transfer
       const holding = transfer && event.outcome && !event.outcome.needs_review
         ? [name(transfer.item), name(transfer.ended) + uiText('结束持有'), name(transfer.started) + uiText('开始持有')] : []
+      // 只说明两端的使用限制。不得据参与者推定交接完成或替待辨物件选择身份。
+      if (need === '行动' && !event.transfer && event.nature === '实际发生' && event.layer === '现实'
+        && event.outcome && valid(event.outcome) && valid(anchor)) {
+        const byRole = (role: string) => event.participants.filter(p => p.role === role || p.additional_roles?.includes(role))
+        const [giver, otherGiver] = byRole('递交者')
+        const [recipient, otherRecipient] = byRole('接收方')
+        if (!byRole('被递交物').length && giver && recipient && !otherGiver && !otherRecipient
+          && giver.identity_id && recipient.identity_id && valid(giver) && valid(recipient) && !giver.reference_issue && !recipient.reference_issue
+          && giver.identity_id !== recipient.identity_id) {
+          holding.push(uiText('物件或交接结果未核实，两端共同暂缓'), giver.name + uiText('结束持有'),
+            recipient.name + uiText('开始持有'))
+          evidence.push(anchor, giver, recipient, event.outcome)
+        }
+      }
       return [uiText('仍可使用'), event.action, ...holding].join(' · ')
     })
     const action = status === '有意留白' ? '保留留白，无需补猜'
@@ -289,7 +304,7 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
         after: [uiText(status), candidates?.length && uiText('候选') + ' · ' + candidates.join('、'),
           clue?.counter && uiText('反证') + ' · ' + clue.counter].filter(Boolean).join(' · ') },
       notes: reference?.notes, suggestion: [uiText(action), ...retained].join(' · '),
-      evidence: reference?.evidence, identityAnchor: anchor })
+      evidence, identityAnchor: anchor })
   }
   const groupsByRelation = new Map<ChapterRelation, ChapterRelation[]>()
   for (const group of groupEvidence(reading.relations ?? [])) {

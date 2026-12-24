@@ -104,6 +104,13 @@ try {
   const detail = page.getByRole('region', { name: '当前疑问' }).locator('details[open]')
   assert.match(await detail.innerText(), /仍可使用.*递给/)
   assert.match(await detail.innerText(), /左镜.*林渡结束持有.*阿旧开始持有/)
+  await button('剧情事实').click()
+  await button(/待核对 · .* · 那副镜/).click()
+  assert.match(await detail.innerText(), /仍可使用.*递给/)
+  assert.match(await detail.innerText(), /共同暂缓.*阿旧结束持有.*林渡开始持有/)
+  for (const word of ['那副镜', '阿旧', '林渡', '递给林渡']) {
+    assert.equal(await detail.getByRole('button', { name: word, exact: true }).count(), 1)
+  }
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   await open()
@@ -134,6 +141,26 @@ try {
   assert.deepEqual(understanding.events, first.events)
   assert.deepEqual(understanding.fact_waits, first.fact_waits)
   assert.ok(!understanding.relations?.length)
+  const form = page.getByText('处理交接', { exact: true }).locator('..')
+  await form.locator('summary').click()
+  await form.getByLabel('处理方式').selectOption('暂缓')
+  const reason = '需再查接收结果'
+  await form.getByLabel('决定理由').fill(reason)
+  assert.match(await form.innerText(), /林渡结束持有.*阿旧开始持有/)
+  await form.getByText('采用本章决定').click()
+  assert.deepEqual((await send(chapter)).understanding.events, first.events)
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  const paused = (await send(chapter)).understanding
+  assert.deepEqual(paused.events[0].judgments, { transfer: { action: '暂缓', reason, pending_review: true } })
+  assert.deepEqual(paused.events.slice(1), first.events.slice(1))
+  assert.deepEqual(paused.fact_waits, first.fact_waits)
+  await open()
+  await button('剧情事实').click()
+  assert.equal(await button('暂缓 · 左镜 · 林渡结束持有 · 阿旧开始持有').count(), 1)
+  await button('待核对 · 关系 · 他').click()
+  assert.match(await detail.innerText(), /仍可使用.*递给/)
+  assert.doesNotMatch(await detail.innerText(), /开始持有/)
 } finally {
   await cleanup()
 }
