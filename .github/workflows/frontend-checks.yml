@@ -27,7 +27,7 @@ jobs:
         with:
           node-version-file: front/.node-version
       - name: Enable pnpm
-        run: npm install --global pnpm@9.15.9
+        run: npm install --global pnpm@10.34.10
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
       - name: Lint regression guard
@@ -51,7 +51,7 @@ jobs:
         with:
           node-version-file: front/.node-version
       - name: Enable pnpm
-        run: npm install --global pnpm@9.15.9
+        run: npm install --global pnpm@10.34.10
       - name: Install frontend dependencies
         run: pnpm --dir front install --frozen-lockfile
       - uses: astral-sh/setup-uv@v5

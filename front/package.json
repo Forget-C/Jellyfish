@@ -2,7 +2,14 @@
   "name": "jellyfish-frontend",
   "private": true,
   "version": "0.1.0",
-  "packageManager": "pnpm@9.15.9",
+  "packageManager": "pnpm@10.34.10",
+  "pnpm": {
+    "packageExtensions": {
+      "@antv/component@2.1.12": {
+        "dependencies": { "tslib": "^2.0.0" }
+      }
+    }
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
