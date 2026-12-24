@@ -1,18 +1,23 @@
 import { useTranslation } from 'react-i18next'
-import { Button } from 'antd'
+import { useState } from 'react'
+import { Button, Input } from 'antd'
 import type { SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { evidenceButtonStyle } from './ChapterStoryFacts'
 import type { AutomaticReading } from './ReferenceReader'
 
 /** 展开一项时只读当次所引事实，原文定位复用编辑器的选区恢复。 */
-export function ChapterOutline({ reading, identities, locate }: {
+export function ChapterOutline({ reading, identities, locate, draft, disabled, onEdit }: {
+  draft?: AutomaticReading['outline']
+  disabled: boolean
+  onEdit: (next: NonNullable<AutomaticReading['outline']>) => void
   reading: AutomaticReading; identities: SourceIdentity[]; locate: (row: SourceSpan) => void
 }) {
   const uiText = useUiText()
   const english = useTranslation().i18n.language.startsWith('en')
   const people = [...identities, ...(reading.identity_reading?.identities ?? [])]
-  const outline = reading.outline
+  const [editing, setEditing] = useState(false)
+  const outline = draft ?? reading.outline
   if (!outline) return null
   const source = (row: SourceSpan, label: string) =>
     <Button type="link" style={evidenceButtonStyle} onClick={() => locate(row)}>{label}</Button>
@@ -45,11 +50,22 @@ export function ChapterOutline({ reading, identities, locate }: {
     </div>
   })
   return <section>
-    <p>{outline.summary}</p>
+    <Button disabled={disabled} onClick={() => setEditing(!editing)}>
+      {uiText(editing ? '预览大纲' : '编辑大纲')}
+    </Button>
+    {(draft || editing) && <p>{uiText('编辑仅改变大纲表述。要修改设定，请通过下方依据核对原文或剧情事实。')}</p>}
+    <small>{uiText(outline.manual ? '人工编辑' : '自动生成')}</small>
+    {editing ? <Input.TextArea aria-label={uiText('大纲概述')} autoSize disabled={disabled}
+      value={outline.summary} onChange={e => onEdit({ ...outline, summary: e.target.value, manual: true })} />
+      : <p>{outline.summary}</p>}
     {events(outline.events)}
     {relations(outline.relations)}
     {outline.items?.map((item, i) => <div key={i}>
-      <strong>{uiText(item.kind)}</strong> <span>{item.text}</span>
+      <strong>{uiText(item.kind)}</strong> <small>{uiText(item.manual ? '人工编辑' : '自动生成')}</small>
+      {editing ? <Input.TextArea aria-label={uiText(item.kind) + ' ' + (i + 1)} autoSize disabled={disabled}
+        value={item.text} onChange={e => onEdit({ ...outline, items: outline.items?.map((row, index) =>
+          index === i ? { ...row, text: e.target.value, manual: true } : row) })} />
+        : <span>{item.text}</span>}
       {events(item.events)}
       {relations(item.relations)}
     </div>)}
