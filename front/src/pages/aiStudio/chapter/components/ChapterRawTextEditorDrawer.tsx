@@ -2,9 +2,12 @@ import {
   readChapterDraft, legacyNewDrafts, canResumeDraft, legacyChapter, hasLegacyChapter,
   adoptSimplification, adoptChapterDraft, independentChanges, damagedText, type DraftReadIssue,
 } from './chapterDraft'
+import { FactScope, factModes } from './FactScope'
 import { readWorkDraft, removeWorkDraft, workDraftKeys, workDraftPrefix, writeWorkDraft } from '../../../../store/workDraft'
 import { loadCurrentUser, useCurrentUser, useIdentityStore } from '../../../../store/useCurrentUser'
 import { useTranslation } from 'react-i18next'
+import type { UnsubmittedReasons } from './RelationDecision'
+import type { FactReceipt } from './ChapterStoryFacts'
 import { reviewIndex } from './ReviewNavigation'
 import { undoReferenceBatch } from './ReferenceDecision'
 import type { ClassificationReceipt } from './ClassificationProgress'
@@ -101,6 +104,7 @@ export type LocalChapter = {
   fromIdea?: boolean
   understanding?: boolean
   pane?: EditorPane
+  relationDrafts?: NonNullable<ChapterCreate['relation_decisions']>
   identityDraft?: IdentityDraft
   draftReading?: DraftReading
   analysisId?: string
@@ -190,6 +194,7 @@ type ChapterEditorProps = {
   sourceTask?: string
   projectId: string
   onSaved?: (next: { title?: string; rawText?: string; condensedText?: string }) => void
+  onReadDenied?: () => void
   onReviewCanvases?: () => void
   onCreate?: (chapter: ChapterRead, enter: boolean, continued: boolean) => void
 }
@@ -281,6 +286,7 @@ type ChapterWindowProps = IdentifiedProps & { draftKey: string; setDraftKey: (ke
 
 /** 复用画布的浏览器锁交接协议。拿到锁后重新读取暂存和正式章节，避免把只读快照写回。 */
 function ChapterWindow(props: ChapterWindowProps) {
+  const [unsubmitted, updateReasons] = useState<UnsubmittedReasons>(() => new Map())
   const [takeoverReceipt, setTakeoverReceipt] = useState<CreationReceipt>()
   const { prefix, projectId, chapterId, draftKey } = props
   const verifyTakeover = useCallback(async () => {
@@ -302,7 +308,7 @@ function ChapterWindow(props: ChapterWindowProps) {
   const ownership = useCanvasEditOwnership(draftKey, verifyTakeover)
   if (ownership.state === 'checking') return null
   return <DraftRecovery key={String(ownership.state === 'editing')} {...props} ownership={ownership}>
-    <ChapterEditor {...props} ownership={ownership} takeoverReceipt={takeoverReceipt} />
+    <ChapterEditor unsubmitted={unsubmitted} updateReasons={updateReasons} {...props} ownership={ownership} takeoverReceipt={takeoverReceipt} />
   </DraftRecovery>
 }
 
@@ -373,9 +379,12 @@ function DraftRecovery({ draftKey, ownership, onClose, children, chapterId, proj
 }
 
 function ChapterEditor({
-  open, onClose, chapterId, projectId, sourceTask, onSaved, onCreate, onReviewCanvases,
-  prefix, instance, simplifySessionKey, draftKey, setDraftKey, ownership, takeoverReceipt,
-}: ChapterWindowProps & { ownership: CanvasEditOwnership; takeoverReceipt?: CreationReceipt }) {
+  open, onClose, chapterId, projectId, sourceTask, onSaved, onCreate, onReviewCanvases, onReadDenied,
+  prefix, instance, simplifySessionKey, draftKey, setDraftKey, ownership, takeoverReceipt, unsubmitted, updateReasons,
+}: ChapterWindowProps & { ownership: CanvasEditOwnership; takeoverReceipt?: CreationReceipt; unsubmitted: UnsubmittedReasons; updateReasons: (next: UnsubmittedReasons) => void }) {
+  // 尚未采用的理由仅在本窗口保留，不进入暂存或正式记录。
+  const hasReasons = unsubmitted.size > 0
+  const [heldReasons] = useState(() => ownership.editable ? [] : [...unsubmitted.entries()])
   const uiText = useUiText()
   const creating = !!onCreate
   const [{ local, available, warning }] = useState(() => {
@@ -404,13 +413,14 @@ function ChapterEditor({
   const saveFeedback = useRef<HTMLDivElement>(null)
   const historyTrigger = useRef<HTMLButtonElement>(null)
   const [loading, setLoading] = useState(!!chapterId || !!local?.analysisId)
+  const [relationDrafts, setRelationDrafts] = useState(local?.relationDrafts ?? [])
   const [identityDraft, setIdentityDraft] = useState(local?.identityDraft)
   const [pending, setPending] = useState(local?.pending)
   const [saving, setSaving] = useState(false)
   const [extracting, setExtracting] = useState(false)
   const [checkingConsistency, setCheckingConsistency] = useState(false)
   const [optimizingScript, setOptimizingScript] = useState(false)
-  const [restore, setRestore] = useState(local?.restore)
+  const [restore, setRestore] = useState<ChapterRecord>()
   const [records, setRecords] = useState<ChapterRecord[]>()
   const [recordId, setRecordId] = useState<number>()
   const selected = records?.find(item => item.id === recordId)
@@ -433,9 +443,14 @@ function ChapterEditor({
         if (recordId !== undefined && !data?.some(item => item.id === recordId)) setHistoryError(true)
         else setRecords(data ?? [])
       })
-      .catch(() => { if (active) setHistoryError(true) })
+      .catch(error => {
+        if (!active) return
+        // 读取历史与正文共享本章读取权。拒绝后不可退回旧快照，网络错误仍允许重查。
+        if (onReadDenied && error instanceof ApiError && [401, 403, 404].includes(error.status)) onReadDenied()
+        else setHistoryError(true)
+      })
     return () => { active = false }
-  }, [historyOpen, chapterId, recordId])
+  }, [historyOpen, chapterId, recordId, onReadDenied])
   const [simplifyOpen, setSimplifyOpen] = useState(false)
   const [readingSimplify, setReadingSimplify] = useState(false)
   const [simplifyResult, setSimplifyResult] = useState<{ source?: string; summary?: string } | undefined>(creating && local?.condensed ? {} : undefined)
@@ -534,11 +549,14 @@ function ChapterEditor({
       observer.disconnect()
     }
   }, [drawerBody, textFields, pane, understanding, fromIdea])
+  const rawReadingTop = useRef(0)
   const readingPositions = useRef<Partial<Record<EditorPane, number>>>({})
   const pendingScroll = useRef<number>()
   const switchPane = (nextPane: EditorPane) => {
     const compact = layout.current && getComputedStyle(layout.current).getPropertyValue('--chapter-editor-compact').trim() === '1'
     if (drawerBody && compact && pane !== nextPane) {
+      // 窄屏结果页会隐藏正文，此时读取 textarea.scrollTop 只能得到零。
+      if (pane === 'body') rawReadingTop.current = rawInput.current?.resizableTextArea?.textArea?.scrollTop ?? 0
       readingPositions.current[pane] = drawerBody.scrollTop
       pendingScroll.current = readingPositions.current[nextPane] ?? 0
     }
@@ -623,7 +641,8 @@ function ChapterEditor({
     const trigger = document.activeElement
     const results = layout.current?.querySelector<HTMLElement>('.chapter-classifications')
     const top = results?.scrollTop
-    const { selectionStart, selectionEnd, selectionDirection, scrollTop } = input
+    const { selectionStart, selectionEnd, selectionDirection } = input
+    const scrollTop = input.clientHeight ? input.scrollTop : rawReadingTop.current
     setReturnPoint({ raw: rawText, pane, restore: () => {
       input.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
       input.scrollTop = scrollTop
@@ -738,7 +757,7 @@ function ChapterEditor({
   // 一次编辑只保留最后一项操作，暂存只写入当前结果。
   const [undoChange, setUndoChange] = useState<
     | { kind: 'references'; raw: string; before: SourceIdentity[]; after: SourceIdentity[] }
-    | { kind: 'classification' | 'analysis'; raw: string; before: SourceClassification[]; after: SourceClassification[] }
+    | { kind: 'classification' | 'analysis'; facts?: { taskId: string; requestId: string }; raw: string; before: SourceClassification[]; after: SourceClassification[] }
   >()
   const [savedIdentities, setSavedIdentities] = useState<SourceIdentity[]>([])
   const [savedClassifications, setSavedClassifications] = useState<SourceClassification[]>([])
@@ -957,7 +976,7 @@ function ChapterEditor({
     }
     return { task_id: draftReading.completed, draft_id: draftReading.id }
   }, [draftReading, analysisSource, identities])
-  const [progress, setProgress] = useState<{ raw: string; rows: SourceClassification[]; report?: ClassificationReceipt }>()
+  const [progress, setProgress] = useState<{ raw: string; rows: SourceClassification[]; report?: ClassificationReceipt; facts?: FactReceipt }>()
   const [lastFormalAnalysis, setLastFormalAnalysis] = useState<string>()
   const [analysisId, setAnalysisId] = useState(local?.analysisId)
   const [oldAnalysis, setOldAnalysis] = useState<AutomaticReading & { classifications: SourceClassification[] }>()
@@ -978,7 +997,11 @@ function ChapterEditor({
           onFailed: reason => { setAnalysisId(undefined); message.error(reason) },
           onReadError: () => { message.error(uiText('读取原文分析失败')) },
           onSucceeded: async result => {
-            const reading = result as AutomaticReading & { classification_progress?: ClassificationReceipt; draft_id?: string; project_id?: string; chapter_id?: string; applied: boolean; classifications: SourceClassification[] }
+            const reading = result as AutomaticReading & FactReceipt & {
+              classification_progress?: ClassificationReceipt; project_id?: string; chapter_id?: string
+              applied: boolean; classifications: SourceClassification[]
+            }
+            const facts = 'fact_target' in reading ? reading : undefined
             if (reading.draft_id) {
               const [, raw, , items, notes, mentions] = JSON.parse(currentText.current)
               const active = currentReading.current.draftReading
@@ -989,11 +1012,11 @@ function ChapterEditor({
                 return
               }
               setUndoChange({ kind: 'analysis', raw, before: items, after: reading.classifications })
-              setProgress({ raw, rows: reading.classifications, report: reading.classification_progress })
+              setProgress({ raw, rows: reading.classifications, report: reading.classification_progress, facts })
               setClassifications(reading.classifications)
               setDraftReading({ referenceTask: 'reference_progress' in reading, reading: { source_mentions: reading.source_mentions, mention_issues: reading.mention_issues,
                 identity_reading: reading.identity_reading, mentions: reading.mentions, references: reading.references,
-                summaries: reading.summaries, events: reading.events, features: reading.features }, id: reading.draft_id, completed: taskId,
+                relations: reading.relations, fact_waits: reading.fact_waits, summaries: reading.summaries, events: reading.events, features: reading.features }, id: reading.draft_id, completed: taskId,
                 source: JSON.stringify([raw, reading.classifications, notes, mentions]) })
               setAnalysisId(undefined)
               return
@@ -1002,6 +1025,11 @@ function ChapterEditor({
             const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
             if (!data || !mounted.current) return
             const [, raw, , items, notes, mentions] = JSON.parse(currentText.current)
+            if (facts?.unchanged && data.basis_version === base?.basis_version) {
+              setProgress({ raw, rows: classifications, facts })
+              setAnalysisId(undefined)
+              return
+            }
             if (!reading.applied || !data.understanding_unsaved || !sameAnalysisSource(base, data)) {
               setOldAnalysis(reading)
               if (data.basis_version !== base?.basis_version) setConflict(data)
@@ -1014,8 +1042,9 @@ function ChapterEditor({
               setOldAnalysis(reading)
               return
             }
-            setProgress({ raw, rows: data.source_classifications ?? [], report: reading.classification_progress })
-            setUndoChange({ kind: 'analysis', raw, before: items, after: data.source_classifications ?? [] })
+            setProgress({ raw, rows: data.source_classifications ?? [], report: reading.classification_progress, facts })
+            setUndoChange({ kind: 'analysis', raw, before: items, after: data.source_classifications ?? [],
+              facts: facts && { taskId, requestId: crypto.randomUUID() } })
             setClassifications(data.source_classifications ?? [])
             setAnalysisId(undefined)
           },
@@ -1029,7 +1058,7 @@ function ChapterEditor({
   const admission = useToolAdmission()
   const confirmAnalysisModel = useModelConfirmation()
   const [analysisSuggestion, setAnalysisSuggestion] = useState(local?.analysisSuggestion ?? '')
-  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans'>
+  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans' | 'fact_target'>
   const [reviewAnalysis, setReviewAnalysis] = useState<AnalysisOptions>()
   const submitAnalysis = (options: AnalysisOptions = {}) => {
     // 无法仅凭文字判断建议是否冲突。先让创作者对照已有决定，再授权实际请求。
@@ -1093,7 +1122,9 @@ function ChapterEditor({
       setAnalysisId(data?.task_id)
       analysis.trackTaskData(data)
     } catch (error) {
-      message.error(apiErrorMessage(error))
+      message.error(options.scope === 'story_facts' && error instanceof ApiError && error.status === 403
+        ? uiText('无权发起本次分析。仍可查看本机输入，保存需有编辑权限。')
+        : apiErrorMessage(error))
     } finally {
       setSubmittingAnalysis(false)
     }
@@ -1423,6 +1454,13 @@ function ChapterEditor({
           setCondensedText(local?.condensed ?? nextCondensed)
           setSimplifyResult((local?.condensed ?? nextCondensed) ? {} : undefined)
         }
+        // 旧暂存只提供历史编号和用户输入，判断及其出处须按当前权限重新取回。
+        if (local?.restore) {
+          const { data: record } = await StudioChaptersService.chapterHistoryDraft({ chapterId, projectId, recordId: local.restore.id })
+          if (!active) return
+          if (!record) throw new Error(uiText('章节保存记录不存在'))
+          setRestore(record)
+        }
         const tracked = await resume()
         const running = tracked ?? await loadActiveRelationTask('chapter_analysis', chapterId)
         if (!active) return
@@ -1439,6 +1477,7 @@ function ChapterEditor({
           if (!active) return
           if (receipt.data) {
             original = receipt.data
+            setRelationDrafts([])
             setRoleDraft(undefined)
             if (local.identityDraft) {
               setIdentityDraft(undefined)
@@ -1739,7 +1778,7 @@ function ChapterEditor({
   })
 
   const currentText = useRef('')
-  const input = JSON.stringify([chapterTitle, rawText, condensedText, classifications, explanations, identities, identityDraft?.change, roleDraft])
+  const input = JSON.stringify([chapterTitle, rawText, condensedText, classifications, explanations, identities, identityDraft?.change, roleDraft, relationDrafts])
   useLayoutEffect(() => { currentText.current = input }, [input])
 
   const readLatest = useCallback(async (id: string) => {
@@ -1750,6 +1789,7 @@ function ChapterEditor({
 
   const createChapter = useCallback(async (enter: boolean, recovering = false): Promise<boolean> => {
     if (!canWrite() || !onCreate || actionsLoading || analysisBusy) return false
+    if (hasReasons) { setSaveError(uiText('决定理由尚未采用，请先采用或清空。')); return false }
     if (!pending && !chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
     if (recovering && !pending) return false
     setSaving(true); setSaveError('')
@@ -1776,6 +1816,7 @@ function ChapterEditor({
           ...(identities.length ? { source_identities: identities } : {}),
           role_changes: roleDraft?.changes,
           identity_changes: identityDraft && [identityDraft.change],
+          relation_decisions: relationDrafts.length ? relationDrafts : undefined,
           draft_analysis: receipt,
           ...(receipt || classifications.length ? { source_classifications: classifications } : {}),
           id, project_id: projectId, project_instance_id: instance, index: request.index, request_id: request.requestId, summary: '', status: 'draft',
@@ -1832,8 +1873,8 @@ function ChapterEditor({
     } finally {
       setSaving(false)
     }
-  }, [actionsLoading, analysisBusy, canWrite, chapterTitle, classifications, condensedText, draftKey,
-    explanations, identities, roleDraft, identityDraft, input, onCreate, pending, prefix, projectId, rawText,
+  }, [hasReasons, actionsLoading, analysisBusy, canWrite, chapterTitle, classifications, condensedText, draftKey,
+    explanations, identities, roleDraft, identityDraft, relationDrafts, input, onCreate, pending, prefix, projectId, rawText,
     instance, readLatest, receipt, takeoverReceipt, uiText])
 
   // 每次重开或取得编辑权仅自动核实一次，后续输入及失败不会触发重试。
@@ -1856,7 +1897,7 @@ function ChapterEditor({
   const reading = identityDraft?.impact.understanding ?? (receipt ? draftReading?.reading : readingMatches ? (restore ?? base)?.understanding : undefined)
   // 跨设备核对与历史比较均展示待保存的归属和影响，预览凭据不属于人工决定。
   const localChange = identityDraft?.change ?? roleDraft?.changes
-  const localDecisions = (restore ?? base)?.manual_decisions
+  const localDecisions = [...(restore ?? base)?.manual_decisions ?? [], ...relationDrafts]
   const comparedDecisions = localChange
     ? [...(localDecisions ?? []), { ...localChange, confirmation: undefined }]
     : localDecisions
@@ -1908,9 +1949,11 @@ function ChapterEditor({
   const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
   const currentReadingForReview = identityDraft?.impact.understanding ?? revision?.reading ?? reviewReading
-  const checks = useMemo(() => reviewIndex(currentReadingForReview ?? {}, comparedIdentities, classifications),
-    [currentReadingForReview, comparedIdentities, classifications])
-  const sourceChanged = !!roleDraft || rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
+  const checks = useMemo(() => reviewIndex(currentReadingForReview ?? {}, comparedIdentities, classifications,
+    new Map(explanations.filter(note => note.source_version === rawVersion && note.policy_version === SOURCE_POLICY_VERSION)
+      .map(note => [note.id, note.text]))),
+    [currentReadingForReview, comparedIdentities, classifications, explanations, rawVersion])
+  const sourceChanged = !!relationDrafts.length || !!roleDraft || rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
     || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
   const remaining = [chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
   const hasUnsavedChanges = hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
@@ -1923,7 +1966,7 @@ function ChapterEditor({
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        writeWorkDraft(draftKey, { unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
+        writeWorkDraft(draftKey, { unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
       } else if (stored.current) {
         removeWorkDraft(draftKey)
       }
@@ -1937,7 +1980,7 @@ function ChapterEditor({
       setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
         : uiText("未能清除浏览器暂存"))
     }
-  }, [leaving, uiText, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [leaving, uiText, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -1954,6 +1997,8 @@ function ChapterEditor({
     setSavedIdentities(data.source_identities ?? [])
     setSavedClassifications(data.source_classifications ?? [])
     setSavedExplanations(data.source_explanations ?? [])
+    // 未续写时沿用回执规范化后的解释，避免字段顺序不同使已保存判断被当作本地改稿。
+    if (!keepInput) setExplanations(data.source_explanations ?? [])
     setClassifications(rows => keepInput ? reconcileClassifications(rows, data) : data.source_classifications ?? [])
   }
 
@@ -2000,6 +2045,7 @@ function ChapterEditor({
           setOldAnalysis(undefined)
           setUndoChange(undefined)
           setRoleDraft(undefined)
+          setRelationDrafts([])
           acceptBaseline(data, currentText.current !== pending.input)
           if (identityDraft) {
             setIdentityDraft(undefined)
@@ -2025,6 +2071,7 @@ function ChapterEditor({
         expected_basis_version: base.basis_version,
         ...identityBasis,
         identity_changes: identityDraft && [identityDraft.change],
+        relation_decisions: relationDrafts.length ? relationDrafts : undefined,
         ...(!sourceOnly && (restore || chapterTitle.trim() !== savedTitle) ? { title: chapterTitle.trim() } : {}),
         ...(!sourceOnly && (restore || condensedText !== savedCondensedText) ? { condensed_text: condensedText } : {}),
       } })
@@ -2037,6 +2084,7 @@ function ChapterEditor({
         if (!sourceOnly) setChapterTitle(value => value === chapterTitle ? value.trim() : value)
         // 保存期间允许续写，但角色与确认操作已锁定，回执覆盖整份已提交决定。
         setRoleDraft(undefined)
+        setRelationDrafts([])
         acceptBaseline(result, continued)
         setUndoChange(undefined)
         setAnalysisId(undefined)
@@ -2101,6 +2149,7 @@ function ChapterEditor({
       setCheckingConflict(false)
     }
     if (discardAdjustment) {
+      setRelationDrafts([])
       setRoleDraft(undefined)
       setIdentityDraft(undefined)
       setAdjustmentSource(undefined)
@@ -2108,6 +2157,7 @@ function ChapterEditor({
     if (!keep) {
       if (!await stopDraftAnalysis() || !canWrite()) return
       setDecisions({}); setIntent({})
+      setRelationDrafts([])
       setIdentityDraft(undefined)
       setRestore(undefined)
       setDraftReading(undefined)
@@ -2134,15 +2184,15 @@ function ChapterEditor({
     setConflict(undefined)
     setSaveError('')
   }
-  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: ownership.editable && open && !loadError && !leaving && (reviewExit || !!conflict || (needsDraft && !protectedLocally)),
+  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: ownership.editable && open && !loadError && !leaving && (hasReasons || reviewExit || !!conflict || (needsDraft && !protectedLocally)),
     exitLabels: {
       title: uiText("有未保存的修改"), cancel: uiText("取消，继续编辑"), confirm: uiText("放弃修改并继续"),
       description: (conflict ? uiText("正式章节已更新，请先核对差异。") : "") +
         uiText("放弃将清除本稿的输入和本机暂存，不影响其他草稿或正式章节。"),
     },
-    keep: protectedLocally ? () => flushSync(() => setLeaving(true)) : undefined,
+    keep: protectedLocally && !hasReasons ? () => flushSync(() => setLeaving(true)) : undefined,
     busy: ownership.editable && (actionsLoading || submittingAnalysis) && !loading && !loadError,
-    saveBlockedReason: analysisBusy ? uiText("分析结束或取消生效后可保存") : undefined,
+    saveBlockedReason: hasReasons ? uiText('决定理由尚未采用，请先采用或清空。') : analysisBusy ? uiText("分析结束或取消生效后可保存") : undefined,
     saveWarning: ideaWarning ?? impact, save: async () => {
       const saved = await (creating ? createChapter(false) : handleSave(true))
       // 先解除主动放弃触发的确认，否则随后的路由退出会再次拦截。
@@ -2212,6 +2262,7 @@ function ChapterEditor({
     setRawText(record.raw_text)
     setCondensedText(record.condensed_text)
     setSimplifyResult(record.condensed_text ? {} : undefined)
+    setRelationDrafts([])
     setExplanations(record.source_explanations)
     setClassifications(record.understanding?.classifications ?? [])
     setRoleDraft(undefined)
@@ -2248,7 +2299,13 @@ function ChapterEditor({
         }}>
         <p>{uiText('建议只用于查证，不能覆盖人工决定。若有冲突，请返回修改建议或决定。继续分析可能产生费用。')}</p>
         <div style={{ maxHeight: '45dvh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
-          <strong>{chapterTitle} · {reviewAnalysis?.spans?.length
+          <strong>{chapterTitle} · {reviewAnalysis?.fact_target ? <>
+            {uiText(factModes[reviewAnalysis.fact_target.mode])}
+            {reviewAnalysis.fact_target.span && ` · ${reviewAnalysis.fact_target.span.start + 1}–${reviewAnalysis.fact_target.span.end}`}
+            {reviewAnalysis.fact_target.identity_id && [...identities, ...(reading?.identity_reading?.identities ?? [])]
+              .filter(row => row.id === reviewAnalysis.fact_target?.identity_id)
+              .map(row => ` · ${row.name} · ${row.start + 1}–${row.end}`)}
+          </> : reviewAnalysis?.spans?.length
             ? reviewAnalysis.spans.map(row => `${row.start + 1}–${row.end}`).join('、') : uiText('全章')}</strong>
           <p>{uiText('本次生成建议')} · {analysisSuggestion}</p>
           {identities.map(person => <p key={person.id}>
@@ -2289,7 +2346,26 @@ function ChapterEditor({
         {!checkOpen && sourceTaskError && <Alert type="warning" message={sourceTaskError} />}
         {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'
           ? "浏览器不支持编辑所有权保护，当前只读" : "当前窗口只读，接管后将重新读取章节内容。")}
+          description={heldReasons.map(([id, note]) => <label key={id}>{note.label}
+            <Input.TextArea aria-label={uiText('决定理由')} readOnly value={note.reason} />
+          </label>)}
           action={!ownership.readOnly && ownership.state !== 'unsupported' && <Button loading={ownership.state === 'waiting'} onClick={ownership.takeEditing}>{uiText("接管编辑")}</Button>} />}
+        {/* 保存同一事件的另一项决定会改变原判，旧意见只能查看或清除，不能套用到新证据。 */}
+        {ownership.editable && hasReasons && <details>
+          <summary>{uiText('未采用的决定理由')}</summary>
+          <div style={{ maxHeight: '24vh', overflow: 'auto', overflowWrap: 'anywhere' }}>
+            {[...unsubmitted].map(([id, note]) => <div key={id}>
+              <strong>{note.label}</strong>
+              <p style={{ whiteSpace: 'pre-wrap' }}>{note.reason}</p>
+              <Button size="small" disabled={actionsLoading} onClick={() => {
+                if (!canWrite()) return
+                const next = new Map(unsubmitted)
+                next.delete(id)
+                updateReasons(next)
+              }}>{uiText('清除此理由')}</Button>
+            </div>)}
+          </div>
+        </details>}
         {creating && !hasUnsavedChanges && available.length > 0 && <Space wrap>
           {available.filter(item => item.key !== draftKey).map(({ key, name }, index) =>
             <Button key={key} disabled={actionsLoading} onClick={() => {
@@ -2326,7 +2402,7 @@ function ChapterEditor({
           </details>
           <Space wrap>
             <Button disabled={actionsLoading || checkingConflict} onClick={() => resolveConflict(conflict, true)}>{uiText("保留本地修改")}</Button>
-            {localChange && <Button disabled={actionsLoading || checkingConflict} onClick={() => resolveConflict(conflict, true, true)}>
+            {(localChange || relationDrafts.length > 0) && <Button disabled={actionsLoading || checkingConflict} onClick={() => resolveConflict(conflict, true, true)}>
               {uiText("放弃待保存调整并保留其他修改")}
             </Button>}
             <Button disabled={actionsLoading || checkingConflict} onClick={() => resolveConflict(conflict, false)}>{uiText("放弃本地修改并使用最新内容")}</Button>
@@ -2381,6 +2457,11 @@ function ChapterEditor({
                   || (!identities.length && !reading?.identity_reading?.identities.some((row: { needs_review?: boolean }) => !row.needs_review))}
                   onClick={() => submitAnalysis({ scope: 'references' })}>{uiText('逐处指代')}</Button>
                 <p>{uiText('按已有身份独立分析指代，会新增消耗，费用未知。')}</p>
+                <FactScope span={selectedRaw?.span} people={[...identities, ...(reading?.identity_reading?.identities ?? [])]}
+                  reading={reading}
+                  disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!roleDraft || !!conflict || !!pending
+                    || !ownership.editable || !rawText.trim() || !classifications.length}
+                  submit={fact_target => submitAnalysis({ scope: 'story_facts', fact_target })} />
                 <label>{uiText('本次生成建议')}
                   <Input.TextArea allowClear maxLength={2000} value={analysisSuggestion}
                     aria-label={uiText('本次生成建议')} placeholder={uiText('选填，仅指导本次生成')}
@@ -2480,7 +2561,7 @@ function ChapterEditor({
               {uiText("功能说明")}
             </Button>
             <span role="status">{saveStatus}</span>
-            {understanding && undoChange && <Button disabled={actionsLoading || analysisBusy || !!conflict || !!pending} onClick={() => {
+            {understanding && undoChange && <Button disabled={actionsLoading || analysisBusy || !!conflict || !!pending} onClick={async () => {
               if (!canWrite()) return
               if (undoChange.kind === 'classification') {
                 // 仅核对并还原本次改动的分类，保留其他条目的新增、删除和手改。
@@ -2496,6 +2577,36 @@ function ChapterEditor({
                 if (rawText !== undoChange.raw || !sameClassifications(classifications, undoChange.after)) {
                   message.warning(uiText('原文或分类已有修改，已保留当前分类。请逐项纠正。'))
                   return
+                }
+                if (undoChange.facts) {
+                  if (!chapterId || !base || !readingMatches || restore || relationDrafts.length || identityDraft || roleDraft) {
+                    message.warning(uiText('依据或人工决定已有修改，请先核对后再撤销。'))
+                    return
+                  }
+                  setSaving(true)
+                  try {
+                    const { data } = await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({
+                      chapterId, requestBody: { expected_basis_version: base.basis_version,
+                        request_id: undoChange.facts.requestId, undo_fact_task_id: undoChange.facts.taskId },
+                    })
+                    if (!data || !canWrite()) return
+                    setBase(data)
+                    setProgress(undefined)
+                  } catch (cause) {
+                    if (cause instanceof ApiError && cause.status === 409) {
+                      try {
+                        const latest = await readLatest(chapterId)
+                        if (canWrite()) setConflict(latest)
+                      } catch (error) {
+                        message.warning(apiErrorMessage(error))
+                        return
+                      }
+                    }
+                    message.warning(apiErrorMessage(cause))
+                    return
+                  } finally {
+                    setSaving(false)
+                  }
                 }
                 setDraftReading(undefined)
                 setClassifications(undoChange.before)
@@ -2580,6 +2691,14 @@ function ChapterEditor({
               </div>
             </section>
             {understanding && <SourceClassifications
+              relationActions={{
+                unsubmitted, updateReasons: next => { if (canWrite()) updateReasons(next) }, drafts: relationDrafts,
+                stage: next => { if (canWrite()) setRelationDrafts(next) },
+                disabled: !ownership.editable || actionsLoading || analysisBusy || !!conflict || !!identityDraft || !!roleDraft || !!pending || previewRevision,
+                explain: row => { if (canWrite()) { setUnderstanding(false); addExplanation(row) } },
+              }}
+              previousFacts={classificationsChanged && !readingTextChanged ? (restore ?? base)?.understanding : undefined}
+              factReceipt={reading && progress?.raw === rawText && progress?.rows === classifications ? progress.facts : undefined}
               classificationReceipt={progress?.raw === rawText && progress?.rows === classifications ? progress.report : undefined}
               identityActions={{
               restored: !!identityDraft && identityDraft === local?.identityDraft,
@@ -2623,6 +2742,8 @@ function ChapterEditor({
                 }}
                 onReselect={(id, span) => { setLocationTrigger(undefined); setSelectingFor(id); selectInRaw(span, true) }} />
             </aside>}
+            {!!relationDrafts.length && <Button disabled={actionsLoading || !!pending || !ownership.editable}
+              onClick={() => setRelationDrafts([])}>{uiText('撤回全部待保存事实决定')}</Button>}
           </div>
           </>
         )}
@@ -2871,6 +2992,15 @@ function ChapterEditor({
           <p key={row.start}>{uiText('待核对')} · 「{row.excerpt}」 · {row.reason}</p>)}
         {oldAnalysis?.references?.map(row =>
           <p key={row.start}>「{row.excerpt}」 · {row.certainty} · {row.reason}</p>)}
+        {oldAnalysis?.events?.map((row, index) =>
+          <p key={index}>{[row.action, uiText(row.nature), uiText(row.layer), row.story_time,
+            ...row.participants.map(person => person.name + '（' + person.role + '）'), '「' + row.excerpt + '」'].join(' · ')}</p>)}
+        {oldAnalysis?.relations?.map((row, index) =>
+          <p key={index}>{[row.forward, row.scope, row.restriction, row.review_reason, '「' + row.excerpt + '」'].filter(Boolean).join(' · ')}</p>)}
+        {oldAnalysis?.features?.map((row, index) =>
+          <p key={index}>{[row.kind, row.detail, row.condition, row.exception, '「' + row.excerpt + '」'].filter(Boolean).join(' · ')}</p>)}
+        {oldAnalysis?.fact_waits?.map((row, index) =>
+          <p key={index}>{uiText(row.status)} · {uiText(row.need)} · 「{row.excerpt}」 · {row.reason}</p>)}
         {oldAnalysis?.classifications.map(row => <section key={row.id}>
           <blockquote>{row.excerpt}</blockquote>
           <p>{row.category}</p><p>{row.question}</p>

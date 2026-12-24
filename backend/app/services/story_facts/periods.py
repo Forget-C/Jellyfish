@@ -2,6 +2,9 @@
 
 from dataclasses import dataclass
 from datetime import date
+from typing import get_args
+
+from app.core.contracts.source_analysis import StateChange
 
 from .relations import ChapterRelation, distinct_relations
 
@@ -46,13 +49,13 @@ class Period:
     """一次有据的关系记录。改变记录变化后的关系，结束仅支持紧邻此前成立。"""
 
     relation: ChapterRelation
-    change: str
+    change: StateChange
     when: StoryTime
     until: StoryTime | None = None
     replaces: tuple[ChapterRelation, ...] = ()
 
     def __post_init__(self):
-        if self.change not in {"observed", "started", "continued", "changed", "ended", "denied"}:
+        if self.change not in get_args(StateChange):
             raise ValueError("未知关系变化")
         if self.until and (
             self.change in {"ended", "denied"} or self.when.compare(self.until) != "before"

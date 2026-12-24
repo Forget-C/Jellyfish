@@ -157,9 +157,20 @@ class RoleChanges(BaseModel):
     confirmation: str | None = None
 
 
+class ChapterRelationDecision(BaseModel):
+    """按预览时的完整判断组核对，不能只采用其中一条重复依据。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    subject: Literal['relation', 'event', 'cognition', 'statement', 'reception', 'transfer'] = Field(
+        'relation', description='关系提交完整依据组。事件及其独立判断提交含参与者和原判的单条完整事件。')
+    evidence: list[dict] = Field(min_length=1)
+    action: Literal['确认当前判断', '分期保留', '补充适用限制', '纠正理解', '有意留白', '暂缓', '明确排除', '核实不存在并移除']
+    reason: str = Field(pattern=r'\S', max_length=1000)
+
+
 class ChapterCreate(ChapterBase):
     project_instance_id: str | None = Field(None, description="打开新建稿时核实的项目实例")
     role_changes: RoleChanges | None = None
+    relation_decisions: list[ChapterRelationDecision] | None = None
     identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
     request_id: str | None = Field(None, min_length=1, max_length=64)
@@ -176,6 +187,7 @@ class ChapterCreate(ChapterBase):
 
 class ChapterUpdate(BaseModel):
     role_changes: RoleChanges | None = None
+    relation_decisions: list[ChapterRelationDecision] | None = None
     identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
     restore_record_id: int | None = Field(None, gt=0, description="先恢复本章整条保存记录，再应用本次编辑。")
@@ -196,6 +208,8 @@ class ChapterUpdate(BaseModel):
 class ChapterSave(ChapterUpdate):
     """正式保存必须核对编辑时读取的完整基线，预览仍可省略。"""
     expected_basis_version: str = Field(..., min_length=1)
+    undo_fact_task_id: str | None = Field(None, min_length=1, max_length=64,
+                                          description="单独撤销最近一次未保存的剧情事实分析，仍待正式保存。")
 
 
 class ChapterRead(ChapterBase):

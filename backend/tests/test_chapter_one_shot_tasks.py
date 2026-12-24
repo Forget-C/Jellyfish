@@ -1279,6 +1279,11 @@ async def test_auto_reference_memory_and_manual_override(chapter_task_client, mo
     unchanged, affected = preview.json()['data']['understanding']['references']
     assert unchanged == speaker
     assert affected['needs_review']
+    # 同一改名涉及明确的单人指代与成员不全的群体时，只复核后者。
+    preview = await client.post(path + '/identity-preview', json=dict(source_identities=[dict(a, name='甲队长'), b]))
+    direct, collective = preview.raise_for_status().json()['data']['understanding']['references']
+    assert direct == speaker
+    assert collective['needs_review']
     edited = (await save_chapter(client, path, json=dict(source_identities=[b]))).json()['data']
     assert all(r['needs_review'] for r in edited['understanding']['references'])
 
@@ -2583,3 +2588,41 @@ async def test_same_chapter_id_and_content_do_not_restore_prior_task_or_save_rig
     assert (await client.get(f"/api/v1/film/tasks/{task}/result")).status_code == 404
     assert (await client.post(route, json=body)).status_code == 409
     assert (await client.post(route, json={**body, "request_id": "next"})).status_code == 201
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chapter_task_client", ["sqlite", pytest.param("mysql", marks=pytest.mark.integration)], indirect=True)
+@pytest.mark.parametrize('linked', [True, False])
+async def test_legacy_analysis_same_second(chapter_task_client, linked):
+    """旧数据只根据明确前驱恢复顺序，不能根据完成时间猜测提交先后。"""
+    from datetime import UTC, datetime
+
+    client, sessions = chapter_task_client
+    chapter = (await save_chapter(client, client.chapter_path, json={'raw_text': '门开。'})).raise_for_status().json()['data']
+    chapter_id, project_id = chapter['id'], chapter['project_id']
+    created = datetime.now(UTC).replace(tzinfo=None)
+    suffix = uuid4().hex[1:]
+    ids = [prefix + suffix for prefix in 'f81']
+    async with sessions.begin() as db:
+        for index, task_id in enumerate(ids):
+            request = {}
+            if linked and index:
+                request['followup'] = dict(intent='reanalyze_with_new_budget', task_id=ids[index - 1])
+            db.add(Task(id=task_id, kind='chapter_analysis', target_type='chapter_analysis', target_id=chapter_id,
+                        status='cancelled', stage='cancelled', tenant_id='default', project_id=project_id,
+                        created_at=created, initiator_user_id='admin',
+                        input_snapshot=dict(agent_request=request, agent_input={}, model_execution_basis={})))
+    query = dict(target_type='chapter_analysis', target_id=chapter_id, project_id=project_id, limit=1)
+    order = ids[::-1] if linked else ids
+    for task_id in order:
+        page = (await client.get('/api/v1/film/tasks', params=query)).raise_for_status().json()['data']
+        assert page['items'][0]['task_id'] == task_id
+        query['cursor'] = page['next_cursor']
+    endpoint = client.chapter_path + '/analysis/tasks'
+
+    async def start(parent):
+        return await client.post(endpoint, json=dict(request_id=uuid4().hex, followup=dict(
+            intent='reanalyze_with_new_budget', task_id=parent)))
+
+    assert (await start(order[-1])).status_code == 409
+    assert (await start(order[0])).status_code == 201

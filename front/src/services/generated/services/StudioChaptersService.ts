@@ -13,6 +13,7 @@ import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnal
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAccess_';
 import type { ApiResponse_ExtractionPreview_ } from '../models/ApiResponse_ExtractionPreview_';
+import type { ApiResponse_FactUse_ } from '../models/ApiResponse_FactUse_';
 import type { ApiResponse_IdentityImpact_ } from '../models/ApiResponse_IdentityImpact_';
 import type { ApiResponse_list_ChapterRecord__ } from '../models/ApiResponse_list_ChapterRecord__';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
@@ -285,6 +286,42 @@ export class StudioChaptersService {
             url: '/api/v1/studio/chapters/{chapter_id}',
             path: {
                 'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter Fact Use
+     * 按所选版本内的事件下标读取依据。知情还须指定该版章内人物身份。
+     * @returns ApiResponse_FactUse_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterFactUse({
+        chapterId,
+        use,
+        purpose,
+        event,
+        person,
+    }: {
+        chapterId: string,
+        use: 'current' | 'saved',
+        purpose: 'action' | 'return' | 'knowledge',
+        event: number,
+        person?: (string | null),
+    }): CancelablePromise<ApiResponse_FactUse_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/fact-use',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'use': use,
+                'purpose': purpose,
+                'event': event,
+                'person': person,
             },
             errors: {
                 422: `Validation Error`,

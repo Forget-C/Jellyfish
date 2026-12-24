@@ -66,6 +66,9 @@ def test_change_before_corrected_submission():
 def test_ownership_review(point):
     run, receipt, _ = deliver(story_candidate(), interrupt=point)
     assert receipt['ownership_review'] and not receipt['issues']
+    if point == 'call-2':
+        stage, = run.result['result']['stages']
+        assert stage['outcomes'] == {'reused': [[0, 8], [8, 22], [22, 34], [34, 46]]}
     assert run.result['result']['events'] == run.after['understanding']['events']
     assert run.after['understanding']['events'][1]['relations'][0]['subject'] == 'eng'
     assert run.result['result']['budget']['task']['used']['requests'] == 2

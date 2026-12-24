@@ -134,6 +134,15 @@ try {
   await button('版本历史').click()
   const old = button(new RegExp('比较记录 #' + records[1].id + ' ·'))
   await old.waitFor()
+  // 网络中断只影响本次比较，仍允许保留本机改稿并重试。
+  await page.route('**/chapters/visitor/history', route => route.abort(), { times: 1 })
+  await old.click()
+  await page.getByText('历史版本读取失败', { exact: true }).waitFor({ timeout: 3000 })
+  assert.equal(await original.count(), 0)
+  await page.getByRole('dialog', { name: '历史版本' }).getByRole('button', { name: '关闭', exact: true }).last().click()
+  assert.equal(await raw.inputValue(), '只在本机的改稿')
+  await button('版本历史').click()
+  await old.waitFor()
   const other = await page.request.post(studio + '/chapters', { data: {
     id: 'another', index: 100, project_id: 'canvas-project', title: '访客', raw_text: '同名的另一章',
   } })
@@ -142,9 +151,13 @@ try {
   assert.deepEqual((await otherRecords.json()).data.map(record => record.raw_text), ['同名的另一章'])
   assert.ok((await page.request.delete(endpoint)).ok())
   assert.equal((await page.request.get(endpoint + '/history')).status(), 404)
+  // 章节已删除时不得回退到旧正文或同名章节。
+  const denied = page.waitForResponse(r => r.url().endsWith('/chapters/visitor/history'))
   await old.click()
-  await page.getByText('历史版本读取失败', { exact: true }).waitFor({ timeout: 3000 })
+  assert.equal((await denied).status(), 404)
+  await page.getByText('当前无法读取本章，恢复权限后请重新打开。', { exact: true }).waitFor()
   assert.equal(await original.count(), 0)
-  await page.getByRole('dialog', { name: '历史版本' }).getByRole('button', { name: '关闭', exact: true }).last().click()
-  assert.equal(await raw.inputValue(), '只在本机的改稿')
+  assert.equal(await raw.count(), 0)
+  assert.equal(await page.getByRole('dialog', { name: '历史版本' }).count(), 0)
+  assert.equal(await page.getByText('同名的另一章').count(), 0)
 } finally { await cleanup() }

@@ -12,6 +12,9 @@ from sqlalchemy.exc import IntegrityError
 
 from app.services.studio.project_access import require_project
 
+from app.services.studio.project_access import require_chapter
+from app.services.chapters.legacy_facts import recover_facts
+from app.services.chapters.fact_migration import migrate_facts
 from app.services.chapters.reference_support import retain_support
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
 from app.core.tenant_access import flush_request, request_initiator
@@ -23,6 +26,7 @@ from app.services.common import (create_and_refresh, ensure_not_exists, entity_a
                                  flush_and_refresh, get_or_404, patch_model)
 from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.identity_changes import apply_changes
+from app.services.chapters.relation_decisions import apply_relation_decisions, review_support
 from app.services.chapters.explanations import storyboard_explanations, validate_explanations
 from app.services.chapters.revision import relocate
 from app.services.chapters.role_changes import apply_roles, assignment_options, match_project, plan_choices, recheck_restored_matches
@@ -74,11 +78,18 @@ async def archive(db, chapter: Chapter, previous: ChapterContent | None = None, 
     await db.flush()
 
 
+def _recover_record(row):
+    data = ChapterRecord(id=row.id, saved_at=row.created_at, **row.content)
+    data.understanding, data.manual_decisions = recover_facts(
+        data.understanding, data.raw_text, data.manual_decisions)
+    return data
+
+
 async def records(db, chapter_id: str) -> list[ChapterRecord]:
     """最新的保存记录排在前面。"""
     rows = await db.scalars(select(ChapterHistory).where(
         ChapterHistory.chapter_id == chapter_id).order_by(ChapterHistory.id.desc()))
-    return [ChapterRecord(id=row.id, saved_at=row.created_at, **row.content) for row in rows]
+    return [_recover_record(row) for row in rows]
 
 
 async def draft_record(db, chapter_id: str, record_id: int) -> ChapterRecord:
@@ -87,7 +98,7 @@ async def draft_record(db, chapter_id: str, record_id: int) -> ChapterRecord:
         ChapterHistory.chapter_id == chapter_id, ChapterHistory.id == record_id))
     if row is None:
         raise HTTPException(404, '章节保存记录不存在')
-    return ChapterRecord(id=row.id, saved_at=row.created_at, **row.content)
+    return _recover_record(row)
 
 
 def apply_classifications(update: dict, chapter: Chapter | None = None):
@@ -260,6 +271,20 @@ async def verify_reading(db, project_id, readable_project, reading):
             raise HTTPException(409, '身份查证依据已变化，请核对后重新提交')
 
 
+def _uses_fact_identity(state, previous, update, reading):
+    """只复核新增或本次人工处理的事实所引用的自动身份，不阻塞独立手改。"""
+    automatic = {person['id'] for person in reading.get('identities', [])}
+    decisions = [row for item in update.get('relation_decisions') or [] for row in item['evidence']]
+    for group in ('events', 'relations'):
+        for row in state.get(group, []):
+            if row not in decisions and row in previous.get(group, []):
+                continue
+            if (row.get('source') in automatic or row.get('target') in automatic
+                    or any(person.get('identity_id') in automatic for person in row.get('participants', []))):
+                return True
+    return False
+
+
 def uses_reading(update, state, text, reading):
     """自动清单共用一次查证。独立的人工归属不因其他候选失效而阻塞。"""
     automatic = {person['id'] for person in reading.get('identities', [])}
@@ -295,6 +320,9 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
     task = await db.get(Task, receipt['task_id'])
     if not task or task.target_type != 'chapter_draft_analysis' or task.status != 'succeeded':
         raise HTTPException(409, '草稿分析不可用')
+    # 升级前任务不能凭历史成功状态取得当前使用资格。
+    if task.is_legacy or not task.result or not task.input_snapshot.get('agent_input'):
+        raise HTTPException(409, '草稿分析不可用')
     draft_id = str(receipt['draft_id'])
     project_id = values.get('project_id', chapter.project_id if chapter else None)
     require_task_initiator(db, task)
@@ -302,8 +330,11 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
             or task.result['chapter_id'] != (chapter.id if chapter else None)
             or (not chapter and values['id'] != draft_id)):
         raise HTTPException(409, '草稿分析归属不符')
-    await verify_reading(db, project_id, readable_project, task.result.get('identity_reading') or {})
     inputs = task.input_snapshot['agent_input']
+    reading = task.result.get('identity_reading') or {}
+    if inputs.get('facts_only'):
+        reading = inputs.get('prior', {})
+    await verify_reading(db, project_id, readable_project, reading)
     candidate = Chapter(raw_text=values.get('raw_text', chapter.raw_text if chapter else ''),
                         source_explanations=values.get('source_explanations', chapter.source_explanations if chapter else []),
                         manual_decisions=chapter.manual_decisions if chapter else [],
@@ -316,6 +347,16 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         candidate.understanding['identities'] = inputs['identities']
     # 建议和授权范围只约束本次执行，不进入章节事实。
     expected = basis(candidate, chapter)
+    if inputs.get('facts_only'):
+        from app.services.chapters.story_analysis import fact_basis
+        previous_id = task.input_snapshot.get('agent_request', {}).get('previous_task_id')
+        if previous_id:
+            previous = await db.get(Task, previous_id)
+            expected.prior = fact_basis(previous.result)
+        elif chapter and chapter.raw_text == candidate.raw_text:
+            expected.prior = fact_basis(chapter.understanding or {})
+        else:
+            expected.prior = {}
     if inputs.get('references_only'):
         if chapter and chapter.raw_text == candidate.raw_text:
             from app.services.chapters.reference_reading import previous_references
@@ -324,19 +365,26 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         for key in ('identity_reading', 'references', 'counterevidence', 'participants', 'source_mentions'):
             if key in inputs.get('prior', {}):
                 expected.prior[key] = inputs['prior'][key]
-    if inputs.get('identity_only') and inputs.get('clue_project'):
+    if (inputs.get('identity_only') or inputs.get('facts_only')) and inputs.get('clue_project'):
         expected.clue_project = project_id
     if inputs.get('identity_only') and 'identity_reading' in inputs.get('prior', {}):
         expected.prior['identity_reading'] = inputs['prior']['identity_reading']
         if confirmed := (values.get('understanding', chapter.understanding if chapter else None) or {}).get('confirmations'):
             expected.prior['confirmations'] = confirmed
     if (expected.model_dump(mode='json') != {
-            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'classification_only', 'identity_only', 'references_only')}
+            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'fact_target', 'classification_only', 'identity_only', 'references_only', 'facts_only')}
             or task.result['classifications'] != values.get('source_classifications')):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
     if withdrawal_conflict(current or {}, task.result.get('identity_reading') or {}):
         raise HTTPException(409, '旧身份存在人工确认或关联，请先核对')
+    if inputs.get('facts_only'):
+        values['understanding'] = {**(current or {}), **{key: task.result[key] for key in
+            ('identity_reading', 'source_mentions', 'references', 'mention_issues', 'reference_progress',
+             'events', 'relations', 'fact_waits', 'features', 'mentions') if key in task.result}}
+        if task.result.get('classification_progress'):
+            values['understanding']['analyzed'] = True
+        return
     if inputs.get('references_only'):
         current = {**(current or {}), 'references': task.result['references'],
                    'source_mentions': task.result.get('source_mentions', []),
@@ -384,7 +432,14 @@ def review_references(chapter, update, understanding):
         return {key: value for key, value in row.items()
                 if key not in ('references', 'start', 'end', 'source_version') and value}
 
-    changed = {key for key, row in old.items() if key not in current or meaning(current[key]) != meaning(row)}
+    def reference_basis(row):
+        # 单独调整剧情事实的读写用途，不改变同处代词的身份依据。
+        return meaning({key: [use for use in value if use != '剧情事实'] if key in ('keep', 'exclude') else value
+                        for key, value in row.items()})
+
+    renamed = {key for key, row in old.items() if key in current and current[key]['name'] != row['name']}
+    changed = {key for key, row in old.items() if key not in current
+               or meaning(dict(current[key], name=row['name'])) != meaning(row)}
     # 有明确依赖清单时按解释身份核对；旧判断仍按原文覆盖范围保守复核。
     notes = {}
     spans = []
@@ -394,7 +449,8 @@ def review_references(chapter, update, understanding):
         previous = {row['id']: row for row in getattr(chapter, key) or []}
         submitted = {row['id']: row for row in update[key] or []}
         for name in previous.keys() | submitted.keys():
-            if meaning(previous.get(name, {})) != meaning(submitted.get(name, {})):
+            compare = reference_basis if key == 'source_classifications' else meaning
+            if compare(previous.get(name, {})) != compare(submitted.get(name, {})):
                 if key == 'source_explanations':
                     notes[name] = submitted.get(name) or previous[name]
                 else:
@@ -405,7 +461,12 @@ def review_references(chapter, update, understanding):
         if dependencies and notes.keys() & set(dependencies):
             return True
         ranges = spans if dependencies is not None else [*spans, *notes.values()]
-        return changed.intersection(ref.get('targets', [])) or any(
+        # 纯改名仅沿用已确定的单一成员指代。群体范围和不确定指代仍须复核。
+        targets = ref.get('targets', [])
+        if renamed.intersection(targets) and not (
+                len(targets) == 1 and ref.get('scope', '成员') == '成员' and ref.get('certainty') == '已确定'):
+            return True
+        return changed.intersection(targets) or any(
             span.get('start') is None or (span['start'] < row['end'] and row['start'] < span['end'])
             for span in ranges for row in (ref, *ref.get('evidence', [])))
 
@@ -527,7 +588,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             # 撤回本次自动结果时，恢复此前已保存的独立注解，后续再按原文和人工决定复核。
             original = (pending.get('original') if isinstance(pending, dict) else None) or {}
             restored = dict(chapter.understanding)
-            for key in ('analyzed', 'events', 'mentions', 'features', 'references'):
+            for key in ('analyzed', 'events', 'relations', 'fact_waits', 'mentions', 'features', 'references'):
                 if key in original:
                     restored[key] = original[key]
                 else:
@@ -539,7 +600,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             ChapterHistory.chapter_id == chapter.id, ChapterHistory.id == record_id))
         if record is None:
             raise HTTPException(404, '章节保存记录不存在')
-        patch_model(chapter, ChapterContent.model_validate(record.content).model_dump())
+        patch_model(chapter, _recover_record(record).model_dump(include=set(ChapterContent.model_fields)))
         initiators = []
     validate_explanations(update.get('source_explanations', chapter.source_explanations) or [],
                           update.get('raw_text', chapter.raw_text))
@@ -548,8 +609,12 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     if text != chapter.raw_text and understanding:
         understanding = relocate(understanding, chapter.raw_text, text)
         update['understanding'] = understanding
+    candidate = Chapter(raw_text=text, source_explanations=update.get('source_explanations', chapter.source_explanations))
+    if understanding.get('relations'):
+        uses = update.get('source_classifications', understanding.get('classifications', []))
+        understanding = review_support(understanding, chapter, candidate, uses)
+        update['understanding'] = understanding
     if reading := understanding.get('identity_reading'):
-        candidate = Chapter(raw_text=text, source_explanations=update.get('source_explanations', chapter.source_explanations))
         if (storyboard_explanations(candidate) != storyboard_explanations(chapter)
                 or update.get('source_identities', chapter.source_identities) != chapter.source_identities):
             understanding = dict(understanding, identity_reading=dict(reading, complete=False))
@@ -572,14 +637,20 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
                 understanding = {**understanding, key: review_passages(understanding[key], text)}
                 update['understanding'] = understanding
     if (reading := understanding.get('identity_reading')) and reading.get('project_checks'):
-        if pending_reading or record_id is not None or uses_reading(update, understanding, text, reading):
+        if (pending_reading or record_id is not None or uses_reading(update, understanding, text, reading)
+                or _uses_fact_identity(understanding, previous.understanding or {}, update, reading)):
             await verify_reading(db, chapter.project_id, readable_project, reading)
     if update.get('draft_analysis'):
         initiators.append(request_initiator(db))
-    decision = bool(update.get('identity_changes') or update.get('role_changes') or update.get('draft_analysis'))
+    decision = any(update.get(key) for key in ('identity_changes', 'role_changes', 'draft_analysis', 'relation_decisions'))
     await adopt_draft_analysis(db, update, chapter, readable_project)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
+    current = update.get('understanding') or {}
+    prior = chapter.understanding or {}
+    if (text == chapter.raw_text and current and prior and any(
+            current.get(key) != prior.get(key) for key in ('identities', 'references', 'source_mentions'))):
+        migrate_facts(prior, current, text)
     if record_id is not None:
         await recheck_restored_matches(db, chapter, update, readable_project)
     if (update.get('role_changes') or {}).get('project_matches'):
@@ -596,6 +667,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     impact = apply_changes(update, chapter, preview)
     if preview:
         return impact
+    apply_relation_decisions(update, chapter)
     patch_model(chapter, update)
     # 旧章可能尚无查证摘要。仅重建派生信息不能构成首次改稿。
     if chapter.raw_text != previous.raw_text or chapter.understanding != previous.understanding:
@@ -720,6 +792,7 @@ async def create(db, body, readable_project=None):
     values = await chapter_creation_values(db, body, readable_project)
     apply_roles(values)
     apply_changes(values)
+    apply_relation_decisions(values)
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
     try:
         obj = await create_and_refresh(db, Chapter(**values, draft_instance_id=uuid4().hex))
@@ -730,7 +803,7 @@ async def create(db, body, readable_project=None):
         ):
             raise HTTPException(400, entity_already_exists("Chapter")) from exc
         raise
-    await archive(db, obj, decision=bool(body.identity_changes or body.role_changes or body.draft_analysis),
+    await archive(db, obj, decision=bool(body.identity_changes or body.role_changes or body.draft_analysis or body.relation_decisions),
                   initiators=[request_initiator(db)] if body.draft_analysis else [])
     return await record_result(db, obj, body)
 
@@ -766,5 +839,28 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
     if active:
         raise HTTPException(409, '请等待原文分析结束或取消生效后再保存')
     update = chapter_update_values(body)
+    if task_id := update.pop('undo_fact_task_id', None):
+        if update or not body.request_id:
+            raise HTTPException(422, '请单独提交分析撤销及请求编号')
+        state = dict(obj.understanding or {})
+        pending = dict(state.get('_pending') or {})
+        undo = pending.pop('undo_facts', None)
+        if not undo or undo['task_id'] != task_id:
+            raise HTTPException(409, '分析或决定已变化，请重新核对')
+        for key in ('events', 'relations', 'fact_waits'):
+            state.pop(key, None)
+        if 'initiators' in undo:
+            pending['initiators'] = undo['initiators']
+        state.update(undo['before'], _pending=pending)
+        obj.understanding = summarize(state, obj.raw_text)
+        await flush_and_refresh(db, obj)
+        return await record_result(db, obj, body)
     await save(db, obj, update, readable_project=readable_project)
     return await record_result(db, obj, body)
+
+
+async def delete_chapter(db, chapter_id: str):
+    """已删除时幂等返回。存在时按精确章节编号持锁重查删除权限。"""
+    if await db.get(Chapter, chapter_id) is not None:
+        chapter = await require_chapter(db, chapter_id, "delete", lock=True)
+        await remove_chapter(db, chapter)

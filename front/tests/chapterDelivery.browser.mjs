@@ -303,16 +303,22 @@ try {
   assert.equal((await request(address + query)).runs[0].review_status, 'passed')
   await drawer.getByText('待创建画布', { exact: true }).waitFor()
   await page.route('**/storyboard-drafts/*/deliver?*', route => route.abort(), { times: 1 })
+  // 请求未送达，核实回执不应把未交付标成创建失败，也不应推进修订。
+  const checking = page.waitForResponse(res => res.url().includes('/delivery-check?') && res.ok())
   await button('创建画布').click()
-  await button('重试创建').waitFor()
+  const checked = (await (await checking).json()).data
+  assert.equal(checked.revision, renamed.revision)
+  assert.ok(!checked.delivered && !checked.delivering && !checked.delivery_failed)
+  await button('创建画布').waitFor()
   const retryDraft = await request(address + query)
+  assert.equal(retryDraft.revision, renamed.revision)
+  assert.equal((await request(list)).pagination.total, 0)
   assert.equal(retryDraft.runs[0].task_id, draft.runs[0].task_id)
-  body.revision = retryDraft.revision
   await page.route('**/storyboard-drafts/*/deliver?*', async route => {
     assert.ok((await route.fetch()).ok())
     await route.abort()
   }, { times: 1 })
-  await button('重试创建').click()
+  await button('创建画布').click()
   await page.waitForURL('**/canvases/' + draft.canvas_id)
   await page.getByText('章节原文', { exact: true }).first().waitFor()
   taskUrl.searchParams.set('step', 'division')

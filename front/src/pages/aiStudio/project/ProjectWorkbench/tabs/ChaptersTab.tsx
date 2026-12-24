@@ -1,6 +1,6 @@
 import { ChapterCanvasDrawer } from './ChapterCanvasDrawer'
 import { useUiText } from '../../../../../uiText'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Empty, Input, Space, Table } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import { flushSync } from 'react-dom'
@@ -29,6 +29,8 @@ function ChaptersContent() {
   const [page, setPage] = useState(() => readChapterBrowse(projectId).page || 1)
   const [query, setQuery] = useState(() => readChapterBrowse(projectId).query || '')
   const { chapters, loading, total, totalKnown, error, refresh } = useChapters(projectId, { page, pageSize: 10, query })
+  const [readDenied, setReadDenied] = useState(false)
+  const denyRead = useCallback(() => setReadDenied(true), [])
   const [creating, setCreating] = useState(false)
   const canvasChapterId = params.get('canvases')
   const [unavailable, setUnavailable] = useState<string>()
@@ -122,6 +124,9 @@ function ChaptersContent() {
     saveChapterBrowse(projectId, '', { page: nextPage, query: nextQuery, top: 0 })
     setPage(nextPage); setQuery(nextQuery)
   }
+  // 章节列表同样含有原文预览。读取权失效时一起撤下，重开时从服务端重新读取。
+  if (readDenied) return <Alert type="warning" message={uiText("当前无法读取本章，恢复权限后请重新打开。")}
+    action={<Button onClick={() => window.location.reload()}>{uiText("重试")}</Button>} />
   return <div ref={root} className="project-chapter-list">
     <ProjectContentToolbar>
       <div className="project-content-toolbar-leading">
@@ -164,7 +169,7 @@ function ChaptersContent() {
       onEdit={mode => setParams({ tab: 'chapters', edit: canvasChapter.id, canvases: canvasChapter.id, mode }, { replace: true })}
       onClose={() => setParams({ tab: 'chapters' }, { replace: true, state: { chapterReturn: canvasChapter.id } })} />}
     {editingId && <ChapterRawTextEditorDrawer key={editingId} sourceTask={sourceTask} open chapterId={editingId} projectId={projectId} onClose={closeEditor}
-      onReviewCanvases={() => openCanvases(editingId)}
+      onReadDenied={denyRead} onReviewCanvases={() => openCanvases(editingId)}
       onSaved={({ rawText }) => {
         void refresh()
         if (rawText?.trim() && canvasChapter?.id === editingId) {

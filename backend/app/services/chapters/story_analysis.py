@@ -1,0 +1,618 @@
+"""剧情事实只使用已经成立的本章身份和当前逐处所指。"""
+import json
+import re
+from collections import Counter
+
+from langchain_core.tools import tool
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.core.contracts.source_analysis import AnalysisResult, ContextFeature, LocatedEvent, StateEvidence
+from app.core.story_relations import Endpoint
+from app.models.task import Task
+from app.services.chapters.analysis_scope import covered
+from app.services.chapters.event_causes import check_causes, locate_causes
+from app.services.chapters.identity_reading import can_recheck, reading_agent
+from app.services.chapters.independent_relations import read_relations, review_ownership, same_relation_evidence
+from app.services.chapters.ownership_evidence import restore_owner
+from app.services.chapters.reference_reading import previous_references, reading_identities
+from app.services.chapters.fact_coverage import fact_stage, source_units
+from app.services.chapters.fact_references import (
+    Anchor, check_reference, declared_wait, defer_identity_clues, fact_chapter, fact_source, in_scope, merge_waits, resolved_waits, wait_for,
+)
+from app.services.directing.errors import DirectingOutputError
+from app.services.directing.task_budget import BudgetExceeded
+from app.services.story_facts.events import Event
+from app.services.story_facts.handover import handover
+from app.services.story_facts.information import Judgment, Listener
+from app.services.story_facts.periods import StoryTime
+
+
+def fact_basis(data):
+    """已有事实参与迟到核对，不能被另一批结果覆盖。"""
+    prior = previous_references(data)
+    if checks := (data.get('identity_reading') or {}).get('project_checks'):
+        prior['project_checks'] = checks
+    return dict(prior, fact_waits=data.get('fact_waits', []),
+                events=data.get('events', []), relations=data.get('relations', []))
+
+
+class Participant(BaseModel):
+    """提供方只提交身份和本次出现位置，姓名从有效身份回填。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    identity_id: str
+    role: str = Field(pattern=r'\S')
+    additional_roles: list[str] = []
+    features: list[ContextFeature] = []
+    states: list[StateEvidence] = []
+    start: int = Field(ge=0)
+    excerpt: str = Field(pattern=r'\S')
+
+
+def _participant(chapter, item, span, waits):
+    candidate = Participant.model_validate(item)
+    roles = [candidate.role, *candidate.additional_roles]
+    if (any(not role or role != role.strip() or role in ('所有者', '物主', '所有权人') for role in roles)
+            or len(set(roles)) != len(roles)
+            or len(roles) > 1 and {'仅关联', '仅被谈论'} & set(roles)):
+        raise ValueError('须区分动作职责、仅关联及独立所有权')
+    row = dict(candidate.model_dump(), end=candidate.start + len(candidate.excerpt))
+    if not covered(row, [span]) or chapter['raw_text'][row['start']:row['end']] != row['excerpt']:
+        raise ValueError('参与者出处不符')
+    for state in row['states']:
+        state['end'] = state['start'] + len(state['excerpt'])
+        if not covered(state, [span]) or chapter['raw_text'][state['start']:state['end']] != state['excerpt']:
+            raise ValueError('状态须引用本次事件内的原文')
+    identities = chapter['source_identities']
+    use, targets = check_reference(chapter, row, '行动')
+    if len(targets) != 1:
+        source = dict(start=span[0], end=span[1], excerpt=chapter['raw_text'][slice(*span)])
+        wait = wait_for(source, '行动', use)
+        if wait not in waits:
+            waits.append(wait)
+        return None
+    if targets != {candidate.identity_id}:
+        raise DirectingOutputError(f"事件 [{span[0]},{span[1]}) 的参与者 [{row['start']},{row['end']}) 与此处所指不符")
+    person = next(p for p in identities if p['id'] == candidate.identity_id)
+    # 只采用本次指代明确支持的故事角色，不从作用或身份名称推测阶段。
+    if not use.concealed and person.get('roles'):
+        stage, _ = check_reference(chapter, row, '具体阶段')
+        if stage.role_id:
+            row['role_id'] = stage.role_id
+    return dict(row, name=row['excerpt'] if use.concealed else person['name'])
+
+
+def _details(inputs, item, span):
+    """动作与结果须出自本次事件。另处叙述独立核对分类、授权及所选范围。"""
+    def local(value):
+        quote = Anchor.model_validate(value).locate(inputs.raw_text)
+        if not covered(quote, [span]):
+            raise ValueError('动作或结果越出本次事件')
+        return quote
+
+    details = {}
+    if 'cognition' in item:
+        view = item['cognition']
+        if not isinstance(view, dict) or view.keys() - {'when'} != {'start', 'excerpt', 'basis', 'scope', 'stance'}:
+            raise ValueError('认知字段不符')
+        content = local(dict(start=view['start'], excerpt=view['excerpt']))
+        basis = local(view['basis'])
+        if covered(basis, [(content['start'], content['end'])]):
+            raise ValueError('认知须有独立依据')
+        if 'when' in view and (not isinstance(view['when'], str) or view['when'] not in item['excerpt']):
+            raise ValueError('判断时间须引用认知事件内的原词')
+        details['cognition'] = dict(view, **content, basis=basis)
+    if 'reception' in item:
+        heard = item['reception']
+        if not isinstance(heard, dict) or 'end' in heard:
+            raise ValueError('接收字段不符')
+        receipt = dict(heard, **local(dict(start=heard['start'], excerpt=heard['excerpt'])),
+                       basis=local(heard['basis']))
+        if 'understanding' in heard:
+            receipt['understanding'] = local(heard['understanding'])
+        details['reception'] = receipt
+    if 'statement' in item:
+        words = item['statement']
+        if not isinstance(words, dict) or 'end' in words:
+            raise ValueError('陈述字段不符')
+        statement = dict(words, **local(dict(start=words['start'], excerpt=words['excerpt'])))
+        if 'intent_basis' in words:
+            basis = local(words['intent_basis'])
+            if covered(basis, [(statement['start'], statement['end'])]):
+                raise ValueError('话语性质须有独立依据')
+            statement['intent_basis'] = basis
+        details['statement'] = statement
+    if 'steps' in item:
+        if not isinstance(item['steps'], list):
+            raise ValueError('关键动作须为列表')
+        details['steps'] = [local(value) for value in item['steps']]
+    if 'outcome' in item:
+        details['outcome'] = local(item['outcome'])
+    details['causes'] = locate_causes(inputs, item.get('causes', []))
+    links = item.get('time_links', [])
+    if not isinstance(links, list):
+        raise ValueError('时间参照须为列表')
+    details['time_links'] = []
+    for link in links:
+        if not isinstance(link, dict) or set(link) != {'start', 'excerpt', 'action', 'relation'}:
+            raise ValueError('时间参照字段不符')
+        quote = Anchor(start=link['start'], excerpt=link['excerpt']).locate(inputs.raw_text)
+        details['time_links'].append(dict(link, **quote))
+    accounts = item.get('accounts', [])
+    if not isinstance(accounts, list):
+        raise ValueError('事件叙述须为列表')
+    details['accounts'] = []
+    for account in accounts:
+        if not isinstance(account, dict) or set(account) - {'told_at'} != {'start', 'excerpt', 'viewpoint'}:
+            raise ValueError('事件叙述字段不符')
+        quote = Anchor(start=account['start'], excerpt=account['excerpt']).locate(inputs.raw_text)
+        target = inputs.fact_target
+        if target and target.span and not covered(quote, [(target.span.start, target.span.end)]):
+            raise ValueError('事件叙述超出事实目标')
+        if account['viewpoint'] not in quote['excerpt'] or not fact_source(inputs, quote, ('剧情正文',), item['action']):
+            raise ValueError('叙述视点、范围或分类不符')
+        if 'told_at' in account and account['told_at'] not in quote['excerpt']:
+            raise ValueError('讲述时间出处不符')
+        details['accounts'].append(dict(account, **quote))
+    return details
+
+
+def _check_reception(item, participants):
+    """每次只核对一位听者，观众听清不能替人物作出判断。"""
+    heard = item['reception']
+    audience = heard['channel'] == '观众'
+    listeners = [p for p in participants if '听者' in (p['role'], *p['additional_roles'])]
+    if len(listeners) != (0 if audience else 1) or 'cognition' in item:
+        raise ValueError('人物接收、观众视点与认知须分别举证')
+    excluded = [(q['start'], q['end']) for q in [heard, *participants]]
+    if covered(heard['basis'], excluded):
+        raise ValueError('听见须有独立依据')
+    if proof := heard.get('understanding'):
+        if audience or covered(proof, [*excluded, (heard['basis']['start'], heard['basis']['end'])]):
+            raise ValueError('人物理解须有独立依据')
+    Listener(actor='观众' if audience else listeners[0]['identity_id'], channel=heard['channel'],
+             time=item['story_time'], basis=heard['basis']['excerpt'], understood=True if proof else None)
+
+
+def _cognition(item, participants):
+    """只对本次认知者和所指判断核对误认，不反推其他人的认知或真实物主。"""
+    view = item['cognition']
+    actors = [p for p in participants if '认知者' in (p['role'], *p['additional_roles'])]
+    if len(actors) != 1:
+        raise ValueError('须逐人提供认知')
+    if covered(view['basis'], [(p['start'], p['end']) for p in participants]):
+        raise ValueError('仅凭人物称谓不能判断认知')
+    record = dict(actor=actors[0]['identity_id'], time=item['story_time'],
+                  stance=view['stance'], basis=view['basis']['excerpt'])
+    claim = Judgment(content=view['excerpt'], scope=view['scope'], records=[record])
+    real = item['nature'] == '实际发生' and item['layer'] == '现实'
+    return dict(view, truth=claim.truth if real else None)
+
+
+def _check_delivery(start, end, action, participants):
+    """只核对明确列出去向的交接。未知接收方的递出仍可独立成立。"""
+    people = {f"{p['start']}:{p['end']}": dict(roles=[p['role'], *p['additional_roles']])
+              for p in participants}
+    roles = {role for person in people.values() for role in person['roles']}
+    if {'被递交物', '接收方'} <= roles:
+        event = Event(event_id=f'{start}:{end}', action=action, participants=people)
+        try:
+            event.delivery_targets()
+        except ValueError as error:
+            raise DirectingOutputError(f'事件 [{start},{end}) {error}') from error
+
+
+def _handover_result(item, participants, text):
+    """结果须落在本接收方的谓语上。直接交付只认完整陈述，不能截去后续结果。"""
+    points = {p['start']: p for p in participants}
+    claim = item['transfer']
+    recipient = points[claim['recipient']]
+    outcome = item['outcome']
+    # 从此处接收方读到谓语，不能从“未接住”中间起读。其他分句不改变肯定性。
+    start = recipient['end']
+    received = re.match(r'(?:(?:稳稳|牢牢|轻轻)地?|一把|伸手|顺手)?(接住|接过|收下|收到|签收)',
+                        text[start:item['start'] + len(item['excerpt'])])
+    if received and outcome['start'] <= start + received.start(1) and start + received.end(1) <= outcome['end']:
+        return True
+
+    # “把物件递给某人”本身可以构成完整交付。后续仍有结果分句时，必须另有接收证据。
+    obj = points[claim['item']]
+    giver = points[claim['giver']]
+    if (outcome['end'] != start or outcome['start'] != obj['end']
+            or text[obj['end']:recipient['start']] not in ('递给', '交给', '交还')
+            or not re.fullmatch(r'(?:替[^，。；]+)?[把将](?:[^，。；]+的)?', text[giver['end']:obj['start']])):
+        return False
+    # 逗号后若是另一件把字交接，单独核对，不把后件结果算到前件。
+    return bool(re.match(r'(?:$|[。！；\n]|[，,][^，。！？；\n把将]+[把将][^，。！？；\n]+(?:交给|递给|交还))',
+                         text[start:]))
+
+
+def _transfer(item, participants, identities, text):
+    """只接收有结果的实际交接，按原文位置绑定本次行动中的三方。"""
+    claim = item['transfer']
+    roles = {'giver': '递交者', 'recipient': '接收方', 'item': '被递交物'}
+    if (not isinstance(claim, dict) or claim.keys() != roles.keys() or not item.get('outcome')
+            or item['nature'] != '实际发生' or item['layer'] != '现实'):
+        raise ValueError('持有转移须有完整的交接和接收依据')
+    kinds = {row['id']: row.get('attributes', {}).get('kind') for row in identities}
+    endpoints = {}
+    for key, role in roles.items():
+        pos = claim[key]
+        matches = [p for p in item['participants'] if p['start'] == pos
+                   and role in (p['role'], *p.get('additional_roles', []))]
+        if not isinstance(pos, int) or isinstance(pos, bool) or len(matches) != 1:
+            raise ValueError('请核对持有转移的递交者、接收方和物件')
+        if key == 'item' and not any(p['start'] == pos and p['excerpt'] == matches[0]['excerpt'] for p in participants):
+            # 已核对三方位置，但不能按候选身份生成两端持有变化。
+            return None
+        identity = matches[0]['identity_id']
+        endpoints[key] = Endpoint(identity, kinds[identity])
+    if len(set(endpoints.values())) != 3:
+        raise ValueError('持有转移须区分三方')
+    if not _handover_result(item, participants, text):
+        return None
+    old, new = handover('交接完成', StoryTime(None), **endpoints).periods
+    if any(period.relation.status != 'confirmed' for period in (old, new)):
+        raise ValueError('持有转移的参与者类型待核对')
+    return dict(ended=old.relation.source, started=new.relation.source, item=new.relation.target)
+
+
+def _event(inputs, item, waits):
+    if not isinstance(item, dict) or set(item) - {
+            'features', 'reception', 'cognition', 'statement', 'transfer', 'steps', 'outcome', 'accounts', 'causes', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
+        raise ValueError('行动字段不符')
+    start, excerpt = item['start'], item['excerpt']
+    if not isinstance(start, int) or isinstance(start, bool) or start < 0 or not isinstance(excerpt, str) or not excerpt.strip():
+        raise ValueError('行动出处不符')
+    end = start + len(excerpt)
+    if (inputs.raw_text[start:end] != excerpt or item['action'] not in excerpt
+            or not fact_source(inputs, dict(start=start, end=end), ('剧情正文',))):
+        raise ValueError('行动分类或原文不符')
+    if not isinstance(item['participants'], list):
+        raise ValueError('参与者须为列表')
+    item = dict(item, **_details(inputs, item, (start, end)))
+    chapter = fact_chapter(inputs)
+    participants = [_participant(chapter, row, (start, end), waits) for row in item['participants']]
+    if len({(p['start'], p['excerpt']) for p in item['participants']}) != len(participants):
+        raise ValueError('同处参与者的多种作用须合并提交')
+    if None in participants:
+        # 两方已明确的递交仍可独立成立。不能按候选身份生成物件或其持有变化。
+        missing = [row for row, person in zip(item['participants'], participants) if person is None]
+        participants = [person for person in participants if person is not None]
+        roles = {role for person in participants for role in (person['role'], *person['additional_roles'])}
+        if not {'递交者', '接收方'} <= roles or any(
+                row['role'] not in ('仅关联', '被递交物') or row.get('additional_roles') for row in missing):
+            return None
+    if 'cognition' in item:
+        item['cognition'] = _cognition(item, participants)
+    if 'reception' in item:
+        _check_reception(item, participants)
+    timed = {'cognition', 'reception', 'transfer'}.intersection(item) or any(p['states'] for p in participants)
+    if (timed and item['story_time'] != '待定'
+            and item['story_time'] not in excerpt):
+        raise ValueError('状态时间须引用本次事件内的原文，未知填待定')
+    _check_delivery(start, end, item['action'], participants)
+    if 'transfer' in item:
+        item['transfer'] = _transfer(item, participants, inputs.identities, inputs.raw_text)
+    event = LocatedEvent.model_validate(dict(item, participants=participants, end=end,
+        is_fact=item['nature'] == '实际发生' and item['layer'] == '现实'))
+
+    # 特征只在同一事件的出处内成立。用途和分类不能替代原词。
+    for owner in [event, *event.participants]:
+        for feature in owner.features:
+            if any(value and value not in excerpt for value in (feature.detail, feature.condition, feature.exception)):
+                raise ValueError('特征、条件及例外须引用本次事件原文')
+    return event
+
+
+def _check_time_links(events):
+    """只认本批通过核对的唯一事件。不能自指，或借用范围外、待辨的事件。"""
+    counts = Counter((row.start, row.excerpt, row.action) for row in events)
+    for row in events:
+        for link in row.time_links:
+            target = (link.start, link.excerpt, link.action)
+            if target == (row.start, row.excerpt, row.action) or counts[target] != 1:
+                raise ValueError('时间参照须指向另一件可辨事件')
+
+
+def read_facts(llm, inputs):
+    """与上游共用查证工具、预算和停止规则，不启动身份重读。"""
+    inputs.identities = reading_identities(inputs)
+    batches = FactBatches(inputs)
+    _, _, ask = reading_agent(llm, inputs, 'story-facts', submissions=batches)
+    resolved = list(resolved_waits(inputs))
+    payload = dict(raw_text=inputs.raw_text, classifications=inputs.classifications,
+                   identities=inputs.identities, references=inputs.prior.get('references', []),
+                   source_mentions=inputs.prior.get('source_mentions', []), explanations=inputs.explanations,
+                   fact_target=inputs.fact_target.model_dump() if inputs.fact_target else None,
+                   resolved_waits=resolved, suggestion=inputs.suggestion)
+    try:
+        reply = ask(payload)
+        result = batches.submit(reply)
+    except DirectingOutputError as error:
+        if isinstance(error, BudgetExceeded) or not batches.result:
+            raise
+        return batches.partial(str(error))
+    objects = sorted({row['target'] for row in result.relations
+                      if row['code'] == 'owns' and not row.get('review_reason')})
+    if objects:
+        llm.budget.verified_batch = (0, result)
+        if not llm.budget.recovering and not can_recheck(llm.budget.report(), []):
+            result.stages[0]['review_stop'] = '复核额度不足，尚缺客观归属依据'
+            return result
+        _, _, reread = reading_agent(llm, inputs, 'story-facts', ownership_review=True)
+        evidence = {k: v for k, v in payload.items() if k not in ('suggestion', 'resolved_waits')}
+        result = restore_owner(batches, reread(dict(evidence, review_objects=objects)))
+    return result
+
+
+class FactBatches:
+    """每次按同一份原文重新核对累计候选。未完成的批次不得改写此前进度。"""
+    correcting = False
+
+    def __init__(self, inputs):
+        self.inputs = inputs
+        self.body = {}
+        self.result = None
+        self.rejected = None
+
+    def as_tool(self, llm):
+        """按已保存的响应计量，恢复重放只重建候选。"""
+        @tool
+        def submit_facts(body: str) -> dict:
+            """提交一批剧情事实 JSON 字符串，返回累计核验进度，尚未采用。"""
+            response = llm.budget.current_response
+            if not response.get('facts_metered'):
+                response['facts_metered'] = True
+                llm.tool()
+            try:
+                result = self.submit(body)
+            except DirectingOutputError as error:
+                self.rejected = str(error)
+                return dict(issue=self.rejected)
+            llm.budget.verified_batch = (0, result)
+            return result.stages[0]
+        return submit_facts
+
+    def submit(self, reply):
+        """只在完整校验通过后替换进度。"""
+        try:
+            batch = json.loads(reply)
+        except ValueError as error:
+            raise DirectingOutputError('剧情事实无法解析') from error
+        if not isinstance(batch, dict) or any(not isinstance(rows, list) for rows in batch.values()):
+            raise DirectingOutputError('剧情事实须按类别提交列表')
+        if self.rejected and not any(batch.values()):
+            raise DirectingOutputError(self.rejected)
+        combined = {key: list(rows) for key, rows in self.body.items()}
+        for key, rows in batch.items():
+            combined[key] = [*combined.get(key, []), *rows]
+            if key in ('events', 'relations'):
+                # 原文位置参与比对。保留同一句在别处的再次发生，重放不重复计证。
+                combined[key] = list({json.dumps(row, sort_keys=True): row for row in combined[key]}.values())
+        # 取原文次序，不能让先交哪一段改变同一目标的核验及写入顺序。
+        for rows in combined.values():
+            if all(isinstance(row, dict) and isinstance(row.get('start'), int) for row in rows):
+                rows.sort(key=lambda row: row['start'])
+        result = _verify(self.inputs, combined)
+        self.body, self.result = combined, result
+        self.rejected = None
+        return result
+
+    def verify_replacement(self, events, relations):
+        """先核对完整修订，失败保留工具已确认的原批次。"""
+        return _verify(self.inputs, dict(self.body, events=events, relations=relations))
+
+    def partial(self, reason):
+        """末批失败时只接纳与完整原句一致且无其他依赖的现场动作。"""
+        result = self.result.model_copy(deep=True)
+        stage = result.stages[0]
+        stage.update(complete=False, deferred_events=[], deferred_relations=len(result.relations),
+                     deferred_reason='末批未通过，仍需核对依赖和反证',
+                     verified=self.result.model_dump(mode='json', include={'events', 'relations', 'fact_waits'}))
+        result.relations = []
+        result.settled_waits = []
+        result.events = []
+        units = {(r['start'], r['excerpt'].rstrip('。！？')) for r in source_units(self.inputs)}
+        for event in self.result.events:
+            if ((event.start, event.action) in units and event.is_fact and event.story_time == '待定'
+                    and not any((event.participants, event.features, event.accounts, event.causes, event.steps,
+                                 event.outcome, event.time_links, event.restriction, event.cognition, event.reception,
+                                 event.statement, event.transfer))):
+                result.events.append(event)
+            else:
+                stage['deferred_events'].append([event.start, event.end])
+        result.correction_stop = reason
+        return result
+
+
+def _verify(inputs, body):
+    resolved = list(resolved_waits(inputs))
+    units = source_units(inputs)
+    try:
+        if not isinstance(body, dict) or set(body) - {'events', 'relations', 'waits', 'no_additions'}:
+            raise ValueError('返回格式错误')
+        waits = []
+        events = []
+        missing_transfers = []
+        for item in body.get('events', []):
+            if event := _event(inputs, item, waits):
+                events.append(event)
+                if 'transfer' in item and not event.transfer:
+                    outcome = event.outcome
+                    unresolved = dict(start=outcome.start, excerpt=outcome.excerpt, need='核对交接结果')
+                    if unresolved not in missing_transfers:
+                        missing_transfers.append(unresolved)
+        for item in body.get('waits', []):
+            wait = declared_wait(inputs, item)
+            if wait not in waits:
+                waits.append(wait)
+        relations = read_relations(body, inputs, waits, events=[event.model_dump() for event in events])
+        defer_identity_clues(inputs, resolved, waits, events, relations)
+        _check_time_links(events)
+        empty = body.get('no_additions', [])
+        if not events and not relations and not waits and not empty:
+            raise ValueError('未提供剧情事实')
+        if any(not in_scope(inputs, row) for row in waits):
+            raise ValueError('待辨项超出事实目标')
+        target = inputs.fact_target
+        if target and target.identity_id:
+            if (any(target.identity_id not in {p.get('identity_id') for p in event.model_dump()['participants']}
+                    for event in events)
+                    or any(target.identity_id not in (row['source'], row['target']) for row in relations)):
+                raise ValueError('超出对象范围')
+        if target and target.span:
+            spans = [(target.span.start, target.span.end)]
+            if any(not covered(row, spans) for row in [*(event.model_dump() for event in events), *relations]):
+                raise ValueError('超出事实目标')
+        settled = []
+        for row in resolved:
+            if row['need'] != '关系':
+                continue
+            _, targets = check_reference(fact_chapter(inputs), row['anchor'], row['need'])
+            if any(link['start'] == row['start'] and link['end'] == row['end']
+                   and targets.intersection((link['source'], link['target'])) for link in relations):
+                settled.append(row)
+            else:
+                waits.append(dict(row, status='待核对', reason='所指已明确，仍需独立关系依据'))
+        deferred = check_causes(events, inputs.prior.get('events', []))
+        stage = fact_stage(inputs, units, events, relations, waits, empty)
+        # 记录本批候选规模及结构核验范围。实际新增由交付时的合并结果决定。
+        submitted = body.get('events', [])
+        stage.update(candidates=dict(events=len(submitted), relations=len(body.get('relations', [])),
+                                     transfers=sum('transfer' in row for row in submitted)),
+                     validated_transfers=[event.start for event in events if event.transfer],
+                     semantic_checked=False)
+        deferred.extend(missing_transfers)
+        if deferred:
+            stage['questions'].extend(deferred)
+            stage['complete'] = False
+        return AnalysisResult(classifications=[], events=events, relations=relations, fact_target=target,
+                              fact_waits=waits, settled_waits=settled,
+                              stages=[stage])
+    except DirectingOutputError:
+        raise
+    except (KeyError, TypeError, ValueError) as error:
+        raise DirectingOutputError('请核对剧情事实的分类、出处和逐处所指') from error
+
+
+def _includes_participants(previous, proposed):
+    """补交可改变顺序，不可撤掉已有参与者的作用、特征或状态。"""
+    def identity(person):
+        return {k: v for k, v in person.items() if k not in ('features', 'states')}
+
+    def includes(old, new):
+        return identity(old) == identity(new) and all(
+            value in new.get(field, []) for field in ('states', 'features') for value in old.get(field, []))
+
+    return all(any(includes(old, new) for new in proposed) for old in previous)
+
+
+def _merge_event(events, candidate):
+    """只允许同一行动补全有据参与者、叙述或因果，不撤回或改写已有作用。"""
+    def occurrence(event):
+        return {k: value for k, value in event.items() if k not in ('accounts', 'causes', 'participants', 'transfer', 'judgments')}
+
+    key = occurrence(candidate)
+    for index, event in enumerate(events):
+        if occurrence(event) != key:
+            continue
+        if event.get('transfer') and candidate.get('transfer') and event['transfer'] != candidate['transfer']:
+            continue
+        old, new = event['participants'], candidate['participants']
+        adopted = not _includes_participants(new, old)
+        if adopted and not _includes_participants(old, new):
+            continue
+        combined = dict(event)
+        if adopted:
+            combined['participants'] = new
+        if candidate.get('transfer') and not event.get('transfer'):
+            combined['transfer'] = candidate['transfer']
+        for field in ('accounts', 'causes'):
+            entries = list(event.get(field, []))
+            for entry in candidate.get(field, []):
+                if entry not in entries:
+                    entries.append(entry)
+            if entries:
+                combined[field] = entries
+        events[index] = combined
+        return combined != event
+    return None
+
+
+def _merge_relation(items, candidate, removed, update):
+    """人工决定优先。复核可补齐缺少的依据，不能覆盖已知矛盾或失效出处。"""
+    if any(same_relation_evidence(old, candidate) for old in removed):
+        return 'protected'
+    for index, row in enumerate(items):
+        if not same_relation_evidence(row, candidate):
+            continue
+        if row.get('decision'):
+            return 'protected'
+        if row.get('needs_review'):
+            if not update or not row.get('support_basis') or candidate.get('pending_review'):
+                return 'unchanged'
+        elif row.get('review_reason') or not row.get('pending_review') or (
+                candidate.get('pending_review') and not candidate.get('review_reason')):
+            return 'unchanged'
+        items[index] = candidate
+        return 'adopted'
+    items.append(candidate)
+    return 'adopted'
+
+
+def merge_facts(current, result, decisions=()):
+    """按变化更新可重核失效依据。遗漏不撤回，重复提交不重复写入。"""
+    result['adopted_events'] = []
+    changes = {}
+    merge_waits(current, result)
+    # 只保护本章人工核实已不存在的原判。不同出处、时段或身份须另行判断。
+    removed = [row for choice in decisions
+               if choice.get('kind') == 'chapter_relation' and choice.get('action') == '核实不存在并移除'
+               for row in choice['evidence']]
+    for key in ('events', 'relations'):
+        items = list(current.get(key, []))
+        for index, row in enumerate(result.get(key, [])):
+            if key == 'events' and (added := _merge_event(items, row)) is not None:
+                if added:
+                    result['adopted_events'].append([row['start'], row['end']])
+                continue
+            if key == 'relations':
+                status = _merge_relation(items, row, removed, (result.get('fact_target') or {}).get('mode') == 'update')
+                changes.setdefault(status + '_relations', []).append(index)
+                continue
+            if row not in items:
+                items.append(row)
+                if key == 'events':
+                    result['adopted_events'].append([row['start'], row['end']])
+        if items:
+            # 重查补齐早先漏掉的关系时，章节与本轮回执都按原文顺序展示。
+            if key == 'relations':
+                # 新增认知可能只交付事件。复核人工原判的用途，不能更改决定或撤销前的快照。
+                items = [dict(row) if row.get('decision') else row for row in items]
+                review_ownership([row for row in items if row.get('decision')], current.get('events', []))
+                items.sort(key=lambda item: item['start'])
+            current[key] = items
+    if result.get('stages'):
+        result['goal'] = dict(complete=all(stage['complete'] for stage in result['stages']),
+                              adopted_events=result['adopted_events'], **changes)
+
+
+async def deliver_draft_facts(db, task, inputs, result):
+    """同稿接续已核实的实际成果，保留其对应的任务归属。"""
+    kept = dict(inputs.get('prior', {}))
+    if previous_id := task.input_snapshot.get('agent_request', {}).get('previous_task_id'):
+        previous = await db.get(Task, previous_id)
+        kept = dict(previous.result)
+        for key in ('identity_reading', 'classification_progress', 'reference_progress', 'mention_issues',
+                    'source_mentions', 'references', 'mentions', 'features'):
+            if key in kept:
+                result[key] = kept[key]
+    else:
+        result['references'] = kept.get('references', [])
+        result['source_mentions'] = kept.get('source_mentions', [])
+    merge_facts(kept, result, inputs.get('decisions', []))
+    result['classifications'] = inputs['classifications']
+    result['events'] = kept.get('events', [])
+    if 'fact_waits' in kept:
+        result['fact_waits'] = kept['fact_waits']
+    result['relations'] = kept.get('relations', [])

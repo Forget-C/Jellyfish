@@ -296,6 +296,7 @@
   padding-block: 10px;
   border-top: 1px solid var(--app-border, #dce2eb);
 }
+.chapter-classification[hidden] { display: none; }
 .chapter-classification blockquote {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -308,6 +309,17 @@
     overscroll-behavior: contain;
     padding-inline: 4px;
   }
+}
+/* 姓名与依据可能是没有断词点的长串，允许列表内控件随正文换行。 */
+.chapter-classifications { overflow-wrap: anywhere; }
+.chapter-classifications :is(.ant-space, .ant-space-item, select, .ant-btn) {
+  min-width: 0;
+  max-width: 100%;
+}
+.chapter-classifications .ant-btn {
+  white-space: normal;
+  height: auto;
+  overflow-wrap: anywhere;
 }
 .chapter-classification label { display: grid; gap: 4px; }
 

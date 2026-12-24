@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AnalysisFollowup } from './AnalysisFollowup';
+import type { FactTarget } from './FactTarget';
 import type { SourceDecision } from './SourceDecision';
 import type { SourceSpan } from './SourceSpan';
 /**
@@ -18,7 +19,8 @@ export type SourceAnalysisRequest = {
     suggestion?: string;
     interactive?: boolean;
     decision?: (SourceDecision | null);
-    scope?: 'first' | 'update' | 'selection' | 'identity' | 'full' | 'classification' | 'identity_reading' | 'references';
+    fact_target?: (FactTarget | null);
+    scope?: 'first' | 'update' | 'selection' | 'identity' | 'full' | 'classification' | 'identity_reading' | 'references' | 'story_facts';
     spans?: Array<SourceSpan>;
     basis_version?: (string | null);
 };

@@ -5,6 +5,7 @@ import json
 
 from fastapi import HTTPException
 
+from app.services.chapters.fact_migration import migrate_facts
 from app.services.chapters.identity_merge import merge_conflicts, migrate_links
 from app.services.chapters.identity_split import split, position, anchor
 from app.services.chapters.role_changes import assignment_options
@@ -109,6 +110,8 @@ def assign_origins(state, source, target, moved):
             feature['identity_id'] = next(iter(owners)) if len(owners) == 1 else None
     for event in state.get('events', []):
         for role in event.get('participants', []):
+            if 'start' in role:
+                continue
             owners = {key for row, key, name in names if role['name'] in (name, row['excerpt'])
                       and event['start'] <= row['start'] and row['end'] <= event['end']}
             if moved is None and role.get('identity_id') in affected:
@@ -141,6 +144,7 @@ def apply_changes(update, chapter=None, preview=False):
             if row.get('needs_review') or text[row['start']:row['end']] != row['excerpt']:
                 raise HTTPException(422, '身份出处需要重新核对')
         decision = dict(**change, evidence=evidence)
+        previous = deepcopy(state)
         if move:
             moved = split(state, source, decision, text)
             assign_origins(state, old, new, moved)
@@ -158,6 +162,7 @@ def apply_changes(update, chapter=None, preview=False):
             conflicts.extend(remap_references(state, old, new))
             assign_origins(state, old, new, None)
             migrate_links(state, source, target, roles, before, text)
+        migrate_facts(previous, state, text)
         payload = json.dumps([text, state, decisions, decision], ensure_ascii=False, sort_keys=True)
         token = sha256(payload.encode()).hexdigest()
         if preview and index == len(changes) - 1:

@@ -1,3 +1,6 @@
+import type { RelationActions } from './RelationDecision'
+import { ChapterRelations } from './ChapterRelations'
+import { ChapterStoryFacts, type FactReceipt } from './ChapterStoryFacts'
 import { ReviewNavigation, type reviewIndex } from './ReviewNavigation'
 import { ClassificationProgress, type ClassificationReceipt } from './ClassificationProgress'
 import { TextComparison } from '../../../../components/TextComparison'
@@ -7,25 +10,28 @@ import { ReferenceReader, type AutomaticReading } from './ReferenceReader'
 import { useState } from 'react'
 import { Button, Checkbox, Input, Select, Space } from 'antd'
 import { SourceIdentities } from './SourceIdentities'
-import type { SourceIdentity, SourceClassification, SourceSpan } from '../../../../services/generated'
+import type { ReferenceEvidence, SourceIdentity, SourceClassification, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { sourceSlice } from '../../directing/sourceSelection'
 
 const categories: SourceClassification['category'][] = [
   '剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息',
 ]
-const uses: NonNullable<SourceClassification['keep']> = ['故事身份', '场次划分', '对象提取', '分镜设计', '连续性']
+const uses: NonNullable<SourceClassification['keep']> = ['故事身份', '场次划分', '对象提取', '分镜设计', '连续性', '剧情事实']
 
 type Purpose = typeof uses[number]
 type Batch = { items: SourceClassification[]; raw: string } & (
   { category: SourceClassification['category'] } | { key: 'keep' | 'exclude'; purpose: Purpose }
 )
 
-export function SourceClassifications({ checks, classificationReceipt, identityActions, reading, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
+export function SourceClassifications({ relationActions, factReceipt, checks, classificationReceipt, identityActions, reading, previousFacts, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
+  relationActions: RelationActions
   checks: ReturnType<typeof reviewIndex>
+  factReceipt?: FactReceipt
   classificationReceipt?: ClassificationReceipt
   identityActions: IdentityActions
   reading?: AutomaticReading | null
+  previousFacts?: AutomaticReading | null
   background: (text: string) => void
   identities: SourceIdentity[]
   onIdentities: (items: SourceIdentity[], batch?: boolean) => void
@@ -38,6 +44,11 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
 }) {
   const uiText = useUiText()
   const [tab, setTab] = useState('内容分类')
+  const [target, setTarget] = useState<ReferenceEvidence>()
+  const review = (subject: ReferenceEvidence) => {
+    setTarget(subject)
+    setTab('待核对')
+  }
   const [checked, setChecked] = useState<string[]>([])
   const [preview, setPreview] = useState<Batch>()
   const characters = Array.from(raw)
@@ -47,6 +58,24 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
     ? item.question?.trim() || !matches(item)
     : item.keep?.includes('故事身份'))).sort((a, b) => a.start - b.start || a.end - b.end)
 
+  // 分类单独变化时，旧判断仅用于定位影响，不恢复为当前判断。
+  const basis = reading ?? previousFacts
+  const relevant = items.filter(matches)
+  const affected = new Map<string, SourceSpan & { excerpt: string }>()
+  if (tab === '剧情事实' && basis) {
+    const check = (quote: SourceSpan & { excerpt: string }, categories: string[]) => {
+      if (sourceSlice(raw, quote) !== quote.excerpt) return
+      const available = relevant.some(row => row.start <= quote.start && row.end >= quote.end
+        && !row.question && categories.includes(row.category))
+      if (!available || relevant.some(row => row.exclude?.includes('剧情事实')
+        && row.start < quote.end && quote.start < row.end)) affected.set(quote.start + ':' + quote.end, quote)
+    }
+    for (const event of basis.events ?? []) {
+      check(event, ['剧情正文'])
+      for (const account of event.accounts ?? []) check(account, ['剧情正文', '连续性说明'])
+    }
+    for (const quote of [...basis.relations ?? [], ...basis.fact_waits ?? []]) check(quote, ['剧情正文', '背景设定'])
+  }
   const selectable = tab === '内容分类' && !identityActions.draft && items.length > 1
   const selected = items.filter(item => checked.includes(item.id))
   const active = preview?.items === items && preview.raw === raw && !disabled ? preview : undefined
@@ -68,9 +97,9 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
     : [uiText(item.category), item.marker && uiText(item.marker)].filter(Boolean).join(' · ')
   return <aside className="chapter-editor-explanations chapter-classifications" aria-label={uiText("理解结果")}>
     <Space wrap size={4}>
-      {['待核对', '故事身份', '内容分类'].map(name => <Button key={name} size="small"
+      {['待核对', '故事身份', '内容分类', '剧情事实'].map(name => <Button key={name} size="small"
         aria-pressed={tab === name} type={tab === name ? 'primary' : 'text'}
-        onClick={() => setTab(name)}>{uiText(name)}</Button>)}
+        onClick={() => { setTarget(undefined); setTab(name) }}>{uiText(name)}</Button>)}
     </Space>
     {tab === '内容分类' && <ClassificationProgress text={characters} rows={visible.filter(matches)}
       locate={locate} receipt={classificationReceipt} />}
@@ -116,17 +145,27 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
         <Button onClick={() => setPreview(undefined)}>{uiText('取消预览')}</Button>
       </Space>
     </div>}
-    <ReviewNavigation visible={tab === '待核对'} rows={checks} span={span} locate={locate} />
+    <ReviewNavigation target={target} visible={tab === '待核对'} rows={checks} span={span} locate={locate}
+      reviewIdentity={anchor => { setTab('故事身份'); locate(anchor) }} />
     {tab === '待核对' && <ReviewReferences key={JSON.stringify([raw, identityActions.disabled, !!identityActions.draft])} empty={!checks.some(row => row.pending || row.subject.needs_review)} {...{ span, raw, identities, reading, locate, onIdentities }}
       disabled={disabled || identityActions.disabled || !!identityActions.draft} />}
     {tab === '故事身份' && <IdentityChanges locate={locate} identities={identities} reading={reading} actions={identityActions} />}
+    {(tab === '故事身份' || tab === '剧情事实') && <ChapterRelations actions={relationActions} review={review} {...{ identities, reading, raw, locate }} />}
     {tab === '故事身份' && <ReferenceReader identities={identities} raw={raw} reading={reading} />}
     {tab === '故事身份' && <SourceIdentities reading={reading} background={background} identities={identities} onChange={onIdentities}
       raw={raw} span={span} locate={locate} disabled={disabled || !!identityActions.draft} />}
     {tab === '故事身份' && !!visible.length && <p>{uiText("这里列出明确保留作故事身份依据的选段。")}</p>}
     {tab === '内容分类' && !visible.length && <p className="chapter-editor-meta">
       {uiText("选中原文中的词句后添加分类，同一处可多次选择。")}</p>}
-    {visible.map(item => {
+    {!!affected.size && <div>
+      {uiText('分类变化影响以下剧情依据')}
+      {[...affected].map(([key, quote]) => <Button key={key} type="link" onClick={() => locate(quote)}
+        style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>{uiText('待核对')} · {quote.excerpt}</Button>)}
+    </div>}
+    {tab === '剧情事实' && <ChapterStoryFacts
+      notes={new Map(checks.flatMap(check => check.notes?.length ? [[check.subject, check.notes] as const] : []))}
+      factActions={relationActions} receipt={factReceipt} review={review} {...{ identities, reading, raw, span, locate }} />}
+    {tab !== '剧情事实' && visible.map(item => {
       const patch = (change: Partial<SourceClassification>) =>
         onChange(items.map(row => row.id === item.id ? { ...row, ...change } : row))
       const located = matches(item)

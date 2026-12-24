@@ -158,9 +158,42 @@ class ControlledModel:
                     sleep(.03)
             if (fixture := os.getenv('CANVAS_BROWSER_CLASSIFICATIONS')) and 'structure' in json.loads(messages[1].content):
                 return AIMessage(content=fixture, response_metadata={'finish_reason': 'stop'})
+            if fixture := os.getenv('CANVAS_BROWSER_FACTS'):
+                payload = json.loads(messages[1].content)
+                if 'review_objects' in payload:
+                    review = json.loads(os.getenv('CANVAS_BROWSER_OWNER_REVIEW', '{"findings":[]}'))
+                    for finding in review['findings']:
+                        for key in ('source', 'target'):
+                            finding['claim'][key] = payload['identities'][finding['claim'][key]]['id']
+                    return AIMessage(content=json.dumps(review), response_metadata={'finish_reason': 'stop'})
+                if 'source_mentions' in payload:
+                    if (queries := os.getenv('CANVAS_BROWSER_FACT_SEARCHES')) and len(messages) == 2:
+                        return AIMessage(content='', tool_calls=[
+                            dict(id=f'lookup-{i}', name='search_source', args=args)
+                            for i, args in enumerate(json.loads(queries))
+                        ], response_metadata={'finish_reason': 'tool_calls'})
+                    if control.get('facts_sent'):
+                        fixture = os.getenv('CANVAS_BROWSER_RECHECK_FACTS', fixture)
+                    if (payload.get('fact_target') or {}).get('mode') == 'update':
+                        fixture = os.getenv('CANVAS_BROWSER_UPDATED_FACTS', fixture)
+                    control['facts_sent'] = True
+                    facts = json.loads(fixture)
+                    ids = [row['id'] for row in payload['identities']]
+                    for row in facts.get('waits', []):
+                        if clue := row.get('clue'):
+                            clue['candidates'] = [ids[index] for index in clue.get('candidates', [])]
+                    for row in facts.get('relations', []):
+                        for key in ('source', 'target'):
+                            row[key] = ids[row[key]]
+                    for event in facts.get('events', []):
+                        for participant in event['participants']:
+                            participant['identity_id'] = ids[participant['identity_id']]
+                    return AIMessage(content=json.dumps(facts), response_metadata={'finish_reason': 'stop'})
             if fixture := os.getenv('CANVAS_BROWSER_REFERENCES'):
                 payload = json.loads(messages[1].content)
                 if 'references' in payload:
+                    if control.get('facts_sent'):
+                        fixture = os.getenv('CANVAS_BROWSER_RECHECK_REFERENCES', fixture)
                     refs = json.loads(fixture)
                     for ref in refs:
                         if 'role_index' in ref:
@@ -1227,6 +1260,7 @@ async def set_control(body: dict = Body(...)):
         control['denied_projects'] = body.get('denied_projects', [])
         control['read_only'] = body.get('read_only', False)
         control['membership_invalid'] = body.get('membership_invalid', False)
+        control['denied_actions'] = body.get('denied_actions', [])
     if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
         control['denied_story_project'] = body['denied_story_project']
     if os.getenv('STORY_ACCESS_TEST') and 'denied_production_project' in body:
@@ -1531,6 +1565,10 @@ async def prepare():
         if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS"):
             from tests.legacy_chapters import legacy_chapters
             db.add_all(legacy_chapters(project_id))
+            if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS") == "facts":
+                from tests.legacy_chapters import legacy_fact_record
+                await db.flush()
+                db.add(legacy_fact_record())
         if legacy_path := os.getenv('CANVAS_TEST_LEGACY_COPY'):
             from app.models.directing import StoryboardDraft
             from app.models.studio_projects import Chapter
@@ -1668,6 +1706,11 @@ if __name__ == '__main__':
         from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
 
         class BrowserPolicy(ProjectPermissionPolicy):
+            async def allows(self, principal, action, resource):
+                if action in control.get("denied_actions", []):
+                    return False
+                return await super().allows(principal, action, resource)
+
             async def access_for(self, principal, project_id):
                 if project_id in control.get("denied_projects", []):
                     return ProjectAccess.NONE

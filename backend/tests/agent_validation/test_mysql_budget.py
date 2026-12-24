@@ -164,7 +164,10 @@ def test_extension_during_takeover():
         assert not (get(CHAPTER)['understanding'] or {}).get('events')
         assert get(task + '/result')['result'] == failed['result']
         assert client.post(endpoint, json=body).raise_for_status().json()['data']['task_id'] == retry
-        assert get(path + '/result') == child
+        # 等待授权期间耗时继续增加，重放不得改变其余回执字段。
+        replayed = get(path + '/result')
+        assert replayed['elapsed_ms'] >= child['elapsed_ms']
+        assert dict(replayed, elapsed_ms=child['elapsed_ms']) == child
         assert len(receipts) == 2
         for scope in ('task', 'operation'):
             pending = held[scope]

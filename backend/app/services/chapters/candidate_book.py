@@ -54,6 +54,29 @@ def missing_actions(result, required=()):
     return [list(span) for span, minimum in targets.items() if counts[span] < minimum]
 
 
+def coverage_outcomes(result, stage):
+    """只描述本轮正文核对，未决判断不能因摘录已定位而记为无新增。"""
+    pending = {i for i, _, _ in stage.get('pending_relations', [])}
+    unresolved = {tuple(span) for span in stage.get('missing_actions', [])}
+    ready = set(stage.get('verified_events', []))
+    findings = {item.passage_start for item in result.features}
+    for index, event in enumerate(result.events):
+        findings.add(event.start)
+        if index not in ready:
+            unresolved.add((event.start, event.end))
+    outcomes = {}
+    for index, row in enumerate(result.classifications):
+        span = row.start, row.end
+        if row.question or index in pending or span in unresolved or stage.get('blocked'):
+            state = 'review'
+        elif row.start in findings:
+            state = 'checked'
+        else:
+            state = 'no_additions'
+        outcomes.setdefault(state, []).append(list(span))
+    return outcomes
+
+
 def frozen_delivery(basis, window, review):
     """只使用任务授权内仍可定位的原有依据，按出处和动作匹配必要关系。"""
     def active(row):
@@ -110,6 +133,12 @@ class CandidateBook:
         """重新建立历史回执和最新候选，不触发外部工具。"""
         for key, signature in commands:
             self._apply(owner, key, json.loads(signature))
+        if commands and self._check_coverage:
+            # 保留原提交回执。只有按相同依据重新通过的当前候选才能标为复用。
+            self._current = deepcopy(self._current)
+            outcomes = self._current.stage['outcomes']
+            if 'checked' in outcomes:
+                outcomes['reused'] = outcomes.pop('checked')
 
     def _check(self, owner):
         if owner != self._owner:
@@ -228,6 +257,8 @@ class CandidateBook:
             if missing:
                 stage['missing_actions'] = missing
                 stage['complete'] = False
+        if self._check_coverage:
+            stage['outcomes'] = coverage_outcomes(report.verified, stage)
         stage['gains'] = []
         for problem in missing_endpoints(report):
             if problem not in self._diagnosed:

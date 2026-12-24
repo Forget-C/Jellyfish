@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ChapterRelationDecision } from './ChapterRelationDecision';
 import type { ChapterStatus } from './ChapterStatus';
 import type { DraftAnalysisReceipt } from './DraftAnalysisReceipt';
 import type { IdentityChange } from './IdentityChange';
@@ -14,6 +15,7 @@ import type { SourceIdentity } from './SourceIdentity';
  */
 export type ChapterSave = {
     role_changes?: (RoleChanges | null);
+    relation_decisions?: (Array<ChapterRelationDecision> | null);
     identity_changes?: (Array<IdentityChange> | null);
     draft_analysis?: (DraftAnalysisReceipt | null);
     /**
@@ -32,4 +34,8 @@ export type ChapterSave = {
     source_identities?: (Array<SourceIdentity> | null);
     condensed_text?: (string | null);
     status?: (ChapterStatus | null);
+    /**
+     * 单独撤销最近一次未保存的剧情事实分析，仍待正式保存。
+     */
+    undo_fact_task_id?: (string | null);
 };

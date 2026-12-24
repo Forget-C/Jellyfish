@@ -196,6 +196,8 @@ class EventTools:
                 raise ValueError
             return self.book.eligible(self.owner)
         except (ValueError, PermissionError) as error:
+            if isinstance(error, CandidateRejected) and str(error).startswith('原文定位拒绝'):
+                raise DirectingOutputError(str(error)) from error
             raise DirectingOutputError('候选结构或原文定位未通过') from error
 
 

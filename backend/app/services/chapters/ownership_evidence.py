@@ -1,0 +1,121 @@
+"""按物件独立回读。不向复核请求泄露首判或让复核者直接写入关系。"""
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.core.contracts.chapter_relations import RelationClaim
+from app.services.chapters.fact_references import Anchor, fact_source
+from app.services.chapters.independent_relations import mark_ownership_conflicts, read_relations
+
+
+class Finding(BaseModel):
+    """claim 标出判断所指的双方、原句、适用范围和时间，kind 区分原句实际能证明什么。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    claim: RelationClaim
+    kind: Literal['客观归属', '转交', '持有', '代管', '自称', '转述', '相信', '误认', '待辨']
+    reason: str = Field(pattern=r'\S')
+    counter: list[Anchor]
+    owner_anchor: Anchor | None = None
+
+
+class Findings(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    findings: list[Finding]
+
+
+def _canonical(row):
+    return dict(row, basis=row.get('basis', 'story'))
+
+
+def restore_owner(batches, reply):
+    """仅替换本批同一事件中被明确否定的单一候选。补交后重跑全部核验。"""
+    result = batches.result
+    try:
+        findings = Findings.model_validate_json(reply).findings
+        positives = [f for f in findings if f.owner_anchor]
+        for support in positives:
+            if support.kind != '客观归属' or support.counter:
+                continue
+            claim = support.claim
+            if claim.code != 'owns' or claim.reverse or claim.basis not in (None, 'story'):
+                continue
+            if claim.period and claim.period.change in ('denied', 'ended'):
+                continue
+            related = [f for f in findings if f.claim.target == claim.target]
+            if len(related) != 2:
+                continue
+            rejection, = [f for f in related if f is not support]
+            if rejection.kind not in ('转交', '持有', '代管', '误认') or rejection.claim.source == claim.source:
+                continue
+            ref, = claim.event_links or []
+            previous, = rejection.claim.event_links or []
+            if (ref.model_copy(update={'source_start': previous.source_start}) != previous
+                    or claim.model_copy(update={'source': rejection.claim.source,
+                                                'event_links': [previous]}) != rejection.claim):
+                continue
+            body = batches.body
+            index, = [i for i, row in enumerate(body['relations'])
+                      if RelationClaim.model_validate(row) == rejection.claim]
+            if sum(row['code'] == 'owns' and row['target'] == claim.target
+                   for row in result.relations) != 1:
+                continue
+            event, = [e for e in body.get('events', []) if (e['start'], e['excerpt'], e['action'])
+                      == (ref.start, ref.excerpt, ref.action)]
+            anchor = support.owner_anchor
+            if anchor.start != ref.source_start or event['layer'] != '现实' or event['nature'] != '实际发生':
+                continue
+            person = dict(anchor.model_dump(), identity_id=claim.source, role='仅关联')
+            events = [dict(e, participants=[*e['participants'], person]) if e is event else e
+                      for e in body['events']]
+            relations = list(body['relations'])
+            relations[index] = claim.model_dump(exclude_none=True)
+            candidate = batches.verify_replacement(events, relations)
+            review_candidates(batches.inputs, candidate, reply)
+            if any(row['code'] == 'owns' and row['target'] == claim.target and row['source'] == claim.source
+                   and not row.get('pending_review') for row in candidate.relations):
+                candidate.stages[0]['withdrawn_ownership'] = [rejection.claim.model_dump(exclude_none=True)]
+                return candidate
+    except (ValueError, KeyError):
+        pass
+    review_candidates(batches.inputs, result, reply)
+    return result
+
+
+def review_candidates(inputs, result, reply):
+    """只有独立定位的同一判断有直接支持且无反证时才能解除暂缓。"""
+    stage = result.stages[0]
+    evidence = []
+    try:
+        findings = Findings.model_validate_json(reply).findings
+        for finding in findings:
+            claim = finding.claim
+            if claim.code != 'owns':
+                raise ValueError('复核仅接受归属')
+            row, = read_relations(dict(relations=[claim]), inputs,
+                                  events=[event.model_dump() for event in result.events])
+            counter = [anchor.locate(inputs.raw_text) for anchor in finding.counter]
+            if not all(fact_source(inputs, span) for span in counter):
+                raise ValueError('反证不可用')
+            evidence.append((row, dict(kind=finding.kind, reason=finding.reason, counter=counter)))
+    except ValueError:
+        # 不能跳过无法定位的反证后仅凭其余支持放行。
+        evidence.clear()
+    # 逐条定位保留独立证据，合并检查互斥。复核中的新判断不能直接写入章节。
+    objective = [claim for claim, basis in evidence if basis['kind'] == '客观归属']
+    mark_ownership_conflicts([*result.relations, *objective])
+    reviews = []
+    for index, row in enumerate(result.relations):
+        if row['code'] != 'owns' or row.get('review_reason'):
+            continue
+        matches = [basis for claim, basis in evidence if _canonical(claim) == _canonical(row)]
+        detail = matches[0] if len(matches) == 1 else dict(kind='待辨', reason='缺少唯一对应的归属依据')
+        adopted = detail['kind'] == '客观归属' and not detail.get('counter')
+        if adopted:
+            row.pop('pending_review')
+        else:
+            stage['questions'].append(dict(start=row['start'], excerpt=row['excerpt'], need='核实真实归属'))
+        reviews.append(dict(index=index, **detail, adopted=adopted))
+    stage['ownership_reviews'] = reviews
+    stage['semantic_checked'] = bool(reviews) and all(r['kind'] != '待辨' for r in reviews)
+    stage['pending_review'] = [i for i, row in enumerate(result.relations) if row.get('pending_review')]
+    stage['complete'] = not (stage['questions'] or stage['pending_review'] or result.fact_waits)

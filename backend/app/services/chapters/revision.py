@@ -76,6 +76,30 @@ def relocate(data, before, after):
     def local_fact(row, field='excerpt'):
         return move(row, field, context=sentence_context)
 
+    def relation(row):
+        # 暂停组可能仍保留已删的合读引文，不能拿旧坐标读取本次改稿前的文本。
+        if row.get('needs_review'):
+            return dict(row)
+        # 关系依据和支持它的事件可能在不同位置，各自定位后平移事件内的两端。
+        item = local_fact(row)
+        if row.get('joint_sources'):
+            item['joint_sources'] = []
+            for origin in row['joint_sources']:
+                moved = local_fact(dict(origin, end=origin['start'] + len(origin['excerpt'])))
+                if moved.get('needs_review'):
+                    item['needs_review'] = True
+                item['joint_sources'].append(dict(origin, start=moved['start']))
+        if row.get('event_links'):
+            item['event_links'] = []
+            for ref in row['event_links']:
+                moved = move(dict(ref, end=ref['start'] + len(ref['excerpt'])), contextual=False)
+                if moved.get('needs_review'):
+                    item['needs_review'] = True
+                delta = moved['start'] - ref['start']
+                item['event_links'].append(dict(ref, start=moved['start'],
+                    source_start=ref['source_start'] + delta, target_start=ref['target_start'] + delta))
+        return item
+
     def classification(row):
         # 自动分类只按所在句计算分析缺口，指代和人工判断仍核对相邻语境。
         return local_fact(row) if automatic_classification(row) else move(row)
@@ -120,6 +144,46 @@ def relocate(data, before, after):
     def event(row):
         linked = re.search(r'随后|接着|次日|翌日|之后|此前|紧接|承接|^(他|她|它)', row['excerpt'] + row['story_time'])
         item = move(row, contextual=bool(linked))
+        # 主句完整移动时，句内重复的动词和人名保持相对位置。另处回忆按自身出处定位。
+        delta = item['start'] - row['start']
+
+        def within(quote):
+            if 'start' not in quote:
+                return quote
+            shifted = dict(quote, start=quote['start'] + delta, end=quote['end'] + delta)
+            if quote.get('states'):
+                shifted['states'] = [within(state) for state in quote['states']]
+            return shifted
+
+        for key in ('steps', 'participants'):
+            if row.get(key):
+                item[key] = [within(quote) for quote in row[key]]
+        if row.get('causes'):
+            item['causes'] = []
+            for cause in row['causes']:
+                basis = local_fact(cause)
+                basis['sources'] = [local_fact(ref) for ref in cause['sources']]
+                if any(ref.get('needs_review') for ref in basis['sources']):
+                    basis['needs_review'] = True
+                item['causes'].append(basis)
+        if heard := row.get('reception'):
+            item['reception'] = dict(within(heard), basis=within(heard['basis']))
+            if proof := heard.get('understanding'):
+                item['reception']['understanding'] = within(proof)
+        if view := row.get('cognition'):
+            item['cognition'] = dict(within(view), basis=within(view['basis']))
+        if row.get('statement'):
+            item['statement'] = within(row['statement'])
+            if basis := row['statement'].get('intent_basis'):
+                item['statement']['intent_basis'] = within(basis)
+        if row.get('outcome'):
+            item['outcome'] = within(row['outcome'])
+        for key in ('accounts', 'time_links'):
+            if not row.get(key):
+                continue
+            item[key] = [local_fact(quote) for quote in row[key]]
+            if any(quote.get('needs_review') for quote in item[key]):
+                item['needs_review'] = True
         # 明确写出的人名从事件后移到事件前，或其揭示出处消失，原限制需要重新核对。
         if row.get('restriction'):
             for person in data.get('identities', []) + data.get('mentions', []):
@@ -142,6 +206,15 @@ def relocate(data, before, after):
     for key in ('confirmations', 'retained'):
         if data.get(key):
             result[key] = [confirmation(row) for row in data[key]]
+    if data.get('fact_waits'):
+        waits = []
+        for row in data['fact_waits']:
+            moved = local_fact(row)
+            delta = moved['start'] - row['start']
+            anchor = row['anchor']
+            moved['anchor'] = dict(anchor, start=anchor['start'] + delta, end=anchor['end'] + delta)
+            waits.append(moved)
+        result['fact_waits'] = waits
     if groups := data.get('story_roles'):
         result['story_roles'] = {}
         for key, group in groups.items():
@@ -170,7 +243,7 @@ def relocate(data, before, after):
             result['identity_reading']['comparisons'] = [comparison(row) for row in reading['comparisons']]
     if before.strip() != after.strip() and data.get('analyzed'):
         result['needs_update'] = True
-    for key, locate in [('source_mentions', source_mention), ('mentions', mention), ('references', reference), ('events', event), ('features', local_fact),
+    for key, locate in [('source_mentions', source_mention), ('mentions', mention), ('references', reference), ('events', event), ('relations', relation), ('features', local_fact),
                         ('identities', identity), ('classifications', classification)]:
         if data.get(key):
             result[key] = [locate(row) for row in data[key]]

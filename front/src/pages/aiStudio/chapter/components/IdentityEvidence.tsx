@@ -1,8 +1,9 @@
 import { Button } from 'antd'
-import type { ReferenceEvidence, SourceSpan } from '../../../../services/generated'
+import type { ChapterRelationDecision, ReferenceEvidence, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
-type Feature = {
+export type Feature = {
+  purpose: string
   kind: string; detail: string; duration: string; change?: string; condition?: string; exception?: string
 }
 type Summary = {
@@ -16,8 +17,29 @@ export type EvidenceReading = {
   })[]
   features?: (Feature & ReferenceEvidence & { passage_start: number; story_time: string; layer: string })[]
   events?: (ReferenceEvidence & {
+    features?: Feature[]
+    judgments?: Partial<Record<NonNullable<ChapterRelationDecision['subject']>,
+      Pick<ChapterRelationDecision, 'action' | 'reason'> & { pending_review: boolean }>>
+    reference_issue?: string
     action: string; story_time: string; nature: string; layer: string; audience: string; restriction?: string
-    participants: { name: string; role: string; features?: Feature[] }[]
+    participants: ({ name: string; role: string; additional_roles?: string[]; states?: (ReferenceEvidence & { change: string; value: string })[]; features?: Feature[] } & ({ identity_id?: undefined } | (ReferenceEvidence & { identity_id: string; role_id?: string; reference_issue?: string })))[]
+    steps?: ReferenceEvidence[]
+    reception?: ReferenceEvidence & {
+      channel: string; basis: ReferenceEvidence; understanding?: ReferenceEvidence
+    }
+    cognition?: ReferenceEvidence & {
+      scope: string; stance: string; basis: ReferenceEvidence; truth: boolean | null
+    }
+    statement?: ReferenceEvidence & {
+      channel: string; scope: string; stance: string; intent?: string; intent_basis?: ReferenceEvidence
+    }
+    transfer?: { ended: string; started: string; item: string }
+    outcome?: ReferenceEvidence
+    causes?: (ReferenceEvidence & {
+      meaning: string; sources: (ReferenceEvidence & { action: string })[]
+    })[]
+    time_links?: (ReferenceEvidence & { action: string; relation: string })[]
+    accounts?: (ReferenceEvidence & { viewpoint: string; told_at?: string })[]
     relations?: { subject: string; kind: string; target: string; status: string }[]
     beliefs?: { character: string; belief: string }[]
   })[]

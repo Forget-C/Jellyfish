@@ -1,0 +1,173 @@
+"""T14、T18 的公开事实任务，按工具实收、任务回执与章节重读核对。"""
+from contextlib import contextmanager
+import json
+from hashlib import sha256
+from uuid import uuid4
+
+import pytest
+
+from tests.simplification_baseline import stop, workload
+from .controlled import CHAPTER, provider
+from .test_admission import execute
+
+
+@contextmanager
+def facts_task(raw, identities=None, *, prepare=None, interrupt=None):
+    # 空列表表示经公开编辑准备人工身份，不再追加自动身份。
+    replies = [(json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop')]
+    if identities is None:
+        identities = [dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]
+    if identities:
+        replies.append((json.dumps(dict(identities=identities)), 'stop'))
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        note = dict(id='manual', policy_version=2, excerpt='', text='阿旧是人名',
+                    source_version=sha256(raw.encode()).hexdigest())
+        client.patch(CHAPTER, json=dict(raw_text=raw, source_explanations=[] if prepare else [note],
+                                        expected_basis_version=read()['basis_version'])).raise_for_status()
+        if prepare:
+            prepare(client, read())
+        worker = launch()
+        followup = {}
+
+        def analyze(scope):
+            nonlocal worker
+            before = read()
+            resume = interrupt and scope == 'story_facts'
+            if resume:
+                stop(worker)
+            accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup))
+            if resume:
+                assert launch(interrupt=interrupt).wait(timeout=45) == 81
+                assert read() == before
+                worker = launch()
+            task = execute(client, worker, accepted)
+            followup['followup'] = dict(task_id=task['task_id'], intent='reanalyze_with_new_budget')
+            return task
+
+        assert analyze('classification')['status'] == 'succeeded'
+        if identities:
+            assert analyze('identity_reading')['status'] == 'succeeded'
+
+        def event(word):
+            return dict(start=raw.index(word), excerpt=word, action=word, nature='实际发生',
+                        layer='现实', story_time='待定', audience='可见', participants=[])
+
+        def batch(*rows):
+            args = json.dumps(dict(body=json.dumps(dict(events=rows))))
+            replies.append(([dict(type='function', id=str(uuid4()), function=dict(
+                name='submit_facts', arguments=args))], 'tool_calls'))
+
+        yield read, analyze, event, batch, replies, receipts
+
+
+@pytest.mark.parametrize('delivery', ['partial', 'whole', 'reverse', 'split', 'incomplete_transfer', 'truncated'])
+def test_fact_delivery(delivery):
+    raw = '阿旧出场。灯亮。门开。'
+    with facts_task(raw) as (read, analyze, event, batch, replies, receipts):
+        light, door = event('灯亮'), dict(event('门开'), layer='梦境')
+        if delivery == 'truncated':
+            replies.append((json.dumps(dict(events=[light])), 'length'))
+            assert analyze('story_facts')['status'] == 'failed'
+            assert not read()['understanding'].get('events')
+            return
+        if delivery == 'incomplete_transfer':
+            batch(light, door)
+            replies.append((json.dumps(dict(events=[dict(
+                event('出场'), transfer=dict(giver=0, item=1), outcome=dict(start=2, excerpt='出场'))])), 'stop'))
+            result = analyze('story_facts')['result']
+            assert result['goal'] == dict(complete=False, adopted_events=[[5, 7]])
+            assert result['stages'][0]['verified']['events'][1]['action'] == '门开'
+            assert result['stages'][0]['deferred_events'] == [[8, 10]]
+            assert result['correction_stop']
+            assert [row['action'] for row in read()['understanding']['events']] == ['灯亮']
+            return
+        if delivery != 'partial':
+            body = dict(no_additions=[dict(start=0, excerpt='阿旧出场。', reason='无新增')])
+            if delivery == 'whole':
+                body['events'] = [light, door]
+            else:
+                first, last = (door, light) if delivery == 'reverse' else (light, door)
+                batch(first)
+                body['events'] = [last]
+            replies.append((json.dumps(body), 'stop'))
+            result = analyze('story_facts')['result']
+            assert result['goal'] == dict(complete=True, adopted_events=[[5, 7], [8, 10]])
+            assert [row['action'] for row in read()['understanding']['events']] == ['灯亮', '门开']
+            return
+
+        batch(light, door)
+        replies.append(('{"events":[', 'length'))
+        task = analyze('story_facts')
+        assert task['status'] == 'succeeded', task
+        result = task['result']
+        assert result['goal'] == dict(complete=False, adopted_events=[[5, 7]])
+        assert result['stages'][0]['candidates']['events'] == 2
+        assert result['stages'][0]['deferred_events'] == [[8, 10]]
+        assert result['stages'][0]['questions'][0]['start'] == 0
+        assert [row['action'] for row in read()['understanding']['events']] == ['灯亮']
+        assert receipts[-1]['request']['messages'][-1]['role'] == 'tool'
+
+        # 末批被工具退回后，空确认不能让尚待核对的梦境写入。
+        batch(door)
+        batch(dict(event('出场'), transfer=dict(giver=0)))
+        replies.append(('{}', 'stop'))
+        retry = analyze('story_facts')['result']
+        assert retry['goal'] == dict(complete=False, adopted_events=[])
+        assert not retry['applied']
+        assert [row['action'] for row in read()['understanding']['events']] == ['灯亮']
+
+
+@pytest.mark.parametrize('delivery', ['whole', 'split', 'reverse', 'recover'])
+def test_large_fact_delivery(delivery):
+    actions = [f'{i:03}号灯亮起' for i in range(106)]
+    raw = '阿旧出场。' + ''.join(word + '。' for word in actions)
+    with facts_task(raw) as (read, analyze, event, batch, replies, receipts):
+        rows = list(map(event, actions))
+        empty = [dict(start=0, excerpt='阿旧出场。', reason='无新增')]
+        spans = [[5 + 8*i, 12 + 8*i] for i in range(106)]
+        notes = read()['source_explanations']
+        assert notes[0]['text'] == '阿旧是人名'
+        remaining = rows[::-1]
+        expected = spans
+        if delivery == 'recover':
+            batch(*rows[:52])
+            replies.append((json.dumps(dict(events=rows[52:]))[:-1], 'length'))
+            partial = analyze('story_facts')['result']
+            assert partial['goal'] == dict(complete=False, adopted_events=spans[:52])
+            feedback = receipts[-1]['request']['messages'][-1]
+            assert feedback['role'] == 'tool'
+            assert json.loads(feedback['content'])['candidates']['events'] == 52
+            verified = partial['stages'][0]['verified']['events']
+            assert [e['action'] for e in verified] == actions[:52]
+            assert [e['action'] for e in read()['understanding']['events']] == actions[:52]
+            expected = spans[52:]
+        elif delivery == 'split':
+            batch(*rows[:52])
+            remaining = rows[51:]
+        elif delivery == 'reverse':
+            batch(*rows[52:])
+            remaining = rows[:53]
+        replies.append((json.dumps(dict(events=remaining, no_additions=empty)), 'stop'))
+        result = analyze('story_facts')['result']
+        assert result['goal'] == dict(complete=True, adopted_events=expected)
+        if delivery in ('split', 'reverse'):
+            feedback = receipts[-1]['request']['messages'][-1]
+            assert feedback['role'] == 'tool'
+            assert json.loads(feedback['content'])['candidates']['events'] == (52 if delivery == 'split' else 54)
+        saved = read()
+        assert saved['source_explanations'] == notes
+        assert [e['action'] for e in saved['understanding']['events']] == actions
+        if delivery == 'recover':
+            batch(*rows[:52])
+            replies.append(('{"events":[', 'length'))
+            replay = analyze('story_facts')['result']
+            assert replay['goal'] == dict(complete=False, adopted_events=[])
+            assert read()['understanding'] == saved['understanding']
+            replies.append((json.dumps(dict(events=rows)), 'length'))
+            assert analyze('story_facts')['status'] == 'failed'
+            assert read()['understanding'] == saved['understanding']

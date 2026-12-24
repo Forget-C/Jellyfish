@@ -66,10 +66,10 @@ class CandidateRejected(ValueError):
     """候选未进入定位，或在当前窗口内定位失败。"""
 
 
-def location_failure(text, rows, window):
+def location_failure(basis, rows, window):
     """同文依次匹配。错序仍独立核对并集，重复标注不参与正文计数。"""
     left, right = window
-    source = text[left:right]
+    source = basis.raw_text[left:right]
     cursors = {}
     body = []
     for index, row in enumerate(rows):
@@ -82,10 +82,24 @@ def location_failure(text, rows, window):
         cursors[quote] = start + len(quote)
         body.append(Selection('window', quote, start))
     result = check_coverage(source, {'window': (0, len(source))}, body, {})
-    if result.body_errors:
-        errors = [f'{kind} [{left + a},{left + b})' for kind, (a, b) in result.body_errors[:8]]
-        return '原文定位拒绝：' + '、'.join(errors)
-    return None
+    # 授权间隔虽已等长屏蔽，却可能被两端缺口夹在中间，须分开退回。
+    problems = []
+    for kind, (a, b) in result.body_errors:
+        if kind != 'gap' or not basis.authorized:
+            problems.append((kind, left + a, left + b))
+            continue
+        for start, end in basis.authorized:
+            begin, stop = max(left + a, start), min(left + b, end)
+            if begin < stop and (gap := basis.raw_text[begin:stop].strip()):
+                begin = basis.raw_text.index(gap, begin, stop)
+                problems.append((kind, begin, begin + len(gap)))
+    if not problems:
+        return None
+    errors = [f'{kind} [{a},{b})' for kind, a, b in problems[:8]]
+    if len(problems) > len(errors):
+        duplicates = sum(kind == 'duplicate' for kind, _, _ in problems)
+        errors.append(f'共 {len(problems)} 处问题，其中重复覆盖 {duplicates} 处，仅列前 8 处')
+    return '原文定位拒绝：' + '、'.join(errors)
 
 
 class EventReview:
@@ -139,7 +153,7 @@ class EventReview:
                                          basis, *(window or (0, len(basis.raw_text))), candidate=True)
         except DirectingOutputError:
             if window:
-                self.location_error = location_failure(basis.raw_text, reading.classifications, window)
+                self.location_error = location_failure(basis, reading.classifications, window)
 
     def receive(self, text: str, finish: str | None) -> EventReport:
         """按同一依据独立核验另一次完整提交，不覆盖已有进度。"""

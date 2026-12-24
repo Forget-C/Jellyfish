@@ -58,3 +58,18 @@ def test_repaired_relation_has_verified_participants():
     assert repaired.stage['complete']
     assert repaired.stage['resolved_relations'] == [(1, 0, 2)]
     assert repaired.stage['verified_ranges'] == [[0, 8], [8, 22], [22, 34], [34, 46]]
+
+
+def test_restored_coverage_preserves_review_and_only_reuses_verified_rows():
+    owner = Ownership('p', 'chapter', 'c', 'task', inputs(True))
+    owner.basis.identities[0]['aliases'] = [dict(start=11, end=14, excerpt='工程师')]
+    body = candidate()
+    body['classifications'][1]['events'][0]['participants'].pop()
+    book = CandidateBook(owner, check_coverage=True)
+    book.submit(owner, 'one', body)
+    saved = book.snapshot(owner)
+    resumed = CandidateBook(owner, issued=saved['issued'], check_coverage=True)
+    resumed.restore(owner, saved['commands'])
+    stage, = resumed.eligible(owner).stages
+    assert stage['outcomes'] == {'reused': [[0, 8], [22, 34], [34, 46]], 'review': [[8, 22]]}
+    assert not stage['complete']

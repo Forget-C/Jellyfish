@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from pydantic.json_schema import SkipJsonSchema
 
+from app.core.contracts.directing.workspace import SourceSpan
 from app.schemas.source_explanations import SourceClassification, SourceMarker, SourceUse
 
 
@@ -28,9 +29,27 @@ class SourceDecision(BaseModel):
     answer: str | None = Field(None, min_length=1, max_length=500)
 
 
+class FactTarget(BaseModel):
+    """读取本稿背景不改变事实写入目标。更新使用创作者指定的变化段。"""
+    model_config = ConfigDict(extra='forbid')
+    mode: Literal['first', 'full', 'selection', 'update', 'handoff', 'object']
+    span: SourceSpan | None = Field(None, exclude_if=lambda value: value is None)
+    identity_id: str | None = Field(None, min_length=1, exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def check_target(self):
+        """局部补查缺少明确目标时禁止回退到全章。"""
+        if ((self.mode in ('selection', 'update', 'handoff')) != (self.span is not None)
+                or (self.mode == 'object') != (self.identity_id is not None)):
+            raise ValueError('请核对剧情事实分析目标')
+        return self
+
+
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
     clue_project: str | None = Field(None, exclude_if=lambda value: value is None)
+    fact_target: FactTarget | None = Field(None, exclude_if=lambda value: value is None)
+    facts_only: bool = Field(default=False, exclude_if=lambda value: not value)
     references_only: bool = Field(default=False, exclude_if=lambda value: not value)
     identity_only: bool = Field(default=False, exclude_if=lambda value: not value)
     classification_only: bool = Field(default=False, exclude_if=lambda v: not v)
@@ -93,7 +112,7 @@ class StoryEvent(BaseModel):
     action: str = Field(min_length=1)
     nature: Literal['实际发生', '计划', '假设', '否定', '回顾', '待定']
     story_time: str = Field(min_length=1)
-    layer: Literal['现实', '回忆', '梦境', '转述', '待定']
+    layer: Literal['现实', '回忆', '梦境', '转述', '平行世界', '待定']
     participants: list[EventParticipant] = []
     relations: list[ObjectRelation] = Field(default_factory=list, exclude_if=lambda value: not value)
     beliefs: list[CharacterBelief] = []
@@ -110,6 +129,105 @@ class StoryEvent(BaseModel):
         return self
 
 
+StateChange = Literal['observed', 'started', 'continued', 'changed', 'ended', 'denied']
+
+
+class StateEvidence(BaseModel):
+    """单处状态只在所在事件的时间与层次内成立。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    change: StateChange
+    value: str = Field(pattern=r'\S')
+    start: int = Field(ge=0)
+    excerpt: str = Field(pattern=r'\S')
+
+
+class LocatedState(StateEvidence):
+    """终点由原文计算。"""
+    end: int
+
+
+class LocatedParticipant(EventParticipant):
+    """专项行动同时保留身份及该次出现的准确位置。"""
+    states: list[LocatedState] = Field(default_factory=list, exclude_if=lambda value: not value)
+    identity_id: str
+    additional_roles: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    role_id: str | None = Field(None, exclude_if=lambda value: value is None)
+    start: int
+    end: int
+    excerpt: str
+
+
+class ActionQuote(BaseModel):
+    """动作或结果的原词，位置按全章字符计算。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    start: int = Field(ge=0)
+    end: int
+    excerpt: str = Field(pattern=r'\S')
+
+
+class EventAccount(ActionQuote):
+    """同一事件的另一次叙述，不增加发生次数。"""
+    viewpoint: str = Field(pattern=r'\S')
+    told_at: str | None = Field(None, pattern=r'\S', exclude_if=lambda value: value is None)
+
+
+class CauseSource(ActionQuote):
+    action: str = Field(pattern=r'\S')
+
+
+class EventCause(ActionQuote):
+    """本次结果的一条联系，独立保留整组条件与因果依据。"""
+    meaning: Literal['cause', 'joint', 'possible', 'inferred', 'motive', 'purpose', 'necessary']
+    sources: list[CauseSource]
+
+
+class EventTimeLink(ActionQuote):
+    """以一次具体发生为参照，保留相对顺序和重叠程度。"""
+    action: str = Field(pattern=r'\S')
+    relation: Literal['之前', '之后', '期间', '局部重叠', '同时', '先后不明']
+
+
+class HoldingTransfer(BaseModel):
+    """一次完成的持有转移共享事件和结果依据，两个端点不可拆分。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    ended: str
+    started: str
+    item: str
+
+
+class LocatedStatement(ActionQuote):
+    """陈述原词和范围共同指明判断，发言事件成立不代表内容属实。"""
+    scope: str = Field(pattern=r'\S')
+    channel: Literal['对话', '自称', '转述', '消息', '录音', '广播', '旁白', '内心独白', '回忆']
+    stance: Literal['肯定', '否认', '未定']
+    intent: Literal['反问', '玩笑', '试探', '承诺', '谎言', '误导', '不可靠'] | None = Field(
+        None, exclude_if=lambda value: value is None)
+    intent_basis: ActionQuote | None = Field(None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def check_intent(self):
+        """失实不能推出蓄意欺骗。"""
+        if bool(self.intent) != bool(self.intent_basis):
+            raise ValueError('话语性质须有独立依据')
+        return self
+
+
+class LocatedReception(ActionQuote):
+    """只记录此次实际听到的原词，理解须另附依据。"""
+    channel: Literal['直接', '旁听', '明确回应', '观众']
+    basis: ActionQuote
+    understanding: ActionQuote | None = Field(None, exclude_if=lambda value: value is None)
+
+
+class LocatedCognition(ActionQuote):
+    """认知时间沿用事件时间，判断本身另有适用范围。"""
+    scope: str = Field(pattern=r'\S')
+    stance: Literal['相信', '猜测', '怀疑', '误认', '不相信', '拒信', '遗忘', '恢复记忆', '已知', '明确不知情', '原文留白', '本次未查清']
+    basis: ActionQuote
+    truth: bool | None
+    when: str | None = Field(None, pattern=r"\S", exclude_if=lambda value: value is None)
+
+
 class LocatedEvent(StoryEvent):
     """原文分段为事件及其参与者提供共同出处。"""
     model_config = ConfigDict(str_strip_whitespace=False)
@@ -117,6 +235,17 @@ class LocatedEvent(StoryEvent):
     end: int
     excerpt: str
     is_fact: bool
+    participants: list[EventParticipant | LocatedParticipant] = []
+    features: list[ContextFeature] = Field(default_factory=list, exclude_if=lambda value: not value)
+    reception: LocatedReception | None = Field(None, exclude_if=lambda value: value is None)
+    cognition: LocatedCognition | None = Field(None, exclude_if=lambda value: value is None)
+    statement: LocatedStatement | None = Field(None, exclude_if=lambda value: value is None)
+    transfer: HoldingTransfer | None = Field(None, exclude_if=lambda value: value is None)
+    steps: list[ActionQuote] = Field(default_factory=list, exclude_if=lambda value: not value)
+    outcome: ActionQuote | None = Field(None, exclude_if=lambda value: value is None)
+    causes: list[EventCause] = Field(default_factory=list, exclude_if=lambda value: not value)
+    time_links: list[EventTimeLink] = Field(default_factory=list, exclude_if=lambda value: not value)
+    accounts: list[EventAccount] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class IdentityClue(BaseModel):
@@ -299,6 +428,7 @@ class Reading(BaseModel):
 
 class AnalysisResult(BaseModel):
     """可按原文位置逐处核对的自动分类。"""
+    fact_target: FactTarget | None = Field(None, exclude_if=lambda value: value is None)
     source_mentions: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     reference_progress: dict | None = Field(None, exclude_if=lambda value: value is None)
     mention_issues: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -308,7 +438,10 @@ class AnalysisResult(BaseModel):
     mentions: list[LocatedMention] = []
     events: list[LocatedEvent] = []
     features: list[LocatedFeature] = []
+    relations: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     pending_relations: list[tuple[int, int, int]] = Field(default_factory=list, exclude_if=lambda value: not value)
+    settled_waits: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    fact_waits: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     pending_events: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     stages: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     correction_stop: str | None = Field(default=None, exclude_if=lambda value: value is None)
