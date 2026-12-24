@@ -5,25 +5,61 @@ import { FileFixedLocations } from './FileFixedLocations'
 import { FileAssetLocations } from './FileAssetLocations'
 import { FileCanvasLocations } from './FileCanvasLocations'
 import { FileJoin } from './FileJoin'
-import { useEffect, useState } from 'react'
-import { Alert, Skeleton } from 'antd'
-import { StudioFilesService, type FileDetailRead } from '../../../../services/generated'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Alert, Button, Skeleton } from 'antd'
+import { ApiError, StudioFilesService, type FileDetailRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { FileTaskLocations } from './FileTaskLocations'
 
-export function FileOwnership({ fileId, allowJoin, projectId, onRemoved }: {
-  fileId: string; allowJoin?: boolean; projectId?: string; onRemoved?: () => void
+export function FileOwnership({ fileId, allowJoin, projectId, onUsage, onUnavailable, onRemoved }: {
+  onUsage?: (id: string, status: FileDetailRead['usage_status']) => void
+  fileId: string; allowJoin?: boolean; projectId?: string; onUnavailable?: () => void; onRemoved?: () => void
 }) {
   const uiText = useUiText()
-  const [detail, setDetail] = useState<FileDetailRead | null>()
+  const [detail, setDetail] = useState<FileDetailRead | null | 'unavailable'>()
+  const locations = useRef<HTMLDivElement>(null)
+  const previousIndex = useRef(-1)
+  useLayoutEffect(() => {
+    const index = previousIndex.current
+    previousIndex.current = -1
+    if (index < 0 || document.activeElement !== document.body) return
+    const links = locations.current?.querySelectorAll<HTMLAnchorElement>('a[href]')
+    if (links?.length) links[Math.min(index, links.length - 1)].focus()
+    else locations.current?.focus()
+  }, [detail])
+  const [revision, setRevision] = useState(0)
+  const retry = () => setRevision(value => value + 1)
+  useEffect(() => {
+    // Keep the preview mounted while rechecking uses after visiting a destination tab.
+    function resume() {
+      if (!document.hidden) retry()
+    }
+    document.addEventListener('visibilitychange', resume)
+    return () => document.removeEventListener('visibilitychange', resume)
+  }, [])
   useEffect(() => {
     const request = StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId })
-    void request.then(({ data }) => setDetail(data?.id === fileId ? data : null))
-      .catch(() => { if (!request.isCancelled) setDetail(null) })
+    void request.then(({ data }) => {
+      const links = locations.current?.querySelectorAll('a[href]') ?? []
+      previousIndex.current = Array.from(links).findIndex(link => link === document.activeElement)
+      if (data?.id === fileId) onUsage?.(fileId, data.usage_status)
+      setDetail(data?.id === fileId ? data : null)
+    }).catch(error => {
+      if (!request.isCancelled) {
+        setDetail(error instanceof ApiError && [403, 404, 410].includes(error.status) ? 'unavailable' : null)
+      }
+    })
     return () => request.cancel()
-  }, [fileId])
+  }, [fileId, revision, onUsage])
+  const unavailable = detail === 'unavailable' || Boolean(detail && (detail.deleted || (projectId && !detail.projects?.[projectId])))
+  useEffect(() => {
+    if (unavailable) onUnavailable?.()
+  }, [unavailable, onUnavailable])
+  if (detail === 'unavailable' || (unavailable && !detail?.deleted)) return <Alert type="warning"
+    message={uiText(projectId ? '文件不可用或不属于当前项目' : '文件不可用')} />
   if (detail === undefined || (detail && detail.id !== fileId)) return <Skeleton active paragraph={false} />
-  if (!detail) return <Alert type="warning" message={uiText("无法读取文件详情")} />
+  if (!detail) return <Alert type="warning" message={uiText("无法读取文件详情")}
+    action={<Button onClick={retry}>{uiText("重试")}</Button>} />
   if (detail.deleted) return <FileDeletionProgress key={fileId} fileId={fileId} />
   const count = detail.visible_usage_count ?? 0
   const summary = detail.usage_count === 0
@@ -33,7 +69,7 @@ export function FileOwnership({ fileId, allowJoin, projectId, onRemoved }: {
       : count > 0
         ? uiText('使用中 · 可见位置 {{count}} 处，完整使用情况未核清', { count })
         : uiText('使用情况未核清')
-  return <div>
+  return <div ref={locations} tabIndex={-1}>
     <p style={{ overflowWrap: 'anywhere' }}>#{detail.id}</p>
     <p>{uiText("项目归属")}　{Object.entries(detail.projects ?? {}).map(([id, name]) =>
       <a key={id} href={`/projects/${encodeURIComponent(id)}?tab=files`} style={{ marginInlineEnd: 8, overflowWrap: 'anywhere' }}>{name}</a>)}</p>

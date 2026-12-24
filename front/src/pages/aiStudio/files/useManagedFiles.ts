@@ -12,7 +12,7 @@ const normalize = (items: FileRead[]): FileEntry[] => {
 }
 
 /** Reads bounded search rounds. Refresh commits atomically so failures preserve the old list. */
-export function useManagedFiles({ query, tag, fileType, projectId: chosenProject, chapterId, chapterTitle, usageStatus, ranges, canvasId }: FileFiltersValue, onReset: () => void,
+export function useManagedFiles({ query, tag, fileType, projectId: chosenProject, chapterId, chapterTitle, usageStatus, ranges, canvasId }: FileFiltersValue, onReset: (restore?: boolean) => void,
   fixedProject?: string, refreshKey = 0) {
   const projectId = fixedProject ?? chosenProject
   useUiText()
@@ -31,8 +31,8 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
   reset.current = onReset
   const filtered = Boolean(query || tag)
   // A completed upload or queued observer may invoke a previous filter's callback.
-  const activeLoad = useRef<(refresh?: boolean) => Promise<void>>()
-  const load = useCallback(async (refresh = false): Promise<void> => {
+  const activeLoad = useRef<(refresh?: boolean, restore?: boolean) => Promise<void>>()
+  const load = useCallback(async (refresh = false, restore = false): Promise<void> => {
     if (activeLoad.current !== load) return
     if (working.current || (!refresh && !cursor.current.more)) return
     working.current = true
@@ -44,7 +44,9 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
     let latestTotal: number | undefined
     try {
       const demo = DEMO_MODE && !projectId ? normalize(await api.files.list()).filter(item => !fileType || item.type === fileType) : undefined
-      for (let round = 0; round < (filtered ? 4 : 1) && next.more; round++) {
+      // On return replay only the pages already requested, including explicit search rounds.
+      const limit = restore ? cursor.current.page : filtered ? 4 : 1
+      for (let round = 0; round < limit && next.more; round++) {
         const pending = demo ? undefined : StudioFilesService.listFilesApiApiV1StudioFilesGet({ projectId, chapterTitle, chapterId, usageStatus, ...ranges, canvasId, fileType, page: next.page + 1, pageSize: 24, order: 'updated_at', isDesc: true })
         request.current = pending
         const data = demo ? { items: demo.slice(next.page * 24, (next.page + 1) * 24), pagination: { total: demo.length } } : (await pending)?.data
@@ -66,15 +68,15 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
           setMore(next.more)
           setTotal(latestTotal)
         }
-        if (matched >= 24 || (!refresh && !filtered)) break
+        if ((!restore && matched >= 24) || (!refresh && !filtered)) break
       }
       if (refresh) {
-        setFiles(collected)
+        setFiles([...new Map(collected.map(file => [file.id, file])).values()])
         cursor.current = next
         setScanned(next.scanned)
         setMore(next.more)
         setTotal(latestTotal)
-        reset.current()
+        reset.current(restore)
       }
       setError('')
     } catch {
@@ -101,5 +103,8 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
     : uiText("已加载 {{length}}{{value2}} 个文件", { length: files.length, value2: total === undefined ? '' : uiText(" / 共 {{total}}", { total }) })
 
   const emptyLabel = filtered || ranges || usageStatus || fileType || chosenProject || chapterId || chapterTitle || canvasId ? more ? uiText("当前已检查范围内暂无匹配") : uiText("无匹配文件") : uiText("暂无文件")
-  return { files, tags, countLabel, emptyLabel, more, busy, error, filtered, load }
+  const updateUsage = useCallback((id: string, status: FileRead['usage_status']) => {
+    setFiles(previous => previous.map(file => file.id === id ? { ...file, usage_status: status } : file))
+  }, [])
+  return { files, updateUsage, tags, countLabel, emptyLabel, more, busy, error, filtered, load }
 }

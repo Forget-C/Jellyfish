@@ -1,3 +1,4 @@
+import { useFileReturn } from '../../../files/components/useFileReturn'
 import { FileOwnership } from '../../../files/components/FileOwnership'
 import { FileFilters, FileUsageLabel, type FileFiltersValue } from '../../../files/components/FileFilters'
 import { useManagedFiles } from '../../../files/useManagedFiles'
@@ -42,28 +43,26 @@ export function FilesTab() {
   const pageRoot = useRef<HTMLDivElement>(null)
   const sentinel = useRef<HTMLDivElement>(null)
   const [batchMode, setBatchMode] = useState(false)
-  const mediaTrigger = useRef<HTMLElement | null>(null)
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [previewVideo, setPreviewVideo] = useState<FileRead | null>(null)
   const [focusedId, setFocusedId] = useState<string>()
   const [hintUsed, setHintUsed] = useState(false)
   const [filters, setFilters] = useState<FileFiltersValue>({})
-  const data = useManagedFiles(filters, () => {
+  const data = useManagedFiles(filters, restore => {
     setHintUsed(false)
     setFocusedId(undefined)
     setSelectedIds(new Set())
     setBatchMode(false)
     const panel = pageRoot.current?.closest('.project-workbench-content')
-    if (panel) panel.scrollTop = 0
+    if (!restore && panel) panel.scrollTop = 0
   }, projectId, refresh)
   const { files, busy: filesLoading, more: hasMore, filtered, load: loadFiles } = data
   const error = data.error ? uiText("读取项目文件失败，请重试") : ''
+  const fileReturn = useFileReturn(pageRoot, () => void data.load(true, true))
   const viewport = useFileViewport(pageRoot, files.length)
-  const previewScroll = useRef(0)
   const openPreview = (file: FileRead) => {
-    mediaTrigger.current = document.activeElement as HTMLElement
-    previewScroll.current = pageRoot.current?.closest('.project-workbench-content')?.scrollTop || 0
+    fileReturn.remember()
     setPreviewVideo(file)
   }
   const hintVisible = files.length > 0 && !previewVideo && !error && !filesLoading && viewport.remaining > 80 && !viewport.scrolling && !viewport.blocked
@@ -240,7 +239,7 @@ export function FilesTab() {
       <Modal
         className="project-resource-dialog"
         focusTriggerAfterClose={false}
-        afterClose={() => { const panel = pageRoot.current?.closest('.project-workbench-content'); if (panel) panel.scrollTop = previewScroll.current; mediaTrigger.current?.focus({ preventScroll: true }) }}
+        afterClose={fileReturn.restore}
         title={previewVideo?.name ?? uiText("媒体预览")}
         open={previewVideo !== null}
         footer={null}
@@ -248,7 +247,7 @@ export function FilesTab() {
         onCancel={() => { setFocusedId(previewVideo?.id); setPreviewVideo(null) }}
         destroyOnHidden
       >
-        {previewVideo?.type === 'image' ? <img className="project-resource-preview" alt={previewVideo.name} src={buildFileDownloadUrl(previewVideo.id)} /> : previewVideo?.type === 'audio' ? <audio aria-label={uiText("音频预览")} src={buildFileDownloadUrl(previewVideo.id)} controls style={{ width: '100%' }} /> : previewVideo ? (
+        {fileReturn.unavailable ? null : previewVideo?.type === 'image' ? <img className="project-resource-preview" alt={previewVideo.name} src={buildFileDownloadUrl(previewVideo.id)} /> : previewVideo?.type === 'audio' ? <audio aria-label={uiText("音频预览")} src={buildFileDownloadUrl(previewVideo.id)} controls style={{ width: '100%' }} /> : previewVideo ? (
           <video
             aria-label={uiText("视频预览")}
             className="w-full max-h-[70vh] bg-black rounded"
@@ -259,7 +258,7 @@ export function FilesTab() {
             {uiText("您的浏览器不支持视频播放")}
           </video>
         ) : null}
-        {previewVideo && <FileOwnership key={previewVideo.id} fileId={previewVideo.id} projectId={projectId} onRemoved={() => {
+        {previewVideo && <FileOwnership onUsage={data.updateUsage} onUnavailable={fileReturn.removed} key={previewVideo.id} fileId={previewVideo.id} projectId={projectId} onRemoved={() => {
           setPreviewVideo(current => current?.id === previewVideo.id ? null : current)
           setRefresh(value => value + 1)
         }} />}
