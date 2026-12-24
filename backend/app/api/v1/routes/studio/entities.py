@@ -15,7 +15,7 @@ from app.schemas.studio.entity_existence import (
     EntityNameExistenceCheckResponse,
 )
 from app.schemas.studio.cast import ActorCreate, ActorUpdate, CharacterCreate, CharacterUpdate
-from app.schemas.studio.profile_images import ProfileImageChoice
+from app.schemas.studio.profile_images import ProfileImageChoice, ReviewedProfileImage
 from app.schemas.studio.assets import CharacterImageRead
 from app.schemas.studio.image_sources import ImageSourceRequest
 from app.schemas.studio.assets import SceneCreate, SceneUpdate, PropCreate, PropUpdate, CostumeCreate, CostumeUpdate
@@ -77,7 +77,9 @@ async def create_image_source_entity(
 
 
 class LibraryCopyRequest(BaseModel):
-    """独立入库时允许单独指定副本名称。"""
+    """独立入库时可指定副本名称，角色预览后提交已核对的档案照。"""
+
+    expected_profile_images: list[ReviewedProfileImage] | None = None
 
     name: str | None = Field(None, min_length=1, max_length=255)
 
@@ -106,7 +108,10 @@ async def publish_entity_to_library(
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[dict[str, Any]]:
     from app.services.studio.library_copies import publish_to_library
-    payload = await publish_to_library(db, entity_type=entity_type, entity_id=entity_id, name=body.name)
+    payload = await publish_to_library(
+        db, entity_type=entity_type, entity_id=entity_id, name=body.name,
+        expected_profile_images=body.expected_profile_images,
+    )
     return created_response(payload)
 
 
