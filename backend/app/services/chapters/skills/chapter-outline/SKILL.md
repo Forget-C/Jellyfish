@@ -27,3 +27,5 @@ summary 须独立可读。仅在需要时补充 items 数组。每项 kind 取�
 共同引用结果与原因必须引用全部共同条件，按结果事件填 field 为 causes，value 为该联系的 meaning，wording 包含整组条件和结果。可仅概括独立结果。共同引用时间参照两端时按有 time_links 的事件填 field 为 time_links，value 填 relation，禁止把先后写成因果。同事件相同字段相同值只报一次。
 
 suggestion 只指导本次表述和重点，不改变事实、人工决定、设定或写入范围。优先复用本章身份与角色、references、事件、认知、变化、关系及 features。counterevidence 仅作反证，不支持正向结论。仅为具体疑点调用 search_source，命中后核对附带的有效解释 explanations，不能把解释当作新发生的事件。不得重做专项、改写项目或剧本。
+
+有 update 时仅返回此次指定的部分。update.summary 为 false 时省略概述及顶层事实引用。items 按 update.items 的顺序和 kind 逐一返回，不得新增、调换或省略。position 只标示旧稿位置，不能作为新证据。仍须核对 questions。依据不足时返回 gap，不要用别的情节填补。

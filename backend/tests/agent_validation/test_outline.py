@@ -286,3 +286,46 @@ def test_outline_preserves_feature_context():
         assert analyze('outline')['status'] == 'succeeded'
         payload = json.loads(receipts[-1]['request']['messages'][-1]['content'])
         assert payload['features'] == before['features']
+
+
+def test_outline_update():
+    """删去一条线索所引的唯一句子，其他人工文字仍按原稿保留。"""
+    client = None
+
+    def prepare(api, _):
+        nonlocal client
+        client = api
+
+    raw = '阿旧出场。灯亮。门开。'
+    with facts_task(raw, prepare=prepare) as (read, analyze, event, _, replies, receipts):
+        replies.append((json.dumps(dict(events=[event('灯亮'), event('门开')],
+                                        no_additions=[dict(start=0, excerpt='阿旧出场。', reason='无新增')])), 'stop'))
+        assert analyze('story_facts')['status'] == 'succeeded'
+        assessment = dict(start=0, impact='无新增', reason='仅介绍人物')
+        items = [dict(kind='未决线索', text='谁开灯？', events=[1]), dict(kind='未决线索', text='谁开门？', events=[2])]
+        replies.append((json.dumps(dict(summary='灯亮了。', events=[1], items=items, assessments=[assessment])), 'stop'))
+        original = analyze('outline')['result']['outline']
+        edit = dict(original=original, summary='灯光乍现。', items=['开灯的人呢？', '门外是谁？'])
+        client.patch(CHAPTER, json=dict(outline_edit=edit, expected_basis_version=read()["basis_version"])).raise_for_status()
+        changed = raw.replace('门开。', '')
+        client.patch(CHAPTER, json=dict(raw_text=changed, expected_basis_version=read()["basis_version"])).raise_for_status()
+        outline = read()['understanding']['outline']
+        assert outline['items'][1]['needs_review']
+        assert not outline['items'][0].get('needs_review')
+        replies.append((json.dumps(dict(classifications=[dict(excerpt=changed, category='剧情正文')])), 'stop'))
+        assert analyze('classification')['status'] == 'succeeded'
+        before = read()
+        for invalid in ['', json.dumps(dict(items=[], assessments=[assessment]))]:
+            replies.append((invalid, 'stop'))
+            assert analyze('outline')['status'] == 'failed'
+            assert read() == before
+        replies.append((json.dumps(dict(items=[dict(kind='未决线索', text='谁点的灯？', events=[1])],
+                                       assessments=[assessment])), 'stop'))
+        task = analyze('outline')
+        assert task['status'] == 'succeeded', task
+        payload = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+        assert payload['update'] == dict(summary=False, items=[dict(position=2, kind='未决线索')])
+        updated = read()['understanding']['outline']
+        assert updated['summary'] == edit['summary']
+        assert [item['text'] for item in updated['items']] == edit['items']
+        assert updated['items'][1]['proposal']['text'] == '谁点的灯？'

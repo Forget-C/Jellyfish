@@ -215,25 +215,74 @@ def outline_context(inputs, identities):
                           if row['purpose'] != '制作' and feature_valid(row)])
 
 
+class ItemUpdate(BaseModel):
+    """只补线索时不要求重写或重复引用概述。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    items: list[OutlineItem]
+    assessments: list[Assessment] = []
+
+
+def update_scope(previous):
+    items = [dict(position=i, kind=row['kind']) for i, row in enumerate(previous.get('items', []), 1)
+             if row.get('needs_review')]
+    if items or previous.get('needs_review'):
+        return dict(update=dict(summary=bool(previous.get('needs_review')), items=items))
+    return {}
+
+
+def preserve_wording(previous, replacements, scope):
+    """按已冻结的顺序逐项核对。人工文字失去依据后，建议与旧文并列供核对。"""
+    def replace(row, proposal):
+        if row.get('manual'):
+            return dict(row, proposal=proposal)
+        return dict(proposal, previous_text=row.get('text', row.get('summary')))
+
+    if not scope:
+        if any(row.get('manual') for row in [previous, *previous.get('items', [])]):
+            return previous
+        return replacements
+    candidates = replacements.pop('items', [])
+    targets = scope['update']['items']
+    if len(candidates) != len(targets):
+        raise DirectingOutputError('请逐项核对本次更新的大纲范围')
+    items = list(previous.get('items', []))
+    for target, candidate in zip(targets, candidates, strict=True):
+        if target['kind'] != candidate['kind']:
+            raise DirectingOutputError('请核对本次更新的大纲类型')
+        index = target['position'] - 1
+        items[index] = replace(items[index], candidate)
+    result = replace(previous, replacements) if scope['update']['summary'] else dict(previous)
+    if items:
+        result['items'] = items
+    return result
+
+
 def read_outline(llm, inputs):
     """共用分析预算和本章查证工具，仅在有有效事实时发起概括。"""
     events, relations = outline_facts(inputs)
     identities = reading_identities(inputs)
     if not (events or relations) or not identities:
         raise DirectingOutputError('请先核对本章身份与剧情事实')
-    _, _, ask = reading_agent(llm, inputs, 'chapter-outline')
+    prior = dict(inputs.prior)
+    previous = prior.pop('outline_basis', [{}])[0]
+    scope = update_scope(previous)
+    # 不向模型或查证工具提供上版大纲正文。
+    _, _, ask = reading_agent(llm, inputs.model_copy(update=dict(prior=prior)), 'chapter-outline')
     questions = outline_questions(inputs, events, relations)
     reply = ask(dict(questions=questions, identities=identities, events=events, relations=relations,
-                     suggestion=inputs.suggestion, **outline_context(inputs, identities)))
+                     suggestion=inputs.suggestion, **scope, **outline_context(inputs, identities)))
     try:
-        overview = TypeAdapter(Overview | Incomplete).validate_python(parse_candidate(reply))
+        contract = ItemUpdate if scope and not scope['update']['summary'] else Overview
+        overview = TypeAdapter(contract | Incomplete).validate_python(parse_candidate(reply))
         if isinstance(overview, Incomplete):
             gap = overview.gap
             source = next((row for row in [*events, *relations] if row['start'] == gap.start), None)
             if source is None:
                 raise DirectingOutputError('请核对缺口的剧情事实依据')
             raise DirectingOutputError(f"请回到剧情事实核对「{source['excerpt'][:80]}」：{gap.reason[:160]}")
-        outline = dict(summary=overview.summary.strip(), **overview.resolve(events, relations, overview.summary))
+        outline = {}
+        if isinstance(overview, Overview):
+            outline = dict(summary=overview.summary.strip(), **overview.resolve(events, relations, overview.summary))
         if overview.items:
             outline['items'] = [dict(kind=item.kind, text=item.text.strip(), **item.resolve(events, relations, item.text))
                                 for item in overview.items]
@@ -246,4 +295,4 @@ def read_outline(llm, inputs):
             raise DirectingOutputError(f"请先核对「{unit['excerpt'][:80]}」的剧情事实与所指")
     if len(decisions) != len(overview.assessments) or len(decisions) != len(questions):
         raise DirectingOutputError('请逐处核对影响大纲的前提')
-    return AnalysisResult(classifications=[], outline=outline)
+    return AnalysisResult(classifications=[], outline=preserve_wording(previous, outline, scope))

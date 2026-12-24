@@ -256,4 +256,31 @@ def relocate(data, before, after):
                         ('identities', identity), ('classifications', classification)]:
         if data.get(key):
             result[key] = [locate(row) for row in data[key]]
+    if data.get("outline"):
+        result["outline"] = check_outline(result, event=event, relation=relation)
     return result
+
+
+def check_outline(data, *, event=None, relation=None):
+    """按整份事实核对。保留失效摘录供比较，禁止用原位的另一人或少一端的关系替代。"""
+    def check(row):
+        result = dict(row)
+        result.pop('proposal', None)
+        for key, move in (('events', event), ('relations', relation)):
+            if not row.get(key):
+                continue
+            sources = [move(item) if move else item for item in row[key]]
+            result[key] = sources
+            if any(item not in data.get(key, []) or item.get('needs_review') or item.get('pending_review')
+                   or item.get('reference_issue') or item.get('support_issue') for item in sources):
+                result['needs_review'] = True
+        if proposal := row.get('proposal'):
+            candidate = check(proposal)
+            if not candidate.get('needs_review'):
+                result['proposal'] = candidate
+        return result
+
+    outline = check(data['outline'])
+    if outline.get('items'):
+        outline['items'] = [check(row) for row in outline['items']]
+    return outline
