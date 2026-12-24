@@ -90,6 +90,16 @@ def test_outline():
         save()
         assert search('屋里')['items'][0]['summary'] == '屋里亮起来了。'
         assert search('亮了')['pagination']['total'] == 0
+        count = len(receipts)
+        save(raw_text="阿旧出场。灯灭。")
+        stale = read()
+        assert stale["understanding"]["outline"]["needs_review"]
+        assert stale["summary"] == listed()[0]["summary"] == ""
+        assert not stale["summary_from_outline"]
+        save(summary="旧摘要")
+        assert search("旧摘要")["pagination"]["total"] == 0
+        assert search("屋里")["pagination"]["total"] == 0
+        assert len(receipts) == count
 
 
 def test_draft_outline():
@@ -347,3 +357,50 @@ def test_outline_update(linked):
         assert saved['summary'] == choice['summary']
         assert saved['items'][0] == updated['items'][0]
         assert saved['items'][1] == dict(updated['items'][1]['proposal'], text='是谁让灯亮了？', manual=True)
+
+
+def test_outline_employment_end():
+    """独立事件改换所指只影响相关线索，删除任职结束依据不能延长任期。"""
+    client = None
+
+    def prepare(api, _):
+        nonlocal client
+        client = api
+
+    start = '林渡2024年1月1日任铜表厂厂长。'
+    end = '2024年2月1日离职。'
+    raw = start + end + '林渡关灯。'
+    people = [dict(unit=1, name=name, excerpt=raw[raw.index(name):raw.index(name)+4], reason='直接出现', attributes=dict(kind=kind),
+                   aliases=[dict(unit=1, excerpt=name, occurrence=i+1) for i in range(raw.count(name))])
+              for name, kind in [('林渡', 'person'), ('铜表厂', 'group')]]
+    with facts_task(raw, identities=people, prepare=prepare, passages=[start + end, '林渡关灯。']) as (
+            read, analyze, event, _, replies, receipts):
+        ids = {row['name']: row['id'] for row in read()['understanding']['identity_reading']['identities']}
+        claim = dict(code='employed', scope='现实', source=ids['林渡'], target=ids['铜表厂'], start=0, excerpt=start,
+                     qualifiers=dict(position='厂长'), joint_sources=[dict(start=len(start), excerpt=end)],
+                     period=dict(change='started', when='2024年1月1日', until='2024年2月1日'))
+        replies.append((json.dumps(dict(events=[event('林渡关灯')], relations=[claim])), 'stop'))
+        facts = analyze('story_facts')
+        assert facts['status'] == 'succeeded', facts['error']
+        items = [dict(kind='未决线索', text='林渡为何关灯？', events=[1])]
+        replies.append((json.dumps(dict(summary='林渡曾任铜表厂厂长。', relations=[1], items=items)), 'stop'))
+        result = analyze('outline')
+        assert result['status'] == 'succeeded', result
+        count = len(receipts)
+
+        def save(text):
+            client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'], raw_text=text)).raise_for_status()
+            return read()
+
+        save(raw)
+        moved = save('\n' + raw)
+        assert moved['understanding']['outline']['relations'][0]['start'] == 1
+        changed = save(raw.replace('林渡关灯', '阿旧关灯'))
+        assert changed['summary'] == '林渡曾任铜表厂厂长。', str(changed['understanding']['relations'])
+        assert changed['understanding']['outline']['items'][0]['needs_review']
+        stale = save(changed['raw_text'].replace(end, ''))
+        assert stale['summary'] == ''
+        outline = stale['understanding']['outline']
+        assert outline['needs_review']
+        assert outline['relations'][0]['until_date'] == '2024-02-01'
+        assert len(receipts) == count

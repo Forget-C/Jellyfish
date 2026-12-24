@@ -31,6 +31,7 @@ def paired(tail, *, missing=False, cap=6):
 
 def test_gap():
     first = []
+    reservations = []
     for tail, name, kind in ((OWNER, '工程师', 'owns'), (CARE, '林渡', 'keeps')):
         with paired(tail) as run:
             assert len(run.requests) == 4
@@ -41,10 +42,15 @@ def test_gap():
             system, payload = run.requests[0]['messages']
             content = re.sub(r'"seconds": [0-9]+[.][0-9]+', '"seconds": elapsed', system['content'])
             content = re.sub(r'执行时间 [0-9]+/', '执行时间 elapsed/', content)
+            # 两层预算各四处耗时按毫秒取整，小数位长度也进入下一轮输入字节预估。
+            estimate, = re.findall(r"计划预留[^}]+?'input': ([0-9]+)", content)
+            reservations.append(int(estimate))
+            content = re.sub(r"(计划预留[^}]+?'input': )[0-9]+", r"\1estimated", content)
             normalized = dict(run.requests[0], messages=[dict(system, content=content), payload])
             request = json.dumps(normalized, ensure_ascii=False, sort_keys=True)
             first.append(request.replace(note['text'], 'ID').replace(note['source_version'], 'SHA'))
     assert first[0] == first[1]
+    assert min(reservations) > 0 and abs(reservations[0] - reservations[1]) <= 2 * 4 * 2
 
 
 def check_pair(run, tail, name, kind):
