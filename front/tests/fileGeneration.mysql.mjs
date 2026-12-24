@@ -176,8 +176,11 @@ try {
   assert.equal((await get(files)).pagination.total, before.pagination.total)
   const target = await post(entities + 'actor', { id: second, name: second, project_id: second })
   const targetImages = entities + 'actor/' + target.id + '/images'
-  await post(targetImages, { file_id: repeated.id })
-  assert.deepEqual((await get(targetImages)).items.map(item => item.file_id), [repeated.id])
+  const targetFiles = async () => (await get(targetImages)).items.map(item => item.file_id).filter(file => file != null)
+  assert.deepEqual(await targetFiles(), [])
+  const selected = await post(targetImages, { file_id: repeated.id })
+  assert.equal(selected.file_id, repeated.id)
+  assert.deepEqual(await targetFiles(), [repeated.id])
   assert.equal(calls.length, 3)
   console.log('target selected shared original', repeated.id, target.id)
   console.log('independent save, restricted origin and unsaved failure OK', id, result.task_id, original.id)
