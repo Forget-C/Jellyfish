@@ -206,7 +206,10 @@ export default function FileManager() {
         focusTriggerAfterClose={false} afterClose={() => { if (root.current) root.current.scrollTop = previewScroll.current; trigger.current?.focus({ preventScroll: true }) }}
         open={Boolean(preview)} onCancel={() => { setFocusedId(preview?.id); setPreview(null) }} footer={null} destroyOnHidden
         width="min(720px, calc(100vw - 24px))">
-        {preview && <FileOwnership allowJoin key={preview.id} fileId={preview.id} />}
+        {preview && <FileOwnership allowJoin key={preview.id} fileId={preview.id} onRemoved={() => {
+          setPreview(current => current?.id === preview.id ? null : current)
+          refresh()
+        }} />}
         {previewFailed ? <Alert type="error" showIcon message={uiText("无法预览此文件")} /> : preview && previewUrl && (
           <div className="file-preview-media">
             {preview.type === 'image' ? <img src={previewUrl} alt={preview.name || uiText("未命名文件")} onError={() => setPreviewFailed(true)} />
