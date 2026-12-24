@@ -1,3 +1,4 @@
+import { FileFixedLocations } from './FileFixedLocations'
 import { FileAssetLocations } from './FileAssetLocations'
 import { FileJoin } from './FileJoin'
 import { useEffect, useState } from 'react'
@@ -24,6 +25,7 @@ export function FileOwnership({ fileId, allowJoin }: { fileId: string; allowJoin
       <a key={id} href={`/projects/${encodeURIComponent(id)}?tab=files`} style={{ marginInlineEnd: 8, overflowWrap: 'anywhere' }}>{name}</a>)}</p>
     <p>{detail.usage_count === 0 ? uiText("未使用 · 0 处") : uiText("使用情况未核清")}</p>
     <FileAssetLocations detail={detail} />
+    <FileFixedLocations detail={detail} />
     {detail.generation_task_id && <Button onClick={() => setShowTask(true)}>{uiText("查看生成任务")}</Button>}
     {detail.generation_task_id && showTask && <TaskResultDialog taskId={detail.generation_task_id} onClose={() => setShowTask(false)} />}
     {allowJoin && <FileJoin file={detail} onJoined={(id, name) => setDetail({ ...detail, projects: { ...detail.projects, [id]: name } })} />}

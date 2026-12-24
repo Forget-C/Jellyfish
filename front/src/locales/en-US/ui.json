@@ -1,4 +1,12 @@
 {
+  "制作登记未核实，保留原件": "Unverified production records. Keep the original.",
+  "仍需原件的制作记录 · 可见 {{count}} 处": "Production records requiring the original · {{count}} visible",
+  "仅打开所属章节": "Open parent chapter only",
+  "仅打开所属项目": "Open parent project only",
+  "剪辑帧": "Cut frame",
+  "审片注释": "Take annotation",
+  "固定修订": "Fixed revision",
+  "项目风格": "Project style",
   "暂时无法读取本机稿": "Local draft temporarily unavailable",
   "本机稿损坏，请核对浏览器暂存": "The local draft is damaged. Check your browser storage.",
   "本机已放弃这份新建稿": "This new draft was discarded on this device.",

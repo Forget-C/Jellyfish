@@ -498,6 +498,7 @@ export type { FactTarget } from './models/FactTarget';
 export type { FactUse } from './models/FactUse';
 export type { FileAssetLocation } from './models/FileAssetLocation';
 export type { FileDetailRead } from './models/FileDetailRead';
+export type { FileFixedLocation } from './models/FileFixedLocation';
 export type { FileRead } from './models/FileRead';
 export type { FileType } from './models/FileType';
 export type { FileTypeEnum } from './models/FileTypeEnum';
