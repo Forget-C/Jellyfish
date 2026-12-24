@@ -32,13 +32,56 @@ class Incomplete(BaseModel):
 
 
 class View(BaseModel):
-    """逐项核对人物说法、听见和认知，不能互作证明。"""
+    """逐项反查人物视点、范围及事件联系所对应的成文片段。"""
     model_config = ConfigDict(extra='forbid', strict=True)
     event: PositiveInt
-    field: Literal['statement', 'reception', 'cognition']
+    field: Literal['statement', 'reception', 'cognition', 'nature', 'layer', 'time_links', 'causes']
     value: str
     when: str
     wording: str = Field(pattern=r'\S')
+
+
+def qualifications(event, used):
+    """已核对人物视点时复用其时点。只有共同引用两端才要求说明联系。"""
+    fields = [('statement', 'channel'), ('reception', 'channel'), ('cognition', 'stance')]
+    if event['nature'] != '实际发生' or (
+            event['story_time'] != '待定' and not any(event.get(field) for field, _ in fields)):
+        yield 'nature', event['nature']
+    if event['layer'] != '现实':
+        yield 'layer', event['layer']
+    for field, key in fields:
+        if record := event.get(field):
+            yield field, record[key]
+    for link in event.get('time_links', []):
+        if occurrence(link) in used:
+            yield 'time_links', link['relation']
+    for link in event.get('causes', []):
+        sources = set(map(occurrence, link['sources']))
+        if used & sources:
+            if not sources <= used:
+                raise DirectingOutputError('请核对同一次结果的共同条件')
+            yield 'causes', link['meaning']
+
+
+def occurrence(row):
+    return row['start'], row['excerpt'], row['action']
+
+
+def supported_causes(row, events, valid):
+    """按综合核对的同次发生和共同条件规则筛选，保留独立事件与上游原判。"""
+    if not row.get('causes'):
+        return row
+    links = []
+    for link in row['causes']:
+        sources = set(map(occurrence, link['sources']))
+        if not valid(link) or not sources.issubset(map(occurrence, events)):
+            continue
+        others = (other for other in events if other is not row and other['layer'] == row['layer']
+                  and other['nature'] == '实际发生' and occurrence(other) not in sources
+                  and link['start'] <= other['start'] and other['end'] <= link['end'])
+        if not any(other['action'] == row['action'] or link['meaning'] in ('cause', 'joint') for other in others):
+            links.append(link)
+    return dict(row, causes=links)
 
 
 class Citations(BaseModel):
@@ -52,14 +95,13 @@ class Citations(BaseModel):
         if not self.events and not self.relations:
             raise DirectingOutputError('请为概述及各项补充剧情事实依据')
         cited = {index: events[index - 1] for index in self.events}
+        used = set(map(occurrence, cited.values()))
         result = dict(events=list(cited.values()))
-        expected = {(index, field, record[key], event['story_time'])
-                    for index, event in cited.items()
-                    for field, key in [('statement', 'channel'), ('reception', 'channel'), ('cognition', 'stance')]
-                    if (record := event.get(field))}
+        expected = {(index, field, value, event['story_time'])
+                    for index, event in cited.items() for field, value in qualifications(event, used)}
         actual = {(v.event, v.field, v.value, v.when) for v in self.views if v.wording in text}
         if expected != actual or len(actual) != len(self.views):
-            raise DirectingOutputError('请核对大纲中人物陈述、听见与认知的时间和限定')
+            raise DirectingOutputError('请核对大纲中人物认知、时段、叙述层次和因果限定')
         if self.relations:
             result['relations'] = [relations[index - 1] for index in dict.fromkeys(self.relations)]
         return result
@@ -94,10 +136,11 @@ def outline_facts(inputs):
                 and not row.get('reference_issue') and not row.get('support_issue')
                 and fact_source(inputs, row) and inputs.raw_text[row['start']:row['end']] == row['excerpt'])
 
-    events = [row for row in inputs.prior.get('events', []) if row.get('is_fact') and valid(row)
+    events = [row for row in inputs.prior.get('events', []) if valid(row)
+              and row.get('nature', '待定') != '待定' and row.get('layer', '待定') != '待定'
               and not any(item.get('pending_review') for item in row.get('judgments', {}).values())]
     relations = [row for row in inputs.prior.get('relations', []) if all(map(valid, relation_sources(row)))]
-    return events, relations
+    return [supported_causes(row, events, valid) for row in events], relations
 
 
 def outline_questions(inputs, events, relations):
