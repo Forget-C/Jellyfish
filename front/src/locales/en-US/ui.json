@@ -766,6 +766,7 @@
   "移除归属的项目": "Project to remove this file from",
   "从项目移除": "Remove from project",
   "删除文件": "Delete file",
+  "将解除本项目归属并永久删除原件。所有人都无法再使用原件，且不可恢复。": "Removing the file from this project and permanently deleting the original removes access for everyone and cannot be undone.",
   "无项目归属。删除后所有人都无法再使用原件，且不可恢复。": "This file belongs to no project. Deleting the original removes access for everyone and cannot be undone.",
   "删除申请已受理，正在后台清理原件。": "Deletion requested. The original is being removed in the background.",
   "未能确认删除结果，请重新打开文件核对归属、使用和权限。": "Could not confirm deletion. Reopen the file to check its projects, usage and permissions.",

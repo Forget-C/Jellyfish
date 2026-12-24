@@ -56,6 +56,10 @@ export type FileDetailRead = {
      */
     projects?: Record<string, string>;
     /**
+     * 可直接核对删除的唯一归属项目，申请时重新校验
+     */
+    deletion_project_id?: (string | null);
+    /**
      * 可在全局核对无项目原件，申请时重新校验
      */
     can_request_deletion?: boolean;
