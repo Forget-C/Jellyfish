@@ -7,7 +7,7 @@ import { FactScope, factModes } from './FactScope'
 import { readWorkDraft, removeWorkDraft, workDraftKeys, workDraftPrefix, writeWorkDraft } from '../../../../store/workDraft'
 import { loadCurrentUser, useCurrentUser, useIdentityStore } from '../../../../store/useCurrentUser'
 import { useTranslation } from 'react-i18next'
-import type { UnsubmittedReasons } from './RelationDecision'
+import type { UnsubmittedReason, UnsubmittedReasons } from './RelationDecision'
 import type { FactReceipt } from './ChapterStoryFacts'
 import { reviewIndex, type Judgment } from './ReviewNavigation'
 import { undoReferenceBatch } from './ReferenceDecision'
@@ -106,6 +106,7 @@ export type LocalChapter = {
   understanding?: boolean
   pane?: EditorPane
   outlineDraft?: AutomaticReading['outline']
+  reasons?: Array<[string, UnsubmittedReason]>
   outlineBasis?: AutomaticReading['outline']
   relationDrafts?: NonNullable<ChapterCreate['relation_decisions']>
   identityDraft?: IdentityDraft
@@ -383,11 +384,9 @@ function DraftRecovery({ draftKey, ownership, onClose, children, chapterId, proj
 
 function ChapterEditor({
   open, onClose, chapterId, projectId, sourceTask, onSaved, onCreate, onReviewCanvases, onReadDenied,
-  prefix, instance, simplifySessionKey, draftKey, setDraftKey, ownership, takeoverReceipt, unsubmitted, updateReasons,
+  prefix, instance, simplifySessionKey, draftKey, setDraftKey, ownership, takeoverReceipt, unsubmitted: previousReasons, updateReasons: rememberReasons,
 }: ChapterWindowProps & { ownership: CanvasEditOwnership; takeoverReceipt?: CreationReceipt; unsubmitted: UnsubmittedReasons; updateReasons: (next: UnsubmittedReasons) => void }) {
-  // 尚未采用的理由仅在本窗口保留，不进入暂存或正式记录。
-  const hasReasons = unsubmitted.size > 0
-  const [heldReasons] = useState(() => ownership.editable ? [] : [...unsubmitted.entries()])
+  const [heldReasons] = useState(() => ownership.editable ? [] : [...previousReasons.entries()])
   const uiText = useUiText()
   const creating = !!onCreate
   const [{ local, available, warning }] = useState(() => {
@@ -397,6 +396,12 @@ function ChapterEditor({
     const available = creating ? newChapterDrafts(prefix + 'new:', warn) : []
     return { local, available, warning }
   })
+  // 接管时重读当前稿，失去编辑权的窗口仅保留原输入供复制。
+  const [unsubmitted, updateReasons] = useState<UnsubmittedReasons>(() => new Map(ownership.editable ? local?.reasons : []))
+  const hasReasons = unsubmitted.size > 0
+  useLayoutEffect(() => {
+    if (ownership.editable) rememberReasons(unsubmitted)
+  }, [ownership.editable, rememberReasons, unsubmitted])
   // 旧编辑器的异步回执即使在本窗口再次接管后到达，也不能操作新会话。
   const mounted = useRef(false)
   useLayoutEffect(() => {
@@ -1987,13 +1992,13 @@ function ChapterEditor({
   // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
   const review = useMemo(() => consistencyResult
     ? { taskId: reportId, basis: checkBasis, report: consistencyResult, decisions, intent } : undefined, [reportId, checkBasis, consistencyResult, decisions, intent])
-  const needsDraft = !!unverifiedSimplify || !!Object.keys(receipts.requests ?? {}).length || !!analysisSuggestion
+  const needsDraft = hasReasons || !!unverifiedSimplify || !!Object.keys(receipts.requests ?? {}).length || !!analysisSuggestion
     || !!conflict || hasUnsavedChanges || !!review || !!receipts.check || !!receipts.simplify?.pending
   useLayoutEffect(() => {
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        writeWorkDraft(draftKey, { unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
+        writeWorkDraft(draftKey, { reasons: [...unsubmitted], unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
       } else if (stored.current) {
         removeWorkDraft(draftKey)
       }
@@ -2007,7 +2012,7 @@ function ChapterEditor({
       setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
         : uiText("未能清除浏览器暂存"))
     }
-  }, [leaving, uiText, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [leaving, uiText, unsubmitted, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -2221,7 +2226,7 @@ function ChapterEditor({
       description: (conflict ? uiText("正式章节已更新，请先核对差异。") : "") +
         uiText("放弃将清除本稿的输入和本机暂存，不影响其他草稿或正式章节。"),
     },
-    keep: protectedLocally && !hasReasons ? () => flushSync(() => setLeaving(true)) : undefined,
+    keep: protectedLocally ? () => flushSync(() => setLeaving(true)) : undefined,
     busy: ownership.editable && (actionsLoading || submittingAnalysis) && !loading && !loadError,
     saveBlockedReason: hasReasons ? uiText('决定理由尚未采用，请先采用或清空。') : analysisBusy ? uiText("分析结束或取消生效后可保存") : undefined,
     saveWarning: ideaWarning ?? impact, save: async () => {
@@ -2465,6 +2470,8 @@ function ChapterEditor({
               try {
                 await navigator.clipboard.writeText([chapterTitle, idea, ideaWork.suggestion, rawText, condensedText,
                   ...explanations.map(note => note.text), ...Object.values(intent),
+                  outlineDraft?.summary, ...(outlineDraft?.items ?? []).map(item => item.text),
+                  ...[...unsubmitted.values(), ...relationDrafts].map(note => note.reason),
                   ...(ideaWork.candidates ?? []).map(item => item.edited ?? item.text)].filter(Boolean).join('\n\n'))
                 message.success(uiText("已复制当前文字"))
               } catch { message.warning(uiText("复制失败，可选中正文手动复制")) }

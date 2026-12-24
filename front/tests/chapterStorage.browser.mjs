@@ -106,6 +106,16 @@ try {
   await leave()
   await edit('灯塔')
   assert.equal(await raw.inputValue(), '灯塔独立稿')
+  await leave()
+  // 本机决定理由损坏时，仍能找回同稿的独立文字。
+  await page.evaluate(id => {
+    const key = Object.keys(localStorage).find(key => key.startsWith('jellyfish:chapter:') && key.endsWith(':edit:' + id))
+    const draft = JSON.parse(localStorage.getItem(key))
+    localStorage.setItem(key, JSON.stringify({ ...draft, reasons: [['旧依据', null]] }))
+  }, ids[1].split('/').pop())
+  await edit('灯塔')
+  assert.equal(await raw.inputValue(), '灯塔独立稿')
+  assert.equal(await page.getByText('未采用的决定理由', { exact: true }).count(), 0)
   await raw.fill('待损坏')
   await leave()
   await page.evaluate(() => {

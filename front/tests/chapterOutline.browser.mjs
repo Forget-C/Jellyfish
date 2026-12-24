@@ -148,6 +148,31 @@ async function checkOutline(scenario) {
     assert.equal(payload.questions[0].waits.length, 1)
     if (critical) assert.equal(payload.questions[0].waits[0].clue.candidates.length, 2)
     if (detailed) {
+      await button('剧情事实').click()
+      await page.getByText('处理事件', { exact: true }).click()
+      await page.getByLabel('决定理由').fill('核实来者是否推门')
+      await page.reload()
+      await button('故事理解').click()
+      await page.getByText('阿旧的眼镜被来者戴着。', { exact: true }).waitFor()
+      await page.getByText('未采用的决定理由', { exact: true }).click({ timeout: 3000 })
+      await page.getByText('核实来者是否推门', { exact: true }).waitFor()
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+      await page.evaluate(() => {
+        const write = Storage.prototype.setItem
+        Storage.prototype.setItem = function (key, value) {
+          if (this === localStorage && key.startsWith('jellyfish:chapter:')) throw new DOMException('Full', 'QuotaExceededError')
+          return write.call(this, key, value)
+        }
+      })
+      await button('编辑大纲').click()
+      await page.getByLabel('未决线索 2').fill('来者为何戴着眼镜？')
+      await button('复制当前文字').click()
+      await page.getByText('已复制当前文字').waitFor()
+      const copied = await page.evaluate(() => navigator.clipboard.readText())
+      for (const value of ['阿旧的眼镜被来者戴着。', '来者为何戴着眼镜？', '核实来者是否推门']) assert.ok(copied.includes(value), copied)
+      await page.reload()
+      await page.getByText('未采用的决定理由', { exact: true }).click()
+      await button('清除此理由').click()
       const path = studio + '/chapters/' + id
       const history = () => send(path + '/history')
       const find = q => send(studio + '/chapters?project_id=canvas-project&q=' + encodeURIComponent(q))
