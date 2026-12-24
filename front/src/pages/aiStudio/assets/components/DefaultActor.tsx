@@ -4,14 +4,16 @@ import { useUiText } from '../../../../uiText'
 import { StudioEntitiesService } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { LibraryImportDrawer } from './ResourceCreateButton'
 
 type Actor = { id: string; name: string }
 
 /** 新角色暂存人选至建档，已有角色单独保存选角。 */
-export function DefaultActor({ projectId, characterId, actorId, disabled, onSaved }: {
-  projectId: string; characterId?: string; actorId: string | null; disabled: boolean; onSaved: (id: string | null) => void
+export function DefaultActor({ projectId, characterId, characterName, actorId, disabled, onSaved }: {
+  projectId: string; characterId?: string; characterName?: string; actorId: string | null; disabled: boolean; onSaved: (id: string | null) => void
 }) {
   const t = useUiText()
+  const [importing, setImporting] = useState(false)
   const [current, setCurrent] = useState<Actor>()
   const [open, setOpen] = useState(false)
   const [choice, setChoice] = useState<Actor | null>(null)
@@ -71,6 +73,7 @@ export function DefaultActor({ projectId, characterId, actorId, disabled, onSave
       okText={characterId ? t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
       okButtonProps={{ disabled: (choice?.id ?? null) === actorId || loading }}>
       <Space direction="vertical" className="w-full">
+        {characterId && <Button disabled={saving} onClick={() => { setOpen(false); setImporting(true) }}>{t('从资产库导入演员')}</Button>}
         <Input allowClear placeholder={t('搜索名称或描述')} disabled={saving} value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} />
         {error && <Alert type="error" message={error} />}
         {loading ? <Spin /> : <Radio.Group value={choice?.id ?? null} disabled={saving}
@@ -85,5 +88,21 @@ export function DefaultActor({ projectId, characterId, actorId, disabled, onSave
         {choice && <div className="break-all">{t('默认演员 · {{name}}', { name: choice.name })}</div>}
       </Space>
     </Modal>
+    {importing && characterId && <LibraryImportDrawer projectId={projectId} kind="actor"
+      casting={{ character: characterName ?? characterId, current: name }}
+      onClose={() => setImporting(false)} onCreated={async id => {
+        // 导入和指定独立提交。每次指定前重读角色，已生效的回执不再重复写入。
+        const { data } = await StudioEntitiesApi.get('character', characterId)
+        if (!data || data.project_id !== projectId) throw new Error(t('加载失败'))
+        const latest = data.default_actor_id ?? null
+        if (latest !== id && latest !== actorId) {
+          onSaved(latest)
+          throw new Error(t('当前选角已变化，请核对后重试。'))
+        }
+        if (latest !== id) {
+          await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id } })
+        }
+        onSaved(id)
+      }} />}
   </>
 }
