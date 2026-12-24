@@ -80,5 +80,6 @@ class AssetPromptAudit(BaseModel):
     variables: dict[str, str]
     execution_prompt: str
     reference_file_ids: list[str]
-    look_image_id: str | None = None
-    actual_actor: LookActorRead | None = None
+    # 仅省略未提供的定妆照扩展，保留旧审计中可为空的模板编号和版本。
+    look_image_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    actual_actor: LookActorRead | None = Field(default=None, exclude_if=lambda value: value is None)

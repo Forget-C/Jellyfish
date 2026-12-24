@@ -23,3 +23,5 @@
 - MySQL jellyfish_check_s05a22_migration_69709 空库 alembic upgrade head、downgrade ec52c15dbe05、upgrade head、current 通过，唯一头 d1ac225334c7。多角度、局部修改、迟到交付与同版全布局分别留待后续票，本票结果不替代第 41 票验收。
 - test_migrated_mysql_schema_matches_application_models 在本票迁移库通过，1 条既有 Alembic 警告。已清理独立 MySQL 容器、浏览器服务、合成图片和运行缓存。
 - 后端全量 python -m pytest -q --basetemp=/private/tmp/s05a22-all 首轮 1 失败、2435 通过、240 跳过、5 条警告，耗时 1875.52 秒。唯一失败 test_business_adoption_rejects_deleted_and_wrong_media 由测试手写目标缺少 look_angle 引起，独立复现 1 失败、3 通过。4e38284c4 改用正式 GenerationTarget，保留全部原断言，复跑 tests/services/test_task_files.py 四项通过。全量启动后本树同步过其他改动，结果仅作本轮回归。已清理临时数据库和缓存，快进至 dadace4ed 后 alembic heads 为唯一头 cf3748a06216。
+
+审查后补验（基于 edc2e5c7f）。全量 MySQL 与独立 SQLite 均在 test_prompt_defaults.py:108 发现旧审计多出空的 look_image_id 和 actual_actor。只在这两项无值时省略，保留原有 template_id、template_version 的空值，并补验仅有原图或仅有演员的序列化。独立 MySQL 8.0.39 经 tests.isolated_mysql migrate、seed 到 b5d0ae4c2391 后运行 `python -m tests.isolated_mysql pytest -q tests/test_prompt_defaults.py tests/test_look_confirmations.py`，含 SQLite 和 MySQL 共 9 通过。FastAPI OpenAPI 与已有 JSON 完整相等。变更模块 pylint 无诊断，全量由集成轮核对。
