@@ -12,3 +12,12 @@
 - [ ] 明确复用涉及甲的工装时说明差异。创作者可以保留，重开并再次复用同一已确认差异时不反复打断，也不把原造型改记为乙。
 - [ ] 再换另一位已知演员或改用不同形成依据，按实际新差异判断。未选角、解除默认或来源未知时不误报两位已知演员冲突。
 - [ ] 核对换角及保留操作没有替换已有图片、具体参考、其他角色的人选或已形成的成果。角色资料与故事资料分别保持其归属。
+
+## Comments
+
+第 16 票 s05a-t16 基于 413d31ae1，bcee6869c 实施，0a5a5160a 合入 fdb19dd33 并重验。四项局部通过，生成成果与迟到发布留给 26、38、41 联验，未进入 S05b 场次使用。
+
+- Node 24.22.1，Chrome 1440×900，隔离存储、真实 Worker、MySQL 8.0.39，端口 15116、18116、33116。沿用 01 的变量，每次新空库在 front 运行 `node tests/recastReview.mysql.mjs`。最初 GET 差异返回 405，补查询后 PUT 保留返回 404，补写入后浏览器等待当前演员超时。接入 ResourceComparison 后通过。
+- 工装 18d52c8a-1514-4137-b728-ca448a726e67 记录江涛，保留大衣和眼镜参考。晚宴 abe4bdb2-c997-437f-9b99-5ef7f121b263 仅上传。改选吴凡后仅工装有差异，重复保留有效，未知演员返回 409、错套 404。解除和改回江涛无差异。再改周明，吴凡旧请求返回 409。从项目角色林渡进入，核对江涛和周明后明确保留，重开不再提示。浏览器只写一次保留，无模型调用。重读图片、角色与工装参考、林海和原文章节保持一致。沿用同一文件及演员衍生夜班，原成员 04b20f3d-a221-4060-b97d-b836f9371e2e 已保留，独立成员 0e1c39ef-2ceb-490d-a7b7-7b610d1ddfc9 仍待核对。
+- Alembic 唯一头 cf3748a06216 接 38c2b76a10ed。隔离 MySQL 空库升头、降一级再升级通过。旧 ORM 建库并经接口创建两套的合成库 stamp e1dd0433ab17 后升头，原演员及未知来源不变，两条保留记录均为空。由本树 TestClient 读取 /openapi.json 并执行 `pnpm --dir front run openapi:gen`，排除无关模型末尾空行。
+- 合入后 `pnpm --dir front run typecheck`、`git diff --check` 通过，Python 3.12.7 执行 `uv run --no-sync pytest tests/test_access_migration.py tests/test_asset_access_api.py -q` 共 20 通过。`uv run --no-sync pylint app` 仍报既有 schemas/studio/projects.py:244 E1101 和 services/chapters/tasks.py:431 R0916。未跑全量与 40 种布局。
