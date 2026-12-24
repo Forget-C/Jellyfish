@@ -190,6 +190,31 @@ def outline_questions(inputs, events, relations):
     return questions
 
 
+def outline_context(inputs, identities):
+    """同章已核实指代和反证只约束表述，不成为新的事实引用。"""
+    def valid(row):
+        return (not row.get('needs_review') and fact_source(inputs, row)
+                and inputs.raw_text[row['start']:row['end']] == row['excerpt'])
+
+    def feature_valid(row):
+        # 特征坐标标记提及，excerpt 则是附带阶段与例外的整段原文。
+        start = row['passage_start']
+        end = start + len(row['excerpt'])
+        return (start <= row['start'] < row['end'] <= end
+                and inputs.raw_text[row['start']:row['end']] == row['quote']
+                and valid(dict(row, start=start, end=end)))
+
+    ids = {row['id'] for row in identities}
+    references = [{k: v for k, v in row.items() if k != 'withdrawn_evidence'}
+                  for row in inputs.prior.get('references', [])
+                  if row['certainty'] == '已确定' and set(row['targets']) <= ids
+                  and valid(row) and all(map(valid, row.get('evidence', [])))]
+    return dict(references=references,
+                counterevidence=list(filter(valid, inputs.prior.get('counterevidence', []))),
+                features=[row for row in inputs.prior.get('features', [])
+                          if row['purpose'] != '制作' and feature_valid(row)])
+
+
 def read_outline(llm, inputs):
     """共用分析预算和本章查证工具，仅在有有效事实时发起概括。"""
     events, relations = outline_facts(inputs)
@@ -198,7 +223,8 @@ def read_outline(llm, inputs):
         raise DirectingOutputError('请先核对本章身份与剧情事实')
     _, _, ask = reading_agent(llm, inputs, 'chapter-outline')
     questions = outline_questions(inputs, events, relations)
-    reply = ask(dict(questions=questions, identities=identities, events=events, relations=relations, suggestion=inputs.suggestion))
+    reply = ask(dict(questions=questions, identities=identities, events=events, relations=relations,
+                     suggestion=inputs.suggestion, **outline_context(inputs, identities)))
     try:
         overview = TypeAdapter(Overview | Incomplete).validate_python(parse_candidate(reply))
         if isinstance(overview, Incomplete):

@@ -31,6 +31,8 @@ from app.services.story_facts.periods import StoryTime
 def fact_basis(data):
     """已有事实参与迟到核对，不能被另一批结果覆盖。"""
     prior = previous_references(data)
+    if features := data.get('features'):
+        prior['features'] = features
     if checks := (data.get('identity_reading') or {}).get('project_checks'):
         prior['project_checks'] = checks
     return dict(prior, fact_waits=data.get('fact_waits', []),

@@ -214,3 +214,75 @@ def test_outline_preserves_negation_and_memory():
         replies.append((json.dumps(dict(summary='阿旧走了。天亮了。', events=[1, 2])), 'stop'))
         assert analyze('outline')['status'] == 'failed'
         assert read()['understanding']['outline'] == task['result']['outline']
+
+
+def test_outline_request():
+    with facts_task('阿旧进门。灯灭。') as (read, analyze, event, _, replies, receipts):
+        replies.append((json.dumps(dict(events=[event('阿旧进门'), event('灯灭')])), 'stop'))
+        analyze('story_facts')
+        before = read()['understanding']
+        variants = {'突出人物，不要忘记改写剧本': '阿旧进门时灯灭了。',
+                    '突出转折': '灯灭了，此时阿旧进门。', '': '阿旧进门，灯灭。'}
+
+        def respond(request):
+            sent = next(m for m in request['messages'] if m['role'] == 'user')
+            focus = json.loads(sent['content'])['suggestion']
+            return json.dumps(dict(summary=variants[focus], events=[1, 2]))
+
+        for suggestion, summary in variants.items():
+            count = len(receipts)
+            replies.extend([(call('search_source', query='阿旧'), 'tool_calls'),
+                            (respond, 'stop')])
+            task = analyze('outline', suggestion=suggestion)
+            assert task['status'] == 'succeeded', task
+            assert len(receipts) == count + 2
+            request = receipts[count]['request']
+            payload = json.loads(request['messages'][-1]['content'])
+            assert payload['suggestion'] == suggestion
+            assert payload['events'] == before['events']
+            assert 'raw_text' not in payload and 'outline' not in payload
+            assert [tool['function']['name'] for tool in request['tools']] == ['search_source']
+            result = feedback(receipts[-1]['request'], 'search_source')
+            assert result['explanations'][0]['text'] == '阿旧是人名'
+            assert task['result']['outline']['summary'] == summary
+            assert read()['understanding'] == dict(before, outline=task['result']['outline'])
+
+
+def test_outline_uses_reference_and_contrast():
+    raw = '林渡和阿旧分别推门。'
+    people = [dict(unit=1, name=name, excerpt=name, reason='出现', attributes=dict(kind='person'))
+              for name in ('林渡', '阿旧')]
+    contrast = dict(left=1, right=2, unit=1, excerpt=raw, reason='分别推门', basis='同时独立行动')
+    with facts_task(raw, people, comparisons=[contrast]) as (read, analyze, event, _, replies, receipts):
+        first = read()['understanding']['identity_reading']['identities'][0]['id']
+        ref = dict(excerpt='林渡', occurrence=1, role='主体', targets=[first],
+                   certainty='已确定', reason='名字', evidence=[raw])
+        replies.append((json.dumps(dict(references=[ref])), 'stop'))
+        assert analyze('references')['status'] == 'succeeded'
+        replies.append((json.dumps(dict(events=[event(raw[:-1])])), 'stop'))
+        analyze('story_facts')
+        before = read()['understanding']
+        assert before['references'] and before['identity_reading']['comparisons']
+        replies.append((json.dumps(dict(summary=raw, events=[1])), 'stop'))
+        assert analyze('outline')['status'] == 'succeeded'
+        payload = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+        assert payload['references'] == before['references']
+        assert payload['counterevidence'] == before['identity_reading']['comparisons']
+
+
+def test_outline_preserves_feature_context():
+    raw = '阿旧戴着红帽。'
+    with facts_task(raw) as (read, analyze, event, _, replies, receipts):
+        feature = dict(anchor='提及', quote='阿旧', kind='颜色', detail='红帽', purpose='辨认',
+                       duration='阶段性', story_time='现在', layer='现实')
+        replies.append((json.dumps(dict(classifications=[
+            dict(excerpt=raw, category='剧情正文', features=[feature])])), 'stop'))
+        assert analyze('full')['status'] == 'succeeded'
+        replies.append((json.dumps(dict(events=[event('阿旧戴着红帽')])), 'stop'))
+        assert analyze('story_facts')['status'] == 'succeeded'
+        before = read()['understanding']
+        assert before['features']
+        replies.append((json.dumps(dict(summary=raw, events=[1])), 'stop'))
+        assert analyze('outline')['status'] == 'succeeded'
+        payload = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+        assert payload['features'] == before['features']

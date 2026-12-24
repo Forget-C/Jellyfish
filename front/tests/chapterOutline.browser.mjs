@@ -82,7 +82,16 @@ async function checkOutline(scenario) {
     assert.equal((await send(controls)).analysis_calls.length, detailed ? 4 : 3)
     await button('分析设置').click()
     assert.ok(await button('生成大纲').isVisible())
+    const advice = page.getByRole('textbox', { name: '本次生成建议', exact: true })
+    if (scenario === '次要') {
+      await advice.fill('突出人物行动')
+      assert.match(await page.locator('.ant-popover:visible').innerText(), /仅生成本章大纲/)
+    }
     const result = await analyze('生成大纲')
+    if (scenario === '次要') {
+      if (!await advice.isVisible()) await button('分析设置').click()
+      assert.equal(await advice.inputValue(), '')
+    }
     const after = (await send(studio + '/chapters/' + id)).understanding
     assert.deepEqual(after.events, facts.events)
     assert.deepEqual(after.fact_waits, facts.fact_waits)

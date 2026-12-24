@@ -603,9 +603,17 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
     def search_source(query: str = '', reference: str = '', offset: int = 0) -> dict:
         """按 query 查授权原文或按 reference 回读。"""
         if llm.budget.source_agent:
-            return llm.search(evidence, query, reference, offset)
-        llm.tool()
-        return evidence.query(query, reference, offset)
+            result = llm.search(evidence, query, reference, offset)
+        else:
+            llm.tool()
+            result = evidence.query(query, reference, offset)
+        if method == 'chapter-outline' and (matches := result.get('matches')):
+            # 仅命中本章原句时附上有效的全章解释与本处解释。
+            notes = [note for note in inputs.explanations if note.get('start') is None or any(
+                note['start'] < row['end'] and row['start'] < note['end'] for row in matches)]
+            if notes:
+                return dict(result, explanations=compact_explanations(notes))
+        return result
 
     skill = skill_catalog(Path(__file__).with_name('skills'))[method]
     instructions = skill.instructions()
