@@ -11,7 +11,7 @@ from starlette.datastructures import Headers
 
 from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import CharacterLook, CharacterLookImage
-from app.models.studio import Character, FileItem
+from app.models.studio import Actor, Character, FileItem
 from app.models.types import AssetViewAngle
 from app.schemas.studio.character_looks import CharacterLookPatch, CharacterLookRead, LookImageRead
 from app.services.studio.asset_access import require_asset_scope
@@ -101,3 +101,28 @@ async def update_look(db: TenantAsyncSession, character_id: str, look_id: str,
         if saved.id == look_id:
             return saved
     raise HTTPException(409, "定妆照已不可用")
+
+
+async def record_look_actor(db: TenantAsyncSession, character_id: str, look_id: str,
+                            image_id: str, actor_id: str) -> LookImageRead:
+    """逐图补记实际演员，同一请求重放保留当时姓名，不修改角色选角。"""
+    character = await _character(db, character_id, write=True)
+    image = await db.scalar(select(CharacterLookImage)
+        .join(CharacterLook, CharacterLookImage.look_id == CharacterLook.id)
+        .join(FileItem, FileItem.id == CharacterLookImage.file_id)
+        .where(CharacterLook.character_id == character.id, CharacterLook.id == look_id,
+               CharacterLookImage.id == image_id, FileItem.type == "image",
+               FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None))
+        .with_for_update())
+    if image is None or image.id != image_id or image.look_id != look_id:
+        raise HTTPException(404, "定妆照图片不存在")
+    actor = await db.get(Actor, actor_id, with_for_update=True, populate_existing=True)
+    if actor is None or actor.project_id != character.project_id or actor.id != actor_id:
+        raise HTTPException(422, "请选择有效的本项目演员")
+    await require_asset_scope(db, character.project_id, "update")
+    if image.actual_actor is None:
+        image.actual_actor = {"id": actor.id, "name": actor.name, "origin": actor.origin}
+        await db.flush()
+    elif image.actual_actor["id"] != actor.id:
+        raise HTTPException(409, "此图片已记录实际演员，请重新核对")
+    return LookImageRead.model_validate(image)
