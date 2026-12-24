@@ -1981,6 +1981,7 @@ function ChapterEditor({
   const changedSinceFacts = !readingMatches || !!restore || !!relationDrafts.length || !!identityDraft || !!roleDraft || hasReasons || !!outlineDraft
   const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
+  const historyReading = localChange ? comparedReading : revision?.reading ?? reading
   const currentReadingForReview = identityDraft?.impact.understanding ?? revision?.reading ?? reviewReading
   const factReceipt = reading && progress?.raw === rawText && progress?.rows === classifications ? progress.facts : undefined
   const checks = useMemo(() => reviewIndex(currentReadingForReview ?? {}, comparedIdentities, classifications,
@@ -3160,7 +3161,7 @@ function ChapterEditor({
             [uiText("补充解释"), explanations, selected.source_explanations],
             [uiText("故事身份"), comparedIdentities, selected.understanding?.identities ?? []],
             [uiText("选段分类"), classifications, selected.understanding?.classifications ?? []],
-            [uiText("原文理解"), localChange ? comparedReading : revision?.reading ?? reading, selected.understanding],
+            [uiText("原文理解"), outlineDraft ? { ...historyReading, outline: outlineDraft } : historyReading, selected.understanding],
             [uiText("人工决定"), comparedDecisions, selected.manual_decisions],
           ] as const).map(([name, mine, theirs]) => (
             <section key={name}>
