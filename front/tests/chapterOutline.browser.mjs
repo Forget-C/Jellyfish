@@ -129,6 +129,68 @@ async function checkOutline(scenario) {
     assert.deepEqual(payload.events, facts.events)
     assert.equal(payload.questions[0].waits.length, 1)
     if (critical) assert.equal(payload.questions[0].waits[0].clue.candidates.length, 2)
+    if (detailed) {
+      const path = studio + '/chapters/' + id
+      const history = () => send(path + '/history')
+      assert.equal((await history()).length, 1)
+      const response = page.waitForResponse(r => r.url().endsWith('/chapters/' + id) && r.request().method() === 'PATCH')
+      await button('保存').click()
+      const saved = await response
+      assert.ok(saved.ok(), await saved.text())
+      const current = await send(path)
+      assert.equal(current.understanding.outline.summary, '阿旧的眼镜被来者戴着。')
+      assert.equal(current.understanding.outline.items[1].text, '眼镜是谁的？')
+      assert.deepEqual(current.understanding.events, facts.events)
+      const records = await history()
+      assert.equal(records.length, 2)
+      assert.deepEqual(records[0].understanding, current.understanding)
+      assert.equal(records[0].raw_text, raw)
+      await send(path, saved.request().postDataJSON(), 'PATCH')
+      await send(path, { request_id: crypto.randomUUID(), expected_basis_version: current.basis_version }, 'PATCH')
+      assert.deepEqual(await history(), records)
+      await button('编辑大纲').click()
+      const clue = page.getByRole('textbox', { name: '未决线索 2', exact: true })
+      await clue.fill('   ')
+      const submit = async () => {
+        const receipt = page.waitForResponse(r => r.url().endsWith('/chapters/' + id) && r.request().method() === 'PATCH')
+        await button('保存').click()
+        return receipt
+      }
+      assert.equal((await submit()).status(), 422)
+      assert.equal(await clue.inputValue(), '   ')
+      assert.deepEqual(await history(), records)
+      await button('核实保存结果').click()
+      await clue.fill('来者向谁借了眼镜？')
+      // 只延后发送请求，让作者在保存期间继续输入，响应由实际服务返回。
+      const release = Promise.withResolvers()
+      const started = page.waitForRequest(r => r.url().endsWith('/chapters/' + id) && r.method() === 'PATCH')
+      await page.route('**/chapters/' + id, async route => {
+        if (route.request().method() === 'PATCH') await release.promise
+        await route.continue()
+      })
+      const saving = submit()
+      const title = page.getByRole('textbox', { name: '章节名称', exact: true })
+      try {
+        await started
+        await title.fill('提交后继续写')
+      } finally {
+        release.resolve()
+      }
+      assert.equal((await saving).status(), 200)
+      await button('保存').waitFor()
+      assert.equal(await title.inputValue(), '提交后继续写')
+      const [latest, ...older] = await history()
+      assert.deepEqual(older, records)
+      assert.equal(latest.title, '匿名来访')
+      assert.equal(latest.raw_text, raw)
+      assert.equal(latest.understanding.outline.items[1].text, '来者向谁借了眼镜？')
+      assert.equal(latest.understanding.outline.summary, current.understanding.outline.summary)
+      const input = page.getByRole('textbox', { name: '章节原文', exact: true })
+      await input.fill(raw + '另一句。')
+      await input.fill(raw)
+      await page.getByText('来者向谁借了眼镜？', { exact: true }).waitFor()
+      assert.deepEqual(await history(), [latest, ...older])
+    }
     console.log(scenario, 'passed')
   } finally {
     await cleanup()

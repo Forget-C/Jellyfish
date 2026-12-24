@@ -560,6 +560,26 @@ def recheck_mentions(rows, text, identities, previous):
     return result
 
 
+def apply_outline_edit(values, chapter=None):
+    """按正式章、历史恢复稿或已核验草稿中的原顺序编辑，禁止替换出处。"""
+    edit = values.pop('outline_edit', None)
+    if not edit:
+        return
+    state = values.get('understanding', chapter.understanding if chapter else None) or {}
+    outline = state.get('outline')
+    if not outline or outline != edit['original'] or len(outline.get('items', [])) != len(edit['items']):
+        raise HTTPException(409, '大纲依据已变化，请重新核对')
+    if any(not text.strip() for text in edit['items']):
+        raise HTTPException(422, '大纲内容不能为空')
+    result = deepcopy(outline)
+    if result['summary'] != edit['summary']:
+        result.update(summary=edit['summary'], manual=True)
+    for row, text in zip(result.get('items', []), edit['items'], strict=True):
+        if row['text'] != text:
+            row.update(text=text, manual=True)
+    values['understanding'] = dict(state, outline=result)
+
+
 async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_project=None):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
     if update.pop('project_id', chapter.project_id) != chapter.project_id:
@@ -643,7 +663,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             await verify_reading(db, chapter.project_id, readable_project, reading)
     if update.get('draft_analysis'):
         initiators.append(request_initiator(db))
-    decision = any(update.get(key) for key in ('identity_changes', 'role_changes', 'draft_analysis', 'relation_decisions'))
+    decision = any(update.get(key) for key in ('identity_changes', 'role_changes', 'draft_analysis', 'relation_decisions', 'outline_edit'))
     await adopt_draft_analysis(db, update, chapter, readable_project)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
@@ -669,6 +689,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     if preview:
         return impact
     apply_relation_decisions(update, chapter)
+    apply_outline_edit(update, chapter)
     patch_model(chapter, update)
     # 旧章可能尚无查证摘要。仅重建派生信息不能构成首次改稿。
     if chapter.raw_text != previous.raw_text or chapter.understanding != previous.understanding:
@@ -794,6 +815,7 @@ async def create(db, body, readable_project=None):
     apply_roles(values)
     apply_changes(values)
     apply_relation_decisions(values)
+    apply_outline_edit(values)
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
     try:
         obj = await create_and_refresh(db, Chapter(**values, draft_instance_id=uuid4().hex))
@@ -804,7 +826,7 @@ async def create(db, body, readable_project=None):
         ):
             raise HTTPException(400, entity_already_exists("Chapter")) from exc
         raise
-    await archive(db, obj, decision=bool(body.identity_changes or body.role_changes or body.draft_analysis or body.relation_decisions),
+    await archive(db, obj, decision=bool(body.identity_changes or body.role_changes or body.draft_analysis or body.relation_decisions or body.outline_edit),
                   initiators=[request_initiator(db)] if body.draft_analysis else [])
     return await record_result(db, obj, body)
 
