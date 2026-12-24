@@ -1,3 +1,4 @@
+import { PickerJoin } from '../files/components/PickerJoin'
 import { useUiText } from '../../../uiText'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Dropdown, Empty, Modal, Pagination, Space } from 'antd'
@@ -146,6 +147,7 @@ export function MediaContentEditor({ card, projectId, onChange, disabled, initia
         disabled={!!disabled || uploading} onSelect={chooseFile} />
     </WorkbenchModal> : <Modal title={projectId ? uiText("项目文件库") : uiText("文件管理")} open={library} onCancel={() => setLibrary(false)} footer={null} destroyOnHidden>
       {error && <Alert type="error" message={error} />}
+      {projectId && <PickerJoin projectId={projectId} type={type === 'audio' ? 'audio' : 'video'} disabled={!!disabled || uploading} onJoined={() => { setPage(1); setRefresh(value => value + 1) }} />}
       <Button loading={loading} onClick={() => { setRefresh(value => value + 1) }}>{projectId ? uiText("刷新项目文件") : uiText("刷新文件")}</Button>
       {files.filter(file => file.type === type).map(file => <div key={file.id} style={{ marginBottom: 16 }}>
         <MediaPreview fileId={file.id} type={type} />
