@@ -39,6 +39,10 @@ try {
     expected_profile_images: (await images(role)).map(({ id, file_id, view_angle, is_primary, is_view_default }) =>
       ({ id, file_id, view_angle, is_primary, is_view_default })),
   })
+  for (const data of [{ name: '未核对' }, { expected_profile_images: null }]) {
+    assert.equal((await page.request.post(publish, { data })).status(), 422)
+    assert.ok(!(await send(role)).library_copy_id)
+  }
   const stale = async (image, changes) => {
     const data = await preview()
     await send(role + '/images/' + image.id, changes, 'PATCH')

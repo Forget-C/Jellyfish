@@ -32,6 +32,8 @@ async def publish_to_library(
     target_spec = entity_spec(target_type)
     if source.library_copy_id:
         return await get_entity(db, entity_type=target_type, entity_id=source.library_copy_id)
+    if entity_type == "character" and expected_profile_images is None:
+        raise HTTPException(422, "请先核对档案照后再入库")
     copy_name = (name if name is not None else source.name).strip()
     if not copy_name:
         raise HTTPException(422, "副本名称不能为空")
@@ -61,6 +63,7 @@ async def publish_to_library(
         raise HTTPException(503, "图片复制中断，请核对原图后重试入库") from exc
     # 复制期间可能失去项目操作资格，最后再回写原对象。
     await require_asset_scope(db, source.project_id, "update")
+    await require_asset_scope(db, None, "create")
     source.library_copy_id = target.id
     await db.flush()
     await db.refresh(target)

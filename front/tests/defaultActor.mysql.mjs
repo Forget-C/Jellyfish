@@ -34,7 +34,7 @@ try {
   const other = await create('actor', '江涛', await project())
   const library = await create('actor', '江涛', null)
   const retired = await create('actor', '退场')
-  await send(actor(retired), undefined, 'DELETE')
+  await send(actor(retired) + '?review=' + (await send(actor(retired) + '/removal')).review, undefined, 'DELETE')
   for (const candidate of [other, library, retired, first]) {
     await assert.rejects(cast(first, candidate.id), /^AssertionError.*422/)
     assert.equal((await send(role(first))).default_actor_id, a.id)
@@ -79,7 +79,7 @@ try {
   assert.equal((await send(role(first))).default_actor_id, a.id)
   const unavailable = await create('actor', '临时演员')
   await choose(a.name, unavailable.name)
-  await send(actor(unavailable), undefined, 'DELETE')
+  await send(actor(unavailable) + '?review=' + (await send(actor(unavailable) + '/removal')).review, undefined, 'DELETE')
   const failed = page.waitForResponse(r => r.url().endsWith('/default-actor') && r.request().method() === 'PUT')
   await button('保存选角').click()
   assert.equal((await failed).status(), 422)

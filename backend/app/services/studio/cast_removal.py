@@ -64,7 +64,7 @@ async def _blockers(db, kind, obj):
         blockers.append("请先解除角色借用的定妆图片")
     if await db.scalar(select(Task.id).where(
             asset_task_condition(kind, obj.id), Task.target_removed.is_(False),
-            Task.status.not_in(TERMINAL_TASK_STATUSES)).limit(1).with_for_update()):
+            Task.status.not_in(TERMINAL_TASK_STATUSES)).limit(1)):
         blockers.append("请等待相关任务结束后再删除")
     try:
         await require_no_saved_references(db, {"source_kind": kind, "source_id": obj.id},
@@ -85,6 +85,8 @@ async def check_removal(db, kind, obj, review):
         raise HTTPException(409, "请先处理角色的定妆照")
     if result.blockers:
         raise HTTPException(409, result.blockers[0])
+    if review is None and (result.image_count or result.default_actor or obj.references):
+        raise HTTPException(409, "请先核对删除范围")
     if review is not None and result.review != review:
         raise HTTPException(409, "删除范围已变化，请重新核对")
     if kind == "character":

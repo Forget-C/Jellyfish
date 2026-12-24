@@ -156,5 +156,28 @@ try {
   assert.match(final[2].body.prompt, /换成黑扣/)
   assert.doesNotMatch(final[2].body.prompt, /工装/)
   assert.deepEqual(await send(loan), borrowed)
+  // 既有单图套允许右侧等角度，局部修改沿用原图，不开放右侧新建。
+  const added = await page.request.post(url, { multipart: {
+    request_id: crypto.randomUUID(), name: '右侧工装', view_angle: 'RIGHT', file: files[0],
+  } })
+  assert.ok(added.ok(), await added.text())
+  const right = (await added.json()).data
+  const endpoint = url + '/' + right.id + '/tasks'
+  const angle = { view_angle: 'RIGHT', model_id: input.model_id, request_id: crypto.randomUUID() }
+  assert.equal((await page.request.post(endpoint, { data: angle })).status(), 422)
+  const change = await send(endpoint, { ...angle, mode: 'edit', edit_instruction: '换成银扣',
+    look_image_id: right.images[0].id })
+  const readRight = async () => (await send(url + '?include_pending=true')).find(item => item.id === right.id)
+  const selectedTask = row => row.tasks.find(item => item.task_id === change.task_id)
+  let changed = await readRight()
+  for (let tries = 0; tries < 200 && ['queued', 'running'].includes(selectedTask(changed)?.status); tries++) {
+    await page.waitForTimeout(100)
+    changed = await readRight()
+  }
+  const rightTask = selectedTask(changed)
+  assert.equal(rightTask.status, 'succeeded', rightTask.error)
+  assert.equal(rightTask.delivery_status, 'published', JSON.stringify(rightTask))
+  assert.equal(changed.images.length, 2)
+  assert.ok(changed.images.every(row => row.view_angle === 'RIGHT'))
   console.log({ source, output, task: task.task_id })
 } finally { await cleanup() }

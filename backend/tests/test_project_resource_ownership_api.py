@@ -253,7 +253,9 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 assert missing.status_code == 422, missing.text
                 role_image = await client.post("/api/v1/studio/entities/character/role-a/images", json={"file_id": file_id})
                 assert role_image.status_code == 201, role_image.text
-                converted = await client.post("/api/v1/studio/entities/CHARACTER/role-a/publish-to-library", json={})
+                converted = await client.post("/api/v1/studio/entities/CHARACTER/role-a/publish-to-library", json={
+                    "expected_profile_images": [{key: role_image.json()["data"][key] for key in ("id", "file_id", "view_angle", "is_primary", "is_view_default")}],
+                })
                 assert converted.status_code == 201, converted.text
                 actor_id = converted.json()["data"]["id"]
                 assert converted.json()["data"]["source_id"] == "role-a"
@@ -300,7 +302,9 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 assert "角色原始设定" in prompt
                 assert "不应继承" not in prompt
                 assert all(purpose in prompt for purpose in ("身份参考", "服装参考", "道具参考"))
-                deleted_copy = await client.delete(f"/api/v1/studio/entities/ACTOR/{actor_id}")
+                scope = await client.get(f"/api/v1/studio/entities/actor/{actor_id}/removal")
+                deleted_copy = await client.delete(f"/api/v1/studio/entities/ACTOR/{actor_id}",
+                                                   params={"review": scope.json()["data"]["review"]})
                 assert deleted_copy.status_code == 200, deleted_copy.text
                 original_role = await client.get("/api/v1/studio/entities/character/role-a")
                 assert original_role.json()["data"]["library_copy_id"] is None

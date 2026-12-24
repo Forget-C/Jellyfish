@@ -1416,7 +1416,8 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             (await client.post(f'entities/character/{removed}/images', json={
                 'file_id': files[0], 'view_angle': 'FRONT', 'is_primary': True})).raise_for_status()
             joint['decisions'][target]['asset_id'] = removed
-            (await client.delete(f'entities/character/{removed}')).raise_for_status()
+            deletion_review = (await client.get(f'entities/character/{removed}/removal')).json()['data']['review']
+            (await client.delete(f'entities/character/{removed}', params={'review': deletion_review})).raise_for_status()
             assert (await submit()).status_code == 409
             assert await read() == result
             joint['decisions'][target]['asset_id'] = role
@@ -1568,8 +1569,9 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             (await client.post(f'entities/character/{costume}/images', json={
                 'file_id': files[1], 'view_angle': 'FRONT', 'is_primary': True})).raise_for_status()
             changes = {first: {**reference, 'asset_id': costume, 'image_file_id': files[1], 'name': '新造型'}}
+            deletion_review = (await client.get(f'entities/character/{costume}/removal')).json()['data']['review']
             saved, deleted, during = await asyncio.gather(resolve(confirmed['revision'], changes),
-                client.delete(f'entities/character/{costume}'), read())
+                client.delete(f'entities/character/{costume}', params={'review': deletion_review}), read())
             assert saved.status_code in (200, 409)
             assert deleted.status_code in (200, 409)
             last = await read()

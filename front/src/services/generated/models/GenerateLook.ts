@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AssetPromptReference } from './AssetPromptReference';
+import type { AssetViewAngle } from './AssetViewAngle';
 import type { ProjectStyle } from './ProjectStyle';
 import type { ProjectVisualStyle } from './ProjectVisualStyle';
 /**
@@ -55,5 +56,5 @@ export type GenerateLook = {
     look_image_id?: (string | null);
     actual_actor_id?: (string | null);
     model_id: string;
-    view_angle: string;
+    view_angle: AssetViewAngle;
 };

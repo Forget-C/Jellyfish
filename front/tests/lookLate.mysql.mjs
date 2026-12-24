@@ -66,8 +66,10 @@ try {
   await send(controls, { unavailable_media_key: 'files/' + source.file_id + '.png', media_hold: false })
   const stopped = await terminal(edit.task_id)
   await send(controls, { unavailable_media_key: null })
-  assert.equal(stopped.status, 'failed')
-  assert.match(stopped.error, /未写入/)
+  assert.equal(stopped.status, 'succeeded')
+  assert.equal(stopped.delivery_status, 'conflicted')
+  assert.equal(stopped.generation.file_id, null)
+  assert.equal((await send(api + '/api/v1/film/tasks/' + stopped.task_id + '/status')).status, 'succeeded')
   assert.deepEqual(await send(url), [look])
   const profile = await send(entity + '/images', { file_id: source.file_id, view_angle: 'LEFT' })
   const reference = { source_kind: 'character', source_id: role.id, source_image_id: profile.id,
@@ -80,8 +82,10 @@ try {
   await send(controls, { media_hold: false })
   assert.ok(removed.ok(), await removed.text())
   const stale = await terminal(pending.task_id)
-  assert.equal(stale.status, 'failed')
-  assert.match(stale.error, /未写入/)
+  assert.equal(stale.status, 'succeeded')
+  assert.equal(stale.delivery_status, 'conflicted')
+  assert.equal(stale.generation.file_id, null)
+  assert.equal((await send(api + '/api/v1/film/tasks/' + stale.task_id + '/status')).status, 'succeeded')
   assert.deepEqual(await send(url), [look])
   const actor = async name => send(studio + '/entities/actor', {
     id: crypto.randomUUID(), project_id: project.id, name,

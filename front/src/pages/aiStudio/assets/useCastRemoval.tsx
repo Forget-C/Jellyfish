@@ -1,4 +1,4 @@
-import { Alert, Spin } from 'antd'
+import { Alert, Button, Spin } from 'antd'
 import { useEffect, useState } from 'react'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { StudioEntitiesService, type CastRemoval } from '../../../services/generated'
@@ -7,6 +7,7 @@ import { useUiText } from '../../../uiText'
 /** 删除确认仅使用本次打开且与当前对象匹配的核对结果。 */
 export function useCastRemoval(kind: string, target?: { id: string; name: string }) {
   const uiText = useUiText()
+  const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<{ kind: string; target: typeof target; data?: CastRemoval; error?: string }>()
   useEffect(() => {
     setState(undefined)
@@ -20,16 +21,21 @@ export function useCastRemoval(kind: string, target?: { id: string; name: string
         if (active) setState({ kind, target, error: apiErrorMessage(reason) })
       })
     return () => { active = false }
-  }, [kind, target])
+  }, [kind, target, attempt])
 
   if (!target || (kind !== 'character' && kind !== 'actor')) return { blocked: false }
   if (!state || state.kind !== kind || state.target !== target) return { blocked: true, details: <Spin /> }
+  const retry = <Button size="small" onClick={() => {
+    setState(undefined)
+    setAttempt(value => value + 1)
+  }}>{uiText("重新核对删除范围")}</Button>
   const { data, error } = state
   if (!data || data.name !== target.name) return {
-    blocked: true, details: <Alert type="error" message={error || uiText("无法核对删除范围，请刷新后重试")} />,
+    blocked: true, details: <Alert action={retry} type="error" message={error || uiText("无法核对删除范围，请刷新后重试")} />,
   }
   const { roles, looks, blockers, default_actor: actor } = data
   const details = <div style={{ overflowWrap: 'anywhere', maxHeight: '40dvh', overflowY: 'auto' }}>
+    {retry}
     <p>{uiText("将移除 {{count}} 项图片关联，保留原文件。", { count: data.image_count })}</p>
     {actor && <p>{uiText("将解除与 {{actor}} 的选角，演员资料保留。", { actor })}</p>}
     {!!roles.length && <>

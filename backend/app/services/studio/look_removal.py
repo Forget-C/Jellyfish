@@ -17,7 +17,7 @@ async def _retire_look(db, look, images):
     target = and_(Task.target_type == "character_look_image_slot", Task.target_id == look.id)
     if await db.scalar(select(Task.id).where(
         target, Task.target_removed.is_(False), Task.status.in_(["queued", "running"]),
-    ).limit(1).with_for_update()):
+    ).limit(1)):
         raise HTTPException(409, "定妆照仍在生成，请等待任务结束")
     # 保留建套回执防止重放复活。随套解除的参考不应再占用来源文件。
     look.references = None
@@ -33,7 +33,7 @@ async def _check_active_files(db, file_ids):
     for relation in (TaskInput, TaskOutput):
         active = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
             relation.file_id.in_(file_ids), Task.status.in_(["queued", "running"]),
-        ).limit(1).with_for_update()
+        ).limit(1)
         if await db.scalar(active):
             raise HTTPException(409, "定妆照图片仍被活动任务使用，请等待任务结束")
 

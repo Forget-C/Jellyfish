@@ -120,7 +120,7 @@ try {
   await button('预览提示词').click()
   assert.match(await prompt.inputValue(), /未保存的蓝色衬衣/)
   const target = studio + path + '/' + wrong.id
-  assert.ok((await page.request.delete(target)).ok())
+  assert.ok((await page.request.delete(target + '?review=' + (await request(target + '/removal')).review)).ok())
   const writes = []
   page.on('request', r => { if (r.method() !== 'GET') writes.push([r.method(), new URL(r.url()).pathname]) })
   await button('保存并生成').click()

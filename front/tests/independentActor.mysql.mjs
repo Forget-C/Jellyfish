@@ -41,7 +41,10 @@ try {
   const cast = await create('actor', '项目演员')
   await assignActor(send, role, cast.id)
   const images = async path => (await send(path + '/images')).items
-  const publish = name => send(role + '/publish-to-library', { name })
+  const publish = async name => send(role + '/publish-to-library', {
+    name, expected_profile_images: (await images(role)).map(({ id, file_id, view_angle, is_primary, is_view_default }) =>
+      ({ id, file_id, view_angle, is_primary, is_view_default })),
+  })
   const shared = await publish('林渡副本')
   const actor = entities + 'actor/' + shared.id
   assert.equal(shared.source_character_id, character.id)
@@ -130,7 +133,8 @@ try {
   await remove(actor + '/images/' + alternate.id)
   assert.equal((await images(actor)).length, 2)
   for (const row of await images(actor)) assert.deepEqual(await bytes(row), snapshots.get(row.file_id))
-  await remove(actor)
+  assert.equal((await page.request.delete(actor)).status(), 409)
+  await remove(actor + '?review=' + (await send(actor + '/removal')).review)
   assert.equal((await page.request.get(actor)).status(), 404)
   assert.equal((await send(role)).library_copy_id, null)
   const replacement = await publish('再入库')

@@ -746,7 +746,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     setError('')
     if (changed || retry) setBatchActor(retry?.generation?.actual_actor?.id ?? null)
     setGenerationLook(look)
-    setShowPreview(false)
+    if (changed) setShowPreview(false)
     setPreviews({})
     setPreviewError('')
     if (changed) {

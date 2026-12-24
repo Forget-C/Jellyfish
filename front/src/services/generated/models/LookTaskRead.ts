@@ -11,6 +11,7 @@ export type LookTaskRead = {
     task_id: string;
     view_angle: AssetViewAngle;
     status: string;
+    delivery_status?: (string | null);
     error?: (string | null);
     generation?: (LookGenerationRead | null);
 };

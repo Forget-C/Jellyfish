@@ -1,6 +1,7 @@
 """将来源图片采用为独立主图，不保留可变文件身份。"""
 
 from copy import deepcopy
+from hashlib import sha256
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -9,6 +10,7 @@ from fastapi import HTTPException
 from app.services.studio.asset_access import require_asset_scope
 from sqlalchemy import select
 
+from app.core.contracts.storage import StorageFailure
 from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import FileItem
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type
@@ -27,10 +29,15 @@ async def copy_image_file(db: TenantAsyncSession, *, file_id, copy_id=None):
     key = f"files/{target_id}{Path(original.storage_key).suffix}"
     backend = db.access.storage
     contents = await backend.download_file(key=original.storage_key)
+    if original.size_bytes is not None and len(contents) != original.size_bytes:
+        raise StorageFailure("来源图片长度不一致")
+    digest = sha256(contents).hexdigest()
+    if original.content_hash and digest != original.content_hash:
+        raise StorageFailure("来源图片校验失败")
     await backend.upload_file(key=key, data=contents, content_type=original.content_type)
     target = FileItem(id=target_id, type=original.type, name=original.name, tags=deepcopy(original.tags),
-        storage_key=key, content_type=original.content_type, size_bytes=original.size_bytes,
-        width=original.width, height=original.height, content_hash=original.content_hash)
+        storage_key=key, content_type=original.content_type, size_bytes=len(contents),
+        width=original.width, height=original.height, content_hash=digest)
     db.add(target)
     await db.flush()
     return target

@@ -64,10 +64,8 @@ async def generation_looks(db, character_id):
                 continue
             status, delivery = row.status, row.delivery_status
             error = row.error_message if reads[row.id] == TaskRead.PRIVATE else None
-            if status == "succeeded" and delivery != "published":
-                status, error = "failed", "目标已变化，结果未写入"
             looks[row.target_id].tasks.append(LookTaskRead(
-                task_id=row.id, view_angle=row.angle, status=status, error=error,
+                task_id=row.id, view_angle=row.angle, status=status, delivery_status=delivery, error=error,
                 generation=_generation_inputs(row, reads[row.id])))
     return list(looks.values())
 
@@ -106,11 +104,12 @@ async def submit_look(db, character_id, look_id, body):
     """重试先找回原任务；新请求只从已保存角色和套别重新渲染。"""
     role, look = await require_generation_look(db, character_id, look_id)
     digest = sha256(body.model_dump_json().encode()).hexdigest()
+    # 角色锁已串行化建单。只读回执，避免与先锁任务再交付的 Worker 反向取锁。
     existing = await db.scalar(select(Task).where(
         Task.target_type == "character_look_image_slot", Task.project_id == role.project_id,
         Task.input_snapshot["target_parent_id"].as_string() == role.id,
         Task.input_snapshot["asset_image_request"]["id"].as_string() == str(body.request_id),
-    ).with_for_update())
+    ))
     if existing:
         require_task_initiator(db, existing)
         await require_task_access(db, role.project_id, task_id=existing.id)

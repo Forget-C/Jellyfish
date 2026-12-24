@@ -67,7 +67,11 @@ async def test_mcp_can_select_published_copy_but_cannot_use_project_original(run
             assert denied.isError and '404' in denied.content[0].text
         assert all('publish' not in tool.name for tool in (await mcp.list_tools()).tools)
 
-        published = await web.post(role_path + '/publish-to-library', json={'name': 'Shared captain'})
+        photos = (await web.get(role_path + '/images')).json()['data']['items']
+        published = await web.post(role_path + '/publish-to-library', json={
+            'name': 'Shared captain',
+            'expected_profile_images': [{key: row[key] for key in ("id", "file_id", "view_angle", "is_primary", "is_view_default")} for row in photos],
+        })
         assert published.status_code == 201, published.text
         shared_id = published.json()['data']['id']
         summary = await invoke(mcp, 'shared_asset_read', kind='actor', asset_id=shared_id)

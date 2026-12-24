@@ -423,7 +423,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
           {!selected.images.length && <p>{t('尚无可用图片')}</p>}
           {selected.tasks?.map(task => <div key={task.task_id} className="mb-2 break-all" role="status">
             {t(views.find(([value]) => value === task.view_angle)?.[1] ?? task.view_angle)} · <Tag>{t(({
-              queued: '排队中', running: '生成中', succeeded: '生成成功', failed: '生成失败', cancelled: '已取消',
+              queued: '排队中', running: '生成中', succeeded: task.delivery_status === 'published' ? '生成成功' : '生成成功，结果未写入', failed: '生成失败', cancelled: '已取消',
             } as Record<string, string>)[task.status] ?? task.status)}</Tag>{task.error} {task.task_id}
             {task.status === 'failed' && task.generation && selected.tasks?.find(item => item.view_angle === task.view_angle) === task &&
               <Button size="small" disabled={saving || generationDisabled} onClick={() => {

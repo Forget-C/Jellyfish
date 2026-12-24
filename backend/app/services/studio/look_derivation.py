@@ -56,9 +56,15 @@ async def _roles(db, character_id, target_id):
     """双向衍生按角色编号顺序取锁，防止互相等待。"""
     roles = {}
     for key in sorted({character_id, target_id}):
-        roles[key] = await require_character(db, key, write=True)
+        try:
+            roles[key] = await require_character(db, key, write=True)
+        except HTTPException as error:
+            if key != character_id or key == target_id or error.status_code != 404:
+                raise
+            # 跨角色衍生完成后允许删除来源，仍需核对目标权限、来源和原请求。
+            roles[key] = None
     source, target = roles[character_id], roles[target_id]
-    if not source.project_id or source.project_id != target.project_id:
+    if source and (not source.project_id or source.project_id != target.project_id):
         raise HTTPException(400, "只能在同一项目内衍生定妆照")
     return source, target
 
@@ -74,14 +80,16 @@ async def derive_look(db: TenantAsyncSession, character_id: str, look_id: str, b
     existing = await db.scalar(select(CharacterLook).where(
         CharacterLook.request_id == request_id,
         (CharacterLook.character_id == owner.id) |
-        (CharacterLook.derived_from["character_id"].as_string() == role.id),
+        (CharacterLook.derived_from["character_id"].as_string() == character_id),
     ))
     if existing:
         looks = {item.id: item for item in await list_looks(db, owner.id)}
         if (existing.fingerprint != fingerprint or existing.id not in looks
-                or (existing.derived_from or {}).get("character_id") != role.id):
+                or (existing.derived_from or {}).get("character_id") != character_id):
             raise HTTPException(409, "建套请求内容已变更或原套已不可用，请重新核对")
         return looks[existing.id]
+    if not role:
+        raise HTTPException(404, "角色不存在")
     source = next((item for item in await list_looks(db, role.id) if item.id == look_id), None)
     if not source:
         raise HTTPException(404, "定妆照不存在")

@@ -1,4 +1,8 @@
 {
+  "请先核对档案照后再入库": "Review the profile photos before adding this actor to the library.",
+  "请先核对删除范围": "Review the impact before deleting.",
+  "重新核对删除范围": "Review deletion again",
+  "生成成功，结果未写入": "Generated successfully, result not applied",
   "图片复制失败，请重试": "Could not copy the image. Please try again.",
   "将独立复制所选图片，来源后续换图不会影响档案。": "An independent copy keeps your profile photo unchanged if the original is replaced.",
   "长期参考": "Saved reference",

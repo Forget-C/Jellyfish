@@ -79,7 +79,7 @@ try {
   await field('角色设定').fill('长发')
   const retiring = await actor('待移除')
   await choose('未选角', retiring.name)
-  await send(entities + 'actor/' + retiring.id, undefined, 'DELETE')
+  await send(entities + 'actor/' + retiring.id + '?review=' + (await send(entities + 'actor/' + retiring.id + '/removal')).review, undefined, 'DELETE')
   await submit(422)
   await page.getByText('请选择有效的本项目演员', { exact: true }).waitFor()
   assert.equal(await field('名称').inputValue(), '林星')

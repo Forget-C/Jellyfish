@@ -161,7 +161,10 @@ async def publish_character(client, project_id, suffix, source_file_id):
     role_images = await data(client.get(f'{characters}/{character_id}/images'))
     primary = role_images['items'][0]
     assert primary['is_primary'] and primary['file_id'] != source_file_id
-    published = await data(client.post(f'{characters}/{character_id}/publish-to-library', json={'name': f'入库角色 {suffix[:8]}'}), 201)
+    published = await data(client.post(f'{characters}/{character_id}/publish-to-library', json={
+        'name': f'入库角色 {suffix[:8]}',
+        'expected_profile_images': [{key: row[key] for key in ("id", "file_id", "view_angle", "is_primary", "is_view_default")} for row in role_images['items']],
+    }), 201)
     assert published['origin'] == 'project' and published['created_at']
     assert (published['source_kind'], published['source_id']) == ('character', role['id'])
     images = await data(client.get(f"{actors}/{published['id']}/images"))
@@ -374,7 +377,11 @@ async def test_saved_asset_reference_scope_and_atomic_replace(baseline_client, i
     assert (await client.delete(url + second)).status_code == 409
     for path in paths[1:]:
         assert (await client.delete(url + first)).status_code == 409
-        await data(client.delete(path))
+        params = {}
+        if path.split('/')[-2] in ('actor', 'character'):
+            scope = await data(client.get(path + '/removal'))
+            params = {'review': scope['review']}
+        await data(client.delete(path, params=params))
     assert (await client.get(url + first + '/download')).content == b'image'
     await data(client.delete(url + first))
 

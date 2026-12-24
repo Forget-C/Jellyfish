@@ -75,7 +75,14 @@ class GenerateLook(AssetPromptOptions):
     look_image_id: str | None = Field(None, min_length=1, max_length=64, description="局部修改所选的定妆照成员")
     actual_actor_id: str | None = Field(None, min_length=1, max_length=64)
     model_id: str = Field(min_length=1)
-    view_angle: str = Field(pattern="^(FRONT|LEFT|TOP|BACK)$")
+    view_angle: AssetViewAngle
+
+    @model_validator(mode="after")
+    def require_generation_angle(self):
+        """编辑沿用原图视角，新增图片限于可生成的四种视角。"""
+        if not self.look_image_id and self.view_angle not in {"FRONT", "LEFT", "TOP", "BACK"}:
+            raise ValueError("请选择可生成的视角")
+        return self
 
 
 class LookGenerationRead(BaseModel):
@@ -96,6 +103,7 @@ class LookTaskRead(BaseModel):
     task_id: str
     view_angle: AssetViewAngle
     status: str
+    delivery_status: str | None = None
     error: str | None = None
     generation: LookGenerationRead | None = None
 

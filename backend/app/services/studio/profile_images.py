@@ -23,7 +23,10 @@ async def _profile_file(db, role, source):
         if source.role not in {"identity", "design", "style"}:
             raise HTTPException(422, "请选择参考主体图片")
         reference = source.model_dump(exclude_none=True)
-        if not source.source_kind and reference not in (role.references or []):
+        if not source.source_kind and not any(
+            {key: value for key, value in saved.items() if value is not None} == reference
+            for saved in role.references or [] if isinstance(saved, dict)
+        ):
             raise HTTPException(422, "请选择已保存的参考图片")
         await validate_resource_references(db, "character", role.project_id, [reference], saving=True)
         if source.source_kind:

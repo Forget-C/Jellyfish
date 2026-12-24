@@ -7,6 +7,9 @@ import type { ReviewedProfileImage } from './ReviewedProfileImage';
  * 独立入库时可指定副本名称，角色预览后提交已核对的档案照。
  */
 export type LibraryCopyRequest = {
+    /**
+     * 角色首次转为库演员时必传已核对的全部档案照。找回已有副本可省略。
+     */
     expected_profile_images?: (Array<ReviewedProfileImage> | null);
     name?: (string | null);
 };

@@ -119,6 +119,11 @@ try {
   const changed = await page.request.post(derive, { data: { ...request, target_character_id: alternate.id } })
   assert.equal(changed.status(), 409, await changed.text())
   assert.deepEqual(await send(studio + '/entities/character/' + alternate.id + '/looks'), [])
+  await send(base + '/remove', (await send(url)).find(item => item.id === source.id))
+  await send(entity + '?review=' + (await send(entity + '/removal')).review, undefined, 'DELETE')
+  assert.deepEqual(await send(derive, request), saved)
+  const newRequest = { ...request, request_id: crypto.randomUUID() }
+  assert.equal((await page.request.post(derive, { data: newRequest })).status(), 404)
 } finally {
   await cleanup()
 }
