@@ -7,9 +7,11 @@ from fastapi import HTTPException
 
 from app.core.contracts.asset_prompts import AssetPromptReference
 from app.core.contracts.media import ImageMediaInput, MediaReference
-from app.core.integrations.image_capabilities import resolve_image_mode
-from app.models.llm import Provider
-from app.services.llm.model_capabilities import model_operation_capabilities
+from app.core.contracts.generation import ImageGenerationOperationInput
+from app.core.integrations.media_validation import validate_media_parameters
+from app.models.llm import ModelCategoryKey, Provider
+from app.services.llm.provider_resolver import resolve_provider_config_from_provider
+from app.services.llm.task_execution import freeze_generation_config
 from app.services.studio.image_tasks import resolve_image_model
 from app.models.character_looks import CharacterLook
 from app.services.studio.asset_access import require_asset_scope
@@ -20,23 +22,23 @@ from app.services.studio.generation.asset_image.build_base import _build_asset_p
 from app.services.studio.generation.asset_image.prompt_rules import resolve_prompt_references
 
 
-async def validate_preview_model(db, model_id: str, reference_count: int) -> None:
-    """只按去重后的实际图片数校验模型和适配器能力，不请求提供方。"""
+async def validate_preview_model(db, model_id: str, media: ImageMediaInput, prompt: str) -> None:
+    """沿用提交时的模型和适配器参数校验，不请求提供方。"""
     try:
         model = await resolve_image_model(db, model_id)
+        provider = await db.get(Provider, model.provider_id)
+        if provider is None:
+            raise HTTPException(422, "请选择可用的图片模型")
+        config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.image)
+        frozen = freeze_generation_config(model, provider, config)
     except HTTPException as exc:
-        if exc.status_code != 503:
+        if exc.status_code in {401, 403}:
             raise
         raise HTTPException(422, "请选择可用的图片模型") from exc
-    provider = await db.get(Provider, model.provider_id)
-    if provider is None:
-        raise HTTPException(422, "请选择可用的图片模型")
-    capabilities = model_operation_capabilities(model, provider, "image_generation")
-    mode = capabilities.image_modes.get(resolve_image_mode(provider.provider_key, reference_count))
-    if (not mode or mode.supported is False
-            or not (capabilities.features.remote_task or capabilities.features.direct_result)
-            or (mode.max_reference_images is not None and reference_count > mode.max_reference_images)):
-        raise HTTPException(422, "所选模型不支持本次输入，请调整参考图片或更换图片模型")
+    try:
+        validate_media_parameters(frozen, ImageGenerationOperationInput(), media, prompt, image_purpose="asset_image")
+    except ValueError as exc:
+        raise HTTPException(422, "所选模型不支持本次输入，请调整参考图片或更换图片模型") from exc
 
 
 def look_description(description, look):
@@ -96,15 +98,17 @@ async def render_draft_preview(db, *, entity_type, resource, view_angle, options
     await validate_resource_references(db, entity_type, asset.project_id,
         [reference.model_dump(exclude_none=True) for reference in references])
     files, instruction = await resolve_prompt_references(db, references)
-    if model_id is not None:
-        await validate_preview_model(db, model_id, len(files))
     prompt, template_id, version, variables = await _build_asset_prompt(db,
         relation_type=f"{entity_type}_image", name=asset.name, description=description,
         tags=getattr(asset, "tags", None), visual_style=options.visual_style or asset.visual_style, style=options.style or asset.style,
         image_row=image,
         template_id=getattr(asset, "prompt_template_id", None),
         reference_instruction=instruction, options=options)
+    media = ImageMediaInput(references=[
+        MediaReference(file_id=file_id, media_kind="image", ordinal=i) for i, file_id in enumerate(files)
+    ])
+    if model_id is not None:
+        await validate_preview_model(db, model_id, media, prompt)
     return RenderedPromptSnapshot(render_id=str(uuid4()), renderer=PromptRendererName.asset_image,
         execution_prompt=prompt, variables_snapshot=variables, template_id=template_id, template_version=version,
-        recommended_media=ImageMediaInput(references=[MediaReference(file_id=file_id, media_kind="image", ordinal=i)
-                                                     for i, file_id in enumerate(files)]))
+        recommended_media=media)

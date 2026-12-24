@@ -23,7 +23,7 @@ try {
     file: { name: 'look.png', mimeType: 'image/png', buffer: await page.screenshot() },
   } })
   assert.ok(response.ok(), await response.text())
-  const looks = await send(entity + '/looks')
+  let looks = await send(entity + '/looks')
   const render = (changes = {}) => page.request.post(studio + '/generation-prompts/assets/draft/render', {
     data: { resource: role, asset_type: 'character', model_id: 'story-image-model', look_id: looks[0].id,
       style: '动漫3D', visual_style: '动漫', view_angle: 'BACK', ...changes },
@@ -49,6 +49,28 @@ try {
   const blocked = await render({ references, model_id: limited.id })
   assert.equal(blocked.status(), 422, await blocked.text())
   assert.match(await blocked.text(), /模型/)
+  await request(controls, { unavailable_media_key: 'files/' + file_id + '.png' })
+  assert.equal((await render({ references })).status(), 400)
+  await request(controls, { unavailable_media_key: null })
+  assert.equal((await render({ references: [{ file_id, role: 'layout' }] })).status(), 400)
+  const otherProject = await send('/projects', { id: crypto.randomUUID(), name: '隔离项目', style: '真人都市' })
+  const foreign = { ...role, project_id: otherProject.id, id: crypto.randomUUID() }
+  await send(path, foreign)
+  assert.equal((await render({ resource: foreign, references, look_id: null })).status(), 403)
+  const imageRole = { id: crypto.randomUUID(), name: '图片来源', project_id }
+  await send(path + '/image-source', { ...imageRole, images: [{ file_id, view_angle: 'BACK' }] })
+  const noSubject = await render({ resource: imageRole, look_id: null, references: [] })
+  assert.equal(noSubject.status(), 422, await noSubject.text())
+  assert.match(await noSubject.text(), /主体/)
+  await request(studio + entity + '/looks/' + looks[0].id, { references, costume: '金色袖扣' }, 'PATCH')
+  const second = await page.request.post(studio + entity + '/looks', { multipart: {
+    request_id: crypto.randomUUID(), name: '巡演', view_angle: 'LEFT',
+    file: { name: 'stage.png', mimeType: 'image/png', buffer: await page.screenshot({
+      clip: { x: 0, y: 0, width: 64, height: 80 },
+    }) },
+  } })
+  assert.ok(second.ok(), await second.text())
+  looks = await send(entity + '/looks')
   await page.goto(origin + '/projects/' + project_id + '?tab=roles')
   const button = name => page.getByRole('button', { name, exact: true })
   page.setDefaultTimeout(8000)
@@ -62,6 +84,7 @@ try {
   assert.match(await prompt.inputValue(), /蓝色背景/)
   await button('取消').click()
   await button('定妆照').click()
+  await button('晚宴').click()
   await button('生成定妆照').click()
   await page.getByText('林渡 · 定妆照 · 晚宴', { exact: true }).waitFor()
   assert.equal(await instruction.inputValue(), '')
@@ -69,11 +92,45 @@ try {
   await button('预览提示词').click()
   assert.match(await prompt.inputValue(), /红色背景/)
   assert.match(await prompt.inputValue(), /晚宴/)
+  assert.match(await prompt.inputValue(), /金色袖扣/)
+  assert.match(await prompt.inputValue(), /图 1：身份参考/)
+  await page.getByLabel('图片模型', { exact: true }).click()
+  await page.getByText('gpt-image-1-limited', { exact: true }).click()
+  await page.getByText(/所选模型不支持本次输入/).waitFor()
+  assert.equal(await prompt.count(), 0)
+  await button('取消').click()
+  await button('定妆照').click()
+  await button('巡演').click()
+  await button('生成定妆照').click()
+  await page.getByText('林渡 · 定妆照 · 巡演', { exact: true }).waitFor()
+  assert.equal(await instruction.inputValue(), '')
+  await page.getByText('gpt-image-1', { exact: true }).first().waitFor()
+  await button('预览提示词').click()
+  assert.match(await prompt.inputValue(), /巡演/)
+  assert.doesNotMatch(await prompt.inputValue(), /金色袖扣|身份参考|红色背景/)
   await button('取消').click()
   assert.deepEqual(await send(entity), original)
   assert.deepEqual(await send(entity + '/looks'), looks)
+  await page.goto(origin + '/projects/' + project_id + '?tab=roles')
+  await button(wrong.name).click()
+  await page.getByLabel('角色设定', { exact: true }).fill('未保存的蓝色衬衣')
+  await button('生成图片').click()
+  assert.equal(await instruction.inputValue(), '')
+  await instruction.fill('保留黑色帽子')
+  await button('预览提示词').click()
+  assert.match(await prompt.inputValue(), /未保存的蓝色衬衣/)
+  const target = studio + path + '/' + wrong.id
+  assert.ok((await page.request.delete(target)).ok())
+  const writes = []
+  page.on('request', r => { if (r.method() !== 'GET') writes.push([r.method(), new URL(r.url()).pathname]) })
+  await button('保存并生成').click()
+  await page.getByText(/生成提交失败，请核对详情后重试/).waitFor()
+  assert.equal(await instruction.inputValue(), '保留黑色帽子')
+  assert.deepEqual(writes, [['PATCH', new URL(target).pathname]])
+  await button('取消').click()
+  assert.equal(await page.getByLabel('角色设定', { exact: true }).inputValue(), '未保存的蓝色衬衣')
   assert.deepEqual((await request(controls)).media_calls, [])
-  console.log({ project_id, role: role.id, look: looks[0].id })
+  console.log({ project_id, role: role.id, looks: looks.map(look => look.id) })
 } finally {
   await cleanup()
 }
