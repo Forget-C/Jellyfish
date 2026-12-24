@@ -83,7 +83,7 @@ try {
   assert.equal(await read(dinner), '礼服')
   await edit(page, work, '初稿')
   const network = await page.context().newCDPSession(page)
-  await network.send("Network.enable")
+  await network.send('Network.enable')
   const latency = value => network.send('Network.emulateNetworkConditions', {
     offline: false, latency: value, downloadThroughput: -1, uploadThroughput: -1,
   })
@@ -108,6 +108,23 @@ try {
   assert.equal(await text(page).inputValue(), '新稿')
   await save(page, '保存定妆照', work.id, 200)
   assert.equal(await read(work), '新稿')
+  await network.send('Network.setCacheDisabled', { cacheDisabled: true })
+  await latency(1500)
+  const imagePending = page.waitForRequest(r => r.url().includes(dinner.images[0].file_id))
+  await page.locator('button[aria-pressed]').getByText('晚宴', { exact: true }).click()
+  const image = await imagePending
+  let received = false
+  const imageReply = image.response().then(r => { received = true; return r })
+  await click(page, '编辑定妆照')
+  await text(page).fill('白色礼服')
+  assert.equal(received, false)
+  assert.equal((await imageReply)?.status(), 200)
+  await latency(0)
+  assert.equal(await text(page).inputValue(), '白色礼服')
+  assert.ok(await text(page).evaluate(el => document.activeElement === el))
+  await save(page, '保存定妆照', dinner.id, 200)
+  assert.equal(await read(dinner), '白色礼服')
+  assert.equal(await read(work), '新稿')
   await open(page)
   await click(page, '默认演员 · 吴凡')
   await page.getByRole('radio', { name: '江涛' }).check()
@@ -125,10 +142,49 @@ try {
   await save(page, '保存选角', '/default-actor', 200)
   const roleUrl = first.slice(0, -6)
   assert.equal((await send(roleUrl)).default_actor_id, null)
+  const other = await role('周青')
+  await page.goto(home.replace('roles', 'actors'), { timeout: 60000 })
+  const roles = page.getByRole('link', { name: '角色', exact: true })
+  await roles.click()
+  await click(page, '林渡')
+  await click(page, '默认演员 · 未选角')
+  await page.getByRole('radio', { name: a.name }).check()
+  await network.send('Network.emulateNetworkConditionsByRule', { offline: false, matchedNetworkConditions: [
+    { urlPattern: origin + new URL(roleUrl).pathname + '/default-actor', latency: 4500, downloadThroughput: -1, uploadThroughput: -1 },
+  ] })
+  let done = false
+  const old = page.waitForResponse(r => r.url().endsWith('/default-actor')).then(r => { done = true; return r })
+  old.catch(() => {})
+  await click(page, '保存选角')
+  await page.goBack({ waitUntil: 'commit' })
+  await page.waitForURL(/tab=actors/)
+  await roles.click()
+  await click(page, '周青')
+  await click(page, '默认演员 · 未选角')
+  const selected = page.getByRole('radio', { name: b.name })
+  await selected.check()
+  assert.equal(done, false)
+  assert.ok((await old).ok())
+  await network.detach()
+  assert.ok(await selected.isChecked())
+  await save(page, '保存选角', '/default-actor', 200)
+  assert.equal((await send(other.slice(0, -6))).default_actor_id, b.id)
+  assert.equal((await send(roleUrl)).default_actor_id, a.id)
+  await send(roleUrl + '/default-actor', { actor_id: null, expected_actor_id: a.id }, 'PUT')
   const race = await Promise.all([a, b].map(candidate => page.request.put(roleUrl + '/default-actor', {
     data: { actor_id: candidate.id, expected_actor_id: null },
   })))
   assert.deepEqual(race.map(r => r.status()).sort(), [200, 409])
+  assert.equal((await send(roleUrl)).default_actor_id, race[0].ok() ? a.id : b.id)
+  const invalid = await page.request.patch(first + '/' + work.id, {
+    data: { description: '不应写入', expected: { name: work.name } },
+  })
+  assert.equal(invalid.status(), 422)
+  assert.equal(await read(work), '新稿')
+  const badActor = await page.request.put(roleUrl + '/default-actor', {
+    data: { actor_id: null, expected_actor_id: '' },
+  })
+  assert.equal(badActor.status(), 422)
   assert.equal((await send(roleUrl)).default_actor_id, race[0].ok() ? a.id : b.id)
   console.log({ character: work.character_id, work: work.id, dinner: dinner.id })
 } finally {
