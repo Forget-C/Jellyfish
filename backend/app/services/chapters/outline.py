@@ -1,4 +1,5 @@
 """按本次提供的事实序号回填原始依据，模型无权提交或修改事实。"""
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter, ValidationError
@@ -84,12 +85,42 @@ def supported_causes(row, events, valid):
     return dict(row, causes=links)
 
 
+class Wording(BaseModel):
+    """同一人物另句行动或关系的等义表述，只能引用本段已有依据。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    field: Literal['events', 'relations']
+    index: PositiveInt
+    wording: str = Field(pattern=r'\S')
+
+
 class Citations(BaseModel):
     """序号只在本次任务中有效，交付时解析成原始事实。"""
     model_config = ConfigDict(extra='forbid', strict=True)
     events: list[PositiveInt] = []
     relations: list[PositiveInt] = []
     views: list[View] = []
+    support: list[Wording] = []
+
+    def check_viewpoints(self, cited, relations, text):
+        """仅追问另句提及认知者、听者却没有对应片段的情况，不推断句意。"""
+        names = {p['name'] for event in cited.values() for p in event.get('participants', [])
+                 for field, role in (('cognition', '认知者'), ('reception', '听者'))
+                 if event.get(field) and role in (p['role'], *p.get('additional_roles', []))}
+        anchors = [view.wording for view in self.views]
+        ordinary = {index: row for index, row in cited.items()
+                    if not any(row.get(k) for k in ('cognition', 'reception', 'statement'))}
+        for entry in self.support:
+            available = ordinary if entry.field == 'events' else self.relations
+            if entry.index not in available or entry.wording not in text:
+                raise DirectingOutputError('请核对另句所引的剧情事实与成文片段')
+            anchors.append(entry.wording)
+        if not names:
+            return
+        anchors.extend(row['action'] for row in ordinary.values())
+        anchors.extend(relations[i - 1]['excerpt'] for i in self.relations)
+        for sentence in re.findall(r'[^。！？\n]+[。！？]?', text):
+            if any(name in sentence for name in names) and not any(word in sentence for word in anchors):
+                raise DirectingOutputError('请核对大纲中人物另句行动或知情变化的依据')
 
     def resolve(self, events, relations, text):
         if not self.events and not self.relations:
@@ -102,6 +133,7 @@ class Citations(BaseModel):
         actual = {(v.event, v.field, v.value, v.when) for v in self.views if v.wording in text}
         if expected != actual or len(actual) != len(self.views):
             raise DirectingOutputError('请核对大纲中人物认知、时段、叙述层次和因果限定')
+        self.check_viewpoints(cited, relations, text)
         if self.relations:
             result['relations'] = [relations[index - 1] for index in dict.fromkeys(self.relations)]
         return result
