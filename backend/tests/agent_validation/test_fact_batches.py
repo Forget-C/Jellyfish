@@ -13,7 +13,7 @@ from .test_admission import execute
 
 
 @contextmanager
-def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparisons=None, passages=None):
+def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparisons=None, passages=None, mysql=False):
     # 空列表表示经公开编辑准备人工身份，不再追加自动身份。
     replies = [(json.dumps(dict(classifications=[dict(excerpt=text, category='剧情正文') for text in passages or [raw]])), 'stop')]
     if identities is None:
@@ -21,7 +21,7 @@ def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparison
     if identities:
         replies.append((json.dumps(dict(identities=identities, comparisons=comparisons or [])), 'stop'))
     with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
-                  provider_handler=provider) as (client, _, receipts, launch):
+                  provider_handler=provider, mysql=mysql) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
