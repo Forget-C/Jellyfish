@@ -25,7 +25,8 @@ type Batch = { items: SourceClassification[]; raw: string } & (
   { category: SourceClassification['category'] } | { key: 'keep' | 'exclude'; purpose: Purpose }
 )
 
-export function SourceClassifications({ relationActions, factReceipt, checks, classificationReceipt, identityActions, reading, previousFacts, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
+export function SourceClassifications({ readOnly, relationActions, factReceipt, checks, classificationReceipt, identityActions, reading, previousFacts, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
+  readOnly: boolean
   relationActions: RelationActions
   checks: ReturnType<typeof reviewIndex>
   factReceipt?: FactReceipt
@@ -170,10 +171,10 @@ export function SourceClassifications({ relationActions, factReceipt, checks, cl
           {[uiText('核对身份'), identityLabel(person, people), row.label, row.subject.start + 1].join(' · ')}
         </Button>
       }) ?? [])}
-    <ReviewNavigation target={target} visible={tab === '待核对'} rows={checks} span={span} locate={locate}
+    <ReviewNavigation target={target} clearTarget={() => setTarget(undefined)} visible={tab === '待核对'} rows={checks} span={span} locate={locate}
       reviewIdentity={anchor => { setTab('故事身份'); locate(anchor) }} />
-    {tab === '待核对' && <ReviewReferences key={JSON.stringify([raw, identityActions.disabled, !!identityActions.draft])} empty={!pending} {...{ span, raw, identities, reading, locate, onIdentities }}
-      disabled={disabled || identityActions.disabled || !!identityActions.draft} />}
+    <ReviewReferences readOnly={readOnly} visible={tab === '待核对'} key={JSON.stringify([raw, readOnly, !!identityActions.draft])} empty={!pending} {...{ span, raw, identities, reading, locate, onIdentities }}
+      disabled={disabled || identityActions.disabled || !!identityActions.draft} />
     {tab === '故事身份' && <IdentityChanges locate={locate} identities={identities} reading={reading} actions={identityActions} />}
     {(tab === '故事身份' || tab === '剧情事实') && <ChapterRelations actions={relationActions} review={review} {...{ identities, reading, raw, locate }} />}
     {tab === '故事身份' && <ReferenceReader identities={identities} raw={raw} reading={reading} />}

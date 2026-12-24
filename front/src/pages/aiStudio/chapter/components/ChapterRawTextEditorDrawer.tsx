@@ -2720,7 +2720,7 @@ function ChapterEditor({
                 {protectedLocally && <span role="status"> · {uiText("已暂存到本浏览器，清除数据或换设备后无法恢复。")}</span>}
               </div>
             </section>
-            {understanding && <SourceClassifications
+            {understanding && <SourceClassifications readOnly={!ownership.editable}
               relationActions={{
                 unsubmitted, updateReasons: next => { if (canWrite()) updateReasons(next) }, drafts: relationDrafts,
                 stage: next => { if (canWrite()) setRelationDrafts(next) },
