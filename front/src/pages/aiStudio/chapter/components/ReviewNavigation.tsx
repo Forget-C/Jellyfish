@@ -137,6 +137,50 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
     return person ? identityLabel(person, names) : uiText('身份失效')
   }
   rows.push(...references)
+  // 特征只引用事件内原词。仅当出处唯一时，才用同处状态核对具体阶段。
+  for (const event of actual) {
+    const people = event.participants.flatMap(person => {
+      if (!person.identity_id || !valid(person) || person.reference_issue
+        || person.start < event.start || person.end > event.end) return []
+      const roles = reading.story_roles?.[person.identity_id]?.roles
+        ?? roster?.identities.find(item => item.id === person.identity_id)?.roles
+      const stage = roles?.find(role => role.id === person.role_id && valid(role))
+      const identity = identities.find(item => item.id === person.identity_id)
+        ?? roster?.identities.find(item => item.id === person.identity_id)
+      const kind = identity && valid(identity) ? identity.attributes?.kind : undefined
+      return [{ person, stage, kind, description: [person.name, stage?.name, person.role].filter(Boolean).join(' · ') }]
+    })
+    for (const owner of people) {
+      for (const feature of owner.person.features ?? []) {
+        if (!feature.detail || event.excerpt.split(feature.detail).length !== 2) continue
+        for (const other of people) {
+          const stageMismatch = owner.stage && other.stage && owner.stage.id !== other.stage.id
+            && owner.person.identity_id === other.person.identity_id
+          const groupMismatch = owner.kind === 'person' && other.kind === 'group'
+          const longTerm = owner === other && feature.duration === '长期'
+          if (!stageMismatch && !groupMismatch && !longTerm) continue
+          for (const state of other.person.states ?? []) {
+            if (!valid(state) || state.start < event.start || state.end > event.end
+              || !state.excerpt.includes(feature.detail)) continue
+            if (longTerm) {
+              if (state.change === 'observed' && state.excerpt === feature.detail) {
+                rows.push({ subject: event, pending: true, label: uiText('一次观察不能证明长期特征'),
+                  reason: [owner.description, feature.detail].join(' · '),
+                  comparison: { before: uiText('长期'), after: uiText('观察') },
+                  evidence: [owner.person, state] })
+              }
+              continue
+            }
+            rows.push({ subject: event, pending: true,
+              label: uiText(groupMismatch ? '群体观察不能证明个人特征' : '特征与状态所属阶段不一致'),
+              reason: [owner.description, feature.detail, uiText(feature.duration), other.description].join(' · '),
+              comparison: { before: owner.description, after: other.description },
+              evidence: [owner.person, other.person, state], identityAnchor: owner.person })
+          }
+        }
+      }
+    }
+  }
   // 以后文明确指向为线索，回查原文较早的行动。仅提醒缺失的物件联系，不推断陈述为真。
   for (const event of actual) {
     const subject = event.statement
