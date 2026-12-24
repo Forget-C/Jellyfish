@@ -89,6 +89,12 @@ type SourceReceipts = {
   rejection?: { id: string; requestId: string; position?: number }
   simplify?: { id: string; pending: boolean; source: string }
 }
+function outlineWording(outline: AutomaticReading['outline'], proposed = false) {
+  if (!outline) return ''
+  return [proposed ? outline.proposal?.summary ?? outline.summary : outline.summary,
+    ...(outline.items ?? []).map(item => proposed ? item.proposal?.text ?? item.text : item.text)].join('\n')
+}
+
 export type LocalChapter = {
   selection?: SourceSpan
   unverifiedSimplify?: SimplificationSubmission
@@ -111,6 +117,7 @@ export type LocalChapter = {
   relationDrafts?: NonNullable<ChapterCreate['relation_decisions']>
   identityDraft?: IdentityDraft
   draftReading?: DraftReading
+  outlineStart?: { taskId: string; source: string; raw: string; wording: string; opinions: string; suggestion: string }
   analysisId?: string
   analysisSuggestion?: string
   restore?: ChapterRecord
@@ -995,6 +1002,12 @@ function ChapterEditor({
   const [progress, setProgress] = useState<{ raw: string; rows: SourceClassification[]; report?: ClassificationReceipt; facts?: FactReceipt }>()
   const [lastFormalAnalysis, setLastFormalAnalysis] = useState<string>()
   const [analysisId, setAnalysisId] = useState(local?.analysisId)
+  const [outlineStart, setOutlineStart] = useState(local?.outlineStart)
+  const opinions = [...unsubmitted.values()].map(note => note.label + ' · ' + note.reason)
+    .concat(explanations.map(note => note.excerpt + ' · ' + note.text), relationDrafts.map(note => note.reason)).join('\n')
+  const outlineInput = JSON.stringify([analysisSource, outlineDraft, opinions])
+  const latestOutlineInput = useRef(outlineInput)
+  useLayoutEffect(() => { latestOutlineInput.current = outlineInput }, [outlineInput])
   const [oldAnalysis, setOldAnalysis] = useState<AutomaticReading & { classifications: SourceClassification[] }>()
   const [showOldAnalysis, setShowOldAnalysis] = useState(false)
   const [readingAnalysis, setReadingAnalysis] = useState(false)
@@ -1017,13 +1030,16 @@ function ChapterEditor({
               classification_progress?: ClassificationReceipt; project_id?: string; chapter_id?: string
               applied: boolean; classifications: SourceClassification[]
             }
+            // 后台交付时检查最后一次渲染的输入，避免用发起请求时的闭包覆盖本机改稿。
+            const revised = () => reading.outline && outlineStart?.taskId === taskId
+              && outlineStart.source !== latestOutlineInput.current
             const facts = 'fact_target' in reading ? reading : undefined
             if (reading.draft_id) {
               const [, raw, , items, notes, mentions] = JSON.parse(currentText.current)
               const active = currentReading.current.draftReading
               if (!mounted.current || reading.draft_id !== active?.id || reading.project_id !== projectId ||
                   (reading.chapter_id ?? undefined) !== chapterId) return
-              if (active.source !== JSON.stringify([raw, items, notes, mentions])) {
+              if (revised() || active.source !== JSON.stringify([raw, items, notes, mentions])) {
                 setOldAnalysis(reading)
                 return
               }
@@ -1049,6 +1065,10 @@ function ChapterEditor({
             if (!reading.applied || !data.understanding_unsaved || !sameAnalysisSource(base, data)) {
               setOldAnalysis(reading)
               if (data.basis_version !== base?.basis_version) setConflict(data)
+              return
+            }
+            if (revised()) {
+              setOldAnalysis(reading)
               return
             }
             setBase(data)
@@ -1131,6 +1151,11 @@ function ChapterEditor({
       if (!accepted || !canWrite()) return
       const { data } = accepted
       if (data) {
+        setOldAnalysis(undefined)
+        setOutlineStart(options.scope === 'outline' ? {
+          taskId: data.task_id, source: outlineInput, raw: rawText, opinions,
+          wording: outlineWording(outlineDraft ?? reading?.outline), suggestion: analysisSuggestion,
+        } : undefined)
         acknowledgeRequest('analysis', request)
         setAnalysisSuggestion(current => current === analysisSuggestion ? '' : current)
       }
@@ -1981,6 +2006,7 @@ function ChapterEditor({
   const changedSinceFacts = !readingMatches || !!restore || !!relationDrafts.length || !!identityDraft || !!roleDraft || hasReasons || !!outlineDraft
   const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
+  const historyReading = localChange ? comparedReading : revision?.reading ?? reading
   const currentReadingForReview = identityDraft?.impact.understanding ?? revision?.reading ?? reviewReading
   const factReceipt = reading && progress?.raw === rawText && progress?.rows === classifications ? progress.facts : undefined
   const checks = useMemo(() => reviewIndex(currentReadingForReview ?? {}, comparedIdentities, classifications,
@@ -2000,7 +2026,7 @@ function ChapterEditor({
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        writeWorkDraft(draftKey, { reasons: [...unsubmitted], unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
+        writeWorkDraft(draftKey, { reasons: [...unsubmitted], unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, outlineStart: analysisId ? outlineStart : undefined, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
       } else if (stored.current) {
         removeWorkDraft(draftKey)
       }
@@ -2014,7 +2040,7 @@ function ChapterEditor({
       setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
         : uiText("未能清除浏览器暂存"))
     }
-  }, [leaving, uiText, unsubmitted, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [leaving, uiText, unsubmitted, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, outlineStart, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -2769,6 +2795,8 @@ function ChapterEditor({
               relationActions={{
                 unsubmitted, updateReasons: next => { if (canWrite()) updateReasons(next) }, drafts: relationDrafts,
                 stage: next => { if (canWrite()) setRelationDrafts(next) },
+                allowNotes: !!analysis.task && outlineStart?.taskId === analysis.task.taskId && ownership.editable
+                  && !actionsLoading && !conflict && !identityDraft && !roleDraft && !pending && !previewRevision,
                 disabled: !ownership.editable || actionsLoading || analysisBusy || !!conflict || !!identityDraft || !!roleDraft || !!pending || previewRevision,
                 explain: row => { if (canWrite()) { setUnderstanding(false); addExplanation(row) } },
               }}
@@ -3074,6 +3102,19 @@ function ChapterEditor({
 
       <Modal title={uiText('依据已变化，旧分析仅供查看')} open={showOldAnalysis} footer={<Button onClick={() => setShowOldAnalysis(false)}>{uiText('关闭旧分析')}</Button>}
         onCancel={() => setShowOldAnalysis(false)}>
+        {oldAnalysis?.outline && <>
+          {outlineStart?.taskId === analysisId && outlineStart && <>
+            <TextComparison compact title={uiText('章节原文')} beforeLabel={uiText('发起依据')} afterLabel={uiText('当前输入')}
+              state={{ before: outlineStart.raw, after: rawText }} />
+            <TextComparison compact title={uiText('决定理由')} beforeLabel={uiText('发起依据')} afterLabel={uiText('当前输入')}
+              state={{ before: outlineStart.opinions, after: opinions }} />
+            {outlineStart.suggestion && <p>{uiText('本次生成建议')} · {outlineStart.suggestion}</p>}
+            <TextComparison compact title={uiText('大纲概述')} beforeLabel={uiText('发起依据')} afterLabel={uiText('当前输入')}
+              state={{ before: outlineStart.wording, after: outlineDraft ? outlineWording(outlineDraft) : outlineStart.wording }} />
+          </>}
+          <strong>{uiText('返回大纲')}</strong>
+          <p style={{ whiteSpace: 'pre-wrap' }}>{outlineWording(oldAnalysis.outline, true)}</p>
+        </>}
         {oldAnalysis?.identity_reading?.identities.map(row =>
           <p key={row.id}>{row.name} · 「{row.excerpt}」 · {row.reason}</p>)}
         {oldAnalysis?.identity_reading?.questions?.map(row =>
@@ -3160,7 +3201,7 @@ function ChapterEditor({
             [uiText("补充解释"), explanations, selected.source_explanations],
             [uiText("故事身份"), comparedIdentities, selected.understanding?.identities ?? []],
             [uiText("选段分类"), classifications, selected.understanding?.classifications ?? []],
-            [uiText("原文理解"), localChange ? comparedReading : revision?.reading ?? reading, selected.understanding],
+            [uiText("原文理解"), outlineDraft ? { ...historyReading, outline: outlineDraft } : historyReading, selected.understanding],
             [uiText("人工决定"), comparedDecisions, selected.manual_decisions],
           ] as const).map(([name, mine, theirs]) => (
             <section key={name}>
