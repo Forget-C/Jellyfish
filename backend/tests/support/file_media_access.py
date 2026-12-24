@@ -17,7 +17,7 @@ Playwright Chromium 和支持 libvpx 的 FFmpeg。下列命令使用空闲回环
     (cd backend && uv run uvicorn tests.support.file_media_access:browser_app --factory --host 127.0.0.1 --port 51203) &
     pnpm --dir front exec vite --host 127.0.0.1 --port 41203 --strictPort &
     # 确认本次两个进程已成功监听
-    node front/tests/fileMedia.mysql.mjs
+    S12A_FRONT="$CORS_ORIGINS" S12A_API="$VITE_BACKEND_URL" node front/tests/fileMedia.mysql.mjs
 
 其他公开 API 联验可复用 browser_app。X-Synth-Tenant 默认 default，另有 other。
 X-Synth-User 默认 admin，普通成员为 reader 或 operator。授权文件按租户、成员、

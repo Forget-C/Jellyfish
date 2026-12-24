@@ -6,16 +6,16 @@ import { readFile, rename, writeFile } from 'node:fs/promises'
 import { chromium, request } from 'playwright'
 
 const privateStorage = /storage_key|thumbnail_key|https?:|X-Amz-|tenants\//i
-const grants = process.env.SYNTH_GRANTS
-assert.match(grants ?? '', /^(?:\/private)?\/tmp\/(?:s12a-env\/)?t03\.\w+\/grants\.json$/)
+const { SYNTH_GRANTS: grants, S12A_FRONT: web, S12A_API: backend } = process.env
+assert.match(web, /^http:\/\/127\.0\.0\.1:412\d{2}$/)
+assert.match(backend, /^http:\/\/127\.0\.0\.1:512\d{2}$/)
+assert.match(grants ?? '', /^(?:\/private)?\/tmp\/(?:s12a-env\/)?t\d{2}\.\w+\/grants\.json$/)
 async function allowRead(...ids) {
   const reader = Object.fromEntries(ids.map(id => [id, 'read']))
   await writeFile(grants + '.new', JSON.stringify({ default: { reader } }))
   await rename(grants + '.new', grants)
 }
 
-const web = 'http://127.0.0.1:41203'
-const backend = 'http://127.0.0.1:51203'
 const studio = '/api/v1/studio'
 const files = studio + '/files'
 const run = randomUUID().slice(0, 8)
@@ -102,9 +102,12 @@ try {
   assert.deepEqual(remaining.usages.map(row => row.project_id), [second])
   assert.ok(!JSON.stringify(remaining).includes(project))
   assert.equal((await page.request.get(backend + studio + '/projects/' + project)).status(), 403)
+  await page.getByRole('button', { name: '预览' + video.name }).click()
+  await dialog.getByRole('link', { name: second, exact: true }).waitFor()
+  assert.equal(await dialog.getByRole('link', { name: project, exact: true }).count(), 0)
   const shared = await page.request.get(backend + video.download)
   assert.deepEqual(await shared.body(), video.file.buffer)
-  console.log('second project still grants access without the revoked source')
+  console.log('second project still grants access without the revoked source', project, second, video.id)
 
   // A separate browser context knows the entry but never played this video.
   const fresh = await openReader()
