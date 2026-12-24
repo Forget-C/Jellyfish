@@ -212,7 +212,7 @@ try {
   const borrowed = targetLooks + '/borrowed'
   const loan = { source_character_id: roleId, character_id: target.id, look_id: work.id,
     image_id: side.id, file_id: side.file_id, purpose: '袖口细节', source_name: '林渡',
-    look_name: '工装', view_angle: 'LEFT' }
+    look_name: '工装', borrowed_source_name: '林渡', borrowed_look_name: '工装', view_angle: 'LEFT' }
   assert.deepEqual(await send(borrowed), [loan])
   assert.deepEqual(await send(targetLooks), [])
   await open(page, '林渡', '工装')

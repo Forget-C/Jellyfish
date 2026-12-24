@@ -18,6 +18,7 @@ from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.character_looks import list_looks, look_actor_snapshot, require_character
+from app.services.studio.entity_specs import entity_spec
 from app.services.studio.files import require_available_file
 from app.services.studio.generation.asset_image.draft_preview import render_draft_preview
 from app.services.studio.resource_references import validate_resource_references
@@ -33,6 +34,7 @@ def _generation_inputs(row, access):
     audit = snapshot.get("asset_prompt_audit") or {}
     return LookGenerationRead(
         look_image_id=audit.get("look_image_id"), actual_actor=audit.get("actual_actor"), references=snapshot.get("asset_references") or [],
+        reference_names=(snapshot.get("asset_image_request") or {}).get("reference_names", {}),
         execution_prompt=snapshot["execution_prompt"], model_name=snapshot["model_name"],
         file_id=row.file_id if row.delivery_status == "published" else None,
     )
@@ -131,8 +133,15 @@ async def submit_look(db, character_id, look_id, body):
         request=GenerationSubmitRequest(model_id=body.model_id, execution_prompt=preview.execution_prompt,
             media=media, operation_input=ImageGenerationOperationInput(), asset_prompt_audit=audit,
             asset_references=options.references))
+    # 名称只供任务私有历史展示，不接受客户端填写，不参与去重和来源授权。
+    names = {}
+    for kind, source_id in sorted({(ref.source_kind, ref.source_id) for ref in options.references or [] if ref.source_kind}):
+        source = await db.get(entity_spec(kind).model, source_id, with_for_update=True, populate_existing=True)
+        if source is None:
+            raise HTTPException(409, "参考来源对象不存在")
+        names[f"{kind}:{source_id}"] = source.name
     accepted = await GenerationSubmitter(entity_gate=GenerationEntityGate()).submit_async(
-        db, command, receipt={"id": str(body.request_id), "digest": digest})
+        db, command, receipt={"id": str(body.request_id), "digest": digest, "reference_names": names})
     return TaskCreatedRead(task_id=accepted.task_id, status=accepted.status)
 
 

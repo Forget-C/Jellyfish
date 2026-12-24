@@ -23,6 +23,7 @@ async def borrowed_images(db: TenantAsyncSession, character_id: str) -> list[Bor
     return [BorrowedLookRead(
         character_id=target.id, source_character_id=source.id, source_name=source.name,
         look_id=look.id, look_name=look.name, image_id=image.id, file_id=use.file_id,
+        borrowed_source_name=use.borrowed_source_name, borrowed_look_name=use.borrowed_look_name,
         purpose=use.purpose, view_angle=image.view_angle,
     ) for use, image, look, source in rows]
 
@@ -34,10 +35,12 @@ async def borrow_image(db: TenantAsyncSession, character_id: str, body: BorrowLo
     source = await require_character(db, body.source_character_id, write=False)
     if not target.project_id or source.project_id != target.project_id or source.id == target.id:
         raise HTTPException(400, "只能借用同项目其他角色的图片")
-    image = await db.scalar(select(CharacterLookImage)
+    row = (await db.execute(select(CharacterLookImage, CharacterLook.name, Character.name)
         .join(CharacterLook, CharacterLook.id == CharacterLookImage.look_id)
+        .join(Character, Character.id == CharacterLook.character_id)
         .where(CharacterLook.character_id == source.id, CharacterLook.id == body.look_id,
-               CharacterLookImage.id == body.image_id).with_for_update())
+               CharacterLookImage.id == body.image_id).with_for_update())).one_or_none()
+    image, look_name, source_name = row or (None, None, None)
     if not image or (image.id, image.look_id, image.file_id) != (body.image_id, body.look_id, body.file_id):
         raise HTTPException(409, "来源图片已变化，请重新选择")
     await require_look_file(db, image.file_id)
@@ -59,7 +62,8 @@ async def borrow_image(db: TenantAsyncSession, character_id: str, body: BorrowLo
         if (saved.file_id, saved.purpose) != (body.file_id, body.purpose):
             raise HTTPException(409, "该角色已借用此图，请先核对用途")
         return
-    db.add(BorrowedLookImage(character_id=target.id, image_id=image.id, file_id=image.file_id, purpose=body.purpose))
+    db.add(BorrowedLookImage(character_id=target.id, image_id=image.id, file_id=image.file_id,
+                            borrowed_source_name=source_name, borrowed_look_name=look_name, purpose=body.purpose))
     await db.flush()
 
 

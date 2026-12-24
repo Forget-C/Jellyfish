@@ -56,7 +56,7 @@ try {
   }
   await borrow(target, body, 200)
   const [reference] = await send(path(target))
-  assert.deepEqual(reference, { ...body, character_id: target.id, source_name: '林渡', look_name: '工装', view_angle: 'LEFT' })
+  assert.deepEqual(reference, { ...body, character_id: target.id, source_name: '林渡', look_name: '工装', borrowed_source_name: '林渡', borrowed_look_name: '工装', view_angle: 'LEFT' })
   assert.deepEqual(await send(roles + '/' + target.id + '/looks'), [])
   await borrow(target, body, 200)
   await borrow(target, { ...body, purpose: ' ' }, 422)
@@ -122,7 +122,7 @@ try {
   const nextButton = await enter(next)
   await next.getByText('林渡 · 旧工装 · 侧面').waitFor()
   await next.getByText('袖口细节').waitFor()
-  assert.deepEqual(await storyboardRequests(next).send(path(target)), [{ ...reference, look_name: '旧工装' }])
+  assert.deepEqual(await storyboardRequests(next).send(path(target)), [{ ...reference, look_name: '旧工装', borrowed_look_name: '旧工装' }])
   await nextButton('替换借图').click({ timeout: 4000 })
   await next.getByRole('dialog').getByRole('button', { name: '林渡', exact: true }).click()
   await next.getByRole('button', { name: /^晚宴 · .* #/ }).click()

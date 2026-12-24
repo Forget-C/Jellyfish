@@ -521,7 +521,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         {generation.model_name} · {t(views.find(([value]) => value === record.view_angle)?.[1] ?? record.view_angle)}
         <small className="block">{record.task_id}</small>
         {generation.actual_actor && <p>{t('实际演员 · {{name}}', { name: generation.actual_actor.name })} · {generation.actual_actor.id}</p>}
-        <LookReferences value={generation.references} />
+        <LookReferences value={generation.references} historicalNames={generation.reference_names ?? {}} />
         <p className="mt-3 whitespace-pre-wrap">{generation.execution_prompt}</p>
       </div>
     </Modal>}

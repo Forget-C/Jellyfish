@@ -145,6 +145,7 @@ try {
   await send(role + '/images/' + alternate.source_image_id, { is_primary: true, is_view_default: true }, 'PATCH')
   await editLook(send, target, { requirements: '雾天' })
   await send(entities + 'actor/' + other.id, { name: '吴凡新名' }, 'PATCH')
+  await send(entities + 'prop/' + glasses.source_id, { name: '已改名眼镜' }, 'PATCH')
   await send(controls, { media_hold: false })
   await page.reload()
   await button('林渡').click()
@@ -154,6 +155,7 @@ try {
   await verify(second.task_id, 1, other, temporary, preview.execution_prompt)
   await verify(task, 0, actor, saved, prompt)
   const final = await history()
+  for (const task of final.tasks) assert.equal(task.generation.reference_names['prop:' + glasses.source_id], '眼镜')
   assert.equal(final.images.length, 3)
   assert.equal(final.images.find(item => item.source === 'upload').actual_actor, null)
   const portraits = (await send(role + '/images')).items
