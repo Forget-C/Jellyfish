@@ -1,0 +1,89 @@
+范围	组或脚本	通过数	备注或分批脚本结果
+后端全量	第 0 组	449	另有 20 项在独立环境补验
+后端全量	第 1 组	432	另有 31 项在独立环境补验
+后端全量	第 2 组	447	另有 34 项在独立环境补验
+后端全量	第 3 组	641	另有 63 项在独立环境补验
+后端全量	第 4 组	474	另有 92 项在独立环境补验
+全量跳过项补验	项目图谱	84	通过
+全量跳过项补验	命令与任务	40	通过
+全量跳过项补验	退役与引用	9	通过
+全量跳过项补验	画布	34	通过
+全量跳过项补验	章节	17	通过
+全量跳过项补验	文件与资产	41	通过
+全量跳过项补验	历史	1	通过
+全量跳过项补验	模板	2	通过
+全量跳过项补验	替换	1	通过
+全量跳过项补验	场次	11	通过
+S06e 专项	第 0 组	101	通过
+S06e 专项	第 1 组	59	通过
+S06e 专项	第 2 组	76	通过
+S05a 脚本	characterPortraits	1	PASS
+S05a 脚本	productionProfiles	1	PASS
+S05a 脚本	defaultActor	1	FAIL → PASS
+S05a 脚本	characterLooks	1	PASS
+S05a 脚本	createCast	1	FAIL → PASS
+S05a 脚本	importDefaultActor	1	PASS
+S05a 脚本	characterReferences	1	PASS
+S05a 脚本	lookManagement	1	PASS
+S05a 脚本	lookUploads	1	PASS
+S05a 脚本	lookDefaults	1	PASS
+S05a 脚本	lookRemoval	1	PASS
+S05a 脚本	lookProfile	1	PASS
+S05a 脚本	chooseProfile	1	PASS
+S05a 脚本	lookActor	1	PASS
+S05a 脚本	lookReferences	1	PASS
+S05a 脚本	recastReview	1	PASS
+S05a 脚本	lookBorrow	1	PASS
+S05a 脚本	deriveLook	1	PASS
+S05a 脚本	crossDeriveLook	1	PASS
+S05a 脚本	lookReturn	1	PASS
+S05a 脚本	characterPreview	1	PASS → FAIL → PASS
+S05a 脚本	lookGenerate	1	PASS
+S05a 脚本	lookBatch	1	PASS
+S05a 脚本	lookAngles	1	PASS
+S05a 脚本	lookEdit	1	PASS → FAIL → FAIL → PASS
+S05a 脚本	lookLate	1	PASS
+S05a 脚本	publishProfile	1	PASS → PASS
+S05a 脚本	independentActor	1	PASS → PASS
+S05a 脚本	publishAfterSelection	1	PASS → PASS
+S05a 脚本	publishRecovery	1	PASS → PASS
+S05a 脚本	lookConflict	1	FAIL → PASS
+S05a 脚本	actorRoleRemoval	1	FAIL → PASS
+S05a 脚本	lookConcurrentDefaults	1	PASS
+S05a 脚本	characterReplay	1	PASS
+S05a 脚本	lookOwnership	1	PASS
+S05a 脚本	lookDeletionRace	1	PASS
+S05a 脚本	productionJourney	1	PASS
+S05a 脚本	castingJourney	1	PASS
+S05a 脚本	characterLayouts	1	PASS
+S06e 浏览器	chapterOutlineDraft --regenerate	1	通过
+S06e 浏览器	chapterOutlineFidelity	1	通过
+S06e 浏览器	chapterPartialAdoption	1	通过
+S06e 浏览器	chapterOutlineDraft	1	通过
+S06e 浏览器	chapterOutlineUpdate --merged	1	通过
+S06e 浏览器	chapterOutlineUpdate --during=outline	1	通过
+S06e 浏览器	chapterFactReferences	1	通过
+S06e 浏览器	chapterReviewNavigation	1	通过
+S06e 浏览器	chapterLocalDrafts	1	通过
+S06e 浏览器	chapterOutlineUpdate --layouts	1	通过
+S06e 浏览器	chapterOwnerGap	1	通过
+S06e 浏览器	chapterHistory	1	通过
+S06e 浏览器	chapterLegacySummary	1	通过
+S06e 浏览器	chapterReview	1	通过
+S06e 浏览器	chapterStopAnalysis	1	通过
+S06e 浏览器	chapterOutlineUpdate --during=discard	1	通过
+S06e 浏览器	chapterOutlineUpdate --denied	1	失败 → 通过
+S06e 浏览器	chapterFactEntries	1	通过
+S06e 浏览器	chapterFactLayouts	1	通过
+S06e MySQL	tests/agent_validation/test_mysql_edits.py::test_competing_decisions	1	通过
+S06e MySQL	tests/agent_validation/test_mysql_edits.py::test_late_outline[deliver]	1	通过
+S06e MySQL	tests/agent_validation/test_mysql_edits.py::test_late_outline[edit]	1	通过
+S06e MySQL	tests/agent_validation/test_mysql_edits.py::test_late_outline[cancel]	1	通过
+S06e MySQL	tests/agent_validation/test_mysql_outline_search.py::test_search_during_save	1	通过
+S06e MySQL	tests/agent_validation/test_mysql_review_budget.py::test_review_budget[1-None]	1	通过
+S06e MySQL	tests/agent_validation/test_mysql_review_budget.py::test_review_budget[2-None]	1	通过
+S06e MySQL	tests/agent_validation/test_mysql_review_budget.py::test_review_budget[3-None]	1	通过
+S06e MySQL	tests/agent_validation/test_mysql_review_budget.py::test_review_budget[2-known]	1	通过
+S06e MySQL	tests/agent_validation/test_mysql_review_budget.py::test_review_budget[2-unknown]	1	通过
+S06e MySQL 浏览器	chapterPartialAdoption	1	通过
+S06e MySQL 浏览器	chapterOutline --takeover-only	1	通过
