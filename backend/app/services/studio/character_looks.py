@@ -9,13 +9,14 @@ from fastapi import HTTPException, UploadFile
 from sqlalchemy import select
 from starlette.datastructures import Headers
 
+from app.core.contracts.storage import StorageFailure
 from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import Actor, Character, FileItem
 from app.models.types import AssetViewAngle
 from app.schemas.studio.character_looks import CharacterLookPatch, CharacterLookRead, LookImageRead
 from app.services.studio.asset_access import require_asset_scope
-from app.services.studio.files import upload_file
+from app.services.studio.files import require_available_file, upload_file
 from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
 
 
@@ -103,6 +104,36 @@ async def update_look(db: TenantAsyncSession, character_id: str, look_id: str,
         raise HTTPException(404, "定妆照不存在")
     for field, value in patch.model_dump(exclude_unset=True).items():
         setattr(look, field, value or None)
+    await db.flush()
+    for saved in await list_looks(db, character_id):
+        if saved.id == look_id:
+            return saved
+    raise HTTPException(409, "定妆照已不可用")
+
+
+async def select_look_image(db: TenantAsyncSession, character_id: str, look_id: str,
+                            image_id: str, choice: str) -> CharacterLookRead:
+    """与追加共用角色写锁，按成员实际归属及视角仅修改一组选择。"""
+    await require_character(db, character_id, write=True)
+    images = (await db.scalars(select(CharacterLookImage)
+        .join(CharacterLook, CharacterLook.id == CharacterLookImage.look_id)
+        .where(CharacterLook.character_id == character_id, CharacterLook.id == look_id)
+        .with_for_update())).all()
+    target = next((img for img in images if img.id == image_id and img.look_id == look_id), None)
+    if not target:
+        raise HTTPException(404, "定妆照图片不存在")
+    item = await require_available_file(db, file_id=target.file_id, expected_type="image")
+    try:
+        info = await db.access.storage.get_file_info(key=item.storage_key)
+    except StorageFailure as exc:
+        raise HTTPException(409, "图片不可用，请重新核对") from exc
+    if not info.size or info.size != item.size_bytes:
+        raise HTTPException(409, "图片不完整，请重新核对")
+    for image in images:
+        if choice == "primary":
+            image.is_primary = image.id == image_id
+        elif image.view_angle == target.view_angle:
+            image.is_view_default = image.id == image_id
     await db.flush()
     for saved in await list_looks(db, character_id):
         if saved.id == look_id:

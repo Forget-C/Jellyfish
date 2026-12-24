@@ -16,7 +16,7 @@ const notes = [
 ] as const
 
 /** 定妆照单独提交，上传中的文件不进入正式套别。 */
-export function CharacterLooks({ projectId, characterId, characterName, views, open, onClose, onState, saveRef }: {
+export function CharacterLooks({ projectId, characterId, characterName, views, selectionDisabled, open, onClose, onState, saveRef }: {
   open: boolean
   onClose: () => void
   onState: (state: { dirty: boolean; busy: boolean }) => void
@@ -24,6 +24,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views, o
   projectId?: string
   characterId: string
   characterName?: string
+  selectionDisabled: boolean
   views: ReadonlyArray<readonly [AssetViewAngle, string]>
 }) {
   const t = useUiText()
@@ -100,6 +101,29 @@ export function CharacterLooks({ projectId, characterId, characterName, views, o
   const save = async () => upload ? await submitUpload.current?.() ?? false : update()
   useImperativeHandle(saveRef, () => save)
   useWorkspaceDraft({ name: t('定妆照'), dirty, busy: saving, save, discard: () => leave() })
+  const selectImage = async (imageId: string, choice: 'primary' | 'view-default') => {
+    if (!selected || saving || selectionDisabled) return
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await StudioCharacterLooksService.selectCharacterLookImage({
+        characterId, lookId: selected.id, imageId, choice,
+      })
+      if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      setLooks(previous => previous?.map(item => item.id === data.id ? data : item))
+    } catch (e) {
+      setError(apiErrorMessage(e))
+      try {
+        const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId })
+        setLooks(data ?? [])
+      } catch {
+        // 回执与重读都失败时，不再展示未经核实的旧选择。
+        setLooks(undefined)
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
   return <>
     <Modal title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={() => requestLeave()}
       maskClosable={!upload && !draft} closable={!saving} keyboard={!saving}
@@ -111,22 +135,22 @@ export function CharacterLooks({ projectId, characterId, characterName, views, o
         <Button disabled={saving} onClick={() => requestLeave()}>{t(upload.target ? '取消追加' : '取消新建')}</Button>
         <Button type="primary" loading={saving} form={upload.id} htmlType="submit">{t('保存定妆照')}</Button>
       </Space> : <Space key="browse" wrap>
-        <Button onClick={() => requestLeave()}>{t('返回档案照')}</Button>
-        {selected && <Button onClick={() => setDraft({ name: selected.name,
+        <Button disabled={saving} onClick={() => requestLeave()}>{t('返回档案照')}</Button>
+        {selected && <Button disabled={saving} onClick={() => setDraft({ name: selected.name,
           ...Object.fromEntries(notes.map(([key]) => [key, selected[key]])),
         })}>{t('编辑定妆照')}</Button>}
-        {selected && <Button onClick={() => setUpload({ id: crypto.randomUUID(), target: selected })}>{t('追加图片')}</Button>}
-        <Button type="primary" disabled={!looks} onClick={() => {
+        {selected && <Button disabled={saving} onClick={() => setUpload({ id: crypto.randomUUID(), target: selected })}>{t('追加图片')}</Button>}
+        <Button type="primary" disabled={saving || !looks} onClick={() => {
           setUpload({ id: crypto.randomUUID() })
         }}>{t('新建定妆照')}</Button>
       </Space>}>
       {selected && looks && !upload && (
-          <div className="mb-3 flex flex-wrap gap-2">
-            {looks.map(look => <Button key={look.id} autoInsertSpace={false} aria-pressed={look.id === selected.id}
-              className="h-auto max-w-full whitespace-normal break-all"
-              type={look.id === selected.id ? 'primary' : 'default'}
-              disabled={saving} onClick={() => requestLeave(look.id)}>{look.name}</Button>)}
-          </div>
+        <div className="mb-3 flex flex-wrap gap-2">
+          {looks.map(look => <Button key={look.id} autoInsertSpace={false} aria-pressed={look.id === selected.id}
+            className="h-auto max-w-full whitespace-normal break-all"
+            type={look.id === selected.id ? 'primary' : 'default'}
+            disabled={saving} onClick={() => requestLeave(look.id)}>{look.name}</Button>)}
+        </div>
       )}
       {error && <Alert type="error" message={error} />}
       {draft ? <Space direction="vertical" className="w-full">
@@ -144,27 +168,40 @@ export function CharacterLooks({ projectId, characterId, characterName, views, o
           setUpload(undefined)
         }} /> : !looks ? !error && <Spin /> : !selected ? t('暂无定妆照') :
         <section className="mb-3">
-          {selected.images.map(image => <Space key={image.id} wrap>
-            <Image width={90} alt={selected.name} src={buildFileDownloadUrl(image.file_id)} />
-            {t(views.find(([value]) => value === image.view_angle)?.[1] ?? image.view_angle)}
-            {image.source === 'upload' && <Tag>{t('上传')}</Tag>}
-            {image.is_primary && <Tag>{t('主图')}</Tag>}
-            {image.is_view_default && <Tag>{t('视角默认')}</Tag>}
-            {image.actual_actor ? <div className="break-all">
-              <div>{t('实际演员 · {{name}}', { name: image.actual_actor.name })}</div>
-              <Tag>{t(({ created: '设定创建', upload: '上传', library: '资产库导入', project: '项目转化' } as Record<string, string>)[image.actual_actor.origin] ?? '来源未提供')}</Tag>
-              <small>{image.actual_actor.id}</small>
-            </div> : projectId && <DefaultActor projectId={projectId} actorId={null} disabled={saving}
-              onRecord={async actorId => {
-                const { data } = await StudioCharacterLooksService.recordCharacterLookActor({
-                  characterId, lookId: selected.id, imageId: image.id, requestBody: { actor_id: actorId },
-                })
-                if (!data) throw new Error(t('结果不明，请用原请求重试'))
-                setLooks(previous => previous?.map(item => item.id !== selected.id ? item : {
-                  ...item, images: item.images.map(member => member.id === data.id ? data : member),
-                }))
-              }} />}
-          </Space>)}
+          {selectionDisabled && <p>{t('对象设定尚未保存，请先保存再调整图片选择。')}</p>}
+          <Image.PreviewGroup key={selected.id}>
+            {selected.images.map((image, index) => {
+              const label = t(views.find(([value]) => value === image.view_angle)?.[1] ?? image.view_angle)
+              return <div key={image.id} role="group" aria-label={t('{{label}}图片 {{value2}}', { label, value2: index + 1 })}
+                className="mb-3 flex flex-wrap items-center gap-2">
+                <Image width={90} alt={selected.name} src={buildFileDownloadUrl(image.file_id)} />
+                {label}
+                {image.source === 'upload' && <Tag>{t('上传')}</Tag>}
+                {image.is_primary ? <Tag>{t('主图')}</Tag> :
+                  <Button disabled={saving || selectionDisabled} onClick={() => selectImage(image.id, 'primary')}>
+                    {t('设为主图')}
+                  </Button>}
+                {image.is_view_default ? <Tag>{t('视角默认')}</Tag> :
+                  <Button disabled={saving || selectionDisabled} onClick={() => selectImage(image.id, 'view-default')}>
+                    {t('设为{{label}}默认图', { label })}
+                  </Button>}
+                {image.actual_actor ? <div className="break-all">
+                  <div>{t('实际演员 · {{name}}', { name: image.actual_actor.name })}</div>
+                  <Tag>{t(({ created: '设定创建', upload: '上传', library: '资产库导入', project: '项目转化' } as Record<string, string>)[image.actual_actor.origin] ?? '来源未提供')}</Tag>
+                  <small>{image.actual_actor.id}</small>
+                </div> : projectId && <DefaultActor projectId={projectId} actorId={null} disabled={saving}
+                  onRecord={async actorId => {
+                    const { data } = await StudioCharacterLooksService.recordCharacterLookActor({
+                      characterId, lookId: selected.id, imageId: image.id, requestBody: { actor_id: actorId },
+                    })
+                    if (!data) throw new Error(t('结果不明，请用原请求重试'))
+                    setLooks(previous => previous?.map(item => item.id !== selected.id ? item : {
+                      ...item, images: item.images.map(member => member.id === data.id ? data : member),
+                    }))
+                  }} />}
+              </div>
+            })}
+          </Image.PreviewGroup>
           <dl>{notes.map(([field, label]) => selected[field] && <div key={field} className="mt-2">
             <dt className="font-medium">{t(label)}</dt>
             <dd className="whitespace-pre-wrap break-all">{selected[field]}</dd>
