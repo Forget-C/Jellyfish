@@ -610,7 +610,8 @@ async def deliver_draft_facts(db, task, inputs, result):
     else:
         result['references'] = kept.get('references', [])
         result['source_mentions'] = kept.get('source_mentions', [])
-    merge_facts(kept, result, inputs.get('decisions', []))
+    if not inputs.get('outline_only'):
+        merge_facts(kept, result, inputs.get('decisions', []))
     result['classifications'] = inputs['classifications']
     result['events'] = kept.get('events', [])
     if 'fact_waits' in kept:

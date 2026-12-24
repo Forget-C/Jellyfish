@@ -268,7 +268,7 @@ class SourceAnalysisRequest(TaskRetryRequest):
     interactive: bool = False
     decision: SourceDecision | None = None
     fact_target: FactTarget | None = None
-    scope: Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references', 'story_facts'] = 'first'
+    scope: Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references', 'story_facts', 'outline'] = 'first'
     spans: list[SourceSpan] = []
     basis_version: str | None = None
 
@@ -296,9 +296,10 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     if not chapter.raw_text.strip():
         raise HTTPException(422, '请先填写章节原文')
     inputs = basis(chapter)
-    if body.scope == 'story_facts':
+    if body.scope in ('story_facts', 'outline'):
         from app.services.chapters.story_analysis import fact_basis
         inputs.prior = fact_basis(chapter.understanding or {})
+    inputs.outline_only = body.scope == 'outline'
     inputs.facts_only = body.scope == 'story_facts'
     inputs.references_only = body.scope == 'references'
     if inputs.references_only and chapter and chapter.raw_text == inputs.raw_text:
@@ -314,7 +315,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     inputs.classification_only = body.scope == 'classification'
     inputs.suggestion = body.suggestion
     inputs.authorized = authorize(chapter, body)
-    if inputs.facts_only:
+    if inputs.facts_only or inputs.outline_only:
         require_fact_sources(inputs, body.fact_target, chapter.project_id, clue_project)
     first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')
     retry = body.followup and body.followup.intent == 'retry'
@@ -329,7 +330,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
             require_task_initiator(db, parent)
             # 仅复用同范围局部采用前的输入。当前版本和范围仍须通过本次授权校验。
             original = AnalysisInput.model_validate(parent.input_snapshot['agent_input'])
-            keys = ('authorized', 'classification_only', 'references_only', 'facts_only', 'fact_target', 'identity_only', 'clue_project')
+            keys = ('authorized', 'classification_only', 'references_only', 'outline_only', 'facts_only', 'fact_target', 'identity_only', 'clue_project')
             if any(getattr(original, key) != getattr(inputs, key) for key in keys):
                 raise HTTPException(409, '分析范围已变化，请重新确认')
             if body.suggestion and body.suggestion != original.suggestion:
@@ -340,7 +341,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
             raise HTTPException(409, '本章已有分析结果')
     return await submit_one_shot_task(db, **request, inputs=inputs, metadata={'chapter_id': chapter.id},
                                       project_id=chapter.project_id, reject_active=True,
-                                      title={'first': '分析原文', 'update': '更新分析', 'classification': '内容分类', 'identity_reading': '全文身份初判', 'references': '逐处指代', 'story_facts': '剧情事实'}.get(body.scope, '重新分析'))
+                                      title={'first': '分析原文', 'update': '更新分析', 'classification': '内容分类', 'identity_reading': '全文身份初判', 'references': '逐处指代', 'story_facts': '剧情事实', 'outline': '章节大纲'}.get(body.scope, '重新分析'))
 
 
 def require_fact_sources(inputs, target, project_id, clue_project):
@@ -375,7 +376,7 @@ class DraftAnalysisRequest(TaskRetryRequest):
     chapter_id: str | None = None
     suggestion: str = Field(default='', max_length=2000)
     fact_target: FactTarget | None = None
-    scope: Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references', 'story_facts'] = 'first'
+    scope: Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references', 'story_facts', 'outline'] = 'first'
     spans: list[SourceSpan] = []
     previous_task_id: str | None = None
     draft_id: UUID
@@ -407,6 +408,7 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
     from app.services.chapters.analysis_scope import authorized_ranges
     inputs = basis(draft, chapter)
     inputs.authorized = authorized_ranges(draft, body)
+    inputs.outline_only = body.scope == 'outline'
     inputs.facts_only = body.scope == 'story_facts'
     inputs.references_only = body.scope == 'references'
     if inputs.references_only and chapter and chapter.raw_text == inputs.raw_text:
@@ -440,7 +442,7 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         old = previous.input_snapshot['agent_input']
         if any(old[key] != getattr(inputs, key) for key in ('raw_text', 'identities', 'explanations', 'decisions')):
             raise HTTPException(409, '草稿分析归属或依据不符')
-    if inputs.facts_only:
+    if inputs.facts_only or inputs.outline_only:
         from app.services.chapters.story_analysis import fact_basis
         if previous:
             if previous.result.get('classifications') != inputs.classifications:
@@ -456,4 +458,4 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         target_type='chapter_draft_analysis', target_id=target, project_id=body.project_id,
         request_payload=body.model_dump(mode='json', exclude_defaults=True) if body.followup or body.scope != 'first' else None,
         metadata=owner, reject_active=True,
-        title={'first': '分析原文', 'update': '更新分析', 'classification': '内容分类', 'identity_reading': '全文身份初判', 'references': '逐处指代', 'story_facts': '剧情事实'}.get(body.scope, '重新分析'))
+        title={'first': '分析原文', 'update': '更新分析', 'classification': '内容分类', 'identity_reading': '全文身份初判', 'references': '逐处指代', 'story_facts': '剧情事实', 'outline': '章节大纲'}.get(body.scope, '重新分析'))

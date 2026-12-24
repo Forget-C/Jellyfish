@@ -332,7 +332,8 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         raise HTTPException(409, '草稿分析归属不符')
     inputs = task.input_snapshot['agent_input']
     reading = task.result.get('identity_reading') or {}
-    if inputs.get('facts_only'):
+    uses_facts = inputs.get('facts_only') or inputs.get('outline_only')
+    if uses_facts:
         reading = inputs.get('prior', {})
     await verify_reading(db, project_id, readable_project, reading)
     candidate = Chapter(raw_text=values.get('raw_text', chapter.raw_text if chapter else ''),
@@ -347,7 +348,7 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         candidate.understanding['identities'] = inputs['identities']
     # 建议和授权范围只约束本次执行，不进入章节事实。
     expected = basis(candidate, chapter)
-    if inputs.get('facts_only'):
+    if uses_facts:
         from app.services.chapters.story_analysis import fact_basis
         previous_id = task.input_snapshot.get('agent_request', {}).get('previous_task_id')
         if previous_id:
@@ -365,23 +366,23 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         for key in ('identity_reading', 'references', 'counterevidence', 'participants', 'source_mentions'):
             if key in inputs.get('prior', {}):
                 expected.prior[key] = inputs['prior'][key]
-    if (inputs.get('identity_only') or inputs.get('facts_only')) and inputs.get('clue_project'):
+    if (inputs.get('identity_only') or uses_facts) and inputs.get('clue_project'):
         expected.clue_project = project_id
     if inputs.get('identity_only') and 'identity_reading' in inputs.get('prior', {}):
         expected.prior['identity_reading'] = inputs['prior']['identity_reading']
         if confirmed := (values.get('understanding', chapter.understanding if chapter else None) or {}).get('confirmations'):
             expected.prior['confirmations'] = confirmed
     if (expected.model_dump(mode='json') != {
-            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'fact_target', 'classification_only', 'identity_only', 'references_only', 'facts_only')}
+            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'fact_target', 'classification_only', 'identity_only', 'references_only', 'facts_only', 'outline_only')}
             or task.result['classifications'] != values.get('source_classifications')):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
     if withdrawal_conflict(current or {}, task.result.get('identity_reading') or {}):
         raise HTTPException(409, '旧身份存在人工确认或关联，请先核对')
-    if inputs.get('facts_only'):
+    if uses_facts:
         values['understanding'] = {**(current or {}), **{key: task.result[key] for key in
             ('identity_reading', 'source_mentions', 'references', 'mention_issues', 'reference_progress',
-             'events', 'relations', 'fact_waits', 'features', 'mentions') if key in task.result}}
+             'events', 'relations', 'fact_waits', 'features', 'mentions', 'outline') if key in task.result}}
         if task.result.get('classification_progress'):
             values['understanding']['analyzed'] = True
         return

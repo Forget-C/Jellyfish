@@ -1,0 +1,87 @@
+"""T01 通过已有身份、事实与公开任务检查一句概述的交付。"""
+import json
+
+from .test_fact_batches import facts_task
+from .test_owner_correction import call, feedback
+
+
+def test_outline():
+    client = None
+
+    def prepare(api, chapter):
+        nonlocal client
+        client = api
+        client.patch('/api/v1/studio/chapters/chapter', json=dict(
+            summary='旧摘要', expected_basis_version=chapter['basis_version'])).raise_for_status()
+
+    def listed():
+        return client.get('/api/v1/studio/chapters', params=dict(project_id='project')).raise_for_status().json()['data']['items']
+
+    with facts_task('阿旧出场。灯亮。', prepare=prepare) as (read, analyze, event, _, replies, receipts):
+        replies.append((json.dumps(dict(events=[event('灯亮')],
+                                     no_additions=[dict(start=0, excerpt='阿旧出场。', reason='无新增')])), 'stop'))
+        assert analyze('story_facts')['result']['goal']['complete']
+        chapter = read()
+        before = chapter['understanding']
+        count = len(receipts)
+        assert listed()[0]['summary'] == '旧摘要'
+        assert read() == chapter
+        replies.append((json.dumps(dict(summary='灯亮了。', events=[1])), 'stop'))
+        task = analyze('outline')
+        assert task['status'] == 'succeeded', task.get('error')
+        assert len(receipts) == count + 1
+        payload = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+        assert payload['identities'][0]['name'] == '阿旧'
+        assert payload['events'] == before['events']
+        outline = dict(summary='灯亮了。', events=before['events'])
+        assert task['result']['outline'] == outline
+        after = read()
+        assert after['understanding'] == dict(before, outline=outline)
+        assert after['summary'] == chapter['summary']
+        assert listed()[0]['summary'] == '旧摘要'
+        replies.extend([(call('search_source', query='灯亮'), 'tool_calls'),
+                        (json.dumps(dict(summary='无效引用', events=[2])), 'stop')])
+        failed = analyze('outline')
+        assert failed['status'] == 'failed'
+        assert feedback(receipts[-1]['request'], 'search_source')['matches']
+        assert read() == after
+
+
+def test_draft_outline():
+    from uuid import uuid4
+
+    from tests.simplification_baseline import workload
+    from .controlled import provider
+    from .test_admission import execute
+
+    url = '/api/v1/studio/chapters'
+    raw = '阿旧出场。'
+    replies = [(json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop'),
+               (json.dumps(dict(identities=[dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现',
+                                                  attributes=dict(kind='person'))])), 'stop')]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, _, launch):
+        worker = launch()
+        body = dict(project_id='project', raw_text=raw, draft_id=str(uuid4()))
+
+        def analyze(scope):
+            response = client.post(url + '/drafts/analysis/tasks', json=dict(body, scope=scope, request_id=str(uuid4())))
+            task = execute(client, worker, response)
+            assert task['status'] == 'succeeded', task.get('error')
+            body.update(previous_task_id=task['task_id'], source_classifications=task['result']['classifications'],
+                        followup=dict(task_id=task['task_id'], intent='reanalyze_with_new_budget'))
+            return task['result']
+
+        analyze('classification')
+        reading = analyze('identity_reading')['identity_reading']
+        person = reading['identities'][0]
+        event = dict(start=0, excerpt=raw, action='出场', nature='实际发生', layer='现实', story_time='待定',
+                     audience='可见', participants=[dict(start=0, excerpt='阿旧', identity_id=person['id'], role='主体')])
+        replies.extend([(json.dumps(dict(events=[event])), 'stop'),
+                        (json.dumps(dict(summary='阿旧登场。', events=[1])), 'stop')])
+        facts = analyze('story_facts')
+        result = analyze('outline')
+        assert result['outline'] == dict(summary='阿旧登场。', events=facts['events'])
+        assert result['identity_reading'] == reading
+        assert result['events'] == facts['events']
+        assert client.get(url + '/' + body['draft_id']).status_code == 404
