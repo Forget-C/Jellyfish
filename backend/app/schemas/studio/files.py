@@ -131,6 +131,9 @@ class FileDetailRead(FileRead):
 
     model_config = ConfigDict(from_attributes=True)
 
+    deletion_status: Literal["pending", "deleted"] | None = Field(
+        None, description="deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件",
+    )
     canvas_locations: list[FileCanvasLocation] | None = None
     task_locations: list[FileTaskLocation] = Field(default_factory=list)
     generation_task_id: str | None = Field(None, description="可回看的项目生成任务 ID")

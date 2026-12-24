@@ -1,3 +1,4 @@
+import { FileDeletionProgress } from './FileDeletionProgress'
 import { FileDeletion } from './FileDeletion'
 import { FileRemoval } from './FileRemoval'
 import { FileFixedLocations } from './FileFixedLocations'
@@ -54,11 +55,12 @@ export function FileOwnership({ fileId, allowJoin, projectId, onUsage, onUnavail
   useEffect(() => {
     if (unavailable) onUnavailable?.()
   }, [unavailable, onUnavailable])
-  if (detail === 'unavailable' || unavailable) return <Alert type="warning"
+  if (detail === 'unavailable' || (unavailable && !detail?.deleted)) return <Alert type="warning"
     message={uiText(projectId ? '文件不可用或不属于当前项目' : '文件不可用')} />
   if (detail === undefined || (detail && detail.id !== fileId)) return <Skeleton active paragraph={false} />
   if (!detail) return <Alert type="warning" message={uiText("无法读取文件详情")}
     action={<Button onClick={retry}>{uiText("重试")}</Button>} />
+  if (detail.deleted) return <FileDeletionProgress key={fileId} fileId={fileId} />
   const count = detail.visible_usage_count ?? 0
   const summary = detail.usage_count === 0
     ? uiText(detail.task_locations?.length ? '仅历史使用' : '未使用 · 0 处')
