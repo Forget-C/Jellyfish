@@ -632,10 +632,11 @@ def _apply_analysis(chapter, task, result, spans, scoped):
     if task.initiator_user_id and task.initiator_user_id not in initiators:
         initiators.append(task.initiator_user_id)
     pending.update(initiators=initiators)
+    # 大纲也可能采用本轮事实。保留后续成果时不能再单独撤销其依据和发起人。
+    pending.pop('undo_facts', None)
     if task.input_snapshot['agent_input'].get('outline_only'):
         chapter.understanding = dict(understanding, _pending=pending, outline=result['outline'])
         return
-    pending.pop('undo_facts', None)
     understanding['_pending'] = pending
     if task.input_snapshot['agent_input'].get('facts_only'):
         from app.services.chapters.story_analysis import merge_facts

@@ -47,6 +47,7 @@ async function checkOutline(scenario) {
     const button = name => page.getByRole('button', { name, exact: true })
     const url = origin + '/projects/canvas-project?tab=chapters'
     const { id } = await enterUnderstanding({ page, url, index: 2, title: '匿名来访', raw })
+    let factTask
     const analyze = async name => {
       if (!await button(name).isVisible()) await button('分析设置').click()
       const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
@@ -54,6 +55,7 @@ async function checkOutline(scenario) {
       const response = await receipt
       assert.ok(response.ok(), await response.text())
       const task = (await response.json()).data.task_id
+      if (name === '分析剧情事实') factTask = task
       await button('取消分析').waitFor({ state: 'hidden' })
       const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
       if (name === '生成大纲' && (critical || interrupted)) {
@@ -86,6 +88,13 @@ async function checkOutline(scenario) {
     assert.deepEqual(after.fact_waits, facts.fact_waits)
     if (critical || interrupted) assert.ok(!after.outline)
     else {
+      const endpoint = studio + '/chapters/' + id
+      const latest = await send(endpoint)
+      const staleUndo = await page.request.patch(endpoint, { data: {
+        request_id: crypto.randomUUID(), expected_basis_version: latest.basis_version, undo_fact_task_id: factTask,
+      } })
+      assert.equal(staleUndo.status(), 409)
+      assert.deepEqual(await send(endpoint), latest)
       assert.equal(result.outline.summary, summary)
       assert.deepEqual(after.outline, result.outline)
       if (items.length) {

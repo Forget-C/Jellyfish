@@ -768,7 +768,7 @@ function ChapterEditor({
   // 一次编辑只保留最后一项操作，暂存只写入当前结果。
   const [undoChange, setUndoChange] = useState<
     | { kind: 'references'; raw: string; before: SourceIdentity[]; after: SourceIdentity[] }
-    | { kind: 'classification' | 'analysis'; facts?: { taskId: string; requestId: string }; raw: string; before: SourceClassification[]; after: SourceClassification[] }
+    | { kind: 'classification' | 'analysis'; facts?: { taskId: string; requestId: string; previous: ChapterRead['understanding'] }; raw: string; before: SourceClassification[]; after: SourceClassification[] }
   >()
   const [savedIdentities, setSavedIdentities] = useState<SourceIdentity[]>([])
   const [savedClassifications, setSavedClassifications] = useState<SourceClassification[]>([])
@@ -1055,7 +1055,7 @@ function ChapterEditor({
             }
             setProgress({ raw, rows: data.source_classifications ?? [], report: reading.classification_progress, facts })
             setUndoChange({ kind: 'analysis', raw, before: items, after: data.source_classifications ?? [],
-              facts: facts && { taskId, requestId: crypto.randomUUID() } })
+              facts: facts && { taskId, requestId: crypto.randomUUID(), previous: base?.understanding } })
             setClassifications(data.source_classifications ?? [])
             setAnalysisId(undefined)
           },
@@ -1963,6 +1963,8 @@ function ChapterEditor({
     }
     return response.data
   }
+  const undoFacts = undoChange?.kind === 'analysis' && undoChange.facts
+  const changedSinceFacts = !readingMatches || !!restore || !!relationDrafts.length || !!identityDraft || !!roleDraft || hasReasons || !!outlineDraft
   const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
   const currentReadingForReview = identityDraft?.impact.understanding ?? revision?.reading ?? reviewReading
@@ -2599,7 +2601,14 @@ function ChapterEditor({
               {uiText("功能说明")}
             </Button>
             <span role="status">{saveStatus}</span>
-            {understanding && undoChange && <Button disabled={actionsLoading || analysisBusy || !!conflict || !!pending} onClick={async () => {
+            {understanding && undoFacts && (changedSinceFacts
+              ? <span role="status">{uiText('依据或人工决定已有修改，请先核对后再撤销。')}</span>
+              : <Space wrap>
+                <span>{uiText('撤销本轮剧情事实分析，恢复此前的事件、关系和待查事项。')}</span>
+                {Object.entries({ events: '事件', relations: '关系', fact_waits: '待查事项' }).map(([key, label]) =>
+                  <span key={key}>{uiText(label)} {base?.understanding?.[key]?.length ?? 0} → {undoFacts.previous?.[key]?.length ?? 0}</span>)}
+              </Space>)}
+            {understanding && undoChange && <Button disabled={!ownership.editable || !!(undoFacts && changedSinceFacts) || actionsLoading || analysisBusy || !!conflict || !!pending} onClick={async () => {
               if (!canWrite()) return
               if (undoChange.kind === 'classification') {
                 // 仅核对并还原本次改动的分类，保留其他条目的新增、删除和手改。
@@ -2617,7 +2626,7 @@ function ChapterEditor({
                   return
                 }
                 if (undoChange.facts) {
-                  if (!chapterId || !base || !readingMatches || restore || relationDrafts.length || identityDraft || roleDraft) {
+                  if (!chapterId || !base || changedSinceFacts) {
                     message.warning(uiText('依据或人工决定已有修改，请先核对后再撤销。'))
                     return
                   }
@@ -2788,8 +2797,21 @@ function ChapterEditor({
                 }}
                 onReselect={(id, span) => { setLocationTrigger(undefined); setSelectingFor(id); selectInRaw(span, true) }} />
             </aside>}
-            {!!relationDrafts.length && <Button disabled={actionsLoading || !!pending || !ownership.editable}
-              onClick={() => setRelationDrafts([])}>{uiText('撤回全部待保存事实决定')}</Button>}
+            {!!relationDrafts.length && <>
+              {!reading && <span role="status">{uiText('依据已变化，请重新核对待保存决定。')}</span>}
+              {/* 依据或此后决定变化时收起旧预览。即使依据失效，也可核对后仅放弃暂存意见。 */}
+              <details key={JSON.stringify([analysisSource, relationDrafts, base?.basis_version, receipt])}>
+                <summary>{uiText('核对待撤回的事实决定')}</summary>
+                <p>{uiText('仅撤回以下待保存决定，已保存的判断和未采用的理由不变。')}</p>
+                {relationDrafts.map((change, index) => <div key={index}>
+                  {[uiText(change.action), change.reason, ...change.evidence.map(row => row.excerpt)].join(' · ')}
+                </div>)}
+                <Button disabled={actionsLoading || analysisBusy || !!conflict || !!pending || !ownership.editable}
+                  onClick={() => { if (canWrite()) setRelationDrafts(current => current === relationDrafts ? [] : current) }}>
+                  {uiText('撤回全部待保存事实决定')}
+                </Button>
+              </details>
+            </>}
           </div>
           </>
         )}
