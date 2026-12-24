@@ -1125,7 +1125,10 @@ function ChapterEditor({
       })
       if (!accepted || !canWrite()) return
       const { data } = accepted
-      if (data) acknowledgeRequest('analysis', request)
+      if (data) {
+        acknowledgeRequest('analysis', request)
+        setAnalysisSuggestion(current => current === analysisSuggestion ? '' : current)
+      }
       setDraftReading(hasUnsavedChanges || creating
         ? { ...(receipt ? draftReading : undefined), id, source: analysisSource, latest: data?.task_id }
         : undefined)
@@ -1133,7 +1136,7 @@ function ChapterEditor({
       setAnalysisId(data?.task_id)
       analysis.trackTaskData(data)
     } catch (error) {
-      message.error(options.scope === 'story_facts' && error instanceof ApiError && error.status === 403
+      message.error((options.scope === 'story_facts' || options.scope === 'outline') && error instanceof ApiError && error.status === 403
         ? uiText('无权发起本次分析。仍可查看本机输入，保存需有编辑权限。')
         : apiErrorMessage(error))
     } finally {
@@ -2488,7 +2491,11 @@ function ChapterEditor({
                 <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!roleDraft
                   || !!conflict || !!pending || !ownership.editable || !rawText.trim()}
                   onClick={() => submitAnalysis({ scope: 'outline' })}>{uiText('生成大纲')}</Button>
-                <p>{uiText('复用本章全文身份和剧情事实，必要时查证原句。关键所指缺失时请先核对。')}</p>
+                <p>{uiText('仅生成本章大纲。复用已有身份、角色、指代和剧情事实，必要时补查本章原句与有效解释。生成与补查共用本次额度，可能产生费用。建议仅影响本次重点和措辞，不改设定、事实、项目或剧本。')}</p>
+                <p>{uiText('本稿已有记录')} · {uiText('全文身份')} {reading?.identity_reading?.identities.length ?? 0}
+                  {' · '}{uiText('事件')} {reading?.events?.length ?? 0}
+                  {' · '}{uiText('关系')} {reading?.relations?.length ?? 0}
+                  {' · '}{uiText('待辨')} {reading?.fact_waits?.length ?? 0}</p>
                 <label>{uiText('本次生成建议')}
                   <Input.TextArea allowClear maxLength={2000} value={analysisSuggestion}
                     aria-label={uiText('本次生成建议')} placeholder={uiText('选填，仅指导本次生成')}

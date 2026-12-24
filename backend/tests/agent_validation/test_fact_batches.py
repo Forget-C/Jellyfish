@@ -12,13 +12,13 @@ from .test_admission import execute
 
 
 @contextmanager
-def facts_task(raw, identities=None, *, prepare=None, interrupt=None):
+def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparisons=None):
     # 空列表表示经公开编辑准备人工身份，不再追加自动身份。
     replies = [(json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop')]
     if identities is None:
         identities = [dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]
     if identities:
-        replies.append((json.dumps(dict(identities=identities)), 'stop'))
+        replies.append((json.dumps(dict(identities=identities, comparisons=comparisons or [])), 'stop'))
     with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
@@ -33,14 +33,14 @@ def facts_task(raw, identities=None, *, prepare=None, interrupt=None):
         worker = launch()
         followup = {}
 
-        def analyze(scope):
+        def analyze(scope, **options):
             nonlocal worker
             before = read()
             resume = interrupt and scope == 'story_facts'
             if resume:
                 stop(worker)
             accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
-                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup))
+                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup, **options))
             if resume:
                 assert launch(interrupt=interrupt).wait(timeout=45) == 81
                 assert read() == before
