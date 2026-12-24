@@ -19,7 +19,7 @@ from app.models.types import FileType
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate
 from app.services.studio.file_access import require_file_project
-from app.services.studio.file_join import check_file_join, file_join_targets, join_file_project
+from app.services.studio.file_join import check_file_join, file_join_targets, join_file_project, remove_file_project
 from app.services.studio.file_locations import file_usage_detail
 from app.services.studio.files import build_file_service
 
@@ -280,3 +280,16 @@ async def file_join_targets_api(
 ) -> ApiResponse[dict[str, str]]:
     """返回项目 ID 与名称，预览不登记归属。"""
     return success_response(await file_join_targets(db, file_id))
+
+
+@router.delete("/{file_id}/projects/{project_id}", response_model=ApiResponse[None],
+               operation_id="remove_file_project", summary="仅移除指定项目的文件归属，保留原件",
+               responses={409: {"description": "本项目仍有使用或保护尚未核清"}})
+async def remove_file_project_api(
+    file_id: str, project_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[None]:
+    try:
+        await remove_file_project(db, file_id, project_id)
+    except FileConflict as error:
+        raise HTTPException(409, str(error)) from error
+    return empty_response()

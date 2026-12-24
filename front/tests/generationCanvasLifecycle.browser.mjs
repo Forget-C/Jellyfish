@@ -149,12 +149,10 @@ try {
   const independent = card
   await independent.getByRole('button', { name: '从素材中选择', exact: true }).click()
   let modal = page.getByRole('dialog', { name: '项目文件库', exact: true })
-  const releaseCleanup = async () => {
-    await modal.getByRole('button', { name: 'cleanup更多操作', exact: true }).click()
-    await page.getByRole('menuitem', { name: '释放上传保留', exact: true }).click()
-  }
-  await releaseCleanup()
-  await modal.getByRole('alert').filter({ hasText: '素材仍被业务使用' }).waitFor()
+  await modal.getByRole('button', { name: '选用 cleanup', exact: true }).waitFor()
+  assert.equal(await modal.getByRole('button', { name: 'cleanup更多操作' }).count(), 0)
+  const remove = () => fetch(`${api}/api/v1/studio/files/${uploadedId}/projects/canvas-project`, { method: 'DELETE' })
+  assert.equal((await remove()).status, 409)
   await modal.locator('button.ant-modal-close').click()
   await modal.waitFor({ state: 'hidden' })
   await openSummaryMenu(uploadedSummary)
@@ -167,15 +165,12 @@ try {
   modal = page.getByRole('dialog', { name: '项目文件库', exact: true })
   const owners = api + '/api/v1/studio/entities/scene'
   const owner = await fetch(owners, { method: 'POST', headers: json, body: JSON.stringify({
-    id: 'retention-owner', name: '参考场所', references: [{ file_id: uploadedId, role: 'design' }],
+    id: 'retention-owner', project_id: 'canvas-project', name: '参考场所', references: [{ file_id: uploadedId, role: 'design' }],
   }) })
   assert.equal(owner.status, 201, await owner.text())
-  await releaseCleanup()
-  await modal.getByRole('alert').filter({ hasText: '共享库 › 场所「参考场所」' }).waitFor()
+  assert.equal((await remove()).status, 409)
   assert.equal((await fetch(owners + '/retention-owner', { method: 'DELETE' })).status, 200)
-  await page.route('**/files/' + uploadedId + '/upload-retention?*', async route => { await route.fetch(); await route.abort('failed') }, { times: 1 })
-  await releaseCleanup()
-  await modal.getByRole('alert').filter({ hasText: '清理结果未确认' }).waitFor()
+  assert.equal((await remove()).status, 200)
   await modal.getByRole('button', { name: '刷新项目文件', exact: true }).click()
   await modal.getByText('cleanup', { exact: true }).waitFor({ state: 'detached' })
   assert.deepEqual((await (await fetch(`${api}/api/v1/studio/files/${uploadedId}`)).json()).data.usages, [])

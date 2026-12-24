@@ -73,6 +73,8 @@ try {
   const retained = await get(files + '/' + original.id)
   assert.equal(retained.generation_task_id, null)
   assert.equal(retained.usages.filter(row => row.usage_kind === 'generated').length, 1)
+  console.log('history', id, original.id)
+  assert.equal((await client.delete(files + '/' + original.id + '/projects/' + id)).status(), 409)
   const next = await post(studio + '/chapters/' + chapter + '/canvases' + query + '&request_id=' + randomUUID())
   await page.goto(url.replace(canvas.id, next.id))
   await openCardList(page)

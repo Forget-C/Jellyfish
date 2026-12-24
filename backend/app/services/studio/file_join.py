@@ -2,11 +2,15 @@
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from pydantic import ValidationError
 
 from app.core.contracts.file_service import FileConflict, FileDeleted, FileNotFound
 from app.core.contracts.storage import StoredFileMissing
 from app.core.tenant_access import TenantAsyncSession
 from app.services.studio.file_usages import verified_canvas_usage
+from app.models.task import Task, TaskInput, TaskOutput
+from app.models.generation_canvas import GenerationCanvas
+from app.services.generation_canvas.file_usage import current_file_usage
 from app.models.studio import FileItem, FileUsage, Project
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.studio.files import build_file_service
@@ -75,3 +79,42 @@ async def file_join_targets(db: TenantAsyncSession, file_id: str) -> dict[str, s
     await check_file_join(db, file_id, None)
     rows = await db.execute(select(Project.id, Project.name).order_by(Project.name, Project.id))
     return {key: name for key, name in rows if await allows_project(db, key, "create")}
+
+
+async def remove_file_project(db: TenantAsyncSession, file_id: str, project_id: str) -> None:
+    """与加入按相同顺序锁定项目和原件，只解除该项目可核实的目录登记。"""
+    await require_project(db, project_id, "delete", lock=True)
+    metadata = SqlAlchemyFileMetadataRepository(db)
+    record = await metadata.get(file_id, for_update=True)
+    if not record or record.id != file_id or record.is_project_cover:
+        raise HTTPException(404, "File not found")
+    if record.deleted_at or record.delete_requested_at:
+        raise HTTPException(410, "File deleted")
+    usages = list(await db.scalars(select(FileUsage).where(
+        FileUsage.file_id == file_id, FileUsage.project_id == project_id,
+    )))
+    if not usages:
+        raise HTTPException(404, "File not found")
+    ids = tuple(row.id for row in usages if row.usage_kind in {"upload", "generation_upload"}
+                and not row.source_ref and row.project_id == project_id)
+    await metadata.require_unreferenced(record, project_id=project_id, ignored_usage_ids=ids)
+    await _require_project_released(db, file_id, project_id)
+    await metadata.remove_upload_retention(ids)
+
+
+async def _require_project_released(db, file_id, project_id):
+    """移除不释放历史。核对真实任务与场次画布，不依赖可见位置或目录登记的完整性。"""
+    for relation in (TaskInput, TaskOutput):
+        query = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
+            relation.file_id == file_id, Task.project_id == project_id,
+        )
+        if await db.scalar(query.limit(1)) is not None:
+            raise FileConflict("本项目仍保留任务记录")
+    canvases = await db.scalars(select(GenerationCanvas).where(GenerationCanvas.project_id == project_id))
+    for canvas in canvases:
+        try:
+            usage = await current_file_usage(db, canvas, {file_id})
+        except (HTTPException, ValidationError) as error:
+            raise FileConflict("无法核实本项目的画布使用") from error
+        if usage.get(file_id):
+            raise FileConflict("本项目画布仍在使用")

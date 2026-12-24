@@ -1,3 +1,4 @@
+import { FileRemoval } from './FileRemoval'
 import { FileFixedLocations } from './FileFixedLocations'
 import { FileAssetLocations } from './FileAssetLocations'
 import { FileCanvasLocations } from './FileCanvasLocations'
@@ -8,7 +9,9 @@ import { StudioFilesService, type FileDetailRead } from '../../../../services/ge
 import { useUiText } from '../../../../uiText'
 import { FileTaskLocations } from './FileTaskLocations'
 
-export function FileOwnership({ fileId, allowJoin }: { fileId: string; allowJoin?: boolean }) {
+export function FileOwnership({ fileId, allowJoin, projectId, onRemoved }: {
+  fileId: string; allowJoin?: boolean; projectId?: string; onRemoved?: () => void
+}) {
   const uiText = useUiText()
   const [detail, setDetail] = useState<FileDetailRead | null>()
   useEffect(() => {
@@ -36,6 +39,7 @@ export function FileOwnership({ fileId, allowJoin }: { fileId: string; allowJoin
     <FileCanvasLocations detail={detail} />
     <FileFixedLocations detail={detail} />
     <FileTaskLocations key={fileId} detail={detail} />
+    {projectId && onRemoved && <FileRemoval key={projectId} file={detail} projectId={projectId} onRemoved={onRemoved} />}
     {allowJoin && <FileJoin file={detail} onJoined={(id, name) => setDetail({ ...detail, projects: { ...detail.projects, [id]: name } })} />}
   </div>
 }

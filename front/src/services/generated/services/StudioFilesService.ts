@@ -287,6 +287,31 @@ export class StudioFilesService {
         });
     }
     /**
+     * 仅移除指定项目的文件归属，保留原件
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static removeFileProject({
+        fileId,
+        projectId,
+    }: {
+        fileId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/studio/files/{file_id}/projects/{project_id}',
+            path: {
+                'file_id': fileId,
+                'project_id': projectId,
+            },
+            errors: {
+                409: `本项目仍有使用或保护尚未核清`,
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * 列出共享原件时可操作的项目
      * 返回项目 ID 与名称，预览不登记归属。
      * @returns ApiResponse_dict_str__str__ Successful Response

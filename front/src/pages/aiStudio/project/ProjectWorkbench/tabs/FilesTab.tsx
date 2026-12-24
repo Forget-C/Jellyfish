@@ -71,6 +71,7 @@ export function FilesTab() {
   useEffect(() => { if (viewport.scrolling) setHintUsed(true) }, [viewport.scrolling])
 
   useEffect(() => {
+    setPreviewVideo(null)
     setUploadFailed(false)
     setUploading(false)
     return () => { upload.current?.cancel() }
@@ -255,7 +256,10 @@ export function FilesTab() {
             {uiText("您的浏览器不支持视频播放")}
           </video>
         ) : null}
-        {previewVideo && <FileOwnership key={previewVideo.id} fileId={previewVideo.id} />}
+        {previewVideo && <FileOwnership key={previewVideo.id} fileId={previewVideo.id} projectId={projectId} onRemoved={() => {
+          setPreviewVideo(current => current?.id === previewVideo.id ? null : current)
+          setRefresh(value => value + 1)
+        }} />}
       </Modal>
     </>
   )

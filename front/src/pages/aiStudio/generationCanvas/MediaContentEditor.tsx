@@ -4,7 +4,7 @@ import { Alert, Button, Dropdown, Empty, Modal, Pagination, Space } from 'antd'
 import { PictureOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
-import { ApiError, StudioFilesService } from '../../../services/generated'
+import { StudioFilesService } from '../../../services/generated'
 import type { AudioContentCard, FileRead, ImageContentCard, VideoContentCard } from '../../../services/generated'
 import { buildFileDownloadUrl } from '../assets/utils'
 import { FileLibraryImagePicker } from '../assets/components/FileLibraryImagePicker'
@@ -55,14 +55,12 @@ export function MediaContentEditor({ card, projectId, onChange, disabled, initia
   const input = useRef<HTMLInputElement>(null)
   const imageLibraryTrigger = useRef<HTMLElement>(null)
   const [error, setError] = useState('')
-  const [releaseError, setReleaseError] = useState('')
   const [library, setLibrary] = useState(initialLibrary)
   const [files, setFiles] = useState<FileRead[]>([])
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const [refresh, setRefresh] = useState(0)
-  const [releasing, setReleasing] = useState<string>()
   const [uploading, setUploading] = useState(false)
   const latest = useRef({ card, onChange })
   latest.current = { card, onChange }
@@ -112,20 +110,7 @@ export function MediaContentEditor({ card, projectId, onChange, disabled, initia
     setError('')
     setLibrary(false)
   }
-  const releaseFile = async (id: string) => {
-    setReleasing(id); setReleaseError('')
-    try {
-      await StudioFilesService.releaseUploadRetention({ fileId: id, projectId })
-      return true
-    } catch (reason) {
-      setReleaseError(reason instanceof ApiError && reason.status < 500
-        ? reason.body?.message || uiText("无法释放上传保留：请先移除该文件的其他使用关系")
-        : uiText("清理结果未确认，请刷新项目文件核实后重试"))
-      return false
-    } finally { setReleasing(undefined) }
-  }
-
-  const openLibrary = () => { setPage(1); setReleaseError(''); setLibrary(true) }
+  const openLibrary = () => { setPage(1); setLibrary(true) }
   const actions = <Dropdown trigger={['click']} menu={{ items: [{ key: 'upload', label: card.file_id ? uiText("替换文件") : uiText("上传文件") }, { key: 'library', label: projectId ? uiText("从项目文件选择") : uiText("从文件管理选择") }],
     onClick: ({ key }) => { if (key === 'upload') input.current?.click(); else openLibrary() } }} disabled={disabled || uploading}>
     <WorkbenchIconButton label={uiText("添加媒体")} icon={<PlusOutlined />} disabled={disabled || uploading} />
@@ -158,19 +143,15 @@ export function MediaContentEditor({ card, projectId, onChange, disabled, initia
       onCancel={() => setLibrary(false)} afterClose={() => requestAnimationFrame(() => imageLibraryTrigger.current?.focus({ preventScroll: true }))} footer={null} destroyOnHidden
       styles={{ body: { display: 'flex', overflow: 'hidden', maxHeight: 'none', scrollbarGutter: 'auto' } }}>
       <FileLibraryImagePicker canvas autoFocus projectId={projectId || undefined} selectedId={card.file_id}
-        disabled={!!disabled || uploading} onSelect={chooseFile} onRelease={projectId ? releaseFile : undefined}
-        releasing={releasing} releaseError={releaseError} onRefresh={projectId ? () => setReleaseError('') : undefined} />
+        disabled={!!disabled || uploading} onSelect={chooseFile} />
     </WorkbenchModal> : <Modal title={projectId ? uiText("项目文件库") : uiText("文件管理")} open={library} onCancel={() => setLibrary(false)} footer={null} destroyOnHidden>
-      {(releaseError || error) && <Alert type="error" message={releaseError || error} />}
-      <Button loading={loading} onClick={() => { setReleaseError(''); setRefresh(value => value + 1) }}>{projectId ? uiText("刷新项目文件") : uiText("刷新文件")}</Button>
+      {error && <Alert type="error" message={error} />}
+      <Button loading={loading} onClick={() => { setRefresh(value => value + 1) }}>{projectId ? uiText("刷新项目文件") : uiText("刷新文件")}</Button>
       {files.filter(file => file.type === type).map(file => <div key={file.id} style={{ marginBottom: 16 }}>
         <MediaPreview fileId={file.id} type={type} />
         <Space wrap>
           <span>{file.name}</span>
           <Button disabled={disabled || uploading} onClick={() => chooseFile(file.id)}>{uiText("选用")} {file.name}</Button>
-          {projectId && <Button danger loading={releasing === file.id} disabled={loading || disabled || !!releasing} onClick={async () => {
-            if (await releaseFile(file.id)) setFiles(previous => previous.filter(item => item.id !== file.id))
-          }}>{uiText("释放上传保留")}</Button>}
         </Space>
       </div>)}
       {!loading && !files.some(file => file.type === type) && <Empty description={uiText("本页没有匹配类型的文件")} />}
