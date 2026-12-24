@@ -176,6 +176,13 @@ try {
   })))
   assert.deepEqual(race.map(r => r.status()).sort(), [200, 409])
   assert.equal((await send(roleUrl)).default_actor_id, race[0].ok() ? a.id : b.id)
+  const missing = await Promise.all([
+    page.request.put(roleUrl + '/default-actor', { data: { actor_id: null } }),
+    page.request.patch(first + '/' + work.id, { data: { description: '无原值的旧输入' } }),
+  ])
+  assert.deepEqual(missing.map(response => response.status()), [422, 422])
+  assert.equal((await send(roleUrl)).default_actor_id, race[0].ok() ? a.id : b.id)
+  assert.equal(await read(work), '新稿')
   const invalid = await page.request.patch(first + '/' + work.id, {
     data: { description: '不应写入', expected: { name: work.name } },
   })
