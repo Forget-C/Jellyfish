@@ -3246,6 +3246,7 @@
   "已加载 {{length}} 项": "{{length}} items loaded",
   "已加载 {{length}}{{value2}} 个文件": "Files loaded: {{length}}{{value2}}",
   "已发现标签": "Discovered tags",
+  "按类型筛选": "Filter by type",
   "已发送取消请求": "Cancellation requested",
   "已发送取消请求，系统会在当前步骤结束后停止。": "Cancellation requested. The task will stop after the current step.",
   "已发送取消请求，系统会在当前步骤结束后停止，并在结束后同步最新结果。": "Cancellation requested. The task will stop after the current step and refresh its results.",
