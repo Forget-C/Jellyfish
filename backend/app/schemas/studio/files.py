@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import Enum
 from typing import Literal
 
@@ -69,6 +70,10 @@ class FileRead(FileBase):
 
     model_config = ConfigDict(from_attributes=True)
     deleted: bool = False
+    size_bytes: int | None = Field(None, exclude_if=lambda value: value is None, description="原件字节数，缺失表示未知")
+    generated_at: datetime | None = Field(
+        None, exclude_if=lambda value: value is None, description="可核实的完整生成输出登记时间，缺失表示未知",
+    )
     usage_status: Literal["unused", "history", "in_use", "unknown"] | None = Field(
         None, exclude_if=lambda value: value is None, description="目录使用状态，未核清时为 unknown",
     )

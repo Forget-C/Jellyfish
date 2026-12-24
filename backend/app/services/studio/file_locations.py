@@ -1,6 +1,7 @@
 """文件详情中的业务位置只取自实际使用方，目录登记不参与累加。"""
 
 from dataclasses import asdict
+from datetime import UTC
 
 from sqlalchemy import or_, select
 
@@ -9,6 +10,7 @@ from app.core.contracts.file_service import FileConflict, FileUsageRecord, FileV
 from app.models.directing import CutFrame, CutTakeReference, DirectingRevision, ProjectStyleRecord, Sequence, Take
 from app.models.task import TaskInput, TaskOutput
 from app.models.studio import Chapter, FileItem, Project
+
 from app.schemas.studio.files import FileAssetLocation, FileDetailRead, FileFixedLocation, FileUsageRead
 from app.services.generation_canvas.files import canvas_locations
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
@@ -164,6 +166,24 @@ def _visible_registrations(usages, admin, unverified):
     return result
 
 
+async def file_measurements(db, sources):
+    """只认授权可见的唯一媒体输出。完整原件与输出在同一事务登记，上传或副本不推算。"""
+    if not sources:
+        return {}
+    rows = select(FileItem.id, FileItem.size_bytes, FileItem.storage_key, FileItem.created_at).where(
+        FileItem.id.in_(sources),
+    )
+    result = {}
+    for key, size, storage_key, created in await db.execute(rows):
+        task = sources[key]
+        generated = task and storage_key.startswith(f"generated/{task}/")
+        result[key] = {
+            "size_bytes": size,
+            "generated_at": created.replace(tzinfo=UTC) if generated else None,
+        }
+    return result
+
+
 async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list[FileUsageRecord]) -> FileDetailRead:
     """各使用方按业务位置和用途去重。归属与历史另列，不参与实际依赖计数。"""
     tasks, generation_task_id = await TaskQueries(db).file_locations(view.id)
@@ -176,7 +196,9 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
     fixed, unverified = await fixed_locations(db, view.id, usages)
     count = len(assets) + len(fixed) + len(canvases or []) + sum(task.state != "history" for task in tasks)
     admin = db.access.principal.membership.is_tenant_admin
+    measurements = await file_measurements(db, {view.id: generation_task_id})
     detail = FileDetailRead(
+        **measurements.get(view.id, {}),
         **asdict(view), usages=_visible_registrations(usages, admin, unverified),
         fixed_locations=fixed, unverified_directing_usages=unverified, projects=projects,
         removal_project_ids=[pid for pid in projects if not view.deleted and await allows_project(db, pid, "delete")],

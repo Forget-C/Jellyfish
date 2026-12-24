@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
+from pydantic import AwareDatetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.file_service import (
@@ -22,7 +23,7 @@ from app.schemas.studio.files import FilePositions
 from app.services.studio.file_access import require_file_project
 from app.services.studio.file_join import check_file_join, file_join_targets, join_file_project, remove_file_project
 from app.services.studio.file_locations import file_usage_detail
-from app.services.studio.file_listing import list_file_usage
+from app.services.studio.file_listing import FileRanges, list_file_usage
 from app.services.studio.file_positions import file_positions, position_file_ids
 from app.services.studio.files import build_file_service
 
@@ -36,6 +37,10 @@ router = APIRouter()
 )
 async def list_files_api(
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    generated_from: AwareDatetime | None = Query(None, description="生成输出登记时间下限，含端点，须带时区"),
+    generated_until: AwareDatetime | None = Query(None, description="生成输出登记时间上限，含端点，须带时区"),
+    min_size_bytes: int | None = Query(None, ge=0, le=2**63-1, description="最小字节数，含端点"),
+    max_size_bytes: int | None = Query(None, ge=0, le=2**63-1, description="最大字节数，含端点"),
     usage_status: Literal["unused", "history", "in_use"] | None = Query(None, description="未使用包含已核清的仅历史项"),
     q: str | None = Query(None, description="关键字，过滤 name"),
     order: str | None = Query(None),
@@ -49,6 +54,10 @@ async def list_files_api(
     chapter_title: str | None = Query(None, description="章节标题（精确匹配，与 project_id 联用）"),
 
 ) -> ApiResponse[PaginatedData[FileRead]]:
+    if generated_from and generated_until and generated_from > generated_until:
+        raise HTTPException(status_code=422, detail="invalid_generation_range")
+    if min_size_bytes is not None and max_size_bytes is not None and min_size_bytes > max_size_bytes:
+        raise HTTPException(status_code=422, detail="invalid_size_range")
     if chapter_title is not None:
         if not project_id:
             raise HTTPException(
@@ -61,7 +70,7 @@ async def list_files_api(
         q=q, order=order, is_desc=is_desc, page=page, page_size=page_size,
         project_id=project_id, file_type=file_type,
         position_ids=await position_file_ids(db, project_id, chapter_id, chapter_title, canvas_id),
-    ))
+    ), FileRanges(generated_from, generated_until, min_size_bytes, max_size_bytes))
     return paginated_response(
         items, page=page, page_size=page_size, total=total,
     )
