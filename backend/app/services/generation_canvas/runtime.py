@@ -280,13 +280,45 @@ async def ensure_project_idle(db: AsyncSession, project_id: str | None,
     return [canvas.id for canvas in canvases]
 
 
+async def _release_project_history(db: AsyncSession, canvas: GenerationCanvas) -> None:
+    """仅解除可核实的画布历史。旧项目输出在最后一条画布依据消失前保留独立归属。"""
+    from app.models.studio import FileUsage
+    from app.models.task import Task, TaskOutput
+    from app.services.studio.file_usages import upsert_file_usage
+    from app.services.task_service import MEDIA_KINDS
+
+    rows = await db.execute(select(FileUsage, CanvasRunNode.id, TaskOutput.ordinal)
+        .join(TaskOutput, TaskOutput.file_id == FileUsage.file_id)
+        .join(Task, Task.id == TaskOutput.task_id)
+        .join(CanvasRunNode, CanvasRunNode.task_id == Task.id)
+        .where(FileUsage.project_id == canvas.project_id, FileUsage.usage_kind == 'canvas_history',
+               CanvasRunNode.canvas_id == canvas.id, Task.project_id == canvas.project_id,
+               Task.kind.in_(MEDIA_KINDS), Task.target_type == 'canvas_node', Task.target_id == CanvasRunNode.id)
+        .order_by(FileUsage.file_id))
+    verified = [row for row, node_id, ordinal in rows if row.source_ref == f'{canvas.id}:{node_id}:{ordinal}']
+    if not verified:
+        return
+    originals = {row.file_id for row in verified}
+    registered = await db.scalars(select(FileUsage.file_id).where(
+        FileUsage.file_id.in_(originals), FileUsage.project_id == canvas.project_id,
+        FileUsage.usage_kind == 'generated', FileUsage.source_ref == ''))
+    for file_id in sorted(originals.difference(registered)):
+        await upsert_file_usage(db, file_id=file_id, project_id=canvas.project_id,
+                                chapter_id=None, usage_kind='generated')
+    await db.execute(delete(FileUsage).where(FileUsage.id.in_([row.id for row in verified])))
+
+
 async def delete_runtime(db: AsyncSession, canvas_id: str) -> None:
     """Delete only this canvas runtime after its occupancy guard, retaining unrelated data."""
     from app.models.studio import FileUsage
     canvas = await db.get(GenerationCanvas, canvas_id)
     if canvas is not None:
+        kinds = ['canvas_run', 'canvas_history']
+        if canvas.project_id:
+            await _release_project_history(db, canvas)
+            kinds = ['canvas_run']
         await db.execute(delete(FileUsage).where(
-            FileUsage.project_id == canvas.project_id, FileUsage.usage_kind.in_(['canvas_run', 'canvas_history']),
+            FileUsage.project_id == canvas.project_id, FileUsage.usage_kind.in_(kinds),
             FileUsage.source_ref.like(f'{canvas_id}:%')))
     for model in (CanvasCurrentOutput, CanvasRunReceipt, CanvasPreview, CanvasScopeOccupancy,
                   CanvasResultSet, CanvasRunNode, CanvasRun, CanvasEvent, CanvasEventHead):

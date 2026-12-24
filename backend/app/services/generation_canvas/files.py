@@ -125,7 +125,7 @@ async def list_canvas_files(db: AsyncSession, project_id: str, canvas_id: str, *
                for file in files for card_id in origins[file.id]}
     start = (page - 1) * page_size
     items = [CanvasFileRead(
-        file_id=file.id, name=file.name, media_type=file.type,
+        file_id=file.id, name=file.display_name, media_type=file.type,
         created_at=file.created_at.replace(tzinfo=UTC) if file.created_at.tzinfo is None else file.created_at,
         thumbnail=thumbnail_url(file.id) if file.thumbnail_key else None,
         sources=[sources[card_id] for card_id in sorted(origins[file.id])],
