@@ -87,7 +87,10 @@ async def test_project_deletion_cleans_canvas_history_but_keeps_other_project_co
     assert (await runtime.client.delete('/files/' + file_id)).status_code == 409
     assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'project-image'
     assert (await runtime.client.delete('/projects/' + other_project)).status_code == 200
-    assert (await runtime.client.delete('/files/' + file_id)).status_code == 200
+    # 两个来源项目均已删除，残留生成任务的依赖范围不再可核清。
+    assert (await runtime.client.get('/files/' + file_id)).json()['data']['usage_status'] == 'unknown'
+    assert (await runtime.client.delete('/files/' + file_id)).status_code == 409
+    assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'project-image'
 
 
 @pytest.mark.asyncio
@@ -151,7 +154,9 @@ async def test_single_consumer_retains_uploaded_input_until_canvas_history_remov
         assert (await runtime.client.delete('/files/' + file_id)).status_code == 409
         assert (await runtime.client.delete(release)).status_code == 200
         assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'known'
-        assert (await runtime.client.delete('/files/' + file_id)).status_code == 200
+        assert (await runtime.client.get('/files/' + file_id)).json()['data']['usage_status'] == 'unknown'
+        assert (await runtime.client.delete('/files/' + file_id)).status_code == 409
+        assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'known'
         worker.text_pool.shutdown(wait=False)
 
 

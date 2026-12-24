@@ -14,6 +14,7 @@ from app.services.generation_canvas.files import canvas_locations
 from app.services.studio.entity_specs import entity_spec
 from app.services.studio.file_access import file_condition
 from app.services.studio.file_locations import file_measurements, fixed_locations, usage_status, verified_registrations
+from app.services.studio.file_receipts import known_upload_ids
 from app.services.studio.files import build_file_service
 from app.services.studio.project_access import readable_projects
 from app.services.task_queries import TaskQueries
@@ -99,7 +100,7 @@ async def _directory_metadata(db, ids):
     tasks, generated, incomplete = await TaskQueries(db).files_locations(ids)
     used, blocked = await _assets(db, ids, projects)
     blocked.update(incomplete, missing)
-    owned = set(await db.scalars(select(FileItem.id).where(FileItem.id.in_(ids), FileItem.owner_user_id != "")))
+    owned = set(await db.scalars(known_upload_ids(ids)))
     directing = {key for key, entries in usages.items() if any(
         row.usage_kind in {"directing_take", "directing_reference"} for row in entries
     )}

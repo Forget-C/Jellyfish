@@ -1,3 +1,4 @@
+import { FileDeletion } from './FileDeletion'
 import { FileRemoval } from './FileRemoval'
 import { FileFixedLocations } from './FileFixedLocations'
 import { FileAssetLocations } from './FileAssetLocations'
@@ -42,6 +43,7 @@ export function FileOwnership({ fileId, allowJoin, projectId, onRemoved }: {
     <FileCanvasLocations detail={detail} />
     <FileFixedLocations detail={detail} />
     <FileTaskLocations key={fileId} detail={detail} />
+    {!projectId && onRemoved && detail.can_request_deletion && <FileDeletion file={detail} onAccepted={onRemoved} />}
     {onRemoved && <FileRemoval key={projectId} file={detail} projectId={projectId} onRemoved={onRemoved} />}
     {allowJoin && <FileJoin file={detail} onJoined={setDetail} />}
   </div>

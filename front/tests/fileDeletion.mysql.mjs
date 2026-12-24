@@ -1,0 +1,141 @@
+// 隔离环境和受控主体见 backend/tests/support/file_media_access.py。
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { writeFile, rename } from 'node:fs/promises'
+import { chromium, request } from 'playwright'
+
+const { SYNTH_GRANTS: grants, S12A_FRONT: web, S12A_API: baseURL } = process.env
+assert.match(web, /^http:\/\/127\.0\.0\.1:412\d{2}$/)
+assert.match(baseURL, /^http:\/\/127\.0\.0\.1:512\d{2}$/)
+assert.match(grants, /^(?:\/private)?\/tmp\/(?:s12a-env\/)?(?:t\d{2}\.\w+|s12a\d{2})\/grants\.json$/)
+const studio = '/api/v1/studio'
+const files = studio + '/files'
+const run = randomUUID().slice(0, 8)
+const [a, b] = ['-a', '-b'].map(s => run + s)
+const admin = await request.newContext({ baseURL })
+const headers = { 'X-Synth-User': 'operator' }
+const member = await request.newContext({ baseURL, extraHTTPHeaders: headers })
+async function grant(source, target) {
+  await writeFile(grants + '.new', JSON.stringify({ default: { operator: { [a]: source, [b]: target } } }))
+  await rename(grants + '.new', grants)
+}
+async function data(response) {
+  assert.ok(response.ok(), await response.text())
+  return (await response.json()).data
+}
+const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=96x64', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'])
+async function upload(name) {
+  const file = { name: run + name + '.png', mimeType: 'image/png', buffer }
+  return data(await admin.post(files + '/upload', { multipart: { file } }))
+}
+const browser = await chromium.launch()
+try {
+  const image = await upload('ordinary')
+  const path = files + '/' + image.id
+  console.log(run, image.id)
+  const detail = await data(await admin.get(path))
+  assert.equal(detail.can_request_deletion, true)
+  for (const id of [a, b]) await data(await admin.post(studio + '/projects', { data: { id, name: id, style: '真人都市' } }))
+  const retained = await data(await admin.post(files + '/upload', {
+    multipart: { project_id: a, file: { name: run + '.png', mimeType: 'image/png', buffer } },
+  }))
+  const orphan = files + '/' + retained.id
+  await data(await admin.delete(studio + '/projects/' + a))
+  assert.equal((await data(await admin.get(orphan))).usage_status, 'unknown')
+  assert.equal((await admin.delete(orphan)).status(), 409)
+  assert.deepEqual(await (await admin.get(orphan + '/download')).body(), buffer)
+  // 后补的归属再移除，不能被当作原上传的来源证明。
+  await data(await admin.put(orphan + '/projects/' + b + '?request_id=' + randomUUID()))
+  await data(await admin.delete(orphan + '/projects/' + b + '?request_id=' + randomUUID()))
+  assert.equal((await admin.delete(orphan)).status(), 409)
+  const released = await data(await admin.post(files + '/upload', {
+    multipart: { project_id: b, file: { name: run + '-released.png', mimeType: 'image/png', buffer } },
+  }))
+  const releasedPath = files + '/' + released.id
+  await data(await admin.delete(releasedPath + '/projects/' + b + '?request_id=' + randomUUID()))
+  assert.equal((await data(await admin.get(releasedPath))).can_request_deletion, true)
+  assert.equal((await data(await admin.get(files + '?usage_status=unused&q=' + run))).pagination.total, 2)
+  const project = await data(await admin.patch(studio + '/projects/' + b, { data: { cover_file_id: released.id } }))
+  assert.notEqual(project.cover_file_id, released.id)
+  const cover = files + '/' + project.cover_file_id
+  assert.equal((await admin.delete(cover)).status(), 409)
+  assert.deepEqual(await (await admin.get(cover + '/download')).body(), buffer)
+  for (const locale of ['zh-CN', 'en-US']) for (const theme of ['mist', 'solid']) {
+    const layout = await browser.newPage({ locale, hasTouch: true })
+    layout.setDefaultTimeout(12000)
+    await layout.addInitScript(({ url, locale, theme }) => {
+      window.__ENV = { BACKEND_URL: url }
+      localStorage.setItem('jellyfish_language', locale)
+      localStorage.setItem('jellyfish_appearance', theme)
+    }, { url: baseURL, locale, theme })
+    await layout.goto(web + '/files')
+    const zh = locale === 'zh-CN'
+    const open = layout.getByRole('button', { name: (zh ? '预览' : 'Preview ') + image.name })
+    const modal = layout.getByRole('dialog')
+    const action = modal.getByRole('button', { name: zh ? '删除文件' : 'Delete file', exact: true })
+    for (const width of [1440, 390]) {
+      await layout.setViewportSize({ width, height: 844 })
+      await open.tap()
+      await action.press('Enter')
+      await modal.getByText(zh ? /不可恢复/ : /cannot be undone/).waitFor()
+      await modal.getByRole('button', { name: zh ? '确认删除' : 'Confirm deletion' }).click({ trial: true })
+      assert.ok(await modal.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+      await modal.getByRole('button', { name: zh ? /取\s*消/ : 'Cancel' }).press('Enter')
+      await action.and(layout.locator(':focus')).waitFor()
+      await layout.keyboard.press('Escape')
+      await modal.waitFor({ state: 'hidden' })
+    }
+    await layout.close()
+    console.log(locale, theme, 'desktop + narrow')
+  }
+  const page = await browser.newPage({ locale: 'zh-CN' })
+  page.setDefaultTimeout(12000)
+  await page.addInitScript(url => { window.__ENV = { BACKEND_URL: url } }, baseURL)
+  await page.goto(web + '/files')
+  const preview = page.getByRole('button', { name: '预览' + image.name, exact: true })
+  const dialog = page.getByRole('dialog')
+  const start = dialog.getByRole('button', { name: '删除文件', exact: true })
+  const confirm = dialog.getByRole('button', { name: '确认删除' })
+  await preview.click()
+  await start.click()
+  await dialog.getByText(/无项目归属.*不可恢复/).waitFor()
+  await dialog.getByText('#' + image.id, { exact: true }).first().waitFor()
+  await dialog.getByRole('button', { name: /取\s*消/ }).click()
+  assert.deepEqual(await (await admin.get(path + '/download')).body(), buffer)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.reload()
+  await preview.click()
+  await start.click()
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await data(await admin.put(path + '/projects/' + b + '?request_id=' + randomUUID()))
+  await confirm.click()
+  await dialog.getByText(/未能确认删除结果/).waitFor()
+  await data(await admin.post(studio + '/entities/scene', {
+    data: { id: b, name: 'scene-' + b, project_id: b, references: [{ file_id: image.id, role: 'design' }] },
+  }))
+  assert.equal((await admin.delete(path)).status(), 409)
+  for (const permission of ['read', 'operate']) {
+    await grant('none', permission)
+    assert.equal((await data(await member.get(path))).can_request_deletion, false)
+    const denied = await member.delete(path)
+    assert.equal(denied.status(), 403)
+    assert.ok(!(await denied.text()).includes(b))
+    assert.deepEqual(await (await member.get(path + '/download')).body(), buffer)
+  }
+  await data(await admin.patch(studio + '/entities/scene/' + b, { data: { references: [] } }))
+  await data(await admin.delete(path + '/projects/' + b + '?request_id=' + randomUUID()))
+  await page.reload()
+  await preview.click()
+  await start.click()
+  await confirm.click()
+  await page.getByText(/删除申请已受理/).waitFor()
+  await page.reload()
+  await page.getByText(retained.name, { exact: true }).first().waitFor()
+  assert.equal(await preview.count(), 0)
+  assert.equal((await admin.get(path + '/download')).status(), 410)
+} finally {
+  await browser.close()
+  await member.dispose()
+  await admin.dispose()
+}
