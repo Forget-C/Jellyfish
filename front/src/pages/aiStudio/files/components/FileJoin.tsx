@@ -4,14 +4,16 @@ import { Alert, Button } from 'antd'
 import { StudioFilesService, type FileDetailRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
-export function FileJoin({ file, onJoined }: {
+export function FileJoin({ file, projectId, disabled, onJoined }: {
+  projectId?: string
+  disabled?: boolean
   file: FileDetailRead
   onJoined: (detail: FileDetailRead) => void
 }) {
   const confirm = useFileConfirmation(file.id, 'join')
   const uiText = useUiText()
   const [targets, setTargets] = useState<Record<string, string> | null>()
-  const [target, setTarget] = useState('')
+  const [target, setTarget] = useState(projectId ?? '')
   const [status, setStatus] = useState<'idle' | 'saving' | 'added' | 'error' | 'reversed' | 'unknown' | 'confirmed'>('idle')
   useEffect(() => {
     const request = StudioFilesService.fileJoinTargets({ fileId: file.id })
@@ -20,11 +22,11 @@ export function FileJoin({ file, onJoined }: {
     return () => request.cancel()
   }, [file.id])
   if (targets === undefined) return null
-  if (!targets || !Object.keys(targets).length) return <p>{uiText("暂无法加入项目")}</p>
+  if (!targets || !Object.keys(targets).length || (projectId && !Object.prototype.hasOwnProperty.call(targets, projectId))) return <p>{uiText("暂无法加入项目")}</p>
   const saving = status === 'saving'
   const existing = !!target && Object.prototype.hasOwnProperty.call(file.projects ?? {}, target)
   async function join() {
-    if (!target || !targets || saving || existing) return
+    if (disabled || !target || !targets || saving || existing) return
     setStatus('saving')
     let committed = false
     try {
@@ -43,11 +45,11 @@ export function FileJoin({ file, onJoined }: {
     }
   }
   return <div className="file-join">
-    <select aria-label={uiText("目标项目")} value={target} disabled={saving}
+    {!projectId && <select aria-label={uiText("目标项目")} value={target} disabled={saving}
       onChange={event => { setTarget(event.target.value); setStatus('idle') }}>
       <option value="">{uiText("选择目标项目")}</option>
       {Object.entries(targets).map(([id, name]) => <option key={id} value={id}>{name} · #{id}</option>)}
-    </select>
+    </select>}
     {target && (existing
       ? <p role="status">{status === 'added' ? uiText("已加入项目") : uiText("已在此项目中")}</p>
       : <>
@@ -57,7 +59,7 @@ export function FileJoin({ file, onJoined }: {
         {status === 'confirmed' && <Alert type="warning" message={uiText("加入请求已完成，详情刷新失败，请重新打开文件核对。")} />}
         {status === 'reversed' && <Alert type="warning" message={uiText("原请求已完成，当前已不在该项目中。")} />}
         {status === 'error' && <Alert type="error" message={uiText("加入失败，请核对文件和项目权限后重试")} />}
-        <Button type="primary" loading={saving} disabled={status === 'confirmed'} onClick={join}>{uiText("确认加入项目")}</Button>
+        <Button type="primary" loading={saving} disabled={disabled || status === 'confirmed'} onClick={join}>{uiText("确认加入项目")}</Button>
       </>)}
   </div>
 }

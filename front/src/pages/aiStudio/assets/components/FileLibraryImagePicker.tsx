@@ -1,3 +1,4 @@
+import { PickerJoin } from '../../files/components/PickerJoin'
 import { useUiText } from '../../../../uiText'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Empty, Input, Pagination, Spin } from 'antd'
@@ -51,6 +52,7 @@ export function FileLibraryImagePicker({ onSelect, disabled, autoFocus, canvas, 
   return <div className="file-library-image-picker" data-canvas={canvas || undefined}>
     <div className="file-library-image-picker-toolbar">
       <Input.Search allowClear={canvas} autoFocus={autoFocus} aria-label={uiText("搜索图片")} placeholder={uiText("搜索图片名称")} onSearch={value => { setQuery(value.trim()); setPage(1) }} />
+      {projectId && <PickerJoin projectId={projectId} type="image" disabled={disabled} onJoined={() => { setPage(1); setRetry(value => value + 1) }} />}
       {canvas && projectId && <Button onClick={() => setRetry(value => value + 1)}>{uiText("刷新项目文件")}</Button>}
     </div>
     {failed && <Alert type="error" message={uiText("图片列表加载失败")}

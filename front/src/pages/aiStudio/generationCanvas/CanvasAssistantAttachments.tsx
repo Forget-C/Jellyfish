@@ -1,3 +1,4 @@
+import { PickerJoin } from '../files/components/PickerJoin'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CloseOutlined, FolderOpenOutlined, PaperClipOutlined, PlusOutlined } from '@ant-design/icons'
@@ -117,6 +118,7 @@ export function CanvasAssistantAttachments({ projectId, files, onChange, disable
           setQuery(value.trim()); setPage(1)
         }} />
       </div>
+      {projectId && <PickerJoin projectId={projectId} type={fileType} disabled={unavailable} onJoined={() => { setPage(1); setRetry(value => value + 1) }} />}
       {failed ? <Alert type="error" message={uiText("无法读取参考素材")}
         action={<WorkbenchButton onClick={() => setRetry(value => value + 1)}>{uiText("重试")}</WorkbenchButton>} />
         : !result ? <Spin aria-label={uiText("正在读取参考素材")} /> : result.rows.length === 0
