@@ -78,7 +78,7 @@ export function AssetPictures({ type, assetId, assetName, images: members, empty
   const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: ({ RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[value] ?? value }))]
   return <div className="actor-pictures">
     <div className="actor-picture-heading"><h2>{type === 'character' ? uiText("档案照") : uiText("图片")}</h2>
-      {type === 'character' && assetId && <CharacterLooks key={assetId} characterId={assetId} characterName={assetName} views={views} />}
+      {type === 'character' && assetId && <CharacterLooks key={assetId} characterId={assetId} characterName={assetName} views={views} selectionDisabled={primaryDisabled} />}
       {hasUnavailable && selected && <span>{uiText("部分档案照不可用")} {retry}</span>}
     </div>
     {feedback}

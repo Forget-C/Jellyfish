@@ -172,4 +172,35 @@ export class StudioCharacterLooksService {
             },
         });
     }
+    /**
+     * Choose Image
+     * 设置套内主图或该成员实际视角的默认图。
+     * @returns ApiResponse_CharacterLookRead_ Successful Response
+     * @throws ApiError
+     */
+    public static selectCharacterLookImage({
+        characterId,
+        lookId,
+        imageId,
+        choice,
+    }: {
+        characterId: string,
+        lookId: string,
+        imageId: string,
+        choice: 'primary' | 'view-default',
+    }): CancelablePromise<ApiResponse_CharacterLookRead_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/images/{image_id}/{choice}',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+                'image_id': imageId,
+                'choice': choice,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
 }
