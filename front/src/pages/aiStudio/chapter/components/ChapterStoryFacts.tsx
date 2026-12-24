@@ -1,4 +1,5 @@
-import { RelationDecision, type RelationActions } from './RelationDecision'
+import { ListComparison } from '../../../../components/ListComparison'
+import { eventSubjects, RelationDecision, type RelationActions } from './RelationDecision'
 import { useTranslation } from 'react-i18next'
 import { Button, Select } from 'antd'
 import { useState } from 'react'
@@ -79,6 +80,7 @@ export function ChapterStoryFacts({ participants: conflicts, notes, factActions,
   const uiText = useUiText()
   const english = useTranslation().i18n.language.startsWith('en')
   const [selected, select] = useState<string>()
+  const [preview, setPreview] = useState(false)
   const text = Array.from(raw)
   const valid = (item: ReferenceEvidence) => !item.needs_review && item.start >= 0
     && item.start < item.end && item.end <= text.length && text.slice(item.start, item.end).join('') === item.excerpt
@@ -168,6 +170,31 @@ export function ChapterStoryFacts({ participants: conflicts, notes, factActions,
   const rows = choice ? actions.filter(({ participants }) =>
     participants.some(({ person, active }) => active && person.identity_id && matches(person.identity_id, person.role_id))) : actions
   const visible = new Set(rows.map(({ row }) => row))
+  // 与单项表单共用完整事件依据。筛选只改变标记，交接两端始终作为一个决定提交。
+  const subjects = ['event', 'cognition', 'statement', 'reception', 'transfer'] as const
+  const scope = preview ? events.flatMap(({ row, current, holding }) => subjects.flatMap(subject => {
+    if (subject !== 'event' && !row[subject]) return []
+    const id = JSON.stringify([subject, [row]])
+    const note = factActions.unsubmitted.get(id)
+    const draft = factActions.drafts.find(item => JSON.stringify([item.subject, item.evidence]) === id)
+    const saved = row.judgments?.[subject]
+    const locked = factActions.disabled || !current || row.participants.some(person => 'needs_review' in person && person.needs_review)
+      || (subject === 'transfer' && !holding)
+    const status = draft ? '待保存' : saved || locked ? '只读'
+      : note && !note.reason.trim() ? '请填写决定理由' : !note ? '未选择' : undefined
+    const change = !status && note?.included ? { subject, evidence: [row], action: note.action, reason: note.reason.trim() } : undefined
+    const value = saved ?? draft ?? note
+    const label = [!visible.has(row) && uiText('筛选隐藏'), uiText(eventSubjects[subject]), row.start + 1,
+      row.excerpt, subject === 'transfer' && holding, value && uiText(value.action), value?.reason,
+      status && uiText(status)].filter(Boolean).join(' · ')
+    const comparison = change && {
+      id, subject: uiText(eventSubjects[subject]), change: uiText(change.action),
+      before: [{ location: row.excerpt, content: subject === 'transfer' ? holding! : row.action }],
+      after: [{ location: uiText(change.action === '确认当前判断' ? '沿用原有依据与范围' : '暂停原判自动使用'), content: change.reason }],
+    }
+    return [{ id, note, change, label, status, comparison }]
+  })) : []
+  const chosen = scope.flatMap(item => item.change ? [item.change] : [])
   // 只展示同一对象、同一角色在正文中的观察间隔。叙述顺序不保证剧情先后。
   const states = choice ? rows.flatMap(({ row, participants }) =>
     participants.flatMap(({ person, active, stage }) =>
@@ -217,6 +244,37 @@ export function ChapterStoryFacts({ participants: conflicts, notes, factActions,
     {!!options.size && <Select allowClear showSearch optionFilterProp="label" style={{ width: '100%' }}
       aria-label={uiText('按参与者查看行动')} placeholder={uiText('按参与者查看行动')}
       value={choice ? selected : undefined} onChange={select} options={Array.from(options, ([value, { label }]) => ({ value, label }))} />}
+    {events.length > 0 && <section aria-label={uiText('批量核对')}>
+      <details onToggle={e => setPreview(e.currentTarget.open)}>
+        <summary>{uiText('批量核对')}</summary>
+        {preview && <>
+          <p>{uiText('先在各项填写决定理由，再勾选要一起应用的判断。交接两端共同生效。')}</p>
+          <strong>{uiText('本次纳入 {{total}}', { total: chosen.length })}</strong>
+          {scope.map(({ id, label, status, change, note }) => <div key={id}>
+            <label>
+              <input type="checkbox" disabled={!!status} checked={!!change} onChange={e => {
+                if (note) factActions.updateReasons(new Map(factActions.unsubmitted).set(id, { ...note, included: e.target.checked }))
+              }} />
+              {!change && uiText('未纳入') + ' · '}{label}
+            </label>
+          </div>)}
+          {events.map(({ row }, index) => row.outcome && <div key={index}>
+            {uiText('未纳入')} · {uiText('只读')} · {uiText('结果')} · {row.outcome.excerpt}
+          </div>)}
+          {reading?.fact_waits?.map((wait, index) => <div key={index}>
+            {uiText('未纳入')} · {uiText('单独决定')} · {wait.anchor.excerpt} · {wait.reason}
+          </div>)}
+          {!!chosen.length && <ListComparison scope={uiText('人工决定')} beforeLabel={uiText('原判')}
+            afterLabel={uiText('本次待核对')} groups={scope.flatMap(item => item.comparison ? [item.comparison] : [])} />}
+          <Button disabled={!chosen.length} onClick={() => {
+            const next = new Map(factActions.unsubmitted)
+            for (const item of scope) if (item.change) next.delete(item.id)
+            factActions.stage([...factActions.drafts, ...chosen])
+            factActions.updateReasons(next)
+          }}>{uiText('应用所选决定到编辑稿')}</Button>
+        </>}
+      </details>
+    </section>}
     {span && <strong>{uiText('所选原文的行动')}</strong>}
     {!rows.length && <p>{uiText('暂无对应行动')}</p>}
     {reading?.fact_waits?.filter(overlaps).map((row, i) =>
@@ -310,7 +368,7 @@ export function ChapterStoryFacts({ participants: conflicts, notes, factActions,
       })}
       <div>{row.start + 1}–{row.end} · {row.excerpt}</div>
       {current && row.restriction && <div>{uiText('揭示限制')} · {row.restriction}</div>}
-      {current && (['event', 'cognition', 'statement', 'reception', 'transfer'] as const).map(subject => {
+      {current && subjects.map(subject => {
         const part = subject === 'event' ? row : row[subject]
         if (!part) return null
         const label = [row.action, row.layer, row.story_time, 'stance' in part && part.stance,
