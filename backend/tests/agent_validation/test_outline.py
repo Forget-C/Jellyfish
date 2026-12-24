@@ -1,6 +1,8 @@
 """T01 通过已有身份、事实与公开任务检查一句概述的交付。"""
 import json
+from uuid import uuid4
 
+from .controlled import CHAPTER
 from .test_fact_batches import facts_task
 from .test_owner_correction import call, feedback
 
@@ -26,7 +28,14 @@ def test_outline():
         count = len(receipts)
         assert listed()[0]['summary'] == '旧摘要'
         assert read() == chapter
-        replies.append((json.dumps(dict(summary='灯亮了。', events=[1])), 'stop'))
+
+        partial = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='outline', basis_version=chapter['basis_version'],
+            spans=[dict(start=5, end=7)]))
+        assert partial.status_code == 422 and '全章' in partial.text, partial.text
+        assert len(receipts) == count and read() == chapter
+        assessment = dict(start=0, impact='无新增', reason='仅介绍人物')
+        replies.append((json.dumps(dict(summary='灯亮了。', events=[1], assessments=[assessment])), 'stop'))
         task = analyze('outline')
         assert task['status'] == 'succeeded', task.get('error')
         assert len(receipts) == count + 1
@@ -45,10 +54,12 @@ def test_outline():
         assert failed['status'] == 'failed'
         assert feedback(receipts[-1]['request'], 'search_source')['matches']
         assert read() == after
+        replies.append((json.dumps(dict(summary='未完', events=[1], assessments=[assessment])), 'length'))
+        assert analyze('outline')['status'] == 'failed'
+        assert read() == after
 
 
 def test_draft_outline():
-    from uuid import uuid4
 
     from tests.simplification_baseline import workload
     from .controlled import provider
@@ -85,3 +96,42 @@ def test_draft_outline():
         assert result['identity_reading'] == reading
         assert result['events'] == facts['events']
         assert client.get(url + '/' + body['draft_id']).status_code == 404
+
+
+def test_outline_cannot_skip_unresolved_turn():
+    raw = '阿旧遇到林渡。他拿走手机。'
+    people = [dict(unit=1, name=name, excerpt=name, reason='出现', attributes=dict(kind='person'))
+              for name in ('阿旧', '林渡')]
+    with facts_task(raw, people) as (read, analyze, event, _, replies, receipts):
+        wait = dict(start=7, excerpt='他拿走手机', need='行动', anchor=dict(start=7, excerpt='他'))
+        replies.append((json.dumps(dict(events=[event('阿旧遇到林渡')], waits=[wait])), 'stop'))
+        analyze('story_facts')
+        before = read()
+        assert before['understanding']['fact_waits'], before
+        replies.append((json.dumps(dict(summary='阿旧遇到林渡。', events=[1])), 'stop'))
+        task = analyze('outline')
+        assert task['status'] == 'failed', task
+        assert '他拿走手机' in task['error']
+        assert read() == before
+
+
+def test_outline_needs_full_reading_even_with_manual_person_and_old_summary():
+
+    client = None
+
+    def prepare(api, chapter):
+        nonlocal client
+        client = api
+        person = dict(id='jiu', name='阿旧', excerpt='阿旧', start=0, end=2,
+                      mentioned_only=False, source='manual')
+        api.patch(CHAPTER, json=dict(summary='旧摘要', source_identities=[person],
+                                     expected_basis_version=chapter['basis_version'])).raise_for_status()
+
+    with facts_task('阿旧出场。', [], prepare=prepare) as (read, _, _, _, _, receipts):
+        before = read()
+        tasks = client.get('/api/v1/film/tasks', params=dict(project_id='project')).json()['data']['items']
+        response = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='outline', basis_version=before['basis_version'],
+            followup=dict(task_id=tasks[0]['task_id'], intent='reanalyze_with_new_budget')))
+        assert response.status_code == 422 and '全文身份' in response.text, response.text
+        assert len(receipts) == 1 and read() == before

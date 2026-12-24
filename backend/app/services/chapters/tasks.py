@@ -362,6 +362,14 @@ def require_fact_sources(inputs, target, project_id, clue_project):
     if not any(valid(row) and not row.get('question') and row['category'] in ('剧情正文', '背景设定')
                for row in inputs.classifications):
         raise HTTPException(422, '请先核对剧情事实所需的内容分类')
+    if inputs.outline_only:
+        from app.services.chapters.analysis_scope import gaps
+        if not any(map(valid, inputs.prior.get('identity_reading', []))):
+            raise HTTPException(422, '请先核对本章全文身份')
+        if any(gaps(inputs.raw_text, inputs.classifications, inputs.authorized)):
+            raise HTTPException(422, '仅有片段分类，请先补齐本章内容分类')
+        if not any(valid(row) and row.get('is_fact') for row in inputs.prior.get('events', [])):
+            raise HTTPException(422, '请先核对本章剧情事实')
     identities = [*inputs.identities, *inputs.prior.get('identity_reading', [])]
     if target and target.identity_id and not any(valid(row) and row['id'] == target.identity_id for row in identities):
         raise HTTPException(422, '补查对象不属于本稿或需要复核')
