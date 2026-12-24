@@ -34,7 +34,8 @@ try {
   const image = look => look.images[0]
   const record = (look, actor_id) => send(looks + '/' + look.id + '/images/' + image(look).id + '/actor', { actor_id }, 'PUT')
   await record(work, a.id)
-  const read = async look => image((await send(looks)).find(row => row.id === look.id))
+  const read = async look => (await send(looks)).find(row => row.id === look.id)
+    .images.find(member => member.id === image(look).id)
   const snapshot = { id: a.id, name: a.name, origin: 'created' }
   assert.deepEqual((await read(work)).actual_actor, snapshot)
   assert.equal((await read(dinner)).actual_actor, null)
@@ -62,6 +63,18 @@ try {
   const c = await create('actor', a.name)
   await assert.rejects(record({ ...dinner, images: work.images }, b.id), /^AssertionError.*404/)
   const test = await upload('试妆')
+  const staged = await page.request.post(looks + '/uploads', { multipart: {
+    file: { ...file, buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 160, height: 120 } }) },
+  } })
+  assert.ok(staged.ok(), await staged.text())
+  const added = await send(looks + '/' + work.id + '/uploads', {
+    images: [{ upload_id: (await staged.json()).data, view_angle: 'BACK' }],
+  })
+  const back = { ...added, images: added.images.filter(member => member.view_angle === 'BACK') }
+  assert.equal(image(back).actual_actor, null)
+  await record(back, b.id)
+  assert.equal((await read(back)).actual_actor.id, b.id)
+  assert.deepEqual((await read(work)).actual_actor, snapshot)
   const open = async () => {
     await page.goto(origin + '/projects/' + id + '?tab=roles')
     await button('林渡').click()
@@ -83,6 +96,8 @@ try {
   await select('工装')
   await page.getByText(a.id, { exact: true }).waitFor()
   await page.getByText('实际演员 · 江涛', { exact: true }).waitFor()
+  await page.getByText(b.id, { exact: true }).waitFor()
+  await page.getByText('实际演员 · 吴凡', { exact: true }).waitFor()
   await select('晚宴')
   await button('记录实际演员').waitFor()
   assert.deepEqual((await read(work)).actual_actor, snapshot)

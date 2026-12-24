@@ -19,7 +19,8 @@ from app.services.studio.files import upload_file
 from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
 
 
-async def _character(db: TenantAsyncSession, character_id: str, *, write: bool) -> Character:
+async def require_character(db: TenantAsyncSession, character_id: str, *, write: bool) -> Character:
+    """沿角色实际项目核权，正式写入前锁定角色。"""
     role = await db.get(Character, character_id, with_for_update=write, populate_existing=write)
     if role is None or role.id != character_id:
         raise HTTPException(404, "角色不存在")
@@ -29,7 +30,7 @@ async def _character(db: TenantAsyncSession, character_id: str, *, write: bool) 
 
 async def list_looks(db: TenantAsyncSession, character_id: str) -> list[CharacterLookRead]:
     """沿角色父链核权，档案成员始终不参与套内选择。"""
-    await _character(db, character_id, write=False)
+    await require_character(db, character_id, write=False)
     rows = await db.execute(select(CharacterLook, CharacterLookImage)
         .join(CharacterLookImage, CharacterLookImage.look_id == CharacterLook.id)
         .join(FileItem, FileItem.id == CharacterLookImage.file_id)
@@ -48,19 +49,28 @@ async def list_looks(db: TenantAsyncSession, character_id: str) -> list[Characte
     return list(result.values())
 
 
+async def validated_upload(file: UploadFile) -> tuple[UploadFile, bytes]:
+    """核验上传内容，以实际格式设置后缀和媒体类型。"""
+    data = await file.read(MAX_IMAGE_BYTES + 1)
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(413, "图片不能超过 20 MB")
+    suffix, media_type = await to_thread.run_sync(image_format, data)
+    await file.seek(0)
+    file.filename = f"{Path(file.filename or 'look').stem}.{suffix}"
+    file = UploadFile(file.file, filename=file.filename, size=len(data), headers=Headers({"content-type": media_type}))
+    return file, data
+
+
 async def create_look(db: TenantAsyncSession, character_id: str, request_id: str, name: str,
                       angle: AssetViewAngle, file: UploadFile) -> CharacterLookRead:
     """锁住角色后写入所属套别、首图和使用记录。"""
     name = name.strip()
     if not name:
         raise HTTPException(422, "请输入套名")
-    await _character(db, character_id, write=False)
-    data = await file.read(MAX_IMAGE_BYTES + 1)
-    if len(data) > MAX_IMAGE_BYTES:
-        raise HTTPException(413, "图片不能超过 20 MB")
-    suffix, media_type = await to_thread.run_sync(image_format, data)
+    await require_character(db, character_id, write=False)
+    file, data = await validated_upload(file)
     fingerprint = sha256(f"{name}\0{angle.value}\0".encode() + data).hexdigest()
-    role = await _character(db, character_id, write=True)
+    role = await require_character(db, character_id, write=True)
     existing = await db.scalar(select(CharacterLook).where(
         CharacterLook.character_id == role.id, CharacterLook.request_id == request_id))
     if existing:
@@ -69,9 +79,6 @@ async def create_look(db: TenantAsyncSession, character_id: str, request_id: str
                 if saved.id == existing.id:
                     return saved
         raise HTTPException(409, "建套请求内容已变更或原套已不可用，请重新核对")
-    await file.seek(0)
-    file.filename = f"{Path(file.filename or name).stem}.{suffix}"
-    file = UploadFile(file.file, filename=file.filename, size=len(data), headers=Headers({"content-type": media_type}))
     look = CharacterLook(id=str(uuid4()), character_id=role.id, name=name, request_id=request_id, fingerprint=fingerprint)
     db.add(look)
     await db.flush()
@@ -88,7 +95,7 @@ async def create_look(db: TenantAsyncSession, character_id: str, request_id: str
 async def update_look(db: TenantAsyncSession, character_id: str, look_id: str,
                       patch: CharacterLookPatch) -> CharacterLookRead:
     """按原角色和套别锁定目标，保留未提交的说明、图片和建套依据。"""
-    await _character(db, character_id, write=True)
+    await require_character(db, character_id, write=True)
     look = await db.scalar(select(CharacterLook).where(
         CharacterLook.character_id == character_id, CharacterLook.id == look_id,
     ).with_for_update())
@@ -106,7 +113,7 @@ async def update_look(db: TenantAsyncSession, character_id: str, look_id: str,
 async def record_look_actor(db: TenantAsyncSession, character_id: str, look_id: str,
                             image_id: str, actor_id: str) -> LookImageRead:
     """逐图补记实际演员，同一请求重放保留当时姓名，不修改角色选角。"""
-    character = await _character(db, character_id, write=True)
+    character = await require_character(db, character_id, write=True)
     image = await db.scalar(select(CharacterLookImage)
         .join(CharacterLook, CharacterLookImage.look_id == CharacterLook.id)
         .join(FileItem, FileItem.id == CharacterLookImage.file_id)

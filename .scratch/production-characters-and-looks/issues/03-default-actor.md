@@ -22,3 +22,8 @@
 - 浏览器先因缺少选角入口失败，增加独立选角弹窗后修正取消按钮空格匹配。从项目角色列表重开林渡，取消换选、提交前删除候选人导致保存失败、改选吴凡、解除、重新指定江涛。四次浏览器写请求均为选角，无生成请求。重读另一角色、两份演员资料、已上传档案照成员和原文章节一致。
 - Alembic 唯一头 730de3ac51fa。空库升级通过，首轮基线 ORM 建表并经公开接口建档的合成库 stamp 69ad3f92bc11 后升级通过，三条旧角色 default_actor_id 均为空。用当前工作树 FastAPI TestClient 从 /openapi.json 读取契约再运行 pnpm --dir front run openapi:gen，舍弃未涉及模型的纯末尾空行变化。
 - pnpm --dir front run typecheck 通过。uv run pytest 的 project_cover_api、project_resource_ownership_api、project_resource_pagination_api、asset_access_api、image_source_assets_api 五组首次 2 失败，修正后 54 通过、1 跳过。uv run pylint app 仍报告原有 app/services/chapters/tasks.py 第 431 行 R0916，未改章节代码。
+
+第 03 票迁移兼容性复验（s05a-t43，基于 5d52d9b82）。仅将 730de3ac51fa 的升降级改为 batch_alter_table。
+
+- Python 3.12.7、Alembic 1.18.5、SQLite 3.45.3 下运行 `uv run --frozen pytest -q tests/test_access_migration.py tests/test_database_baseline.py`，首次 8 失败、6 通过，SQLite 直接 ALTER 外键触发 NotImplementedError。修复后同环境 `.venv/bin/python -m pytest -q tests/test_access_migration.py tests/test_database_baseline.py` 全部 14 通过，仍有两条 Alembic path_separator 弃用警告。合成 SQLite 副本从 head 降至 69ad3f92bc11 再升到 head，foreign_key_check 无异常。
+- 隔离 MySQL 8.0.39（33143，jellyfish_check_s05a43_aa73）空库依次执行 alembic upgrade 69ad3f92bc11、upgrade 730de3ac51fa、downgrade 69ad3f92bc11、upgrade head。降级后列消失，重升后两端均保留默认演员索引、演员 RESTRICT 和项目 CASCADE 外键。alembic heads 唯一头 a18ef24b1670。仅验证本次迁移，未重复浏览器或第 41 票整体验收。

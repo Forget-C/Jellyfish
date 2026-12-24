@@ -10,13 +10,16 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column("characters", sa.Column("default_actor_id", sa.String(64), nullable=True))
-    op.create_index("ix_characters_default_actor_id", "characters", ["default_actor_id"])
-    op.create_foreign_key("fk_character_default_actor", "characters", "actors",
-                          ["default_actor_id"], ["id"], ondelete="RESTRICT")
+    with op.batch_alter_table("characters") as batch:
+        batch.add_column(sa.Column("default_actor_id", sa.String(64), nullable=True))
+        batch.create_index("ix_characters_default_actor_id", ["default_actor_id"])
+        batch.create_foreign_key(
+            "fk_character_default_actor", "actors", ["default_actor_id"], ["id"], ondelete="RESTRICT",
+        )
 
 
 def downgrade():
-    op.drop_constraint("fk_character_default_actor", "characters", type_="foreignkey")
-    op.drop_index("ix_characters_default_actor_id", table_name="characters")
-    op.drop_column("characters", "default_actor_id")
+    with op.batch_alter_table("characters") as batch:
+        batch.drop_constraint("fk_character_default_actor", type_="foreignkey")
+        batch.drop_index("ix_characters_default_actor_id")
+        batch.drop_column("default_actor_id")

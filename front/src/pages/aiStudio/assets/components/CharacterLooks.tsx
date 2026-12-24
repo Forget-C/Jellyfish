@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Image, Input, Modal, Radio, Space, Spin, Tag } from 'antd'
+import { Alert, Button, Image, Input, Modal, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { StudioCharacterLooksService, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { DefaultActor } from './DefaultActor'
 import { buildFileDownloadUrl } from '../utils'
 
+import { LookUploadForm } from './LookUploadForm'
+
 const notes = [
   ['description', '造型说明'], ['hair_makeup', '妆发'], ['costume', '服装'],
   ['props', '道具与配饰'], ['requirements', '其他要求'],
 ] as const
 
-/** 定妆照单独提交，取消新建不会上传文件或改动角色设定。 */
+/** 定妆照单独提交，上传中的文件不进入正式套别。 */
 export function CharacterLooks({ projectId, characterId, characterName, views }: {
   projectId?: string
   characterId: string
@@ -25,11 +27,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views }:
   const [selectedId, setSelectedId] = useState('')
   const selected = looks?.find(item => item.id === selectedId) ?? looks?.[0]
   const [draft, setDraft] = useState<CharacterLookPatch>()
-  const [creating, setCreating] = useState(false)
-  const [name, setName] = useState('')
-  const [file, setFile] = useState<File>()
-  const [angle, setAngle] = useState<AssetViewAngle>('FRONT')
-  const [requestId, setRequestId] = useState('')
+  const [upload, setUpload] = useState<{ id: string; target?: CharacterLookRead }>()
   const [saving, setSaving] = useState(false)
   useEffect(() => {
     if (!open) return
@@ -44,34 +42,11 @@ export function CharacterLooks({ projectId, characterId, characterName, views }:
     setError('')
     if (draft) {
       setDraft(undefined)
-    } else if (creating) {
-      setCreating(false)
-      setName('')
-      setFile(undefined)
-      setAngle('FRONT')
+    } else if (upload) {
+      setUpload(undefined)
     } else {
       setOpen(false)
       setLooks(undefined)
-    }
-  }
-  const save = async () => {
-    if (!name.trim()) return setError(t('请输入套名'))
-    if (!file) return setError(t('请上传定妆照图片'))
-    setSaving(true)
-    setError('')
-    try {
-      const { data } = await StudioCharacterLooksService.createCharacterLook({
-        characterId,
-        formData: { request_id: requestId, file: file as unknown as string, name: name.trim(), view_angle: angle },
-      })
-      if (!data) throw new Error(t('结果不明，请用原请求重试'))
-      setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
-      setSelectedId(data.id)
-      cancel()
-    } catch (e) {
-      setError(apiErrorMessage(e))
-    } finally {
-      setSaving(false)
     }
   }
   const update = async () => {
@@ -101,23 +76,23 @@ export function CharacterLooks({ projectId, characterId, characterName, views }:
   }
   return <>
     <Button onClick={() => setOpen(true)}>{t('定妆照')}</Button>
-    <Modal title={<span className="break-all">{characterName} · {t(creating ? '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={cancel}
-      maskClosable={!creating && !draft} closable={!saving} keyboard={!saving}
+    <Modal title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={cancel}
+      maskClosable={!upload && !draft} closable={!saving} keyboard={!saving}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
       footer={draft ? <Space key="edit">
         <Button disabled={saving} onClick={cancel}>{t('取消编辑')}</Button>
         <Button type="primary" loading={saving} onClick={update}>{t('保存定妆照')}</Button>
-      </Space> : creating ? <Space key="create">
-        <Button disabled={saving} onClick={cancel}>{t('取消新建')}</Button>
-        <Button type="primary" loading={saving} onClick={save}>{t('保存定妆照')}</Button>
+      </Space> : upload ? <Space key="create">
+        <Button disabled={saving} onClick={cancel}>{t(upload.target ? '取消追加' : '取消新建')}</Button>
+        <Button type="primary" loading={saving} form={upload.id} htmlType="submit">{t('保存定妆照')}</Button>
       </Space> : <Space key="browse" wrap>
         <Button onClick={cancel}>{t('返回档案照')}</Button>
         {selected && <Button onClick={() => setDraft({ name: selected.name,
           ...Object.fromEntries(notes.map(([key]) => [key, selected[key]])),
         })}>{t('编辑定妆照')}</Button>}
+        {selected && <Button onClick={() => setUpload({ id: crypto.randomUUID(), target: selected })}>{t('追加图片')}</Button>}
         <Button type="primary" disabled={!looks} onClick={() => {
-          setRequestId(crypto.randomUUID())
-          setCreating(true)
+          setUpload({ id: crypto.randomUUID() })
         }}>{t('新建定妆照')}</Button>
       </Space>}>
       {error && <Alert type="error" message={error} />}
@@ -128,14 +103,12 @@ export function CharacterLooks({ projectId, characterId, characterName, views }:
           <Input.TextArea autoSize={{ minRows: 2, maxRows: 6 }} value={draft[field] ?? ''} maxLength={16000}
             disabled={saving} onChange={e => setDraft({ ...draft, [field]: e.target.value })} />
         </label>)}
-      </Space> : creating ? <Space direction="vertical" className="w-full">
-        <label>{t('套名')}<Input value={name} disabled={saving} maxLength={255} onChange={e => setName(e.target.value)} /></label>
-        <Radio.Group value={angle} disabled={saving} onChange={e => setAngle(e.target.value)}>
-          {views.map(([value, label]) => <Radio key={value} value={value}>{t(label)}</Radio>)}
-        </Radio.Group>
-        <label>{t('上传图片')}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif"
-          className="block max-w-full" disabled={saving} onChange={e => setFile(e.target.files?.[0])} /></label>
-      </Space> : !looks ? !error && <Spin /> : !selected ? t('暂无定妆照') :
+      </Space> : upload ? <LookUploadForm characterId={characterId} views={views} target={upload.target}
+        formId={upload.id} saving={saving} setSaving={setSaving} onSaved={data => {
+          setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
+          setSelectedId(data.id)
+          setUpload(undefined)
+        }} /> : !looks ? !error && <Spin /> : !selected ? t('暂无定妆照') :
         <section className="mb-3">
           <div className="mb-3 flex flex-wrap gap-2">
             {looks.map(look => <Button key={look.id} autoInsertSpace={false} aria-pressed={look.id === selected.id}
