@@ -140,6 +140,15 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
   rows.push(...references)
   // 特征只引用事件内原词。仅当出处唯一时，才用同处状态核对具体阶段。
   for (const event of actual) {
+    // 未分配给参与者的特征仍属于本次事件。重词时只回到事件，不猜具体位置。
+    for (const feature of event.features ?? []) {
+      const parts = event.excerpt.split(feature.detail)
+      const start = event.start + Array.from(parts[0]).length
+      const evidence = parts.length === 2 && feature.detail !== event.excerpt
+        ? [{ start, end: start + Array.from(feature.detail).length, excerpt: feature.detail }] : []
+      rows.push({ subject: event, evidence, pending: true, label: uiText('特征所指未定'),
+        reason: [uiText(feature.kind), feature.detail, uiText(feature.duration), event.action].join(' · ') })
+    }
     const people = event.participants.flatMap(person => {
       if (!person.identity_id || !valid(person) || person.reference_issue
         || person.start < event.start || person.end > event.end) return []
