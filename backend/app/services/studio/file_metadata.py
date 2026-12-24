@@ -168,8 +168,10 @@ class SqlAlchemyFileMetadataRepository:
                 raise
             raise FileConflict(error.detail) from error
         usage = select(FileUsage.id).where(FileUsage.file_id == record.id)
+        if ignored_usage_ids:
+            usage = usage.where(FileUsage.id.not_in(ignored_usage_ids))
         if project_id is not None:
-            usage = usage.where(FileUsage.project_id == project_id, FileUsage.id.not_in(ignored_usage_ids))
+            usage = usage.where(FileUsage.project_id == project_id)
         if record.storage_key.startswith(CANVAS_MCP_UPLOAD_PREFIX):
             upload_origin = select(FileItem.id).where(
                 FileItem.id == FileUsage.file_id, mcp_upload_origin(FileUsage.source_ref),
@@ -252,3 +254,29 @@ class SqlAlchemyFileMetadataRepository:
         return bool(await self._db.scalar(select(select(Task.id).where(
             Task.id == task_id, Task.status.in_(["queued", "running"]),
         ).exists())))
+
+
+async def file_ownership_summary(
+    db: TenantAsyncSession, file_id: str, usages: list[FileUsageRecord],
+) -> tuple[dict[str, str], int | None]:
+    """只投影详情已获准的归属。仅普通上传可沿用完整引用保护核清零使用。"""
+    ids = {row.project_id for row in usages if row.project_id}
+    projects = dict((await db.execute(
+        select(Project.id, Project.name).where(Project.id.in_(ids)).order_by(Project.id),
+    )).all()) if ids else {}
+    if not db.access.principal.membership.is_tenant_admin or not projects:
+        return projects, None
+    if any(row.usage_kind != "upload" or not row.project_id or row.source_ref for row in usages):
+        return projects, None
+    metadata = SqlAlchemyFileMetadataRepository(db)
+    record = await metadata.get(file_id)
+    if not record or record.deleted_at or record.delete_requested_at:
+        return projects, None
+    for relation in (TaskInput, TaskOutput):
+        if await db.scalar(select(relation.task_id).where(relation.file_id == file_id).limit(1)):
+            return projects, None
+    try:
+        await metadata.require_unreferenced(record, ignored_usage_ids=tuple(row.id for row in usages))
+    except FileConflict:
+        return projects, None
+    return projects, 0

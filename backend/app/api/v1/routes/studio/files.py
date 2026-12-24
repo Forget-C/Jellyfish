@@ -19,6 +19,7 @@ from app.models.types import FileType
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate, FileUsageRead
 from app.services.studio.file_access import require_file_project
+from app.services.studio.file_metadata import file_ownership_summary
 from app.services.studio.files import build_file_service
 router = APIRouter()
 
@@ -188,7 +189,9 @@ async def get_file_detail(
         view, usages = await build_file_service(db).get_file(file_id)
     except FileNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
+    projects, usage_count = await file_ownership_summary(db, view.id, usages)
     return success_response(FileDetailRead(
+        projects=projects, usage_count=usage_count,
         **asdict(view), usages=[FileUsageRead.model_validate(usage) for usage in usages],
     ))
 
