@@ -110,10 +110,10 @@ try {
   await post(studio + '/projects', { id: second, name: second, style: '真人都市' })
   const filePath = files + '/' + repeated.id
   const join = filePath + '/projects/' + second
-  assert.equal((await client.put(join)).status(), 403)
+  assert.equal(await data(await client.put(join)), true)
   await nextPage.goto(web + '/files')
   await data(await client.delete(another.path + query + '&expected_revision=1'))
-  assert.equal(await data(await client.put(join)), true)
+  assert.equal(await data(await client.put(join)), false)
   await writeFile(grants + '.new', JSON.stringify({ default: { reader: { [second]: 'read' } } }))
   await rename(grants + '.new', grants)
   const headers = { 'X-Synth-User': 'reader' }

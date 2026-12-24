@@ -3,19 +3,23 @@
 from collections import defaultdict
 from datetime import UTC
 
-from sqlalchemy import or_, select, union_all
+from fastapi import HTTPException
+from pydantic import ValidationError
+from sqlalchemy import and_, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.generation_canvas import CanvasResultSet, CanvasRunNode, GenerationCanvas
-from app.models.studio import FileItem
+from app.models.studio import Chapter, FileItem
 from app.models.studio_file_usages import FileUsage
 from app.models.task import Task
 from app.models.types import FileType
 from app.schemas.canvas_files import CanvasFilePage, CanvasFileRead, CanvasFileSource, CanvasFileUsage, CanvasFileUsageFilter
 from app.schemas.common import Pagination
+from app.schemas.studio.files import FileCanvasLocation
 from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.generation_canvas.file_usage import current_file_usage
-from app.services.generation_canvas.store import CanvasStore
+from app.services.generation_canvas.store import CanvasStore, free_canvas_scope
+from app.services.studio.project_access import allows_chapter
 from app.services.studio.file_access import file_condition
 from app.services.studio.file_scope import FREE_CANVAS_MCP, project_private_file_ids
 from app.services.studio.files import thumbnail_url
@@ -131,3 +135,35 @@ async def list_canvas_files(db: AsyncSession, project_id: str, canvas_id: str, *
     return CanvasFilePage(items=items, sources=sorted(sources.values(), key=lambda source: (source.name, source.card_id)),
                           pagination=Pagination(page=page, page_size=page_size, total=len(filtered),
                                                 max_page=max(1, (len(filtered) + page_size - 1) // page_size)))
+
+
+async def canvas_locations(db, file_id: str, projects: dict[str, str]) -> list[FileCanvasLocation] | None:
+    """只在已获准的范围内重算卡片用途。旧文档无法核实时保留未知状态。"""
+    query = select(GenerationCanvas).where(or_(
+        and_(GenerationCanvas.kind == 'scene', GenerationCanvas.project_id.in_(projects)),
+        and_(GenerationCanvas.kind == 'free', GenerationCanvas.project_id.is_(None), *free_canvas_scope(db)),
+    )).order_by(GenerationCanvas.id)
+    locations = []
+    for canvas in await db.scalars(query):
+        source = canvas.document.get('fixed_source') or {}
+        chapter = None
+        if canvas.project_id and source.get('chapter_id'):
+            chapter = await db.get(Chapter, source['chapter_id'])
+            if not chapter or chapter.project_id != canvas.project_id or not await allows_chapter(db, chapter, 'read'):
+                continue
+        try:
+            usage = await current_file_usage(db, canvas, {file_id})
+        except (HTTPException, ValidationError):
+            return None
+        if not usage.get(file_id):
+            continue
+        cards = {card['id']: card for card in canvas.document['cards']}
+        for card_id, reasons in usage[file_id].items():
+            for reason in sorted(reasons):
+                locations.append(FileCanvasLocation(
+                    project_id=canvas.project_id, chapter_id=chapter.id if chapter else None,
+                    chapter_title=chapter.title if chapter else None, canvas_id=canvas.id,
+                    canvas_name=canvas.document['name'], card_id=card_id,
+                    card_name=_source_view(canvas, card_id, cards).name, kind=reason,
+                ))
+    return locations

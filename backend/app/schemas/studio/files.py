@@ -6,6 +6,8 @@ from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.canvas_files import CanvasFileUsageReason
+
 
 class FileTypeEnum(str, Enum):
     image = "image"
@@ -68,11 +70,25 @@ class FileRead(FileBase):
     deleted: bool = False
 
 
+class FileCanvasLocation(BaseModel):
+    """一张可读画布上一张卡的一个实际用途。"""
+
+    project_id: str | None
+    chapter_id: str | None
+    chapter_title: str | None
+    canvas_id: str
+    canvas_name: str
+    card_id: str
+    card_name: str
+    kind: CanvasFileUsageReason
+
+
 class FileDetailRead(FileRead):
     """含 file_usages 列表（详情接口）。"""
 
     model_config = ConfigDict(from_attributes=True)
 
+    canvas_locations: list[FileCanvasLocation] | None = None
     generation_task_id: str | None = Field(None, description="可回看的项目生成任务 ID")
     projects: dict[str, str] = Field(default_factory=dict, description="可见项目归属，按项目 ID 映射名称")
     usage_count: int | None = Field(None, description="已核清的实际使用处数，未知或受限时为空")
