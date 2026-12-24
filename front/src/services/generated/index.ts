@@ -68,6 +68,7 @@ export type { ApiResponse_CrossSceneOverview_ } from './models/ApiResponse_Cross
 export type { ApiResponse_CurrentUser_ } from './models/ApiResponse_CurrentUser_';
 export type { ApiResponse_dict_ } from './models/ApiResponse_dict_';
 export type { ApiResponse_dict_str__Any__ } from './models/ApiResponse_dict_str__Any__';
+export type { ApiResponse_dict_str__str__ } from './models/ApiResponse_dict_str__str__';
 export type { ApiResponse_DirectRelations_ } from './models/ApiResponse_DirectRelations_';
 export type { ApiResponse_DivisionAnalysisDetail_ } from './models/ApiResponse_DivisionAnalysisDetail_';
 export type { ApiResponse_DivisionHistoryPage_ } from './models/ApiResponse_DivisionHistoryPage_';
