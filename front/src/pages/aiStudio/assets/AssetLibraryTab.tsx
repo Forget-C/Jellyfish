@@ -1,3 +1,4 @@
+import { useCastRemoval } from './useCastRemoval'
 import { useUiText } from '../../../uiText'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Empty, Input, Modal, Skeleton, message, type InputRef } from 'antd'
@@ -65,6 +66,7 @@ export function AssetLibraryTab({ assetType, active }: { assetType: LibraryAsset
   const [createOpen, setCreateOpen] = useState(false)
   const [createSeed, setCreateSeed] = useState<CreateSeed>()
   const [deleteTarget, setDeleteTarget] = useState<LibraryAsset>()
+  const removal = useCastRemoval(assetType, deleteTarget)
   const [deleting, setDeleting] = useState(false)
   const [deleteFailed, setDeleteFailed] = useState(false)
   const [deleteError, setDeleteError] = useState('')
@@ -226,12 +228,12 @@ export function AssetLibraryTab({ assetType, active }: { assetType: LibraryAsset
   }
 
   const deleteAsset = async () => {
-    if (!deleteTarget || deleteInFlight.current) return
+    if (removal.blocked || !deleteTarget || deleteInFlight.current) return
     deleteInFlight.current = true
     setDeleting(true)
     setDeleteFailed(false)
     try {
-      await StudioEntitiesApi.remove(assetType, deleteTarget.id)
+      await StudioEntitiesApi.remove(assetType, deleteTarget.id, removal.review)
       setResult(previous => previous?.assets.some(asset => asset.id === deleteTarget.id) ? {
         ...previous,
         assets: previous.assets.filter(asset => asset.id !== deleteTarget.id),
@@ -294,10 +296,11 @@ export function AssetLibraryTab({ assetType, active }: { assetType: LibraryAsset
     <ResourceEditorDrawer key={assetType} open={createOpen} kind={assetType} seed={createSeed}
       onClose={closeCreate} onSaved={async () => { refreshCreated() }} />
     <Modal title={deleteTarget ? uiText("删除{{label}}「{{name}}」？", { label, name: deleteTarget.name }) : undefined} open={Boolean(deleteTarget)} className="asset-library-delete"
-      okText={uiText("删除")} cancelText={uiText("取消")} okButtonProps={{ danger: true }} confirmLoading={deleting}
+      okText={uiText("删除")} cancelText={uiText("取消")} okButtonProps={{ danger: true, disabled: removal.blocked }} confirmLoading={deleting}
       cancelButtonProps={{ disabled: deleting }} closable={!deleting} keyboard={!deleting} maskClosable={!deleting}
       onCancel={() => { if (!deleteInFlight.current) setDeleteTarget(undefined) }} onOk={() => void deleteAsset()}>
       <p>{uiText("删除后无法恢复。已关联的资产仍受现有引用限制。")}</p>
+      {removal.details}
       {deleteFailed && <Alert type="error" message={deleteError || uiText("删除{{label}}失败，请重试", { label })} />}
     </Modal>
   </>

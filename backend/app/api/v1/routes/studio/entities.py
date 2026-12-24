@@ -14,7 +14,7 @@ from app.schemas.studio.entity_existence import (
     EntityNameExistenceCheckRequest,
     EntityNameExistenceCheckResponse,
 )
-from app.schemas.studio.cast import ActorCreate, ActorUpdate, CharacterCreate, CharacterUpdate
+from app.schemas.studio.cast import ActorCreate, ActorUpdate, CastRemoval, CharacterCreate, CharacterUpdate
 from app.schemas.studio.profile_images import ProfileImageChoice, ReviewedProfileImage
 from app.schemas.studio.assets import CharacterImageRead
 from app.schemas.studio.image_sources import ImageSourceRequest
@@ -204,10 +204,22 @@ async def update_entity(
     return success_response(payload)
 
 
+@router.get("/{entity_type}/{entity_id}/removal", operation_id="inspect_cast_removal")
+async def inspect_cast_removal(
+    entity_type: Literal["actor", "character"], entity_id: str,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CastRemoval]:
+    """确认前核对演员或角色的删除范围。"""
+    from app.services.studio.cast_removal import inspect_removal
+    return success_response(await inspect_removal(db, entity_type, entity_id))
+
+
 @router.delete("/{entity_type}/{entity_id}", response_model=ApiResponse[None], responses={409: {"model": ApiResponse[None], "description": "来源仍被长期参考使用，请先更换或解除参考"}}, summary="统一删除实体")
-async def delete_entity(entity_type: str, entity_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[None]:
+async def delete_entity(
+    entity_type: str, entity_id: str, review: str | None = Query(None, pattern="^[a-f0-9]{64}$"),
+    db: AsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[None]:
     service = StudioEntitiesService(db)
-    await service.delete_entity(entity_type=entity_type, entity_id=entity_id)
+    await service.delete_entity(entity_type=entity_type, entity_id=entity_id, review=review)
     return empty_response()
 
 

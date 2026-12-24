@@ -5,6 +5,7 @@
 import type { ActorCreate } from '../models/ActorCreate';
 import type { ActorUpdate } from '../models/ActorUpdate';
 import type { AdoptReferenceMainRequest } from '../models/AdoptReferenceMainRequest';
+import type { ApiResponse_CastRemoval_ } from '../models/ApiResponse_CastRemoval_';
 import type { ApiResponse_CharacterImageRead_ } from '../models/ApiResponse_CharacterImageRead_';
 import type { ApiResponse_dict_str__Any__ } from '../models/ApiResponse_dict_str__Any__';
 import type { ApiResponse_EntityNameExistenceCheckResponse_ } from '../models/ApiResponse_EntityNameExistenceCheckResponse_';
@@ -375,9 +376,11 @@ export class StudioEntitiesService {
     public static deleteEntityApiV1StudioEntitiesEntityTypeEntityIdDelete({
         entityType,
         entityId,
+        review,
     }: {
         entityType: string,
         entityId: string,
+        review?: (string | null),
     }): CancelablePromise<ApiResponse_NoneType_> {
         return __request(OpenAPI, {
             method: 'DELETE',
@@ -386,8 +389,36 @@ export class StudioEntitiesService {
                 'entity_type': entityType,
                 'entity_id': entityId,
             },
+            query: {
+                'review': review,
+            },
             errors: {
                 409: `来源仍被长期参考使用，请先更换或解除参考`,
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Inspect Cast Removal
+     * 确认前核对演员或角色的删除范围。
+     * @returns ApiResponse_CastRemoval_ Successful Response
+     * @throws ApiError
+     */
+    public static inspectCastRemoval({
+        entityType,
+        entityId,
+    }: {
+        entityType: 'actor' | 'character',
+        entityId: string,
+    }): CancelablePromise<ApiResponse_CastRemoval_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/entities/{entity_type}/{entity_id}/removal',
+            path: {
+                'entity_type': entityType,
+                'entity_id': entityId,
+            },
+            errors: {
                 422: `Validation Error`,
             },
         });

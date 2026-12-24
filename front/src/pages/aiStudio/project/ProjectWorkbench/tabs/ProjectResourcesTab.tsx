@@ -1,3 +1,4 @@
+import { useCastRemoval } from '../../../assets/useCastRemoval'
 import { useUiText } from '../../../../../uiText'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Checkbox, Dropdown, Empty, Input, Modal, Popover, Radio, Space, Spin, message } from 'antd'
@@ -98,6 +99,7 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
   const [failed, setFailed] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Resource>()
+  const removal = useCastRemoval(kind, deleteTarget)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
   const deletePending = useRef(false)
@@ -213,12 +215,12 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
   }
   const goToLibrary = () => navigate(kind === 'actor' ? '/assets' : `/assets?tab=${kind}`)
   const confirmDelete = async () => {
-    if (!deleteTarget || deletePending.current) return
+    if (removal.blocked || !deleteTarget || deletePending.current) return
     deletePending.current = true
     setDeleting(true)
     setDeleteError('')
     try {
-      await StudioEntitiesApi.remove(kind, deleteTarget.id)
+      await StudioEntitiesApi.remove(kind, deleteTarget.id, removal.review)
       const cached = resultCache.get(storageKey)
       if (cached) {
         const items = cached.items.filter(item => item.id !== deleteTarget.id)
@@ -297,13 +299,14 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
     </div>
     <ResourceEditorDrawer open={createOpen} kind={kind} projectId={projectId} seed={seed}
       onClose={() => { setCreateOpen(false); setSeed(undefined) }} onSaved={resource => onCreated(resource.id)} />
-    <Modal className="project-resource-dialog" title={deleteTarget ? `${role ? '删除角色' : '删除项目对象'}「${deleteTarget.name}」？` : undefined}
+    <Modal className="project-resource-dialog" title={deleteTarget ? uiText("{{action}}「{{name}}」？", { action: role ? uiText("删除角色") : uiText("删除项目对象"), name: deleteTarget.name }) : undefined}
       open={!!deleteTarget} onCancel={() => { if (!deletePending.current) setDeleteTarget(undefined) }}
       onOk={() => void confirmDelete()} okText={role ? uiText("删除角色") : uiText("删除项目对象")} cancelText={uiText("取消")}
-      confirmLoading={deleting} okButtonProps={{ danger: true, disabled: deleting }} cancelButtonProps={{ disabled: deleting }}
+      confirmLoading={deleting} okButtonProps={{ danger: true, disabled: deleting || removal.blocked }} cancelButtonProps={{ disabled: deleting }}
       closable={!deleting} keyboard={!deleting} maskClosable={!deleting} focusTriggerAfterClose={false}
       afterClose={() => (deleteTrigger.current?.isConnected ? deleteTrigger.current : createTrigger.current)?.focus({ preventScroll: true })}>
       <p>{role ? uiText("删除角色将移除该项目角色配置，不会删除曾作为参考的资产。") : uiText("删除此项目对象及其图片关联，已入库的独立副本继续保留。")}</p>
+      {removal.details}
       {deleteError && <Alert type="error" showIcon message={deleteError} />}
     </Modal>
   </>

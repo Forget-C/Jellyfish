@@ -304,27 +304,22 @@ async def delete_entity(
     *,
     entity_type: str,
     entity_id: str,
+    review: str | None = None,
 ) -> None:
     entity_type = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type)
     obj = await db.get(spec.model, entity_id, with_for_update=True, populate_existing=True)
     if obj is None:
         return
+    if obj.id != entity_id:
+        raise HTTPException(404, "对象不存在")
     await require_asset_scope(db, obj.project_id, "delete")
-    if entity_type == "character":
-        from app.models.character_looks import BorrowedLookImage, CharacterLook
-        if await db.scalar(select(BorrowedLookImage.image_id).where(
-            BorrowedLookImage.character_id == obj.id,
-        ).limit(1).with_for_update()) is not None:
-            raise HTTPException(409, "请先解除角色借用的定妆图片")
-        if await db.scalar(select(CharacterLook.id).where(CharacterLook.character_id == obj.id).limit(1)):
-            raise HTTPException(409, "请先处理角色的定妆照")
-    if entity_type == "actor" and obj.project_id is not None:
-        casting = select(Character.id).where(Character.default_actor_id == obj.id).limit(1).with_for_update()
-        if await db.scalar(casting) is not None:
-            raise HTTPException(409, "演员仍是角色的默认演员，请先换选或解除选角")
-    from app.services.studio.resource_references import require_no_saved_references
-    await require_no_saved_references(db, {"source_kind": entity_type, "source_id": obj.id}, label=f"来源对象「{obj.name}」")
+    if entity_type in {"character", "actor"}:
+        from app.services.studio.cast_removal import check_removal
+        await check_removal(db, entity_type, obj, review)
+    else:
+        from app.services.studio.resource_references import require_no_saved_references
+        await require_no_saved_references(db, {"source_kind": entity_type, "source_id": obj.id}, label=f"来源对象「{obj.name}」")
     if obj.project_id is None:
         # 删除独立副本后，原项目对象可再次明确入库。
         for kind in (("actor", "character") if entity_type == "actor" else (entity_type,)):
