@@ -751,6 +751,7 @@
   "原文已变，请核对出处": "Source changed. Check this mention.",
   "核对移除影响": "Review removal impact",
   "确认移除": "Confirm removal",
+  "移除归属的项目": "Project to remove this file from",
   "从项目移除": "Remove from project",
   "保留原件和其他项目的使用。移除后，你可能失去对原件的访问权限。": "The original and its uses in other projects will remain. You may lose access to the original.",
   "本项目仍有使用或保护尚未核清。请查看使用位置，处理后重试。": "This project still uses the file or protection checks are incomplete. Review its uses before trying again.",
