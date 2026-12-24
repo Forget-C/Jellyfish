@@ -7,7 +7,7 @@ from langchain_core.tools import tool
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.source_analysis import AnalysisResult, ContextFeature, LocatedEvent, StateEvidence
-from app.core.story_relations import Endpoint
+from app.core.story_relations import Endpoint, relations as relation_catalog
 from app.models.task import Task
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.event_causes import check_causes, locate_causes
@@ -348,6 +348,41 @@ def read_facts(llm, inputs):
     return result
 
 
+def _returned_needs(inputs, batch):
+    """只定位获准的退回项，不把失败候选当作事实或采用依据。"""
+    catalog = relation_catalog()
+    known = {identity['id'] for identity in inputs.identities}
+    target = inputs.fact_target
+    for group in ('events', 'relations'):
+        for row in batch.get(group, []):
+            if not isinstance(row, dict):
+                continue
+            try:
+                anchor = Anchor(start=row.get('start'), excerpt=row.get('excerpt'))
+                span = anchor.locate(inputs.raw_text)
+            except ValueError:
+                continue
+            if not fact_source(inputs, span):
+                continue
+            if target and target.span and not covered(span, [(target.span.start, target.span.end)]):
+                continue
+            if group == 'events':
+                if target and target.identity_id:
+                    actors = row.get('participants')
+                    if not isinstance(actors, list) or not any(
+                            isinstance(p, dict) and p.get('identity_id') == target.identity_id for p in actors):
+                        continue
+                if 'transfer' in row:
+                    yield (anchor.start, anchor.excerpt, 'transfer', None), '核对退回的交接结果'
+            elif isinstance(code := row.get('code'), str) and code in catalog:
+                if target and target.identity_id and target.identity_id not in (row.get('source'), row.get('target')):
+                    continue
+                item = row.get('source' if row.get('reverse') else 'target')
+                if not isinstance(item, str) or item not in known or catalog[code].symmetric:
+                    item = None
+                yield (anchor.start, anchor.excerpt, code, item), f'核对退回的{catalog[code].forward}关系'
+
+
 class FactBatches:
     """每次按同一份原文重新核对累计候选。未完成的批次不得改写此前进度。"""
     correcting = False
@@ -355,6 +390,7 @@ class FactBatches:
     def __init__(self, inputs):
         self.inputs = inputs
         self.body = {}
+        self.returned = {}
         self.result = None
         self.rejected = None
 
@@ -396,14 +432,34 @@ class FactBatches:
         for rows in combined.values():
             if all(isinstance(row, dict) and isinstance(row.get('start'), int) for row in rows):
                 rows.sort(key=lambda row: row['start'])
-        result = _verify(self.inputs, combined)
+        try:
+            result = self._check(combined)
+        except DirectingOutputError as error:
+            for key, need in _returned_needs(self.inputs, batch):
+                self.returned[key] = need, str(error)
+            raise
         self.body, self.result = combined, result
         self.rejected = None
         return result
 
+    def _check(self, body):
+        """保留独立成果，不能通过退回后只报普通行动消除交接或关系疑问。"""
+        result = _verify(self.inputs, body)
+        stage = result.stages[0]
+        delivered = {(event.start, event.excerpt, 'transfer', None) for event in result.events if event.transfer}
+        delivered.update((row['start'], row['excerpt'], row['code'], target)
+                         for row in result.relations for target in (None, row['target']))
+        for key, (need, reason) in self.returned.items():
+            if key not in delivered:
+                start, excerpt, _, _ = key
+                stage['questions'].append(dict(start=start, excerpt=excerpt, need=need))
+                stage['complete'] = False
+                result.correction_stop = reason
+        return result
+
     def verify_replacement(self, events, relations):
         """先核对完整修订，失败保留工具已确认的原批次。"""
-        return _verify(self.inputs, dict(self.body, events=events, relations=relations))
+        return self._check(dict(self.body, events=events, relations=relations))
 
     def partial(self, reason):
         """末批失败时只接纳与完整原句一致且无其他依赖的现场动作。"""

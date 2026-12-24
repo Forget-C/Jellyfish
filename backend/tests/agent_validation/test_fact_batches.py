@@ -171,3 +171,49 @@ def test_large_fact_delivery(delivery):
             replies.append((json.dumps(dict(events=rows)), 'length'))
             assert analyze('story_facts')['status'] == 'failed'
             assert read()['understanding'] == saved['understanding']
+
+
+def test_rejected_transfer_cannot_be_erased_by_a_plain_action():
+    with facts_task('阿旧递出书。灯亮。') as (read, analyze, event, batch, replies, receipts):
+        batch(event('灯亮'))
+        batch(dict(event('递出书'), transfer=dict(giver=0)))
+        replies.append((json.dumps(dict(events=[event('递出书')])), 'stop'))
+        task = analyze('story_facts')
+        assert task['status'] == 'succeeded', task
+        issue = json.loads(receipts[-1]['request']['messages'][-1]['content'])['issue']
+        result = task['result']
+        assert not result['goal']['complete']
+        assert result['stages'][0]['questions'] == [dict(start=2, excerpt='递出书', need='核对退回的交接结果')]
+        assert result['correction_stop'] == issue
+        assert [row['action'] for row in read()['understanding']['events']] == ['递出书', '灯亮']
+
+
+def test_rejected_ownership_cannot_be_relabelled_as_custody():
+    from app.services.chapters.story_analysis import FactBatches
+    from .test_chapter_relations import chapter, LINK
+
+    batches = FactBatches(chapter())
+    with pytest.raises(ValueError):
+        batches.submit(json.dumps(dict(relations=[dict(LINK, source='unresolved')])))
+    result = batches.submit(json.dumps(dict(relations=[dict(LINK, code='keeps')])))
+    assert not result.stages[0]['complete']
+    assert result.stages[0]['questions'] == [dict(start=0, excerpt='林渡拥有铜表。', need='核对退回的拥有关系')]
+    repaired = batches.submit(json.dumps(dict(relations=[LINK])))
+    assert not repaired.stages[0]['questions']
+    assert repaired.stages[0]['pending_review'] == [1]
+
+
+def test_same_sentence_other_item_does_not_resolve_failed_ownership():
+    from app.services.chapters.story_analysis import FactBatches
+    from .test_chapter_relations import chapter, LINK
+
+    text = '林渡拥有铜表，另有一支笔。'
+    basis = chapter(text)
+    basis.identities.append(dict(id='pen', name='笔', start=text.index('笔'), end=text.index('笔') + 1,
+                                 excerpt='笔', attributes=dict(kind='object')))
+    batches = FactBatches(basis)
+    failed = dict(LINK, excerpt=text, source='unresolved')
+    with pytest.raises(ValueError):
+        batches.submit(json.dumps(dict(relations=[failed])))
+    result = batches.submit(json.dumps(dict(relations=[dict(LINK, excerpt=text, target='pen')])))
+    assert result.stages[0]['questions'] == [dict(start=0, excerpt=text, need='核对退回的拥有关系')]
