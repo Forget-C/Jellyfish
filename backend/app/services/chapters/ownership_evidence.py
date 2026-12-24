@@ -27,6 +27,14 @@ def _canonical(row):
     return dict(row, basis=row.get('basis', 'story'))
 
 
+def same_ownership_scope(left, right):
+    """反证按双方、时间和限定比较。无明确时段时只关联同一句的判断。"""
+    if any(left.get(key) != right.get(key) for key in ('code', 'source', 'target', 'scope', 'restriction', 'period')):
+        return False
+    return (left.get('on_date') is not None
+            or (left['start'], left['end']) == (right['start'], right['end']))
+
+
 def restore_owner(batches, reply):
     """仅替换本批同一事件中被明确否定的单一候选。补交后重跑全部核验。"""
     result = batches.result
@@ -81,6 +89,20 @@ def restore_owner(batches, reply):
     return result
 
 
+def _with_counters(row, detail, evidence):
+    counters = []
+    for claim, basis in evidence:
+        if same_ownership_scope(row, claim):
+            for span in basis['counter']:
+                if span not in counters:
+                    counters.append(span)
+    if not counters:
+        return detail
+    if detail['kind'] == '客观归属':
+        return dict(kind='待辨', reason='同一归属仍有反证，需核对适用范围', counter=counters)
+    return dict(detail, counter=counters)
+
+
 def review_candidates(inputs, result, reply):
     """只有独立定位的同一判断有直接支持且无反证时才能解除暂缓。"""
     stage = result.stages[0]
@@ -109,6 +131,8 @@ def review_candidates(inputs, result, reply):
             continue
         matches = [basis for claim, basis in evidence if _canonical(claim) == _canonical(row)]
         detail = matches[0] if len(matches) == 1 else dict(kind='待辨', reason='缺少唯一对应的归属依据')
+        # 新增合读出处不能让同一判断绕过后文反证。正向支持仍须逐项精确匹配。
+        detail = _with_counters(row, detail, evidence)
         adopted = detail['kind'] == '客观归属' and not detail.get('counter')
         if adopted:
             row.pop('pending_review')
