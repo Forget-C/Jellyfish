@@ -1464,11 +1464,15 @@ async def lifespan(_app):
                 from PIL import Image
 
                 assert request.method == 'POST' and request.url.host == 'fixture.test'
-                control['media_calls'].append({'path': request.url.path, 'body': json.loads(request.content)})
+                payload = json.loads(request.content)
+                control['media_calls'].append({'path': request.url.path, 'body': payload})
+                if control['media_fail_next']:
+                    control['media_fail_next'] = False
+                    return httpx.Response(400, json={'error': {'message': 'controlled image failure'}})
                 while control['media_hold']:
                     await asyncio.sleep(.02)
                 result = BytesIO()
-                look = '雪夜' in json.loads(request.content).get('prompt', '')
+                look = '雪夜' in payload.get('prompt', '')
                 Image.new('RGB', (72 if look else 64, 96), 'navy' if look else 'teal').save(result, 'PNG')
                 return httpx.Response(200, json={'data': [{'b64_json': b64encode(result.getvalue()).decode()}]})
             if storyboard_video_fixture and request.method == 'POST':
