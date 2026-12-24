@@ -19,6 +19,7 @@ import type { ConfirmLookUploads } from '../models/ConfirmLookUploads';
 import type { DeriveLook } from '../models/DeriveLook';
 import type { GenerateLook } from '../models/GenerateLook';
 import type { LookActorChoice } from '../models/LookActorChoice';
+import type { LookRemoval } from '../models/LookRemoval';
 import type { LookUploadBatch } from '../models/LookUploadBatch';
 import type { PrepareLook } from '../models/PrepareLook';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -118,6 +119,35 @@ export class StudioCharacterLooksService {
             url: '/api/v1/studio/entities/character/{character_id}/looks/borrowed',
             path: {
                 'character_id': characterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Replace Borrowed
+     * 用另一张明确图片替换当前角色的指定借用，失败时保留原引用。
+     * @returns ApiResponse_bool_ Successful Response
+     * @throws ApiError
+     */
+    public static replaceBorrowedLookImage({
+        characterId,
+        imageId,
+        requestBody,
+    }: {
+        characterId: string,
+        imageId: string,
+        requestBody: BorrowLookImage,
+    }): CancelablePromise<ApiResponse_bool_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/borrowed/{image_id}',
+            path: {
+                'character_id': characterId,
+                'image_id': imageId,
             },
             body: requestBody,
             mediaType: 'application/json',
@@ -482,6 +512,35 @@ export class StudioCharacterLooksService {
                 'character_id': characterId,
                 'look_id': lookId,
                 'image_id': imageId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Remove Set
+     * 核对确认时的范围，移除整套并保留原件。
+     * @returns ApiResponse_bool_ Successful Response
+     * @throws ApiError
+     */
+    public static removeCharacterLook({
+        characterId,
+        lookId,
+        requestBody,
+    }: {
+        characterId: string,
+        lookId: string,
+        requestBody: LookRemoval,
+    }): CancelablePromise<ApiResponse_bool_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/remove',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
             },
             body: requestBody,
             mediaType: 'application/json',
