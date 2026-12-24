@@ -168,7 +168,10 @@ async def create_entity(
         link_project_id = data.get("project_id")
         link_chapter_id = data.pop("chapter_id", None)
 
-    if link_project_id is not None and await db.get(Project, link_project_id) is None:
+    # 带引用创建时先锁项目再锁原件，避免写入项目外键与移除归属互相等待。
+    if link_project_id is not None and await db.get(
+        Project, link_project_id, with_for_update=bool(data.get("references")),
+    ) is None:
         raise HTTPException(status_code=400, detail=entity_not_found("Project"))
     await require_asset_scope(db, link_project_id, "create")
     duplicate = await db.scalar(select(spec.model.id).where(
