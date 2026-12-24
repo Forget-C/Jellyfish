@@ -13,7 +13,9 @@ import {
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
 import { StudioProjectsService } from '../../../services/generated'
-import type { ProjectRead } from '../../../services/generated'
+import { useIdentityStore } from '../../../store/useCurrentUser'
+import { removeWorkDraft, workDraftKeys, workDraftPrefix } from '../../../store/workDraft'
+import type { CurrentUser, ProjectRead } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { projectStyleLabel } from './ProjectVisualStyleAndStyleFields'
 import { ProjectCover } from './ProjectCover'
@@ -29,7 +31,7 @@ type FilterTab = keyof typeof filters
 type SortKey = 'updatedAt' | 'name' | 'chapters'
 const projectOrder = { updatedAt: 'updated_at', name: 'name', chapters: 'chapter_count' } as const
 const desktopToolbar = '(min-width: 1024px)'
-type ProjectView = Pick<ProjectRead, 'id' | 'name' | 'cover_file_id' | 'facts'> & {
+type ProjectView = Pick<ProjectRead, 'id' | 'name' | 'cover_file_id' | 'facts' | 'draft_instance_id'> & {
   style?: string
   updatedAt: string
 }
@@ -47,12 +49,22 @@ const toUIProject = (p: ProjectRead): ProjectView => {
 
   return {
     id: p.id,
+    draft_instance_id: p.draft_instance_id,
     name: p.name,
     facts: p.facts,
     cover_file_id: p.cover_file_id,
     style: p.style?.trim() || undefined,
     updatedAt,
   }
+}
+
+// 仅在本人明确删除成功后清理关闭标记。独立手写输入不随项目列表变化清除。
+function clearClosedMarkers(project: ProjectView, owner: CurrentUser | null) {
+  if (!owner || owner !== useIdentityStore.getState().user) return
+  try {
+    const prefix = workDraftPrefix('chapter', owner, project.id, project.draft_instance_id)
+    for (const key of workDraftKeys(prefix + 'closed:')) removeWorkDraft(key)
+  } catch { /* 存储不可用不改变服务器已确认的删除结果。 */ }
 }
 
 function ProjectLobby() {
@@ -87,7 +99,7 @@ function ProjectLobby() {
   const offset = Number(query.get('offset'))
   const page = pageSize && Number.isSafeInteger(offset) && offset > 0
     ? Math.floor(offset / pageSize) + 1 : 1
-  const [deleteTarget, setDeleteTarget] = useState<Pick<ProjectView, 'id' | 'name'> | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<ProjectView | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
   const deletePending = useRef(false)
@@ -180,12 +192,14 @@ function ProjectLobby() {
 
   const handleBatchDelete = async () => {
     if (!selectedIds.length || batchDeleting || loading || loadError) return
+    const owner = useIdentityStore.getState().user
     setBatchDeleting(true)
     try {
       const results = await Promise.allSettled(selectedIds.map(projectId =>
         StudioProjectsService.deleteProjectApiV1StudioProjectsProjectIdDelete({ projectId }),
       ))
       const deleted = new Set(selectedIds.filter((_, index) => results[index].status === 'fulfilled'))
+      for (const project of projects) if (deleted.has(project.id)) clearClosedMarkers(project, owner)
       if (deleted.size) setReload(previous => previous + 1)
       setSelectedIds(previous => previous.filter(id => !deleted.has(id)))
       if (deleted.size === selectedIds.length) message.success(uiText("已批量删除选中项目"))
@@ -197,12 +211,14 @@ function ProjectLobby() {
 
   const handleDelete = async () => {
     if (!deleteTarget || deletePending.current) return
+    const owner = useIdentityStore.getState().user
     deletePending.current = true
     setDeleting(true)
     setDeleteError('')
     try {
       await StudioProjectsService.deleteProjectApiV1StudioProjectsProjectIdDelete({ projectId: deleteTarget.id })
       setReload(previous => previous + 1)
+      clearClosedMarkers(deleteTarget, owner)
       setDeleteTarget(null)
       message.success(uiText("已删除"))
     } catch (cause) {

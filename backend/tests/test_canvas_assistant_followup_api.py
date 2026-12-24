@@ -17,14 +17,14 @@ from tests.test_canvas_assistant_edit_api import _live_mysql_app
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent', pytest.param('mysql', marks=pytest.mark.integration)], indirect=True)
-@pytest.mark.parametrize('action', ['stop', 'cancel'])
+@pytest.mark.parametrize('action', ['stop', 'cancel', 'revoke'])
 async def test_stop_keeps_accepted_run_across_worker_restart(runtime, monkeypatch, request, tmp_path, action):
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
         model.capability_profile = {'tool_calling': {'declaration': 'supported'}}
         settings = await db.get(ModelSettings, 1)
         if settings is None:
-            settings = ModelSettings(id=1)
+            settings = ModelSettings(id=1, tenant_id='default')
             db.add(settings)
         settings.default_text_model_id = model.id
     original = httpx.AsyncClient.send
@@ -72,7 +72,7 @@ async def test_stop_keeps_accepted_run_across_worker_restart(runtime, monkeypatc
                 cancelled = await runtime.client.post(endpoint + f'/runs/{run_id}/cancel' + suffix)
                 assert cancelled.status_code == 200, cancelled.text
                 assert cancelled.json()['data']['nodes'][0]['run_id'] == run_id
-            else:
+            elif action == 'stop':
                 stopped = await runtime.client.post(stop)
                 assert stopped.status_code == 200, stopped.text
                 status = stopped.json()['data']['turns'][-1]
@@ -83,8 +83,16 @@ async def test_stop_keeps_accepted_run_across_worker_restart(runtime, monkeypatc
             await asyncio.gather(*first.jobs.values())
             first.text_pool.shutdown(wait=False)
 
-        if action == 'cancel' or request.node.callspec.params['runtime'] != 'mysql':
-            resumed = TaskWorker(runtime.sessions, client=transport)
+        if action != 'stop' or request.node.callspec.params['runtime'] != 'mysql':
+            from app.core.identity import InvalidMembership, SingleUserIdentityProvider
+
+            class ReviewMembership(SingleUserIdentityProvider):
+                async def resolve(self, **binding):
+                    if action == 'revoke':
+                        raise InvalidMembership
+                    return await super().resolve(**binding)
+
+            resumed = TaskWorker(runtime.sessions, client=transport, identity_provider=ReviewMembership())
             task = asyncio.create_task(resumed.run())
             try:
                 await asyncio.sleep(1.1)
@@ -103,7 +111,7 @@ async def test_stop_keeps_accepted_run_across_worker_restart(runtime, monkeypatc
     generation = history[0]['generation']
     published = (await runtime.client.get(runs)).json()['data']['runs']
     assert len(published) == 1
-    if action == 'stop':
+    if action != 'cancel':
         assert generation['state'] == 'completed'
         assert generation['review'] == {'state': 'stopped', 'results': []}
         assert published[0]['nodes'][0]['status'] == 'succeeded'
@@ -129,7 +137,7 @@ async def test_worker_reviews_only_the_authorized_immutable_generation(runtime, 
         model.capability_profile = {'tool_calling': {'declaration': 'supported'},
                                     'image_inputs': {'declaration': 'supported'}}
         db.add(Model(id='followup-image', name='image-model', category='image', provider_id=runtime.provider_id))
-        db.add(ModelSettings(id=1, default_text_model_id=model.id))
+        db.add(ModelSettings(id=1, tenant_id='default', default_text_model_id=model.id))
 
     current = (await runtime.client.get(runtime.url)).json()['data']
     document = current['document']

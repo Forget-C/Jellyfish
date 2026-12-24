@@ -14,6 +14,7 @@ from app.core.contracts.generation import (
 )
 from app.core.contracts.media import ImageMediaInput, MediaReference
 from app.core.contracts.video_generation import VideoReferenceCapabilities
+from app.core.tenant_access import flush_request, request_initiator
 from app.models.directing import DirectingAction, DirectingRevision, Sequence
 from app.models.llm import ModelCategoryKey
 from app.models.task import Task
@@ -133,6 +134,14 @@ class ProductionService(DirectingAIService):
         model = await read_video_unit_model(self.db, self.project_id, unit.model_id)
         return validated_video_media(unit, model, text)
 
+    async def _prior_action(self, request_id: str) -> DirectingAction | None:
+        """场次锁后读取已提交动作。用户撞号不返回原修订或任务。"""
+        action = await self.db.scalar(select(DirectingAction).where(
+            DirectingAction.request_id == request_id).with_for_update())
+        if action and action.initiator_user_id != request_initiator(self.db):
+            raise ValueError("请求身份不能复用")
+        return action
+
     async def compile_unit(self, sequence_id: str, plan_id: str, unit_id: str, *, request_id: str | None = None):
         """同一编译请求返回原指令；请求身份不可跨场次、计划或单元复用。"""
         await self.current_sequence(sequence_id)
@@ -141,7 +150,7 @@ class ProductionService(DirectingAIService):
         async with self.db.begin_nested():
             await self.sequence(sequence_id)
             await self.db.get(Sequence, sequence_id, with_for_update=True, populate_existing=True)
-            action = await self.db.scalar(select(DirectingAction).where(DirectingAction.request_id == request_id).with_for_update())
+            action = await self._prior_action(request_id)
             if action:
                 if action.action != "compile" or action.sequence_id != sequence_id or action.unit_id != unit_id:
                     raise ValueError("编译请求身份已用于其他操作，不能复用")
@@ -162,9 +171,12 @@ class ProductionService(DirectingAIService):
         async with self.db.begin_nested():
             row = await self.save_revision(sequence_id, kind="prompt", payload=prompt.model_dump(mode="json"))
             row = await self.confirm_revision(row.id, expected_version=row.version, actor_id="local-user")
-            self.db.add(DirectingAction(id=uuid4().hex, sequence_id=sequence_id, revision_id=row.id,
-                                       action="compile", actor_id="local-user", displayed_label="编译本次试拍", unit_id=unit_id, request_id=request_id))
-            await self.db.flush()
+            action = DirectingAction(
+                id=uuid4().hex, initiator_user_id=request_initiator(self.db), sequence_id=sequence_id,
+                revision_id=row.id, action="compile", actor_id="local-user", displayed_label="编译本次试拍",
+                unit_id=unit_id, request_id=request_id,
+            )
+            await flush_request(self.db, action, ValueError("请求身份不能复用"))
         return row
 
     async def render_unit(self, sequence_id, design, unit):
@@ -363,17 +375,22 @@ class ProductionService(DirectingAIService):
         async with self.db.begin_nested():
             await self.sequence(sequence_id)
             await self.db.get(Sequence, sequence_id, with_for_update=True, populate_existing=True)
-            existing = await self.db.scalar(select(DirectingAction).where(DirectingAction.request_id == request_id))
+            existing = await self._prior_action(request_id)
             if existing:
-                if existing.sequence_id != sequence_id or existing.revision_id != prompt_id or existing.review_revision_id != review_id:
+                if (existing.action != "execute" or existing.sequence_id != sequence_id
+                        or existing.revision_id != prompt_id or existing.review_revision_id != review_id):
                     raise ValueError("请求身份已用于其他版本，不能复用")
                 return await self.db.get(Task, existing.task_id)
             command = await self.prepare_shoot(sequence_id, prompt_id=prompt_id, review_id=review_id)
             accepted = await GenerationSubmitter(entity_gate=GenerationEntityGate()).submit_async(self.db, command)
-            self.db.add(DirectingAction(id=uuid4().hex, sequence_id=sequence_id, revision_id=prompt_id,
-                review_revision_id=review_id, unit_id=Prompt.model_validate((await self.revision(prompt_id)).payload).unit_id, action="execute", actor_id="local-user",
-                displayed_label="确认并开始试拍", request_id=request_id, task_id=accepted.task_id))
-            await self.db.flush()
+            action = DirectingAction(
+                id=uuid4().hex, initiator_user_id=request_initiator(self.db), sequence_id=sequence_id,
+                revision_id=prompt_id, review_revision_id=review_id,
+                unit_id=Prompt.model_validate((await self.revision(prompt_id)).payload).unit_id,
+                action="execute", actor_id="local-user", displayed_label="确认并开始试拍",
+                request_id=request_id, task_id=accepted.task_id,
+            )
+            await flush_request(self.db, action, ValueError("请求身份不能复用"))
         return await self.db.get(Task, accepted.task_id)
 
 

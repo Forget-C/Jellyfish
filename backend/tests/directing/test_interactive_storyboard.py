@@ -49,7 +49,7 @@ async def test_interactive_storyboard_protects_first_save_with_legacy_agent_disa
         transport=httpx.MockTransport(provider),
     ) as external:
         async with sessions.begin() as db:
-            db.add(Provider(id='storyboard-provider', provider_key='openai', name='fixture', base_url='https://story.test/v1', api_key='test'))
+            db.add(Provider(tenant_id="default", id='storyboard-provider', provider_key='openai', name='fixture', base_url='https://story.test/v1', api_key='test'))
             await db.flush()
             db.add(Model(id='storyboard-model', name='gpt-4.1', category='text', provider_id='storyboard-provider'))
 
@@ -281,7 +281,7 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
         transport=httpx.MockTransport(provider),
     ) as external:
         async with sessions.begin() as db:
-            db.add(Provider(id='storyboard-provider', provider_key='openai', name='fixture', base_url='https://story.test/v1', api_key='test'))
+            db.add(Provider(tenant_id="default", id='storyboard-provider', provider_key='openai', name='fixture', base_url='https://story.test/v1', api_key='test'))
             await db.flush()
             model = Model(id='storyboard-model', name='gpt-4.1', category='text', provider_id='storyboard-provider')
             if scenario == 'oversized_read':
@@ -335,6 +335,16 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                 if action == 'opinion':
                     answer['opinion'] = '请让两人靠窗交谈。'
                 answer_path = chat + f'/turns/{task_id}/answer'
+                if scenario == 'agree':
+                    from tests.directing.test_access import Team, ProjectAccess
+                    team = Team()
+                    async with client_for(sessions, overrides=team.overrides()) as other:
+                        assert (await other.get(chat + '/events?after=1&follow=false')).status_code == 404
+                        assert (await other.get(chat + '/snapshot')).status_code == 404
+                        assert (await other.post(answer_path, json=answer)).status_code == 409
+                        team.user = 'admin'
+                        team.access = ProjectAccess.READ
+                        assert (await other.post(answer_path, json=answer)).status_code == 403
                 assert (await client.post(answer_path, json={**answer, 'draft_revision': 'stale'})).status_code == 409
                 assert (await client.post(chat + '/turns/another-task/answer', json=answer)).status_code == 404
                 assert (await client.post(chat + '/turns', json={'text': 'arbitrary message'})).status_code == 405

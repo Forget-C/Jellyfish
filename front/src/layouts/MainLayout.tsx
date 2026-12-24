@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { Avatar, Button, ConfigProvider, Dropdown } from 'antd'
+import { Alert, Avatar, Button, ConfigProvider, Dropdown } from 'antd'
 import { CheckOutlined, UserOutlined } from '@ant-design/icons'
 import { Link, Outlet, useLocation, useMatches, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import brandLogo from '../../logo.svg'
+import { useUiText } from '../uiText'
+import { ProjectReadOnly, usePageAccess } from '../store/usePageAccess'
+import { useCurrentUser, useIdentityStore } from '../store/useCurrentUser'
 import { appearances, useAppStore } from '../store/useAppStore'
 import { TaskCenter } from '../pages/aiStudio/components/TaskCenter'
 import { TaskRuntimeProvider } from '../pages/aiStudio/components/TaskRuntimeProvider'
@@ -14,8 +17,6 @@ import { activeMainNavigation, mainNavigation } from './navigation'
 import { useNavigationTitles } from './pageTitle'
 import './shell.css'
 
-const projectQueryStorageKey = 'jellyfish_project_list_query'
-
 const ordinaryPageTheme = {
   token: {
     colorPrimary: '#245FC5', colorPrimaryBg: '#E4EDFB', colorBgLayout: '#F7F8FB',
@@ -25,11 +26,11 @@ const ordinaryPageTheme = {
 
 /** 普通路由的导航与主题在独立画布之外应用。 */
 function OrdinaryLayout() {
+  const identity = useCurrentUser()
   const { t, i18n } = useTranslation('layout')
   const { pathname, search } = useLocation()
   const projectId = useMatches().find(match => match.id === 'project-navigation')?.params.projectId
   const navigate = useNavigate()
-  const user = useAppStore(state => state.user)
   const language = i18n.resolvedLanguage ?? 'zh-CN'
   const appearance = useAppStore(state => state.appearance)
   const setAppearance = useAppStore(state => state.setAppearance)
@@ -49,22 +50,19 @@ function OrdinaryLayout() {
   const projectIndex = !!projectId && pathname.split('/').filter(Boolean).length === 2
   const activeNavigation = activeMainNavigation(pathname)
   const lastManagementPage = useLastManagementPage(pathname)
-  const [lastProjectQuery, setLastProjectQuery] = useState(() => {
-    try {
-      return sessionStorage.getItem(projectQueryStorageKey) ?? ''
-    } catch {
-      return ''
-    }
-  })
+  const [lastProjectQuery, setLastProjectQuery] = useState('')
+  const queryKey = identity.user && 'jellyfish_project_list_query:' + JSON.stringify([identity.user.tenant_id, identity.user.user_id])
   useEffect(() => {
-    if (pathname !== '/projects') return
-    setLastProjectQuery(search)
+    if (!queryKey) return
     try {
-      sessionStorage.setItem(projectQueryStorageKey, search)
+      if (pathname === '/projects') {
+        setLastProjectQuery(search)
+        sessionStorage.setItem(queryKey, search)
+      } else setLastProjectQuery(sessionStorage.getItem(queryKey) ?? '')
     } catch {
       // 当前会话仍可使用内存中的查询条件。
     }
-  }, [pathname, search])
+  }, [pathname, search, queryKey])
   const projectsLink = projectId ? { pathname: '/projects', search: lastProjectQuery } : '/projects'
   const routeContent = <main className="app-route-viewport" id="main-content">
     <Outlet />
@@ -80,7 +78,7 @@ function OrdinaryLayout() {
         <div className="app-global-actions">
           <TaskCenter />
           <Dropdown classNames={{ root: "app-context-menu" }} trigger={['click']} placement="bottomRight" autoFocus open={accountOpen} onOpenChange={setAccountOpen} menu={{ selectable: true, selectedKeys: [language, appearance], onClick: () => setAccountOpen(false), items: [
-            { key: 'user', label: `${user.name} · ${t(`settings:roleOptions.${user.role}`)}`, disabled: true },
+            { key: 'user', label: identity.failed ? `${identity.label} · ${t('settings:retry')}` : identity.label, disabled: !identity.failed, onClick: identity.retry },
             { key: 'settings', label: t('user.profile'), onClick: () => navigate('/settings') },
             { type: 'divider' },
             { type: 'group', key: 'appearance', label: t('appearance.label'), children: appearances.map(value => ({
@@ -113,9 +111,34 @@ function OrdinaryLayout() {
   </ConfigProvider>
 }
 
+/** 独立画布没有账户菜单，身份异常时单独提供重试。 */
+function StandaloneCanvas() {
+  const { t } = useTranslation('settings')
+  const { label, failed, retry } = useCurrentUser()
+  return <>
+    <Outlet />
+    {failed && <Alert className="app-identity-warning" type="warning" title={label}
+      action={<Button size="small" onClick={retry}>{t('retry')}</Button>} />}
+  </>
+}
+
 /** 路由切换时保留同一个任务运行时，包括进出独立画布。 */
 export default function MainLayout() {
   const { pathname } = useLocation()
+  const uiText = useUiText()
+  const matches = useMatches()
   const standaloneCanvas = /^(?:\/projects\/[^/]+\/chapters\/[^/]+)?\/canvases\/[^/]+\/?$/.test(pathname) || /^\/projects\/[^/]+\/chapters\/[^/]+\/sequences\/[^/]+(?:\/canvas-workbench)?\/?$/.test(pathname)
-  return <TaskRuntimeProvider>{standaloneCanvas ? <Outlet /> : <OrdinaryLayout />}</TaskRuntimeProvider>
+  const page = usePageAccess(matches[matches.length - 1]?.params.projectId, standaloneCanvas)
+  const status = useIdentityStore(state => state.status)
+  if (status === 'changed' || status === 'invalid') return <Alert type="warning"
+    message={status === 'changed' ? uiText("当前身份已改变，请重新进入工作区。") : uiText("当前身份已失效。")}
+    action={<Button onClick={() => window.location.replace('/')}>{uiText("重新进入工作区")}</Button>} />
+  if (page.hidden) return <Alert type="warning" message={uiText("当前项目不可访问，已保留本机稿。")}
+    action={<><Button onClick={page.retry}>{uiText("重试")}</Button> <Link to="/projects">{uiText("返回项目列表")}</Link></>} />
+  return <ProjectReadOnly.Provider value={page.readOnly}>
+    {page.unavailable && <Alert className="app-identity-warning" type="warning"
+      message={uiText("暂时无法核实资格，本机输入已保留。")}
+      action={<Button onClick={page.retry}>{uiText("重试")}</Button>} />}
+    <TaskRuntimeProvider>{standaloneCanvas ? <StandaloneCanvas /> : <OrdinaryLayout />}</TaskRuntimeProvider>
+  </ProjectReadOnly.Provider>
 }

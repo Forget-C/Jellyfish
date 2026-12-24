@@ -41,7 +41,7 @@ async def test_contract_not_age_or_origin_decides_compatibility(copy_url):
     member = dict(id='watch', kind='prop', name='手表', description='金色', excerpt='手表', span=span)
     try:
         async with async_sessionmaker(engine).begin() as db:
-            db.add(Project(id=project, name='合成副本', style='other'))
+            db.add(Project(tenant_id="default", id=project, name='合成副本', style='other'))
             await db.flush()
             db.add(Chapter(id=chapter, project_id=project, index=1, title='测试', raw_text='手表'))
             await db.flush()
@@ -65,21 +65,21 @@ async def test_unresolved_execution_and_delivery_block_retirement(copy_url):
     project, chapter, old, live, task, unknown, other, waiting = (uuid4().hex for _ in range(8))
     try:
         async with async_sessionmaker(engine).begin() as db:
-            db.add(Project(id=project, name='合成副本', style='other'))
+            db.add(Project(tenant_id="default", id=project, name='合成副本', style='other'))
             await db.flush()
             db.add(Chapter(id=chapter, project_id=project, index=1, title='测试'))
             await db.flush()
             db.add(StoryboardDraft(id=waiting, chapter_id=chapter, revision=1, name='待核实', stage='verifying',
                                    raw_text='正文', scenes=[{}], waiting_authorizations=['a']))
-            db.add(Task(id=task, kind='directing_storyboard', target_type='storyboard_draft', target_id=waiting,
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=task, kind='directing_storyboard', target_type='storyboard_draft', target_id=waiting,
                         status='running', stage='awaiting_storyboard_answer', storyboard_interaction={'pending': {'id': 'q'}}))
-            db.add(Task(id=unknown, kind='directing_divide', target_type='storyboard_division', status='failed',
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=unknown, kind='directing_divide', target_type='storyboard_division', status='failed',
                         error_code='chapter_request_unknown'))
-            db.add(Task(id=other, kind='directing_divide', target_type='chapter', status='queued'))
-            db.add(Task(id=old, kind='directing_object_extract', target_type='storyboard_objects', status='failed'))
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=other, kind='directing_divide', target_type='chapter', status='queued'))
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=old, kind='directing_object_extract', target_type='storyboard_objects', status='failed'))
             db.add(StoryboardDraft(id=other, chapter_id=chapter, revision=2, name='旧任务仍被引用',
                                    raw_text='正文', stage='division', scenes=[], task_ids={'a': old}))
-            db.add(Task(id=live, kind='directing_divide', target_type='storyboard_division',
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=live, kind='directing_divide', target_type='storyboard_division',
                         input_snapshot={'model_execution_basis': dict(model_id='m', model_name='m', provider_key='p',
                                                                       provider_id='p', base_url=None, model_params={})}))
         report = inspect_copy(copy_url)
@@ -103,8 +103,8 @@ async def test_shared_files_and_delivery_receipts_are_protected(copy_url):
     project, chapter, file_id, experiment, official, creating = (uuid4().hex for _ in range(6))
     try:
         async with async_sessionmaker(engine).begin() as db:
-            db.add(Project(id=project, name='副本', style='other'))
-            db.add(FileItem(id=file_id, name='封面', type='image', storage_key=file_id))
+            db.add(Project(tenant_id="default", id=project, name='副本', style='other'))
+            db.add(FileItem(tenant_id="default", id=file_id, name='封面', type='image', storage_key=file_id))
             await db.flush()
             db.add(Chapter(id=chapter, project_id=project, index=1, title='测试'))
             db.add(FileUsage(file_id=file_id, project_id=project, usage_kind='asset_image', source_ref='asset'))
@@ -112,7 +112,7 @@ async def test_shared_files_and_delivery_receipts_are_protected(copy_url):
             for key in (experiment, official, creating):
                 doc = dict(id=key, project_id=project, name='画布', cover_file_id=file_id,
                            schema_version=1 if key == experiment else 2)
-                db.add(GenerationCanvas(id=key, project_id=project, document=doc,
+                db.add(GenerationCanvas(tenant_id="default", id=key, project_id=project, document=doc,
                                         kind='creating' if key == creating else 'scene'))
                 db.add(StoryboardDraft(id=key, chapter_id=chapter, revision=1, name='草稿', canvas_id=key,
                                        raw_text='正文', stage='configure' if key == creating else 'delivered',
@@ -136,7 +136,7 @@ async def test_shared_files_and_delivery_receipts_are_protected(copy_url):
         assert official in inspect_copy(copy_url)['canvases']
         options = ('--remove-drafts', experiment, '--remove-experiments', experiment)
         async with async_sessionmaker(engine).begin() as db:
-            db.add(Task(id=uuid4().hex, kind='other', status='succeeded', input_snapshot={'canvas_id': experiment}))
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=uuid4().hex, kind='other', status='succeeded', input_snapshot={'canvas_id': experiment}))
         assert experiment in inspect_copy(copy_url, *options)['blocked']
         assert experiment in inspect_copy(copy_url)['experimental_canvases']
     finally:
@@ -155,27 +155,27 @@ async def test_retired_tasks_cannot_restart_replay_or_publish(copy_url):
     try:
         async with sessions.begin() as db:
             project, chapter, owner = (uuid4().hex for _ in range(3))
-            db.add(Project(id=project, name='合成副本', style='other'))
+            db.add(Project(tenant_id="default", id=project, name='合成副本', style='other'))
             await db.flush()
             db.add(Chapter(id=chapter, project_id=project, index=1, title='测试'))
             await db.flush()
             db.add(StoryboardDraft(id=owner, chapter_id=chapter, revision=1, name='旧任务', stage='division',
                                    raw_text='正文', scenes=[]))
-            db.add(Task(id=old, kind='directing_storyboard', target_type='storyboard_draft', status='running',
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=old, kind='directing_storyboard', target_type='storyboard_draft', status='running',
                         target_id=owner, project_id=project,
                         worker_instance_id='old', stage='awaiting_storyboard_answer',
                         storyboard_interaction={'pending': {'id': 'question'}, 'resume': {'step': 1}}))
-            db.add(Task(id=queued, kind='directing_storyboard', target_type='storyboard_draft',
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=queued, kind='directing_storyboard', target_type='storyboard_draft',
                         target_id=owner, project_id=project))
-            db.add(Task(id=active, kind='directing_chapter_clues', target_type='storyboard_clues', status='running'))
-            db.add(Task(id=unknown, kind='directing_note_extract', target_type='storyboard_note_extraction',
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=active, kind='directing_chapter_clues', target_type='storyboard_clues', status='running'))
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=unknown, kind='directing_note_extract', target_type='storyboard_note_extraction',
                         status='failed', storyboard_interaction={'request_state': 'pending'}))
-            db.add(Task(id=sent, kind='directing_object_organize', target_type='storyboard_organization',
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=sent, kind='directing_object_organize', target_type='storyboard_organization',
                         status='failed', stage='submission_unknown'))
-            db.add(Task(id=current, kind='directing_divide', target_type='storyboard_division',
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=current, kind='directing_divide', target_type='storyboard_division',
                         input_snapshot={'model_execution_basis': dict(model_id='m', model_name='m', provider_key='p',
                                                                       provider_id='p', base_url=None, model_params={})}))
-            db.add(Task(id=other, kind='directing_divide', target_type='chapter', status='failed'))
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=other, kind='directing_divide', target_type='chapter', status='failed'))
         blocked = inspect_copy(copy_url, '--retire-tasks', old, queued, active, unknown, current, other, sent)
         assert set(blocked['blocked']) == {active, unknown, current, other, sent}
         assert {old, queued} <= inspect_copy(copy_url)['tasks'].keys()
@@ -205,16 +205,16 @@ async def test_retire_only_legacy_waits_and_scene_task_links(copy_url):
                    planning=dict(unrevealed_names={}, related_scenes=[], chapter_clues=[]))
     try:
         async with async_sessionmaker(engine).begin() as db:
-            db.add(Project(id=project, name='合成副本', style='other'))
+            db.add(Project(tenant_id="default", id=project, name='合成副本', style='other'))
             await db.flush()
             db.add(Chapter(id=chapter, project_id=project, index=1, title='测试'))
             await db.flush()
             db.add(StoryboardDraft(id=draft, chapter_id=chapter, name='旧等待', revision=1, raw_text='正文',
                                    stage='configure', scenes=[], task_ids={'a': task, 'b': live},
                                    waiting_authorizations={'c': {**current, 'planning': {}}, 'd': current}))
-            db.add(Task(id=task, kind='directing_storyboard', target_type='storyboard_draft', target_id=draft,
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=task, kind='directing_storyboard', target_type='storyboard_draft', target_id=draft,
                         status='failed', project_id=project, storyboard_interaction={'repair': {'scope': 'a'}}))
-            db.add(Task(id=live, kind='directing_storyboard', target_type='storyboard_draft', target_id=draft,
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=live, kind='directing_storyboard', target_type='storyboard_draft', target_id=draft,
                         status='succeeded', project_id=project, input_snapshot={
                             'model_execution_basis': basis, 'scene_id': 'b', 'run_args': {
                                 'script_text': '正文', 'source_version': 'a' * 64, 'source_start': 0,
@@ -254,14 +254,14 @@ async def test_remove_only_confirmed_incompatible_drafts(copy_url):
     try:
         async with async_sessionmaker(engine).begin() as db:
             prop = uuid4().hex
-            db.add(Prop(id=prop, name=prop))
-            db.add(Project(id=project, name='清理演练', style='真人都市'))
-            db.add(FileItem(id=file_id, name='照片', type='image', storage_key=file_id))
+            db.add(Prop(tenant_id="default", id=prop, name=prop))
+            db.add(Project(tenant_id="default", id=project, name='清理演练', style='真人都市'))
+            db.add(FileItem(tenant_id="default", id=file_id, name='照片', type='image', storage_key=file_id))
             await db.flush()
             db.add(Chapter(id=chapter, project_id=project, index=1, title='手表', raw_text='手表'))
             db.add(FileUsage(file_id=file_id, project_id=project, usage_kind='asset_image', source_ref='asset'))
             await db.flush()
-            db.add(GenerationCanvas(id=creating, project_id=project, kind='creating',
+            db.add(GenerationCanvas(tenant_id="default", id=creating, project_id=project, kind='creating',
                                     document=dict(id=creating, project_id=project, name='未完成', cover_file_id=file_id)))
             db.add(StoryboardDraft(id=old, chapter_id=chapter, name='不兼容', revision=1, raw_text='手表',
                                    stage='configure', scenes=[{}], canvas_id=creating,
@@ -324,7 +324,7 @@ async def test_review_experiment_separately_and_reopen_official_canvas(copy_url,
     async with runtime.sessions.begin() as db:
         db.add(Chapter(id=chapter, project_id=project, index=1, title='测试', raw_text='正文'))
         await db.flush()
-        db.add(GenerationCanvas(id=experiment, project_id=project, kind='scene',
+        db.add(GenerationCanvas(tenant_id="default", id=experiment, project_id=project, kind='scene',
                                 document=dict(id=experiment, project_id=project, name='实验', schema_version=1)))
         for key, canvas_id in ((owner, experiment), (receipt, official)):
             db.add(StoryboardDraft(id=key, chapter_id=chapter, revision=1, name='回执', stage='delivered',
@@ -353,7 +353,7 @@ async def test_preflight_checks_saved_scene_meaning_before_listing_candidates(co
     project, chapter, invalid, uncertain, delivery = (uuid4().hex for _ in range(5))
     try:
         async with async_sessionmaker(engine).begin() as db:
-            db.add(Project(id=project, name='合成副本', style='other'))
+            db.add(Project(tenant_id="default", id=project, name='合成副本', style='other'))
             await db.flush()
             db.add(Chapter(id=chapter, project_id=project, index=1, title='改稿', raw_text='更长的新正文'))
             await db.flush()
@@ -381,19 +381,19 @@ async def test_preflight_distinguishes_missing_authority_unknown_owner_and_share
     model = dict(model_id='m', model_name='m', provider_key='p', provider_id='p', base_url=None, model_params={})
     try:
         async with async_sessionmaker(engine).begin() as db:
-            db.add(Project(id=project, name='合成副本', style='other'))
+            db.add(Project(tenant_id="default", id=project, name='合成副本', style='other'))
             await db.flush()
             db.add(Chapter(id=chapter, project_id=project, index=1, title='正文'))
             await db.flush()
             db.add(StoryboardDraft(id=draft, chapter_id=chapter, revision=1, name='方案', stage='configure',
                                    raw_text='正文', scenes=[dict(id='a', title='门', span=dict(start=0, end=2))]))
             for key in (legacy, orphan, shared):
-                db.add(Task(id=key, kind='directing_storyboard', target_type='storyboard_draft',
+                db.add(Task(initiator_user_id="admin", tenant_id="default", id=key, kind='directing_storyboard', target_type='storyboard_draft',
                             target_id=draft if key != orphan else None, status='failed', project_id=project,
                             input_snapshot={'model_execution_basis': model, 'scene_id': 'a',
                                             'run_args': {'script_text': '正文'}}))
             await db.flush()
-            db.add(Task(id=uuid4().hex, kind='other', status='failed', retry_of_task_id=shared))
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id=uuid4().hex, kind='other', status='failed', retry_of_task_id=shared))
         report = inspect_copy(copy_url)
         assert legacy in report['candidates']['tasks']
         assert 'ownership_unknown' in report['tasks'][orphan]['blockers']

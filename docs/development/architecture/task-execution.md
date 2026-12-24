@@ -6,6 +6,8 @@
 
 本地状态只有 `queued / running / succeeded / failed / cancelled`。`stage` 表达 queued、submitting、polling、saving、finished 等阶段，`progress` 可以为空，两者不构成独立状态机。
 
+Worker 在发出请求、发布公开文本批次和提交最终结果前重核原成员与任务执行资格。暂不可核实时，直接执行的任务显示 `running / checking_access`，保留本轮结果，在原期限内只重试资格核实，同时检查取消和执行权。远端任务保留原跟踪阶段。明确失权以 `task_access_denied` 结束，恢复资格不会重启。调度时轮流复核无租约的原文和分镜待答任务，已答复的事项不受旧检查影响。检查只覆盖边界观测到的变化。
+
 章节原文修复的任务终态与采用资格分别判断。Worker 收到完整稿并完成校验后，越界稿以 `succeeded` 结束计算，通用任务结果仅返回 `rejection_reason=outside_selection` 和 `applicable=false`，不提供可应用正文。已有章节编辑器以原任务 ID、项目、章节和原提交的 `request-id` 请求 `GET /api/v1/text/optimization/tasks/{task_id}/rejection`，核对归属后只读展示冻结原文与完整被拒稿。缺失有效正文时任务失败，没有被拒稿可读。
 
 Vidu 的 `created`、`queueing`、`processing` 均属于远端处理中，继续查询同一 ID，不作为失败。
@@ -14,7 +16,7 @@ Vidu 的 `created`、`queueing`、`processing` 均属于远端处理中，继续
 
 | 生命周期操作 | 维护方法 |
 | --- | --- |
-| 创建与领取 | submit、claim / claim_next |
+| 创建与领取 | submit、reserve_claim、TaskClaim.recover、claim / claim_poll |
 | 登记供应商 ID | record_submission |
 | 保存轮询观察 | record_poll_result |
 | 更新进度 | report_progress |
@@ -42,6 +44,8 @@ Vidu 的 `created`、`queueing`、`processing` 均属于远端处理中，继续
 ## 执行进程与容量
 
 FastAPI 在业务事务中创建 queued 任务并返回 ID。独立进程 `python -m app.task_worker` 从数据库领取任务，不依赖 Redis 或 Celery。
+
+调度器按任务 ID、租户和执行方式发现候选。领取时以持久化租户限定事务，先占用排队位置，释放行锁后由 `TaskClaim.recover` 按原发起人和原租户恢复成员并核实执行权限。占位期间仍为 queued，期限和额度不重置。暂不可核实则释放占位等待重查，明确失权则结束任务。完成检查并确认占位仍属本进程后，才以原主体的受限会话读取执行快照。轮询使用原远端标识，接管时核对前一执行者。跨线程和并发回调通过 `TenantAccess.sessions()` 各开独立短事务。
 
 当前部署约束是 **一个 Worker 调度进程**。内部通过异步并发和有界线程池执行；不支持同时启动多个独立 Worker 来扩大吞吐，因为启动中断扫描和远端配额按单进程设计。
 
@@ -115,7 +119,9 @@ Worker 启动时：
 
 ## 任务事件订阅
 
-已知任务 ID 后可订阅通用任务 SSE。任务详情通过 `supported_events` 声明支持的事件类型。任务状态事件使用 `task.status`，内容与通用状态接口一致。每条已提交事件使用任务内递增的序号，客户端可在重连时用 `cursor` 参数或 `Last-Event-ID` 请求头续读。订阅者断开后，Worker 继续执行。
+仅具备当前读取资格的任务发起人可订阅通用任务 SSE。任务详情通过 `supported_events` 声明支持的事件类型。任务状态事件使用 `task.status`，内容与通用状态接口一致。每条已提交事件使用任务内递增的序号，客户端可在重连时用 `cursor` 参数或 `Last-Event-ID` 请求头续读。订阅者断开后，Worker 继续执行。
+
+任务、画布和聊天的 SSE 连接在每次读取时重新核对原租户、成员及实际目标。游标只记录进度。首次连接或重连明确返回 401、403、404 时，客户端停止自动重连。连接建立后若授权失效，服务端发送不带业务数据的 SSE 注释 `: access-denied` 并关闭连接，客户端同样停止重连。网络断开或暂时无法核实时，沿最后已确认的游标重新订阅。
 
 任务生命周期写入与公开状态事件在同一事务提交。SSE 每批读取使用短事务，读完释放数据库连接后向客户端发送，不占用 Worker 写事务。终态事件可见时即可通过结果接口读取最终结果。旧数据尚无事件时，新订阅会先收到当前状态作为起点。
 

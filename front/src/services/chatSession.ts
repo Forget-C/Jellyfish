@@ -1,3 +1,4 @@
+import { accessDeniedFrame, EventAccessDenied } from './eventAccess'
 import { ChatService, CancelablePromise, type ChatEvent, type ChatToolCall, type ToolUpdate, type ChatTurnReceipt, type ReplyUpdate } from './generated'
 
 export function applyReply(previous: string, update: ReplyUpdate) {
@@ -58,6 +59,7 @@ async function* sessionEvents(
         const frame = buffer.slice(0, separator.index)
         buffer = buffer.slice(separator.index + separator[0].length)
         const lines = frame.split(/\r?\n/)
+        if (lines.includes(accessDeniedFrame)) throw new EventAccessDenied()
         const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n')
         if (!data) continue
         const event: ChatEvent = JSON.parse(data)
@@ -96,6 +98,7 @@ function receiveTurn(
 export const chatClient = {
   canvasStopSnapshot: ChatService.chatCanvasStopSnapshot,
   canvasDecide: ChatService.chatCanvasDecide,
+  canvasConfirmationReceipt: ChatService.chatCanvasConfirmationReceipt,
   canvasLayout: ChatService.chatCanvasLayout,
   canvasGeneration: ChatService.chatCanvasGeneration,
   labModels: ChatService.chatLabModels,

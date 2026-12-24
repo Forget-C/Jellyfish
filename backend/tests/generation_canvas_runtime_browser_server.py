@@ -53,6 +53,7 @@ sessions = async_sessionmaker(engine, expire_on_commit=False)
 storyboard_video_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE')
 storyboard_design_stacks = os.environ.get('CANVAS_BROWSER_STORYBOARD_DESIGN_STACKS') == '1'
 storyboard_planning_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_PLANNING') == '1'
+worker_tick = asyncio.Lock()
 control = {'release': 0, 'release_for': {}, 'fail_next': False, 'calls': [], 'stream_connections': 0, 'disconnect_epoch': 0, 'duplicate_next': False, 'check_release': False, 'check_calls': []}
 if os.getenv('CANVAS_TEST_SCALE'):
     from sqlalchemy import event
@@ -146,6 +147,9 @@ class ControlledModel:
             if control.get('organization_sources') and 'script_text' in json.loads(messages[1].content):
                 return AIMessage(content=self._respond(messages, **options).content)
             control.setdefault('analysis_calls', []).append(messages[1].content)
+            if os.getenv('CANVAS_BROWSER_ANALYSIS_TIMEOUT') and len(control['analysis_calls']) == 1:
+                from httpx import ReadTimeout
+                raise ReadTimeout('controlled analysis timeout')
             if os.getenv('CANVAS_BROWSER_ANALYSIS_GATE'):
                 deadline = monotonic() + 40
                 while not Path(os.environ['CANVAS_BROWSER_DATABASE']).with_suffix('.ready').exists():
@@ -1214,8 +1218,19 @@ async def read_control():
 
 @app.post('/test/runtime-controls')
 async def set_control(body: dict = Body(...)):
+    if 'pause_worker' in body:
+        # 暂停应答前等待当前领取轮次结束，避免随后提交的任务被这轮取走。不等待已启动的执行任务。
+        async with worker_tick:
+            control['pause_worker'] = body['pause_worker']
+    if os.getenv('CHAPTER_IDENTITY_TEST') and 'subject' in body:
+        control['subject'] = body['subject']
+        control['denied_projects'] = body.get('denied_projects', [])
+        control['read_only'] = body.get('read_only', False)
+        control['membership_invalid'] = body.get('membership_invalid', False)
     if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
         control['denied_story_project'] = body['denied_story_project']
+    if os.getenv('STORY_ACCESS_TEST') and 'denied_production_project' in body:
+        control['denied_production_project'] = body['denied_production_project']
     if body.get('disconnect'):
         control['disconnect_epoch'] += 1
     if 'reject_canvas_receipts' in body and not database_url:
@@ -1231,7 +1246,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('sample_analysis', 'revised_sample', 'probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('sample_analysis', 'revised_sample', 'probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
@@ -1427,7 +1442,17 @@ async def lifespan(_app):
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(media_provider))
     # A held provider request occupies the one real submit slot, leaving another task queued.
-    worker = TaskWorker(sessions, client=client, limits=WorkerLimits(submit=1) if storyboard_video_fixture else None)
+    def create_worker():
+        options = {}
+        if os.getenv("CHAPTER_IDENTITY_TEST"):
+            from app.api.identity import get_identity_provider
+            from app.api.permissions import get_permission_policy
+            options.update(identity_provider=_app.dependency_overrides[get_identity_provider](),
+                           policy=_app.dependency_overrides[get_permission_policy]())
+        return TaskWorker(sessions, client=client, limits=WorkerLimits(submit=1) if storyboard_video_fixture else None,
+                          **options)
+
+    worker = create_worker()
     # 在真实回执事务提交后、同步线程拿回响应前注入退出，浏览器只通过公开任务结果验收。
     from sqlalchemy import event
     from sqlalchemy.orm import Session
@@ -1464,12 +1489,13 @@ async def lifespan(_app):
                     job.cancel()
                 await asyncio.gather(*jobs, return_exceptions=True)
                 worker.text_pool.shutdown(wait=False)
-                worker = TaskWorker(sessions, client=client)
+                worker = create_worker()
                 async with sessions.begin() as db:
                     await TaskService(db).interrupt_previous_workers(worker_id=worker.worker_id)
                 control['restarts'] = control.get('restarts', 0) + 1
-            if not control.get("pause_worker"):
-                await worker.tick()
+            async with worker_tick:
+                if not control.get("pause_worker"):
+                    await worker.tick()
             await asyncio.sleep(.05)
     runner = asyncio.create_task(tick())
     def report_worker_failure(future):
@@ -1497,9 +1523,9 @@ async def prepare():
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     async with sessions.begin() as db:
-        db.add(Project(id=project_id, name='文本流画布项目', style='真人都市'))
+        db.add(Project(tenant_id='default', id=project_id, name='文本流画布项目', style='真人都市'))
         assistant = os.environ.get('CANVAS_BROWSER_ASSISTANT_PROVIDER')
-        db.add(Provider(id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
+        db.add(Provider(tenant_id='default', id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
                         base_url=assistant or 'https://fixture.test/v1'))
         await db.flush()
         if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS"):
@@ -1515,7 +1541,7 @@ async def prepare():
                            canvas_serial=1, raw_text=data['raw_text']))
             await db.flush()
             for task in data.pop('tasks'):
-                db.add(Task(project_id=project_id, **task))
+                db.add(Task(initiator_user_id="admin", tenant_id="default", project_id=project_id, **task))
             video = dict(model_id='story-video-model', model_name='viduq2')
             for context in data['contexts'].values():
                 context.update(video)
@@ -1526,11 +1552,11 @@ async def prepare():
                      {'max_input_tokens': int(os.environ['CANVAS_TEST_INPUT_TOKENS'])} if os.getenv('CANVAS_TEST_INPUT_TOKENS') else None))
         if ((storyboard_video_fixture and not storyboard_planning_fixture) or storyboard_design_stacks
                 or os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1'):
-            db.add(Provider(id='story-video-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
+            db.add(Provider(tenant_id="default", id='story-video-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
             await db.flush()
             db.add(Model(id='story-video-model', name='viduq2', category='video', provider_id='story-video-provider'))
         if storyboard_planning_fixture:
-            db.add(Provider(id='planning-video-provider', provider_key='vidu', name='video', api_key='test',
+            db.add(Provider(tenant_id="default", id='planning-video-provider', provider_key='vidu', name='video', api_key='test',
                             base_url='https://video.test'))
             await db.flush()
             db.add_all([Model(id='planning-default', name='viduq2', category='video', provider_id='planning-video-provider',
@@ -1548,19 +1574,19 @@ async def prepare():
                 db.add(Model(id=image_model, name='gpt-image-1', provider_id=provider_id, category='image'))
                 await db.flush()
             if os.environ.get('CANVAS_BROWSER_STORYBOARD_SCOPE') == '1':
-                db.add(Provider(id='scope-browser-vidu', provider_key='vidu', name='Scope video', api_key='fixture', base_url='https://fixture.test/v1'))
+                db.add(Provider(tenant_id="default", id='scope-browser-vidu', provider_key='vidu', name='Scope video', api_key='fixture', base_url='https://fixture.test/v1'))
                 await db.flush()
                 db.add(Model(id='scope-browser-video', name='viduq2', provider_id='scope-browser-vidu', category='video'))
-            db.add(ModelSettings(id=1, default_text_model_id=model_id, default_image_model_id=image_model))
+            db.add(ModelSettings(tenant_id='default', id=1, default_text_model_id=model_id, default_image_model_id=image_model))
             db.add(Character(id='object-browser-character', project_id=project_id, name='已有角色', style='真人都市'))
-            db.add(FileItem(id='object-browser-image', type='image', name='已有角色图片', storage_key='fixture/asset.png',
+            db.add(FileItem(tenant_id='default', owner_user_id='admin', id='object-browser-image', type='image', name='已有角色图片', storage_key='fixture/asset.png',
                             content_type='image/png'))
             await db.flush()
             db.add(CharacterImage(character_id='object-browser-character', file_id='object-browser-image',
                                   is_primary=os.environ.get('CANVAS_TEST_CONTEXT') == '1'))
             if os.environ.get('CANVAS_TEST_CONTEXT') == '1':
                 db.add(Character(id='costume-character', project_id=project_id, name='换装参考', style='真人都市'))
-                db.add(FileItem(id='costume-image', type='image', name='换装图片', storage_key='fixture/costume.png',
+                db.add(FileItem(tenant_id='default', owner_user_id='admin', id='costume-image', type='image', name='换装图片', storage_key='fixture/costume.png',
                                 content_type='image/png'))
                 await db.flush()
                 db.add(CharacterImage(character_id='costume-character', file_id='costume-image', is_primary=True))
@@ -1593,8 +1619,8 @@ if __name__ == '__main__':
                 raise ClientError({'Error': {'Code': 'NoSuchKey'}}, operation)
             return path
 
-        async def download_file(*, key):
-            return readable_path(key, 'GetObject').read_bytes()
+        async def download_file(*, key, max_bytes=None):
+            return readable_path(key, "GetObject").read_bytes()[:max_bytes]
 
         async def copy_file_to(*, key, target):
             from shutil import copyfileobj
@@ -1615,14 +1641,54 @@ if __name__ == '__main__':
     asyncio.run(prepare())
     app.router.lifespan_context = lifespan
     app.dependency_overrides[get_db] = database
+    if os.getenv('CHAPTER_IDENTITY_TEST'):
+        from app.api.identity import get_identity_provider
+        from app.core.identity import IdentityUnavailable, InvalidMembership, Principal, TenantMembership, UserIdentity, UnknownUser
+
+        class BrowserIdentity:
+            """仅隔离浏览器服务可通过控制接口切换可信主体。"""
+
+            async def current(self):
+                if control.get('membership_invalid'):
+                    raise InvalidMembership
+                subject = control.get('subject', ['default', 'admin'])
+                if not subject:
+                    raise IdentityUnavailable
+                tenant, user = subject
+                return Principal(user=UserIdentity(user_id=user, display_name=user.title()),
+                                 membership=TenantMembership(tenant_id=tenant, is_tenant_admin=user == "admin"))
+
+            async def resolve(self, *, tenant_id, user_id):
+                principal = await self.current()
+                if principal.membership.tenant_id != tenant_id or principal.user.user_id != user_id:
+                    raise UnknownUser
+                return principal
+
+        from app.api.permissions import get_permission_policy
+        from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+
+        class BrowserPolicy(ProjectPermissionPolicy):
+            async def access_for(self, principal, project_id):
+                if project_id in control.get("denied_projects", []):
+                    return ProjectAccess.NONE
+                if principal.user.user_id == "reader" or control.get("read_only"):
+                    return ProjectAccess.READ
+                return ProjectAccess.OPERATE
+
+        app.dependency_overrides[get_permission_policy] = BrowserPolicy
+        app.dependency_overrides[get_identity_provider] = BrowserIdentity
     if os.getenv('STORY_ACCESS_TEST'):
-        from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
+        from app.api.permissions import get_permission_policy
+        from app.core.permissions import SingleUserPermissionPolicy
 
-        def authorized_story(project_id: str):
-            if project_id == control.get('denied_story_project'):
-                return StoryAccess(project_id, read=False)
-            return story_access(project_id)
+        class StoryPolicy(SingleUserPermissionPolicy):
+            async def allows(self, principal, action, resource):
+                if resource.kind == 'project' and resource.project_id == control.get('denied_production_project'):
+                    return False
+                if resource.kind == 'story' and resource.project_id == control.get('denied_story_project'):
+                    return False
+                return await super().allows(principal, action, resource)
 
-        app.dependency_overrides[story_access] = authorized_story
+        app.dependency_overrides[get_permission_policy] = StoryPolicy
     uvicorn.run(app, host='127.0.0.1', port=int(os.environ.get('CANVAS_BROWSER_PORT', '8276')),
                 timeout_graceful_shutdown=5)

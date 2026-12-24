@@ -19,7 +19,7 @@ async def test_batch_check_counts_one_input_four_outputs_and_one_import(runtime,
     client, url, document = runtime.client, runtime.url, runtime.document
     await image_card(runtime, count=4)
     async with runtime.sessions.begin() as db:
-        db.add(Provider(id='vision', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='test',
+        db.add(Provider(tenant_id="default", id='vision', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='test',
                         base_url='https://vision.test/compatible-mode/v1'))
         await db.flush()
         db.add(Model(id='view', name='qwen3-vl-plus', provider_id='vision', category='text'))

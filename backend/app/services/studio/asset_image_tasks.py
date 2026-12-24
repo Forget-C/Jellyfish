@@ -11,6 +11,7 @@ from app.core.contracts.generation import GenerationCommand, GenerationTargetKin
 from app.core.contracts.media import ImageMediaInput
 from app.core.contracts.task import TaskStatus
 from app.models.task import Task
+from app.services.task_service import require_task_access, require_task_initiator
 from app.schemas.task import TaskCreatedRead
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
@@ -39,6 +40,8 @@ async def submit_asset_image_task(
             Task.target_id == target.slot_id, Task.input_snapshot["asset_image_request"]["id"].as_string() == request_id,
         ))
         if existing is not None:
+            require_task_initiator(db, existing)
+            await require_task_access(db, existing.project_id, task_id=existing.id)
             if existing.input_snapshot["asset_image_request"]["digest"] != digest:
                 raise HTTPException(409, detail="task_request_conflict")
             return TaskCreatedRead(task_id=existing.id, status=TaskStatus(existing.status), reused=True)

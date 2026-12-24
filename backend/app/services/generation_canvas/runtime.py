@@ -9,6 +9,8 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.contracts.task import OperationSource
+from app.core.tenant_access import request_initiator
 from app.models.generation_canvas import (
     CanvasCurrentOutput, CanvasEvent, CanvasEventHead, CanvasPreview, CanvasResultSet,
     CanvasRun, CanvasRunNode, CanvasRunReceipt, CanvasScopeOccupancy, GenerationCanvas,
@@ -92,16 +94,15 @@ class CanvasRuntime:
             reused_results=prepared['reused'], input=target['compiled'], model=target['basis']['model'],
             diagnostics=prepared['diagnostics'], can_run=prepared['can_run'], preview_token=token)
 
-    async def submit(self, canvas_id: str, command: CanvasRunSubmit) -> dict:
+    async def submit(self, canvas_id: str, command: CanvasRunSubmit, *,
+                     operation_source: OperationSource = OperationSource.user) -> dict:
         """同一事务固定单卡输入、创建任务并记录回执。"""
         from app.services.generation_canvas.planner import plan, start_node
         canvas = await CanvasStore(self.db, self.project_id).get(canvas_id, lock=True)
         request_hash = digest(command.model_dump(exclude={'request_id'}))
-        receipt = await self.db.get(CanvasRunReceipt, (canvas_id, command.request_id))
+        receipt = await self._receipt(canvas_id, command.request_id, request_hash)
         if receipt:
-            if receipt.request_hash != request_hash:
-                raise diagnostic('IDEMPOTENCY_CONFLICT', '请求身份已用于其他执行', {'canvas_id': canvas_id}, status=409, blocks=['run'])
-            return receipt.response
+            return receipt
         preview = await self.db.get(CanvasPreview, command.preview_token)
         if preview is None or preview.canvas_id != canvas_id or preview.revision != canvas.revision or preview.expires_at <= utcnow():
             raise diagnostic('PREVIEW_STALE', '执行预检已过期，请重新预检', {'canvas_id': canvas_id}, status=409, blocks=['run'])
@@ -147,7 +148,7 @@ class CanvasRuntime:
         for file_id in known_files:
             await upsert_file_usage(self.db, file_id=file_id, project_id=self.project_id,
                 chapter_id=None, usage_kind='canvas_run', source_ref=f'{canvas_id}:{node.id}')
-        await start_node(self.db, node, basis)
+        await start_node(self.db, node, basis, operation_source=operation_source)
         await append_event(self.db, head, 'node.updated', node=node, payload={
             'node': CanvasNodeRead.model_validate(node).model_dump(),
             'accepted_at': _accepted_at(run).isoformat().replace('+00:00', 'Z'),
@@ -158,11 +159,29 @@ class CanvasRuntime:
         await self.db.flush()
         return response
 
-    async def read_receipt(self, canvas_id: str, request_id: str) -> CanvasRunAccepted | None:
-        """按原请求身份查受理，不需要预检凭据，不创建运行。"""
-        await CanvasStore(self.db, self.project_id).get(canvas_id)
+    async def _receipt(self, canvas_id: str, request_id: str, request_hash: str | None) -> dict | None:
+        """运行回执与任务在同一事务创建。只认原任务的发起人，不按当前画布所有者推断。"""
+        from app.models.task import Task
+
         receipt = await self.db.get(CanvasRunReceipt, (canvas_id, request_id))
-        return CanvasRunAccepted.model_validate(receipt.response) if receipt else None
+        if not receipt:
+            return None
+        task_ids = receipt.response['task_ids']
+        tasks = (await self.db.scalars(select(Task).where(Task.id.in_(task_ids)))).all()
+        if (receipt.request_id != request_id or not tasks or {task.id for task in tasks} != set(task_ids)
+                or any(task.initiator_user_id != request_initiator(self.db) for task in tasks)
+                or request_hash is not None and receipt.request_hash != request_hash):
+            raise diagnostic('IDEMPOTENCY_CONFLICT', '请求身份已用于其他执行',
+                             {'canvas_id': canvas_id}, status=409, blocks=['run'])
+        return receipt.response
+
+    async def read_receipt(self, canvas_id: str, request_id: str,
+                           command: CanvasRunSubmit | None = None) -> CanvasRunAccepted | None:
+        """公开回查同时核实原内容。内部审批已绑定原请求号，无需未过期的预检凭据。"""
+        await CanvasStore(self.db, self.project_id).get(canvas_id)
+        request_hash = digest(command.model_dump(exclude={'request_id'})) if command else None
+        receipt = await self._receipt(canvas_id, request_id, request_hash)
+        return CanvasRunAccepted.model_validate(receipt) if receipt else None
 
     async def read_task_run(self, canvas_id: str, task_id: str) -> CanvasRunRead | None:
         """按同一画布内的任务身份返回关联运行和节点事实。"""

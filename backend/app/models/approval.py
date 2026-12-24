@@ -13,6 +13,7 @@ class ApprovalSubject(Base):
     """同一资源范围和业务对象的版本切换与决定使用同一行串行化。"""
 
     __tablename__ = 'approval_subjects'
+    tenant_id: Mapped[str] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     scope_key: Mapped[str] = mapped_column(String(64), index=True)
@@ -27,6 +28,7 @@ class ApprovalRequest(Base):
     """保存提交时的内容，分组决定只更新分组状态。"""
 
     __tablename__ = 'approval_requests'
+    initiator_user_id: Mapped[str | None] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     subject_id: Mapped[str] = mapped_column(ForeignKey('approval_subjects.id', ondelete='CASCADE'), index=True)

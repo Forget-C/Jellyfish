@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import uuid
-
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
+from app.services.studio.experiment_access import create_experiment, list_experiments, require_experiment
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
 from app.schemas.common import ApiResponse, created_response, empty_response, success_response
 from app.schemas.interaction import ConversationGenerationHeader
@@ -23,8 +22,6 @@ from app.services.studio.experiment_messages import has_active_experiment_tasks
 
 router = APIRouter()
 
-# TODO(P2-authorization): 用户体系落地后，为本路由统一注入 current_user，
-# 并将每个 session_id 查询收敛为 owner_id 过滤，避免仅在单个端点补鉴权。
 # TODO(P2-audit): 会话删除和清空历史需要记录操作者、目标会话、原因与时间。
 
 
@@ -47,28 +44,23 @@ async def _serialize_experiment_session(session: ExperimentSession, db: AsyncSes
 
 
 @router.post("", response_model=ApiResponse[ExperimentSessionRead], status_code=status.HTTP_201_CREATED)
-async def create_experiment_session(body: ExperimentSessionCreate, db: AsyncSession = Depends(get_db)) -> ApiResponse[ExperimentSessionRead]:
+async def create_experiment_session(body: ExperimentSessionCreate, db: AsyncSession = Depends(get_tenant_db, scope='function')) -> ApiResponse[ExperimentSessionRead]:
     """创建仅用于展示历史的新实验会话。"""
-    session = ExperimentSession(id=str(uuid.uuid4()), lab_type=body.lab_type, title=body.title.strip())
-    db.add(session)
-    await db.commit()
-    await db.refresh(session)
+    session = await create_experiment(db, body)
     return created_response(ExperimentSessionRead.model_validate(session))
 
 
 @router.get("", response_model=ApiResponse[list[ExperimentSessionRead]])
-async def list_experiment_sessions(lab_type: LabType = Query(...), db: AsyncSession = Depends(get_db)) -> ApiResponse[list[ExperimentSessionRead]]:
+async def list_experiment_sessions(lab_type: LabType = Query(...), db: AsyncSession = Depends(get_tenant_db, scope='function')) -> ApiResponse[list[ExperimentSessionRead]]:
     """按实验室类型读取最近更新的会话列表。"""
-    rows = (await db.execute(select(ExperimentSession).where(ExperimentSession.lab_type == lab_type).order_by(ExperimentSession.updated_at.desc()))).scalars().all()
+    rows = await list_experiments(db, lab_type)
     return success_response([await _serialize_experiment_session(row, db) for row in rows])
 
 
 @router.patch("/{session_id}", response_model=ApiResponse[ExperimentSessionRead])
-async def update_experiment_session(session_id: str, body: ExperimentSessionUpdate, db: AsyncSession = Depends(get_db)) -> ApiResponse[ExperimentSessionRead]:
+async def update_experiment_session(session_id: str, body: ExperimentSessionUpdate, db: AsyncSession = Depends(get_tenant_db, scope='function')) -> ApiResponse[ExperimentSessionRead]:
     """更新会话标题。"""
-    session = await db.get(ExperimentSession, session_id)
-    if session is None:
-        raise HTTPException(status_code=404, detail="Experiment session not found")
+    session = await require_experiment(db, session_id, lock=True)
     session.title = body.title.strip()
     await db.commit()
     await db.refresh(session)
@@ -76,14 +68,12 @@ async def update_experiment_session(session_id: str, body: ExperimentSessionUpda
 
 
 @router.delete("/{session_id}", response_model=ApiResponse[None])
-async def delete_experiment_session(session_id: str, db: AsyncSession = Depends(get_db)) -> ApiResponse[None]:
+async def delete_experiment_session(session_id: str, db: AsyncSession = Depends(get_tenant_db, scope='function')) -> ApiResponse[None]:
     """锁定会话并检查活动任务，避免与新任务提交交错。
 
     P2 接入审计后，应在提交成功的同一事务中记录删除事件。
     """
-    session = await db.get(ExperimentSession, session_id, with_for_update=True)
-    if session is None:
-        raise HTTPException(status_code=404, detail="Experiment session not found")
+    session = await require_experiment(db, session_id, lock=True)
     has_task = await has_active_experiment_tasks(db, session_id)
     if session.active_turn or has_task:
         raise HTTPException(status_code=409, detail="Session with generation tasks cannot be deleted")
@@ -93,12 +83,13 @@ async def delete_experiment_session(session_id: str, db: AsyncSession = Depends(
 
 
 @router.delete("/{session_id}/messages", response_model=ApiResponse[None])
-async def clear_experiment_messages(session_id: str, db: AsyncSession = Depends(get_db),
+async def clear_experiment_messages(session_id: str, db: AsyncSession = Depends(get_tenant_db, scope='function'),
                                     conversation_generation: ConversationGenerationHeader = 0) -> ApiResponse[None]:
     """清空不含生成任务的会话历史，避免运行任务失去展示归属。
 
     多模态聊天通过 X-Conversation-Generation 校验会话代次，试模入口沿用原行为。
     """
+    await require_experiment(db, session_id)
     await clear_legacy_history(db, session_id, conversation_generation=conversation_generation)
     await db.commit()
     return empty_response()

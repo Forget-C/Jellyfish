@@ -124,10 +124,10 @@ class LangChainChatModelAdapter(BaseChatModel):
         return RunnableMap(raw=model) | parsed.with_fallbacks([fallback], exception_key="parsing_error")
 
 
-def build_langchain_chat(*, provider_key: str, tools_available: bool = False, **params: Any) -> BaseChatModel:
+def build_langchain_chat(*, provider_key: str, tools_available: bool = False, authorize=None, **params: Any) -> BaseChatModel:
     """为已绑定的供应商文本操作提供 LangChain 接口。"""
     model_name = params["model"]
-    config = ModelProviderConfig(provider_key, params["api_key"], params.get("base_url"))
+    config = ModelProviderConfig(provider_key, params["api_key"], params.get("base_url"), authorize)
     shared_client = params.get("http_async_client")
     timeout = params.get("timeout", params.get("request_timeout", 30.0))
     provider = bind_text_provider(

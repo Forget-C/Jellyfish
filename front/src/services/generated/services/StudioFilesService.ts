@@ -121,6 +121,28 @@ export class StudioFilesService {
         });
     }
     /**
+     * 读取文件的登记缩略图
+     * 重新核实原件访问依据，不接受客户端指定派生路径。
+     * @returns binary Successful Response
+     * @throws ApiError
+     */
+    public static fileThumbnailApiApiV1StudioFilesFileIdThumbnailGet({
+        fileId,
+    }: {
+        fileId: string,
+    }): CancelablePromise<Blob> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/files/{file_id}/thumbnail',
+            path: {
+                'file_id': fileId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * 获取对象存储详情（head_object）
      * @returns ApiResponse_dict_ Successful Response
      * @throws ApiError
@@ -204,14 +226,14 @@ export class StudioFilesService {
                 'file_id': fileId,
             },
             errors: {
-                409: `文件仍在使用，长期参考冲突列出使用对象和解除方法`,
+                409: `文件仍在使用，长期参考仅在全部可见时列出使用对象和解除方法`,
                 422: `Validation Error`,
             },
         });
     }
     /**
      * 显式清理画布上传保留关系
-     * 仅清理指定项目的上传保留；有其他使用者时拒绝，不删除文件字节。
+     * 仅清理指定项目的上传保留。本项目仍有实际使用时拒绝，保留原件及其他项目的用途。
      * @returns ApiResponse_NoneType_ Successful Response
      * @throws ApiError
      */
@@ -232,7 +254,7 @@ export class StudioFilesService {
                 'project_id': projectId,
             },
             errors: {
-                409: `仍有其他用途，长期参考冲突列出使用对象和解除方法`,
+                409: `本项目仍有其他用途，长期参考冲突列出使用对象和解除方法`,
                 422: `Validation Error`,
             },
         });

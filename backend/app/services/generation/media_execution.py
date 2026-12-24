@@ -6,7 +6,7 @@ import base64
 import hashlib
 import mimetypes
 import subprocess
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from tempfile import NamedTemporaryFile, SpooledTemporaryFile
 from typing import cast, get_args
@@ -22,7 +22,8 @@ from app.core.contracts.generation import FrozenGenerationConfig, GenerationTarg
 from app.core.contracts.media import ImageMediaInput, VideoMediaInput
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.provider import ProviderConfig, ProviderKey
-from app.core.contracts.storage import StorageFailure
+from app.core.contracts.storage import StorageBackend, StorageFailure
+from app.core.tenant_access import TenantAccess
 from app.core.contracts.provider_media import CanvasProviderVideoInput, MediaResult, ProviderImageInput, ProviderImageReference, ProviderVideoFrames, ProviderVideoInput, ProviderVideoSubject
 from app.core.integrations.media_provider import ProviderDataError
 from app.core.integrations.model_capabilities import require_media_operation
@@ -35,7 +36,9 @@ from app.services.directing.media import probe_duration
 from app.services.generation.task_snapshot import restore_snapshot
 from app.services.generation.publishers import AssetImagePublisher
 from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
+from app.services.studio.file_access import file_condition
 from app.services.studio.files import build_file_service
+from app.services.studio.file_scope import project_private_file_ids, requires_private_file_filter
 
 
 class MediaPreparationFailed(ProviderDataError):
@@ -85,7 +88,13 @@ async def restore_media_config(
 async def load_media_inputs(db: AsyncSession, task: Task) -> tuple[ResolvedGenerationSnapshot, dict[str, FileItem]]:
     """在首次执行或显式重试前校验输入文件，并重建完整生成输入。"""
     relations = list(await db.scalars(select(TaskInput).where(TaskInput.task_id == task.id)))
-    files = list(await db.scalars(select(FileItem).where(FileItem.id.in_({item.file_id for item in relations})))) if relations else []
+    file_ids = {item.file_id for item in relations}
+    # MCP 受理后的关联可能已改变，实际取材和每次签发前重查。
+    if requires_private_file_filter(task) and await project_private_file_ids(db, file_ids):
+        raise ProviderDataError("input_file_missing")
+    files = list(await db.scalars(select(FileItem).where(
+        FileItem.id.in_(file_ids), await file_condition(db),
+    ))) if relations else []
     by_id = {file.id: file for file in files}
     if any(item.file_id not in by_id for item in relations):
         raise ProviderDataError("input_file_missing")
@@ -98,19 +107,19 @@ async def load_media_inputs(db: AsyncSession, task: Task) -> tuple[ResolvedGener
 _REFERENCE_VIDEO_MAX_BYTES = 300 * 1024 * 1024
 
 
-async def _reference_video_duration(file: FileItem) -> int:
+async def _reference_video_duration(file: FileItem, backend: StorageBackend) -> int:
     """Use trusted recorded duration or probe the seekable local copy."""
     if file.duration_ms is not None:
         return file.duration_ms
     with NamedTemporaryFile() as target:
-        await storage.storage_backend.copy_file_to(key=file.storage_key, target=target)
+        await backend.copy_file_to(key=file.storage_key, target=target)
         if not 0 < target.tell() <= _REFERENCE_VIDEO_MAX_BYTES:
             raise ValueError("参考视频单段大小必须在 300 MB 以内")
         target.flush()
         return await anyio.to_thread.run_sync(lambda: probe_duration(target, mov_path=target.name))
 
 
-async def _validate_reference_video_files(model: str | None, files: list[FileItem]) -> dict[str, str]:
+async def _validate_reference_video_files(model: str | None, files: list[FileItem], backend: StorageBackend) -> dict[str, str]:
     """Check local format, size and single/combined duration before signing."""
     limit = 20_000 if model == "kling-4.0-flash" else 30_000
     total_duration = 0
@@ -124,11 +133,11 @@ async def _validate_reference_video_files(model: str | None, files: list[FileIte
                 raise ValueError("参考视频需要 MP4 或 MOV 格式")
             size = file.size_bytes
             if size is None:
-                size = (await storage.storage_backend.get_file_info(key=file.storage_key)).size
+                size = (await backend.get_file_info(key=file.storage_key)).size
             if size is None or not 0 < size <= _REFERENCE_VIDEO_MAX_BYTES:
                 raise ValueError("参考视频单段大小必须在 300 MB 以内")
             try:
-                duration = await _reference_video_duration(file)
+                duration = await _reference_video_duration(file, backend)
             except (subprocess.SubprocessError, OSError, KeyError, TypeError) as error:
                 raise ValueError("无法读取参考视频时长") from error
             if not 3000 <= duration <= limit:
@@ -142,31 +151,40 @@ async def _validate_reference_video_files(model: str | None, files: list[FileIte
     return types
 
 
-async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, files: dict[str, FileItem]) -> ProviderImageInput | ProviderVideoInput:
+async def build_media_input(
+    task: Task, snapshot: ResolvedGenerationSnapshot, files: dict[str, FileItem], *,
+    access: TenantAccess, authorize: Callable[[], Awaitable[None]] | None = None,
+) -> ProviderImageInput | ProviderVideoInput:
     """下载输入文件并构造执行期契约，调用方必须已退出数据库会话。"""
+    backend = access.storage
     urls = {}
     media = snapshot.media
     references = list(media.reference_videos) if isinstance(media, VideoMediaInput) else []
     if isinstance(media, VideoMediaInput) and media.base_video:
         references.append(media.base_video)
     signed_types = await _validate_reference_video_files(
-        task.input_snapshot.get("model_name"), [files[ref.file_id] for ref in references],
+        task.input_snapshot.get("model_name"), [files[ref.file_id] for ref in references], backend,
     )
     for file in files.values():
         if file.id in signed_types:
             try:
-                urls[file.id] = await storage.prepare_provider_media_url(key=file.storage_key, content_type=signed_types[file.id])
+                if authorize is None:
+                    raise StorageFailure("缺少素材交付授权")
+                urls[file.id] = await storage.prepare_provider_media_url(
+                    membership=access.principal.membership, key=file.storage_key,
+                    authorize=authorize, content_type=signed_types[file.id], expected_hash=file.content_hash,
+                )
             except StorageFailure as error:
                 raise MediaPreparationFailed(f"视频素材准备失败（{file.name}）：{error}") from None
             continue
-        content = await storage.storage_backend.download_file(key=file.storage_key)
+        content = await backend.download_file(key=file.storage_key)
         if not content:
             raise ProviderDataError("input_file_empty")
         content_type = file.content_type
         if not content_type or content_type == "application/octet-stream":
             content_type = mimetypes.guess_type(file.storage_key)[0]
             if not content_type:
-                content_type = (await storage.storage_backend.get_file_info(key=file.storage_key)).content_type
+                content_type = (await backend.get_file_info(key=file.storage_key)).content_type
         if not content_type or not content_type.startswith(f"{file.type}/"):
             raise ProviderDataError("input_file_type_mismatch")
         urls[file.id] = f"data:{content_type};base64,{base64.b64encode(content).decode('ascii')}"
@@ -226,8 +244,25 @@ async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, fi
 
 
 @asynccontextmanager
+async def _authorized_download(client, output, authorize):
+    """每次重定向都重新核权，沿用 HTTPX 的跳转地址与跨域请求头处理。"""
+    request = client.build_request("GET", output.url, headers=output.headers)
+    for _ in range(client.max_redirects + 1):
+        await authorize()
+        response = await client.send(request, stream=True, follow_redirects=False)
+        try:
+            if response.next_request is None:
+                yield response
+                return
+            request = response.next_request
+        finally:
+            await response.aclose()
+    raise ProviderDataError("provider_output_too_many_redirects")
+
+
+@asynccontextmanager
 async def _open_media_output(
-    client: httpx.AsyncClient, kind: str, output: MediaResult,
+    client: httpx.AsyncClient, kind: str, output: MediaResult, authorize: Callable[[], Awaitable[None]],
 ) -> AsyncIterator[GeneratedOutputSource]:
     """按需读取供应商内容并同时计算 SHA-256，保留可重读的二进制流。"""
     content_type = "image/png" if kind == "image_generation" else "video/mp4"
@@ -240,7 +275,7 @@ async def _open_media_output(
             digest.update(content)
             size = len(content)
         elif output.url:
-            async with client.stream("GET", output.url, headers=output.headers, follow_redirects=True) as response:
+            async with _authorized_download(client, output, authorize) as response:
                 response.raise_for_status()
                 content_type = response.headers.get("content-type", content_type).split(";", 1)[0]
                 async for chunk in response.aiter_bytes():
@@ -255,13 +290,13 @@ async def _open_media_output(
 
 async def store_media_output(
     sessions: async_sessionmaker[AsyncSession], client: httpx.AsyncClient, *,
-    task_id: str, ordinal: int, kind: str, output: MediaResult,
+    task_id: str, ordinal: int, kind: str, output: MediaResult, authorize: Callable[[], Awaitable[None]],
 ) -> None:
     """将供应商内容来源交给文件服务，保持现有任务错误语义。"""
     try:
         async with sessions() as db:
             await build_file_service(db).store_generated_output(
-                task_id, ordinal, kind, lambda: _open_media_output(client, kind, output),
+                task_id, ordinal, kind, lambda: _open_media_output(client, kind, output, authorize), authorize=authorize,
             )
     except InvalidGeneratedOutput as error:
         raise ProviderDataError(str(error)) from error

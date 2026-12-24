@@ -1,6 +1,6 @@
 """业务文件服务和文件元数据仓储的接口。"""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -187,7 +187,7 @@ class FileMetadataRepository(Protocol):
         """返回是否已经登记输出，以及是否需要测量时长。"""
 
     async def register_generated_output(self, task_id: str, ordinal: int, file_id: str) -> None:
-        """委托任务服务登记已保存文件，不能交付时登记删除请求。"""
+        """委托任务服务登记已保存文件，失去执行资格则回滚当前登记。"""
 
     async def get(self, file_id: str, *, for_update: bool = False) -> FileRecord | None:
         """查询文件，必要时取得行锁。"""
@@ -201,7 +201,7 @@ class FileMetadataRepository(Protocol):
     async def update(self, file_id: str, changes: FilePatch) -> FileRecord:
         """在持有文件行锁的事务中更新业务字段。"""
 
-    async def add(self, record: FileRecord) -> None:
+    async def add(self, record: FileRecord, *, upload: FileUpload | None = None) -> None:
         """登记已完整存储的文件。"""
 
     async def project_exists(self, project_id: str) -> bool:
@@ -214,9 +214,9 @@ class FileMetadataRepository(Protocol):
         """在文件登记事务中委托业务服务记录用途。"""
 
     async def require_unreferenced(
-        self, record: FileRecord, *, ignored_usage_ids: tuple[int, ...] = (),
+        self, record: FileRecord, *, project_id: str | None = None, ignored_usage_ids: tuple[int, ...] = (),
     ) -> None:
-        """保持现有业务引用检查，可略过本次明确要释放的上传保留。"""
+        """移除只检查本项目的其他引用；永久删除检查租户内全部引用。"""
 
     async def mark_delete_requested(self, file_id: str, at: datetime) -> None:
         """登记已通过引用检查的删除请求。"""
@@ -246,14 +246,17 @@ class FileService(Protocol):
     async def store_generated_output(
         self, task_id: str, ordinal: int, kind: str,
         open_source: Callable[[], AbstractAsyncContextManager[GeneratedOutputSource]],
+        *, authorize: Callable[[], Awaitable[None]],
     ) -> None:
         """恢复或保存产物，只有字节缺失时才打开来源。"""
 
     async def upload_file(self, request: FileUpload) -> FileView:
         """上传文件并登记文件身份和可选用途。"""
 
-    async def download_file(self, file_id: str, byte_range: str | None = None) -> FileDownload:
-        """读取指定文件的完整内容或单段字节。"""
+    async def download_file(
+        self, file_id: str, byte_range: str | None = None, *, thumbnail: bool = False,
+    ) -> FileDownload:
+        """读取获准的原件或其登记缩略图，支持单段字节。"""
 
     async def list_files(self, query: FileListQuery) -> tuple[list[FileView], int]:
         """查询可见文件，返回当前页和总数。"""

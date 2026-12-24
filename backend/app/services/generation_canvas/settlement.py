@@ -55,14 +55,10 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
                 port_id='text', position=0), modality='text', text=node.text).model_dump()]
         if task.kind in ('image_generation', 'video_generation'):
             from app.models.task import TaskOutput
-            from app.services.studio.file_usages import upsert_file_usage
             modality = 'image' if task.kind == 'image_generation' else 'video'
             outputs = list(await db.scalars(select(TaskOutput).where(TaskOutput.task_id == task.id).order_by(TaskOutput.ordinal)))
             node.outputs = [CanvasResolvedOutput(source=OutputIdentity(canvas_id=node.canvas_id, card_id=node.card_id,
                 port_id=modality, position=item.ordinal), modality=modality, file_id=item.file_id).model_dump() for item in outputs]
-            for item in outputs:
-                await upsert_file_usage(db, file_id=item.file_id, project_id=task.project_id, chapter_id=None,
-                    usage_kind='canvas_history', source_ref=f'{node.canvas_id}:{node.id}:{item.ordinal}')
         if node.status == 'succeeded':
             result = CanvasResultSet(id=uuid4().hex, canvas_id=node.canvas_id, node_id=node.id, card_id=node.card_id,
                 basis=node.basis, basis_hash=node.basis_hash, outputs=node.outputs)

@@ -78,3 +78,27 @@ test('a fresh snapshot replaces the projection even at the last delivered cursor
     assert.deepEqual(events.map(event => event.text), ['片段', '完整累计正文', '后续'])
   } finally { transport?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)) }
 })
+
+test('a refused connection or a revoked subscription stops automatic retries', async () => {
+  for (const status of [401, 403, 404, 200]) {
+    let connections = 0
+    const server = createServer((_request, response) => {
+      connections++
+      response.writeHead(status, { 'Content-Type': 'text/event-stream' })
+      response.end(status === 200 ? ': access-denied\n\n' : '')
+    })
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    const transport = connectEventStream({
+      url: async () => `http://127.0.0.1:${server.address().port}/events`,
+      reconnectMs: 5, onEvent: () => assert.fail('no business data expected'),
+    })
+    try {
+      await new Promise(resolve => setTimeout(resolve, 100))
+      assert.equal(connections, 1)
+    } finally {
+      transport.close()
+      server.closeAllConnections()
+      await new Promise(resolve => server.close(resolve))
+    }
+  }
+})

@@ -1,10 +1,11 @@
+import asyncio
 import json
 from uuid import uuid4
 
 import pytest
 
 from tests.simplification_baseline import BACKEND, workload
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, reject_other_creator
 from .handover import inputs, candidate
 from .test_admission import execute
 
@@ -16,7 +17,7 @@ def test_explicit_retry(fault, spare):
     env = {'JELLYFISH_SOURCE_AGENT': '1'}
     if fault == 400:
         env['JELLYFISH_SOURCE_LIMITS'] = '{"operation":{"requests":1}}'
-    with workload(iter(replies), worker_env=env, provider_handler=provider) as (client, _, receipts, launch):
+    with workload(iter(replies), worker_env=env, provider_handler=provider) as (client, database, receipts, launch):
         version = client.get(CHAPTER).raise_for_status().json()['data']['basis_version']
         client.patch(CHAPTER, json=dict(raw_text=inputs().raw_text, expected_basis_version=version)).raise_for_status()
         worker = launch()
@@ -44,6 +45,9 @@ def test_explicit_retry(fault, spare):
                 decision = dict(choice, task_id=original['task_id'], question_id=original['task_id'])
                 assert submit(request_id=retry, decision=decision).status_code == 409
             action['accept_duplicate_charge'] = True
+            asyncio.run(reject_other_creator(database, CHAPTER + '/analysis/tasks',
+                                             followup=dict(action, intent='reanalyze_with_new_budget')))
+            assert len(receipts) == 1
         assert submit(request_id=retry, followup=action, suggestion='替换建议').status_code == 409
         child = execute(client, worker, submit(request_id=retry, followup=action))
         assert all(advice in json.dumps(r['request']['messages'], ensure_ascii=False) for r in receipts)
@@ -125,7 +129,9 @@ def test_followup_contract(followup):
         SourceAnalysisRequest(request_id='new', followup=followup)
 
 
-def test_reconcile_late_response():
+@pytest.mark.parametrize('cancel', [False, True])
+def test_reconcile_late_response(cancel):
+    """失去执行权后可结算原请求，不能交付原回包。"""
     from threading import Event
     from tests.simplification_baseline import wait_for
     from .test_mysql_budget import measured, submit
@@ -137,32 +143,42 @@ def test_reconcile_late_response():
         return json.dumps(candidate(), ensure_ascii=False)
 
     assert not (BACKEND / '.env').exists()
-    with workload(iter([(delayed, 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter([(delayed, 'stop'), (json.dumps(candidate(), ensure_ascii=False), 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
                   provider_handler=measured) as (client, _, receipts, launch):
         task, get = submit(client)
         before = get(CHAPTER)
         old = launch(interrupt='late')
         try:
             wait_for(old, lambda: len(receipts) == 1)
+            if cancel:
+                client.post(task + '/cancel', json={}).raise_for_status()
             worker = launch()
-            wait_for(worker, lambda: get(task + '/status')['status'] == 'failed')
+            wait_for(worker, lambda: get(task + '/status')['status'] == ('cancelled' if cancel else 'failed'))
             original = get(task + '/result')
+            assert original['result']['budget']['pending_output'] > 0
         finally:
             release.set()
         assert old.wait(timeout=15) == 82
-        assert get(task + '/result') == original and get(CHAPTER) == before
+        settled = get(task + '/result')
+        assert get(CHAPTER) == before and len(receipts) == 1
+        for field in ('status', 'result', 'error_code', 'error'):
+            assert settled[field] == original[field]
+        stage = settled['usage']['stages']['initial']
+        assert (stage['requests'], stage['input_tokens'], stage['output_tokens'], stage['unavailable']) == (1, 240, 75, 0)
+        if cancel:
+            return
         action = dict(intent='retry', task_id=original['task_id'])
         child = execute(client, worker, client.post(CHAPTER + '/analysis/tasks',
                         json=dict(request_id=str(uuid4()), followup=action)))
         assert child['status'] == 'succeeded' and child['result']['applied']
-        assert len(receipts) == 1
+        assert len(receipts) == 2
         retained = get(task + '/result')
         for field in ('status', 'result', 'error_code', 'error'):
             assert retained[field] == original[field]
         report = child['result']['budget']
         for layer in ('task', 'operation'):
             used = report[layer]['used']
-            assert (used['requests'], used['input'], used['output']) == (1, 240, 75)
+            assert (used['requests'], used['input'], used['output']) == (2, 480, 150)
             assert report[layer]['reserved']['output'] == 0
 
 

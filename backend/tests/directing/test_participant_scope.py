@@ -14,7 +14,7 @@ from app.services.directing.ai import generate_directing_result
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.production import ProductionService
 from tests.directing.samples import design_sample, plan_sample
-from tests.directing.test_store import database
+from tests.directing.test_store import scoped_database as database
 from tests.directing.test_production import prepare
 
 

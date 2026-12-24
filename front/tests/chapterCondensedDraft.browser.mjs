@@ -3,7 +3,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 const simplify = { simplified_script_text: '雨停了。', simplification_summary: '删去重复的天气描写' }
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-condensed-', port: 16123, apiPort: 17123,
+  prefix: 'chapter-condensed-', port: 19663, apiPort: 18663,
   env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({ simplify }) },
 })
 try {
@@ -124,6 +124,7 @@ try {
   await button('版本历史').click()
   await button(/比较记录 #/).last().click()
   await button('放弃修改并恢复到草稿').click()
+  await page.locator('.chapter-editor-history').waitFor({ state: 'hidden' })
   await page.reload()
   assert.equal(await raw.inputValue(), source)
   await button('精简结果').click()
@@ -133,4 +134,32 @@ try {
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   assert.deepEqual((await send(endpoint + '/history')).map(r => r.condensed_text), ['初稿雨停。', '二稿雨停。', '初稿雨停。'])
+  // 本机已手改精简稿。另一端发起的任务在本机重新打开时仍在等待。
+  await button('精简结果').click()
+  await draft.fill('本机手改，保留。')
+  await close()
+  const other = await device()
+  await other.goto(url + '&edit=' + chapter.id)
+  const remoteButton = name => other.getByRole('button', { name, exact: true })
+  await other.getByRole('textbox', { name: '章节原文', exact: true }).fill('异端的雨。')
+  await remoteButton('精简结果').click()
+  await send(controls, { pause_worker: true })
+  const accepted = other.waitForResponse(r => r.url().endsWith('/text/simplification/tasks') && r.request().method() === 'POST')
+  await remoteButton('再次发起').click()
+  await remoteButton('再次发起').last().click()
+  const task = (await (await accepted).json()).data.task_id
+  await page.reload()
+  await button('取消精简').waitFor()
+  await raw.focus()
+  await send(controls, { pause_worker: false })
+  await button('取消精简').waitFor({ state: 'hidden' })
+  await button('精简结果').click()
+  assert.equal(await draft.inputValue(), '本机手改，保留。')
+  await close()
+  await button('对照精简任务').click()
+  await page.getByRole('region', { name: '精简正文' }).getByText('雨停了。', { exact: true }).waitFor()
+  await page.getByRole('dialog', { name: '任务结果' }).getByText(/查看生成核对/).click({ timeout: 3000 })
+  await page.getByText(/缺少生成时依据/).waitFor()
+  assert.equal((await send(api + '/api/v1/film/tasks/' + task + '/result')).status, 'succeeded')
+  assert.equal((await send(controls)).source_calls.length, 4)
 } finally { await cleanup() }

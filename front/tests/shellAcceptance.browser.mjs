@@ -34,6 +34,7 @@ try {
     const request = route.request(), url = new URL(request.url()), path = url.pathname
     requests.push({ method: request.method(), path })
     const respond = data => route.fulfill({ json: { success: true, data: structuredClone(data) } })
+    if (path === '/api/v1/users/me') return respond({ user_id: 'admin', tenant_id: 'default', display_name: 'Admin', is_tenant_admin: true })
     if (path.includes('/test-image/')) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="192" height="288"><rect width="192" height="288" fill="#eaf3ff"/><rect x="32" y="64" width="128" height="160" rx="6" fill="white" stroke="#1677ff"/><path d="M48 96h96M48 120h96M48 144h64" stroke="#1677ff" stroke-width="4"/></svg>' })
     if (path === '/api/agents') return route.fulfill({ json: [agent] })
     if (path === '/api/agents/agent1') return route.fulfill({ json: agent })
@@ -322,8 +323,8 @@ try {
     await page.getByRole('button', { name: '用户与语言设置' }).click()
     await page.getByRole('menuitem', { name: '个人中心', exact: true }).click()
     await page.waitForURL(url => url.pathname === '/settings')
-    await page.getByRole('button', { name: /保\s*存/ }).click()
-    await snapshot('mobile-settings-save')
+    await page.locator('.app-settings-form').getByText('Admin · 系统管理员', { exact: true }).waitFor()
+    await snapshot('mobile-settings-identity')
 
   }
   await writeFile(`${output}/${process.env.SHELL_INTERACTIONS_ONLY ? 'interactions' : 'results'}.json`, JSON.stringify({ environment: { scope: process.env.SHELL_LAB_REGRESSION_ONLY ? 'project/assets/labs interactions; scene workbench excluded' : 'full shell', node: process.version, chromium: browser.version(), recordedAt: new Date().toISOString(), data: 'isolated API fixtures; no production writes or paid generation' }, results, errors, requests, interactions }, null, 2))

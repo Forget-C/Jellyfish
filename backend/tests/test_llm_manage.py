@@ -3,9 +3,11 @@ from __future__ import annotations
 from fastapi import HTTPException
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.core.db import Base
+from app.core.identity import SingleUserIdentityProvider
+from app.core.tenant_access import TenantAccess
 from app.core.contracts.model_capabilities import ModelCapabilityProfile, VideoModeDeclaration
 from app.core.contracts.model_catalog import ProviderModelCandidate
 from app.models.llm import LogLevel, Model, ModelCategoryKey, ModelSettings, Provider
@@ -24,7 +26,7 @@ from app.services.llm.manage import (
 
 async def _build_session() -> tuple[AsyncSession, object]:
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", future=True)
-    session_local = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    session_local = TenantAccess(await SingleUserIdentityProvider().current(), engine).sessions()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     return session_local(), engine
@@ -121,6 +123,10 @@ async def test_update_model_settings_preserves_other_modality_defaults() -> None
     """分别设置三种模态时，部分更新不得清空先前已保存的默认模型。"""
     db, engine = await _build_session()
     async with db:
+        db.add(Provider(id="p", name="local", base_url="http://127.0.0.1", provider_key="openai"))
+        for category in ("text", "image", "video"):
+            db.add(Model(id=f"m-{category}", provider_id="p", name=category, category=category))
+        await db.flush()
         await update_model_settings(
             db,
             body=ModelSettingsUpdate(default_text_model_id="m-text"),

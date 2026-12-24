@@ -20,14 +20,18 @@ from app.services.generation.runtime import text_chat_streaming
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("responses", [False, True, "failed", "disabled"])
+@pytest.mark.parametrize("responses", [False, True, "failed", "disabled", "revoked"])
 async def test_text_lab_streams_from_selected_gateway(tmp_path, monkeypatch, responses) -> None:
     from app.dependencies import get_db
     from app.main import app
 
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'gateway.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
-    monkeypatch.setattr(text_chat_streaming, "async_session_maker", sessions)
+    from app.api.identity import get_identity_provider
+    from tests.test_agent_tool_access import Membership
+    identities = Membership()
+    identities.valid = responses != "revoked"
+    monkeypatch.setitem(app.dependency_overrides, get_identity_provider, lambda: identities)
     requests = []
 
     def reply(request: httpx.Request) -> httpx.Response:
@@ -61,11 +65,11 @@ async def test_text_lab_streams_from_selected_gateway(tmp_path, monkeypatch, res
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
         async with sessions.begin() as db:
-            db.add(Provider(id="custom", name="Custom", provider_key="openai",
+            db.add(Provider(tenant_id="default", id="custom", name="Custom", provider_key="openai",
                             base_url="https://gateway.test/v1", api_key="gateway-key"))
             db.add(Model(id="custom-text", name="compatible-chat", category=ModelCategoryKey.text,
                          provider_id="custom", capability_profile={"native_streaming": {"declaration": "unsupported"}} if responses == "disabled" else {}, params={"temperature": 0.4, "use_responses_api": bool(responses)}))
-            db.add(ExperimentSession(id="gateway-session", lab_type="text"))
+            db.add(ExperimentSession(tenant_id="default", owner_user_id="admin", id="gateway-session", lab_type="text"))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             base = "/api/v1/studio/chat/sessions/text/gateway-session"
             url = base + "/turns"
@@ -77,6 +81,8 @@ async def test_text_lab_streams_from_selected_gateway(tmp_path, monkeypatch, res
                 assert receipt['session_id'] == 'gateway-session' and 'result' not in receipt
                 retry = await client.post(url, json=body, headers={"Idempotency-Key": "gateway-trial"})
                 assert retry.json()['data'] == receipt
+                if responses == 'revoked':
+                    await identities.restore_for_replay()
                 for _ in range(100):
                     response = await client.get(base + "/events", params={"after": receipt['cursor'], "follow": False})
                     if "event: turn.completed" in response.text or "event: turn.failed" in response.text:
@@ -86,6 +92,11 @@ async def test_text_lab_streams_from_selected_gateway(tmp_path, monkeypatch, res
                 assert events[0]['type'] == 'turn.accepted'
                 assert events[0]['category'] == 'turn' and events[0]['payload']['message']['content'] == '你好'
                 assert {e['turn_id'] for e in events} == {receipt['turn_id']}
+                if responses == 'revoked':
+                    assert not requests
+                    assert events[-1]['type'] == 'turn.failed'
+                    assert not any(e['type'] == 'message.updated' for e in events)
+                    return
                 assert [(e['payload']['mode'], e['payload']['text']) for e in events if e['type'] == 'message.updated'] == [('append', '第一段'), ('append', '第二段')]
                 replay = await client.get(base + "/events", params={"after": events[-2]['cursor'], "follow": False})
                 assert replay.text.count("data: ") == 1
@@ -118,14 +129,14 @@ async def test_text_lab_streams_from_selected_gateway(tmp_path, monkeypatch, res
 async def test_text_stream_creates_message_without_generation_task(tmp_path, monkeypatch) -> None:
     """SSE 文本运行只写用户消息，run 状态保持在进程内运行时。"""
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'text-stream.db'}", future=True)
-    session_local = async_sessionmaker(engine, expire_on_commit=False)
-    monkeypatch.setattr(text_chat_streaming, "async_session_maker", session_local)
+    from tests.directing.test_store import workbench_sessions
+    session_local = await workbench_sessions(async_sessionmaker(engine, expire_on_commit=False))
     monkeypatch.setattr(text_chat_streaming, "build_laboratory_chat", AsyncMock(return_value=object()))
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     try:
         async with session_local() as db:
-            db.add(ExperimentSession(id="text-session", lab_type="text"))
+            db.add(ExperimentSession(tenant_id="default", owner_user_id="admin", id="text-session", lab_type="text"))
             await db.commit()
             run_id, accepted = await text_chat_streaming.create_text_stream_run(
                 db, session_id="text-session", model_id="text-model", content="你好"
@@ -159,7 +170,6 @@ async def test_text_lab_replays_accepted_request_after_runtime_is_replaced(tmp_p
 
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'stream-replay.db'}", future=True)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
-    monkeypatch.setattr(text_chat_streaming, 'async_session_maker', sessions)
     monkeypatch.setattr(text_chat_streaming, '_runtime', TextStreamingRuntime())
     received = []
 
@@ -180,7 +190,7 @@ async def test_text_lab_replays_accepted_request_after_runtime_is_replaced(tmp_p
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
         async with sessions.begin() as db:
-            db.add(ExperimentSession(id='sse-replay', lab_type='text'))
+            db.add(ExperimentSession(tenant_id="default", owner_user_id="admin", id='sse-replay', lab_type='text'))
         async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
             from tests.chat_events import wait_for_chat_event
 

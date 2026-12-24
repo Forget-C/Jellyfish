@@ -24,6 +24,9 @@ export type TaskResultRead = {
     elapsed_ms?: (number | null);
     retry_of_task_id?: (string | null);
     supported_events?: Array<string>;
+    initiator_user_id?: (string | null);
+    operation_source?: (string | null);
+    decision_user_id?: (string | null);
     result?: (Record<string, any> | null);
     usage?: (TaskUsage | null);
     partial_result?: (TaskPartialResultRead | null);

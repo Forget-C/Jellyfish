@@ -7,11 +7,14 @@ import httpx
 import pytest
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core import storage
 from app.core.contracts.storage import StorageFileInfo
 from app.core.db import Base
+from app.core.identity import SingleUserIdentityProvider
+from app.core.permissions import SingleUserPermissionPolicy
+from app.core.tenant_access import TenantAccess
 from app.models.experiment_sessions import ExperimentSession
 from app.models.llm import Model, Provider
 from app.core.contracts.generation import GenerationCommand
@@ -42,7 +45,7 @@ async def test_worker_restart_polls_original_id_without_new_submission(monkeypat
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
     requests, uploads = [], []
 
     def handle(request):
@@ -86,7 +89,7 @@ async def test_worker_restart_polls_original_id_without_new_submission(monkeypat
     try:
         async with sessions() as db:
             db.add(Provider(id="provider", provider_key='vidu', name="Vidu", api_key="test", base_url="https://provider.invalid"))
-            db.add(ExperimentSession(id="session", lab_type="video"))
+            db.add(ExperimentSession(id="session", lab_type="video", owner_user_id=db.access.principal.user.user_id))
             await db.flush()
             db.add(Model(id="model", provider_id="provider", category="video", name="viduq3-turbo",
                          capability_profile={"video_modes": {"text_to_video": {"duration_by_resolution": {
@@ -166,7 +169,7 @@ async def _seed_text_task(sessions):
     """创建有完整供应商配置的文本任务，测试不会发起真实生成。"""
     async with sessions() as db:
         db.add(Provider(id="text-provider", provider_key='openai', name="OpenAI", api_key="test", base_url="https://provider.invalid"))
-        db.add(ExperimentSession(id="text-session", lab_type="text"))
+        db.add(ExperimentSession(id="text-session", lab_type="text", owner_user_id=db.access.principal.user.user_id))
         await db.flush()
         db.add(Model(id="text-model", provider_id="text-provider", category="text", name="text-model"))
         await db.flush()
@@ -191,7 +194,7 @@ async def test_text_worker_success_is_atomic_and_not_repeated(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
     calls = []
 
     class FakeModel:
@@ -211,6 +214,7 @@ async def test_text_worker_success_is_atomic_and_not_repeated(monkeypatch):
         task_id = await _seed_text_task(sessions)
         async with httpx.AsyncClient() as client:
             worker = TaskWorker(sessions, client=client)
+            worker.worker_id = "worker"
             try:
                 await worker._execute(task_id)
                 await worker._execute(task_id)
@@ -236,7 +240,7 @@ async def test_text_cancel_during_provider_call_prevents_assistant_delivery(monk
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
     started, release = asyncio.Event(), asyncio.Event()
 
     class FakeModel:
@@ -256,6 +260,7 @@ async def test_text_cancel_during_provider_call_prevents_assistant_delivery(monk
         task_id = await _seed_text_task(sessions)
         async with httpx.AsyncClient() as client:
             worker = TaskWorker(sessions, client=client)
+            worker.worker_id = "worker"
             try:
                 job = asyncio.create_task(worker._execute(task_id))
                 await asyncio.wait_for(started.wait(), 3)
@@ -284,7 +289,7 @@ async def test_cancelled_script_retains_capacity_until_thread_finishes(monkeypat
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
     started, release, stopped = asyncio.Event(), Event(), Event()
     loop = asyncio.get_running_loop()
     executed = []
@@ -305,7 +310,10 @@ async def test_cancelled_script_retains_capacity_until_thread_finishes(monkeypat
         monkeypatch.setattr(worker, "_execute", execute)
         try:
             async with sessions.begin() as db:
-                queued_id = (await TaskService(db).submit(kind="text_chat", snapshot={})).id
+                db.add(ExperimentSession(id="queued", lab_type="text", owner_user_id=db.access.principal.user.user_id))
+                await db.flush()
+                queued_id = (await TaskService(db).submit(kind="text_chat", snapshot={},
+                                                         target_type="experiment_session", target_id="queued")).id
             task = SimpleNamespace(id="blocked-script", kind="script_extract")
             job = asyncio.create_task(worker._run_script(task, None, {}, stopped))
             await asyncio.wait_for(started.wait(), 1)
@@ -363,7 +371,7 @@ async def test_poll_and_output_collection_have_total_time_limit(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
     download_started = asyncio.Event()
 
     def poll(request):
@@ -386,8 +394,12 @@ async def test_poll_and_output_collection_have_total_time_limit(monkeypatch):
         async with sessions.begin() as db:
             db.add(Provider(id="provider", provider_key="vidu", name="Vidu", api_key="test", base_url="https://provider.invalid"))
             await db.flush()
+            db.add(ExperimentSession(id="session", lab_type="image", owner_user_id=db.access.principal.user.user_id))
+            await db.flush()
             service = TaskService(db)
-            task_id = (await service.submit(kind="image_generation", execution_mode="remote", snapshot={
+            task_id = (await service.submit(kind="image_generation", execution_mode="remote",
+                                            target_type="experiment_session", target_id="session", snapshot={
+                "model_id": "model", "execution_prompt": "test", "operation_input": {"kind": "image_generation"},
                 "execution_config": {"model_name": "viduq2", "provider_id": "provider", "provider_key": "vidu",
                                      "runtime_model_id": "model", "base_url": "https://provider.invalid"},
             })).id
@@ -440,7 +452,7 @@ async def test_directing_worker_streams_without_thinking(monkeypatch, kind):
     engine = create_async_engine('sqlite+aiosqlite:///:memory:')
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
     captured = {}
 
     def capture_model(**kwargs):
@@ -454,15 +466,18 @@ async def test_directing_worker_streams_without_thinking(monkeypatch, kind):
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', capture_model)
     try:
-        task_id = await _seed_text_task(sessions)
+        source_id = await _seed_text_task(sessions)
         async with sessions.begin() as db:
-            task = await db.get(Task, task_id)
-            task.kind = kind
-            task.input_snapshot = {**task.input_snapshot, 'run_args': {}}
+            source = await db.get(Task, source_id)
+            task = await TaskService(db).submit(kind=kind, provider_id=source.provider_id,
+                                                snapshot={**source.input_snapshot, 'run_args': {}})
+            task_id = task.id
+            await TaskService(db).claim(task_id, worker_id="worker")
             model = await db.get(Model, 'text-model')
             model.params = {'streaming': False, 'extra_body': {'enable_thinking': True, 'seed': 7}}
         async with httpx.AsyncClient() as client:
             worker = TaskWorker(sessions, client=client)
+            worker.worker_id = "worker"
             monkeypatch.setattr(worker, '_run_script', generate)
             try:
                 await worker._execute(task_id)
@@ -484,7 +499,7 @@ async def test_worker_keeps_remote_cancellation_separate_from_local_stop(provide
     from app.services.task_queries import TaskQueries
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
     requests = []
 
     def respond(request):
@@ -501,7 +516,10 @@ async def test_worker_keeps_remote_cancellation_separate_from_local_stop(provide
             db.add(Provider(id="test", provider_key=provider_key, name=provider_key, api_key="test-key", base_url="https://provider.invalid"))
             await db.flush()
             service = TaskService(db)
-            task = await service.submit(kind="video_generation", execution_mode="remote", snapshot={
+            db.add(ExperimentSession(id="video", lab_type="video", owner_user_id=db.access.principal.user.user_id))
+            await db.flush()
+            task = await service.submit(kind="video_generation", execution_mode="remote",
+                                        target_type="experiment_session", target_id="video", snapshot={
                 "execution_config": {"provider_key": provider_key, "provider_id": "test", "model_name": "test",
                                      "base_url": "https://provider.invalid", "runtime_model_id": "model"},
             })

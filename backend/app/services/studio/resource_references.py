@@ -3,6 +3,7 @@
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.services.studio.asset_access import require_asset_image
 from app.services.studio.entity_specs import entity_spec
 from app.services.studio.files import require_available_file
 
@@ -28,7 +29,10 @@ async def validate_resource_references(db, kind, project_id, references, *, savi
     for reference in sorted(references, key=lambda item: item["file_id"]):
         if reference["role"] not in allowed_roles[kind]:
             raise HTTPException(400, "参考用途不适用于当前对象类别")
-        file = await require_available_file(db, file_id=reference["file_id"], expected_type="image")
+        if reference.get("source_kind"):
+            file = await require_available_file(db, file_id=reference["file_id"], expected_type="image")
+        else:
+            file = await require_asset_image(db, project_id, reference["file_id"])
         if saving:
             reference["file_id"] = file.id
             if reference.get("source_kind"):
@@ -72,10 +76,10 @@ async def validate_resource_references(db, kind, project_id, references, *, savi
         raise HTTPException(400, "最多选择一个参考主体和一项参考服装")
 
 
-async def require_no_saved_references(db, match, *, label):
+async def require_no_saved_references(db, match, *, label, within_project=None):
     """Find current owners of the exact saved reference, once per asset even for multiple roles."""
     import json
-    from sqlalchemy import exists, func
+    from sqlalchemy import exists, func, literal
     from app.models.studio import Project
 
     owners = {}
@@ -83,17 +87,24 @@ async def require_no_saved_references(db, match, *, label):
         model = entity_spec(kind).model
         if db.get_bind().dialect.name == "sqlite":
             entries = func.json_each(model.references).table_valued("value")
-            contains = exists(select(1).select_from(entries).where(*(
+            contains = exists(select(literal(1)).select_from(entries).where(*(
                 func.json_extract(entries.c.value, "$." + key) == value for key, value in match.items()
             )).correlate(model))
         else:
             contains = func.json_contains(model.references, json.dumps(match))
         query = select(Project.name, model.name, model.project_id, model.id).select_from(model).outerjoin(
             Project, Project.id == model.project_id).where(contains).order_by(model.project_id, model.id)
+        if within_project is not None:
+            query = query.where(model.project_id == within_project)
         for project, name, project_id, owner_id in (await db.execute(query)).all():
             scope = f"项目《{project}》" if project is not None else "共享库"
             owners.setdefault(f"{scope} › {title}「{name}」", []).append((project_id, owner_id))
     if owners:
+        from app.services.studio.project_access import readable_projects
+        if within_project is None:
+            readable = set(await readable_projects(db))
+            if any(pid is not None and pid not in readable for ids in owners.values() for pid, _ in ids):
+                raise HTTPException(409, "素材仍被业务使用")
         labels = [text if len(ids) == 1 else f"{text}（项目 {project_id}，对象 {owner_id}）"
                   for text, ids in owners.items() for project_id, owner_id in ids]
         raise HTTPException(409, f"{label}仍被 {len(labels)} 个对象用作长期参考：{'、'.join(labels)}。请先在对象的参考区更换或移除图片。")

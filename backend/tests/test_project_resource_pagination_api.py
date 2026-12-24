@@ -27,15 +27,15 @@ async def test_project_resources_filter_owned_objects_before_pagination(monkeypa
         monkeypatch.setitem(app.dependency_overrides, get_db, database)
         created = datetime(2026, 1, 1, tzinfo=UTC)
         async with sessions.begin() as session:
-            session.add_all(Project(id=key, name=key, style="真人都市") for key in ("p1", "p2"))
+            session.add_all(Project(tenant_id="default", id=key, name=key, style="真人都市") for key in ("p1", "p2"))
             await session.flush()
             session.add_all([
-                Actor(id="c", name="机场创建", project_id="p1", origin="created", style="真人都市", created_at=created),
-                Actor(id="b", name="机场导入", project_id="p1", origin="library", style="真人都市", created_at=created),
-                Actor(id="a", name="演员", project_id="p1", style="真人都市", created_at=created,
+                Actor(tenant_id="default", id="c", name="机场创建", project_id="p1", origin="created", style="真人都市", created_at=created),
+                Actor(tenant_id="default", id="b", name="机场导入", project_id="p1", origin="library", style="真人都市", created_at=created),
+                Actor(tenant_id="default", id="a", name="演员", project_id="p1", style="真人都市", created_at=created,
                       supplementary_info="机场", origin="project", source_kind="character", source_id="role"),
-                Actor(id="other", name="机场其他项目", project_id="p2", style="真人都市"),
-                Actor(id="shared", name="机场共享", style="真人都市"),
+                Actor(tenant_id="default", id="other", name="机场其他项目", project_id="p2", style="真人都市"),
+                Actor(tenant_id="default", id="shared", name="机场共享", style="真人都市"),
             ])
             session.add(Chapter(id="chapter", project_id="p1", index=1, title="片段"))
             await session.flush()

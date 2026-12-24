@@ -3,11 +3,13 @@ from fastapi import HTTPException, UploadFile
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import Project
 from app.models.types import ProjectStyle, ProjectVisualStyle
 from app.schemas.studio.projects import ProjectUpdate
-from app.services.common import entity_not_found, flush_and_refresh, get_or_404, patch_model
+from app.services.common import entity_not_found, flush_and_refresh, patch_model
 from app.services.generation_canvas.assistant_lifecycle import clear_removed_canvas_assistant_records
+from app.services.studio.project_access import require_project
 from app.services.studio.project_cover import prepare_cover, require_cover_source, retire_cover
 
 
@@ -55,14 +57,14 @@ def _validate_settings(project: Project, changes: dict) -> None:
 
 
 async def save_project(
-    db: AsyncSession, project_id: str, body: ProjectUpdate, file: UploadFile | None = None,
+    db: TenantAsyncSession, project_id: str, body: ProjectUpdate, file: UploadFile | None = None,
 ) -> Project:
     """原子保存设置、封面指针和清理登记。对象存储 I/O 在写锁前完成。"""
     changes = body.model_dump(exclude_unset=True)
     cover_changed = "cover_file_id" in changes or file is not None
     source_id = changes.pop("cover_file_id", None)
     not_found = entity_not_found("Project")
-    project = await get_or_404(db, Project, project_id, detail=not_found)
+    project = await require_project(db, project_id, "update")
     _validate_settings(project, changes)
     if cover_changed:
         cover = await prepare_cover(db, source_id, file)
@@ -75,6 +77,7 @@ async def save_project(
             raise HTTPException(404, not_found)
         if source_id is not None and sqlite:
             await require_cover_source(db, source_id)
+        await require_project(db, project_id, "update")
         _validate_settings(project, changes)
         previous = project.cover_file_id
         if cover is not None:
@@ -86,16 +89,20 @@ async def save_project(
     return await flush_and_refresh(db, project)
 
 
-async def remove_project(db: AsyncSession, project_id: str) -> None:
+async def remove_project(db: TenantAsyncSession, project_id: str) -> None:
     """沿用画布删除守卫，在删除项目的事务内登记私有封面清理。"""
     from app.services.generation_canvas.runtime import ensure_project_idle
 
+    await require_project(db, project_id, "delete")
     canvas_ids = await ensure_project_idle(db, project_id)
     project = await _lock_project(db, project_id)
     if project is not None:
         # A canvas may have committed before the parent lock. Check it before the project cascade.
         canvas_ids.extend(await ensure_project_idle(db, project_id, checked_ids=canvas_ids))
+        await require_project(db, project_id, "delete")
         await clear_removed_canvas_assistant_records(db, project_id, canvas_ids)
         await retire_cover(db, project.cover_file_id)
+        from app.services.studio.task_retirement import retire_project_tasks
+        await retire_project_tasks(db, project_id)
         await db.delete(project)
         await db.flush()

@@ -50,6 +50,7 @@ class ChapterShootingExplanation(Base, TimestampMixin):
     raw_text: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), 'mysql'), nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     preparation: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    last_initiator_user_id: Mapped[str | None] = mapped_column(String(64))
     last_request_id: Mapped[str | None] = mapped_column(String(64))
     last_request_hash: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True).with_variant(DATETIME(fsp=6), 'mysql'),
@@ -63,6 +64,7 @@ class DivisionCommit(Base, TimestampMixin):
 
     chapter_id: Mapped[str] = mapped_column(ForeignKey("chapters.id", ondelete="RESTRICT"), primary_key=True)
     request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    initiator_user_id: Mapped[str | None] = mapped_column(String(64))
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     response: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
 
@@ -181,6 +183,8 @@ class DirectingAction(Base, TimestampMixin):
     """记录用户实际点击的编译/执行授权，绑定版本，不采信模型自称批准。"""
 
     __tablename__ = "directing_actions"
+    tenant_id: Mapped[str] = mapped_column(String(64))
+    initiator_user_id: Mapped[str | None] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     sequence_id: Mapped[str] = mapped_column(ForeignKey("directing_sequences.id", ondelete="RESTRICT"), nullable=False, index=True)
@@ -190,10 +194,11 @@ class DirectingAction(Base, TimestampMixin):
     displayed_label: Mapped[str] = mapped_column(String(128), nullable=False)
     unit_id: Mapped[str] = mapped_column(String(64), nullable=False)
     review_revision_id: Mapped[str | None] = mapped_column(ForeignKey("directing_revisions.id", ondelete="RESTRICT"))
-    request_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    request_id: Mapped[str | None] = mapped_column(String(64))
     task_id: Mapped[str | None] = mapped_column(ForeignKey("tasks.id", ondelete="RESTRICT"), unique=True)
 
     __table_args__ = (
+        UniqueConstraint("tenant_id", "request_id", name="uq_directing_request"),
         CheckConstraint("action IN ('compile','execute')", name="ck_directing_action_kind"),
     )
 
@@ -312,6 +317,7 @@ class StoryboardDraft(Base, TimestampMixin):
     chapter_id: Mapped[str] = mapped_column(ForeignKey('chapters.id', ondelete='CASCADE'), index=True)
     revision: Mapped[int] = mapped_column(Integer)
     waiting_authorizations: Mapped[dict[str, dict[str, Any]] | list[str] | None] = mapped_column(JSON)
+    receipt_initiators: Mapped[dict[str, str] | None] = mapped_column(JSON)
     authorization_receipts: Mapped[dict[str, str] | None] = mapped_column(JSON)
     adopted_understanding: Mapped[dict | None] = mapped_column(JSON)
     source_explanations: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)

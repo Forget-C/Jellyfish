@@ -1,0 +1,76 @@
+"""按任务保存的槽位、父资产及原项目共同核实资产任务，不依赖导航。"""
+
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from app.core.permissions import Action
+from app.core.tenant_access import TenantAsyncSession
+from app.models.task import Task
+from app.services.studio.asset_access import require_asset_scope
+from app.services.studio.entity_specs import entity_spec
+
+ANALYSIS_TARGETS = {
+    "character_portrait_analysis": "actor", "scene_info_analysis": "scene",
+    "prop_info_analysis": "prop", "costume_info_analysis": "costume",
+}
+SLOT_TARGETS = {f"{kind}_image_slot": kind for kind in (*ANALYSIS_TARGETS.values(), "character")}
+
+
+async def _asset_for_task(db, row):
+    """目标晚于旧任务、槽位已换父级或类型不一致时不转移原任务。"""
+    if row.target_type in SLOT_TARGETS:
+        kind = SLOT_TARGETS[row.target_type]
+        spec = entity_spec(kind)
+        try:
+            slot_id = int(row.target_id)
+        except (TypeError, ValueError):
+            slot_id = 0
+        if not 0 < slot_id <= 2147483647:
+            return None
+        slot = await db.get(spec.image_model, slot_id)
+        parent = row.parent
+        if slot is None or getattr(slot, spec.id_field) != parent or slot.created_at > row.created_at:
+            return None
+    else:
+        kind = ANALYSIS_TARGETS[row.target_type]
+        spec = entity_spec(kind)
+        prefix, _, parent = (row.target_id or "").partition(":")
+        if prefix != f"{kind}_image":
+            return None
+    asset = await db.get(spec.model, parent) if parent else None
+    if asset is None or asset.id != parent or asset.created_at > row.created_at:
+        return None
+    if row.project_id != asset.project_id and not (row.is_legacy and row.project_id is None):
+        return None
+    return asset
+
+
+async def verified_task_project(db: TenantAsyncSession, task_id: str, project_id: str | None,
+                                action: Action) -> str | None:
+    """旧记录可缺导航项目。无可靠目标时只允许本租户管理员查看旧记录。"""
+    row = (await db.execute(select(
+        Task.target_type, Task.target_id, Task.project_id, Task.created_at, Task.is_legacy, Task.target_removed,
+        Task.input_snapshot["target_parent_id"].as_string().label("parent"),
+    ).where(Task.id == task_id))).one_or_none()
+    if row is None or row.project_id != project_id:
+        raise HTTPException(404, "Task not found")
+    if row.target_removed:
+        raise HTTPException(404 if action == "read" else 409, "任务原目标已删除")
+    if row.target_type == "experiment_session":
+        from app.services.studio.experiment_access import require_experiment
+        session = await require_experiment(db, row.target_id)
+        if session.created_at > row.created_at:
+            raise HTTPException(404, "Task not found")
+        return project_id
+    if row.target_type not in SLOT_TARGETS and row.target_type not in ANALYSIS_TARGETS:
+        return project_id
+    asset = await _asset_for_task(db, row)
+    if asset is None:
+        if action == "read" and row.is_legacy and db.access.principal.membership.is_tenant_admin:
+            return None
+        if action == "read":
+            raise HTTPException(404, "Task not found")
+        raise HTTPException(409, "任务原资产无法确认")
+    if asset.project_id is None:
+        await require_asset_scope(db, None, action)
+    return asset.project_id

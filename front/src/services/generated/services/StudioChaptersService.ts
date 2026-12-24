@@ -7,6 +7,7 @@ import type { ApiResponse_Abandonment_ } from '../models/ApiResponse_Abandonment
 import type { ApiResponse_CanvasRead_ } from '../models/ApiResponse_CanvasRead_';
 import type { ApiResponse_ChapterCanvasBasis_ } from '../models/ApiResponse_ChapterCanvasBasis_';
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
+import type { ApiResponse_ChapterRecord_ } from '../models/ApiResponse_ChapterRecord_';
 import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_CrossSceneOverview_';
 import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
@@ -26,6 +27,7 @@ import type { ApiResponse_TemporaryInputs_ } from '../models/ApiResponse_Tempora
 import type { ApiResponse_Union_CanvasSaved__NoneType__ } from '../models/ApiResponse_Union_CanvasSaved__NoneType__';
 import type { ApiResponse_Union_ChapterRead__NoneType__ } from '../models/ApiResponse_Union_ChapterRead__NoneType__';
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
+import type { ApiResponse_Union_str__NoneType__ } from '../models/ApiResponse_Union_str__NoneType__';
 import type { BatchVideoModel } from '../models/BatchVideoModel';
 import type { CandidateRevision } from '../models/CandidateRevision';
 import type { CandidateSave } from '../models/CandidateSave';
@@ -149,6 +151,28 @@ export class StudioChaptersService {
             url: '/api/v1/studio/chapters',
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Check Chapter Creation
+     * 核实建章资格，返回区分同号项目的本机暂存范围。该标识不授予写入权限。
+     * @returns ApiResponse_Union_str__NoneType__ Successful Response
+     * @throws ApiError
+     */
+    public static checkChapterCreation({
+        projectId,
+    }: {
+        projectId: string,
+    }): CancelablePromise<ApiResponse_Union_str__NoneType__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/drafts/creation-access',
+            query: {
+                'project_id': projectId,
+            },
             errors: {
                 422: `Validation Error`,
             },
@@ -283,6 +307,36 @@ export class StudioChaptersService {
             url: '/api/v1/studio/chapters/{chapter_id}/history',
             path: {
                 'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter History Draft
+     * 重新核实整条恢复的资格，只返回本章记录，不授权后续保存或执行。
+     * @returns ApiResponse_ChapterRecord_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterHistoryDraft({
+        chapterId,
+        recordId,
+        projectId,
+    }: {
+        chapterId: string,
+        recordId: number,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_ChapterRecord_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/history/{record_id}/draft',
+            path: {
+                'chapter_id': chapterId,
+                'record_id': recordId,
+            },
+            query: {
+                'project_id': projectId,
             },
             errors: {
                 422: `Validation Error`,
@@ -477,7 +531,7 @@ export class StudioChaptersService {
     }
     /**
      * Storyboard Editor
-     * 检查、接管或释放单份分镜草稿的编辑权，不改变业务修订。
+     * 核对窗口可只读。打开、接管和释放均改变编辑状态。
      * @returns ApiResponse_EditorAccess_ Successful Response
      * @throws ApiError
      */
@@ -1162,6 +1216,7 @@ export class StudioChaptersService {
         draftId,
         projectId,
         requestBody,
+        acceptDuplicateChargeFor,
         xStoryboardModel,
         xStoryboardWindow,
     }: {
@@ -1169,6 +1224,10 @@ export class StudioChaptersService {
         draftId: string,
         projectId: string,
         requestBody: DivisionEdit,
+        /**
+         * 明确接受该次未核实划分任务的重复计费风险
+         */
+        acceptDuplicateChargeFor?: (string | null),
         xStoryboardModel?: (string | null),
         xStoryboardWindow?: (string | null),
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
@@ -1185,6 +1244,7 @@ export class StudioChaptersService {
             },
             query: {
                 'project_id': projectId,
+                'accept_duplicate_charge_for': acceptDuplicateChargeFor,
             },
             body: requestBody,
             mediaType: 'application/json',

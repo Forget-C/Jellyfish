@@ -10,6 +10,9 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
+from app.core.identity import SingleUserIdentityProvider
+from app.core.tenant_access import TenantAccess
 from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider, ProviderStatus
 from tests.support.llm_api_app import build_llm_only_app
 
@@ -36,9 +39,11 @@ class _FakeLlmDB:
             return self.providers.get(entity_id)
         if model is Model:
             return self.models.get(entity_id)
-        if model is ModelSettings:
-            return self.model_settings.get(int(entity_id))
         return None
+
+    async def scalar(self, statement):
+        assert statement.column_descriptions[0]["entity"] is ModelSettings
+        return next(iter(self.model_settings.values()), None)
 
     def add(self, obj: Provider | Model | ModelSettings) -> None:
         if isinstance(obj, Provider):
@@ -113,6 +118,7 @@ def _seed_image_model(db: _FakeLlmDB, *, provider_id: str = "p-image", model_id:
 
 def _override_db(db: _FakeLlmDB):
     async def _get_db() -> AsyncGenerator[_FakeLlmDB, None]:
+        db.access = TenantAccess(await SingleUserIdentityProvider().current())
         yield db
 
     return _get_db
@@ -120,7 +126,7 @@ def _override_db(db: _FakeLlmDB):
 
 def test_create_provider_returns_created_envelope(client: TestClient) -> None:
     db = _FakeLlmDB()
-    llm_app.dependency_overrides[get_db] = _override_db(db)
+    llm_app.dependency_overrides[get_tenant_db] = _override_db(db)
     try:
         response = client.post(
             "/api/v1/llm/providers",
@@ -152,7 +158,7 @@ def test_create_provider_returns_created_envelope(client: TestClient) -> None:
 
 def test_get_provider_not_found_returns_api_response(client: TestClient) -> None:
     db = _FakeLlmDB()
-    llm_app.dependency_overrides[get_db] = _override_db(db)
+    llm_app.dependency_overrides[get_tenant_db] = _override_db(db)
     try:
         response = client.get("/api/v1/llm/providers/missing")
     finally:
@@ -171,7 +177,7 @@ def test_get_provider_credentials_returns_values_only_from_explicit_endpoint(cli
     """编辑凭据接口返回原值，而常规供应商接口持续保持脱敏。"""
     db = _FakeLlmDB()
     _seed_provider(db)
-    llm_app.dependency_overrides[get_db] = _override_db(db)
+    llm_app.dependency_overrides[get_tenant_db] = _override_db(db)
     try:
         response = client.get("/api/v1/llm/providers/p-1/credentials")
         standard_response = client.get("/api/v1/llm/providers/p-1")
@@ -187,7 +193,7 @@ def test_get_provider_credentials_returns_values_only_from_explicit_endpoint(cli
 def test_delete_provider_returns_empty_envelope(client: TestClient) -> None:
     db = _FakeLlmDB()
     _seed_provider(db, "p-delete")
-    llm_app.dependency_overrides[get_db] = _override_db(db)
+    llm_app.dependency_overrides[get_tenant_db] = _override_db(db)
     try:
         response = client.delete("/api/v1/llm/providers/p-delete")
     finally:
@@ -200,7 +206,7 @@ def test_delete_provider_returns_empty_envelope(client: TestClient) -> None:
 
 def test_create_provider_validation_error_returns_api_response(client: TestClient) -> None:
     db = _FakeLlmDB()
-    llm_app.dependency_overrides[get_db] = _override_db(db)
+    llm_app.dependency_overrides[get_tenant_db] = _override_db(db)
     try:
         response = client.post(
             "/api/v1/llm/providers",
@@ -258,7 +264,7 @@ def test_get_vidu_model_catalog_returns_importable_official_models(client: TestC
     provider = _seed_provider(db, "p-vidu-catalog")
     provider.provider_key = 'vidu'
     provider.base_url = "https://api.vidu.cn"
-    llm_app.dependency_overrides[get_db] = _override_db(db)
+    llm_app.dependency_overrides[get_tenant_db] = _override_db(db)
     try:
         response = client.get("/api/v1/llm/providers/p-vidu-catalog/models/catalog")
     finally:
@@ -284,7 +290,7 @@ def test_catalog_uses_default_endpoint_when_base_url_is_blank(client: TestClient
 
     transport = httpx.MockTransport(get_models)
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: async_client(transport=transport, **kwargs))
-    llm_app.dependency_overrides[get_db] = _override_db(db)
+    llm_app.dependency_overrides[get_tenant_db] = _override_db(db)
     try:
         response = client.get("/api/v1/llm/providers/p-openai-catalog/models/catalog")
     finally:
@@ -302,7 +308,7 @@ def test_media_defaults_resolve_named_model_and_adapter_without_remote_catalog(c
     provider = _seed_provider(db, "p-local")
     provider.api_key = ""
     monkeypatch.setattr(httpx, "AsyncClient", lambda **_: pytest.fail("Local defaults must not call the provider"))
-    llm_app.dependency_overrides[get_db] = _override_db(db)
+    llm_app.dependency_overrides[get_tenant_db] = _override_db(db)
     try:
         response = client.get("/api/v1/llm/providers/p-local/models/catalog/defaults", params={
             "category": "video", "name": "sora-2",
@@ -324,7 +330,7 @@ def test_media_defaults_resolve_named_model_and_adapter_without_remote_catalog(c
 def test_create_video_model_applies_defaults_and_preserves_explicit_choices(client: TestClient) -> None:
     db = _FakeLlmDB()
     provider = _seed_provider(db)
-    llm_app.dependency_overrides[get_db] = _override_db(db)
+    llm_app.dependency_overrides[get_tenant_db] = _override_db(db)
     try:
         response = client.post("/api/v1/llm/models", json={
             "id": "new-video", "name": "sora-2", "category": "video", "provider_id": provider.id,
@@ -343,7 +349,7 @@ def test_create_video_model_applies_defaults_and_preserves_explicit_choices(clie
 def test_get_video_generation_options_returns_ratio_capability(client: TestClient) -> None:
     db = _FakeLlmDB()
     _seed_video_model(db)
-    llm_app.dependency_overrides[get_db] = _override_db(db)
+    llm_app.dependency_overrides[get_tenant_db] = _override_db(db)
     try:
         response = client.get("/api/v1/llm/video-generation-options")
     finally:
@@ -365,7 +371,7 @@ def test_get_video_generation_options_returns_ratio_capability(client: TestClien
 def test_get_image_generation_options_returns_ratio_size_profiles(client: TestClient) -> None:
     db = _FakeLlmDB()
     _seed_image_model(db)
-    llm_app.dependency_overrides[get_db] = _override_db(db)
+    llm_app.dependency_overrides[get_tenant_db] = _override_db(db)
     try:
         response = client.get("/api/v1/llm/image-generation-options")
     finally:
@@ -445,7 +451,7 @@ def test_provider_call_once(client, monkeypatch, status, payload, outcome):
     provider = _seed_provider(db)
     provider.video_base_url = "https://video.invalid/tenant%2Fzone/v1?version=test"
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
-    llm_app.dependency_overrides[get_db] = _override_db(db)
+    llm_app.dependency_overrides[get_tenant_db] = _override_db(db)
     try:
         response = client.post("/api/v1/llm/providers/p-1/test-call", json={"model": "custom", "category": "video"})
         assert response.status_code == 200
@@ -490,7 +496,7 @@ def test_provider_call_protocol(client, monkeypatch, key, category, path, payloa
         provider_db.add(Model(id="registered", provider_id=provider.id, category="text", name="custom",
                               params={"use_responses_api": True}))
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
-    llm_app.dependency_overrides[get_db] = _override_db(provider_db)
+    llm_app.dependency_overrides[get_tenant_db] = _override_db(provider_db)
     try:
         response = client.post("/api/v1/llm/providers/p-1/test-call", json={"model": "custom", "category": category})
         assert response.json()["data"]["outcome"] == outcome

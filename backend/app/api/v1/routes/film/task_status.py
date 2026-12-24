@@ -4,12 +4,13 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.task import TaskStatus
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.task import TaskCancelRead, TaskCancelRequest, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputPageRead, ActorImageParametersRead, TaskEventRead
+from app.services.event_access import guarded_events
 from app.services.task_events import stream_task_events
 from app.services.task_queries import TaskQueries, remote_cancellation_view, timestamp
 from app.services.task_service import TaskService
@@ -31,7 +32,7 @@ TASK_EVENT_RESPONSES = {200: {"content": {"text/event-stream": {"itemSchema": {
 
 @router.get("/tasks", response_model=ApiResponse[TaskPageRead], summary="任务历史与活动任务列表")
 async def list_tasks(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
     statuses: list[TaskStatus] | None = Query(None),
     task_kind: str | None = Query(None),
     target_type: str | None = Query(None),
@@ -55,7 +56,7 @@ async def list_tasks(
 async def list_task_outputs(
     target_type: str = Query(...), target_id: str = Query(...),
     cursor: str | None = Query(None, max_length=512), limit: int = Query(100, ge=1, le=100),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskOutputPageRead]:
     """业务面板按目标读取输出；实际采用操作仍由对应业务接口完成。"""
     return success_response(await TaskQueries(db).outputs(
@@ -65,14 +66,14 @@ async def list_task_outputs(
 
 @router.get("/tasks/asset-images/{entity_type}/{entity_id}/{image_id}/parameters", response_model=ApiResponse[ActorImageParametersRead | None], summary="读取资产图片已有生成参数")
 async def get_asset_image_parameters(
-    entity_type: str, entity_id: str, image_id: int, db: AsyncSession = Depends(get_db),
+    entity_type: str, entity_id: str, image_id: int, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ActorImageParametersRead | None]:
     """仅返回已有来源快照，类别与图片归属由服务校验。"""
     return success_response(await TaskQueries(db).asset_image_parameters(entity_type, entity_id, image_id))
 
 
 @router.get("/tasks/{task_id}/status", response_model=ApiResponse[TaskStatusRead], summary="查询任务状态与进度")
-async def get_task_status(task_id: str, db: AsyncSession = Depends(get_db)) -> ApiResponse[TaskStatusRead]:
+async def get_task_status(task_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[TaskStatusRead]:
     """直接返回主表轻量状态。"""
     return success_response(await TaskQueries(db).status(task_id))
 
@@ -82,29 +83,28 @@ async def get_task_status(task_id: str, db: AsyncSession = Depends(get_db)) -> A
 async def task_events(
     task_id: str, cursor: int | None = Query(None, ge=0, le=2147483647),
     last_event_id: int | None = Header(None, ge=0, le=2147483647),
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ):
     """按事件序号续读，连接期间每次查询使用独立短事务。"""
     _, head = await TaskQueries(db).event_head(task_id)
     after = cursor if cursor is not None else last_event_id
     if after is not None and after > head:
         raise HTTPException(status_code=422, detail="invalid_task_event_cursor")
-    sessions = async_sessionmaker(db.bind, expire_on_commit=False)
-    return TaskEventStream(stream_task_events(sessions, task_id, after),
+    return TaskEventStream(guarded_events(stream_task_events(db.access, task_id, after)),
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.get("/tasks/{task_id}/result", response_model=ApiResponse[TaskResultRead], summary="查询任务结果")
-async def get_task_result(task_id: str, db: AsyncSession = Depends(get_db)) -> ApiResponse[TaskResultRead]:
+async def get_task_result(task_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[TaskResultRead]:
     """业务面板按需读取任务结果和已保存的部分产物。"""
     return success_response(await TaskQueries(db).result(task_id))
 
 
 @router.post("/tasks/{task_id}/cancel", response_model=ApiResponse[TaskCancelRead], summary="请求取消任务")
 async def cancel_task(
-    task_id: str, body: TaskCancelRequest, db: AsyncSession = Depends(get_db),
+    task_id: str, body: TaskCancelRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskCancelRead]:
-    """仅调用统一维护入口；排队任务可立即取消，运行任务登记取消意图。"""
+    """原发起人具备当前任务取消资格时，排队任务立即取消，运行任务登记取消意图。"""
     task = await TaskService(db).request_cancel(task_id, reason=body.reason)
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")

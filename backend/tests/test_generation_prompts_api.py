@@ -7,7 +7,7 @@ from collections.abc import AsyncGenerator
 from fastapi.testclient import TestClient
 
 from app.api.v1.routes.studio import generation_prompts as route
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
 from app.main import app
 from app.services.generation.prompts import PromptRendererName, RenderedPromptSnapshot
 
@@ -47,7 +47,7 @@ def test_asset_render_binds_path_target_and_rejects_target_body(client: TestClie
     """资产路径应决定实体和槽位，body 不能覆盖生成目标。"""
     renderer = _Renderer(PromptRendererName.asset_image)
     monkeypatch.setattr(route.prompt_renderer_registry, "resolve", lambda _name: renderer)
-    app.dependency_overrides[get_db] = _override_db(_DummyDB())
+    app.dependency_overrides[get_tenant_db] = _override_db(_DummyDB())
     try:
         response = client.post(
             "/api/v1/studio/generation-prompts/assets/actor/actor-1/slots/2/render",

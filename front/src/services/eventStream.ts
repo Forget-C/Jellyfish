@@ -1,8 +1,9 @@
+import { accessDenied, accessDeniedFrame, EventAccessDenied } from './eventAccess'
 import { OpenAPI } from './generated/core/OpenAPI'
 import type { OpenAPIConfig } from './generated/core/OpenAPI'
 import { getHeaders } from './generated/core/request'
 
-export type StreamConnection = 'connecting' | 'connected' | 'reconnecting'
+export type StreamConnection = 'connecting' | 'connected' | 'reconnecting' | 'denied'
 type CursorEvent = { cursor: number; type?: string }
 
 /** Shared incremental SSE transport. HTTP discovery stays in generated operations;
@@ -40,6 +41,7 @@ export function connectEventStream<T extends CursorEvent>({
           response = await fetch(target, { headers, signal: controller.signal,
             credentials: config.WITH_CREDENTIALS ? config.CREDENTIALS : undefined })
         }
+        if (accessDenied(response)) throw new EventAccessDenied()
         if (!(response instanceof Response) || !response.ok || !response.body ||
             !response.headers.get('content-type')?.startsWith('text/event-stream')) {
           throw new Error('Event stream unavailable')
@@ -51,6 +53,7 @@ export function connectEventStream<T extends CursorEvent>({
         if (controller.signal.aborted) closeReader()
         let buffer = '', data: string[] = []
         const line = (value: string) => {
+          if (value === accessDeniedFrame) throw new EventAccessDenied()
           if (!value) {
             if (data.length) {
               const event = JSON.parse(data.join('\n')) as T
@@ -78,7 +81,12 @@ export function connectEventStream<T extends CursorEvent>({
           await reader.cancel().catch(() => {})
           reader.releaseLock()
         }
-      } catch { /* Preserve the last confirmed projection and resume from its cursor. */ }
+      } catch (error) {
+        if (accessDenied(error)) {
+          if (!controller.signal.aborted) onConnection?.('denied')
+          return
+        }
+      }
       if (controller.signal.aborted) break
       reconnecting = true
       onConnection?.('reconnecting')

@@ -21,6 +21,8 @@ class Project(Base, TimestampMixin):
     """
 
     __tablename__ = "projects"
+    draft_instance_id: Mapped[str | None] = mapped_column(String(32))
+    tenant_id: Mapped[str] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="项目 ID")
     name: Mapped[str] = mapped_column(String(255), nullable=False, comment="项目名称")
@@ -98,6 +100,7 @@ class Chapter(Base, TimestampMixin):
     """
 
     __tablename__ = "chapters"
+    draft_instance_id: Mapped[str | None] = mapped_column(String(32))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="章节 ID")
     project_id: Mapped[str] = mapped_column(
@@ -265,6 +268,7 @@ __all__ = [
 class ChapterHistory(Base, TimestampMixin):
     """只追加的章节正式内容，按自增序号区分同秒保存。"""
     __tablename__ = "chapter_history"
+    __table_args__ = {"sqlite_autoincrement": True}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey("chapters.id", ondelete="CASCADE"), index=True)
@@ -274,8 +278,13 @@ class ChapterHistory(Base, TimestampMixin):
 class ChapterSaveReceipt(Base, TimestampMixin):
     """与正式保存及归档一起提交的原始响应。"""
     __tablename__ = 'chapter_save_receipts'
+    tenant_id: Mapped[str] = mapped_column(String(64))
+    initiator_user_id: Mapped[str | None] = mapped_column(String(64))
 
-    request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    __table_args__ = (UniqueConstraint("tenant_id", "request_id", name="uq_chapter_save_request"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(64))
     chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey('chapters.id', ondelete='CASCADE'))
     fingerprint: Mapped[str] = mapped_column(String(64))
     result: Mapped[dict] = mapped_column(JSON)

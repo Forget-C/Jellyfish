@@ -58,7 +58,7 @@ async def test_saved_source_supplies_real_boundary_frame_to_provider(runtime, im
         model = await db.get(Model, runtime.model_id)
         model.category, model.name, model.params = 'video', 'doubao-seedance', {}
         (await db.get(Provider, runtime.provider_id)).provider_key = 'volcengine'
-        db.add(Provider(id='image-provider', provider_key='openai', name='Image', api_key='secret', base_url='https://images.test/v1'))
+        db.add(Provider(tenant_id='default', id='image-provider', provider_key='openai', name='Image', api_key='secret', base_url='https://images.test/v1'))
         await db.flush()
         db.add(Model(id='image-model', category='image', name='image-model', provider_id='image-provider',
                      capability_profile={'image_modes': {'edit': {'supported': True}}}))
@@ -419,7 +419,8 @@ async def test_late_old_extraction_cannot_replace_new_source(runtime, image_stor
 
 
 @pytest.mark.asyncio
-async def test_deletion_waits_for_saved_media_processing(runtime, image_storage, tmp_path, monkeypatch):
+@pytest.mark.parametrize('withdraw', [True, False])
+async def test_deletion_waits_for_saved_media_processing(runtime, image_storage, tmp_path, monkeypatch, withdraw):
     import asyncio
     import subprocess
     from app.api.v1.routes.studio.files import router
@@ -453,16 +454,24 @@ async def test_deletion_waits_for_saved_media_processing(runtime, image_storage,
         await release.wait()
         return await download(key=key)
     monkeypatch.setattr(storage, 'download_file', wait_for_download)
-    worker = TaskWorker(runtime.sessions)
+    from tests.test_task_admission import Policy, ProjectAccess
+    policy = Policy()
+    worker = TaskWorker(runtime.sessions, policy=policy)
     try:
         await worker.tick()
         await asyncio.wait_for(started.wait(), 5)
         await assert_busy()
+        if withdraw:
+            policy.level = ProjectAccess.NONE
     finally:
         release.set()
         await asyncio.gather(*worker.jobs.values())
         worker.text_pool.shutdown(wait=False)
     frame, = (await runtime.client.get(runtime.url + '/cards/frame/outputs')).json()['data']['outputs']
+    if withdraw:
+        assert not frame['available']
+        assert not any(key.endswith('.png') for key in image_storage)
+        return
     assert frame['available']
     deleted = await delete_canvas()
     assert deleted.status_code == 200, deleted.text

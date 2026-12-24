@@ -166,7 +166,7 @@ async def test_reset_waits_for_independent_media_then_discards_only_chat_context
         for model_id in ('canvas-text', 'lab-text'):
             (await db.get(Model, model_id)).capability_profile = profile
         db.add(FileItem(id='prior-file', type='image', name='已有资料', storage_key='prior.png'))
-        db.add(Task(id='prior-task', kind='image_generation', status='succeeded', target_type='experiment_session',
+        db.add(Task(initiator_user_id="admin", tenant_id="default", id='prior-task', kind='image_generation', status='succeeded', target_type='experiment_session',
                     target_id=session_id, input_snapshot={'model_id': 'canvas-image', 'execution_prompt': '旧图基础'}))
         await db.flush()
         db.add(TaskOutput(task_id='prior-task', ordinal=0, file_id='prior-file'))

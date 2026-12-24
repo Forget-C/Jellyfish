@@ -5,17 +5,18 @@ from typing import BinaryIO
 from uuid import uuid4
 
 from anyio import to_thread
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import HTTPException
 
-from app.core import storage
 from app.core.contracts.file_service import FileUploadError
 from app.core.contracts.storage import StorageFailure
+from app.core.identity import InvalidMembership, IdentityUnavailable, MissingIdentity, UnknownUser
+from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import FileItem, FileUsage
 from app.schemas.canvas_files import CanvasUploadRequest
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.store import CanvasStore
 from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_PREFIX, CANVAS_MCP_UPLOAD_USAGE
-from app.services.studio.files import detect_file_type, resolve_download_media_type
+from app.services.studio.files import detect_file_type, require_available_file, resolve_download_media_type
 
 
 def _identity(canvas_id: str, request: CanvasUploadRequest) -> tuple[str, str]:
@@ -35,7 +36,7 @@ def validate_upload_type(request: CanvasUploadRequest) -> None:
         raise diagnostic('INVALID_UPLOAD_TYPE', '文件后缀与声明的媒体类型不符', {}, blocks=[])
 
 
-async def lookup_upload(db: AsyncSession, canvas_id: str, request: CanvasUploadRequest) -> str | None:
+async def lookup_upload(db: TenantAsyncSession, canvas_id: str, request: CanvasUploadRequest) -> str | None:
     """Look up the exact completed request after the caller has verified canvas scope."""
     file_id, directory = _identity(canvas_id, request)
     file = await db.get(FileItem, file_id, populate_existing=True)
@@ -45,6 +46,7 @@ async def lookup_upload(db: AsyncSession, canvas_id: str, request: CanvasUploadR
         raise diagnostic('UPLOAD_REQUEST_CONFLICT', '上传请求已用于其他文件', {}, status=409, blocks=[])
     if file.delete_requested_at or file.deleted_at:
         raise diagnostic('UPLOAD_FILE_UNAVAILABLE', '原上传文件已删除，请新建上传请求', {}, status=410, blocks=[])
+    await require_available_file(db, file_id=file.id, lock=False)
     return file.id
 
 
@@ -52,7 +54,7 @@ def _digest(data: BinaryIO) -> str:
     return file_digest(data, 'sha256').hexdigest()
 
 
-async def save_upload(db: AsyncSession, canvas_id: str, request: CanvasUploadRequest, *,
+async def save_upload(db: TenantAsyncSession, canvas_id: str, request: CanvasUploadRequest, *,
                       data: BinaryIO, size: int | None) -> str:
     """Serialize uploads on their canvas and publish only verified complete bytes."""
     if size != request.size_bytes or await to_thread.run_sync(_digest, data) != request.sha256:
@@ -71,18 +73,25 @@ async def save_upload(db: AsyncSession, canvas_id: str, request: CanvasUploadReq
     key = f'{directory}/{uuid4().hex}{Path(request.filename).suffix.lower()}'
     content_type = resolve_download_media_type(request.filename)
     try:
-        await storage.storage_backend.upload_file(key=key, data=data, content_type=content_type, sha256=request.sha256)
+        await db.access.storage.upload_file(key=key, data=data, content_type=content_type, sha256=request.sha256)
     except (OSError, StorageFailure) as error:
         raise diagnostic('UPLOAD_STORAGE_FAILED', '文件上传失败，可使用原请求重试', {},
                          status=503, blocks=[]) from error
 
     # Only the winner registers the file and its origin. An unregistered
     # staged key can be removed by the existing orphan scan.
+    try:
+        await db.access.verify_member()
+    except (InvalidMembership, MissingIdentity, UnknownUser) as exc:
+        raise HTTPException(403, 'Canvas upload scope changed') from exc
+    except IdentityUnavailable as exc:
+        raise HTTPException(503, '暂时无法核实身份') from exc
     await store.get(canvas_id, lock=True)
     result = await lookup_upload(db, canvas_id, request)
     if result is not None:
         return result
-    db.add(FileItem(id=file_id, type=request.media_type, name=Path(request.filename).stem, storage_key=key,
+    db.add(FileItem(owner_user_id=db.access.principal.user.user_id, id=file_id, type=request.media_type,
+                    name=Path(request.filename).stem, storage_key=key,
                     content_type=content_type, size_bytes=request.size_bytes, content_hash=request.sha256))
     await db.flush()
     db.add(FileUsage(file_id=file_id, usage_kind=CANVAS_MCP_UPLOAD_USAGE, source_ref=canvas_id))

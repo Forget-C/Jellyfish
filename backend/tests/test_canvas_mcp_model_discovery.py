@@ -23,9 +23,9 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 async def test_mcp_discovers_available_models_before_creating_a_canvas(runtime, monkeypatch):
     monkeypatch.setattr(dependencies, 'async_session_maker', runtime.sessions)
     async with runtime.sessions.begin() as db:
-        db.add(Provider(id='ready-video', provider_key='volcengine', name='video',
+        db.add(Provider(tenant_id='default', id='ready-video', provider_key='volcengine', name='video',
                         base_url='https://video.test/v1', api_key='video-secret'))
-        db.add(Provider(id='disabled-video', provider_key='volcengine', name='disabled',
+        db.add(Provider(tenant_id='default', id='disabled-video', provider_key='volcengine', name='disabled',
                         status='disabled', base_url='https://video.test/v1', api_key='disabled-secret'))
         await db.flush()
         db.add_all([
@@ -56,7 +56,7 @@ async def generated_mcp_video(runtime, image_storage, monkeypatch, tmp_path):
 
     monkeypatch.setattr(storage.storage_backend, 'copy_file_to', copy_file_to)
     async with runtime.sessions.begin() as db:
-        db.add(Provider(id='journey-video', provider_key='volcengine', name='video',
+        db.add(Provider(tenant_id='default', id='journey-video', provider_key='volcengine', name='video',
                         base_url='https://video.test/v1', api_key='video-secret'))
         await db.flush()
         db.add_all([

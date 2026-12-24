@@ -17,10 +17,10 @@ from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 async def upgrade(sessions):
     def run(db):
-        with Operations.context(MigrationContext.configure(db.connection())):
+        with Operations.context(MigrationContext.configure(db)):
             runpy.run_path(str(Path(__file__).parents[1] / 'alembic/versions/49b802df36ac_convert_canvas_standards.py'))['upgrade']()
-        upgrade_manual_acceptance(db.connection())
-    async with sessions.begin() as db:
+        upgrade_manual_acceptance(db)
+    async with sessions.kw["bind"].begin() as db:
         await db.run_sync(run)
 
 
@@ -53,7 +53,7 @@ async def test_convert_standard_once_at_each_prompt_position(runtime, monkeypatc
         row.document = doc
         row.card_types = {card['id']: card['type'] for card in doc['cards']}
         row.card_types['missing'] = 'direction.criterion'
-        db.add(Task(id='busy', kind='canvas_check', status='queued', input_snapshot={'canvas_id': runtime.canvas_id}))
+        db.add(Task(initiator_user_id="admin", tenant_id="default", id='busy', kind='canvas_check', status='queued', input_snapshot={'canvas_id': runtime.canvas_id}))
     with pytest.raises(RuntimeError, match='busy'):
         await upgrade(runtime.sessions)
     async with runtime.sessions.begin() as db:

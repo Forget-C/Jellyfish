@@ -10,12 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.db import async_session_maker
+from app.core.permissions import PermissionUnavailable
 from app.models.studio import Chapter
 from app.schemas.studio.story_evidence import EvidenceQuery
 from app.schemas.studio.story_search import CandidateQuery, StorySearchBatch
 from app.schemas.studio.story_identities import StoryIdentity
 from app.services.chapters.analysis_scope import covered
+from app.services.studio.project_access import allows_story
 from app.services.studio.story_identities import ProjectStoryGraph
 
 
@@ -74,10 +75,17 @@ async def summary_clue(db, project_id, query, *, lock=False):
                 line=number, next_line=more, summary=lines[number - 1])
 
 
-async def project_matches(project_id, query):
+async def project_matches(budget, project_id, query):
     """仅取命中的称谓条件及其正反证据，不返回整份项目档案。"""
-    async with async_session_maker() as db:
+    if project_id != budget.project_id or not budget.verify:
+        return dict(status='无权访问')
+
+    async def read(db):
+        if not await allows_story(db, project_id, "read"):
+            return dict(status='无权访问')
         return await lookup_project(db, project_id, query)
+
+    return await budget.verify(read)
 
 
 async def lookup_project(db, project_id, query, *, lock=False):
@@ -118,6 +126,8 @@ async def current_clues(db, project_id, checks, *, lock=False):
     """只核对工具实际引用的项目资料。无法重读时不得将旧回包视为有效。"""
     if checks and not project_id:
         return False
+    if checks and not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
     for check in checks:
         try:
             matches = await lookup_project(db, project_id, Question.model_validate(check['query']), lock=lock)
@@ -152,10 +162,15 @@ class IdentityClues:
 
     def current(self):
         """在下一次外发或修正前重读，复核不新增模型请求。"""
-        async def verify():
-            async with async_session_maker() as db:
+        async def read(db):
+            try:
                 return await current_clues(db, self.inputs.clue_project, self.checks)
-        return not self.checks or asyncio.run_coroutine_threadsafe(verify(), self.llm.loop).result()
+            except HTTPException as exc:
+                from app.services.llm.task_dispatch import DispatchDenied
+                raise DispatchDenied() from exc
+
+        return not self.checks or asyncio.run_coroutine_threadsafe(
+            self.llm.budget.verify(read), self.llm.loop).result()
 
     def observe(self, messages):
         """压缩后按实际可见的工具消息重新计算。"""
@@ -206,10 +221,10 @@ class IdentityClues:
             return result
         try:
             matches = asyncio.run_coroutine_threadsafe(
-                project_matches(self.inputs.clue_project, question), self.llm.loop).result()
+                project_matches(self.llm.budget, self.inputs.clue_project, question), self.llm.loop).result()
         except HTTPException as exc:
             matches = dict(status={403: '无权访问', 404: '引用失效', 409: '引用失效'}.get(exc.status_code, '查询失败'))
-        except (SQLAlchemyError, ValidationError, TimeoutError):
+        except (SQLAlchemyError, ValidationError, TimeoutError, PermissionUnavailable):
             matches = dict(status='查询失败')
         if matches.get('items') or matches.get('summary') or matches.get('source'):
             check = dict(query=question.model_dump(exclude_defaults=True), digest=fingerprint(matches))

@@ -114,6 +114,11 @@ async def test_mcp_reconnect_reads_output_completed_while_connection_closed(runt
     app = create_mcp_app()
     async with app.router.lifespan_context(app):
         async with mcp_connection(app) as client:
+            for field in ('user_id', 'tenant_id', 'principal', 'operation_source'):
+                result = await client.call_tool('canvas_submit_run', {
+                    'canvas_ref': ref, 'command': command, field: 'another',
+                })
+                assert result.isError
             receipt = await invoke(client, 'canvas_submit_run', canvas_ref=ref, command=command)
             cursor = (await invoke(client, 'canvas_runtime_snapshot', canvas_ref=ref))['cursor']
 
@@ -131,6 +136,9 @@ async def test_mcp_reconnect_reads_output_completed_while_connection_closed(runt
             assert task_run['id'] == receipt['run_id']
             node = task_run['nodes'][0]
             assert node['status'] == 'succeeded'
+            response = await runtime.client.get(f"/api/v1/film/tasks/{receipt['task_ids'][0]}/result")
+            assert response.json()['data']['initiator_user_id'] == 'admin'
+            assert response.json()['data']['operation_source'] == 'mcp'
             events = (await invoke(client, 'canvas_read_run_events', canvas_ref=ref, cursor=cursor))['result']
             assert events[-1]['type'] == 'run.finished'
             assert events[-1]['run_id'] == receipt['run_id']

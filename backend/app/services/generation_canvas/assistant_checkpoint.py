@@ -13,7 +13,6 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from sqlalchemy import select, update
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSession, CanvasAssistantTurn
 from app.schemas.canvas_assistant import CanvasAssistantExchange, CanvasAssistantProgress
@@ -40,7 +39,7 @@ LEASE_HEARTBEAT_SECONDS = 15
 @asynccontextmanager
 async def assistant_lease_heartbeat(db, canvas_id, owner, lease_seconds):
     """Keep a live turn owned even while no model tokens or tool events arrive."""
-    sessions = async_sessionmaker(bind=db.bind, expire_on_commit=False)
+    sessions = db.access.sessions()
     execution = asyncio.current_task()
 
     async def renew():
@@ -146,9 +145,10 @@ class CanvasGraphSnapshot(InMemorySaver):
 class CanvasCheckpointer(CanvasGraphSnapshot):
     """Flush the pinned LangGraph saver state before releasing each step."""
 
-    def __init__(self, db, canvas_id, request_id, token, snapshot, content, *, execution_budget=None):
+    def __init__(self, db, canvas_id, request_id, token, snapshot, content, *, access, execution_budget=None):
         super().__init__(request_id, snapshot, content)
-        self._sessions = async_sessionmaker(bind=db.bind, expire_on_commit=False)
+        self.access = access
+        self._sessions = db.access.sessions()
         self._canvas_id, self._token = canvas_id, token
         self._lock = asyncio.Lock()
         self._execution_budget = execution_budget
@@ -231,6 +231,8 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
 
     async def report_progress(self, **changes):
         """Commit observed facts only while this execution owns the turn lease."""
+        if "reply" in changes or "finished_task" in changes:
+            await self.access.verify()
         async with self._lock, self._sessions() as db:
             session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
             if session is None or session.pending_token != self._token:

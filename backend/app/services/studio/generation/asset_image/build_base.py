@@ -8,6 +8,7 @@ from pydantic import Field
 from sqlalchemy import select
 
 from app.core.contracts.asset_prompts import AssetPromptOptions, AssetPromptReference, DISPLAY_FIELDS, validate_display_overrides
+from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.generation.asset_image.prompt_rules import ASSET_TEMPLATE, PURPOSES, DISPLAY_DEFAULTS, resolve_prompt_references
 from app.services.studio.generation.shared.types import GenerationBaseDraft
 
@@ -155,8 +156,9 @@ async def build_resource_image_base_draft(db, *, entity_type, entity_id, image_i
     from app.services.studio.resource_references import validate_resource_references
     spec = entity_spec(entity_type)
     asset = await db.get(spec.model, entity_id)
-    if asset is None:
+    if asset is None or asset.id != entity_id:
         raise HTTPException(404, "对象不存在")
+    await require_asset_scope(db, asset.project_id, "read")
     if entity_type == "actor":
         image = await validate_actor_image(db, actor_id=entity_id, image_id=image_id)
     elif entity_type == "character":

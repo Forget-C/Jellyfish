@@ -2,192 +2,54 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
-from datetime import UTC, datetime
-from types import SimpleNamespace
-
+import pytest
+import pytest_asyncio
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.core.db import Base
 
 from app.dependencies import get_db
 from app.main import app
-from app.models.task import Task
-from app.models.studio_projects import ChapterHistory
-from app.models.studio import (
-    Chapter,
-    ChapterStatus,
-    Project,
-    ProjectStyle,
-    ProjectVisualStyle,
-)
 
 
-class _FakeStudioDB:
-    """最小 Studio DB 替身：仅覆盖项目/章节/镜头接口测试所需行为。"""
+@pytest_asyncio.fixture
+async def studio_client(monkeypatch):
+    """从公开路径进入真实数据库，复用请求的可信主体和权限装配。"""
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
 
-    def __init__(self) -> None:
-        self.history = []
-        self.projects: dict[str, Project] = {}
-        self.chapters: dict[str, Chapter] = {}
+    async def database():
+        async with sessions.begin() as session:
+            yield session
 
-    def get_bind(self):
-        return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
-
-    async def get(self, model: type, entity_id: str, **_kwargs):  # noqa: ANN001
-        if model is Project:
-            return self.projects.get(entity_id)
-        if model is Chapter:
-            return self.chapters.get(entity_id)
-        return None
-
-    def add(self, obj: object) -> None:
-        if isinstance(obj, ChapterHistory):
-            self.history.append(obj)
-            return
-        if isinstance(obj, Project):
-            self.projects[obj.id] = obj
-            return
-        if isinstance(obj, Chapter):
-            self.chapters[obj.id] = obj
-            return
-        raise TypeError(f"Unsupported object type: {type(obj)!r}")
-
-    async def scalar(self, stmt):
-        if stmt.column_descriptions[0]['entity'] is Task:
-            return None  # No active draft tasks.
-        if stmt.column_descriptions[0]['entity'] is Chapter:
-            assert stmt.column_descriptions[0]['name'] == 'project_id'
-            chapter = self.chapters.get(stmt.whereclause.right.value)
-            return chapter.project_id if chapter else None
-        assert stmt.column_descriptions[0]['entity'] is ChapterHistory
-        return 1 if self.history else None
-
-    async def flush(self) -> None:
-        return None
-
-    async def refresh(self, obj: object) -> None:
-        now = datetime.now(UTC)
-        if getattr(obj, "created_at", None) is None:
-            obj.created_at = now
-        obj.updated_at = now
-
-    async def delete(self, obj: object) -> None:
-        if isinstance(obj, Project):
-            self.projects.pop(obj.id, None)
-            return
-        if isinstance(obj, Chapter):
-            self.chapters.pop(obj.id, None)
-            return
-        raise TypeError(f"Unsupported object type: {type(obj)!r}")
-
-    async def scalars(self, stmt):
-        """This fixture has neither canvases nor pending analysis tasks."""
-        from app.models.generation_canvas import GenerationCanvas
-        assert stmt.column_descriptions[0]['entity'] in (GenerationCanvas, Task)
-        return []
-
-    async def execute(self, _stmt):  # noqa: ANN001
-        class _EmptyResult:
-            def scalar(self):
-                return None
-
-            def all(self) -> list[tuple]:
-                return []
-
-        return _EmptyResult()
-
-
-def _override_db(db: _FakeStudioDB):
-    async def _get_db() -> AsyncGenerator[_FakeStudioDB, None]:
-        yield db
-
-    return _get_db
-
-
-def _seed_project(db: _FakeStudioDB, project_id: str = "proj-1") -> Project:
-    now = datetime.now(UTC)
-    obj = Project(
-        id=project_id,
-        name="测试项目",
-        description="项目说明",
-        style=ProjectStyle.real_people_city,
-        visual_style=ProjectVisualStyle.live_action,
-        seed=7,
-        unify_style=True,
-        progress=10,
-        stats={},
-    )
-    obj.created_at = now
-    obj.updated_at = now
-    db.projects[obj.id] = obj
-    return obj
-
-
-def _seed_chapter(
-    db: _FakeStudioDB,
-    *,
-    chapter_id: str = "ch-1",
-    project_id: str = "proj-1",
-) -> Chapter:
-    now = datetime.now(UTC)
-    obj = Chapter(
-        id=chapter_id,
-        project_id=project_id,
-        index=1,
-        title="第一章",
-        summary="章节摘要",
-        raw_text="原文",
-        condensed_text="精简原文",
-        status=ChapterStatus.draft,
-    )
-    obj.created_at = now
-    obj.updated_at = now
-    db.chapters[obj.id] = obj
-    return obj
-
-
-def _seed_shot(
-    db: _FakeStudioDB,
-    *,
-    shot_id: str = "shot-1",
-    chapter_id: str = "ch-1",
-) -> Shot:
-    now = datetime.now(UTC)
-    obj = Shot(
-        id=shot_id,
-        chapter_id=chapter_id,
-        index=1,
-        title="镜头一",
-        thumbnail="",
-        status=ShotStatus.pending,
-        script_excerpt="剧本摘录",
-        generated_video_file_id=None,
-    )
-    obj.created_at = now
-    obj.updated_at = now
-    db.shots[obj.id] = obj
-    return obj
-
-
-def test_create_project_returns_created_envelope(client: TestClient) -> None:
-    db = _FakeStudioDB()
-    app.dependency_overrides[get_db] = _override_db(db)
+    monkeypatch.setitem(app.dependency_overrides, get_db, database)
     try:
-        response = client.post(
-            "/api/v1/studio/projects",
-            json={
-                "id": "proj-create",
-                "name": "新项目",
-                "description": "说明",
-                "style": "真人都市",
-                "visual_style": "现实",
-                "seed": 1,
-                "unify_style": True,
-                "progress": 0,
-                "stats": {},
-            },
-        )
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            yield client
     finally:
-        app.dependency_overrides.clear()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_create_project_returns_created_envelope(studio_client: AsyncClient) -> None:
+    response = await studio_client.post(
+        "/api/v1/studio/projects",
+        json={
+            "id": "proj-create",
+            "name": "新项目",
+            "description": "说明",
+            "style": "真人都市",
+            "visual_style": "现实",
+            "seed": 1,
+            "unify_style": True,
+            "progress": 0,
+            "stats": {},
+        },
+    )
 
     assert response.status_code == 201
     body = response.json()
@@ -209,77 +71,63 @@ def test_project_style_options_returns_grouped_choices(client: TestClient) -> No
     assert "default_video_ratio" not in body["data"]
 
 
-def test_create_project_rejects_invalid_style_combo(client: TestClient) -> None:
-    db = _FakeStudioDB()
-    app.dependency_overrides[get_db] = _override_db(db)
-    try:
-        response = client.post(
-            "/api/v1/studio/projects",
-            json={
-                "id": "proj-invalid-style",
-                "name": "新项目",
-                "description": "说明",
-                "style": "真人都市",
-                "visual_style": "动漫",
-                "seed": 1,
-                "unify_style": True,
-                "progress": 0,
-                "stats": {},
-            },
-        )
-    finally:
-        app.dependency_overrides.clear()
+@pytest.mark.asyncio
+async def test_create_project_rejects_invalid_style_combo(studio_client: AsyncClient) -> None:
+    response = await studio_client.post(
+        "/api/v1/studio/projects",
+        json={
+            "id": "proj-invalid-style",
+            "name": "新项目",
+            "description": "说明",
+            "style": "真人都市",
+            "visual_style": "动漫",
+            "seed": 1,
+            "unify_style": True,
+            "progress": 0,
+            "stats": {},
+        },
+    )
 
     assert response.status_code == 400
     assert "style is not allowed for visual_style" in response.json()["message"]
 
 
-def test_get_project_not_found_returns_api_response(client: TestClient) -> None:
-    db = _FakeStudioDB()
-    app.dependency_overrides[get_db] = _override_db(db)
-    try:
-        response = client.get("/api/v1/studio/projects/missing")
-    finally:
-        app.dependency_overrides.clear()
+@pytest.mark.asyncio
+async def test_get_project_not_found_returns_api_response(studio_client: AsyncClient) -> None:
+    response = await studio_client.get("/api/v1/studio/projects/missing")
 
     assert response.status_code == 404
     assert response.json() == {"code": 404, "message": "Project not found", "data": None, "meta": None}
 
 
-def test_delete_project_returns_empty_envelope(client: TestClient) -> None:
-    db = _FakeStudioDB()
-    _seed_project(db, "proj-delete")
-    app.dependency_overrides[get_db] = _override_db(db)
-    try:
-        response = client.delete("/api/v1/studio/projects/proj-delete")
-    finally:
-        app.dependency_overrides.clear()
+@pytest.mark.asyncio
+async def test_delete_project_returns_empty_envelope(studio_client: AsyncClient) -> None:
+    body = {"id": "proj-delete", "name": "项目", "style": "真人都市"}
+    assert (await studio_client.post("/api/v1/studio/projects", json=body)).status_code == 201
+    response = await studio_client.delete("/api/v1/studio/projects/proj-delete")
 
     assert response.status_code == 200
     assert response.json() == {"code": 200, "message": "success", "data": None, "meta": None}
-    assert "proj-delete" not in db.projects
+    assert (await studio_client.get("/api/v1/studio/projects/proj-delete")).status_code == 404
 
 
-def test_create_chapter_returns_created_envelope(client: TestClient) -> None:
-    db = _FakeStudioDB()
-    _seed_project(db, "proj-chapter")
-    app.dependency_overrides[get_db] = _override_db(db)
-    try:
-        response = client.post(
-            "/api/v1/studio/chapters",
-            json={
-                "id": "ch-create",
-                "project_id": "proj-chapter",
-                "index": 1,
-                "title": "第一章",
-                "summary": "摘要",
-                "raw_text": "原文",
-                "condensed_text": "精简原文",
-                "status": "draft",
-            },
-        )
-    finally:
-        app.dependency_overrides.clear()
+@pytest.mark.asyncio
+async def test_create_chapter_returns_created_envelope(studio_client: AsyncClient) -> None:
+    body = {"id": "proj-chapter", "name": "项目", "style": "真人都市"}
+    assert (await studio_client.post("/api/v1/studio/projects", json=body)).status_code == 201
+    response = await studio_client.post(
+        "/api/v1/studio/chapters",
+        json={
+            "id": "ch-create",
+            "project_id": "proj-chapter",
+            "index": 1,
+            "title": "第一章",
+            "summary": "摘要",
+            "raw_text": "原文",
+            "condensed_text": "精简原文",
+            "status": "draft",
+        },
+    )
 
     assert response.status_code == 201
     body = response.json()
@@ -289,37 +137,29 @@ def test_create_chapter_returns_created_envelope(client: TestClient) -> None:
     assert body["data"]["project_id"] == "proj-chapter"
 
 
-def test_create_chapter_missing_project_returns_api_response(client: TestClient) -> None:
-    db = _FakeStudioDB()
-    app.dependency_overrides[get_db] = _override_db(db)
-    try:
-        response = client.post(
-            "/api/v1/studio/chapters",
-            json={
-                "id": "ch-fail",
-                "project_id": "proj-missing",
-                "index": 1,
-                "title": "第一章",
-                "summary": "",
-                "raw_text": "",
-                "condensed_text": "",
-                "status": "draft",
-            },
-        )
-    finally:
-        app.dependency_overrides.clear()
+@pytest.mark.asyncio
+async def test_create_chapter_missing_project_returns_api_response(studio_client: AsyncClient) -> None:
+    response = await studio_client.post(
+        "/api/v1/studio/chapters",
+        json={
+            "id": "ch-fail",
+            "project_id": "proj-missing",
+            "index": 1,
+            "title": "第一章",
+            "summary": "",
+            "raw_text": "",
+            "condensed_text": "",
+            "status": "draft",
+        },
+    )
 
-    assert response.status_code == 400
-    assert response.json() == {"code": 400, "message": "Project not found", "data": None, "meta": None}
+    assert response.status_code == 404
+    assert response.json() == {"code": 404, "message": "项目不存在", "data": None, "meta": None}
 
 
-def test_get_chapter_not_found_returns_api_response(client: TestClient) -> None:
-    db = _FakeStudioDB()
-    app.dependency_overrides[get_db] = _override_db(db)
-    try:
-        response = client.get("/api/v1/studio/chapters/missing")
-    finally:
-        app.dependency_overrides.clear()
+@pytest.mark.asyncio
+async def test_get_chapter_not_found_returns_api_response(studio_client: AsyncClient) -> None:
+    response = await studio_client.get("/api/v1/studio/chapters/missing")
 
     assert response.status_code == 404
     assert response.json() == {"code": 404, "message": "Chapter not found", "data": None, "meta": None}

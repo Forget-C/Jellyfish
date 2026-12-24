@@ -63,11 +63,11 @@ async def test_mcp_shows_historical_media_but_refuses_foreign_originals(runtime,
     app, ref, video_id, _ = generated_mcp_video
     async with runtime.sessions.begin() as db:
         db.add_all([
-            FileItem(id='historical-video', type='video', name='older video', content_type='video/mp4',
+            FileItem(tenant_id='default', id='historical-video', type='video', name='older video', content_type='video/mp4',
                      storage_key='test/historical.mp4', tags=[]),
-            FileItem(id='outside-video', type='video', name='outside', content_type='video/mp4',
+            FileItem(tenant_id='default', id='outside-video', type='video', name='outside', content_type='video/mp4',
                      storage_key='test/outside.mp4', tags=[]),
-            FileItem(id='project-original', type='image', name='private image', content_type='image/png',
+            FileItem(tenant_id='default', id='project-original', type='image', name='private image', content_type='image/png',
                      storage_key='test/private.png', tags=[]),
             CanvasRun(id='historical-run', canvas_id=ref['canvas_id'], revision=1, lifecycle='finished'),
             CanvasRun(id='outside-run', canvas_id=runtime.canvas_id, revision=0, lifecycle='finished'),

@@ -59,6 +59,9 @@ class Provider(Base, TimestampMixin):
     """
 
     __tablename__ = "providers"
+    tenant_id: Mapped[str] = mapped_column(
+        String(64).with_variant(String(64, collation="utf8mb4_bin"), "mysql", "mariadb")
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="供应商 ID")
     provider_key: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -98,7 +101,7 @@ class Provider(Base, TimestampMixin):
 
     __table_args__ = (
         Index("ix_providers_updated_at", "updated_at"),
-        Index("uq_provider_config_name", "provider_key", "name", unique=True),
+        Index("uq_provider_config_name", "tenant_id", "provider_key", "name", unique=True),
         Index("ix_providers_status", "status"),
     )
 
@@ -147,16 +150,15 @@ class ModelCapabilityVerification(Base, TimestampMixin):
 
 
 class ModelSettings(Base):
-    """模型管理全局设置（单例表）。
-
-    说明：
-    - 通过“单表单行”实现全局默认值；应用层通常只读/更新 id=1。
-    - 外键使用 `SET NULL`，避免删除模型时导致设置表不可更新。
-    """
+    """每个租户一份默认模型设置，模型删除后清空对应选择。"""
 
     __tablename__ = "model_settings"
+    __table_args__ = (Index("uq_model_settings_tenant", "tenant_id", unique=True),)
+    tenant_id: Mapped[str] = mapped_column(
+        String(64).with_variant(String(64, collation="utf8mb4_bin"), "mysql", "mariadb")
+    )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True, comment="设置行 ID（通常为 1）")
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True, comment="设置行 ID")
     default_text_model_id: Mapped[str | None] = mapped_column(
         String(64),
         ForeignKey("models.id", ondelete="SET NULL"),

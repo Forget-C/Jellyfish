@@ -1,5 +1,4 @@
 """Expose free canvas media history and original downloads."""
-from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import HTTPException
@@ -9,15 +8,13 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request
 
 from app.api.v1.routes.studio.files import file_download_response
-from app.canvas_mcp.tools import CanvasRef, canvas_session
-from app.dependencies import get_db
+from app.canvas_mcp.tools import CanvasRef, canvas_session, mcp_session
 from app.models.types import FileType
 from app.schemas.canvas_files import CanvasFileExportReady, CanvasFileId, CanvasFilePage, CanvasFileUsageFilter
 from app.services.generation_canvas.file_export import CANVAS_EXPORT_EXPIRY_SECONDS, prepare_canvas_export
 from app.schemas.common import PaginatedData, paginated_response
 from app.services.generation_canvas.files import list_canvas_files
 from app.services.generation_canvas.free_media import is_selectable_free_canvas_media, list_free_canvas_media
-from app.services.studio.file_scope import FREE_CANVAS_MCP
 from app.services.studio.files import require_available_file
 from app.services.studio.shared_assets import has_shared_image_membership
 
@@ -39,11 +36,10 @@ class FreeCanvasMediaRead(BaseModel):
 async def preview_media(request: Request):
     """Serve the current file selection scope using ordinary HTTP media ranges."""
     file_id = request.path_params['file_id']
-    async with asynccontextmanager(get_db)() as db:
+    async with mcp_session() as db:
         if not await is_selectable_free_canvas_media(db, file_id):
             if not await has_shared_image_membership(db, file_id):
                 raise HTTPException(404, 'Canvas media not found')
-            db.info[FREE_CANVAS_MCP] = True
             await require_available_file(db, file_id=file_id, expected_type='image', lock=False)
         response = await file_download_response(db, file_id, request.headers.get('range'), inline=True)
     response.headers['Cache-Control'] = 'private, no-store'
@@ -103,8 +99,10 @@ def register(server: FastMCP) -> None:
         """Prepare a single original or a ZIP. GET download_url directly once before it expires.
         Prepare the export again if the download was interrupted or expired.
         """
-        async with canvas_session() as db:
-            download_id = await prepare_canvas_export(db, '', canvas_ref.canvas_id, file_ids)
         request = ctx.request_context.request
+        async with canvas_session() as db:
+            download_id = await prepare_canvas_export(
+                db, '', canvas_ref.canvas_id, file_ids, mcp_scope=request.state.mcp_export_scope,
+            )
         url = request.url_for('download_canvas_files', canvas_id=canvas_ref.canvas_id, download_id=download_id)
         return CanvasMcpExportReady(download_path=url.path, download_url=str(url))

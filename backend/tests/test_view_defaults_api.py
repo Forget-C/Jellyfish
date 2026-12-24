@@ -75,7 +75,7 @@ async def test_mysql_concurrent_first_images_have_one_default():
     identity = uuid4().hex
     try:
         async with sessions.begin() as db:
-            db.add(FileItem(id=identity, type='image', name='default check', storage_key=f'check/{identity}'))
+            db.add(FileItem(tenant_id="default", id=identity, type='image', name='default check', storage_key=f'check/{identity}'))
         async with client_for(sessions) as client:
             base = f'/api/v1/studio/entities/actor/{identity}'
             await client.post('/api/v1/studio/entities/actor', json={'id': identity, 'name': identity})

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
 const { studio, origin, output, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'jellyfish-analysis-', port: 4917, apiPort: 8917,
+  prefix: 'jellyfish-analysis-', port: 19665, apiPort: 18665,
   env: { CANVAS_BROWSER_ANALYSIS_GATE: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
     { excerpt: '林渡走来，他坐下。', category: '剧情正文', keep: ['故事身份'],
       mentions: [{ excerpt: '林渡', kind: '姓名', name: '林渡' }],
@@ -46,6 +46,10 @@ try {
   const submitted = page.waitForResponse(r => r.url().endsWith('/drafts/analysis/tasks'))
   await button('分析原文').click()
   const task = (await (await submitted).json()).data.task_id
+  const tasks = (await (await page.request.get(studio.replace('/studio', '/film/tasks'))).json()).data.items
+  const originTask = tasks.find(item => item.task_id === task)
+  assert.equal(originTask.source?.kind, 'chapter_draft')
+  assert.equal(originTask.source.id, (await submitted).request().postDataJSON().draft_id)
   await button('取消分析').waitFor()
   // 等隔离 Worker 领取任务再取消，避免排队任务立即结束而跳过停止中的交互。
   const statusUrl = studio.replace('/studio', '/film/tasks/') + task + '/status'

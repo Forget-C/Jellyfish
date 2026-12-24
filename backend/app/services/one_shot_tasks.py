@@ -30,6 +30,8 @@ async def find_one_shot_request(
     ))
     if existing is None:
         return None
+    task_service.require_task_initiator(db, existing)
+    await task_service.require_task_access(db, existing.project_id, task_id=existing.id)
     return one_shot_replay_receipt(existing, request_payload)
 
 
@@ -80,7 +82,7 @@ async def create_one_shot_task(
                 other = {'classification': 'identity_reading', 'identity_reading': 'classification'}.get(
                     request_payload.get('scope'))
         active = await db.scalars(select(Task).where(
-            Task.target_type == target_type, Task.target_id == target_id, Task.kind == operation.key,
+            Task.target_type == target_type, Task.target_id == target_id, Task.kind == operation.key, Task.target_removed.is_(False),
             Task.status.in_((TaskStatus.queued, TaskStatus.running)),
         ))
         if any(not other or row.input_snapshot.get('agent_request', {}).get('scope') != other for row in active):
@@ -93,7 +95,7 @@ async def create_one_shot_task(
         if previous and previous.error_code == 'chapter_model_changed' and previous.input_snapshot['agent_input'] == payload:
             retry_of_task_id = previous.id
     if model_id is None:
-        settings = await db.get(ModelSettings, 1)
+        settings = await db.scalar(select(ModelSettings))
         model_id = settings.default_text_model_id if settings else None
     model = await db.get(Model, model_id) if model_id else None
     if model is None or model.category != ModelCategoryKey.text:
@@ -111,18 +113,24 @@ async def create_one_shot_task(
     if operation.key == 'chapter_analysis':
         previous = await db.scalar(select(Task).where(
             Task.target_id == target_id, Task.target_type == target_type, Task.project_id == project_id,
+            Task.target_removed.is_(False),
             Task.kind == operation.key).order_by(Task.created_at.desc(), Task.id.desc()).limit(1)
             .with_for_update().execution_options(populate_existing=True))
         followup = (request_payload or {}).get('followup')
+        unresolved = previous and (previous.storyboard_interaction or {}).get('request_state') == 'pending'
+        if unresolved and not (followup or {}).get('accept_duplicate_charge'):
+            from app.services.generation_canvas.errors import diagnostic
+            task_service.require_task_initiator(db, previous)
+            raise diagnostic('CONFIRM_DUPLICATE_CHARGE', '原请求未取得可信响应，费用未知。再次发送可能重复执行和重复计费，请单独确认',
+                             {'task_id': previous.id}, status=409, blocks=['retry'])
         if followup or (previous and (previous.input_snapshot.get('source_agent')
                                      or os.getenv('JELLYFISH_SOURCE_AGENT') == '1')):
             if not previous or not followup or followup['task_id'] != previous.id:
                 raise HTTPException(409, '请核对最近一次分析，选择关联重试或重新分析。独立分析会新增消耗，费用未知')
             # 只对上次仍在途的请求确认风险，不能借普通重试或新额度跳过确认。
-            unresolved = (previous.storyboard_interaction or {}).get('request_state') == 'pending'
             accepted = followup.get('accept_duplicate_charge', False)
-            if unresolved and not accepted:
-                raise HTTPException(409, '原请求未取得可信响应，费用未知。再次发送可能重复执行和重复计费，请单独确认')
+            if unresolved or followup['intent'] != 'reanalyze_with_new_budget':
+                task_service.require_task_initiator(db, previous)
             if accepted and not unresolved:
                 raise HTTPException(409, '原请求没有待确认的重复计费风险')
             prior_request = previous.input_snapshot.get('agent_request') or {}

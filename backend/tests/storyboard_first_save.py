@@ -74,13 +74,13 @@ async def provision(sessions, model, provider, seconds):
         for row in (provider, model):
             db.add(type(row)(**{column.key: getattr(row, column.key) for column in inspect(type(row)).columns}))
             await db.flush()
-        db.add(Provider(id='timing-video', name='验收视频能力', provider_key='vidu',
+        db.add(Provider(tenant_id="default", id='timing-video', name='验收视频能力', provider_key='vidu',
                         api_key='fixture', base_url='https://timing.invalid'))
         await db.flush()
         db.add(Model(id=VIDEO_MODEL_ID, name='viduq3-pro', category='video', provider_id='timing-video',
                      capability_profile={'video_modes': modes}))
         await db.flush()
-        db.add(ModelSettings(id=1, default_text_model_id=model.id, default_video_model_id=VIDEO_MODEL_ID))
+        db.add(ModelSettings(tenant_id="default", id=1, default_text_model_id=model.id, default_video_model_id=VIDEO_MODEL_ID))
 
 
 def video_cards(document):

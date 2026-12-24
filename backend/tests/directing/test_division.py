@@ -11,8 +11,9 @@ from app.core.contracts.directing.workspace import SequenceCreate, SourceSpan
 from app.models.directing import DivisionCommit, Sequence
 from app.services.directing.division import DivisionService
 from app.services.directing.store import RevisionConflict
+from tests.support.tenant import business_sessions
 from tests.directing.samples import design_sample
-from tests.directing.test_store import database
+from tests.directing.test_store import scoped_database as database
 
 
 async def draft_for(service):
@@ -190,7 +191,7 @@ async def test_new_member_retry_and_final_task_state(tmp_path):
             old = draft.members.pop()
             draft.exited_sequence_ids = [old.sequence_id]
             draft.lineage[0].target_keys = []
-            task = Task(id='running-division-test', kind='directing_design', status='running', project_id='p1',
+            task = Task(initiator_user_id="admin", tenant_id="default", id='running-division-test', kind='directing_design', status='running', project_id='p1',
                         target_type='directing_sequence', target_id=old.sequence_id, input_snapshot={})
             db.add(task)
             await db.flush()
@@ -268,7 +269,7 @@ async def test_ai_draft_requires_exact_analysis_member_baseline(tmp_path):
         async with sessions.begin() as db:
             service = DivisionService(db, 'p1')
             draft = await setup_two(service)
-            task = Task(id='analysis', project_id='p1', kind='directing_divide', status='succeeded',
+            task = Task(initiator_user_id="admin", tenant_id="default", id='analysis', project_id='p1', kind='directing_divide', status='succeeded',
                 target_type='directing_chapter', target_id='ch1', input_snapshot={'run_args': {
                     'source_version': draft.source_version, 'division_baseline': {}}}, result={})
             db.add(task)
@@ -287,13 +288,14 @@ async def test_existing_cross_scene_dependency_blocks_exit(tmp_path):
     """引用索引中的历史或导入跨场依赖也不能因隐藏原场次而失去约束。"""
     from app.models.directing import RevisionDependency
     async with database(tmp_path) as sessions:
-        async with sessions.begin() as db:
+        # 仅在合成历史样本里插入旧版跨场索引。现行业务会话禁止创建此类关系。
+        async with sessions.kw["bind"].connect() as legacy, (await business_sessions(legacy)).begin() as db:
             service = DivisionService(db, 'p1')
             draft = await setup_two(service)
             first, second = [row.sequence_id for row in draft.members]
             left = await service.save_revision(first, kind='design', payload=design_sample())
             right = await service.save_revision(second, kind='design', payload=design_sample())
-            db.add(RevisionDependency(revision_id=right.id, dependency_id=left.id))
+            await legacy.execute(RevisionDependency.__table__.insert().values(revision_id=right.id, dependency_id=left.id))
             await db.flush()
             draft.members.pop(0)
             draft.exited_sequence_ids = [first]

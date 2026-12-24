@@ -8,7 +8,9 @@ from langchain_core.messages import HumanMessage
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.services.automatic_approval import AutomaticReviewer, AutomaticReviewEvidence, AutomaticReviewVerdict
-from app.services.llm.resolver import build_text_chat_model
+from app.models.llm import ModelCategoryKey
+from app.services.generation_canvas.assistant_access import CanvasAgentAccess
+from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
 
 REVIEW_PROMPT = (
     '你是独立的画布审批复核员。仅核对用户原话、选择的改动组和既有人工决定。'
@@ -34,11 +36,24 @@ async def _review_with_agent(client, evidence: dict) -> AutomaticReviewVerdict:
     return AutomaticReviewVerdict.model_validate_json(answer['messages'][-1].text)
 
 
-def canvas_approval_reviewer(sessions: async_sessionmaker[AsyncSession], model_id: str) -> AutomaticReviewer:
+def canvas_approval_reviewer(sessions: async_sessionmaker[AsyncSession], model_id: str,
+                              guard: CanvasAgentAccess, validate) -> AutomaticReviewer:
     """使用服务端选择的模型和无工具复核 Agent，仅传递待核对的事实。"""
     async def review(evidence: AutomaticReviewEvidence) -> AutomaticReviewVerdict:
         async with sessions() as db:
-            client = await build_text_chat_model(db, model_id=model_id, thinking=False)
-        return await _review_with_agent(client, evidence.model_dump(mode='json'))
+            revision = await validate(db, evidence)
+            model = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=model_id)
+            provider = await get_provider_by_model_or_id(db, model)
+            dispatch = guard.dispatch(model, provider)
+
+        async def authorize(body):
+            async with sessions() as current:
+                if await validate(current, evidence) != revision:
+                    raise ValueError('审批依据已变化')
+            await dispatch(body)
+
+        client = build_provider_agent_model(model=model, provider=provider, thinking=False, authorize=authorize)
+        facts = evidence.model_dump(mode='json', exclude={'previous_decisions': {'__all__': {'actor_id'}}})
+        return await _review_with_agent(client, facts)
 
     return review

@@ -10,6 +10,7 @@ from app.core.contracts.directing.scene_storyboard import (
     StoryboardCheckRequest, StoryboardProductionRequest, StoryboardReextractRequest, StoryboardRequest, StoryboardRetry,
     StoryboardTaskRead, StoryboardTaskSummary,
 )
+from app.core.contracts.task import OperationSource
 from app.models.generation_canvas import CanvasCheckReport
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.execution_basis import digest
@@ -33,11 +34,12 @@ from app.services.generation_canvas.store import CanvasStore
 class CanvasRuns(Protocol):
     """单卡受理与已提交结果。调用方管理事务和已授权资源作用域。"""
 
-    async def submit(self, canvas_id: str, command: CanvasRunSubmit) -> CanvasRunAccepted:
+    async def submit(self, canvas_id: str, command: CanvasRunSubmit, *,
+                     operation_source: OperationSource = OperationSource.user) -> CanvasRunAccepted:
         """使用已核对的预检凭据受理单卡并记录回执。"""
         ...
 
-    async def read_receipt(self, canvas_id: str, request_id: str) -> CanvasRunAccepted | None:
+    async def read_receipt(self, canvas_id: str, request_id: str, command: CanvasRunSubmit | None = None) -> CanvasRunAccepted | None:
         """由原请求标识查询回执，即使预检凭据已过期。"""
         ...
 
@@ -167,11 +169,13 @@ class _ScopedCanvasRuns:
         self.store = CanvasStore(db, project_id)
         self.history = CanvasHistoricalContent(db, project_id)
 
-    async def submit(self, canvas_id: str, command: CanvasRunSubmit) -> CanvasRunAccepted:
-        return CanvasRunAccepted.model_validate(await self.runtime.submit(canvas_id, command))
+    async def submit(self, canvas_id: str, command: CanvasRunSubmit, *,
+                     operation_source: OperationSource = OperationSource.user) -> CanvasRunAccepted:
+        return CanvasRunAccepted.model_validate(await self.runtime.submit(
+            canvas_id, command, operation_source=operation_source))
 
-    async def read_receipt(self, canvas_id: str, request_id: str) -> CanvasRunAccepted | None:
-        return await self.runtime.read_receipt(canvas_id, request_id)
+    async def read_receipt(self, canvas_id: str, request_id: str, command: CanvasRunSubmit | None = None) -> CanvasRunAccepted | None:
+        return await self.runtime.read_receipt(canvas_id, request_id, command)
 
     async def read_task_run(self, canvas_id: str, task_id: str) -> CanvasRunRead | None:
         return await self.runtime.read_task_run(canvas_id, task_id)

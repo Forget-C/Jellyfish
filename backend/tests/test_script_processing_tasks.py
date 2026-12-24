@@ -10,7 +10,7 @@ from app.models.task import Task
 from app.services.task_service import TaskService
 from app.task_worker import TaskWorker
 from tests.directing.test_api import client_for
-from tests.directing.test_store import database
+from tests.directing.test_store import database, workbench_sessions
 
 
 @pytest.mark.asyncio
@@ -22,8 +22,9 @@ async def test_retired_script_task_is_rejected_and_historical_result_remains_rea
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', unexpected_model)
     async with database(tmp_path) as sessions, client_for(sessions) as client:
-        async with sessions.begin() as db:
-            db.add(Provider(id='legacy-provider', provider_key='openai', name='OpenAI', api_key='fixture',
+        scoped = await workbench_sessions(sessions)
+        async with scoped.begin() as db:
+            db.add(Provider(tenant_id='default', id='legacy-provider', provider_key='openai', name='OpenAI', api_key='fixture',
                             base_url='https://model.invalid/v1'))
             await db.flush()
             db.add(Model(id='legacy-model', provider_id='legacy-provider', name='current-name', category='text'))
@@ -35,6 +36,8 @@ async def test_retired_script_task_is_rejected_and_historical_result_remains_rea
                 task = await service.submit(kind='script_simplify', title='旧精简',
                     target_type='script_simplification', target_id='ch1', project_id='p1',
                     provider_id='legacy-provider', snapshot=snapshot)
+                task.tenant_id = 'default'
+                task.initiator_user_id = 'admin'
                 task.input_snapshot = snapshot
                 return task
 

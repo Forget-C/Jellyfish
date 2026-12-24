@@ -10,10 +10,14 @@ import pytest
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 from sqlalchemy import event, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
+from tests.support.tenant import business_sessions
 
 from app.core.contracts.generation import GenerationCommand
 from app.core.db import Base
+from app.core.identity import SingleUserIdentityProvider
+from app.core.permissions import SingleUserPermissionPolicy
+from app.core.tenant_access import TenantAccess
 from app.models.experiment_sessions import ExperimentSession
 from app.models.llm import Model, Provider
 from app.models.task import Task, TaskInput
@@ -32,17 +36,19 @@ async def media_database():
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     try:
-        yield engine, async_sessionmaker(engine, expire_on_commit=False)
+        yield engine, await business_sessions(engine)
     finally:
         await engine.dispose()
 
 
 async def submit_media(sessions, *, modality="image", provider_name="Vidu", image_url="https://images.invalid"):
     """使用公开受理入口创建媒体任务。"""
-    async with sessions.begin() as db:
+    async with sessions() as scheduler:
+        access = TenantAccess(await SingleUserIdentityProvider().current(), scheduler.bind, policy=SingleUserPermissionPolicy())
+    async with access.session() as db, db.begin():
         db.add(Provider(id="provider", provider_key=provider_name.lower(), name="Production", api_key="original-secret",
             base_url="https://common.invalid", image_base_url=image_url, video_base_url="https://videos.invalid"))
-        db.add(ExperimentSession(id="session", lab_type=modality))
+        db.add(ExperimentSession(id="session", lab_type=modality, owner_user_id="admin"))
         await db.flush()
         db.add(Model(id="model", provider_id="provider", category=modality,
                      name="gpt-image-1" if provider_name == "OpenAI" else "viduq2"))
@@ -151,7 +157,7 @@ async def test_remote_poll_reads_only_task_facts():
             task = await db.get(Task, task_id)
             # 保留查询必需的配置，故意移除无法重建完整输入的其他字段。
             task.input_snapshot = {"execution_config": task.input_snapshot["execution_config"]}
-            db.add(FileItem(id="input", type="image", name="reference", storage_key="input.png"))
+            db.add(FileItem(tenant_id="default", id="input", type="image", name="reference", storage_key="input.png"))
             await db.flush()
             db.add(TaskInput(task_id=task_id, role_path="references", ordinal=0, file_id="input"))
             service = TaskService(db)

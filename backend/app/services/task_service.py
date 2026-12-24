@@ -12,16 +12,20 @@ from time import time_ns
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import LargeBinary, cast, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
+from app.core.permissions import Action, PermissionResource, PermissionUnavailable
+from app.core.tenant_access import TenantAsyncSession, request_initiator
+from app.core.contracts.task import OperationSource
 from app.core.contracts.task_presentation import default_task_presentation
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_TEXT_DELTA_EVENT, TASK_TRACKING_INTERRUPTED, TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
 from app.core.contracts.provider_media import RemoteCancellation
 from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
 from app.models.generation_canvas import GenerationCanvas
-from app.models.studio import Chapter, FileItem
+from app.models.studio import Chapter, FileItem, Project
 from app.core.contracts.source_analysis import SourceDecision
 from app.schemas.task import TaskCreatedRead
 from app.models.task import Task, TaskInput, TaskOutput
@@ -78,6 +82,39 @@ def retryable_analysis(task, snapshot):
     )
 
 
+async def require_task_access(
+    db: AsyncSession, project_id: str | None, *, task_id: str | None = None, action: Action = "execute",
+) -> None:
+    """真实目标由受理服务核实。项目内操作和原回执分别按执行与读取判断。"""
+    if not isinstance(db, TenantAsyncSession):
+        raise PermissionUnavailable
+    if task_id is not None:
+        from app.services.studio.asset_task_access import verified_task_project
+        project_id = await verified_task_project(db, task_id, project_id, action)
+    if project_id is None:
+        return
+    access = db.access
+    if access.policy is None:
+        raise PermissionUnavailable
+    project = (await db.execute(select(Project.id, Project.tenant_id).where(Project.id == project_id))).one_or_none()
+    if project is None or project.id != project_id:
+        raise HTTPException(404, "Project not found")
+    resource = PermissionResource(
+        kind="task" if task_id else "project", tenant_id=project.tenant_id,
+        project_id=project.id, resource_id=task_id or project.id,
+    )
+    if not await access.policy.allows(access.principal, action, resource):
+        if action == "read":
+            raise HTTPException(404, "Task not found")
+        raise HTTPException(403, "无权执行此任务")
+
+
+def require_task_initiator(db: AsyncSession, task: Task) -> None:
+    """私有请求查回不能返回同租户另一位发起人的操作回执。"""
+    if task.target_removed or task.initiator_user_id != request_initiator(db):
+        raise HTTPException(409, detail="task_request_conflict")
+
+
 class TaskService:
     """统一管理创建、领取、远端观察、取消、结果与终态。"""
 
@@ -85,22 +122,40 @@ class TaskService:
         """绑定一个事务会话；实例不跨并发请求共享。"""
         self.db = db
 
+    async def retire_targets(self, condition):
+        """调用方已锁定目标。保留任务原始归属、状态、实收和最后业务更新时间。"""
+        if not isinstance(self.db, TenantAsyncSession):
+            raise PermissionUnavailable
+        await self.db.execute(
+            update(Task).where(condition, Task.target_removed.is_(False))
+            .values(target_removed=True, updated_at=Task.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+
     async def submit(
         self, *, kind: str, snapshot: dict, title: str = "", target_type: str | None = None,
         target_id: str | None = None, project_id: str | None = None,
         expected_target_version: int | None = None, provider_id: str | None = None,
         execution_mode: str = TaskExecutionMode.direct, retry_of_task_id: str | None = None,
         inputs: Sequence[tuple[str, int, str]] = (), queue_timeout_seconds: int = 86400,
-        public_text_field: str | None = None,
+        public_text_field: str | None = None, operation_source: OperationSource = OperationSource.user,
     ) -> Task:
         """在提交业务事务中冻结一份输入，并登记受删除保护的参考文件。"""
         if kind not in TASK_KINDS:
             raise ValueError(f"unsupported task kind: {kind}")
+        await require_task_access(self.db, project_id)
         previous = None
+        if parent := retry_of_task_id or snapshot.get("source_revision_from"):
+            original = await self.db.get(Task, parent)
+            if original is None:
+                raise ValueError("retry source task not found")
+            require_task_initiator(self.db, original)
+            if original.project_id != project_id:
+                raise HTTPException(409, "task_request_conflict")
         if target_type in {'chapter_analysis', 'chapter_draft_analysis', 'storyboard_division', 'storyboard_notes', 'storyboard_note_extraction', 'storyboard_clues', 'storyboard_objects',
                             'storyboard_organization', 'storyboard_draft'}:
-            if parent := retry_of_task_id or snapshot.get('source_revision_from'):
-                previous = await self.db.get(Task, parent)
+            if parent:
+                previous = original
                 if previous and (previous.error_code == 'chapter_model_changed' or (previous.result or {}).get('model_changed')
                                  or (kind == 'chapter_analysis' and previous.input_snapshot['model_execution_basis']
                                      != snapshot['model_execution_basis'])):
@@ -113,8 +168,6 @@ class TaskService:
         mode = TaskExecutionMode(execution_mode)
         if mode is TaskExecutionMode.remote and kind not in MEDIA_KINDS:
             raise ValueError("only media tasks support remote execution")
-        if retry_of_task_id and await self.db.get(Task, retry_of_task_id) is None:
-            raise ValueError("retry source task not found")
         positions = {(role, ordinal) for role, ordinal, _ in inputs}
         if len(positions) != len(inputs) or any(not role or ordinal < 0 for role, ordinal, _ in inputs):
             raise ValueError("task input positions must be unique and non-negative")
@@ -132,6 +185,7 @@ class TaskService:
         if snapshot.get('await_clues'):
             stage = WAITING_CLUES
         row = Task(
+            initiator_user_id=request_initiator(self.db), operation_source=OperationSource(operation_source).value,
             id=uuid4().hex, kind=kind, title=title[:255], target_type=target_type, target_id=target_id,
             project_id=project_id, expected_target_version=expected_target_version,
             provider_id=provider_id, execution_mode=mode, input_snapshot=frozen_snapshot,
@@ -173,13 +227,7 @@ class TaskService:
                     raise HTTPException(409, '原任务授权或分析依据已失效')
                 frozen_snapshot['prior_decisions'] = [
                     *prior.get('prior_decisions', []), *state.get('source_decisions', [])]
-            if retry_of_task_id and state.get('late_responses'):
-                # 仅同依据重试可消费迟到回包，保留其阶段计量供恢复校验。
-                row.storyboard_interaction.update(unvalidated_responses=state['late_responses'],
-                                                  budget_usage=state['budget_usage'])
-                if 'event_progress' in state:
-                    row.storyboard_interaction['event_progress'] = state['event_progress']
-            elif retry_of_task_id and prior.get('source_agent') and state.get('event_progress'):
+            if retry_of_task_id and prior.get('source_agent') and state.get('event_progress'):
                 from app.services.chapters.event_tools import retry_progress
                 try:
                     row.storyboard_interaction['event_progress'] = retry_progress(state['event_progress'])
@@ -205,6 +253,8 @@ class TaskService:
         source = await self._lock(task_id)
         if source is None:
             raise HTTPException(404, detail="Task not found")
+        require_task_initiator(self.db, source)
+        await require_task_access(self.db, source.project_id, task_id=source.id)
         from app.services.generation_canvas.retirement_upgrade import EXPIRED_REASON, RETIRED_STAGE
         if source.stage == RETIRED_STAGE:
             raise HTTPException(409, detail=EXPIRED_REASON)
@@ -213,6 +263,7 @@ class TaskService:
             Task.input_snapshot["retry_request_id"].as_string() == request_id,
         ))
         if existing is not None:
+            require_task_initiator(self.db, existing)
             if agent_request is not None and existing.input_snapshot.get("agent_request") != agent_request:
                 raise HTTPException(409, detail="task_request_conflict")
             if trace_receipt:
@@ -262,12 +313,61 @@ class TaskService:
             raise HTTPException(409, detail="task_retry_input_unavailable") from error
         return child, False
 
-    async def claim(self, task_id: str, *, worker_id: str, timeout_seconds: int = 1800) -> bool:
+    async def reserve_claim(self, task_id: str, worker_id: str, *, poll: bool):
+        """只取授权投影。排队占位不改动原期限、进度或预算。"""
+        stmt = select(Task.initiator_user_id, Task.project_id, Task.operation_source,
+                      Task.target_type, Task.target_id, Task.worker_instance_id, Task.is_legacy).where(Task.id == task_id)
+        if poll:
+            stmt = stmt.where(Task.status == TaskStatus.running, Task.execution_mode == TaskExecutionMode.remote)
+        else:
+            stmt = stmt.where(Task.status == TaskStatus.queued, Task.worker_instance_id.is_(None),
+                              Task.stage.not_in(WAITING_TASK_STAGES), Task.cancel_requested_at.is_(None),
+                              or_(Task.deadline_at.is_(None), Task.deadline_at > utcnow()))
+        owner = (await self.db.execute(stmt.with_for_update(skip_locked=True))).one_or_none()
+        if owner and not poll:
+            changed = await self.db.execute(update(Task).where(
+                Task.id == task_id, Task.status == TaskStatus.queued, Task.worker_instance_id.is_(None),
+            ).values(worker_instance_id=worker_id))
+            if not changed.rowcount:
+                return None
+        return owner
+
+    async def resolve_claim(self, task_id, worker_id, *, poll, previous, denied):
+        """暂不可核实时释放排队占位。明确失权仅结束本次执行，不读取快照或交付成果。"""
+        owned = (Task.id == task_id, Task.status == (TaskStatus.running if poll else TaskStatus.queued),
+                 Task.worker_instance_id == (previous if poll else worker_id))
+        if not denied:
+            if not poll:
+                await self.db.execute(update(Task).where(*owned).values(worker_instance_id=None))
+            return
+        task = await self.db.scalar(select(Task).options(
+            defer(Task.input_snapshot, raiseload=True), defer(Task.result, raiseload=True),
+            defer(Task.storyboard_interaction, raiseload=True),
+        ).where(*owned).with_for_update())
+        if task:
+            task.status, task.stage, task.finished_at = TaskStatus.failed, "finished", utcnow()
+            task.error_code, task.error_message = "task_access_denied", "任务执行资格已失效"
+            task.next_poll_at = None
+            self._publish_status(task)
+
+    async def claim_poll(self, task_id: str, worker_id: str, previous: str | None) -> bool:
+        """只允许接管刚才核实的同一远端执行。"""
+        taken = await self.db.execute(update(Task).where(
+            Task.id == task_id, Task.status == TaskStatus.running, Task.worker_instance_id == previous,
+            cast(Task.initiator_user_id, LargeBinary) == request_initiator(self.db).encode(),
+            Task.execution_mode == TaskExecutionMode.remote,
+        ).values(worker_instance_id=worker_id))
+        return bool(taken.rowcount)
+
+    async def claim(self, task_id: str, *, worker_id: str, timeout_seconds: int = 1800,
+                    reserved: bool = False) -> bool:
         """原子领取一次；重复领取、过期和取消任务不获得执行权。"""
         now = utcnow()
         result = await self.db.execute(
             update(Task).where(
+                cast(Task.initiator_user_id, LargeBinary) == request_initiator(self.db).encode(),
                 Task.id == task_id, Task.status == TaskStatus.queued, Task.stage.not_in(WAITING_TASK_STAGES),
+                Task.worker_instance_id == (worker_id if reserved else None),
                 Task.cancel_requested_at.is_(None),
                 or_(Task.deadline_at.is_(None), Task.deadline_at > now),
             ).values(status=TaskStatus.running, stage="submitting", worker_instance_id=worker_id,
@@ -282,18 +382,6 @@ class TaskService:
             await self._sync_target(row)
             await self.db.flush()
         return bool(result.rowcount)
-
-    async def claim_next(self, *, worker_id: str, kinds: Sequence[str], timeout_seconds: int = 1800) -> Task | None:
-        """有容量时才从相应任务类型领取一条，行锁在短事务提交后释放。"""
-        row = await self.db.scalar(select(Task).where(
-            Task.status == TaskStatus.queued, Task.kind.in_(kinds), Task.stage.not_in(WAITING_TASK_STAGES),
-            Task.cancel_requested_at.is_(None),
-            or_(Task.deadline_at.is_(None), Task.deadline_at > utcnow()),
-        ).order_by(Task.created_at, Task.id).limit(1).with_for_update(skip_locked=True))
-        if row is None or not await self.claim(row.id, worker_id=worker_id, timeout_seconds=timeout_seconds):
-            return None
-        await self.db.refresh(row)
-        return row
 
     async def record_submission(
         self, task_id: str, *, provider_task_id: str | None, tracking_seconds: int = 86400,
@@ -428,6 +516,21 @@ class TaskService:
         else:
             await self.finish(task_id, cancelled=True)
 
+    async def check_access_stage(self, task_id: str, previous: str | None = None) -> str | None:
+        """临时核实时保留原进度。远端追踪依赖阶段值，不能修改。"""
+        row = await self._lock(task_id)
+        if row is None or row.status != TaskStatus.running or row.cancel_requested_at:
+            return None
+        stage = row.stage
+        if row.execution_mode == TaskExecutionMode.remote:
+            return stage
+        if previous is not None and stage != "checking_access":
+            return stage
+        row.stage = previous or "checking_access"
+        if stage != row.stage:
+            self._publish_status(row)
+        return stage
+
     async def report_progress(self, task_id: str, *, progress: int | None, stage: str) -> None:
         """更新活动任务进度；终态不可被迟到事件修改。"""
         if progress is not None and not 0 <= progress <= 100:
@@ -559,6 +662,7 @@ class TaskService:
         row = await self._operation_root(command.task_id)
         if not row or row.target_id != chapter.id or row.project_id != chapter.project_id:
             raise HTTPException(409, '事项已失效')
+        require_task_initiator(self.db, row)
         state = row.storyboard_interaction or {}
         # 受理回执记录决定生效时的状态，后续领取和交付不改变原回执。
         stop_reasons = {'stop': '保留可用成果并结束', 'reject': '已拒绝追加，停止分析',
@@ -643,6 +747,7 @@ class TaskService:
         row = await self._lock(task_id)
         if row is None:
             raise HTTPException(404, 'Chat session not found')
+        require_task_initiator(self.db, row)
         state = row.storyboard_interaction or {}
         answers = state.get('answers', {})
         answer = command.model_dump(mode='json', exclude={'feedback_id'})
@@ -754,8 +859,19 @@ class TaskService:
 
     async def request_cancel(self, task_id: str, *, reason: str | None = None) -> Task | None:
         """排队任务立即取消，执行任务只登记意图，由统一终结规则裁决。"""
+        if not isinstance(self.db, TenantAsyncSession):
+            raise PermissionUnavailable
         row = await self._lock(task_id)
-        if row is None or row.status in TERMINAL_TASK_STATUSES:
+        if row is None:
+            return None
+        from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
+
+        # 共享进度、历史管理核查和项目只读均不授予取消原操作的资格。
+        target = (await self.db.execute(select(*TARGET_COLUMNS).where(Task.id == row.id))).one()
+        if row.id != task_id or (await task_reads(self.db, [target])).get(row.id) != TaskRead.PRIVATE:
+            raise HTTPException(404, "Task not found")
+        await require_task_access(self.db, row.project_id, task_id=row.id, action="cancel")
+        if row.status in TERMINAL_TASK_STATUSES:
             return row
         if row.cancel_requested_at is None:
             row.cancel_requested_at = utcnow()
@@ -769,7 +885,7 @@ class TaskService:
     async def add_output(self, task_id: str, *, ordinal: int, file_id: str) -> TaskOutput | None:
         """在 Task 行锁下登记完整文件，重复收取必须指向相同文件。"""
         row = await self._lock(task_id)
-        if row is None or row.status != TaskStatus.running:
+        if row is None or row.status != TaskStatus.running or row.cancel_requested_at or row.target_removed:
             return None
         if ordinal < 0:
             raise ValueError("output ordinal must be non-negative")
@@ -789,6 +905,15 @@ class TaskService:
                 "ordinal": ordinal, "file_id": file_id, "media_type": file.type,
             })
         await self.db.flush()
+        if row.target_type == "canvas_node":
+            # 逐张登记时固定画布历史。后续失权或取消只结算已登记事实，不再新增引用。
+            from app.models.generation_canvas import CanvasRunNode
+            from app.services.studio.file_usages import upsert_file_usage
+            node = await self.db.get(CanvasRunNode, row.target_id)
+            if node is None or node.task_id != row.id:
+                raise ValueError("canvas output target changed")
+            await upsert_file_usage(self.db, file_id=file_id, project_id=row.project_id, chapter_id=None,
+                                    usage_kind="canvas_history", source_ref=f"{node.canvas_id}:{node.id}:{ordinal}")
         return output
 
     async def finish(
@@ -807,6 +932,9 @@ class TaskService:
         budget = task_budget.active_budget.get()
         if budget and budget.task_id == row.id and budget.worker_id and budget.worker_id != row.worker_instance_id:
             return row
+        if row.target_removed:
+            result = None
+            error_code, error = "task_access_denied", "原目标已删除"
         if cancelled or row.cancel_requested_at is not None:
             status = TaskStatus.cancelled
             if error_code != TASK_TRACKING_INTERRUPTED:
@@ -835,14 +963,11 @@ class TaskService:
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
         if (row.storyboard_interaction or {}).get('unvalidated_responses'):
             row.storyboard_interaction = {k: v for k, v in row.storyboard_interaction.items() if k != 'unvalidated_responses'}
-        if analysis := (row.storyboard_interaction or {}).get('analysis'):
-            if row.target_type == 'storyboard_division' and 'completed' in analysis:
-                from app.models.directing import StoryboardDraft
-                metadata = row.input_snapshot['task_public_metadata']
-                await self.db.execute(update(StoryboardDraft).where(
-                    StoryboardDraft.id == metadata['draft_id'],
-                    StoryboardDraft.analysis_revision == metadata['revision']
-                ).values(adopted_understanding=analysis['completed']))
+        if error_code == "task_access_denied" and row.stage == AWAITING_SOURCE:
+            result = {k: v for k, v in (row.result or {}).items() if k != "pending"}
+            row.storyboard_interaction = {k: v for k, v in (row.storyboard_interaction or {}).items()
+                                          if k not in ("source_pending", "source_delivery")}
+        if error_code != "task_access_denied" and (analysis := (row.storyboard_interaction or {}).get('analysis')):
             if status == TaskStatus.failed and 'unprocessed' in analysis:
                 result = {**(result or {}), 'unprocessed': analysis['unprocessed'], 'review_pending': True}
             elif status != TaskStatus.failed:
@@ -871,7 +996,7 @@ class TaskService:
         if status == TaskStatus.succeeded:
             row.progress = 100
         await self.db.flush()
-        if status != TaskStatus.succeeded and 'interactive_initial_revision' in row.input_snapshot:
+        if not row.target_removed and status != TaskStatus.succeeded and 'interactive_initial_revision' in row.input_snapshot:
             await self.record_storyboard_outcome(row, error or '分镜生成失败。')
         await self._sync_target(row)
         return row
@@ -943,21 +1068,16 @@ class TaskService:
         root = await self._operation_root(budget.operation_root) if budget.operation_root else None
         row = await self._lock(budget.task_id)
         # 原 Worker 在接管后返回时只结算匹配的在途请求。终态和业务写入保持冻结。
-        late = root and row and budget.source_agent and pending is False and budget.responses
-        if (late and row.error_code == 'chapter_request_unknown' and row.worker_instance_id == worker_id
-                and row.storyboard_interaction.get('request_state') == 'pending'):
-            task_budget.account_operation(root, row, budget, False)
-            row.storyboard_interaction = dict(row.storyboard_interaction, request_state='received',
-                                              budget_usage=budget.usage, late_responses=budget.responses)
-            return False
-        if not row or row.status != TaskStatus.running or row.worker_instance_id != worker_id:
+        if not row or row.worker_instance_id != worker_id:
             raise ValueError('章节任务已停止')
-        if row.cancel_requested_at:
-            # 取消只阻断后续执行。已返回的同一在途请求按实结算，不留可供重试的模型内容。
-            if late and row.storyboard_interaction.get('request_state') == 'pending':
-                task_budget.account_operation(root, row, budget, False)
-                row.storyboard_interaction = dict(row.storyboard_interaction, request_state='received',
-                                                  budget_usage=budget.usage)
+        if row.status != TaskStatus.running or row.cancel_requested_at:
+            # 只补原调用的实耗，终态回执和业务内容不变。授权重试也不得复用迟到内容。
+            if (pending is False and budget.current_response and organization is None
+                    and (row.storyboard_interaction or {}).get('request_state') == 'pending'):
+                if root:
+                    task_budget.account_operation(root, row, budget, False)
+                save_usage(row, budget)
+                row.storyboard_interaction.update(request_state='received')
                 row.storyboard_interaction.pop('dispatch_budget', None)
                 return False
             raise ValueError('章节任务已停止')
@@ -991,6 +1111,10 @@ class TaskService:
 
     async def interrupt_previous_workers(self, *, worker_id: str) -> int:
         """单 Worker 启动时中断旧本地请求；有远端 ID 的媒体继续查询。"""
+        await self.db.execute(update(Task).where(
+            Task.status == TaskStatus.queued, Task.worker_instance_id.is_not(None),
+            Task.worker_instance_id != worker_id,
+        ).values(worker_instance_id=None))
         rows = list(await self.db.scalars(select(Task).where(
             Task.status == TaskStatus.running, Task.stage.not_in((AWAITING_STORYBOARD_ANSWER, AWAITING_SOURCE)),
             or_(Task.worker_instance_id.is_(None), Task.worker_instance_id != worker_id),
@@ -1058,8 +1182,12 @@ class TaskService:
     async def _lock(self, task_id: str) -> Task | None:
         """统一取得最新任务行，先 flush 同事务事实，避免覆盖未提交的取消/受理信息。"""
         await self.db.flush()
-        return await self.db.scalar(select(Task).where(Task.id == task_id).with_for_update()
-                                    .execution_options(populate_existing=True))
+        stmt = select(Task).where(Task.id == task_id)
+        if isinstance(self.db, TenantAsyncSession) and (execution := self.db.access.execution):
+            claimed_id, worker_id = execution
+            if claimed_id == task_id:
+                stmt = stmt.where(Task.worker_instance_id == worker_id)
+        return await self.db.scalar(stmt.with_for_update().execution_options(populate_existing=True))
 
 
     def _publish_status(self, row: Task) -> None:
@@ -1071,6 +1199,8 @@ class TaskService:
         """Publish task status and domain updates in the transaction that changes the task."""
         if delta is None:
             self._publish_status(row)
+        if row.target_removed:
+            return
         if row.target_type == 'storyboard_clues' and row.status in TERMINAL_TASK_STATUSES:
             # 分析失败也释放逐场提取，保留各自冻结的本场原文。
             waiting = await self.db.scalars(select(Task).where(

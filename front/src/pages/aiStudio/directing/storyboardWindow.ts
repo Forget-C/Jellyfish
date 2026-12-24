@@ -2,7 +2,7 @@ import { ApiError } from '../../../services/generated'
 
 /** 当前文档离开时才交还窗口身份。新开或复制的标签页无法沿用活动窗口的凭据。 */
 function storyboardWindow() {
-  const handoff = 'storyboard-window-handoff'
+  const handoff = 'storyboard-window-handoff:v1'
   try {
     const id = sessionStorage.getItem(handoff) || crypto.randomUUID()
     sessionStorage.removeItem(handoff)

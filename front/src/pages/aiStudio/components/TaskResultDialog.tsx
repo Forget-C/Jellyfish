@@ -2,6 +2,7 @@ import { Alert, Descriptions, Empty, Modal, Spin, Typography } from 'antd'
 import { useEffect, useState } from 'react'
 import { FilmService, type TaskDisplayField, type TaskDisplaySection, type StageUsage, type TaskUsage, type TaskResultRead } from '../../../services/generated'
 import { uiText, useUiText } from '../../../uiText'
+import { GenerationComparison } from '../../../components/GenerationComparison'
 import { MediaPreview } from '../generationCanvas/MediaContentEditor'
 
 function scalarText(value: unknown, labels?: Record<string, string>): string | undefined {
@@ -74,6 +75,10 @@ function renderResultSection(section: TaskDisplaySection, result: TaskResultRead
   </section>
 }
 
+const sourceLabels: Record<string, string> = {
+  user: '用户提交', assistant: '助手发起', system: '系统任务', mcp: 'MCP',
+}
+
 const stageLabels: Record<string, string> = {
   initial: '首次生成', tool: '工具循环', structure: '结构纠错', semantic: '语义修正', retry: '失败重试', additional: '用户追加',
 }
@@ -100,7 +105,11 @@ function UsageReceipt({ usage }: { usage: TaskUsage }) {
 }
 
 /** 查看任务的历史结果，按受理时冻结的声明读取用户可见字段。 */
-export function TaskResultDialog({ taskId, onClose }: { taskId: string; onClose: () => void }) {
+export function TaskResultDialog({ taskId, onClose, simplification }: {
+  taskId: string
+  onClose: () => void
+  simplification?: { current: string; basis: string | null }
+}) {
   const uiText = useUiText()
   const [result, setResult] = useState<TaskResultRead>()
   const [failed, setFailed] = useState(false)
@@ -121,6 +130,11 @@ export function TaskResultDialog({ taskId, onClose }: { taskId: string; onClose:
     {failed ? <Alert type="error" showIcon message={uiText("任务结果加载失败")} /> : null}
     {!failed && !result ? <Spin /> : null}
     {result ? <div className="max-h-[65vh] overflow-y-auto">
+      {result.initiator_user_id || result.operation_source || result.decision_user_id ? <Descriptions size="small" column={1}>
+        {result.initiator_user_id ? <Descriptions.Item label={uiText('发起人')}>{result.initiator_user_id}</Descriptions.Item> : null}
+        {result.decision_user_id ? <Descriptions.Item label={uiText('决定人')}>{result.decision_user_id}</Descriptions.Item> : null}
+        {result.operation_source ? <Descriptions.Item label={uiText('执行来源')}>{uiText(sourceLabels[result.operation_source] ?? result.operation_source)}</Descriptions.Item> : null}
+      </Descriptions> : null}
       {result.error ? <Alert className="mb-4" type="error" showIcon message={result.error} /> : null}
       {result.partial_result ? <section>
         <Typography.Title level={5}>{uiText("未完成正文")}</Typography.Title>
@@ -130,6 +144,8 @@ export function TaskResultDialog({ taskId, onClose }: { taskId: string; onClose:
         {uiText('复用已完成批次')} × {result.result.reused_batches} · {uiText('请求')} 0
       </Typography.Paragraph>}
       {result.usage ? <UsageReceipt usage={result.usage} /> : null}
+      {simplification && result.operation_key === 'script_simplify' && typeof result.result?.simplified_script_text === 'string' &&
+        <GenerationComparison targetId={taskId} subject={uiText('精简结果')} {...simplification} result={result.result.simplified_script_text} />}
       {sections}
       {!sections.length && !result.partial_result && !result.usage ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("暂无可读结果")} /> : null}
     </div> : null}

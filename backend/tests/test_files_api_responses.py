@@ -6,7 +6,7 @@ from collections.abc import AsyncGenerator
 
 from fastapi.testclient import TestClient
 
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
 from app.main import app
 
 
@@ -36,7 +36,7 @@ def _override_db(db: _DummyDB):
 
 def test_list_files_requires_project_id_when_scope_filters_set(client: TestClient) -> None:
     db = _DummyDB()
-    app.dependency_overrides[get_db] = _override_db(db)
+    app.dependency_overrides[get_tenant_db] = _override_db(db)
     try:
         response = client.get("/api/v1/studio/files", params={"chapter_title": "第一章"})
     finally:

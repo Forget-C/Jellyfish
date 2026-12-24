@@ -524,6 +524,15 @@ class ChapterBudget(ExecutionBudget):
         finally:
             self.stage['elapsed_ms'] += round((monotonic() - started) * 1000)
 
+    async def unsent(self):
+        """发送前确认拦截，只释放这一笔预留，不冲销早先实收和未知请求。"""
+        self.usage['input'] -= self.estimate
+        self.usage['requests'] -= 1
+        self.stage['requests'] -= 1
+        self.stage['unavailable'] -= 1
+        if self.persist:
+            await self.persist(False)
+
     def finish_request(self, response, estimate):
         """流式接口未返回用量时沿用预留和输出估算。"""
         usage = getattr(response, 'usage_metadata', None) or {}
@@ -556,9 +565,15 @@ class BudgetedModel:
         self.loop = asyncio.get_running_loop()
         self.tool_lock = RLock()
 
+    def _verify(self):
+        """在原 Worker 事件循环重验执行资格和实际依据，已计费的缓存命中也不能跳过。"""
+        if self.budget.verify:
+            asyncio.run_coroutine_threadsafe(self.budget.verify(), self.loop).result()
+
     def tool(self, *, event_progress=None):
         """同轮并行工具逐次申请额度，避免在前一次落库前改变共享计数。"""
         with self.tool_lock:
+            self._verify()
             self.budget.tool()
             if event_progress:
                 # 工具用量与已处理提交同时落库，接管时只消费之后的新回包。
@@ -577,7 +592,9 @@ class BudgetedModel:
         with self.tool_lock:
             args = dict(identity_clues=[query.model_dump() for query in queries])
             saved = next((row for row in self.budget.replay_searches if row['args'] == args), None)
-            if not saved:
+            if saved:
+                self._verify()
+            else:
                 self.tool()
             result = dict(results=[lookup(query) for query in queries])
             digest = sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
@@ -598,6 +615,7 @@ class BudgetedModel:
             args = [query, reference, offset]
             for entry in self.budget.replay_searches:
                 if entry['args'] == args:
+                    self._verify()
                     self.budget.replay_searches.remove(entry)
                     result = json.loads(entry['result'])
                     evidence.restore(result)
@@ -634,8 +652,7 @@ class BudgetedModel:
 
     def invoke(self, messages, *, tools=(), semantic=False, identity_round=False):
         """保留原始消息，纠错时重新报告实际余量。"""
-        if self.budget.verify:
-            asyncio.run_coroutine_threadsafe(self.budget.verify(), self.loop).result()
+        self._verify()
         if saved := self.budget.recover(messages):
             return saved
         previous = deepcopy(self.budget.usage) if self.budget.operation_root else None

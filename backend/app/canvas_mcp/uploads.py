@@ -1,6 +1,5 @@
 """Describe and accept free canvas uploads over one scoped HTTP capability."""
 from base64 import urlsafe_b64decode, urlsafe_b64encode
-from contextlib import asynccontextmanager
 from hmac import compare_digest, digest
 from time import time
 from typing import Literal
@@ -13,12 +12,11 @@ from starlette.formparsers import MultiPartException
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse
 
-from app.canvas_mcp.tools import CanvasRef, canvas_session
-from app.dependencies import get_db
+from app.canvas_mcp.tools import CanvasRef, canvas_session, mcp_session
+from app.core.identity import Principal
 from app.schemas.canvas_files import CanvasUploadRequest
 from app.services.generation_canvas.file_upload import lookup_upload, save_upload, validate_upload_type
 from app.services.generation_canvas.store import CanvasStore
-from app.services.studio.file_scope import FREE_CANVAS_MCP
 
 
 UPLOAD_PATH = '/mcp/uploads'
@@ -48,6 +46,8 @@ class CanvasUploadComplete(BaseModel):
 
 
 class _UploadTicket(BaseModel):
+    tenant_id: str
+    user_id: str
     canvas_id: str
     upload: CanvasUploadRequest
     expires_at: int
@@ -77,8 +77,11 @@ class CanvasUploadEndpoint:
     def __init__(self, secret: str):
         self._signing_key = digest(secret.encode(), b'jellyfish-canvas-upload', 'sha256')
 
-    def issue(self, canvas_id: str, upload: CanvasUploadRequest) -> str:
-        ticket = _UploadTicket(canvas_id=canvas_id, upload=upload, expires_at=int(time()) + _EXPIRY_SECONDS)
+    def issue(self, canvas_id: str, upload: CanvasUploadRequest, principal: Principal) -> str:
+        ticket = _UploadTicket(
+            tenant_id=principal.membership.tenant_id, user_id=principal.user.user_id,
+            canvas_id=canvas_id, upload=upload, expires_at=int(time()) + _EXPIRY_SECONDS,
+        )
         text = urlsafe_b64encode(ticket.model_dump_json().encode())
         return f'{text.decode()}.{digest(self._signing_key, text, "sha256").hex()}'
 
@@ -102,8 +105,12 @@ class CanvasUploadEndpoint:
             upload = form.get(_UPLOAD_FIELD)
             if not isinstance(upload, UploadFile):
                 raise HTTPException(422, 'A multipart file is required')
-            async with asynccontextmanager(get_db)() as db:
-                db.info[FREE_CANVAS_MCP] = True
+            async with mcp_session() as db:
+                principal = db.access.principal
+                if (ticket.tenant_id, ticket.user_id) != (principal.membership.tenant_id, principal.user.user_id):
+                    raise HTTPException(403, 'Canvas upload scope changed')
+                if ticket.expires_at <= time():
+                    raise HTTPException(401, 'Canvas upload token expired')
                 file_id = await save_upload(db, ticket.canvas_id, ticket.upload, data=upload.file, size=upload.size)
         return JSONResponse(CanvasUploadComplete(file_id=file_id).model_dump(), headers={'Cache-Control': 'no-store'})
 
@@ -117,6 +124,7 @@ def register(server: FastMCP, endpoint: CanvasUploadEndpoint) -> None:
     ) -> CanvasUploadPending | CanvasUploadComplete:
         """Prepare local media upload to a free canvas. Reuse the same request to find a completed upload."""
         async with canvas_session() as db:
+            principal = db.access.principal
             validate_upload_type(upload)
             await CanvasStore(db, None).ensure_access(canvas_ref.canvas_id)
             existing = await lookup_upload(db, canvas_ref.canvas_id, upload)
@@ -125,5 +133,5 @@ def register(server: FastMCP, endpoint: CanvasUploadEndpoint) -> None:
         request = ctx.request_context.request
         return CanvasUploadPending(
             upload_path=request.url_for(UPLOAD_ROUTE_NAME).path,
-            headers={_UPLOAD_HEADER: endpoint.issue(canvas_ref.canvas_id, upload)},
+            headers={_UPLOAD_HEADER: endpoint.issue(canvas_ref.canvas_id, upload, principal)},
         )

@@ -6,16 +6,18 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 from typing import TYPE_CHECKING
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import LargeBinary, cast, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.studio.file_scope import FREE_CANVAS_MCP, project_private_file_ids
 from app.services.chapters.explanations import explanation_basis
+from app.core.tenant_access import TenantAsyncSession, request_initiator
 from app.core.contracts.canvas_catalog import CanvasCatalog
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
 from app.models.directing import Sequence
 from app.models.generation_canvas import CanvasCheckReport, CanvasSaveReceipt, GenerationCanvas
-from app.models.studio import Chapter, FileUsage, Project
+from app.models.studio import Chapter, FileItem, FileUsage, Project
+from app.services.studio.file_access import file_condition
 from app.models.task import Task
 from app.schemas.generation_canvas import (
     CanvasCompiledInput, CanvasCreate, CanvasDiagnostic, CanvasDocument, CanvasFixedSource, CanvasModelCapability, CanvasRead,
@@ -43,15 +45,41 @@ class SceneCanvasSeed:
     canvas_id: str | None = None
 
 
+def free_canvas_scope(db: TenantAsyncSession):
+    """首页和画布列表都在排序前精确匹配创建人，管理员可管理本租户的自由画布。"""
+    principal = db.access.principal
+    if not principal.membership.is_tenant_admin:
+        return (cast(GenerationCanvas.owner_user_id, LargeBinary) == principal.user.user_id.encode(),)
+    return ()
+
+
+async def filter_canvas_covers(db: AsyncSession, summaries):
+    """封面仅为展示引用，每次读取摘要都按当前文件访问依据核实。"""
+    covers = {summary.cover_file_id for summary in summaries if summary.cover_file_id}
+    if not covers:
+        return
+    visible = set(await db.scalars(select(FileItem.id).where(
+        FileItem.id.in_(covers), await file_condition(db),
+        FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None))))
+    if db.info.get(FREE_CANVAS_MCP):
+        visible.difference_update(await project_private_file_ids(db, covers))
+    for summary in summaries:
+        if summary.cover_file_id not in visible:
+            summary.cover_file_id = None
+
+
 class CanvasStore:
     """按真实归属读取，文档写入及回执由调用方事务共同提交。"""
     def __init__(self, db: AsyncSession, project_id: str | None):
         self.db = db
         self.project_id = project_id or None
 
+    def _owner_scope(self):
+        return free_canvas_scope(self.db) if self.project_id is None else ()
+
     async def summaries(self, *, q: str, page: int, page_size: int) -> tuple[list[CanvasSummary], int]:
         """按归属和名称筛选摘要，稳定分页且不读取或排序大文档。"""
-        scope = [GenerationCanvas.project_id == self.project_id,
+        scope = [*self._owner_scope(), GenerationCanvas.project_id == self.project_id,
                  GenerationCanvas.kind == ('scene' if self.project_id else 'free')]
         if q.strip():
             # 名称检索也与排序隔离，避免 JSON 条件使 MySQL 携带文档排序。
@@ -70,13 +98,7 @@ class CanvasStore:
             GenerationCanvas.document['cover_file_id'].as_string().label('cover_file_id'))
             .where(GenerationCanvas.id.in_(ids)))).all()
         summaries = {row.id: CanvasSummary.model_validate(row._mapping) for row in rows}
-        if self.db.info.get(FREE_CANVAS_MCP):
-            private = await project_private_file_ids(
-                self.db, {summary.cover_file_id for summary in summaries.values() if summary.cover_file_id},
-            )
-            for summary in summaries.values():
-                if summary.cover_file_id in private:
-                    summary.cover_file_id = None
+        await filter_canvas_covers(self.db, summaries.values())
         return [summaries[canvas_id] for canvas_id in ids if canvas_id in summaries], total
 
     async def rename(self, canvas_id: str, name: str, expected_revision: int) -> CanvasRead:
@@ -93,11 +115,11 @@ class CanvasStore:
             await get_or_404(self.db, Project, self.project_id, detail="Project not found")
         # 仅让轻量 ID 参与排序，避免大 JSON 文档耗尽 MySQL 排序缓冲。
         ids = list((await self.db.scalars(select(GenerationCanvas.id).where(
-            GenerationCanvas.project_id == self.project_id, GenerationCanvas.kind != 'creating').order_by(GenerationCanvas.created_at, GenerationCanvas.id))).all())
+            *self._owner_scope(), GenerationCanvas.project_id == self.project_id, GenerationCanvas.kind != 'creating').order_by(GenerationCanvas.created_at, GenerationCanvas.id))).all())
         return [await self.get(canvas_id) for canvas_id in ids]
 
     def _canvas_scope(self, canvas_id: str):
-        return (GenerationCanvas.id == canvas_id, GenerationCanvas.project_id == self.project_id)
+        return (GenerationCanvas.id == canvas_id, GenerationCanvas.project_id == self.project_id, *self._owner_scope())
 
     def _check_canvas_kind(self, kind: str | None) -> None:
         if kind != ('scene' if self.project_id else 'free'):
@@ -116,7 +138,7 @@ class CanvasStore:
                                       .execution_options(synchronize_session=False))
             stmt = stmt.with_for_update().execution_options(populate_existing=True)
         canvas = await self.db.scalar(stmt)
-        if canvas is None:
+        if canvas is None or canvas.id != canvas_id or canvas.project_id != self.project_id:
             raise HTTPException(404, 'Canvas not found')
         self._check_canvas_kind(canvas.kind)
         if self.db.info.get(FREE_CANVAS_MCP):
@@ -126,8 +148,11 @@ class CanvasStore:
 
     async def ensure_access(self, canvas_id: str) -> None:
         """Apply the same scope and canvas-kind checks used by reads."""
-        kind = await self.db.scalar(select(GenerationCanvas.kind).where(*self._canvas_scope(canvas_id)))
-        self._check_canvas_kind(kind)
+        row = (await self.db.execute(select(GenerationCanvas.id, GenerationCanvas.project_id, GenerationCanvas.kind)
+                                     .where(*self._canvas_scope(canvas_id)))).one_or_none()
+        if row is None or row.id != canvas_id or row.project_id != self.project_id:
+            raise HTTPException(404, 'Canvas not found')
+        self._check_canvas_kind(row.kind)
 
     async def read(self, canvas_id: str) -> CanvasRead:
         """附带固定依据的新鲜度，普通画布仍只读取自身文档。"""
@@ -183,7 +208,7 @@ class CanvasStore:
                                   display_titles=({f'card:{scene.basis.id}': '章节原文'}
                                                   if scene and scene.fixed_source.whole_chapter else {}),
                                   fixed_source=scene.fixed_source if scene else None)
-        canvas = GenerationCanvas(id=canvas_id, project_id=self.project_id,
+        canvas = GenerationCanvas(id=canvas_id, project_id=self.project_id, owner_user_id=request_initiator(self.db),
                                   sequence_id=scene.sequence_id if scene else None, kind='scene' if self.project_id else 'free',
                                   document=document.model_dump(), revision=0,
                                   card_types={scene.basis.id: scene.basis.type} if scene else {})
@@ -247,13 +272,23 @@ class CanvasStore:
     async def save_receipt(self, canvas_id: str, request_id: str, digest: str | None = None) -> dict | None:
         """查询已授权画布的回执，重放时同时核实请求摘要。"""
         receipt = await self.db.get(CanvasSaveReceipt, (canvas_id, request_id))
+        if receipt and (receipt.initiator_user_id != request_initiator(self.db)
+                        or receipt.request_id != request_id or receipt.canvas_id != canvas_id):
+            raise diagnostic('IDEMPOTENCY_CONFLICT', '请求身份已被占用', {'canvas_id': canvas_id}, status=409)
         if receipt and digest is not None and receipt.request_hash != digest:
             raise diagnostic('IDEMPOTENCY_CONFLICT', '请求身份已用于其他正文', {'canvas_id': canvas_id}, status=409)
         return receipt.response if receipt else None
 
+    async def lookup_save(self, canvas_id: str, command: 'CanvasDraftSave') -> dict | None:
+        """只核对普通保存或草稿首次保存，缺失回执不能证明在途请求未生效。"""
+        await self.ensure_access(canvas_id)
+        digest = self.command_digest(command.model_dump(exclude={'request_id'}))
+        return await self.save_receipt(canvas_id, command.request_id, digest)
+
     async def record_save_receipt(self, canvas_id: str, request_id: str, digest: str, response: dict) -> None:
         """在已锁定画布的事务内记录可重放结果。"""
-        self.db.add(CanvasSaveReceipt(canvas_id=canvas_id, request_id=request_id, request_hash=digest, response=response))
+        self.db.add(CanvasSaveReceipt(canvas_id=canvas_id, request_id=request_id, request_hash=digest,
+                                      initiator_user_id=request_initiator(self.db), response=response))
         await self.db.flush()
 
     async def prepare_ordinary_document(self, canvas: GenerationCanvas, document: dict) -> 'PreparedDocument':

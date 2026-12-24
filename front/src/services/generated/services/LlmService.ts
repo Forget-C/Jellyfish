@@ -545,7 +545,7 @@ export class LlmService {
         });
     }
     /**
-     * 获取模型全局设置（单例）
+     * 获取当前成员可见的租户模型设置
      * @returns ApiResponse_ModelSettingsRead_ Successful Response
      * @throws ApiError
      */
@@ -556,7 +556,7 @@ export class LlmService {
         });
     }
     /**
-     * 更新模型全局设置（单例）
+     * 更新当前租户的模型设置（仅租户管理员）
      * @returns ApiResponse_ModelSettingsRead_ Successful Response
      * @throws ApiError
      */

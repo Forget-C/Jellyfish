@@ -7,13 +7,14 @@ import logging
 import os
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import SpooledTemporaryFile
 
 from fastapi import HTTPException, UploadFile
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import storage
@@ -23,9 +24,12 @@ from app.core.contracts.file_service import (
     FileUsageRecord, FileUsageUpdate, FileView, GeneratedOutputSource, InvalidFileRange, InvalidGeneratedOutput,
 )
 from app.core.contracts.storage import StorageBackend, StoredFileMissing
+from app.core.tenant_access import TenantAsyncSession, TenantSession
+from app.core.tenant_storage import TenantStorageBackend
 from app.models.studio import FileItem, FileType
 from app.services.common import get_or_404, entity_not_found
 from app.services.directing import media as directing_media
+from app.services.studio.file_access import file_condition
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.task_service import utcnow
 
@@ -75,6 +79,11 @@ def resolve_download_media_type(filename: str) -> str:
     return "application/octet-stream"
 
 
+def thumbnail_url(file_id: str) -> str:
+    """目录与画布仅发布业务地址，读取时重新核实源文件权限。"""
+    return f"/api/v1/studio/files/{file_id}/thumbnail"
+
+
 class StudioFileService:
     """协调业务文件记录、用途关联与对象存储。"""
 
@@ -89,6 +98,7 @@ class StudioFileService:
     async def store_generated_output(
         self, task_id: str, ordinal: int, kind: str,
         open_source: Callable[[], AbstractAsyncContextManager[GeneratedOutputSource]],
+        *, authorize: Callable[[], Awaitable[None]],
     ) -> None:
         """收取产物的存储 I/O 与登记分为独立阶段，重试优先复用已有对象。"""
         async with self._transaction():
@@ -123,10 +133,13 @@ class StudioFileService:
                     raise InvalidGeneratedOutput("provider_output_type_mismatch")
                 if measure_duration:
                     duration_ms = await asyncio.to_thread(directing_media.probe_duration, source.data)
+                await authorize()
                 await self._storage.upload_file(
                     key=key, data=source.data, content_type=content_type, sha256=content_hash,
                 )
 
+        # 上传或复用存储对象都可能跨越取消、接管或撤权。未登记字节由原租户清理。
+        await authorize()
         async with self._transaction():
             if await self._metadata.get(file_id) is None:
                 await self._metadata.add(FileRecord(
@@ -153,12 +166,7 @@ class StudioFileService:
             storage_key=key, content_type=request.content_type or resolve_download_media_type(filename),
             size_bytes=request.size,
         )
-        await self._metadata.add(record)
-        if request.project_id and request.usage_kind:
-            await self._metadata.record_usage(
-                file_id, project_id=request.project_id, chapter_id=request.chapter_id,
-                usage_kind=request.usage_kind, source_ref=request.source_ref,
-            )
+        await self._metadata.add(record, upload=request)
         return self._file_view(record)
 
     def _file_view(self, record: FileRecord) -> FileView:
@@ -167,7 +175,7 @@ class StudioFileService:
         thumbnail = ""
         if not deleted:
             if record.thumbnail_key:
-                thumbnail = self._storage.get_file_url(record.thumbnail_key)
+                thumbnail = thumbnail_url(record.id)
             elif record.type == FileType.image:
                 thumbnail = f"/api/v1/studio/files/{record.id}/download"
         return FileView(record.id, record.type, record.name, thumbnail, record.tags, deleted, record.width, record.height)
@@ -188,7 +196,7 @@ class StudioFileService:
         ids = await self._metadata.upload_retention_ids(record.id, project_id)
         if not ids:
             raise FileNotFound("Upload retention not found")
-        await self._metadata.require_unreferenced(record, ignored_usage_ids=ids)
+        await self._metadata.require_unreferenced(record, project_id=project_id, ignored_usage_ids=ids)
         await self._metadata.remove_upload_retention(ids)
 
     async def cleanup_once(self, *, after_id: str, limit: int) -> str:
@@ -229,15 +237,22 @@ class StudioFileService:
                 on_deleted(item.key)
         return next_cursor
 
-    async def download_file(self, file_id: str, byte_range: str | None = None) -> FileDownload:
+    async def download_file(
+        self, file_id: str, byte_range: str | None = None, *, thumbnail: bool = False,
+    ) -> FileDownload:
         """读取业务文件并处理浏览器所请求的单段区间。"""
         record = await self._require_record(file_id, allow_project_cover=True)
+        key = record.thumbnail_key if thumbnail else record.storage_key
+        if not key:
+            raise FileNotFound("File content not found")
         try:
-            content = await self._storage.download_file(key=record.storage_key)
+            content = await self._storage.download_file(key=key)
         except StoredFileMissing as error:
             raise FileNotFound("File content not found") from error
-        filename = Path(record.storage_key).name or "download"
-        media_type = record.content_type
+        filename = Path(key).name or "download"
+        media_type = resolve_download_media_type(filename) if thumbnail else record.content_type
+        if thumbnail:
+            filename = f"{record.id}{Path(key).suffix}"
         if media_type == "application/octet-stream":
             media_type = resolve_download_media_type(filename)
         if not byte_range:
@@ -305,7 +320,13 @@ class StudioFileService:
 
 def build_file_service(db: AsyncSession) -> FileService:
     """把文件服务绑定到调用方已有的数据库事务和存储后端。"""
-    return StudioFileService(SqlAlchemyFileMetadataRepository(db), storage.storage_backend, db.begin)
+    if isinstance(db, TenantAsyncSession):
+        backend = db.access.storage
+    elif isinstance(db.sync_session, TenantSession):
+        backend = TenantStorageBackend(storage.storage_backend, db.sync_session)
+    else:
+        raise ValueError("文件操作需要租户会话")
+    return StudioFileService(SqlAlchemyFileMetadataRepository(db), backend, db.begin)
 
 
 async def upload_file(
@@ -350,7 +371,10 @@ async def require_available_file(
     allow_project_cover: bool = False,
 ) -> FileItem:
     """新增使用关系前锁定文件，与删除登记串行化，拒绝再次使用已删除内容。"""
-    file = await db.get(FileItem, file_id, with_for_update=lock, populate_existing=True)
+    stmt = select(FileItem).where(FileItem.id == file_id, await file_condition(db))
+    if lock:
+        stmt = stmt.with_for_update()
+    file = await db.scalar(stmt.execution_options(populate_existing=True))
     from app.services.studio.file_scope import FREE_CANVAS_MCP, project_private_file_ids
     if file is None:
         raise HTTPException(status_code=404, detail=entity_not_found("File"))

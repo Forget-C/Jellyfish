@@ -6,12 +6,14 @@ import json
 
 from sqlalchemy import select
 
+from app.core.contracts.storage import StorageBackend
 from app.core.contracts.model_capabilities import EffectiveModelCapabilities
 from app.models.studio import FileItem, FileUsage
 from app.schemas.canvas_assistant import CanvasAssistantAttachment
 from app.services.generation_canvas.check_media import (
     load_private_image, load_private_video_frame, load_private_video_sequence,
 )
+from app.services.studio.file_access import file_condition
 from app.services.studio.file_usages import upsert_file_usage
 
 
@@ -23,6 +25,7 @@ class ReferenceMedia:
     name: str
     file_type: str
     storage_key: str
+    backend: StorageBackend
 
 
 async def resolve_assistant_media(db, project_id: str | None, file_ids: list[str], *, lock=False):
@@ -32,7 +35,7 @@ async def resolve_assistant_media(db, project_id: str | None, file_ids: list[str
     query = select(FileItem).where(
         FileItem.id.in_(file_ids), FileItem.type.in_(('image', 'video')),
         FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None),
-        FileItem.is_project_cover.is_(False),
+        FileItem.is_project_cover.is_(False), await file_condition(db),
     ).order_by(FileItem.id)
     if project_id is not None:
         query = query.where(select(FileUsage.id).where(
@@ -40,7 +43,7 @@ async def resolve_assistant_media(db, project_id: str | None, file_ids: list[str
         ).exists())
     if lock:
         query = query.with_for_update()
-    return {file.id: ReferenceMedia(file.id, file.name, file.type, file.storage_key)
+    return {file.id: ReferenceMedia(file.id, file.name, file.type, file.storage_key, db.access.storage)
             for file in await db.scalars(query)}
 
 
@@ -53,7 +56,7 @@ async def _observe(file_id: str, source: ReferenceMedia | None, capability: Effe
     try:
         async with asyncio.timeout(25):
             if source.file_type == 'video' and capability.video_inputs:
-                sequence = await load_private_video_sequence(source.storage_key, include_audio=capability.audio_inputs)
+                sequence = await load_private_video_sequence(source.backend, source.storage_key, include_audio=capability.audio_inputs)
                 if sequence:
                     attachment.start_ms, attachment.end_ms = sequence.start_ms, sequence.end_ms
                     attachment.audio_start_ms = sequence.audio_start_ms
@@ -61,11 +64,11 @@ async def _observe(file_id: str, source: ReferenceMedia | None, capability: Effe
                     attachment.observation = 'video_with_audio' if sequence.audio_start_ms is not None else 'video_sequence'
                     return attachment, {'type': 'video_url', 'video_url': {'url': sequence.data_url}, 'fps': 2}
             if capability.image_inputs and source.file_type == 'image':
-                if url := await load_private_image(source.storage_key):
+                if url := await load_private_image(source.backend, source.storage_key):
                     attachment.observation = 'image'
                     return attachment, {'type': 'image_url', 'image_url': {'url': url}}
             elif capability.image_inputs and source.file_type == 'video':
-                if frame := await load_private_video_frame(source.storage_key, 'start'):
+                if frame := await load_private_video_frame(source.backend, source.storage_key, 'start'):
                     url, attachment.at_ms = frame
                     attachment.observation = 'video_frame'
                     return attachment, {'type': 'image_url', 'image_url': {'url': url}}

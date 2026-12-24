@@ -3,7 +3,7 @@ from copy import deepcopy
 import pytest
 from app.core.contracts.directing.style import StyleWrite
 from app.services.directing.store import DirectingStore, RevisionConflict
-from tests.directing.test_store import database, frozen
+from tests.directing.test_store import scoped_database as database, frozen
 from tests.directing.samples import SOURCE, design_sample
 
 

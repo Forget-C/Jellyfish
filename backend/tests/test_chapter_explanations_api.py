@@ -1,91 +1,64 @@
 """章节解释从公开保存接口验证依据有效性。"""
 from hashlib import sha256
-from app.dependencies import get_db
-from app.main import app
-from tests.chapter_save import save_chapter, save_chapter_sync
-from tests.test_studio_api_responses import _FakeStudioDB, _override_db, _seed_chapter, _seed_project
+from tests.chapter_save import save_chapter
+from tests.test_studio_api_responses import studio_client
 
 
-def test_explanations_survive_edit_but_require_review(client):
-    db = _FakeStudioDB()
-    _seed_project(db)
-    _seed_chapter(db)
-    app.dependency_overrides[get_db] = _override_db(db)
-    try:
-        item = {'kind': 'explanation', 'id': 'alias', 'excerpt': '原文', 'text': '这里的李哥指李四',
-                'source_version': sha256('原文'.encode()).hexdigest()}
-        response = save_chapter_sync(client, '/api/v1/studio/chapters/ch-1', json={'source_explanations': [item]})
-        assert response.status_code == 200, response.text
-        assert response.json()['data']['source_explanations'] == [item]
-        changed = save_chapter_sync(client, '/api/v1/studio/chapters/ch-1', json={'raw_text': '新原文'})
-        assert changed.status_code == 200, changed.text
-        assert changed.json()['data']['source_explanations'] == [item]
-        assert changed.json()['data']['source_explanations'][0]['source_version'] != sha256('新原文'.encode()).hexdigest()
-    finally:
-        app.dependency_overrides.clear()
+async def prepare_chapter(client, raw):
+    project = {"id": "proj-1", "name": "项目", "style": "真人都市"}
+    assert (await client.post("/api/v1/studio/projects", json=project)).status_code == 201
+    chapter = {"project_id": "proj-1", "id": "ch-1", "index": 1, "title": "第一章", "raw_text": raw}
+    assert (await client.post("/api/v1/studio/chapters", json=chapter)).status_code == 201
 
 
-def test_explanation_rejects_duplicate_identity_and_wrong_excerpt(client):
-    db = _FakeStudioDB()
-    _seed_project(db)
-    _seed_chapter(db)
-    app.dependency_overrides[get_db] = _override_db(db)
-    try:
-        item = {'kind': 'explanation', 'id': 'alias', 'excerpt': '不存在', 'text': '解释',
-                'source_version': sha256('原文'.encode()).hexdigest()}
-        assert save_chapter_sync(client, '/api/v1/studio/chapters/ch-1', json={'source_explanations': [item]}).status_code == 422
-        item['excerpt'] = '原文'
-        assert save_chapter_sync(client, '/api/v1/studio/chapters/ch-1', json={'source_explanations': [item, item]}).status_code == 422
-    finally:
-        app.dependency_overrides.clear()
+async def test_explanations_survive_edit_but_require_review(studio_client):
+    await prepare_chapter(studio_client, '原文')
+    item = {'kind': 'explanation', 'id': 'alias', 'excerpt': '原文', 'text': '这里的李哥指李四',
+            'source_version': sha256('原文'.encode()).hexdigest()}
+    response = await save_chapter(studio_client, '/api/v1/studio/chapters/ch-1', json={'source_explanations': [item]})
+    assert response.status_code == 200, response.text
+    assert response.json()['data']['source_explanations'] == [item]
+    changed = await save_chapter(studio_client, '/api/v1/studio/chapters/ch-1', json={'raw_text': '新原文'})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()['data']['source_explanations'] == [item]
+    assert changed.json()['data']['source_explanations'][0]['source_version'] != sha256('新原文'.encode()).hexdigest()
 
 
-def test_unconfirmed_explanation_can_be_saved_without_adoption(client):
-    db = _FakeStudioDB()
-    _seed_project(db)
-    _seed_chapter(db)
-    app.dependency_overrides[get_db] = _override_db(db)
-    try:
-        response = save_chapter_sync(client, '/api/v1/studio/chapters/ch-1', json={'source_explanations': [
-            {'id': 'draft', 'text': '待确认的解释', 'source_version': ''}]})
-        assert response.status_code == 200, response.text
-        assert response.json()['data']['source_explanations'][0]['source_version'] == ''
-    finally:
-        app.dependency_overrides.clear()
+async def test_explanation_rejects_duplicate_identity_and_wrong_excerpt(studio_client):
+    await prepare_chapter(studio_client, '原文')
+    item = {'kind': 'explanation', 'id': 'alias', 'excerpt': '不存在', 'text': '解释',
+            'source_version': sha256('原文'.encode()).hexdigest()}
+    assert (await save_chapter(studio_client, '/api/v1/studio/chapters/ch-1', json={'source_explanations': [item]})).status_code == 422
+    item['excerpt'] = '原文'
+    assert (await save_chapter(studio_client, '/api/v1/studio/chapters/ch-1', json={'source_explanations': [item, item]})).status_code == 422
 
 
-def test_overlapping_excerpt_requires_explicit_position(client):
-    db = _FakeStudioDB()
-    _seed_project(db)
-    chapter = _seed_chapter(db)
-    chapter.raw_text = '哈哈哈'
-    app.dependency_overrides[get_db] = _override_db(db)
-    try:
-        item = {'id': 'second', 'excerpt': '哈哈', 'text': '第二处', 'policy_version': 2,
-                'source_version': sha256(chapter.raw_text.encode()).hexdigest()}
-        path = '/api/v1/studio/chapters/ch-1'
-        assert save_chapter_sync(client, path, json={'source_explanations': [item]}).status_code == 422
-        positioned = dict(item, start=1, end=3)
-        saved = save_chapter_sync(client, path, json={'source_explanations': [positioned]})
-        assert saved.json()['data']['source_explanations'][0]['start'] == 1
-    finally:
-        app.dependency_overrides.clear()
+async def test_unconfirmed_explanation_can_be_saved_without_adoption(studio_client):
+    await prepare_chapter(studio_client, '原文')
+    response = await save_chapter(studio_client, '/api/v1/studio/chapters/ch-1', json={'source_explanations': [
+        {'id': 'draft', 'text': '待确认的解释', 'source_version': ''}]})
+    assert response.status_code == 200, response.text
+    assert response.json()['data']['source_explanations'][0]['source_version'] == ''
 
 
-def test_repeated_excerpt_accepts_explicit_unicode_span(client):
-    db = _FakeStudioDB()
-    _seed_project(db)
-    chapter = _seed_chapter(db)
-    chapter.raw_text = '😀李哥来了。李哥走了。'
-    app.dependency_overrides[get_db] = _override_db(db)
-    try:
-        response = save_chapter_sync(client, '/api/v1/studio/chapters/ch-1', json={'source_explanations': [
-            {'id': 'second', 'excerpt': '李哥', 'start': 6, 'end': 8, 'text': '第二处指李四',
-             'source_version': sha256(chapter.raw_text.encode()).hexdigest()}]})
-        assert response.status_code == 200, response.text
-        assert response.json()['data']['source_explanations'][0]['start'] == 6
-    finally:
-        app.dependency_overrides.clear()
+async def test_overlapping_excerpt_requires_explicit_position(studio_client):
+    await prepare_chapter(studio_client, '哈哈哈')
+    item = {'id': 'second', 'excerpt': '哈哈', 'text': '第二处', 'policy_version': 2,
+            'source_version': sha256('哈哈哈'.encode()).hexdigest()}
+    path = '/api/v1/studio/chapters/ch-1'
+    assert (await save_chapter(studio_client, path, json={'source_explanations': [item]})).status_code == 422
+    positioned = dict(item, start=1, end=3)
+    saved = await save_chapter(studio_client, path, json={'source_explanations': [positioned]})
+    assert saved.json()['data']['source_explanations'][0]['start'] == 1
+
+
+async def test_repeated_excerpt_accepts_explicit_unicode_span(studio_client):
+    await prepare_chapter(studio_client, '😀李哥来了。李哥走了。')
+    response = await save_chapter(studio_client, '/api/v1/studio/chapters/ch-1', json={'source_explanations': [
+        {'id': 'second', 'excerpt': '李哥', 'start': 6, 'end': 8, 'text': '第二处指李四',
+         'source_version': sha256('😀李哥来了。李哥走了。'.encode()).hexdigest()}]})
+    assert response.status_code == 200, response.text
+    assert response.json()['data']['source_explanations'][0]['start'] == 6
 
 
 async def test_concurrent_explanation_save_rejects_old_basis(tmp_path):

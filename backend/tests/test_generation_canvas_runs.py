@@ -18,26 +18,47 @@ from app.task_worker import TaskWorker
 
 
 @pytest_asyncio.fixture
-async def runtime(tmp_path, request):
+async def runtime(tmp_path, request, monkeypatch):
     from app.api.v1.routes.studio.generation_canvases import router
     from app.bootstrap import bootstrap_all_registries
     bootstrap_all_registries()
     from uuid import uuid4
-    mysql = getattr(request, 'param', None) == 'mysql'
-    independent = getattr(request, 'param', None) == 'independent'
+    mode = getattr(request, 'param', None)
+    mysql = mode in ('mysql', 'mysql-first-run')
+    independent = mode in ('independent', 'mysql-first-run')
     suffix = uuid4().hex[:12]
     project_id, provider_id, model_id = ('p-' + suffix, 'provider-' + suffix, 'model-' + suffix)
     if mysql:
         from tests.services.test_task_mysql import isolated_database_url
         engine = create_async_engine(isolated_database_url(), isolation_level='READ COMMITTED')
+        if mode == 'mysql-first-run':
+            # 固定隔离库的会话时钟，让画布和首次受理稳定落在同一秒。
+            from datetime import datetime, UTC
+            from time import time
+            from sqlalchemy import event
+
+            instant = int(time()) + 0.25
+
+            class TaskClock(datetime):
+                @classmethod
+                def now(cls, tz=UTC):
+                    return datetime.fromtimestamp(instant + 0.1, tz)
+
+            monkeypatch.setattr('app.models.task.datetime', TaskClock)
+
+            @event.listens_for(engine.sync_engine, 'connect')
+            def fix_time(connection, _):
+                cursor = connection.cursor()
+                cursor.execute(f'SET timestamp = {instant}')
+                cursor.close()
     else:
         engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path}/runs.db')
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions.begin() as db:
-        db.add(Project(id=project_id, name='project', style='真人都市'))
-        db.add(Provider(id=provider_id, provider_key='openai', name=provider_id, api_key='private-secret', base_url='https://frozen.test/v1'))
+        db.add(Project(tenant_id='default', id=project_id, name='project', style='真人都市'))
+        db.add(Provider(tenant_id='default', id=provider_id, provider_key='openai', name=provider_id, api_key='private-secret', base_url='https://frozen.test/v1'))
         await db.flush()
         db.add(Model(id=model_id, name='frozen-model', category='text', provider_id=provider_id, params={'temperature': 0.3, 'default_headers': {'Authorization': 'Bearer model-private-secret'}}))
     real_app = getattr(request, 'param', None) == 'app-handler'
@@ -67,7 +88,8 @@ async def runtime(tmp_path, request):
     app.dependency_overrides[get_db] = database
     prefix = '/api/v1/studio/generation-canvases' if real_app else '/canvases'
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-        client.canvas_sessions = sessions
+        from tests.support.tenant import business_sessions
+        client.canvas_sessions = await business_sessions(engine)
         if independent:
             canvas = (await client.post(prefix, json={'name': 'run'})).json()['data']
             url = append_canvas_path(prefix, f"/{canvas['id']}")
@@ -78,7 +100,7 @@ async def runtime(tmp_path, request):
         document['cards'] = [{'id': 'm', 'type': 'model.text', 'model_id': model_id,
                               'prompt': {'segments': [{'id': 'body', 'kind': 'text', 'text': 'Frozen prompt'}]}}]
         assert (await client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': document})).status_code == 200
-        yield SimpleNamespace(client=client, app=app, sessions=sessions, url=url, document=document, canvas_id=canvas['id'], project_id=project_id, provider_id=provider_id, model_id=model_id)
+        yield SimpleNamespace(client=client, app=app, sessions=client.canvas_sessions, maintenance=sessions, url=url, document=document, canvas_id=canvas['id'], project_id=project_id, provider_id=provider_id, model_id=model_id)
     app.dependency_overrides.clear()
     app.dependency_overrides.update(previous_overrides)
     if mysql:
@@ -90,7 +112,10 @@ async def runtime(tmp_path, request):
             await db.execute(delete(CanvasSaveReceipt).where(CanvasSaveReceipt.canvas_id == canvas['id']))
             await db.execute(delete(GenerationCanvas).where(GenerationCanvas.id == canvas['id']))
             from app.models.task import Task
-            await db.execute(delete(Task).where(Task.project_id == project_id))
+            if independent:
+                await db.execute(delete(Task).where(Task.provider_id == provider_id))
+            else:
+                await db.execute(delete(Task).where(Task.project_id == project_id))
             await db.execute(delete(Model).where(Model.id == model_id))
             await db.execute(delete(Provider).where(Provider.id == provider_id))
             await db.execute(delete(Project).where(Project.id == project_id))
@@ -974,7 +999,7 @@ async def test_queued_text_card_refuses_changed_execution_target(runtime, change
         elif change == 'model':
             model.name = 'changed-model'
         else:
-            db.add(Provider(id='different-provider', provider_key='openai', name='Other',
+            db.add(Provider(tenant_id='default', id='different-provider', provider_key='openai', name='Other',
                             api_key='other-key', base_url=provider.base_url))
             await db.flush()
             model.provider_id = 'different-provider'
@@ -1019,7 +1044,7 @@ async def test_retiring_old_task_preserves_canvas_result_for_review(runtime):
         old.pop('runtime_model_id')
         node.execution_snapshot = {**node.execution_snapshot, 'execution_config': old}
         task.input_snapshot = {**task.input_snapshot, 'execution_config': old}
-    async with runtime.sessions.begin() as db:
+    async with runtime.maintenance.begin() as db:
         await retire(db, apply=True)
     task_url = f"/api/v1/film/tasks/{accepted['task_ids'][0]}"
     assert (await runtime.client.get(task_url + '/status')).status_code == 404
@@ -1176,3 +1201,70 @@ async def test_positioned_text_is_the_only_text_sent_to_the_provider(runtime):
     assert requests == ['停步转身停步', '转身回头', '听见脚步转身', '转身']
     snapshot = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
     assert [run['nodes'][0]['basis']['input']['text'] for run in snapshot['runs']] == requests
+
+
+@pytest.mark.asyncio
+async def test_canvas_stream_stops_before_next_batch_after_project_loss(runtime):
+    """供应商回传两批，第一批落地后撤去项目读取，后批不能成为历史或输出。"""
+    from app.core.permissions import ProjectAccess
+    from tests.test_task_admission import Policy
+    from tests.test_task_worker_access import drain
+
+    accepted, _ = await accept(runtime)
+    policy = Policy()
+    requests = []
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for part in ("first", "restricted"):
+                body = dict(id="reply", model="frozen-model", object="chat.completion.chunk",
+                            created=1, choices=[dict(index=0, delta=dict(content=part))])
+                yield ("data: " + json.dumps(body) + "\n\n").encode()
+                policy.level = ProjectAccess.NONE
+            yield b"data: [DONE]\n\n"
+
+    def supplier(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Stream())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(supplier)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport, policy=policy)
+        try:
+            await drain(worker)
+        finally:
+            worker.text_pool.shutdown()
+    assert len(requests) == 1
+    path = "/api/v1/film/tasks/" + accepted["task_ids"][0]
+    result = (await runtime.client.get(path + "/result")).json()["data"]
+    assert result["error_code"] == "task_access_denied", result
+    events = (await runtime.client.get(path + "/events")).text
+    assert "first" in events and "restricted" not in events
+    state = (await runtime.client.get(runtime.url + "/runtime")).json()["data"]
+    assert not state["current_outputs"] and "restricted" not in str(state)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['mysql-first-run'], indirect=True)
+async def test_mysql_free_canvas_can_execute_in_its_creation_second(runtime):
+    """画布时间精确到微秒，任务只有秒精度。不能拒绝同秒受理的首个任务。"""
+    accepted, _ = await accept(runtime)
+    received = []
+
+    def reply(request):
+        received.append(json.loads(request.content))
+        chunk = {'choices': [{'index': 0, 'delta': {'content': 'First'}, 'finish_reason': None}]}
+        return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
+                              headers={'Content-Type': 'text/event-stream'})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as http:
+        worker = TaskWorker(runtime.sessions, client=http)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    node = state['runs'][0]['nodes'][0]
+    assert node['task_id'] == accepted['task_ids'][0]
+    assert node['status'] == 'succeeded' and node['text'] == 'First'
+    assert len(received) == 1

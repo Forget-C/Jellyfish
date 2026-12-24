@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { LogLevel } from './LogLevel';
 /**
- * 更新或保存模型全局设置请求体。
+ * 更新或保存租户模型设置请求体。
  */
 export type ModelSettingsUpdate = {
     /**

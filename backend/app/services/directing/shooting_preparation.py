@@ -7,6 +7,7 @@ from app.core.contracts.directing.shooting_preparation import (
     ShootingCheckInput, ShootingCheckRead, ShootingCheckRequest, ShootingExplanationRead, ShootingExplanationSave, ShootingPreparation,
 )
 from app.core.contracts.task import TaskStatus
+from app.core.tenant_access import request_initiator
 from app.models.directing import ChapterShootingExplanation
 from app.models.studio import Chapter
 from app.models.task import Task
@@ -15,6 +16,7 @@ from app.services.chapters.explanations import explanation_basis
 from app.services.directing.division import DivisionService, digest
 from app.services.directing.shooting_explanations import inherited_preparation, source_text
 from app.services.directing.store import RevisionConflict
+from app.services.task_service import require_task_access, require_task_initiator
 from app.services.one_shot_tasks import create_one_shot_task, one_shot_replay_receipt
 from app.services.one_shot_agents import CHAPTER_SHOOTING_CHECK
 
@@ -80,7 +82,7 @@ class ShootingPreparationService(DivisionService):
         record = await self._record(chapter_id, body.source_version, locked=True)
         request_hash = digest(body.model_dump(mode='json'))
         if record and record.last_request_id == body.request_id:
-            if record.last_request_hash != request_hash:
+            if record.last_initiator_user_id != request_initiator(self.db) or record.last_request_hash != request_hash:
                 raise RevisionConflict('保存身份已用于另一份拍摄解释')
             return self._read(record)
         version = record.version if record else 0
@@ -110,13 +112,14 @@ class ShootingPreparationService(DivisionService):
         elif record.preparation != payload:
             record.version += 1
             record.preparation = payload
+        record.last_initiator_user_id = request_initiator(self.db)
         record.last_request_id = body.request_id
         record.last_request_hash = request_hash
         await self.db.flush()
         return self._read(record)
 
     def _checks(self, chapter_id):
-        return select(Task).where(Task.project_id == self.project_id, Task.target_id == chapter_id,
+        return select(Task).where(Task.target_removed.is_(False), Task.project_id == self.project_id, Task.target_id == chapter_id,
             Task.target_type == 'directing_chapter', Task.kind == 'directing_shooting_check')
 
     @staticmethod
@@ -135,6 +138,8 @@ class ShootingPreparationService(DivisionService):
             func.coalesce(agent_id, Task.input_snapshot['request']['request_id'].as_string()) == body.request_id)
             .order_by(agent_id.is_not(None).desc()).limit(1))
         if existing is not None:
+            require_task_initiator(self.db, existing)
+            await require_task_access(self.db, existing.project_id, task_id=existing.id)
             snapshot = existing.input_snapshot
             if 'agent_request_id' in snapshot:
                 return one_shot_replay_receipt(existing, request)

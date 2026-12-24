@@ -39,6 +39,10 @@ export type ChapterRead = {
      */
     status?: ChapterStatus;
     id: string;
+    /**
+     * 区分同号重建章节的本机暂存范围
+     */
+    draft_instance_id?: (string | null);
     understanding?: (Record<string, any> | null);
     understanding_unsaved?: boolean;
     manual_decisions?: Array<Record<string, any>>;

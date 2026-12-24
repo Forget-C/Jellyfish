@@ -186,8 +186,8 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
         transport=httpx.MockTransport(provider),
     ) as external:
         async with sessions.begin() as db:
-            db.add_all([Provider(id='planning-text', provider_key='openai', name='text', base_url='https://story.test/v1', api_key='test'),
-                        Provider(id='planning-video', provider_key='vidu', name='video', base_url='https://video.test', api_key='test')])
+            db.add_all([Provider(tenant_id="default", id='planning-text', provider_key='openai', name='text', base_url='https://story.test/v1', api_key='test'),
+                        Provider(tenant_id="default", id='planning-video', provider_key='vidu', name='video', base_url='https://video.test', api_key='test')])
             await db.flush()
             db.add_all([Model(id='planning-llm', name='gpt-4.1', category='text', provider_id='planning-text'),
                         Model(id='planning-vidu', name='viduq3-pro' if scenario in timing_cases else 'viduq2-pro', category='video', provider_id='planning-video',
@@ -202,7 +202,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                               }}})])
             if scenario in ('frame_pair', 'split'):
                 for name in ('opening', 'ending'):
-                    db.add(FileItem(id=f'{name}-frame', type='image', name=name, storage_key=f'frames/{name}.png'))
+                    db.add(FileItem(tenant_id='default', owner_user_id='admin', id=f'{name}-frame', type='image', name=name, storage_key=f'frames/{name}.png'))
                 await db.flush()
                 for name in ('opening', 'ending'):
                     db.add(FileUsage(file_id=f'{name}-frame', project_id='p1', usage_kind='upload'))
@@ -562,8 +562,8 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
         transport=httpx.MockTransport(provider),
     ) as external:
         async with sessions.begin() as db:
-            db.add(Provider(id='topology-video', provider_key='vidu', name='vidu', base_url='https://video.test', api_key='test'))
-            db.add(Provider(id='topology-text', provider_key='openai', name='text', base_url='https://story.test/v1', api_key='test'))
+            db.add(Provider(tenant_id="default", id='topology-video', provider_key='vidu', name='vidu', base_url='https://video.test', api_key='test'))
+            db.add(Provider(tenant_id="default", id='topology-text', provider_key='openai', name='text', base_url='https://story.test/v1', api_key='test'))
             await db.flush()
             db.add(Model(id='topology-vidu', name='viduq2', category='video', provider_id='topology-video'))
             db.add(Model(id='topology-llm', name='gpt-4.1', category='text', provider_id='topology-text'))

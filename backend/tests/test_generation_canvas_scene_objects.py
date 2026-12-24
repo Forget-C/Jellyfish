@@ -80,10 +80,10 @@ async def test_dynamic_image_run_freezes_actual_file_after_selection_is_cleared(
         db.add(Character(id='person', project_id=runtime.project_id, name='青年男子', style='真人都市'))
         db.add(Sequence(id='scene', chapter_id='chapter', position=0, title='相遇', source={},
             object_preparation={'revision': 1, 'objects': [{'id': 'zhang', 'kind': 'character', 'asset_id': 'person'}]}))
-        db.add(FileItem(id='front', type='image', name='正面', storage_key='reference/front', content_type='image/png'))
+        db.add(FileItem(id='front', type='image', name='正面', storage_key='files/reference/front', content_type='image/png'))
         await db.flush()
         db.add(CharacterImage(character_id='person', file_id='front', is_primary=True, view_angle='LEFT', is_view_default=True))
-    image_storage['reference/front'] = (b'original-reference', 'image/png', {})
+    image_storage['files/reference/front'] = (b'original-reference', 'image/png', {})
     model_card_id = 'image' if modality == 'image' else 'video'
     source = {'canvas_id': runtime.canvas_id, 'card_id': 'ref', 'port_id': 'image', 'position': position}
     runtime.document['cards'].append({'id': 'ref', 'type': 'reference.character', 'name': '张三',

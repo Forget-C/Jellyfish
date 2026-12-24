@@ -47,8 +47,8 @@ async def chapter_task_client(request, tmp_path, monkeypatch):
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         async with sessions.begin() as db:
             db.add_all([
-                Project(id=project_id, name="项目", style="真人都市"),
-                Provider(id=provider_id, provider_key="openai", name=f"测试供应商{suffix}", api_key="test-secret",
+                Project(tenant_id="default", id=project_id, name="项目", style="真人都市"),
+                Provider(tenant_id="default", id=provider_id, provider_key="openai", name=f"测试供应商{suffix}", api_key="test-secret",
                          base_url="https://provider.invalid/v1"),
             ])
             await db.flush()
@@ -59,7 +59,7 @@ async def chapter_task_client(request, tmp_path, monkeypatch):
             await db.flush()
             settings = await db.get(ModelSettings, 1)
             if settings is None:
-                db.add(ModelSettings(id=1, default_text_model_id=model_id))
+                db.add(ModelSettings(tenant_id="default", id=1, default_text_model_id=model_id))
             else:
                 previous_model_id = settings.default_text_model_id
                 settings.default_text_model_id = model_id
@@ -77,11 +77,11 @@ async def chapter_task_client(request, tmp_path, monkeypatch):
         await engine.dispose()
 
 
-async def execute_chapter_tasks(sessions, monkeypatch, generated, *, model_factory=None):
+async def execute_chapter_tasks(sessions, monkeypatch, generated, *, model_factory=None, policy=None):
     """用可控模型响应驱动真实 Worker。"""
     monkeypatch.setattr("app.task_worker.build_langchain_chat", model_factory or (lambda **_: _MockChatModel(json.dumps(generated))))
     async with httpx.AsyncClient() as model_client:
-        worker = TaskWorker(sessions, client=model_client)
+        worker = TaskWorker(sessions, client=model_client, policy=policy)
         try:
             await worker.tick()
             await asyncio.gather(*list(worker.jobs.values()))
@@ -180,6 +180,16 @@ async def test_chapter_simplification_runs_without_old_route_or_dispatch(chapter
     assert events.text.count("data: ") == 1 and '"status":"failed"' in events.text
     failed = (await client.get(failure_path + "/result")).json()["data"]
     assert failed["status"] == "failed" and failed["error_code"]
+    # 首页、项目筛选与任务中心使用同一私人输入范围。
+    projects = "/api/v1/studio/projects"
+    pending = projects + "?stage=pending"
+    assert (await client.get(pending)).json()["data"]["pagination"]["total"] == 1
+    assert (await client.get(projects + "/project")).json()["data"]["facts"]["failed"] == 1
+    switch_author(client, monkeypatch)
+    assert (await client.get(failure_path + "/status")).status_code == 404
+    assert (await client.get(pending)).json()["data"]["pagination"]["total"] == 0
+    assert (await client.get(projects + "/project")).json()["data"]["facts"]["failed"] == 0
+
 
 
 @pytest.mark.asyncio
@@ -290,6 +300,13 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
         response = await client.get(path, params={"project_id": "project", **wrong}, headers=headers)
         assert response.status_code == 404
 
+    with monkeypatch.context() as temporary:
+        member = switch_author(client, temporary)
+        assert (await client.get(path, params={"project_id": "project", **owner}, headers=headers)).status_code == 404
+        assert (await client.post(repair_path, json=dict(repair, request_id="foreign-check"))).status_code == 409
+        member.user = "admin"
+        assert (await client.get(path, params={"project_id": "project", **owner}, headers=headers)).status_code == 404
+
     # 模拟旧任务丢失冻结依据。无法还原本轮范围时，即使持有原凭据也不得下发正文。
     async with sessions.begin() as db:
         row = await db.get(Task, invalid_id)
@@ -330,7 +347,7 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
 async def test_retry_preserves_accepted_inputs_and_deduplicates_requests(chapter_task_client, monkeypatch):
     client, sessions = chapter_task_client
     route = "/api/v1/text/simplification/tasks"
-    body = {"chapter_id": client.chapter_path.rsplit("/", 1)[-1], "request_id": "first-run", "script_text": "灯已坏却发着光。雨停了。"}
+    body = {"chapter_id": client.chapter_path.rsplit("/", 1)[-1], "request_id": uuid4().hex, "script_text": "灯已坏却发着光。雨停了。"}
 
     async with sessions.begin() as db:
         model = await db.get(Model, client.model_id)
@@ -475,8 +492,8 @@ async def test_mysql_task_subscribers_resume_while_worker_is_running(monkeypatch
     try:
         async with sessions.begin() as db:
             db.add_all([
-                Project(id=project_id, name="项目", style="真人都市"),
-                Provider(id=provider_id, provider_key="openai", name=f"测试供应商-{suffix}", api_key="test-secret",
+                Project(tenant_id="default", id=project_id, name="项目", style="真人都市"),
+                Provider(tenant_id="default", id=provider_id, provider_key="openai", name=f"测试供应商-{suffix}", api_key="test-secret",
                          base_url="https://provider.invalid/v1"),
             ])
             await db.flush()
@@ -486,7 +503,7 @@ async def test_mysql_task_subscribers_resume_while_worker_is_running(monkeypatch
             settings = await db.get(ModelSettings, 1)
             previous_model_id = settings.default_text_model_id if settings else None
             if settings is None:
-                db.add(ModelSettings(id=1, default_text_model_id=model_id))
+                db.add(ModelSettings(tenant_id="default", id=1, default_text_model_id=model_id))
             else:
                 settings.default_text_model_id = model_id
 
@@ -602,6 +619,9 @@ async def test_source_analysis_updates_only_current_understanding_until_saved(ch
     before = (await client.get(path + '/history')).json()['data']
     response = await client.post(path + '/analysis/tasks', json={'request_id': 'first'})
     assert response.status_code == 201, response.text
+    same = await client.post(path + '/analysis/tasks', json={'request_id': 'first', 'project_id': 'project'})
+    assert same.status_code == 201, same.text
+    assert same.json()['data']['task_id'] == response.json()['data']['task_id']
     task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
     assert (await client.get(task + '/status')).json()['data']['status'] == 'queued'
     messages = []
@@ -634,6 +654,7 @@ async def test_source_analysis_updates_only_current_understanding_until_saved(ch
         assert not saved.json()['data']['understanding_unsaved']
     records = (await client.get(path + '/history')).json()['data']
     assert len(records) == len(before) + 1 and records[0]['understanding'] == chapter['understanding']
+    assert records[0]["initiated_by"] == ["admin"]
     assert len(messages) == 1
 
 
@@ -2004,6 +2025,9 @@ async def test_draft_followup_keeps_mentions_outside_scope(chapter_task_client, 
     body.update(request_id='local', scope='selection', spans=[dict(start=5, end=8)],
                 previous_task_id=first, source_classifications=initial['classifications'], suggestion='检查天气')
     assert (await client.post(url, json=dict(body, draft_id=str(uuid4())))).status_code == 409
+    with monkeypatch.context() as temporary:
+        switch_author(client, temporary)
+        assert (await client.post(url, json=body)).status_code == 409
     response = await client.post(url, json=body)
     assert response.status_code == 201, response.text
     await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [dict(excerpt='天晴。', category='拍摄要求')]})
@@ -2330,3 +2354,232 @@ async def test_reuse_confirmation_at_reliably_shifted_position(chapter_task_clie
     assert shifted['confirmed'] and shifted['start'] == 3
     altered, = (await preview(source_identities=[dict(person, name='林远')]))['evidence']
     assert not altered['confirmed']
+
+
+def switch_author(client, monkeypatch):
+    """仅在隔离应用装配切换身份，另一位管理员也不能读取私稿。"""
+    from app.api.identity import current_principal
+    from app.api.permissions import get_permission_policy
+    from tests.test_file_access_api import Members
+
+    members = Members()
+    members.tenant = "default"
+    overrides = client._transport.app.dependency_overrides
+    monkeypatch.setitem(overrides, current_principal, members.current)
+    monkeypatch.setitem(overrides, get_permission_policy, lambda: members)
+    return members
+
+
+@pytest.mark.asyncio
+async def test_author_keeps_private_tasks_after_creating_chapter(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = "/api/v1/text/simplification/tasks"
+    draft = str(uuid4())
+    bodies = [
+        dict(request_id="first-draft", project_id="project", draft_id=draft, script_text="同名私稿。"),
+        dict(request_id="second-draft", project_id="project", draft_id=str(uuid4()), script_text="同名私稿。"),
+        dict(request_id="editing", chapter_id="chapter", script_text="私人编辑。"),
+        dict(request_id="standalone", script_text="独立输入。"),
+    ]
+    ids = [(await client.post(path, json=body)).json()["data"]["task_id"] for body in bodies]
+    assert len(set(ids)) == 4
+    await execute_chapter_tasks(sessions, monkeypatch, {"simplified_script_text": "私稿。", "simplification_summary": "精简"})
+    published = await client.post("/api/v1/studio/chapters", json={
+        "project_id": "project", "id": draft, "index": 2, "title": "同名", "raw_text": "正式正文。",
+    })
+    assert published.status_code == 201, published.text
+    original = (await client.get(f"/api/v1/film/tasks/{ids[0]}/result")).json()["data"]["metadata"]
+    assert original["draft_id"] == draft and original["project_id"] == "project"
+    assert "chapter_id" not in original
+    assert (await client.post(path, json=bodies[0])).json()["data"]["task_id"] == ids[0]
+    assert (await client.post(path, json=dict(bodies[0], request_id="stale"))).status_code == 409
+    members = switch_author(client, monkeypatch)
+    shared = await client.get("/api/v1/studio/chapters/" + draft)
+    assert shared.json()["data"]["raw_text"] == "正式正文。"
+    assert "私稿" not in shared.text
+    for task, body in zip(ids, bodies):
+        assert (await client.post(path, json=body)).status_code == 409
+        for endpoint in ("status", "result", "events"):
+            assert (await client.get(f"/api/v1/film/tasks/{task}/{endpoint}")).status_code == 404
+    members.tenant = "other"
+    assert (await client.post(path, json=bodies[1])).status_code == 404
+    members.tenant = "default"
+    members.user = "reader"
+    members.read.add("project")
+    assert (await client.post(path, json=dict(bodies[1], request_id="no"))).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_standalone_text_has_no_project_authority(chapter_task_client, monkeypatch):
+    client, _ = chapter_task_client
+    members = switch_author(client, monkeypatch)
+    members.user = "independent"
+    path = "/api/v1/text/simplification/tasks"
+    body = dict(request_id="independent", script_text="只处理本段。")
+    assert (await client.post(path, json=dict(body, target_id="chapter"))).status_code == 422
+    assert (await client.post(path, json=dict(body, project_id="project"))).status_code == 422
+    assert (await client.post(path, json=dict(body, chapter_id="chapter"))).status_code == 403
+    assert (await client.post(path, json=dict(body, draft_id="new", project_id="project"))).status_code == 403
+    accepted = await client.post(path, json=body)
+    assert accepted.status_code == 201, accepted.text
+    task_id = accepted.json()["data"]["task_id"]
+    status = f"/api/v1/film/tasks/{task_id}/status"
+    assert (await client.get(status)).status_code == 200
+    members.tenant = "other"
+    assert (await client.get(status)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_division_retry_requires_original_charge_confirmation(chapter_task_client, monkeypatch):
+    """超时后先查回原任务，只接受针对该次未核实请求的重复付费决定。"""
+    from httpx import ReadTimeout
+
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    raw = '雨停。'
+    await save_chapter(client, path, json={'raw_text': raw})
+    sent = []
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            if 'raw_text' in json.loads(prompts[-1].content):
+                self._response = json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')]))
+            else:
+                sent.append(prompts[0].content)
+                if len(sent) == 1:
+                    raise ReadTimeout('controlled division failure')
+                self._response = json.dumps(dict(scenes=[dict(title='雨停', excerpt=raw, purpose='天气变化')]))
+            return super()._generate(prompts, **kwargs)
+
+    url = f'{path}/storyboard-drafts/{uuid4()}/analysis?project_id=project'
+    command = dict(stage='division', revision=0, scenes=[], source_version=sha256(raw.encode()).hexdigest())
+    first = (await client.post(url, json=command)).raise_for_status().json()['data']
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(''))
+    assert (await client.post(url, json=command)).json()['data']['task_id'] == first['task_id']
+    retry = dict(command, revision=1)
+    assert (await client.post(url, json=retry)).status_code == 409
+    assert (await client.post(url + '&accept_duplicate_charge_for=wrong', json=retry)).status_code == 409
+    accepted = url + '&accept_duplicate_charge_for=' + first['task_id']
+    second = (await client.post(accepted, json=retry)).raise_for_status().json()['data']
+    assert (await client.post(accepted, json=retry)).json()['data']['task_id'] == second['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(''))
+    assert len(sent) == 2 and '模型请求 2/6' in sent[-1]
+    assert (await client.get(url)).json()['data']['candidates'][0]['title'] == '雨停'
+
+
+@pytest.mark.asyncio
+async def test_analysis_timeout_cannot_restart_without_approval(chapter_task_client, monkeypatch):
+    """未启用增强 Agent 的普通分析也必须核实先前的请求。"""
+    monkeypatch.delenv('JELLYFISH_SOURCE_AGENT', raising=False)
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    await save_chapter(client, path, json={'raw_text': '雨停。'})
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            raise httpx.ReadTimeout('controlled analysis failure')
+
+    endpoint = path + '/analysis/tasks'
+    accepted = (await client.post(endpoint, json={'request_id': 'first'})).raise_for_status().json()['data']
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(''))
+    result = (await client.get('/api/v1/film/tasks/' + accepted['task_id'] + '/result')).json()['data']
+    assert result['error_code'] == 'chapter_request_unknown'
+    body = {'request_id': 'again'}
+    rejection = await client.post(endpoint, json=body)
+    assert rejection.status_code == 409
+    assert rejection.json()['data']['target']['task_id'] == accepted['task_id']
+    body['followup'] = dict(task_id=accepted['task_id'], intent='retry')
+    assert (await client.post(endpoint, json=body)).status_code == 409
+    body['followup']['accept_duplicate_charge'] = True
+    assert (await client.post(endpoint, json=body)).status_code == 201
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('interruption', ['cancel', 'takeover', 'deny', 'edit'])
+async def test_late_division_does_not_adopt_analysis(chapter_task_client, monkeypatch, interruption):
+    """第二次请求已发出后失去资格或依据，补分析不能随迟到的划分结果写进方案。"""
+    from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+
+    class Policy(ProjectPermissionPolicy):
+        access = ProjectAccess.OPERATE
+
+        async def access_for(self, principal, project_id):
+            return self.access
+
+    policy = Policy()
+    client, sessions = chapter_task_client
+    raw = '旧城下雨。天晴。'
+    await save_chapter(client, client.chapter_path, json={'raw_text': raw})
+    base = f'{client.chapter_path}/storyboard-drafts/{uuid4()}'
+    url = base + '/analysis?project_id=project'
+    response = await client.post(url, json=dict(stage='division', revision=0, scenes=[],
+                                                source_version=sha256(raw.encode()).hexdigest()))
+    assert response.status_code == 200, response.text
+    task = '/api/v1/film/tasks/' + (await client.get(url)).json()['data']['task_id']
+    draft = base + '?project_id=project'
+    original = (await client.get(draft)).json()['data']['adopted_understanding']
+    started, release = Event(), Event()
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            args = json.loads(prompts[-1].content)
+            if 'raw_text' in args:
+                self._response = json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')]))
+            else:
+                started.set()
+                assert release.wait(15)
+                self._response = json.dumps(dict(scenes=[dict(title='雨后', excerpt=raw, purpose='天气变化')]))
+            return super()._generate(prompts, **kwargs)
+
+    work = asyncio.create_task(execute_chapter_tasks(
+        sessions, monkeypatch, None, model_factory=lambda **_: Model(''), policy=policy))
+    try:
+        assert await asyncio.to_thread(started.wait, 10)
+        if interruption == 'cancel':
+            cancelled = await client.post(task + '/cancel', json={})
+            assert cancelled.is_success, cancelled.text
+        elif interruption == 'takeover':
+            replacement = TaskWorker(sessions)
+            replacement.stopping.set()
+            await replacement.run()
+        elif interruption == 'deny':
+            policy.access = ProjectAccess.READ
+        else:
+            edited = await client.put(draft, json=dict(stage='division', revision=1,
+                scenes=[dict(id='first', title='人工划分', span=dict(start=0, end=5))],
+                source_version=sha256(raw.encode()).hexdigest()))
+            assert edited.is_success, edited.text
+    finally:
+        release.set()
+        await work
+    result = (await client.get(url)).json()['data']
+    status = (await client.get(task + '/status')).json()['data']['status']
+    assert status == ('cancelled' if interruption == 'cancel' else 'failed')
+    current = (await client.get(draft)).json()['data']
+    if interruption == 'edit':
+        assert result is None
+        assert current['scenes'][0]['title'] == '人工划分'
+    else:
+        assert not result['candidates']
+    assert current['adopted_understanding'] == original
+    assert (await client.get(client.chapter_path)).json()['data']['source_classifications'] == []
+
+
+@pytest.mark.asyncio
+async def test_same_chapter_id_and_content_do_not_restore_prior_task_or_save_rights(chapter_task_client):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    first = (await client.get(path)).json()["data"]
+    route = "/api/v1/text/simplification/tasks"
+    body = {"chapter_id": first["id"], "request_id": "before-delete", "script_text": "一盏灯。"}
+    task = (await client.post(route, json=body)).json()["data"]["task_id"]
+    assert (await client.delete(path)).status_code == 200
+    creation = {key: first[key] for key in ("id", "project_id", "title", "index", "raw_text")}
+    next_chapter = await client.post("/api/v1/studio/chapters", json=creation)
+    assert next_chapter.status_code == 201, next_chapter.text
+    assert next_chapter.json()["data"]["basis_version"] != first["basis_version"]
+    late_save = {"raw_text": "旧窗口修改", "expected_basis_version": first["basis_version"], "request_id": "late"}
+    assert (await client.patch(path, json=late_save)).status_code == 409
+    assert (await client.get(f"/api/v1/film/tasks/{task}/result")).status_code == 404
+    assert (await client.post(route, json=body)).status_code == 409
+    assert (await client.post(route, json={**body, "request_id": "next"})).status_code == 201

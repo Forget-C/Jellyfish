@@ -5,12 +5,14 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException
+
+from app.services.studio.asset_access import require_asset_scope
 from sqlalchemy import case, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
-from app.models.studio import Chapter, Project
+from app.models.studio import Chapter, Project, PromptTemplate
 from app.services.common import entity_already_exists, entity_not_found
 from app.services.studio.entity_specs import DEFAULT_VIEW_ANGLES, LINK_MODEL_BY_ENTITY, entity_spec, normalize_entity_type
 from app.services.studio.entity_thumbnails import resolve_thumbnails
@@ -60,6 +62,7 @@ async def list_entities_paginated(
 ) -> tuple[list[dict[str, Any]], int]:
     entity_type_norm = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type_norm)
+    await require_asset_scope(db, project_id, "read")
     stmt = select(spec.model)
     stmt = stmt.where(spec.model.project_id == project_id)
     if exact_name is not None:
@@ -112,6 +115,17 @@ async def list_entities_paginated(
     return payload, total
 
 
+async def _check_template(db: AsyncSession, kind: str, template_id: str | None) -> None:
+    """先核实资产绑定的模板在本租户可用，预览时再按实际视角匹配。"""
+    if template_id is None:
+        return
+    from app.services.studio.image_tasks import asset_prompt_category
+    template = await db.get(PromptTemplate, template_id, with_for_update=True)
+    categories = {asset_prompt_category(relation_type=f"{kind}_image", is_front_view=front) for front in (True, False)}
+    if template is None or template.id != template_id or template.category not in categories:
+        raise HTTPException(400, "所选模板不属于当前资产类别")
+
+
 async def create_entity(
     db: AsyncSession,
     *,
@@ -135,6 +149,7 @@ async def create_entity(
 
     if link_project_id is not None and await db.get(Project, link_project_id) is None:
         raise HTTPException(status_code=400, detail=entity_not_found("Project"))
+    await require_asset_scope(db, link_project_id, "create")
     duplicate = await db.scalar(select(spec.model.id).where(
         spec.model.name == data["name"], spec.model.project_id == link_project_id,
     ))
@@ -157,6 +172,7 @@ async def create_entity(
 
     from app.services.studio.resource_references import validate_resource_references
     await validate_resource_references(db, entity_type_norm, link_project_id, data.get("references", []), saving=True)
+    await _check_template(db, entity_type_norm, data.get("prompt_template_id"))
     obj = spec.model(**data)
     db.add(obj)
     await flush_resource(db)
@@ -206,6 +222,7 @@ async def get_entity(
     if obj is None:
         raise HTTPException(status_code=404, detail=entity_not_found(spec.model.__name__))
 
+    await require_asset_scope(db, obj.project_id, "read")
     thumbnails = await resolve_thumbnails(
         db,
         image_model=spec.image_model,
@@ -232,6 +249,7 @@ async def update_entity(
     if obj is None:
         raise HTTPException(status_code=404, detail=entity_not_found(spec.model.__name__))
 
+    await require_asset_scope(db, obj.project_id, "update")
     update_data = spec.update_model.model_validate(body).model_dump(exclude_unset=True)
     opening = update_data.pop("details_editable", None)
     can_open = bool(getattr(obj, "source_character_id", None)) or obj.origin == "upload"
@@ -254,6 +272,7 @@ async def update_entity(
         from app.services.studio.resource_references import validate_resource_references
         await validate_resource_references(db, entity_type_norm, obj.project_id, update_data["references"], saving=True)
 
+    await _check_template(db, entity_type_norm, update_data.get("prompt_template_id"))
     for key, value in update_data.items():
         setattr(obj, key, value)
     await flush_resource(db)
@@ -278,6 +297,7 @@ async def delete_entity(
     obj = await db.get(spec.model, entity_id, with_for_update=True, populate_existing=True)
     if obj is None:
         return
+    await require_asset_scope(db, obj.project_id, "delete")
     from app.services.studio.resource_references import require_no_saved_references
     await require_no_saved_references(db, {"source_kind": entity_type, "source_id": obj.id}, label=f"来源对象「{obj.name}」")
     if obj.project_id is None:
@@ -285,6 +305,8 @@ async def delete_entity(
         for kind in (("actor", "character") if entity_type == "actor" else (entity_type,)):
             model = entity_spec(kind).model
             await db.execute(update(model).where(model.library_copy_id == entity_id).values(library_copy_id=None))
+    from app.services.studio.task_retirement import retire_asset_tasks
+    await retire_asset_tasks(db, entity_type, obj.id)
     await db.delete(obj)
     await db.flush()
 

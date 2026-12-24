@@ -17,7 +17,7 @@ async def test_restore_only_latest_available_video_on_existing_empty_cards(runti
     saved = await runtime.client.put(runtime.url, json={'document': doc, 'expected_revision': 1, 'request_id': 'setup'})
     assert saved.status_code == 200, saved.text
     async with runtime.sessions.begin() as db:
-        db.add(FileItem(id='clip', name='clip', type='video', storage_key='clip'))
+        db.add(FileItem(tenant_id="default", id='clip', name='clip', type='video', storage_key='clip'))
         for index, (card, file) in enumerate([('missing', 'clip'), ('missing', 'clip'), ('missing', 'withdrawn'),
                                                 ('existing', 'clip'), ('existing', 'clip'), ('removed', 'clip')]):
             run = CanvasRun(id=f'run{index}', canvas_id=runtime.canvas_id, revision=1, lifecycle='finished')

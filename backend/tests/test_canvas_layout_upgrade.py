@@ -17,10 +17,10 @@ from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 async def upgrade(sessions):
     def run(db):
-        with Operations.context(MigrationContext.configure(db.connection())):
+        with Operations.context(MigrationContext.configure(db)):
             script = Path(__file__).parents[1] / 'alembic/versions/b8609b703fee_release_storyboard_singletons.py'
             runpy.run_path(str(script))['upgrade']()
-    async with sessions.begin() as db:
+    async with sessions.kw["bind"].begin() as db:
         await db.run_sync(run)
 
 
@@ -59,7 +59,7 @@ async def test_preserve_productions_and_release_only_known_singletons(runtime, m
         row.card_types = {card['id']: card['type'] for card in doc['cards']}
         db.add(CanvasCheckReport(id='report', canvas_id=doc['id'], check_card_id='review',
                                  created_at=datetime.now(), report={'conclusion': '历史'}))
-        db.add(Task(id='busy', kind='canvas_check', status='queued', input_snapshot={'canvas_id': doc['id']}))
+        db.add(Task(initiator_user_id="admin", tenant_id="default", id='busy', kind='canvas_check', status='queued', input_snapshot={'canvas_id': doc['id']}))
     with pytest.raises(RuntimeError, match='busy'):
         await upgrade(runtime.sessions)
     async with runtime.sessions.begin() as db:

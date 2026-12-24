@@ -9,7 +9,7 @@ from app.services.directing.production import ProductionService
 from app.services.directing.task_query import read_directing_task
 from app.services.generation.media_execution import deliver_media
 from app.services.task_service import TaskService
-from tests.directing.test_store import database, frozen
+from tests.directing.test_store import workbench_sessions, scoped_database as database, frozen
 from tests.directing.samples import design_sample
 
 
@@ -51,7 +51,7 @@ async def test_scene_asset_creation_is_project_scoped(tmp_path, kind):
     from uuid import uuid4
 
     async with database(tmp_path) as sessions:
-        async with sessions.begin() as db:
+        async with (await workbench_sessions(sessions)).begin() as db:
             service = ProductionService(db, 'p1')
             sequence = await service.create_sequence(chapter_id='ch1', title='shop', position=0)
             body = AssetCreateRequest(request_id=str(uuid4()), kind=kind, name='稳定设定', description='灰色')
@@ -73,7 +73,7 @@ async def test_asset_retry_conflict_and_available_images(tmp_path):
     from app.services.directing.store import RevisionConflict
 
     async with database(tmp_path) as sessions:
-        async with sessions.begin() as db:
+        async with (await workbench_sessions(sessions)).begin() as db:
             service = ProductionService(db, 'p1')
             sequence = await service.create_sequence(chapter_id='ch1', title='shop', position=0)
             body = AssetCreateRequest(request_id=str(uuid4()), kind='scene', name='街道', description='灰墙')

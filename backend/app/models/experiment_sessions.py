@@ -12,13 +12,11 @@ from app.models.base import TimestampMixin
 
 
 class ExperimentSession(Base, TimestampMixin):
-    """承载单一实验室类型的历史和聊天上下文状态。
-
-    当前系统没有用户和权限领域，因此会话暂为全局数据。后续接入身份体系时，
-    需通过独立迁移增加 ``owner_id``、索引和外键，不能复用 ``lab_type`` 代替归属。
-    """
+    """按租户和创建人归属的实验室历史与聊天上下文。"""
 
     __tablename__ = "experiment_sessions"
+    tenant_id: Mapped[str] = mapped_column(String(64))
+    owner_user_id: Mapped[str | None] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="会话 ID")
     lab_type: Mapped[str] = mapped_column(String(16), nullable=False, index=True, comment="实验室类型：text/image/video")
@@ -36,7 +34,6 @@ class ExperimentSession(Base, TimestampMixin):
         comment="会话内已分配的最大消息序号",
     )
 
-    # TODO(P2-ownership): 接入用户领域后增加 owner_id，并创建 (owner_id, lab_type, updated_at) 索引。
     # TODO(P2-retention): 归档状态与过期时间应在独立迁移中增加，避免改变当前删除语义。
     __table_args__ = (Index("ix_experiment_sessions_chat_lease", "chat_lease_until"),
                       Index("ix_experiment_sessions_lab_updated", "lab_type", "updated_at"),)

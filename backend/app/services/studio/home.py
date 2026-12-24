@@ -3,8 +3,10 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import and_, func, literal, or_, select, union_all
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenant_access import TenantAsyncSession
+from app.services.generation_canvas.store import filter_canvas_covers, free_canvas_scope
+from app.services.studio.project_access import readable_projects
 from app.models.generation_canvas import GenerationCanvas
 from app.models.studio import Project
 from app.services.chapters.canvases import delivered_chapter_canvases
@@ -13,7 +15,7 @@ from app.services.studio.entity_specs import entity_spec
 from app.services.studio.entity_thumbnails import resolve_thumbnails
 
 
-def _timestamp_column(db: AsyncSession, column):
+def _timestamp_column(db: TenantAsyncSession, column):
     """MySQL 按会话时区把 DATETIME 转为时间戳；SQLite 的 CURRENT_TIMESTAMP 已使用 UTC。"""
     if db.get_bind().dialect.name == "mysql":
         return func.unix_timestamp(column).label("display_updated_at")
@@ -26,7 +28,7 @@ def _updated_at(value: datetime | int | Decimal) -> datetime:
     return datetime.fromtimestamp(float(value), UTC)
 
 
-async def recent_canvases(db: AsyncSession) -> list[HomeRecentCanvas]:
+async def recent_canvases(db: TenantAsyncSession) -> list[HomeRecentCanvas]:
     """读取最近保存的独立画布及已交付的章节画布。"""
     canvas = GenerationCanvas
     delivered = delivered_chapter_canvases().subquery()
@@ -36,8 +38,8 @@ async def recent_canvases(db: AsyncSession) -> list[HomeRecentCanvas]:
         .outerjoin(Project, Project.id == canvas.project_id)
         .outerjoin(delivered, delivered.c.id == canvas.id)
         .where(or_(
-            and_(canvas.kind == "free", canvas.project_id.is_(None)),
-            and_(Project.id.is_not(None), delivered.c.chapter_id.is_not(None)),
+            and_(canvas.kind == "free", canvas.project_id.is_(None), *free_canvas_scope(db)),
+            and_(Project.id.in_(await readable_projects(db)), delivered.c.chapter_id.is_not(None)),
         ))
         .order_by(canvas.updated_at.desc(), canvas.id.desc())
         .limit(3)
@@ -54,7 +56,7 @@ async def recent_canvases(db: AsyncSession) -> list[HomeRecentCanvas]:
         .join(canvas, canvas.id == recent.c.id)
         .order_by(recent.c.updated_at.desc(), recent.c.id.desc())
     )
-    return [
+    summaries = [
         HomeRecentCanvas(
             id=row.id, kind=row.kind, name=row.name, updated_at=_updated_at(row.display_updated_at),
             cover_file_id=row.cover_file_id, project_name=row.project_name,
@@ -62,9 +64,11 @@ async def recent_canvases(db: AsyncSession) -> list[HomeRecentCanvas]:
         )
         for row in rows
     ]
+    await filter_canvas_covers(db, summaries)
+    return summaries
 
 
-async def recent_assets(db: AsyncSession) -> list[HomeRecentAsset]:
+async def recent_assets(db: TenantAsyncSession) -> list[HomeRecentAsset]:
     """合并四类库内资产，按档案更新时间取前六项并批量补齐缩略图。"""
     specs = {kind: entity_spec(kind) for kind in ("actor", "scene", "prop", "costume")}
     candidates = union_all(*(

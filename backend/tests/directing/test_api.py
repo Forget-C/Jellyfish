@@ -22,7 +22,7 @@ from app.services.directing.production import ProductionService
 from app.services.directing.store import DirectingStore
 from app.task_worker import TaskWorker
 from tests.directing.samples import design_sample, plan_sample
-from tests.directing.test_store import database, frozen, setup_story
+from tests.directing.test_store import workbench_sessions, scoped_database as database, frozen, setup_story
 
 
 @pytest.mark.asyncio
@@ -31,8 +31,7 @@ async def test_production_take_keeps_overview_and_file_protection(tmp_path):
     from tests.directing.test_store import output
 
     async with database(tmp_path) as sessions, client_for(sessions) as client:
-        async with sessions.begin() as db:
-            connection = await db.connection()
+        async with sessions.kw["bind"].connect() as connection:
             tables = await connection.run_sync(lambda conn: set(inspect(conn).get_table_names()))
             assert not tables & {
                 'directing_scene_versions', 'directing_scene_copy_origins', 'directing_scene_unit_identities',
@@ -40,6 +39,7 @@ async def test_production_take_keeps_overview_and_file_protection(tmp_path):
                 'directing_scene_take_reviews', 'directing_scene_cut_reviews', 'directing_scene_seam_reviews',
                 'directing_scene_end_frames', 'directing_scene_deliveries', 'directing_scene_delivery_uses',
             }
+        async with sessions.begin() as db:
             store, sequence_id, _, _, prompts = await setup_story(db)
             await output(db, prompts[0])
             take = await store.register_take(prompt_revision_id=prompts[0], task_id='task1', output_ordinal=0)
@@ -77,7 +77,7 @@ async def test_take_thumbnail_checks_project_before_accessing_storage(tmp_path, 
 
 
 @asynccontextmanager
-async def client_for(sessions):
+async def client_for(sessions, *, overrides=None):
     """每次 HTTP 请求使用独立事务，错误请求不得污染后续工作区。"""
     app = FastAPI()
     app.include_router(router, prefix="/api/v1/studio")
@@ -97,10 +97,10 @@ async def client_for(sessions):
     app.add_exception_handler(CanvasDomainError, http_exception_handler)
 
     async def scoped_db():
-        """模拟真实请求提交和异常回滚，不共享未提交的测试会话。"""
-        async with sessions.begin() as db:
-            yield db
+        """由真实请求依赖基于隔离引擎绑定主体并提交或回滚。"""
+        return sessions.kw["bind"]
 
+    app.dependency_overrides.update(overrides or {})
     app.dependency_overrides[get_db] = scoped_db
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         client.canvas_sessions = sessions
@@ -123,10 +123,11 @@ async def test_production_design_task_keeps_results_sources_and_file_protection(
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         async with sessions.begin() as db:
             _, sequence_id, _, _, _ = await setup_story(db)
-            db.add(Provider(id='director-provider', provider_key='openai', name='openai', base_url='https://director.test/v1', api_key='test'))
+            db.add(Provider(tenant_id='default', id='director-provider', provider_key='openai', name='openai', base_url='https://director.test/v1', api_key='test'))
             await db.flush()
             db.add(Model(id='director-text', name='text', category='text', provider_id='director-provider'))
             await db.flush()
+        async with (await workbench_sessions(sessions)).begin() as db:
             task = await ProductionService(db, 'p1').submit_ai(
                 kind='directing_design', sequence_id=sequence_id, body=AIRequest(model_id='director-text'))
             task_id = task.id
@@ -229,7 +230,8 @@ async def test_reference_from_other_project_is_rejected_without_partial_plan(tmp
 @pytest.mark.asyncio
 async def test_scene_transaction_commits_before_response_is_sent(tmp_path):
     """客户端拿到成功即可进入下一步，不能先发送响应再提交确认状态。"""
-    async with database(tmp_path) as sessions:
+    from tests.directing.test_store import database as unbound_database
+    async with unbound_database(tmp_path) as sessions:
         app = FastAPI()
         app.include_router(router, prefix='/api/v1/studio')
         committed = False
@@ -267,9 +269,9 @@ async def test_reference_capabilities_use_model_and_adapter_rules(tmp_path):
     """返回的是当前接入范围，未知上限保留为空，不允许其他类别或不存在项目。"""
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
-            db.add_all([Provider(id="v", provider_key='vidu', name="Vidu", api_key="test", base_url="https://example.invalid"),
-                        Provider(id="o", provider_key='openai', name="OpenAI", api_key="test", base_url="https://example.invalid"),
-                        Provider(id="k", provider_key='kling', name="Kling", api_key="test", base_url="https://example.invalid")])
+            db.add_all([Provider(tenant_id="default", id="v", provider_key='vidu', name="Vidu", api_key="test", base_url="https://example.invalid"),
+                        Provider(tenant_id="default", id="o", provider_key='openai', name="OpenAI", api_key="test", base_url="https://example.invalid"),
+                        Provider(tenant_id="default", id="k", provider_key='kling', name="Kling", api_key="test", base_url="https://example.invalid")])
             await db.flush()
             db.add_all([Model(id="v1", provider_id="v", name="viduq2", category="video"),
                         Model(id="o1", provider_id="o", name="unknown-video", category="video"),
@@ -336,7 +338,9 @@ async def test_chapter_division_preview_commit_receipt_and_history(tmp_path):
             members=[{'key': 'b', 'sequence_id': rows[1]['id'], 'title': rows[1]['title'], 'span': rows[1]['span']}],
             exited_sequence_ids=[rows[0]['id']], lineage=[{'sequence_id': rows[0]['id'], 'target_keys': []},
                                                        {'sequence_id': rows[1]['id'], 'target_keys': ['b']}])
-        preview = (await client.post(path + '/division/preview', json=draft)).json()['data']
+        preview_response = await client.post(path + '/division/preview', json=draft)
+        assert preview_response.status_code == 200, preview_response.text
+        preview = preview_response.json()['data']
         body = {'request_id': 'retire', 'draft': draft, 'preview_token': preview['preview_token'], 'identity_changes_confirmed': True}
         assert (await client.put(path + '/division', json=body)).status_code == 200
         history = (await client.get(path + '/history')).json()['data']
@@ -383,7 +387,7 @@ async def test_division_history_http_contracts_are_read_only_and_scoped(tmp_path
             service = DivisionService(db, 'p1')
             await setup_two(service)
             chapter = await service.list_sequences('ch1')
-            db.add(Task(id='history-ai', project_id='p1', target_type='directing_chapter', target_id='ch1',
+            db.add(Task(tenant_id='default', initiator_user_id='admin', operation_source='user', id='history-ai', project_id='p1', target_type='directing_chapter', target_id='ch1',
                 kind='directing_divide', status='succeeded', input_snapshot={
                     'private_configuration': 'must-not-leak', 'run_args': {'script_text': chapter.raw_text,
                     'source_version': chapter.source_version, 'division_baseline': {row.id: row.version for row in chapter.sequences}}},

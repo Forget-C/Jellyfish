@@ -4,20 +4,25 @@ from dataclasses import asdict
 from datetime import datetime
 
 from fastapi import HTTPException
-from sqlalchemy import exists, or_, select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.file_service import (
-    FileConflict, FileListQuery, FileNotFound, FilePatch, FileRecord, FileUsageRecord, PendingFileDeletion,
+    FileConflict, FileListQuery, FileNotFound, FilePatch, FileRecord, FileUpload, FileUsageRecord, InvalidGeneratedOutput, PendingFileDeletion,
 )
-from app.models.studio import ActorImage, CharacterImage, CostumeImage, FileItem, FileUsage, Project, PropImage, SceneImage
+from app.core.tenant_access import TenantAsyncSession, TenantSession
+from app.models.directing import CutFrame, Sequence, Take
+from app.models.studio import Chapter, FileItem, FileUsage, Project
+from app.services.studio.entity_specs import entity_spec
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.common import entity_not_found, flush_and_refresh, patch_model
+from app.services.studio.file_access import file_condition, visible_file
+from app.services.studio.project_access import readable_projects
 from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_PREFIX, mcp_upload_origin
 from app.services.studio.file_usages import list_files_by_scope_paginated, remove_upload_retention, upsert_file_usage
-from app.services.task_service import TaskService, utcnow
+from app.services.task_service import TaskService
 
 
 FILE_ORDER_FIELDS = {"name", "created_at", "updated_at"}
@@ -38,6 +43,8 @@ class SqlAlchemyFileMetadataRepository:
     """投影文件记录，保留现有业务事务及文件行锁。"""
 
     def __init__(self, db: AsyncSession):
+        if not isinstance(db.sync_session, TenantSession):
+            raise ValueError("文件元数据需要租户会话")
         self._db = db
 
     async def generated_output_state(self, task_id: str, ordinal: int) -> tuple[bool, bool]:
@@ -48,13 +55,16 @@ class SqlAlchemyFileMetadataRepository:
         return False, task is not None and task.target_type == "directing_unit"
 
     async def register_generated_output(self, task_id: str, ordinal: int, file_id: str) -> None:
-        """在调用方事务内维护任务输出或登记待回收文件。"""
+        """原执行资格失效时回滚登记，不能误删接管者正在复用的存储对象。"""
         if await TaskService(self._db).add_output(task_id, ordinal=ordinal, file_id=file_id) is None:
-            await self._db.execute(update(FileItem).where(FileItem.id == file_id).values(delete_requested_at=utcnow()))
+            raise InvalidGeneratedOutput("output_registration_stopped")
 
     async def get(self, file_id: str, *, for_update: bool = False) -> FileRecord | None:
         """读取文件身份和状态，可与引用检查、删除操作共享同一行锁。"""
-        item = await self._db.get(FileItem, file_id, with_for_update=for_update, populate_existing=True)
+        stmt = select(FileItem).where(FileItem.id == file_id, await file_condition(self._db))
+        if for_update:
+            stmt = stmt.with_for_update()
+        item = await self._db.scalar(stmt.execution_options(populate_existing=True))
         return _file_record(item) if item is not None else None
 
     async def list_files(self, query: FileListQuery) -> tuple[list[FileRecord], int]:
@@ -68,7 +78,7 @@ class SqlAlchemyFileMetadataRepository:
         else:
             stmt = select(FileItem).where(
                 FileItem.delete_requested_at.is_(None), FileItem.deleted_at.is_(None),
-                FileItem.is_project_cover.is_(False),
+                FileItem.is_project_cover.is_(False), await file_condition(self._db),
             )
             if query.file_type is not None:
                 stmt = stmt.where(FileItem.type == query.file_type)
@@ -84,7 +94,17 @@ class SqlAlchemyFileMetadataRepository:
 
     async def get_with_usages(self, file_id: str) -> tuple[FileRecord, list[FileUsageRecord]] | None:
         """使用同一会话读取文件详情及用途，避免懒加载逃离事务。"""
-        item = await self._db.get(FileItem, file_id, options=(selectinload(FileItem.usages),), populate_existing=True)
+        stmt = select(FileItem).where(FileItem.id == file_id)
+        usages = FileItem.usages
+        if not isinstance(self._db, TenantAsyncSession):
+            raise ValueError("文件详情需要用户会话")
+        projects = await readable_projects(self._db)
+        stmt = stmt.where(visible_file(self._db, projects))
+        allowed = FileUsage.project_id.in_(projects)
+        if self._db.access.principal.membership.is_tenant_admin:
+            allowed = or_(allowed, FileUsage.project_id.is_(None))
+        usages = usages.and_(allowed)
+        item = await self._db.scalar(stmt.options(selectinload(usages)).execution_options(populate_existing=True))
         if item is None:
             return None
         return _file_record(item), [
@@ -103,9 +123,20 @@ class SqlAlchemyFileMetadataRepository:
         patch_model(item, dict(changes))
         return _file_record(await flush_and_refresh(self._db, item))
 
-    async def add(self, record: FileRecord) -> None:
-        """在现有事务中登记记录，使随后写入的文件用途能取得该记录。"""
-        self._db.add(FileItem(**asdict(record)))
+    async def add(self, record: FileRecord, *, upload: FileUpload | None = None) -> None:
+        """新上传的首次登记与归属同时写入。只有独立上传能保留个人读取依据。"""
+        item = FileItem(**asdict(record))
+        if upload is not None:
+            if not isinstance(self._db, TenantAsyncSession):
+                raise ValueError("上传需要用户会话")
+            if upload.project_id:
+                item.usages.append(FileUsage(
+                    project_id=upload.project_id, chapter_id=upload.chapter_id,
+                    usage_kind=upload.usage_kind or "upload", source_ref=(upload.source_ref or "")[:128],
+                ))
+            else:
+                item.owner_user_id = self._db.access.principal.user.user_id
+        self._db.add(item)
         await self._db.flush()
 
     async def project_exists(self, project_id: str) -> bool:
@@ -123,33 +154,61 @@ class SqlAlchemyFileMetadataRepository:
         )
 
     async def require_unreferenced(
-        self, record: FileRecord, *, ignored_usage_ids: tuple[int, ...] = (),
+        self, record: FileRecord, *, project_id: str | None = None, ignored_usage_ids: tuple[int, ...] = (),
     ) -> None:
         """历史任务引用不阻止删除字节，保护活动任务和实际业务引用。"""
         from app.services.studio.resource_references import require_no_saved_references
 
         try:
-            await require_no_saved_references(self._db, {"file_id": record.id}, label=f"图片「{record.name}」")
+            await require_no_saved_references(
+                self._db, {"file_id": record.id}, label=f"图片「{record.name}」", within_project=project_id,
+            )
         except HTTPException as error:
             if error.status_code != 409:
                 raise
             raise FileConflict(error.detail) from error
-        for model in (FileUsage, ActorImage, CharacterImage, SceneImage, PropImage, CostumeImage):
-            conditions = [model.file_id == record.id]
-            if model is FileUsage:
-                if ignored_usage_ids:
-                    conditions.append(FileUsage.id.not_in(ignored_usage_ids))
-                if record.storage_key.startswith(CANVAS_MCP_UPLOAD_PREFIX):
-                    upload_origin = select(FileItem.id).where(
-                        FileItem.id == FileUsage.file_id, mcp_upload_origin(FileUsage.source_ref),
-                    ).exists()
-                    conditions.append(~upload_origin)
-            if await self._db.scalar(select(exists().where(*conditions))):
+        usage = select(FileUsage.id).where(FileUsage.file_id == record.id)
+        if project_id is not None:
+            usage = usage.where(FileUsage.project_id == project_id, FileUsage.id.not_in(ignored_usage_ids))
+        if record.storage_key.startswith(CANVAS_MCP_UPLOAD_PREFIX):
+            upload_origin = select(FileItem.id).where(
+                FileItem.id == FileUsage.file_id, mcp_upload_origin(FileUsage.source_ref),
+            ).exists()
+            usage = usage.where(~upload_origin)
+        if await self._db.scalar(usage.limit(1)) is not None:
+            raise FileConflict("素材仍被业务使用")
+
+        for kind in ("actor", "character", "scene", "prop", "costume"):
+            spec = entity_spec(kind)
+            image = spec.image_model
+            refs = select(image.id).where(image.file_id == record.id)
+            if project_id is not None:
+                refs = refs.join(spec.model, spec.model.id == getattr(image, spec.id_field)).where(
+                    spec.model.project_id == project_id,
+                )
+            if await self._db.scalar(refs.limit(1)) is not None:
                 raise FileConflict("素材仍被业务使用")
+
+        # 固定记录不能只依赖可解除的目录关系。保留真实场次、章节和封面引用。
+        covers = select(Project.id).where(Project.cover_file_id == record.id)
+        if project_id is not None:
+            covers = covers.where(Project.id == project_id)
+        if await self._db.scalar(covers.limit(1)) is not None:
+            raise FileConflict("请在项目设置中管理封面")
+        for model in (Take, CutFrame):
+            fixed = select(model.id).where(model.file_id == record.id)
+            if project_id is not None:
+                fixed = fixed.join(Sequence, Sequence.id == model.sequence_id).join(
+                    Chapter, Chapter.id == Sequence.chapter_id,
+                ).where(Chapter.project_id == project_id)
+            if await self._db.scalar(fixed.limit(1)) is not None:
+                raise FileConflict("素材仍被固定记录使用")
         for relation in (TaskInput, TaskOutput):
             active = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
                 relation.file_id == record.id, Task.status.in_(["queued", "running"]),
             ).limit(1)
+            if project_id is not None:
+                active = active.where(Task.project_id == project_id)
             if await self._db.scalar(active) is not None:
                 raise FileConflict("素材仍被活动任务使用")
 
@@ -184,12 +243,12 @@ class SqlAlchemyFileMetadataRepository:
 
     async def has_registered_key(self, key: str) -> bool:
         """包括历史记录登记的原件和缩略图。"""
-        return bool(await self._db.scalar(select(exists().where(or_(
+        return bool(await self._db.scalar(select(select(FileItem.id).where(or_(
             FileItem.storage_key == key, FileItem.thumbnail_key == key,
-        )))))
+        )).exists())))
 
     async def has_active_task(self, task_id: str) -> bool:
         """保护仍处于排队或运行状态的生成任务。"""
-        return bool(await self._db.scalar(select(exists().where(
+        return bool(await self._db.scalar(select(select(Task.id).where(
             Task.id == task_id, Task.status.in_(["queued", "running"]),
-        ))))
+        ).exists())))

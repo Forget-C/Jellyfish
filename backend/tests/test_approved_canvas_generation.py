@@ -9,8 +9,11 @@ import pytest_asyncio
 from botocore.exceptions import ClientError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.api.identity import get_identity_provider
+from app.api.permissions import get_permission_policy
 from app.bootstrap import bootstrap_all_registries
 from app.core import storage
+from app.core.identity import InvalidMembership
 from app.models.llm import Model, Provider
 from app.schemas.generation_canvas import CanvasCreate, CanvasPrecheckRequest, CanvasRunSubmit, CanvasSave
 from app.services.approval import ApprovalAccess, ApprovalScope, ApprovalService
@@ -23,7 +26,7 @@ from app.services.generation_canvas.lifecycle import free_canvas_lifecycle
 from app.services.generation_canvas.runs import canvas_runs
 from app.services.task_service import TaskService
 from app.task_worker import TaskWorker, WorkerLimits
-from tests.directing.test_store import database
+from tests.directing.test_store import database, workbench_sessions
 from tests.services.test_task_mysql import isolated_database_url
 
 
@@ -47,12 +50,12 @@ async def generation_sessions(request, tmp_path, monkeypatch):
     if getattr(request, 'param', None) == 'mysql':
         engine = create_async_engine(isolated_database_url(), isolation_level='READ COMMITTED')
         try:
-            yield async_sessionmaker(engine, expire_on_commit=False)
+            yield await workbench_sessions(async_sessionmaker(engine, expire_on_commit=False))
         finally:
             await engine.dispose()
     else:
         async with database(tmp_path) as sessions:
-            yield sessions
+            yield await workbench_sessions(sessions)
 
 
 async def submit_video_approval(sessions):
@@ -183,8 +186,8 @@ async def test_replay_original_admission_precedes_new_precheck(generation_sessio
         assert await approvals.submit(access, None, canvas_id, 'v', object_id='proposal', version='v1',
                                       idempotency_key='submit') == request
         assert (await approvals.read_snapshot(access, request.id)).input.text == '镜头缓缓推近'
-    await advance_approved_canvas_generations(sessions)
-    await advance_approved_canvas_generations(sessions)
+    await advance_approved_canvas_generations(sessions, identities=get_identity_provider(), policy=get_permission_policy())
+    await advance_approved_canvas_generations(sessions, identities=get_identity_provider(), policy=get_permission_policy())
     async with sessions.begin() as db:
         actual = await CanvasGenerationApprovals(db).read_receipt(access, decision.id)
         assert actual.generation_request_id == pending.generation_request_id
@@ -203,7 +206,7 @@ async def test_crash_after_durable_send_marker_does_not_resubmit(generation_sess
     sessions = generation_sessions
     _, access, request = await submit_video_approval(sessions)
     decision = await decide(sessions, access, request)
-    await advance_approved_canvas_generations(sessions)
+    await advance_approved_canvas_generations(sessions, identities=get_identity_provider(), policy=get_permission_policy())
     async with sessions.begin() as db:
         accepted = await CanvasGenerationApprovals(db).read_receipt(access, decision.id)
         task_id = accepted.admission.task_ids[0]
@@ -221,3 +224,23 @@ async def test_crash_after_durable_send_marker_does_not_resubmit(generation_sess
     assert recovered.admission == accepted.admission
     assert recovered.run.nodes[0].error_code == 'submission_unknown'
     assert requests == []
+
+
+@pytest.mark.asyncio
+async def test_removed_generation_member_cannot_restart_an_approved_request(generation_sessions):
+    class Removed:
+        async def resolve(self, **binding):
+            raise InvalidMembership
+
+    sessions = generation_sessions
+    _, access, request = await submit_video_approval(sessions)
+    decision = await decide(sessions, access, request)
+    for identities in (Removed(), get_identity_provider()):
+        worker = TaskWorker(sessions, identity_provider=identities, limits=WorkerLimits(submit=0))
+        try:
+            await worker.tick()
+        finally:
+            worker.text_pool.shutdown()
+        async with sessions() as db:
+            receipt = await CanvasGenerationApprovals(db).read_receipt(access, decision.id)
+            assert receipt.state == 'failed' and receipt.admission is None

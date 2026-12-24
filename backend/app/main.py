@@ -1,5 +1,6 @@
 """FastAPI 应用入口。"""
 
+import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -53,7 +54,7 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
         code = 500
         message = "Internal server error"
     body = ApiResponse[None](code=code, message=message, data=None, meta=None).model_dump()
-    return JSONResponse(status_code=code, content=body)
+    return JSONResponse(status_code=code, content=body, headers=exc.headers if isinstance(exc, HTTPException) else None)
 
 
 async def validation_exception_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -116,6 +117,8 @@ def create_app(config: Settings = settings) -> FastAPI:
 
     app.include_router(api_v1_router, prefix=config.api_v1_prefix)
     if upload_endpoint is not None:
+        # 已签发的临时导出不跨部署密钥轮换，下载接口无需持有原密钥。
+        app.state.mcp_export_scope = hmac.digest(secret_key.encode(), b'jellyfish-canvas-export', 'sha256').hex()
         app.router.routes.append(Route(MCP_PATH, CanvasMcpEndpoint(secret_key, config.cors_origins_list)))
         app.router.routes.append(Route(UPLOAD_PATH, upload_endpoint.receive, methods=['POST'], name=UPLOAD_ROUTE_NAME))
         preview_endpoint = CanvasMcpEndpoint(secret_key, config.cors_origins_list, request_response(preview_media))

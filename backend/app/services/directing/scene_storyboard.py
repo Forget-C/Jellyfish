@@ -52,7 +52,7 @@ from app.services.studio.file_usages import upsert_file_usage
 from app.schemas.task import TaskCreatedRead
 from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import SAVED_STORYBOARD_CHECK
-from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService
+from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService, require_task_initiator
 
 
 class SceneStoryboardService(SceneObjectService):
@@ -99,6 +99,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(query.where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             if existing.input_snapshot['storyboard_request'] != request:
                 raise RevisionConflict('检查请求身份已用于另一份内容')
             return TaskCreatedRead(task_id=existing.id, status=TaskStatus(existing.status), reused=True)
@@ -368,6 +369,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(self._storyboards(sequence_id).where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             if existing.retry_of_task_id != failed.id or existing.input_snapshot.get('production_retry_request') != request:
                 raise RevisionConflict('分镜请求身份已用于另一份内容')
             return await self._storyboard_read(existing)
@@ -387,6 +389,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(self._scene_tasks(sequence_id, failed.kind).where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             if existing.retry_of_task_id != failed.id or existing.input_snapshot.get('review_retry_request') != request:
                 raise RevisionConflict('分镜请求身份已用于另一份内容')
             return await self._storyboard_read(existing)
@@ -419,6 +422,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(self._scene_tasks(sequence_id, task.kind).where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             if existing.retry_of_task_id != task.id or existing.input_snapshot.get('review_retry_request') != body.model_dump(mode='json'):
                 raise RevisionConflict('分镜请求身份已用于另一份内容')
             return await self._storyboard_read(existing)
@@ -445,6 +449,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(self._scene_tasks(sequence_id, task.kind).where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             if existing.retry_of_task_id != task.id or existing.input_snapshot.get('review_retry_request') != body.model_dump(mode='json'):
                 raise RevisionConflict('分镜请求身份已用于另一份内容')
             return await self._storyboard_read(existing)
@@ -536,6 +541,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(self._storyboards(sequence_id).where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             if existing.input_snapshot['storyboard_request'] != request or existing.input_snapshot.get('production_plan_source') != task_id:
                 raise RevisionConflict('制作分段请求身份已用于另一份内容')
             return await self._storyboard_read(existing)
@@ -614,6 +620,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(self._storyboards(sequence_id).where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             snapshot = existing.input_snapshot
             legacy_unlinked = (existing.retry_of_task_id is None and failed and body.interactive
                                and (regenerate or body.use_saved_objects))
@@ -862,14 +869,8 @@ class SceneStoryboardService(SceneObjectService):
             raise HTTPException(409, EXPIRED_REASON)
         return task
 
-    async def apply_storyboard(self, chapter_id: str, sequence_id: str, task_id: str,
-                               body: StoryboardApplication, *, preview: bool = False):
-        """Compute the exact reviewed plan from the locked revision or replay its receipt."""
-        sequence, chapter = await self._scene(chapter_id, sequence_id, lock=not preview)
-        task = await self._get_storyboard(chapter_id, sequence_id, task_id)
-        store = CanvasStore(self.db, self.project_id)
-        canvas = await store.get(task.input_snapshot['canvas_id'], lock=not preview)
-        request_id = 'storyboard:' + task.id
+    @staticmethod
+    def _application_digest(body: StoryboardApplication) -> str:
         confirmation = {'expected_revision': body.expected_revision, 'overwrite_card_ids': sorted(body.overwrite_card_ids)}
         if body.overwrite_productions:
             confirmation['overwrite_productions'] = True
@@ -879,7 +880,35 @@ class SceneStoryboardService(SceneObjectService):
             confirmation['review_token'] = body.review_token
         if body.accepted_conflict_ids:
             confirmation['accepted_conflict_ids'] = sorted(body.accepted_conflict_ids)
-        digest = store.command_digest(confirmation)
+        return CanvasStore.command_digest(confirmation)
+
+    async def storyboard_receipt(self, chapter_id: str, sequence_id: str, task_id: str,
+                                 body: StoryboardApplication | StoryboardRestore) -> CanvasRead | None:
+        """按实际目标与原选择查询本人应用或撤销回执，不重新应用候选。"""
+        await self._scene(chapter_id, sequence_id)
+        task = await self._get_storyboard(chapter_id, sequence_id, task_id)
+        store = CanvasStore(self.db, self.project_id)
+        canvas = await store.get(task.input_snapshot['canvas_id'])
+        if canvas.sequence_id != sequence_id or task.id != task_id:
+            raise HTTPException(404, 'Storyboard task not found in scene')
+        if isinstance(body, StoryboardRestore):
+            request_id = body.request_id
+            digest = store.command_digest({'task_id': task_id, **body.model_dump(mode='json', exclude={'request_id'})})
+        else:
+            request_id = 'storyboard:' + task.id
+            digest = self._application_digest(body)
+        receipt = await store.save_receipt(canvas.id, request_id, digest)
+        return CanvasRead.model_validate(receipt['scene_canvas']) if receipt else None
+
+    async def apply_storyboard(self, chapter_id: str, sequence_id: str, task_id: str,
+                               body: StoryboardApplication, *, preview: bool = False):
+        """Compute the exact reviewed plan from the locked revision or replay its receipt."""
+        sequence, chapter = await self._scene(chapter_id, sequence_id, lock=not preview)
+        task = await self._get_storyboard(chapter_id, sequence_id, task_id)
+        store = CanvasStore(self.db, self.project_id)
+        canvas = await store.get(task.input_snapshot['canvas_id'], lock=not preview)
+        request_id = 'storyboard:' + task.id
+        digest = self._application_digest(body)
         if not preview:
             receipt = await store.save_receipt(canvas.id, request_id, digest)
             if receipt:

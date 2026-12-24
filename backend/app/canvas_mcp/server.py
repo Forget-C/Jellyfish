@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from hmac import compare_digest
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
@@ -18,9 +19,18 @@ from app.canvas_mcp import (
 MCP_PATH = '/mcp'
 
 
+class CanvasServer(FastMCP):
+    """MCP 的工具参数不能提供调用主体或受理来源。"""
+
+    async def call_tool(self, name, arguments):
+        if {'user_id', 'tenant_id', 'principal', 'operation_source', 'initiator_user_id'} & arguments.keys():
+            raise ToolError('身份和来源由部署绑定')
+        return await super().call_tool(name, arguments)
+
+
 def create_server(upload_endpoint: uploads.CanvasUploadEndpoint) -> FastMCP:
     """A fresh SDK server is needed on each application startup."""
-    server = FastMCP(
+    server = CanvasServer(
         'Jellyfish Canvas',
         stateless_http=True,
         json_response=True,
@@ -89,5 +99,6 @@ class CanvasMcpEndpoint:
                 headers={'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store'},
             )(scope, receive, send)
             return
+        scope.setdefault('state', {})['mcp_export_scope'] = scope['app'].state.mcp_export_scope
         endpoint = self._endpoint or scope['app'].state.canvas_mcp_transport
         await endpoint(scope, receive, send)

@@ -26,7 +26,7 @@ async def layout_canvas(kind, monkeypatch):
         async with engine.begin() as db:
             await db.run_sync(Base.metadata.create_all)
         async with sessions.begin() as db:
-            db.add(Project(id='p', name='项目', style='真人都市'))
+            db.add(Project(tenant_id='default', id='p', name='项目', style='真人都市'))
         async with app.router.lifespan_context(app), httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url='http://test',
         ) as http:

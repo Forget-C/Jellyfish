@@ -27,16 +27,20 @@ Compose 从部署用的 `.env` 读取共享凭据 `INTERNAL_STORAGE_ACCESS_KEY_I
 
 ## 可灵素材交付桶
 
-默认使用内部桶签发下载链接。内部 RustFS 只在内网可达时，可用独立的私有桶交付素材。设置 `S3_EXTERNAL_BUCKET_NAME`，并按存储服务指定 `S3_EXTERNAL_ENDPOINT_URL`、`S3_EXTERNAL_REGION_NAME`、`S3_EXTERNAL_ADDRESSING_STYLE` 和 `S3_EXTERNAL_BASE_PATH`。外部签名使用公网可达的 S3 HTTPS 端点。使用显式凭据时，同时设置 `S3_EXTERNAL_ACCESS_KEY_ID` 和 `S3_EXTERNAL_SECRET_ACCESS_KEY`。整组留空会复用内部桶。
+提交可灵视频参考或原片时，须配置与内部桶分开的私有交付桶。设置 `S3_EXTERNAL_BUCKET_NAME`，并按存储服务指定 `S3_EXTERNAL_ENDPOINT_URL`、`S3_EXTERNAL_REGION_NAME`、`S3_EXTERNAL_ADDRESSING_STYLE` 和 `S3_EXTERNAL_BASE_PATH`。外部签名使用公网可达的 S3 HTTPS 端点。使用显式凭据时，同时设置 `S3_EXTERNAL_ACCESS_KEY_ID` 和 `S3_EXTERNAL_SECRET_ACCESS_KEY`。缺少专用交付桶时，停止需要签名的提交。
 
 交付桶驱动 `S3_EXTERNAL_DRIVER` 默认为 `s3`，使用 `If-None-Match: *` 条件上传。阿里云原生 OSS 设为 `oss`，配置与桶区域匹配的公网 HTTPS 区域端点和 `virtual` 寻址。北京区示例为 `https://oss-cn-beijing.aliyuncs.com`、`cn-beijing`。OSS 使用显式凭据，须能查询和读写交付对象，并授予 `oss:GetBucketVersioning`。仅创建副本前查询桶状态，确认 `Disabled` 才允许防覆盖写入。
 
-Jellyfish 在独立部署前缀下按内容摘要复用对象。外部桶的删除由部署者管理，应用不会连带删除内部原件。
+Jellyfish 在部署前缀下按租户隔离，核实内容摘要后在租户内复用对象。外部桶的删除由部署者管理，应用不会连带删除内部原件。
 
 ## 启用孤儿对象扫描
 
 扫描需要显式配置 `S3_ENDPOINT_URL`，数据库连接 URL 不带查询参数。先确认数据库独占配置的桶或前缀，再使用与目标 Worker 相同的环境生成授权值。宿主机在 `backend` 目录运行 `uv run python -m app.services.file_cleanup`。Compose 在原有命令参数后运行 `run --rm --no-deps backend .venv/bin/python -m app.services.file_cleanup`。
 
-将输出填入 `S3_ORPHAN_CLEANUP_SCOPE`，再启动 Worker。重建或恢复数据库前清空授权，即使连接地址和库名沿用原值。重新核对数据库与桶或前缀的归属后再启用。用户明确登记的删除继续按原流程处理。
+每个许可只覆盖一个租户的 `files/` 和 `generated/`。默认生成 `default` 租户许可。隔离部署指定其他租户时在命令末尾添加 `--tenant 租户标识`。确认该租户的文件和任务登记完整，再将输出填入 `S3_ORPHAN_CLEANUP_SCOPE` 并启动 Worker。旧许可仅在原数据库、存储端点、桶、前缀和上述目录未变时继续用于默认租户。
+
+Worker 记录 `orphan_scan_paused` 时，按原因核查许可与部署范围（`unverified_scope`）、未归属的文件或任务（`incomplete_coverage`），或不匹配的目录游标（`cursor_scope_mismatch`）。切换范围先停 Worker，复核后用新许可启动，从首批重新扫描。
+
+重建或恢复数据库前清空授权，即使连接地址和库名沿用原值。重新核对数据库与桶或前缀的归属后再启用。用户明确登记的删除继续按原流程处理。
 
 隔离 MySQL 测试入口和审批重启回归会自动为测试进程配置随机存储前缀，并清空继承的扫描授权。

@@ -11,7 +11,7 @@ from app.models.directing import Take
 from app.models.task import Task
 from app.services.directing.continuity import ContinuityService
 from app.services.directing.production import ProductionService
-from tests.directing.test_store import database, frozen, output
+from tests.directing.test_store import workbench_sessions, scoped_database as database, frozen, output
 from tests.directing.test_production import prepare
 
 
@@ -113,11 +113,11 @@ async def test_pending_and_forged_dependency_cannot_execute(tmp_path, monkeypatc
 async def test_queued_dependency_rechecked_before_provider_submission(tmp_path, monkeypatch):
     """预检受理后替换上游，Worker 不发送失效请求，也不生成整场重拍任务。"""
     from app.core.contracts.directing.common import ROLES
-    from app.services.task_service import TaskService
+    import asyncio
     from app.task_worker import TaskWorker
 
     async with database(tmp_path) as sessions:
-        async with sessions.begin() as db:
+        async with (await workbench_sessions(sessions)).begin() as db:
             service, sequence_id, plan_id, cut, frames = await story(db, monkeypatch)
             plan = await dependent_plan(service, sequence_id, plan_id, frames)
             production = ProductionService(db, 'p1')
@@ -129,7 +129,8 @@ async def test_queued_dependency_rechecked_before_provider_submission(tmp_path, 
                 'rows': [{'role': role, 'occurrence_id': 'o1', 'verdict': 'pass', 'rationale': '离线固定审稿', 'findings': []} for role in ROLES]})
             task = await production.shoot(sequence_id, prompt_id=prompt.id, review_id=review.id, request_id='before-change')
             task_id = task.id
-            await TaskService(db).claim(task_id, worker_id='worker')
+        async with sessions.begin() as db:
+            service = ContinuityService(db, 'p1')
             changed = deepcopy(cut.payload)
             changed['items'][0]['media_range'] = {'source_in_ms': 3000, 'source_out_ms': 5000}
             await frozen(service, sequence_id, 'cut', changed)
@@ -139,7 +140,8 @@ async def test_queued_dependency_rechecked_before_provider_submission(tmp_path, 
         monkeypatch.setattr('app.core.integrations.media_provider.MediaProvider.invoke', submit)
         worker = TaskWorker(sessions)
         try:
-            await worker._execute(task_id)
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
         finally:
             worker.text_pool.shutdown(wait=True)
         submit.assert_not_awaited()

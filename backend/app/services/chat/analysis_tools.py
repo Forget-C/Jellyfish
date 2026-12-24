@@ -9,6 +9,7 @@ from langchain.tools import ToolRuntime, tool
 from pydantic import ValidationError
 
 from app.models.llm import ModelCategoryKey
+from app.services.chat.lab_access import text_authorization
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
 from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import SCRIPT_SIMPLIFICATION, SimplificationInput
@@ -33,7 +34,9 @@ def laboratory_analysis_tools(turn):
             await turn.require_active(db)
             model = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=turn.models.text)
             provider = await get_provider_by_model_or_id(db, model)
-            llm = build_provider_agent_model(provider=provider, model=model, thinking=False)
+            authorize = text_authorization(db.access, turn.session_id, model, provider, turn_id=turn.turn_id,
+                                           owner=turn.owner, file_ids=turn.references)
+            llm = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize)
         result = await asyncio.to_thread(SCRIPT_SIMPLIFICATION.invoke, llm, inputs.model_dump(mode='json'))
         async with turn.sessions.begin() as db:
             await turn.require_active(db)
@@ -58,6 +61,7 @@ def laboratory_analysis_tools(turn):
                     ExperimentMessageDraft(role='task', task_id=receipt.task_id, content='原文精简',
                         payload={'turn_id': turn.turn_id, 'tool_call_id': call_id, 'modality': 'analysis'}),
                 ])
+                await db.flush()  # 受限短事务不自动刷新，发布前须取得消息时间戳。
                 await publish_analysis_task_message(db, receipt.task_id, turn.session_id, message=messages[0])
         return {**receipt.model_dump(mode='json'), 'operation': operation}
 

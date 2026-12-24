@@ -9,6 +9,7 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.db import Base
+from tests.support.tenant import business_sessions
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
 from app.models.studio_prompts_files_timeline import FileItem
 from app.services.studio.experiment_messages import read_experiment_messages
@@ -19,31 +20,35 @@ from app.services.task_queries import TaskQueries
 @pytest.mark.asyncio
 async def test_history_sources_are_batched_and_survive_deleted_targets():
     """槽位回跳到业务主体；共享资产不猜项目，来源删除也不丢失任务历史。"""
-    from app.models.studio import Project, Chapter, Actor, Character
+    from app.models.studio import Project, Chapter, Actor, Character, ActorImage, CharacterImage
     from app.services.directing.store import DirectingStore
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     try:
         async with sessions() as db:
             db.add(Project(id="p", name="项目", style="realistic"))
             db.add(Actor(id="a", name="演员", style="realistic"))
-            db.add(ExperimentSession(id="e", lab_type="image", title="实验"))
+            db.add(ExperimentSession(id="e", owner_user_id="admin", lab_type="image", title="实验"))
             await db.flush()
             db.add(Chapter(id="c", project_id="p", index=1, title="章节"))
             db.add(Character(id="r", project_id="p", name="角色", style="realistic"))
+            await db.flush()
+            db.add_all([ActorImage(id=1, actor_id="a", view_angle="FRONT"),
+                        CharacterImage(id=1, character_id="r", view_angle="FRONT")])
             await db.flush()
             sequence = await DirectingStore(db, "p").create_sequence(chapter_id="c", title="场次", position=0)
             service = TaskService(db)
             targets = [
                 ("directing_sequence", sequence.id, None), ("directing_sequence", sequence.id, None),
-                ("actor_image_slot", "slot", "a"), ("character_image_slot", "slot", "r"),
+                ("actor_image_slot", "1", "a"), ("character_image_slot", "1", "r"),
                 ("experiment_session", "e", None), ("consistency_check", "c", None),
-                ("script_optimization", "p", None), ("prop_info_analysis", "actor_image:a", None),
+                ("script_processing", "p", None), ("character_portrait_analysis", "actor_image:a", None),
             ]
             tasks = [await service.submit(kind="image_generation", target_type=kind, target_id=identity,
+                                          project_id=None if kind in {"experiment_session", "actor_image_slot", "character_portrait_analysis"} else "p",
                                           snapshot={"target_parent_id": parent}) for kind, identity, parent in targets]
             await db.commit()
             statements = []
@@ -55,7 +60,9 @@ async def test_history_sources_are_batched_and_survive_deleted_targets():
             event.listen(engine.sync_engine, "before_cursor_execute", record_sql)
             page = await TaskQueries(db).list(limit=20)
             event.remove(engine.sync_engine, "before_cursor_execute", record_sql)
-            assert len(statements) == 7  # 主表一次；场次、演员、角色、会话各一次；章节及项目各一次。
+            # 先按真实目标核权，再为可见页批量取导航。重复的两个场次任务不逐条查场次。
+            assert sum("FROM directing_sequences " in sql for sql in statements) == 2
+            assert len(statements) <= 19
             sources = {item.task_id: item.source for item in page.items}
             assert sources[tasks[0].id] == sources[tasks[1].id]
             assert sources[tasks[0].id].project_id == "p"
@@ -69,8 +76,7 @@ async def test_history_sources_are_batched_and_survive_deleted_targets():
             await db.delete(sequence)
             await db.commit()
             page = await TaskQueries(db).list(limit=20)
-            assert len(page.items) == len(tasks)
-            assert all(item.source is None for item in page.items if item.task_id in {tasks[0].id, tasks[1].id})
+            assert {item.task_id for item in page.items} == {t.id for t in tasks[2:]}
     finally:
         await engine.dispose()
 
@@ -81,9 +87,12 @@ async def test_history_cursor_does_not_skip_when_new_task_arrives():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     try:
         async with sessions() as db:
+            db.add(ExperimentSession(id="a", owner_user_id="admin", lab_type="text",
+                                     created_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(days=31)))
+            await db.flush()
             service, queries = TaskService(db), TaskQueries(db)
             tasks = [await service.submit(kind="text_chat", snapshot={"large_input": "x" * 10000},
                                           target_type="experiment_session", target_id="a") for _ in range(5)]
@@ -121,8 +130,9 @@ async def test_history_cursor_does_not_skip_when_new_task_arrives():
             event.listen(engine.sync_engine, "before_cursor_execute", record_sql)
             await queries.status(tasks[0].id)
             event.remove(engine.sync_engine, "before_cursor_execute", record_sql)
-            assert len(statements) == 1
-            assert "input_snapshot" not in statements[0] and "tasks.result" not in statements[0]
+            assert len(statements) == 2  # 目标授权与状态投影
+            assert all("tasks.result" not in sql for sql in statements)
+            assert "input_snapshot" not in statements[-1]
     finally:
         await engine.dispose()
 
@@ -133,7 +143,7 @@ async def test_failed_partial_output_and_message_status_are_derived():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     try:
         async with sessions() as db:
             service = TaskService(db)
@@ -142,7 +152,7 @@ async def test_failed_partial_output_and_message_status_are_derived():
             await service.claim(task.id, worker_id="worker")
             file = FileItem(id="file", name="image", type="image", storage_key="file.png")
             db.add(file)
-            db.add(ExperimentSession(id="session", lab_type="image"))
+            db.add(ExperimentSession(id="session", owner_user_id="admin", lab_type="image"))
             await db.flush()
             await service.add_output(task.id, ordinal=0, file_id=file.id)
             await service.finish(task.id, error_code="download_failed", error="second output unavailable")
@@ -185,7 +195,10 @@ async def test_task_api_reads_and_cancels_through_single_service():
     previous = app.dependency_overrides.get(get_db)
     app.dependency_overrides[get_db] = test_db
     try:
-        async with sessions() as db:
+        from app.core.identity import SingleUserIdentityProvider
+        from app.core.tenant_access import TenantAccess
+        access = TenantAccess(await SingleUserIdentityProvider().current(), engine)
+        async with access.session() as db:
             task = await TaskService(db).submit(kind="text_chat", snapshot={})
             await db.commit()
             task_id = task.id

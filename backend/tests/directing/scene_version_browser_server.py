@@ -30,7 +30,7 @@ async def prepare():
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     async with sessions.begin() as db:
-        db.add(Project(id=PROJECT_ID, name='画布验收', style='真人都市'))
+        db.add(Project(tenant_id="default", id=PROJECT_ID, name='画布验收', style='真人都市'))
         await db.flush()
         db.add(Chapter(id=CHAPTER_ID, project_id=PROJECT_ID, index=1,
                        title='旧信', raw_text='他把旧信放在桌上，她缓缓抬头。'))

@@ -7,7 +7,9 @@ from alembic import op
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.models.generation_canvas import CanvasCurrentOutput, CanvasRunNode, GenerationCanvas
-from app.services.generation_canvas.video_recovery import restore_video_outputs
+from app.models.generation_canvas import CanvasResultSet
+from app.models.studio import FileItem
+from app.schemas.generation_canvas import CanvasResolvedOutput
 
 revision = "54af873a1f02"
 down_revision = "a9d237cc18e1"
@@ -60,8 +62,47 @@ async def _restore_current_videos(connection: AsyncConnection) -> None:
             .where(CanvasRunNode.status == "succeeded", CanvasRunNode.result_set_id.is_not(None), ~published)
             .distinct().order_by(GenerationCanvas.id))
         for canvas_id, project_id in canvases:
-            await restore_video_outputs(db, canvas_id, project_id)
+            await _restore_video_outputs(db, canvas_id, project_id)
         await db.commit()
+
+
+async def _restore_video_outputs(db, canvas_id, project_id):
+    """与保存及新视频发布使用同一画布锁；仅填空位，重复执行返回零。"""
+    # 该修订早于租户字段，仅用当时已有列。不能经当前业务会话补造身份或受理新任务。
+    document = await db.scalar(sa.select(GenerationCanvas.document).where(
+        GenerationCanvas.id == canvas_id, GenerationCanvas.project_id == project_id).with_for_update())
+    missing = {card['id'] for card in document['cards'] if card['type'] == 'model.video'}
+    missing.difference_update(await db.scalars(sa.select(CanvasCurrentOutput.card_id).where(
+        CanvasCurrentOutput.canvas_id == canvas_id)))
+    if not missing:
+        return 0
+    # 每卡同一时刻最多运行一个节点。只排序轻量身份，避免 MySQL 排序大 JSON。
+    candidates = await db.execute(sa.select(CanvasRunNode.card_id, CanvasRunNode.result_set_id, CanvasRunNode.id)
+        .where(CanvasRunNode.canvas_id == canvas_id,
+            CanvasRunNode.card_id.in_(missing), CanvasRunNode.status == 'succeeded', CanvasRunNode.result_set_id.is_not(None))
+        .order_by(CanvasRunNode.execution_snapshot['admitted_cursor'].as_integer().desc()))
+    restored = 0
+    for card_id, result_id, node_id in candidates:
+        if card_id not in missing:
+            continue
+        result = await db.get(CanvasResultSet, result_id)
+        if not result or (result.canvas_id, result.card_id, result.node_id) != (canvas_id, card_id, node_id):
+            continue
+        if len(result.outputs) != 1:
+            continue
+        video = CanvasResolvedOutput.model_validate(result.outputs[0])
+        if not video.available or video.modality != 'video' or not video.file_id:
+            continue
+        if await db.scalar(sa.select(FileItem.id).where(
+            FileItem.id == video.file_id, FileItem.type == 'video', FileItem.deleted_at.is_(None),
+            FileItem.delete_requested_at.is_(None), FileItem.is_project_cover.is_(False),
+        )):
+            db.add(CanvasCurrentOutput(canvas_id=canvas_id, card_id=card_id, result_set_id=result_id))
+            missing.remove(card_id)
+            restored += 1
+    if restored:
+        await db.flush()
+    return restored
 
 
 def _duration_ranges(resolutions: tuple[str, ...]) -> dict[str, dict[str, int]]:

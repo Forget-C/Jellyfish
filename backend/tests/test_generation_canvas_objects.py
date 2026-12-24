@@ -159,7 +159,7 @@ async def test_named_descriptions_keep_identity_in_actual_image_request(runtime,
     from app.task_worker import TaskWorker
     await image_card(runtime, 1)
     for oid in ('alice', 'bob'):
-        key = 'references/' + oid
+        key = 'files/references/' + oid
         image_storage[key] = (oid.encode(), 'image/png', {})
         async with runtime.sessions.begin() as db:
             db.add(FileItem(id=oid, name=oid, type='image', storage_key=key, content_type='image/png'))

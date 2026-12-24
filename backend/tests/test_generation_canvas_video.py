@@ -329,7 +329,7 @@ async def test_switching_video_model_rechecks_first_frame_ratio(runtime, image_s
     assert original['model']['params']['ratio'] == '16:9'
     await runtime.client.post(runtime.url + f"/runs/{accepted['run_id']}/cancel")
     async with runtime.sessions.begin() as db:
-        db.add(Provider(id='kling', provider_key='kling', name='Kling', base_url='https://video.test', api_key='fixture'))
+        db.add(Provider(tenant_id='default', id='kling', provider_key='kling', name='Kling', base_url='https://video.test', api_key='fixture'))
         await db.flush()
         db.add(Model(id='replacement', name=kling_model, category='video', provider_id='kling'))
 
@@ -1409,7 +1409,9 @@ async def test_kling_canvas_reference_video_reaches_provider(runtime, image_stor
     accepted = await runtime.client.post(runtime.url + "/runs", json={"request_id": "clip-run", "preview_token": preview["preview_token"]})
     assert accepted.status_code == 200, accepted.text
     signed_url = "https://storage.test/ref.mp4?X-Amz-Expires=3600"
-    async def sign(*, key, content_type):
+    async def sign(*, key, content_type, membership, authorize, expected_hash):
+        assert membership.tenant_id == "default"
+        await authorize()
         assert image_storage[key][0] == original and content_type == "video/mp4"
         return signed_url
     monkeypatch.setattr("app.core.storage.prepare_provider_media_url", sign)
@@ -1489,7 +1491,9 @@ async def test_kling_canvas_adopts_upstream_video_results_only_on_user_choice(ru
     clips = {f"result-{index}": _kling_test_clip(tmp_path / f"{index}.mp4", color)
              for index, color in enumerate(("blue", "red", "green", "yellow"), 1)}
 
-    async def sign(*, key, content_type):
+    async def sign(*, key, content_type, membership, authorize, expected_hash):
+        assert membership.tenant_id == "default"
+        await authorize()
         assert content_type == "video/mp4"
         name, = [name for name, content in clips.items() if content == image_storage[key][0]]
         return f"https://storage.test/{name}.mp4?X-Amz-Expires=3600"

@@ -48,16 +48,16 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
         generation.params = {}
         if modality == 'video':
             (await db.get(Provider, runtime.provider_id)).provider_key = 'volcengine'
-        db.add(Provider(id='visual-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='visual-secret',
+        db.add(Provider(tenant_id='default', id='visual-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='visual-secret',
                         base_url='https://vision.test/compatible-mode/v1'))
         await db.flush()
         db.add(Model(id='visual-model', name='qwen3-vl-flash' if modality == 'video' else 'qwen3-vl-plus', provider_id='visual-provider', category='text'))
         db.add(Model(id='text-only', name='text-only', provider_id='visual-provider', category='text'))
         if with_reference:
-            db.add(FileItem(id='reference-image', name='coat.png', type='image', storage_key='coat-image', content_type='image/png'))
+            db.add(FileItem(tenant_id='default', id='reference-image', name='coat.png', type='image', storage_key='files/coat-image', content_type='image/png'))
             await db.flush()
             await upsert_file_usage(db, file_id='reference-image', project_id=runtime.project_id, chapter_id=None, usage_kind='upload')
-            image_storage['coat-image'] = (green, 'image/png', {})
+            image_storage['files/coat-image'] = (green, 'image/png', {})
 
     client, url = runtime.client, runtime.url
     document = runtime.document
@@ -296,7 +296,7 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
     if modality == 'video' and not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
         pytest.skip('ffmpeg and ffprobe required')
     async with runtime.sessions.begin() as db:
-        db.add(Provider(id='visual-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='secret',
+        db.add(Provider(tenant_id='default', id='visual-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='secret',
                         base_url='https://vision.test/compatible-mode/v1'))
         await db.flush()
         db.add(Model(id='vision', name='qwen3-vl-plus', provider_id='visual-provider', category='text'))

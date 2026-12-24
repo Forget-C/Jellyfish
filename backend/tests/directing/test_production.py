@@ -1,5 +1,7 @@
 """固定输入、六岗覆盖、幂等提交与候选交付的离线业务验证。"""
 
+from app.core.identity import SingleUserIdentityProvider
+from app.core.tenant_access import TenantAccess
 import pytest
 from sqlalchemy import func, select
 
@@ -12,12 +14,12 @@ from app.services.directing.production import ProductionService
 from app.services.generation.media_execution import deliver_media
 from app.services.task_service import TaskService
 from tests.directing.samples import design_sample, plan_sample
-from tests.directing.test_store import database, frozen
+from tests.directing.test_store import scoped_database as database, frozen
 
 
 async def prepare(db, design_payload=None, reference_origin=None):
     """明确拆为单镜试拍，供应商配置只供离线提交验证。"""
-    db.add(Provider(id="provider1", provider_key='openai', name="OpenAI", base_url="https://example.invalid/v1", api_key="test-only", status="active"))
+    db.add(Provider(tenant_id="default", id="provider1", provider_key='openai', name="OpenAI", base_url="https://example.invalid/v1", api_key="test-only", status="active"))
     await db.flush()
     db.add(Model(id="model1", name="sora-test", category="video", provider_id="provider1", params={}))
     await db.flush()
@@ -49,7 +51,7 @@ async def test_apply_review_retries_return_original_revision_and_keep_decisions(
             service, sequence_id, _, _, review_id = await prepare(db)
             packet = (await service.read_revision(review_id)).content.model_dump(mode="json")
             packet["rows"][0]["verdict"] = "revise"
-            db.add(Task(id="check1", kind="directing_review", status="succeeded", project_id="p1",
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id="check1", kind="directing_review", status="succeeded", project_id="p1",
                         target_type="directing_sequence", target_id=sequence_id,
                         input_snapshot={"run_args": {"packet": packet}}, result=packet))
             await db.flush()
@@ -77,7 +79,7 @@ async def test_apply_review_rolls_back_failed_confirmation_and_rejects_wrong_sco
         async with sessions.begin() as db:
             service, sequence_id, _, _, review_id = await prepare(db)
             packet = (await service.read_revision(review_id)).content.model_dump(mode="json")
-            db.add(Task(id="check1", kind="directing_review", status="succeeded", project_id="p1", target_id=sequence_id,
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id="check1", kind="directing_review", status="succeeded", project_id="p1", target_id=sequence_id,
                         input_snapshot={"run_args": {"packet": packet}}, result=packet))
             await db.flush()
             confirm = service.confirm_revision
@@ -352,7 +354,7 @@ async def test_grouped_references_reach_provider_and_keep_history(tmp_path, monk
         parameters, target_type, target_id, inputs = split_snapshot(snapshot)
         task = Task(kind="video_generation", target_type=target_type, target_id=target_id, input_snapshot={**parameters, "model_name": "viduq2"})
         restored = restore_snapshot(task, [(TaskInput(role_path=role, ordinal=ordinal, file_id=file_id), files[file_id]) for role, ordinal, file_id in reversed(inputs)])
-        result = await build_media_input(task, restored, files)
+        result = await build_media_input(task, restored, files, access=TenantAccess(await SingleUserIdentityProvider().current()))
         assert len(result.subject_references) == 1
         assert len(result.subject_references[0].images) == 2
         assert result.subject_references[0].images[0] != result.subject_references[0].images[1]

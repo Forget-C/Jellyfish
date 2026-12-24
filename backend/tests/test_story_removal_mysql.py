@@ -96,3 +96,36 @@ async def test_suspended_relation_still_requires_resolution(studio):
     assert plan['relations'] == [edge] and plan['blockers']
     command = dict(**target, request_id=str(uuid4()), basis=plan['basis'])
     assert (await client.post(removal, json=command)).status_code == 409
+
+
+async def test_removal_requires_delete_at_preview_and_commit(studio, monkeypatch):
+    """独立移除与关系修订分开授权，变更凭据不能替代当前资格。"""
+    from app.api.permissions import get_permission_policy
+    from app.main import app
+
+    client, _ = studio
+    path, seed = await setup_relation(client)
+    people = path.replace('story-relations', 'story-identities')
+    removal = people + '/remove'
+    target = dict(identity_id=seed['target_id'])
+
+    class Policy:
+        actions = {'read', 'update'}
+
+        async def allows(self, principal, action, resource):
+            return resource.kind == 'story' and action in self.actions
+
+    policy = Policy()
+    monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: policy)
+    assert (await client.post(removal + '/preview', json=target)).status_code == 403
+    policy.actions = {'read', 'delete'}
+    preview = await post(client, removal + '/preview', **target)
+    command = dict(**target, request_id=str(uuid4()), basis=preview['basis'])
+    policy.actions = {'read', 'update'}
+    assert (await client.post(removal, json=command)).status_code == 403
+    assert len((await client.get(people)).json()['data']['items']) == 2
+    policy.actions = {'read', 'delete'}
+    await post(client, removal, **command)
+    policy.actions = {'read'}
+    assert (await client.post(removal, json=command)).status_code == 403
+    assert [item['id'] for item in (await client.get(people)).json()['data']['items']] == [seed['source_id']]

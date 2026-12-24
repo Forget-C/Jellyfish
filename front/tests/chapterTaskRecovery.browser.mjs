@@ -3,8 +3,8 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 const candidate = '门后是空荡荡的走廊。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 'chapter-tasks-', port: 16131, apiPort: 17131,
-  env: { CANVAS_TEST_SOURCE_USAGE: JSON.stringify({ input_tokens: 177, output_tokens: 23,
+  prefix: 'chapter-tasks-', port: 19664, apiPort: 18664,
+  env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_SOURCE_USAGE: JSON.stringify({ input_tokens: 177, output_tokens: 23,
     total_tokens: 200, input_token_details: { cache_read: 15 } }), CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
     idea: { candidate },
     check: { has_issues: true, issues: [{ excerpt: '林渡推开门。', issue_type: 'fact', classification: 'contradiction', description: '门锁未开', suggestion: '先开锁' }] },
@@ -171,6 +171,28 @@ try {
   await revisit(first)
   await page.getByText('指定任务的候选稿').waitFor()
   assert.equal(await field('章节原文').inputValue(), body)
+  // 同名新稿不能接收另一人的任务链接，也不能作为无权目标的回退定位。
+  const originalLink = page.url()
+  await send(controls, { subject: ['default', 'other'] })
+  await page.goto(list)
+  await button(/新建章节/).click()
+  await field('章节名称').fill('夜归')
+  await raw.fill('另一人的夜归')
+  await page.getByText(/已暂存到本浏览器/).waitFor()
+  assert.equal((await page.request.get(api + '/api/v1/film/tasks/' + first + '/result')).status(), 404)
+  await page.goto(originalLink)
+  await page.getByText('任务不可用或不属于当前稿，请返回章节列表').waitFor()
+  assert.equal(await raw.count(), 0)
+  await button('返回章节列表').click()
+  await raw.waitFor({ state: 'hidden' })
+  await button(/新建章节/).click()
+  await button('续写 · 夜归').click()
+  assert.equal(await raw.inputValue(), '另一人的夜归')
+  assert.equal(await field('候选稿').count(), 0)
+  await send(controls, { subject: ['default', 'admin'] })
+  await page.goto(originalLink)
+  await page.getByText('指定任务的候选稿').waitFor()
+  assert.equal(await raw.inputValue(), body)
   await send(controls, { pause_worker: true })
   const { task_id: queued } = await send(api + '/api/v1/text/simplification/tasks', {
     project_id: 'canvas-project', draft_id: draft, request_id: crypto.randomUUID(), script_text: body,
@@ -278,6 +300,18 @@ try {
   await revisit(failed)
   assert.equal(await field('章节原文').inputValue(), other)
   await page.getByText('候选稿生成失败', { exact: true }).first().waitFor({ timeout: 3000 })
+  assert.equal((await send(controls)).source_calls.length, 8)
+  const deepLink = page.url()
+  const alternate = await device()
+  await alternate.goto(deepLink)
+  await alternate.getByText('本机没有这份新建稿，请在原设备核对').waitFor()
+  assert.equal(await alternate.getByRole('textbox', { name: '章节原文' }).count(), 0)
+  await button('放弃草稿').click()
+  await button('放弃修改并继续').click()
+  await field('章节原文').waitFor({ state: 'hidden' })
+  await page.goto(deepLink)
+  await page.getByText('本机已放弃这份新建稿').waitFor()
+  assert.equal(await field('章节原文').count(), 0)
   assert.equal((await send(controls)).source_calls.length, 8)
   for (const target of [{ draft_id: draft }, { project_id: 'canvas-project' },
     { project_id: 'canvas-project', draft_id: draft, chapter_id: chapter.id }]) {

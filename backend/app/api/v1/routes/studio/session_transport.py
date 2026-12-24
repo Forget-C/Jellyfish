@@ -5,11 +5,13 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.exceptions import RequestValidationError
 from pydantic import SkipValidation, ValidationError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.generation import GenerationSubmitRequest
-from app.dependencies import get_db
-from app.models.experiment_sessions import ExperimentSession
+from app.api.tenant import get_tenant_db
+from app.services.studio.experiment_access import require_experiment
+from app.services.generation_canvas.store import CanvasStore
+from app.services.studio.project_access import require_project
 from app.models.generation_canvas import GenerationCanvas
 from app.schemas.chat import ChatEvent, ChatSessionKind, ChatSessionSnapshot, ChatTurnReceipt
 from app.schemas.canvas_assistant import CanvasAssistantMessage, CanvasAssistantQuestionAnswer
@@ -19,6 +21,8 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.schemas.studio.lab_chat import ArtifactAnswer, LabChatCommand
 from app.schemas.studio.text_lab import TextLabRunRequest
 from app.services.chat import commands
+from app.services.event_access import event_reader
+from app.services.task_queries import TaskQueries
 from app.services.chat.snapshots import session_snapshot
 from app.services.chat.stream import session_event_stream
 from app.services.directing.storyboard_dialogue import storyboard_event_page, storyboard_session
@@ -27,7 +31,7 @@ from app.services.studio.media_trials import media_event_page
 from app.services.studio.session_events import session_event_page
 
 router = APIRouter()
-Database = Annotated[AsyncSession, Depends(get_db, scope='function')]
+Database = Annotated[AsyncSession, Depends(get_tenant_db, scope='function')]
 Answer = SkipValidation[CanvasAssistantQuestionAnswer | ArtifactAnswer | StoryboardAnswer]
 Command = SkipValidation[CanvasAssistantMessage | LabChatCommand | TextLabRunRequest | GenerationSubmitRequest]
 
@@ -36,24 +40,22 @@ class SessionEventStream(StreamingResponse):
     media_type = 'text/event-stream'
 
 
-async def session_owner(db, session_id):
-    """Resolve the persisted session and the canvas project, if any."""
-    experiment = await db.get(ExperimentSession, session_id)
-    if experiment:
-        return experiment.lab_type, None
-    canvas = await db.get(GenerationCanvas, session_id)
-    if canvas:
-        return 'canvas', canvas.project_id
-    raise HTTPException(404, 'Chat session not found')
-
-
-async def typed_session_owner(db, kind, session_id):
+async def typed_session_owner(db, kind, session_id, action='read'):
+    """按会话类型定位真实目标，画布助手继承原项目与私人画布访问范围。"""
+    if kind == 'canvas':
+        canvas = await db.get(GenerationCanvas, session_id)
+        if not canvas or canvas.id != session_id:
+            raise HTTPException(404, 'Chat session not found')
+        await CanvasStore(db, canvas.project_id).get(session_id)
+        if canvas.project_id:
+            await require_project(db, canvas.project_id, action)
+        return kind, canvas.project_id
     if kind == 'storyboard':
+        if action == 'read':
+            await TaskQueries(db).event_head(session_id)
         return kind, (await storyboard_session(db, session_id)).project_id
-    owner = await session_owner(db, session_id)
-    if owner[0] != kind:
-        raise HTTPException(404, 'Chat session not found')
-    return owner
+    await require_experiment(db, session_id, kind)
+    return kind, None
 
 
 def command_for(schema, data):
@@ -75,7 +77,7 @@ async def send_bound_turn(kind: ChatSessionKind, session_id: str, body: Command,
                           db: Database, idempotency_key: InteractionRequestHeader = None,
                           conversation_generation: ConversationGenerationHeader = 0):
     """Admit a turn in the session identified by the path."""
-    owner = await typed_session_owner(db, kind, session_id)
+    owner = await typed_session_owner(db, kind, session_id, 'execute')
     kind, _ = owner
     if kind == 'storyboard':
         raise HTTPException(405, 'Storyboard sessions only accept answers to task questions')
@@ -107,10 +109,11 @@ async def bound_media_receipt(kind: ChatSessionKind, session_id: str, db: Databa
 
 @router.post('/{kind}/{session_id}/turns/{turn_id}/answer', operation_id='chat_bound_answer',
              response_model=ApiResponse[ChatTurnReceipt], status_code=202)
-async def answer_bound_turn(kind: ChatSessionKind, session_id: str, turn_id: str, body: Answer, db: Database,
+async def answer_bound_turn(kind: ChatSessionKind, session_id: str, turn_id: str, body: Answer,
+                            db: Database,
                             conversation_generation: ConversationGenerationHeader = 0):
     """Admit an answer to a question in the bound session."""
-    owner = await typed_session_owner(db, kind, session_id)
+    owner = await typed_session_owner(db, kind, session_id, 'execute')
     kind, _ = owner
     schema = {'canvas': CanvasAssistantQuestionAnswer, 'chat': ArtifactAnswer, 'storyboard': StoryboardAnswer}.get(kind)
     if schema is None:
@@ -128,11 +131,13 @@ async def subscribe_bound(kind: ChatSessionKind, session_id: str, db: Database,
     owner = await typed_session_owner(db, kind, session_id)
     cursor = max(after, last_event_id)
     kind, project = owner
-    sessions = async_sessionmaker(db.bind, expire_on_commit=False)
+    access = db.access
     await db.rollback()  # Release the lookup connection before opening a page reader.
 
     async def read_page(cursor):
-        async with sessions() as reader:
+        async with event_reader(access) as reader:
+            if await typed_session_owner(reader, kind, session_id) != owner:
+                raise HTTPException(404, 'Chat session not found')
             if kind == 'storyboard':
                 return await storyboard_event_page(reader, session_id, cursor)
             if kind == 'canvas':
@@ -159,7 +164,7 @@ async def bound_snapshot(kind: ChatSessionKind, session_id: str, db: Database, r
 async def compact_bound_session(kind: ChatSessionKind, session_id: str, db: Database,
                                 conversation_generation: ConversationGenerationHeader = 0):
     """Summarize older model history and report whether compaction changed it."""
-    owner = await typed_session_owner(db, kind, session_id)
+    owner = await typed_session_owner(db, kind, session_id, 'execute')
     return success_response(await commands.compact(db, session_id, owner, conversation_generation))
 
 
@@ -167,5 +172,5 @@ async def compact_bound_session(kind: ChatSessionKind, session_id: str, db: Data
 async def reset_bound_session(kind: ChatSessionKind, session_id: str, db: Database,
                               conversation_generation: ConversationGenerationHeader = 0):
     """Permanently replace the observed conversation at its bound session address."""
-    owner = await typed_session_owner(db, kind, session_id)
+    owner = await typed_session_owner(db, kind, session_id, 'update')
     return success_response(await commands.reset(db, session_id, owner, conversation_generation))

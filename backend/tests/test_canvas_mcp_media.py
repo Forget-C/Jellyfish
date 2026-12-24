@@ -151,3 +151,27 @@ async def test_mcp_reuses_generated_first_frame_across_free_canvases(runtime, ge
         assert requests[0]['content'] == [
             {'type': 'image_url', 'role': 'first_frame', 'image_url': {'url': 'data:image/png;base64,' + encoded}},
         ]
+
+        # 原图在下一次受理后成为项目私有。领取执行不能沿用受理时判断。
+        again = await invoke(mcp, 'canvas_precheck', canvas_ref=ref, command={'card_id': 'video'})
+        queued = await invoke(mcp, 'canvas_submit_run', canvas_ref=ref, command={
+            'request_id': 'render-before-removal', 'preview_token': again['preview_token'],
+        })
+        entities = '/api/v1/studio/entities/character'
+        created = await http.post(entities, json={'id': 'role', 'project_id': runtime.project_id, 'name': '角色'})
+        assert created.status_code == 201, created.text
+        added = await http.post(entities + '/role/images', json={'file_id': image['file_id'], 'view_angle': 'FRONT'})
+        assert added.status_code == 201, added.text
+        assert (await mcp.call_tool('canvas_read', {'canvas_ref': ref})).isError
+        assert (await http.get(image['preview_path'])).status_code == 404
+        requests.clear()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(supplier)) as provider:
+            worker = TaskWorker(runtime.sessions, client=provider)
+            try:
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+            finally:
+                worker.text_pool.shutdown(wait=False)
+        assert not requests
+        current = await runtime.client.get(f"/api/v1/film/tasks/{queued['task_ids'][0]}/result")
+        assert current.json()['data']['status'] == 'failed'

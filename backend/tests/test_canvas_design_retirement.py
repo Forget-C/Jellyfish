@@ -21,12 +21,11 @@ from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 
 async def migrate(sessions):
-    def run(db):
-        connection = db.connection()
+    def run(connection):
         with Operations.context(MigrationContext.configure(connection)):
             for script in ['c8a7d2264f23_retire_designs.py', '11e1045dec38_manual_canvas_acceptance.py']:
                 runpy.run_path(str(Path(__file__).parents[1] / 'alembic/versions' / script))['upgrade']()
-    async with sessions.begin() as db:
+    async with sessions.kw["bind"].begin() as db:
         await db.run_sync(run)
 
 
@@ -78,7 +77,7 @@ async def inject(sessions, doc):
 async def test_upgrade_preserves_real_request_and_rejects_reintroduction(runtime, monkeypatch):
     await inject(runtime.sessions, runtime.document)
     async with runtime.sessions.begin() as db:
-        db.add(Task(id='busy', kind='canvas_check', status='queued', input_snapshot={'canvas_id': runtime.canvas_id}))
+        db.add(Task(initiator_user_id="admin", tenant_id="default", id='busy', kind='canvas_check', status='queued', input_snapshot={'canvas_id': runtime.canvas_id}))
     with pytest.raises(RuntimeError, match='busy'):
         await migrate(runtime.sessions)
     async with runtime.sessions.begin() as db:

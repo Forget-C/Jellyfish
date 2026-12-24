@@ -21,6 +21,7 @@ from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider, Pro
 from app.models.studio_prompts_files_timeline import FileItem
 from app.models.types import FileType
 from app.services.studio.entity_specs import entity_spec
+from app.services.studio.file_access import file_condition
 
 
 def _iter_media(media: ImageMediaInput | VideoMediaInput | None) -> list[MediaReference]:
@@ -59,6 +60,17 @@ class GenerationEntityGate:
             from app.services.studio.resource_references import validate_resource_references
             await validate_resource_references(db, command.target.asset_type, asset.project_id,
                 [ref.model_dump(exclude_none=True) for ref in references])
+        elif command.target.kind == GenerationTargetKind.asset_image_slot and command.request.media:
+            # 未提供带来源的对象参考时，裸图片编号也必须符合实际目标项目。
+            from app.services.studio.asset_access import require_asset_image
+            asset = await db.get(entity_spec(command.target.asset_type).model, command.target.entity_id)
+            for reference in _iter_media(command.request.media):
+                await require_asset_image(db, asset.project_id, reference.file_id)
+        elif command.target.kind == GenerationTargetKind.experiment_session and command.request.media:
+            ids = {ref.file_id for ref in _iter_media(command.request.media)}
+            visible = await db.scalars(select(FileItem.id).where(FileItem.id.in_(ids), await file_condition(db)))
+            if set(visible) != ids:
+                raise HTTPException(404, "file_not_found")
         frozen = None
         if command.target.kind == GenerationTargetKind.canvas_node:
             from app.models.generation_canvas import CanvasRunNode
@@ -102,7 +114,7 @@ class GenerationEntityGate:
 
     async def _default_model_id(self, db: AsyncSession, modality: GenerationModality) -> str | None:
         """按模态读取唯一默认模型；不存在时由统一错误语义处理。"""
-        settings = await db.get(ModelSettings, 1)
+        settings = await db.scalar(select(ModelSettings))
         if settings is None:
             return None
         return {
@@ -156,7 +168,7 @@ class GenerationEntityGate:
                 row = await db.get(spec.image_model, int(target.slot_id))
                 previous = await db.scalar(select(Task.id).where(
                     Task.target_type == f"{target.asset_type}_image_slot",
-                    Task.target_id == str(target.slot_id),
+                    Task.target_id == str(target.slot_id), Task.target_removed.is_(False),
                 ).limit(1))
                 if row.file_id or previous is not None:
                     raise HTTPException(409, "每次生成必须使用新的空图片记录")
@@ -174,7 +186,11 @@ class GenerationEntityGate:
         except ValueError:
             return False
         spec = entity_spec(asset_type)
-        await db.get(spec.model, entity_id, with_for_update=True)
+        asset = await db.get(spec.model, entity_id, with_for_update=True)
+        if asset is None or asset.id != entity_id:
+            return False
+        from app.services.studio.asset_access import require_asset_scope
+        await require_asset_scope(db, asset.project_id, "execute")
         row = await db.get(spec.image_model, numeric_id)
         return row is not None and getattr(row, spec.id_field) == entity_id
 

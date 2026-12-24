@@ -90,7 +90,7 @@ async def test_mcp_rejects_ineligible_image_without_creating_asset(runtime, gene
         unscoped_id = unscoped.json()['data']['id']
         path = '/api/v1/studio/entities/prop'
         assert (await web.post(path, json={'id': 'legacy', 'name': 'Legacy prop'})).status_code == 201
-        assert (await web.post(f'{path}/legacy/images', json={'file_id': private_id, 'view_angle': 'BACK'})).status_code == 201
+        assert (await web.post(f'{path}/legacy/images', json={'file_id': private_id, 'view_angle': 'BACK'})).status_code == 403
         accepted = {'file_id': generated, 'canvas_ref': ref, 'view_angle': 'FRONT'}
         command = {'id': 'new-prop', 'kind': 'prop', 'name': 'New prop'}
         for rejected in (

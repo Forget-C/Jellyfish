@@ -41,8 +41,11 @@ def test_v110_database_upgrades_to_final_schema(tmp_path):
                 "VALUES ('existing', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'test', 'Old task', 'queued', 'queued', 'direct', '{}')"
             )
             db.exec_driver_sql("INSERT INTO model_settings (id, api_timeout, log_level) VALUES (1, 45, 'info')")
-        run("app.scripts.migrate_database")
+        run("app.scripts.migrate_database", "--confirm-single-user")
+        run("app.scripts.seed_system_data")
+        run("app.scripts.seed_system_data")
         with engine.connect() as db:
+            assert db.exec_driver_sql("SELECT tenant_id, api_timeout FROM model_settings").one() == ("default", 45)
             assert db.exec_driver_sql("SELECT version_num FROM alembic_version").scalars().all() == [head]
             assert db.exec_driver_sql(
                 "SELECT title, event_cursor, public_text_field, storyboard_interaction FROM tasks WHERE id='existing'"
@@ -102,11 +105,15 @@ def test_empty_database_is_migrated_and_seeded_without_replacing_user_data(tmp_p
             assert connection.exec_driver_sql(
                 "SELECT id, api_timeout, log_level FROM model_settings"
             ).all() == [(1, 30, "info")]
+            assert connection.exec_driver_sql("SELECT tenant_id FROM model_settings").scalar_one() == "default"
+            assert connection.exec_driver_sql(
+                "SELECT tenant_id, count(*) FROM prompt_templates GROUP BY tenant_id"
+            ).all() == [("default", 4)]
             connection.exec_driver_sql("UPDATE model_settings SET api_timeout = 45 WHERE id = 1")
             connection.exec_driver_sql(
                 "INSERT INTO prompt_templates "
-                "(id, name, category, preview, content, variables, variable_defaults, created_at, updated_at, is_system, is_default, version) "
-                "VALUES ('user-template', 'User template', 'actor_image', '', 'Custom content', '[]', '{}', "
+                "(tenant_id, id, name, category, preview, content, variables, variable_defaults, created_at, updated_at, is_system, is_default, version) "
+                "VALUES ('default', 'user-template', 'User template', 'actor_image', '', 'Custom content', '[]', '{}', "
                 "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0, 1)"
             )
 
@@ -146,5 +153,13 @@ def test_reseed_preserves_system_template_selection_and_version(tmp_path):
             assert db.exec_driver_sql(
                 "SELECT is_default, version FROM prompt_templates WHERE id='system_actor_image'"
             ).one() == (0, 3)
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE prompt_templates SET is_system=0 WHERE id='system_actor_image'")
+        attempt = subprocess.run(
+            [sys.executable, "-m", "app.scripts.seed_system_data"], cwd=BACKEND, env=env,
+            check=False, capture_output=True, text=True,
+        )
+        assert attempt.returncode != 0
+        assert "reserved template conflict: system_actor_image" in attempt.stderr
     finally:
         engine.dispose()

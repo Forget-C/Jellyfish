@@ -60,6 +60,7 @@ class Scene(StructuredAssetMixin, Base, TimestampMixin):
     """场景表。"""
 
     __tablename__ = "scenes"
+    tenant_id: Mapped[str] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="ID")
     name: Mapped[str] = mapped_column(String(255), nullable=False, comment="名称")
@@ -100,7 +101,7 @@ class Scene(StructuredAssetMixin, Base, TimestampMixin):
 
     __table_args__ = (
         Index("ix_scenes_name", "name"),
-        UniqueConstraint("name_scope", "name", name="uq_scenes_scope_name"),
+        UniqueConstraint("tenant_id", "name_scope", "name", name="uq_scenes_scope_name"),
     )
 
 
@@ -108,6 +109,7 @@ class Prop(StructuredAssetMixin, Base, TimestampMixin):
     """道具档案。"""
 
     __tablename__ = "props"
+    tenant_id: Mapped[str] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="ID")
     name: Mapped[str] = mapped_column(String(255), nullable=False, comment="名称")
@@ -148,7 +150,7 @@ class Prop(StructuredAssetMixin, Base, TimestampMixin):
 
     __table_args__ = (
         Index("ix_props_name", "name"),
-        UniqueConstraint("name_scope", "name", name="uq_props_scope_name"),
+        UniqueConstraint("tenant_id", "name_scope", "name", name="uq_props_scope_name"),
     )
 
 
@@ -156,6 +158,7 @@ class Costume(StructuredAssetMixin, Base, TimestampMixin):
     """服装档案。"""
 
     __tablename__ = "costumes"
+    tenant_id: Mapped[str] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="ID")
     name: Mapped[str] = mapped_column(String(255), nullable=False, comment="名称")
@@ -196,7 +199,7 @@ class Costume(StructuredAssetMixin, Base, TimestampMixin):
 
     __table_args__ = (
         Index("ix_costumes_name", "name"),
-        UniqueConstraint("name_scope", "name", name="uq_costumes_scope_name"),
+        UniqueConstraint("tenant_id", "name_scope", "name", name="uq_costumes_scope_name"),
     )
 
 
@@ -209,6 +212,7 @@ class Actor(StructuredAssetMixin, Base, TimestampMixin):
     """
 
     __tablename__ = "actors"
+    tenant_id: Mapped[str] = mapped_column(String(64))
 
     @hybrid_property
     def source_character_id(self) -> str | None:
@@ -261,7 +265,7 @@ class Actor(StructuredAssetMixin, Base, TimestampMixin):
 
     __table_args__ = (
         Index("ix_actors_name", "name"),
-        UniqueConstraint("name_scope", "name", name="uq_actors_scope_name"),
+        UniqueConstraint("tenant_id", "name_scope", "name", name="uq_actors_scope_name"),
     )
 
 

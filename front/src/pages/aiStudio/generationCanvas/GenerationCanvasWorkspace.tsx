@@ -1,3 +1,4 @@
+import { useCurrentUser } from '../../../store/useCurrentUser'
 import type { AssistantLayoutEditor, AssistantLayoutOutcome } from './assistantLayoutEditor'
 import { useUiText } from '../../../uiText'
 import { type AskCheckRepair, CheckRepairContext, PromptBasisAnalysisContext, PromptDraftContext, PromptEditingContext, PromptEditingActiveContext } from './PromptEditingContext'
@@ -98,7 +99,14 @@ interface GenerationCanvasWorkspaceProps {
 }
 
 /** 按项目与画布身份承载编辑、保存和执行。宿主提供导航和画布管理。 */
-export function GenerationCanvasWorkspace({
+export function GenerationCanvasWorkspace(props: GenerationCanvasWorkspaceProps) {
+  const { user, label, failed, retry } = useCurrentUser()
+  const uiText = useUiText()
+  if (!user) return <Alert message={label} action={failed && <Button onClick={retry}>{uiText("重试")}</Button>} />
+  return <OwnedCanvasWorkspace key={JSON.stringify([user.tenant_id, user.user_id])} {...props} />
+}
+
+function OwnedCanvasWorkspace({
   freeDraft, sceneSave, renderFeedback, chapterId, projectId, canvasId, back, renderCanvasManagement, renderSceneActions, renderModelCardAction, renderModelCardMenu, modelCardSources, onCanvasRead, hostError, hostErrorAction,
   targetRun, targetNode, targetCheck: checkCardId, targetReport: checkReportId, onCloseRunHistory, layoutPolicy,
 }: GenerationCanvasWorkspaceProps) {
@@ -170,7 +178,7 @@ export function GenerationCanvasWorkspace({
     }
   }, [canvasId, current?.id, checkCardId, checkReportId, liveCheck])
   const uncreated = current?.revision === -1
-  const runtime = useGenerationCanvasRuntime(projectId, (!current || uncreated) ? null : canvasId, save, ownership.canEdit, current?.revision)
+  const runtime = useGenerationCanvasRuntime(projectId, (!current || uncreated) ? null : canvasId, save, ownership.canEdit, current?.revision, editor.takeover)
   const publication = useMemo(() => JSON.stringify([
     Object.entries(runtime.snapshot.current_outputs).flatMap(([cardId, outputs]) =>
       outputs.filter(output => output.file_id).map(output => [cardId, output.file_id, output.available])),
@@ -193,7 +201,9 @@ export function GenerationCanvasWorkspace({
 
   const frameDisabled = !ownership.editable || !!editor.recovery || editor.conflict || editor.initialApplying
   const pendingRecovery = editor.recovery?.pending
-  const assistantApprovalRecovery = pendingRecovery?.assistantConfirmationText && pendingRecovery.assistantProposalId &&
+  const [recoveryHidden, setRecoveryHidden] = useState(false)
+  useEffect(() => setRecoveryHidden(false), [editor.recovery, editor.conflict, ownership.editable])
+  const assistantApprovalRecovery = ownership.editable && !editor.unconfirmed && pendingRecovery?.assistantConfirmationText && pendingRecovery.assistantProposalId &&
     pendingRecovery.assistantDecisionId
     ? { sourceId: pendingRecovery.assistantProposalId, submissionId: pendingRecovery.assistantDecisionId } : undefined
   const retainedCopies = useRef(new Map<string, TextContentCard | ImageContentCard | VideoContentCard>())
@@ -288,29 +298,46 @@ export function GenerationCanvasWorkspace({
             </>
             return <>
               {renderCanvasManagement ? renderCanvasManagement(management, focusMenu, records) : records}
-              {!uncreated && <span role="status" aria-label={uiText("运行连接")}>{runtime.connection === 'connected' ? uiText("运行事件已连接") : runtime.connection === 'connecting' ? uiText("正在连接运行事件") : uiText("运行连接恢复中，保留已接收内容")}</span>}
+              {!uncreated && <span role="status" aria-label={uiText("运行连接")}>{runtime.connection === 'denied' ? uiText("无法继续读取运行事件，请重新打开画布") : runtime.connection === 'connected' ? uiText("运行事件已连接") : runtime.connection === 'connecting' ? uiText("正在连接运行事件") : uiText("运行连接恢复中，保留已接收内容")}</span>}
             </>
           }}
         </CanvasToolbarMenu>
       </div>
     </header>
     <div className="generation-feedback">
-    {(hostError || editor.error) && <Alert type="error" showIcon message={hostError || editor.error} action={hostErrorAction} />}
+    {(hostError || (!editor.recovery && editor.error)) && <Alert type="error" showIcon message={hostError || editor.error} action={hostErrorAction} />}
     {renderFeedback?.(current)}
     {editor.storageError && <Alert type="warning" message={editor.storageError} />}
-    {canvasId && !ownership.editable && <Alert type="warning" message={ownership.message || (ownership.state === 'unsupported' ? uiText("浏览器不支持编辑所有权保护，当前只读") : uiText("此画布当前只读"))} action={<Space><Button onClick={ownership.takeEditing}>{uiText("取得编辑权")}</Button>{ownership.state === 'choice' && <><Button onClick={() => ownership.chooseHandoff('save')}>{uiText("保存后交接")}</Button><Button onClick={() => ownership.chooseHandoff('discard')}>{uiText("放弃后交接")}</Button></>}</Space>} />}
+    {canvasId && !ownership.editable && <Alert type="warning" message={ownership.message || (ownership.state === 'unsupported' ? uiText("浏览器不支持编辑所有权保护，当前只读") : uiText("此画布当前只读"))} action={!ownership.readOnly && <Space><Button onClick={ownership.takeEditing}>{uiText("取得编辑权")}</Button>{ownership.state === 'choice' && <><Button onClick={() => ownership.chooseHandoff('save')}>{uiText("保存后交接")}</Button><Button onClick={() => ownership.chooseHandoff('discard')}>{uiText("放弃后交接")}</Button></>}</Space>} />}
 
+      {ownership.editable && runtime.pending && runtime.unconfirmed && <Alert type="warning" message={uiText("尚未查到运行回执。再次提交可能首次开始生成并计费。")}
+        action={<Button disabled={!ownership.editable || runtime.submitting} onClick={() => void runtime.submit(true)}>{uiText("确认提交原运行请求")}</Button>} />}
       {runtime.error && <Alert type="error" message={runtime.error} />}
       {staleIssue && <Alert type="warning" message={uiText(staleIssue.message)}
         action={(staleCard || staleRunCard) && <Space wrap>
           {staleCard && typeof staleIssue.target.capability === 'string' && <Button onClick={() => setInspectTarget({ cardId: staleCard.id, diagnostic: staleIssue.target, serial: Date.now() })}>{uiText("定位问题")}</Button>}
           {staleRunCard && <Button disabled={!ownership.editable || !!runtime.checking || !!runtime.pending || runtime.storageBlocked || !!editor.recovery || editor.conflict || runtime.busyCards.has(staleRunCard.id) || !!promptEditors.size} onClick={() => void runtime.precheck(staleRunCard.id)}>{uiText("重新预检")}</Button>}
         </Space>} />}
-      {runtime.pending && !(previewOpen && runtime.preview) && <Alert type="warning" message={uiText("运行请求结果待核实；将使用原请求身份取得回执")} action={<Button loading={runtime.submitting} disabled={!ownership.editable} onClick={() => void runtime.submit()}>{uiText("核实运行请求")}</Button>} />}
+      {runtime.pending && !(previewOpen && runtime.preview) && <Alert type="warning" message={uiText("运行请求结果待核实；将使用原请求身份取得回执")} action={<Button loading={runtime.submitting} onClick={() => void runtime.submit()}>{uiText("核实运行请求")}</Button>} />}
+      {!ownership.editable && runtime.checkedReceipt !== undefined && <Alert type="info"
+        message={runtime.checkedReceipt ? uiText("已查到运行回执。") : uiText("尚未查到运行回执。")} />}
+      {recoveryHidden && <Button onClick={() => setRecoveryHidden(false)}>{uiText("核对画布内容")}</Button>}
     </div>
-      <WorkbenchModal title={uiText("核对画布内容")} open={(!!editor.recovery && !assistantApprovalRecovery) || editor.conflict} closable={false} footer={null}>
-    {editor.recovery && <Alert type="warning" message={uiText("发现本地未保存内容；恢复前将核实服务器及未明请求")} action={<Space><Button onClick={editor.restore} disabled={!ownership.editable || saving}>{uiText("恢复本地内容")}</Button><Button onClick={() => editor.reload()} disabled={!ownership.editable || saving}>{uiText("使用服务器内容")}</Button></Space>} />}
-    {editor.conflict && <Alert type="warning" message={uiText("修订冲突，本地内容已保留。核对后选择处理方式")} action={<Space><Button onClick={() => editor.reload(true)}>{uiText("保留本地并以最新修订保存")}</Button><Button onClick={() => editor.reload()}>{uiText("使用服务器内容")}</Button></Space>} />}
+      <WorkbenchModal title={uiText("核对画布内容")} open={!recoveryHidden && ((!!editor.recovery && !assistantApprovalRecovery) || editor.conflict)}
+        onCancel={() => setRecoveryHidden(true)} footer={null}>
+    {editor.recovery && editor.alternate && <Alert type="info" message={uiText("旧稿和当前稿有不同修改。未选中的稿件会保留。")}
+      description={<><strong>{editor.recovery.document.name}</strong><p>{editor.recovery.document.cards?.map(card => ('name' in card && card.name) || card.id).join(' · ')}</p></>}
+      action={<Button disabled={!ownership.editable || saving} onClick={editor.switchRecovery}>{editor.viewingOld ? uiText("查看当前稿") : uiText("查看旧稿")}</Button>} />}
+    {editor.recovery && <Alert type="warning" message={uiText("发现本地未保存内容；恢复前将核实服务器及未明请求")} action={<Space><Button onClick={() => void editor.restore()} disabled={!ownership.editable || saving}>{uiText("恢复本地内容")}</Button><Button onClick={() => editor.reload()} disabled={!ownership.editable || saving}>{uiText("使用服务器内容")}</Button></Space>} />}
+    {!ownership.editable && pendingRecovery && <Button loading={saving} onClick={() => void editor.restore()}>{uiText("核实保存请求")}</Button>}
+    {!ownership.editable && editor.checkedReceipt !== undefined && <Alert type="info"
+      message={editor.checkedReceipt ? uiText("已查到保存回执。") : uiText("尚未查到保存回执。")} />}
+    {editor.recovery && editor.error && <Alert type="error" message={editor.error} />}
+    {ownership.editable && editor.recovery && editor.unconfirmed && <Alert type="warning" message={uiText("尚未查到保存回执。可再次核实，或确认使用原请求提交。")}
+      action={!pendingRecovery?.assistantAutomatic &&
+        <Button disabled={!ownership.editable || saving} onClick={() => void editor.restore(true)}>{pendingRecovery?.assistantProposalId || pendingRecovery?.draftAssistantApproval
+          ? uiText("确认提交原审批选择") : uiText("确认提交原保存请求")}</Button>} />}
+    {editor.conflict && <Alert type="warning" message={uiText("修订冲突，本地内容已保留。核对后选择处理方式")} action={<Space><Button disabled={!ownership.editable || saving} onClick={() => editor.reload(true)}>{uiText("保留本地并以最新修订保存")}</Button><Button disabled={!ownership.editable || saving} onClick={() => editor.reload()}>{uiText("使用服务器内容")}</Button></Space>} />}
       </WorkbenchModal>
       <WorkbenchModal title={uiText("运行预检")} afterClose={() => {
         // 预检操作容器解除底层 inert 后，再由详情定位真实编辑片段。

@@ -48,6 +48,23 @@ async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
     for kind, identities in grouped.items():
         ids = set(identities.values())
         found = {}
+        if kind == "chapter_draft_analysis":
+            # target_id 是判重摘要，只有受理时核实的定位信息能用于任务返回。
+            metadata = Task.input_snapshot["task_public_metadata"]
+            query = select(Task.id, Task.project_id, metadata.label("source")).join(
+                Project, Project.id == Task.project_id).where(Task.id.in_(identities))
+            for row in await db.execute(query):
+                if not row.source or row.source.get("project_id") != row.project_id:
+                    continue
+                chapter = row.source.get("chapter_id")
+                draft = row.source.get("draft_id")
+                if chapter:
+                    result[row.id] = TaskSourceRead(kind="chapter", id=chapter, chapter_id=chapter,
+                        title="章节原文", project_id=row.project_id)
+                elif draft:
+                    result[row.id] = TaskSourceRead(kind="chapter_draft", id=draft,
+                        title=f"新建稿 · {draft[-6:]}", project_id=row.project_id)
+            continue
         if kind in {"chapter_idea", "text_consistency_check", "text_optimization", "text_simplification"}:
             query = select(Task.id, Task.project_id, Task.target_id).join(
                 Project, Project.id == Task.project_id).where(Task.id.in_(identities.keys()))
@@ -74,12 +91,10 @@ async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
             continue
         if kind in _ASSETS:
             model = _ASSETS[kind]
-            columns = [model.id, model.name]
-            if kind == "character":
-                columns.append(model.project_id)
+            columns = [model.id, model.name, model.project_id]
             for row in (await db.execute(select(*columns).where(model.id.in_(ids)))).all():
                 found[row.id] = TaskSourceRead(kind=kind, id=row.id, title=row.name,
-                                               project_id=row.project_id if kind == "character" else None)
+                                               project_id=row.project_id)
         elif kind in {"directing_sequence", "directing_unit", "directing_image"}:
             query = select(Sequence.id, Sequence.title, Sequence.chapter_id, Chapter.project_id).join(Chapter, Chapter.id == Sequence.chapter_id)
             if kind in {"directing_unit", "directing_image"}:
@@ -89,7 +104,7 @@ async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
             for row in (await db.execute(query)).all():
                 found[row.lookup_id] = TaskSourceRead(kind="sequence", id=row.id, title=row.title,
                                                      chapter_id=row.chapter_id, project_id=row.project_id)
-        elif kind == "directing_chapter":
+        elif kind in {"directing_chapter", "chapter_analysis"}:
             for row in (await db.execute(select(Chapter.id, Chapter.title, Chapter.project_id).where(Chapter.id.in_(ids)))).all():
                 found[row.id] = TaskSourceRead(kind="chapter", id=row.id, title=row.title, chapter_id=row.id, project_id=row.project_id)
         elif kind == "canvas_node":

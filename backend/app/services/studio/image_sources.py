@@ -1,12 +1,13 @@
 """图片来源对象的创建与独立复制，不继承来源档案或任务历史。"""
 from hashlib import sha256
 import json
-from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.models.studio import FileItem, FileUsage, Project
+from app.models.studio import FileItem, FileUsage
+from app.services.studio.asset_access import require_asset_scope
+from app.services.studio.file_scope import project_private_file_ids
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type, LINK_MODEL_BY_ENTITY
 from app.services.studio.entity_crud import flush_resource, get_entity
 from app.services.studio.files import require_available_file
@@ -23,10 +24,9 @@ async def source_images(db, spec, source_id):
 
 
 async def copy_images(db, *, source_rows, target_spec, target_id):
-    """复制独立文件与图片身份；稳定文件键使失败重试不会不断产生新文件。"""
+    """每次新建独立文件，重试由已提交的目标对象判重，避免同号重建继承旧图。"""
     for index, image in enumerate(source_rows):
-        file = await copy_image_file(db, file_id=image.file_id,
-            copy_id=uuid5(NAMESPACE_URL, f"image-source:{target_id}:{image.id}:{image.file_id}").hex)
+        file = await copy_image_file(db, file_id=image.file_id)
         db.add(target_spec.image_model(**{target_spec.id_field: target_id, "file_id": file.id,
             "view_angle": image.view_angle, "is_primary": image.is_primary or (not any(row.is_primary for row in source_rows) and index == 0),
             "is_view_default": image.is_view_default or (not any(row.is_view_default and row.view_angle == image.view_angle for row in source_rows) and not any(row.view_angle == image.view_angle for row in source_rows[:index]))}))
@@ -47,6 +47,12 @@ async def create_image_source(db, *, entity_type, request):
     """按请求身份幂等创建上传资产或项目导入副本，并在同一事务写入成员。"""
     entity_type = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type)
+    if request.project_id:
+        await require_asset_scope(db, request.project_id, "create")
+    if not request.project_id and not db.access.principal.membership.is_tenant_admin:
+        for image in request.images:
+            await require_available_file(db, file_id=image.file_id, expected_type="image")
+        raise HTTPException(403, "仅租户管理员可创建库资源")
     fingerprint = sha256(json.dumps(request.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
     previous = await read_retry(db, spec, entity_type, request.id, fingerprint)
     if previous is not None:
@@ -62,13 +68,12 @@ async def create_image_source(db, *, entity_type, request):
             return previous
         if source is None or source.project_id is not None:
             raise HTTPException(404, "请选择资产库中的对应资源")
+        await require_asset_scope(db, source.project_id, "read")
     elif request.project_id:
         if entity_type not in {"character", "scene", "prop"}:
             raise HTTPException(422, "项目上传仅支持角色、场景和道具")
     elif entity_type == "character":
         raise HTTPException(422, "角色上传需要项目")
-    if request.project_id and await db.get(Project, request.project_id) is None:
-        raise HTTPException(404, "项目不存在")
     rows = await source_images(db, source_spec, source.id) if request.source_id else []
     if request.source_id and not rows:
         raise HTTPException(422, "来源没有有效图片")
@@ -76,6 +81,8 @@ async def create_image_source(db, *, entity_type, request):
         for image in request.images:
             try:
                 await require_available_file(db, file_id=image.file_id, expected_type="image")
+                if not request.project_id and await project_private_file_ids(db, [image.file_id]):
+                    raise HTTPException(403, "项目图片需要通过独立入库复制")
                 if request.project_id and not await db.scalar(select(FileUsage.id).where(
                         FileUsage.file_id == image.file_id, FileUsage.project_id == request.project_id).limit(1)):
                     raise HTTPException(422, "上传图片不属于当前项目")
@@ -107,5 +114,8 @@ async def create_image_source(db, *, entity_type, request):
         model, field = LINK_MODEL_BY_ENTITY[entity_type]
         await upsert_project_link(db, model=model, asset_field=field, asset_id=target.id,
                                   project_id=request.project_id, chapter_id=None)
+    if request.source_id:
+        # 复制和关联可能等待存储或行锁，提交前重新核实写入资格。
+        await require_asset_scope(db, target.project_id, "create")
     await db.refresh(target)
     return await get_entity(db, entity_type=entity_type, entity_id=target.id)

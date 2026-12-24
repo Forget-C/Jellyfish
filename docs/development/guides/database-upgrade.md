@@ -14,7 +14,7 @@ uv run python -m app.scripts.seed_system_data
 uv run alembic current
 ```
 
-核对当前 revision 与 `uv run alembic heads` 输出一致，并按[本地开发指南](local-development.md)启动 API 和独立 Worker，检查健康接口和 Worker 日志。种子初始化全局设置和四条系统模板，详见[系统种子](../architecture/database-migrations.md#系统种子)。供应商、模型及所需凭据通过新环境的管理入口配置。
+核对当前 revision 与 `uv run alembic heads` 输出一致，并按[本地开发指南](local-development.md)启动 API 和独立 Worker，检查健康接口和 Worker 日志。种子为默认租户初始化模型设置和四条系统模板，详见[系统种子](../architecture/database-migrations.md#系统种子)。供应商、模型及所需凭据通过新环境的管理入口配置。
 
 ## 在专用 MySQL 核对基线
 
@@ -43,6 +43,10 @@ uv run python -m tests.isolated_mysql pytest -q tests/test_canvas_assistant_edit
 启用[孤儿扫描](../reference/env.md#启用孤儿对象扫描)时，每次成功删除都会在 Worker 日志留下 `orphan_object_deleted` JSON 事件。可按对象键、桶和前缀定位删除，再用 Worker 标识及 UTC 时间对照运行记录。
 
 ## 新基线之后的升级与回退
+
+跨过归属扩展版本 `ef72bbcb801a` 时，空库沿用普通入口。旧库须先停旧 API、Worker 和旧页面写入，备份并核实原始部署仅含单用户资料。仅此情况下，先在 `backend` 目录单独运行 `uv run python -m app.scripts.migrate_database --confirm-single-user`。不要把确认参数固化在启动配置中。来源不明或混有其他系统数据时不得确认。过渡版本不能用于正式切换。
+
+扩展会检查原父链、请求唯一性与审批指向，已有资源一次性归入默认租户，用户任务与私人记录归内置管理员。原署名、回执与消耗不变。按日志逐项复核活动任务、审批、待追加、会话和画布占用的原依据。不能确定项目的旧任务只供租户管理员核查，不凭管理员身份恢复。中止后保留原数据和诊断，若已有 DDL 生效，使用升级前备份和对应代码回退。
 
 按目标版本核对 `alembic current` 和 `alembic heads`，确认 API 与 Worker 使用预期库。停写并备份后执行正式迁移和种子入口，成功后再启动应用。MySQL DDL 可能部分生效。失败后先核对版本与实际表结构，再按已执行的步骤处理。回退初始 revision 需要恢复备份并使用对应代码。
 

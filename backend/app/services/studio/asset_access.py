@@ -1,0 +1,44 @@
+"""项目资产沿真实父链授权，资产库对成员开放读取。"""
+
+from fastapi import HTTPException
+
+from app.core.permissions import Action
+from app.core.tenant_access import TenantAsyncSession
+from app.services.studio.project_access import require_project
+
+
+async def require_asset_scope(db: TenantAsyncSession, project_id: str | None, action: Action) -> None:
+    """现有对象必须传持久化项目；新建时按目标项目或共享库判断。"""
+    if project_id is not None:
+        await require_project(db, project_id, action)
+    elif action != "read" and not db.access.principal.membership.is_tenant_admin:
+        raise HTTPException(403, "仅租户管理员可管理库资源")
+
+
+async def require_asset_image(db: TenantAsyncSession, project_id: str | None, file_id: str):
+    """裸编号只接受独立图片、库来源或目标项目自身的图片。文件可下载不等于能公开。"""
+    from sqlalchemy import or_, select
+    from app.models.studio import FileUsage
+    from app.models.task import Task, TaskOutput
+    from app.services.studio.entity_specs import entity_spec
+    from app.services.studio.file_scope import project_private_file_ids
+    from app.services.studio.files import require_available_file
+
+    file = await require_available_file(db, file_id=file_id, expected_type="image")
+    if not await project_private_file_ids(db, [file.id]):
+        return file
+    if project_id is not None:
+        if await db.scalar(select(FileUsage.id).where(
+                FileUsage.file_id == file.id, FileUsage.project_id == project_id).limit(1)):
+            return file
+        if await db.scalar(select(TaskOutput.file_id).join(Task, Task.id == TaskOutput.task_id).where(
+                TaskOutput.file_id == file.id, Task.project_id == project_id, Task.target_removed.is_(False)).limit(1)):
+            return file
+        for kind in ("actor", "character", "scene", "prop", "costume"):
+            spec = entity_spec(kind)
+            if await db.scalar(select(spec.image_model.id).join(
+                    spec.model, spec.model.id == getattr(spec.image_model, spec.id_field)).where(
+                    spec.image_model.file_id == file.id,
+                    or_(spec.model.project_id.is_(None), spec.model.project_id == project_id)).limit(1)):
+                return file
+    raise HTTPException(403, "不能直接使用其他项目的专属图片")

@@ -19,7 +19,7 @@ async def test_management_search(baseline_client):
             name = term if index < 5 else prefix
             preview = term if index < 24 else (term.replace("É", "E"), term.replace("%", "X"),
                                                      term.replace("_", "X"), term.rstrip(chr(92)))[index - 24]
-            db.add(PromptTemplate(id=f"{prefix}-{index:02}", category="video_prompt", name=name,
+            db.add(PromptTemplate(tenant_id="default", id=f"{prefix}-{index:02}", category="video_prompt", name=name,
                                   preview=preview, content=term, created_at=datetime(2026, 1, 1)))
     found = []
     for page in (1, 2, 3):

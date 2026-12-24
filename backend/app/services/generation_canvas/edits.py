@@ -212,6 +212,11 @@ class FreeCanvasEdits(CanvasEdits, Protocol):
 class SceneStoryboardEdits(Protocol):
     """按场次受理候选应用，沿用已经核对的来源及应用回执。"""
 
+    async def storyboard_receipt(self, chapter_id: str, sequence_id: str, task_id: str,
+                                 body: StoryboardApplication | StoryboardRestore) -> CanvasRead | None:
+        """读取原选择的应用或撤销回执。"""
+        ...
+
     @overload
     async def apply_storyboard(self, chapter_id: str, sequence_id: str, task_id: str,
                                body: StoryboardApplication, *, preview: Literal[True]) -> StoryboardDiff: ...

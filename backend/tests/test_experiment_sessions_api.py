@@ -9,10 +9,13 @@ import pytest
 from fastapi.testclient import TestClient
 from fastapi import HTTPException
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.api.v1.routes.studio import experiment_sessions as route
 from app.core.db import Base
+from app.core.identity import SingleUserIdentityProvider
+from app.core.permissions import SingleUserPermissionPolicy
+from app.core.tenant_access import TenantAccess
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
 from app.models.task import Task
 from app.services.task_service import TaskService
@@ -44,7 +47,7 @@ def test_experiment_session_routes_are_registered(client: TestClient) -> None:
 async def _build_session() -> tuple[AsyncSession, object]:
     """构造包含真实 ORM 表的隔离 SQLite 会话，验证实验历史读写语义。"""
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", future=True)
-    session_local = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    session_local = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     return session_local(), engine
@@ -162,7 +165,7 @@ async def test_concurrent_message_appends_receive_distinct_sequences(tmp_path, m
     else:
         database_url = f"sqlite+aiosqlite:///{tmp_path / 'concurrent-messages.db'}"
     engine = create_async_engine(database_url)
-    session_local = async_sessionmaker(engine, expire_on_commit=False)
+    session_local = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
     try:
         if not mysql:
             async with engine.begin() as connection:
@@ -235,7 +238,7 @@ async def test_task_message_status_is_read_projection_and_rejects_cross_session(
     db, engine = await _build_session()
     try:
         async with db:
-            db.add_all([ExperimentSession(id="owner", lab_type="text"), ExperimentSession(id="other", lab_type="text")])
+            db.add_all([ExperimentSession(id="owner", lab_type="text", owner_user_id=db.access.principal.user.user_id), ExperimentSession(id="other", lab_type="text", owner_user_id=db.access.principal.user.user_id)])
             await db.flush()
             service = TaskService(db)
             task = await service.submit(kind="text_chat", snapshot={}, target_type="experiment_session", target_id="owner")

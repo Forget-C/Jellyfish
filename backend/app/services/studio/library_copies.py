@@ -3,6 +3,8 @@
 from uuid import uuid4
 
 from fastapi import HTTPException
+
+from app.services.studio.asset_access import require_asset_scope
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +23,8 @@ async def publish_to_library(
         raise HTTPException(404, "项目对象不存在")
     if source.project_id is None:
         raise HTTPException(400, "共享资产无需再次入库")
+    await require_asset_scope(db, source.project_id, "update")
+    await require_asset_scope(db, None, "create")
     target_type = "actor" if entity_type == "character" else entity_type
     target_spec = entity_spec(target_type)
     if source.library_copy_id:
@@ -40,8 +44,11 @@ async def publish_to_library(
     target = target_spec.model(id=uuid4().hex, name=copy_name, project_id=None,
                                origin="project", source_kind=entity_type, source_id=source.id)
     db.add(target)
-    source.library_copy_id = target.id
     await flush_resource(db)
     await copy_images(db, source_rows=images, target_spec=target_spec, target_id=target.id)
+    # 复制期间可能失去项目操作资格，最后再回写原对象。
+    await require_asset_scope(db, source.project_id, "update")
+    source.library_copy_id = target.id
+    await db.flush()
     await db.refresh(target)
     return await get_entity(db, entity_type=target_type, entity_id=target.id)

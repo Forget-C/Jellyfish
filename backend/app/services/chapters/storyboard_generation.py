@@ -37,7 +37,8 @@ from app.services.llm.model_capabilities import require_storyboard_tools
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
 from app.services.llm.task_execution import ChapterModelChanged, freeze_model_execution, resolve_chapter_model
-from app.services.task_service import TaskService
+from app.services.task_service import TaskService, require_task_initiator
+from app.core.tenant_access import request_initiator
 
 
 class GenerationRequest(Contract):
@@ -259,6 +260,17 @@ async def save_candidates(db, project_id, chapter_id, draft_id, body):
     return await progress(db, row, project_id)
 
 
+def verify_receipt(db, row, key):
+    """摘要只核实内容，操作人须单独匹配原回执。"""
+    if (row.receipt_initiators or {}).get(key) != request_initiator(db):
+        raise HTTPException(409, '该操作回执不属于当前用户')
+
+
+def record_initiator(db, row, key):
+    """与回执一并提交，保持既有摘要和撤销时间不变。"""
+    row.receipt_initiators = {**(row.receipt_initiators or {}), key: request_initiator(db)}
+
+
 def _context_receipt(body):
     return sha256(dumps(body.model_dump(mode='json'), sort_keys=True).encode()).hexdigest()
 
@@ -277,13 +289,16 @@ async def save_context(db, project_id, chapter_id, draft_id, body):
             or body.scope in ('references', 'object') and body.object_action == 'adopt'):
         receipt = _context_receipt(body)
         if row.revision == body.revision + 1 and row.adoption_receipt in (receipt, _undoable_receipt(row, receipt)):
+            verify_receipt(db, row, "adoption")
             return await progress(db, row, project_id)
         if undoing:
+            verify_receipt(db, row, "adoption")
             original = body.model_copy(update={'revision': body.revision - 1, 'object_action': 'discard'})
             if (body.scope != 'object' or row.stage != 'configure' or row.revision != body.revision
                     or (revision_created_at() - row.last_action_at).total_seconds() > 5
                     or row.adoption_receipt != _undoable_receipt(row, _context_receipt(original))):
                 raise HTTPException(409, '本次删除已无法撤销，请刷新后继续')
+        record_initiator(db, row, "adoption")
         row.adoption_receipt = receipt
     row.record_action()
     draft = read_draft(row)
@@ -345,6 +360,7 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
     # 原修订与全部决定共同标识请求，后续业务修订使回执过期。
     receipt = sha256(dumps(body.model_dump(mode='json'), sort_keys=True).encode()).hexdigest()
     if row.revision == body.revision + 1 and row.adoption_receipt == receipt:
+        verify_receipt(db, row, "adoption")
         return await progress(db, row, project_id)
     # 与主图替换和资源删除共用实体行锁，在读取参考快照前按固定顺序获取。
     references = {choice.asset_id for choice in body.decisions.values() if choice.asset_id}
@@ -362,6 +378,7 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
         from app.services.chapters.storyboard_organization import check_suggestions
         await check_suggestions(db, row, draft, review, body)
         if body.keep_separate:
+            record_initiator(db, row, "adoption")
             row.adoption_receipt = receipt
             await db.flush()
             return await progress(db, row, project_id)
@@ -372,6 +389,7 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
     storyboard_identity.adopt(row, draft, review, body)
     if body.report_id:
         storyboard_undo.remember(row, before, receipt, members, mode='suggestions')
+    record_initiator(db, row, "adoption")
     row.adoption_receipt = receipt
     await db.flush()
     return await progress(db, row, project_id)
@@ -733,14 +751,14 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
 
 
 class StopGeneration(Contract):
-    """单场取消携带任务身份，批量停止仅取消尚未开工的场次。"""
+    """单场取消携带任务身份，停止后续只收回本人的等待授权。"""
 
     revision: int
     task_id: Identity | None
 
 
 async def stop(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID, body: StopGeneration) -> DraftRead:
-    """按草稿、任务顺序加锁，防止把已经开始执行的任务当作排队项取消。"""
+    """按草稿、任务顺序加锁。已有任务即使仍在排队也必须单独取消。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     if row.revision != body.revision or row.stage != 'configure':
         raise HTTPException(409, '请核对当前场次划分')
@@ -751,13 +769,18 @@ async def stop(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUI
             raise HTTPException(409, '请核对当前场次任务')
         await service.request_cancel(body.task_id)
     else:
-        row.waiting_authorizations = []
-        queued = list(await db.scalars(select(Task).where(
-            Task.id.in_(tasks.values()), Task.status == 'queued').order_by(Task.id).with_for_update()))
-        for task in queued:
-            await service.request_cancel(task.id)
-        removed = {task.id for task in queued if not task.input_snapshot.get('chapter_fallback')}
-        row.task_ids = {key: value for key, value in tasks.items() if value not in removed}
+        owners = row.receipt_initiators or {}
+        user = request_initiator(db)
+        waiting = row.waiting_by_scene
+        if not waiting:
+            return await progress(db, row, project_id)
+        remaining = {
+            scene_id: snapshot for scene_id, snapshot in waiting.items()
+            if not user or owners.get(f"waiting:{scene_id}") != user
+        }
+        if len(remaining) == len(waiting):
+            raise HTTPException(409, '当前等待授权不属于该用户')
+        row.waiting_authorizations = remaining
     row.record_action()
     await db.flush()
     return await progress(db, row, project_id)
@@ -771,15 +794,17 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         fingerprint = sha256(body.model_dump_json().encode()).hexdigest()
         receipt = (row.authorization_receipts or {}).get(body.request_id.hex)
         if receipt:
+            verify_receipt(db, row, body.request_id.hex)
             if receipt != fingerprint:
                 raise HTTPException(409, '该请求已用于另一组生成参数')
             return await progress(db, row, project_id)
         # 受理回执与任务同事务落库。迟到的原请求不能启动之后才补齐的场次。
-        prior = await db.scalar(select(Task.input_snapshot['chapter_request']).where(
+        prior = await db.scalar(select(Task).where(
             Task.project_id == project_id, Task.target_type == 'storyboard_draft', Task.target_id == row.id,
             Task.input_snapshot['chapter_request']['request_id'].as_string() == str(body.request_id)).limit(1))
         if prior:
-            if prior != body.model_dump(mode='json'):
+            require_task_initiator(db, prior)
+            if prior.input_snapshot['chapter_request'] != body.model_dump(mode='json'):
                 raise HTTPException(409, '该请求已用于另一组生成参数')
             return await progress(db, row, project_id)
     if row.revision != body.revision or row.stage != 'configure':
@@ -792,6 +817,10 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         selected = [scene for scene in selected if scene.id in body.scene_ids]
     if not selected:
         raise HTTPException(422, '请至少选择一个场次')
+    # 无任务的等待也属于个人授权。换窗口或换请求号都不能接管原决定。
+    for scene in selected:
+        if scene.id in row.waiting_by_scene:
+            verify_receipt(db, row, f"waiting:{scene.id}")
     tasks = dict(row.task_ids or {})
     link = body.continuity
     if link and (not body.scene_id or body.retry_task_id or selected[0].predecessor_id != link.scene_id):
@@ -828,6 +857,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             if selected[0].continuity_text or link.text != ending:
                 raise HTTPException(409, '前场状态已变化，请重新核对')
             if body.request_id:
+                record_initiator(db, row, body.request_id.hex)
                 row.authorization_receipts = {**(row.authorization_receipts or {}), body.request_id.hex: fingerprint}
             await start_waiting(db, project_id, row, confirmed_scene=body.scene_id, confirmed_text=ending)
             return await progress(db, row, project_id)
@@ -857,6 +887,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         if not ready and model_basis:
             await require_storyboard_tools(db, model_basis.model_id)
         if waiting != set(row.waiting_by_scene) and body.request_id:
+            record_initiator(db, row, body.request_id.hex)
             row.authorization_receipts = {**(row.authorization_receipts or {}), body.request_id.hex: fingerprint}
         target = await generation_target(db, project_id, chapter_id, row, draft) if ready else None
         if body.request_id:
@@ -899,6 +930,8 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             tasks[scene.id] = task.id
             waiting.discard(scene.id)
         previous = row.waiting_by_scene
+        for scene_id in waiting.difference(previous):
+            record_initiator(db, row, f"waiting:{scene_id}")
         row.waiting_authorizations = {scene.id: previous.get(scene.id) or _authorization(draft, scene, model_basis, clues)
                                       for scene in draft.scenes if scene.id in waiting}
         row.record_action()
@@ -962,6 +995,13 @@ async def start_waiting(db, project_id, row, *, confirmed_scene=None, confirmed_
             continue
         snapshot = authorized[scene.id]
         if snapshot['basis'] != _dependent_basis(draft, scene) or not snapshot.get('model_execution_basis'):
+            continue
+        # 其他人的前场交付或编辑只能保留等待，不得借其会话受理。
+        owner = (row.receipt_initiators or {}).get(f"waiting:{scene.id}")
+        if not owner:
+            continue
+        if owner != request_initiator(db):
+            waiting[scene.id] = snapshot
             continue
         # 同一次检查按完整执行依据复核，已失效的接入也不能留给更远的后场。
         basis = ModelExecutionBasis.model_validate(snapshot['model_execution_basis'])
@@ -1065,6 +1105,29 @@ async def _check_repair(db, row, task):
     if unchanged:
         task.result = {**task.result, 'equivalent_endings': [source, *previous.result.get('equivalent_endings', [])]}
     _record_impact(row, task, unchanged)
+
+
+async def finish_analysis(db: AsyncSession, task: Task, result: dict) -> None:
+    """沿用草稿、任务锁顺序，补分析只随本修订成功交付，不随取消或失败清算写入。"""
+    from app.services.llm.task_dispatch import DispatchDenied
+
+    meta = task.input_snapshot['task_public_metadata']
+    draft = await lock_draft(db, task.project_id, meta['chapter_id'], UUID(meta['draft_id']))
+
+    async def publish(_session, current):
+        # 仅重命名不会改变分析修订。同步理解或退回重划后旧结果不能覆盖人工选择。
+        inputs = current.input_snapshot['agent_input']
+        explanations = [item.model_dump(mode='json') for item in read_draft(draft).current_explanations]
+        basis = (draft.raw_text, draft.adopted_understanding or {}, explanations)
+        if (draft.stage not in ('division', 'configure') or draft.analysis_revision != meta['revision']
+                or current.target_id != f'{draft.id}:{draft.analysis_revision}'
+                or basis != (inputs['script_text'], inputs['understanding'], inputs['source_explanations'])):
+            raise DispatchDenied('task_basis_changed', '划分依据已变化，请重新核对')
+        analysis = (current.storyboard_interaction or {}).get('analysis') or {}
+        if 'completed' in analysis:
+            draft.adopted_understanding = analysis['completed']
+
+    await TaskService(db).finish(task.id, result=result, deliver=publish)
 
 
 async def finish_draft_task(db, task, result):

@@ -10,7 +10,7 @@ from app.models.task import Task
 from app.services.directing.batch import BatchService
 from app.services.directing.store import RevisionConflict
 from app.services.task_service import TaskService
-from tests.directing.test_store import database, frozen
+from tests.directing.test_store import scoped_database as database, frozen
 from tests.directing.test_production import prepare
 
 

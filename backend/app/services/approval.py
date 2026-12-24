@@ -7,10 +7,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import select, update
-from sqlalchemy.dialects.mysql import insert as mysql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError
 
+from app.core.permissions import PermissionUnavailable
+from app.core.tenant_access import TenantAsyncSession, request_initiator
 from app.models.approval import ApprovalDecision, ApprovalRequest, ApprovalSubject
 
 Key = Annotated[str, StringConstraints(min_length=1, max_length=128, pattern=r'\S')]
@@ -131,8 +131,16 @@ def _decision_view(request: ApprovalRequest, decision: ApprovalDecision) -> Appr
 class ApprovalService:
     """按可信资源授权读写审批；外层业务事务负责提交或回滚。"""
 
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: TenantAsyncSession):
+        if not isinstance(db, TenantAsyncSession):
+            raise PermissionUnavailable
         self.db = db
+
+    async def require_initiator(self, request_id: str) -> None:
+        """答复、改版及接管后的本地执行均须核实原授权人。"""
+        request = await self.db.get(ApprovalRequest, request_id)
+        if not request or request.initiator_user_id != request_initiator(self.db):
+            raise ApprovalError('forbidden', '只能操作本人发起的审批')
 
     async def submit(self, access: ApprovalAccess, command: ApprovalSubmission, *,
                      idempotency_key: str) -> ApprovalRequestView:
@@ -143,23 +151,26 @@ class ApprovalService:
         if len(set(command.group_ids)) != len(command.group_ids):
             raise ApprovalError('invalid_groups', '审批组身份须唯一')
         scope_key = _scope_key(access)
-        subject_id = _hash(scope_key, command.object_type, command.object_id)
+        subject_id = await self._subject_id(scope_key, command.object_type, command.object_id)
         subject = await self._ensure_subject(access, command, scope_key, subject_id)
         submission_key = _hash(subject_id, idempotency_key)
         digest = _hash(access.actor_id, command.model_dump(mode='json'))
         replay = await self.db.scalar(select(ApprovalRequest).where(
             ApprovalRequest.submission_key == submission_key).with_for_update())
         if replay:
-            if replay.submission_hash != digest:
+            if replay.initiator_user_id != request_initiator(self.db) or replay.submission_hash != digest:
                 raise ApprovalError('idempotency_conflict', '该幂等键已用于另一份申请')
             return _request_view(subject, replay)
         request_id = _hash(subject_id, command.version)
         if subject.active_request_id != command.supersedes_request_id:
             raise ApprovalError('version_conflict', '申请所依据的审批版本已变化')
+        if command.supersedes_request_id:
+            await self.require_initiator(command.supersedes_request_id)
         if await self.db.get(ApprovalRequest, request_id, with_for_update=True):
             raise ApprovalError('version_conflict', '审批对象版本已经存在')
         row = ApprovalRequest(
             id=request_id, subject_id=subject_id, version=command.version,
+            initiator_user_id=request_initiator(self.db),
             submission_key=submission_key, submission_hash=digest, applicant_id=access.actor_id,
             snapshot_ref=command.snapshot_ref, group_ids=list(command.group_ids),
             group_states=dict.fromkeys(command.group_ids, 'pending'),
@@ -184,7 +195,7 @@ class ApprovalService:
                              idempotency_key: str) -> ApprovalRequestView | None:
         """仅原申请方可在生成新快照前重放自己的申请收据。"""
         _require(access, 'submit')
-        subject_id = _hash(_scope_key(access), object_type, object_id)
+        subject_id = await self._subject_id(_scope_key(access), object_type, object_id)
         statement = (
             select(ApprovalSubject, ApprovalRequest)
             .join(ApprovalRequest, ApprovalRequest.subject_id == ApprovalSubject.id)
@@ -195,7 +206,7 @@ class ApprovalService:
         if row is None:
             return None
         subject, request = row
-        if request.applicant_id != access.actor_id:
+        if request.applicant_id != access.actor_id or request.initiator_user_id != request_initiator(self.db):
             raise ApprovalError('idempotency_conflict', '该幂等键已用于另一份申请')
         return _request_view(subject, request)
 
@@ -217,6 +228,11 @@ class ApprovalService:
         if not group_ids or len(set(group_ids)) != len(group_ids):
             raise ApprovalError('invalid_groups', '请选择非空且互异的审批组')
         subject, request = await self._request_in_scope(access, request_id, lock=True)
+        initiator = request_initiator(self.db)
+        if request.initiator_user_id != initiator:
+            raise ApprovalError('forbidden', '只能答复本人发起的审批')
+        if initiator and access.source == 'human':
+            access = access.model_copy(update={'actor_id': initiator})
         if set(group_ids) - set(request.group_ids):
             raise ApprovalError('invalid_groups', '所选组不属于所见审批版本')
         selection = [group_id for group_id in request.group_ids if group_id in group_ids]
@@ -226,7 +242,12 @@ class ApprovalService:
         digest = _hash(access.actor_id, access.source, request_id, version, action, selection)
         replay = await self.db.get(ApprovalDecision, decision_id, with_for_update=True)
         if replay:
-            if replay.intent_hash != digest:
+            # 旧画布人工决定按原工具署名核对，只读返回回执，不为新决定代签。
+            if (access.source == 'human' and replay.actor_id == 'canvas-operator'
+                    and subject.scope_kind == 'canvas'
+                    and subject.id == _hash(subject.scope_key, subject.object_type, subject.object_id)):
+                digest = _hash(replay.actor_id, access.source, request_id, version, action, selection)
+            if replay.request_id != request_id or replay.intent_hash != digest:
                 raise ApprovalError('idempotency_conflict', '该幂等键已用于其他审批决定')
             return _decision_view(request, replay)
         if request.version != version or subject.active_request_id != request.id:
@@ -270,17 +291,32 @@ class ApprovalService:
         )
         return tuple(_decision_view(request, decision) for decision in decisions)
 
+    async def _subject_id(self, scope_key: str, object_type: str, object_id: str) -> str:
+        """已承接的审批沿用旧标识和原始摘要，新受限申请在本租户内派生标识。"""
+        legacy = _hash(scope_key, object_type, object_id)
+        if await self.db.get(ApprovalSubject, legacy):
+            return legacy
+        return _hash(self.db.access.principal.membership.tenant_id, legacy)
+
     async def _ensure_subject(self, access: ApprovalAccess, command: ApprovalSubmission,
                               scope_key: str, subject_id: str) -> ApprovalSubject:
         values = dict(id=subject_id, scope_key=scope_key, scope_kind=access.scope.kind, scope_id=access.scope.id,
                       object_type=command.object_type, object_id=command.object_id)
+        # SQLite 先取得写锁，避免首次写发生在无外层事务的 SAVEPOINT 中。
         if self.db.get_bind().dialect.name == 'sqlite':
-            insert = sqlite_insert(ApprovalSubject).values(**values).on_conflict_do_nothing(
-                index_elements=[ApprovalSubject.id])
-        else:
-            insert = mysql_insert(ApprovalSubject).values(**values).on_duplicate_key_update(id=ApprovalSubject.id)
-        # 首次提交也通过同一唯一键串行，已存在时只获取该对象的锁。
-        await self.db.execute(insert)
+            await self.db.execute(update(ApprovalSubject).where(ApprovalSubject.id == subject_id)
+                                  .values(id=ApprovalSubject.id).execution_options(synchronize_session=False))
+        if await self.db.get(ApprovalSubject, subject_id) is None:
+            try:
+                async with self.db.begin_nested():
+                    self.db.add(ApprovalSubject(**values))
+                    await self.db.flush()
+            except IntegrityError:
+                # 同键并发首次提交只接受本租户已建立的对象。
+                existing = await self.db.get(ApprovalSubject, subject_id, with_for_update=True, populate_existing=True)
+                if existing is None:
+                    raise
+                return existing
         return await self.db.get(ApprovalSubject, subject_id, with_for_update=True, populate_existing=True)
 
     async def _request_in_scope(self, access: ApprovalAccess, request_id: str, *,

@@ -1,17 +1,9 @@
 {
   "title": "系统设置",
-  "nickname": "昵称",
-  "role": "角色",
-  "save": "保存设置",
-  "updated": "已更新基础信息（示例）",
-  "roleOptions": {
-    "admin": "系统管理员",
-    "operator": "运营人员",
-    "guest": "访客"
-  },
-  "validation": {
-    "nicknameRequired": "请输入昵称",
-    "roleRequired": "请选择角色"
-  }
+  "currentUser": "当前用户",
+  "admin": "系统管理员",
+  "member": "成员",
+  "loading": "正在核实身份…",
+  "unknown": "暂时无法核实身份",
+  "retry": "重试"
 }
-

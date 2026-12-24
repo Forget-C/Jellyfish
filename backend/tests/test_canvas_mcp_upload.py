@@ -122,3 +122,72 @@ async def test_concurrent_changed_upload_preserves_original_file(runtime, image_
         assert only_file['file_id'] == result['file_id']
         original = await http.get(only_file['preview_path'], headers=AUTHORIZATION)
         assert original.content == contents[winner]
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
+async def test_mcp_stops_replaying_upload_after_project_use(runtime, image_storage, monkeypatch):
+    """已签发的上传与完成查回也不能在文件成为项目专属后继续取得它。"""
+    monkeypatch.setattr(dependencies, 'async_session_maker', runtime.sessions)
+    app = create_mcp_app()
+    async with app.router.lifespan_context(app), mcp_connection(app) as mcp, httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url='http://test',
+    ) as http:
+        ref = (await invoke(mcp, 'canvas_create_free', command={'name': '本地素材'}))['canvas_ref']
+        args = {'canvas_ref': ref, 'upload': {
+            'request_id': 'local-image', 'filename': 'photo.png', 'media_type': 'image',
+            'size_bytes': 5, 'sha256': sha256(b'photo').hexdigest(),
+        }}
+        pending = (await invoke(mcp, 'canvas_prepare_upload', **args))['result']
+        async def submit():
+            return await http.post(pending['upload_path'], headers=pending['headers'],
+                                   files={'file': ('photo.png', b'photo')})
+        uploaded = await submit()
+        assert uploaded.status_code == 200
+        file_id = uploaded.json()['file_id']
+        preview = f'/mcp/media/{file_id}'
+        assert (await http.get(preview, headers=AUTHORIZATION)).content == b'photo'
+        entities = '/api/v1/studio/entities/character'
+        created = await http.post(entities, json={'id': 'role', 'project_id': runtime.project_id, 'name': '角色'})
+        assert created.status_code == 201, created.text
+        added = await http.post(entities + '/role/images', json={'file_id': file_id, 'view_angle': 'FRONT'})
+        assert added.status_code == 201, added.text
+        assert (await http.get(preview, headers=AUTHORIZATION)).status_code == 404
+        assert (await mcp.call_tool('canvas_prepare_upload', args)).isError
+        assert (await submit()).status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
+async def test_mcp_pending_upload_checks_original_member_and_expiry(runtime, image_storage, monkeypatch):
+    from app.canvas_mcp import tools, uploads
+    from app.core.identity import SingleUserIdentityProvider, UserIdentity
+
+    class ChangedMember(SingleUserIdentityProvider):
+        async def current(self):
+            principal = await super().current()
+            return principal.model_copy(update={'user': UserIdentity(user_id='other', display_name='Other')})
+
+    monkeypatch.setattr(dependencies, 'async_session_maker', runtime.sessions)
+    app = create_mcp_app()
+    async with app.router.lifespan_context(app), mcp_connection(app) as mcp, httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url='http://test',
+    ) as http:
+        ref = (await invoke(mcp, 'canvas_create_free', command={'name': '传输中换人'}))['canvas_ref']
+        pending = (await invoke(mcp, 'canvas_prepare_upload', canvas_ref=ref, upload={
+            'request_id': 'first', 'filename': 'photo.png', 'media_type': 'image',
+            'size_bytes': 5, 'sha256': sha256(b'photo').hexdigest(),
+        }))['result']
+
+        async def submit():
+            return await http.post(pending['upload_path'], headers=pending['headers'],
+                                   files={'file': ('photo.png', b'photo')})
+
+        now = uploads.time()
+        with monkeypatch.context() as clock:
+            clock.setattr(uploads, 'time', lambda: now + 901)
+            assert (await submit()).status_code == 401
+        with monkeypatch.context() as moved:
+            moved.setattr(tools, 'get_identity_provider', ChangedMember)
+            assert (await submit()).status_code == 403
+        assert not image_storage
+        assert (await submit()).status_code == 200

@@ -8,7 +8,7 @@ from app.models.task import Task
 from app.services.directing.feedback import FeedbackService
 from app.services.directing.store import RevisionConflict
 from tests.directing.samples import note
-from tests.directing.test_store import database, frozen, output, setup_story
+from tests.directing.test_store import scoped_database as database, frozen, output, setup_story
 
 
 async def prepared(db):

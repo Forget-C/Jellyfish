@@ -7,7 +7,7 @@ from app.models.task import Task
 from app.services.directing.ai import DirectingAIService, generate_directing_result
 from app.services.directing.store import RevisionConflict
 from tests.directing.samples import design_sample
-from tests.directing.test_store import database
+from tests.directing.test_store import scoped_database as database
 
 
 @pytest.mark.asyncio
@@ -43,7 +43,7 @@ async def test_late_ai_suggestion_does_not_overwrite_manual_edit(tmp_path):
             created_at = (await service.read_revision(draft_id)).created_at
             assert created_at == draft.created_at
             assert created_at is not None
-            db.add(Task(id="ai1", kind="directing_design", status="succeeded", project_id="p1", target_type="directing_sequence", target_id=sequence_id,
+            db.add(Task(initiator_user_id="admin", tenant_id="default", id="ai1", kind="directing_design", status="succeeded", project_id="p1", target_type="directing_sequence", target_id=sequence_id,
                         input_snapshot={"run_args": {"starting_revision_id": draft_id, "starting_version": 1, "source": sequence.source, "sequence_version": sequence.version}},
                         result=design_sample("crowd")))
             await db.flush()
@@ -235,8 +235,11 @@ async def test_chapter_overview_rejects_invalid_active_cut(tmp_path, invalid):
                 confirmed_at=None if invalid == 'draft' else datetime.now(), confirmed_by=None if invalid == 'draft' else 'author')
             db.add(revision)
             await db.flush()
-            db.add(ActiveCut(sequence_id=scene.id, revision_id=revision.id))
-            await db.flush()
+        # 损坏的历史指针无法通过受限写入产生，单独构造旧库状态。
+        async with sessions.kw["bind"].begin() as connection:
+            await connection.execute(ActiveCut.__table__.insert().values(sequence_id=scene.id, revision_id=revision.id))
+        async with sessions.begin() as db:
+            service = DirectingAIService(db, 'p1')
             with pytest.raises(ValueError):
                 await service.chapter_overview('ch1')
 

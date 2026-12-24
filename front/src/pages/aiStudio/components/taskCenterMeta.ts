@@ -30,7 +30,7 @@ function sourceMeta(source: TaskSourceRead | null | undefined, task: TaskUiItem)
   }
   else if (kind === 'chapter' && projectId) {
     const query = new URLSearchParams({ edit: id })
-    if (task.relationType && CHAPTER_RELATION_TYPES.has(task.relationType)) query.set('sourceTask', task.taskId)
+    if (task.relationType === 'chapter_draft_analysis' || task.relationType && CHAPTER_RELATION_TYPES.has(task.relationType)) query.set('sourceTask', task.taskId)
     navigateTo = chapterLocation(projectId) + '&' + query
   }
   else if (kind === 'sequence' && projectId && chapterId) navigateTo = chapterLocation(projectId, chapterId)

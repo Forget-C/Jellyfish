@@ -13,7 +13,8 @@ from sqlalchemy.orm import selectinload
 
 from app.services.llm.provider_test_call import TEST_CATEGORIES, PROMPTS
 from app.api.utils import apply_keyword_filter, apply_order, paginate
-from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider
+from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider, ProviderStatus
+from app.core.tenant_access import TenantAsyncSession
 from app.core.integrations.image_capabilities import (
     DEFAULT_VIDEO_REFERENCE_RATIO_SIZE_MAP,
     resolve_image_capability,
@@ -28,6 +29,7 @@ from app.schemas.llm import (
     MediaModelDefaultsRead,
     ModelCreate,
     ModelRead,
+    ModelSettingsRead,
     ModelSettingsUpdate,
     ModelUpdate,
     ProviderCreate,
@@ -245,13 +247,13 @@ async def import_provider_models(
         db.add(model)
         await db.flush()
         await db.refresh(model)
-        created.append(_model_read(model, provider))
+        created.append(_model_read(model, provider, db.access.principal.membership.is_tenant_admin))
         existing.add((candidate.name, category_value))
     return ProviderModelImportResult(created=created, skipped=skipped)
 
 
 async def list_models_paginated(
-    db: AsyncSession,
+    db: TenantAsyncSession,
     *,
     provider_id: str | None,
     category: ModelCategoryKey | None,
@@ -263,12 +265,15 @@ async def list_models_paginated(
     allow_fields: set[str],
 ) -> ApiResponse[PaginatedData[ModelRead]]:
     """分页查询模型。"""
+    admin = db.access.principal.membership.is_tenant_admin
     stmt = select(Model).options(selectinload(Model.provider))
+    if not admin:
+        stmt = stmt.join(Model.provider).where(Provider.status != ProviderStatus.disabled)
     if provider_id is not None:
         stmt = stmt.where(Model.provider_id == provider_id)
     if category is not None:
         stmt = stmt.where(Model.category == category)
-    stmt = apply_keyword_filter(stmt, q=q, fields=[Model.name, Model.description])
+    stmt = apply_keyword_filter(stmt, q=q, fields=[Model.name, Model.description] if admin else [Model.name])
     stmt = apply_order(
         stmt,
         model=Model,
@@ -279,7 +284,7 @@ async def list_models_paginated(
     )
     items, total = await paginate(db, stmt=stmt, page=page, page_size=page_size)
     return paginated_response(
-        [_model_read(model, model.provider) for model in items],
+        [_model_read(model, model.provider, admin) for model in items],
         page=page,
         page_size=page_size,
         total=total,
@@ -333,14 +338,20 @@ async def get_model(
     return await get_or_404(db, Model, model_id, detail=entity_not_found("Model"))
 
 
-async def read_model(db: AsyncSession, model: Model) -> ModelRead:
+async def read_model(db: TenantAsyncSession, model: Model) -> ModelRead:
     """Return model management data using the current provider configuration."""
     provider = await get_or_404(db, Provider, model.provider_id, detail=entity_not_found("Provider"))
-    return _model_read(model, provider)
+    return _model_read(model, provider, db.access.principal.membership.is_tenant_admin)
 
 
-def _model_read(model: Model, provider: Provider) -> ModelRead:
+def _model_read(model: Model, provider: Provider, admin: bool) -> ModelRead:
+    """创作端仅使用名称、类别和能力，不能读取管理参数和自由填写的配置说明。"""
+    if not admin and provider.status == ProviderStatus.disabled:
+        raise HTTPException(404, entity_not_found("Model"))
     data = ModelRead.model_validate(model)
+    if not admin:
+        data.params = {}
+        data.created_by = data.description = data.provider_id = ""
     data.capability_profile = model_profile(provider.provider_key, model.name, model.category, data.capability_profile)
     operation = {"image": "image_generation", "video": "video_generation"}.get(model.category, "chat")
     effective = model_operation_capabilities(model, provider, operation, data.capability_profile)
@@ -396,18 +407,32 @@ async def delete_model(
 async def get_or_create_settings(
     db: AsyncSession,
 ) -> ModelSettings:
-    """获取或创建单例设置。"""
-    settings = await db.get(ModelSettings, 1)
+    """获取或创建本租户设置。"""
+    settings = await db.scalar(select(ModelSettings))
     if settings is None:
-        settings = await create_and_refresh(db, ModelSettings(id=1))
+        settings = await create_and_refresh(db, ModelSettings())
     return settings
 
 
 async def get_model_settings(
     db: AsyncSession,
 ) -> ModelSettings:
-    """获取模型全局设置。"""
+    """获取租户模型设置。"""
     return await get_or_create_settings(db)
+
+
+async def read_model_settings(db: TenantAsyncSession) -> ModelSettingsRead:
+    """成员不取得停用的默认项，也不读取管理员保存的运行参数。"""
+    settings = await get_or_create_settings(db)
+    if db.access.principal.membership.is_tenant_admin:
+        return ModelSettingsRead.model_validate(settings)
+    defaults = {name: getattr(settings, name) for name in (
+        "default_text_model_id", "default_image_model_id", "default_video_model_id", "default_check_model_id",
+    )}
+    available = set(await db.scalars(select(Model.id).join(Model.provider).where(
+        Model.id.in_(defaults.values()), Provider.status != ProviderStatus.disabled,
+    )))
+    return ModelSettingsRead(id=settings.id, **{key: value for key, value in defaults.items() if value in available})
 
 
 async def update_model_settings(
@@ -415,16 +440,22 @@ async def update_model_settings(
     *,
     body: ModelSettingsUpdate,
 ) -> ModelSettings:
-    """部分更新模型全局设置，保留请求中未出现的模态默认模型。
+    """部分更新租户模型设置，保留请求中未出现的模态默认模型。
 
     前端会按 text、image、video 分别提交默认模型字段。必须只写入显式
     提交的字段，避免 Pydantic 的 ``None`` 默认值清空其他模态的已配置模型。
     """
     settings = await get_or_create_settings(db)
-    if body.default_check_model_id:
-        model = await db.get(Model, body.default_check_model_id)
-        if model is None or model.category != ModelCategoryKey.text:
-            raise HTTPException(422, "请选择可用于检查的文本模型")
+    for model_id, category in (
+        (body.default_text_model_id, ModelCategoryKey.text),
+        (body.default_check_model_id, ModelCategoryKey.text),
+        (body.default_image_model_id, ModelCategoryKey.image),
+        (body.default_video_model_id, ModelCategoryKey.video),
+    ):
+        if model_id is not None:
+            model = await db.get(Model, model_id)
+            if model is None or model.category != category:
+                raise HTTPException(422, "请选择当前租户下匹配类型的模型")
     patch_model(settings, body.model_dump(exclude_unset=True))
     return await flush_and_refresh(db, settings)
 
@@ -451,6 +482,8 @@ async def get_video_generation_options(
 
     model = await get_or_404(db, Model, resolved_model_id, detail=entity_not_found("Model"))
     provider = await get_or_404(db, Provider, model.provider_id, detail=entity_not_found("Provider"))
+    if provider.status == ProviderStatus.disabled:
+        raise HTTPException(404, entity_not_found("Model"))
     provider_key = provider.provider_key
     capability = resolve_video_capability(provider=provider_key, model=model.name)
     allowed_ratios = sorted(capability.allowed_ratios or {"16:9"})
@@ -495,6 +528,8 @@ async def get_image_generation_options(
 
     model = await get_or_404(db, Model, model_id, detail=entity_not_found("Model"))
     provider = await get_or_404(db, Provider, model.provider_id, detail=entity_not_found("Provider"))
+    if provider.status == ProviderStatus.disabled:
+        raise HTTPException(404, entity_not_found("Model"))
     provider_key = provider.provider_key
     capability = resolve_image_capability(provider=provider_key, model=model.name)
     ratio_size_profiles = capability.ratio_size_profiles or DEFAULT_VIDEO_REFERENCE_RATIO_SIZE_MAP
