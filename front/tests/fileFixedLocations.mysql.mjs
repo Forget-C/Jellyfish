@@ -35,12 +35,19 @@ try {
   console.log(run, image.id)
   const path = files + '/' + image.id
   await grant('read', 'none')
+  const unused = async client => data(await client.get(files + '?project_id=' + a + '&usage_status=unused'))
+  assert.deepEqual((await unused(admin)).items.map(row => [row.id, row.usage_status]), [[image.id, 'unused']])
+  assert.equal((await unused(member)).pagination.total, 0)
   const before = await data(await member.get(path))
   await data(await admin.patch(path, { data: { usage: { project_id: b, usage_kind: 'generation_upload' } } }))
   // 只登记来源，不能把它当作有实际 Take 的证明。
   const usage = { project_id: b, usage_kind: 'directing_take', source_ref: run }
   await data(await admin.patch(path, { data: { usage } }))
   assert.deepEqual(await data(await member.get(path)), before)
+  for (const client of [admin, member]) {
+    assert.equal((await unused(client)).pagination.total, 0)
+    assert.equal((await data(await client.get(files + '?project_id=' + a))).items[0].usage_status, 'unknown')
+  }
   const detail = await data(await admin.get(path))
   assert.deepEqual(detail.fixed_locations, [])
   assert.deepEqual(detail.unverified_directing_usages, detail.usages.filter(row => row.usage_kind === 'directing_take').map(row => row.id))

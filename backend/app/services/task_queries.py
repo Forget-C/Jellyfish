@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import UTC, datetime, timedelta
 import json
@@ -123,25 +124,40 @@ class TaskQueries:
 
     async def file_locations(self, file_id: str) -> tuple[list[FileTaskLocation], str | None]:
         """按实际任务目标授权。共享进度不授予查看输入或未发布成果的资格。"""
-        inputs = select(TaskInput.task_id).where(TaskInput.file_id == file_id)
-        outputs = select(TaskOutput.task_id).where(TaskOutput.file_id == file_id)
-        published = outputs.where(TaskOutput.delivery_status == "published")
-        rows = (await self.db.execute(select(
-            *TARGET_COLUMNS, task_file_state().label("state"), Task.kind, Task.id.in_(inputs).label("has_input"),
-            Task.id.in_(outputs).label("has_output"), Task.id.in_(published).label("published"),
-        ).where(or_(Task.id.in_(inputs), Task.id.in_(outputs))).order_by(Task.created_at.desc(), Task.id))).all()
-        reads = await task_reads(self.db, rows)
-        locations = []
-        generated = []
-        for row in rows:
-            private = reads.get(row.id) == TaskRead.PRIVATE
-            if private and row.has_input:
-                locations.append(FileTaskLocation(task_id=row.id, role="input", state=row.state))
-            if row.has_output and (private or (reads.get(row.id) == TaskRead.SHARED and row.published)):
-                locations.append(FileTaskLocation(task_id=row.id, role="output", state=row.state))
-                if row.project_id and row.kind in MEDIA_KINDS:
-                    generated.append(row.id)
-        return locations, generated[0] if len(generated) == 1 else None
+        locations, generated, _ = await self.files_locations({file_id})
+        ids = generated[file_id]
+        return locations[file_id], ids[0] if len(ids) == 1 else None
+
+    async def files_locations(self, file_ids):
+        """批量按任务授权，未能完整读取的关联只能用于阻止错误的闲置判断。"""
+        links = defaultdict(dict)
+        for relation, role in ((TaskInput, "input"), (TaskOutput, "output")):
+            query = select(relation.task_id, relation.file_id).where(relation.file_id.in_(file_ids))
+            if role == "output":
+                query = query.add_columns(TaskOutput.delivery_status)
+            for row in await self.db.execute(query):
+                key = (row.file_id, role)
+                links[row.task_id][key] = links[row.task_id].get(key) or (
+                    role == "output" and row.delivery_status == "published"
+                )
+        locations, generated = defaultdict(list), defaultdict(list)
+        incomplete = set()
+        if links:
+            rows = (await self.db.execute(select(
+                *TARGET_COLUMNS, task_file_state().label("state"), Task.kind,
+            ).where(Task.id.in_(links.keys())).order_by(Task.created_at.desc(), Task.id))).all()
+            reads = await task_reads(self.db, rows)
+            for row in rows:
+                access = reads.get(row.id)
+                for (file_id, role), published in links.pop(row.id).items():
+                    if access != TaskRead.PRIVATE and not (access == TaskRead.SHARED and published):
+                        incomplete.add(file_id)
+                        continue
+                    locations[file_id].append(FileTaskLocation(task_id=row.id, role=role, state=row.state))
+                    if role == "output" and row.project_id and row.kind in MEDIA_KINDS:
+                        generated[file_id].append(row.id)
+            incomplete.update(key for missing in links.values() for key, _ in missing)
+        return locations, generated, incomplete
 
     async def list(
         self, *, statuses: list[str] | None = None, task_kind: str | None = None,

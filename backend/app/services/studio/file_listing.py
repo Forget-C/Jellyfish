@@ -1,0 +1,114 @@
+"""目录只汇总可见依赖。认定闲置还须核清任务、登记、持有依据和保护引用。"""
+
+from collections import defaultdict
+from dataclasses import replace
+
+from sqlalchemy import select
+
+from app.api.utils import apply_keyword_filter
+from app.models.directing import CutFrame, Take
+from app.models.studio import FileItem, FileUsage, Project
+from app.schemas.studio.files import FileRead
+from app.services.generation_canvas.files import canvas_locations
+from app.services.studio.entity_specs import entity_spec
+from app.services.studio.file_access import file_condition
+from app.services.studio.file_locations import fixed_locations, usage_status, verified_registrations
+from app.services.studio.files import build_file_service
+from app.services.studio.project_access import readable_projects
+from app.services.task_queries import TaskQueries
+
+
+async def _candidates(db, query):
+    """沿用目录的有效原件范围，位置交集不得改变核实跨项目用途的范围。"""
+    stmt = select(FileItem.id).where(
+        FileItem.delete_requested_at.is_(None), FileItem.deleted_at.is_(None),
+        FileItem.is_project_cover.is_(False), await file_condition(db),
+    )
+    if query.project_id is not None:
+        stmt = stmt.where(FileItem.id.in_(select(FileUsage.file_id).where(FileUsage.project_id == query.project_id)))
+    if query.position_ids is not None:
+        stmt = stmt.where(FileItem.id.in_(query.position_ids))
+    if query.file_type is not None:
+        stmt = stmt.where(FileItem.type == query.file_type)
+    return set(await db.scalars(apply_keyword_filter(stmt, q=query.q, fields=[FileItem.display_name])))
+
+
+async def _assets(db, ids, projects):
+    """与详情的封面、图片成员、长期参考同源。无法确认持有方的引用只阻止闲置结论。"""
+    used = set(await db.scalars(select(Project.cover_file_id).where(
+        Project.id.in_(projects), Project.cover_file_id.in_(ids),
+    )))
+    blocked = set()
+    for kind in ("actor", "character", "scene", "prop", "costume"):
+        spec = entity_spec(kind)
+        model, image = spec.model, spec.image_model
+        members = select(image.file_id, model.id, model.project_id).select_from(image).outerjoin(
+            model, getattr(image, spec.id_field) == model.id,
+        ).where(image.file_id.in_(ids))
+        for key, owner, pid in await db.execute(members):
+            if owner and (pid is None or pid in projects):
+                used.add(key)
+            else:
+                blocked.add(key)
+        refs = select(model.project_id, model.references).where(model.references.is_not(None))
+        for pid, entries in await db.execute(refs):
+            for entry in entries or []:
+                if isinstance(entry, dict) and entry.get("file_id") in ids:
+                    (used if pid is None or pid in projects else blocked).add(entry["file_id"])
+    return used, blocked
+
+
+async def _statuses(db, ids):
+    if not ids:
+        return {}
+    admin = db.access.principal.membership.is_tenant_admin
+    projects = set(await readable_projects(db))
+    usages = defaultdict(list)
+    scope = {key: set() for key in ids}
+    rows = select(FileUsage).where(FileUsage.file_id.in_(ids))
+    if not admin:
+        rows = rows.where(FileUsage.project_id.in_(projects))
+    missing = set()
+    for row in await db.scalars(rows):
+        usages[row.file_id].append(row)
+        if row.project_id in projects:
+            scope[row.file_id].add(row.project_id)
+        elif row.project_id:
+            missing.add(row.file_id)
+    canvases = await canvas_locations(db, scope)
+    tasks, _, incomplete = await TaskQueries(db).files_locations(ids)
+    used, blocked = await _assets(db, ids, projects)
+    blocked.update(incomplete, missing)
+    owned = set(await db.scalars(select(FileItem.id).where(FileItem.id.in_(ids), FileItem.owner_user_id != "")))
+    directing = {key for key, entries in usages.items() if any(
+        row.usage_kind in {"directing_take", "directing_reference"} for row in entries
+    )}
+    for model in (Take, CutFrame):
+        protected = set(await db.scalars(select(model.file_id).where(model.file_id.in_(ids))))
+        blocked.update(protected)
+        directing.update(protected)
+    states = {}
+    for key in ids:
+        fixed, pending = await fixed_locations(db, key, usages[key]) if key in directing else ([], [])
+        active = bool(key in used or fixed or canvases[key] or any(t.state != "history" for t in tasks[key]))
+        complete = admin and not pending and canvases[key] is not None and key not in blocked
+        if complete and not active:
+            known = bool(key in owned or scope[key] or tasks[key])
+            complete = known and await verified_registrations(db, canvases[key], fixed, usages[key])
+        states[key] = usage_status(active, complete, tasks[key])
+    return states
+
+
+async def list_file_usage(db, status, query):
+    """有状态条件时先筛选后计数、排序和分页。无条件只计算当页的使用状态。"""
+    service = build_file_service(db)
+    if status in {"unused", "history"} and not db.access.principal.membership.is_tenant_admin:
+        return [], 0
+    if status:
+        states = await _statuses(db, await _candidates(db, query))
+        matches = {key for key, state in states.items() if state == status or (status == "unused" and state == "history")}
+        query = replace(query, position_ids=matches)
+    items, total = await service.list_files(query)
+    if not status:
+        states = await _statuses(db, {item.id for item in items})
+    return [FileRead.model_validate(item).model_copy(update={"usage_status": states[item.id]}) for item in items], total

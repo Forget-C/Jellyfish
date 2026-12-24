@@ -23,6 +23,7 @@ export class StudioFilesService {
      * @throws ApiError
      */
     public static listFilesApiApiV1StudioFilesGet({
+        usageStatus,
         q,
         order,
         isDesc = false,
@@ -34,6 +35,10 @@ export class StudioFilesService {
         canvasId,
         chapterTitle,
     }: {
+        /**
+         * 未使用包含已核清的仅历史项
+         */
+        usageStatus?: ('unused' | 'history' | 'in_use' | null),
         /**
          * 关键字，过滤 name
          */
@@ -67,6 +72,7 @@ export class StudioFilesService {
             method: 'GET',
             url: '/api/v1/studio/files',
             query: {
+                'usage_status': usageStatus,
                 'q': q,
                 'order': order,
                 'is_desc': isDesc,

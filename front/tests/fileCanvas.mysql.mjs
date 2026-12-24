@@ -110,8 +110,26 @@ try {
     await preview.goto(web + '/projects/' + id + '?tab=files')
     await preview.getByRole('button', { name: '预览' + items.find(item => item.id === first).name }).click()
   }
+  const filtered = status => get(files + query + '&usage_status=' + status)
+  for (const state of ['unused', 'history']) {
+    assert.deepEqual((await filtered(state)).items.map(row => [row.id, row.usage_status]), [[first, 'history']])
+    assert.equal((await data(await client.get(files + '?project_id=' + second + '&usage_status=' + state, { headers }))).pagination.total, 0)
+  }
+  assert.equal((await filtered('in_use')).pagination.total, 3)
+  assert.equal((await filtered('history&canvas_id=' + canvas.id)).pagination.total, 1)
+  for (const url of [web + '/projects/' + id + '?tab=files', web + '/files']) {
+    await preview.goto(url)
+    const selector = preview.getByRole('combobox', { name: '按使用状态筛选' })
+    await selector.click()
+    await preview.locator('.ant-select-item-option-content:visible').filter({ hasText: /^未使用$/ }).click()
+    await preview.getByText('仅历史使用', { exact: true }).first().waitFor()
+    await selector.click()
+    await preview.locator('.ant-select-item-option-content:visible').filter({ hasText: '仅历史使用' }).click()
+    await preview.getByRole('button', { name: '预览' + items.find(item => item.id === first).name }).click()
+    await preview.getByRole('dialog').getByText('仅历史使用', { exact: true }).waitFor()
+  }
   await reopen()
-  await preview.getByText('仅历史使用', { exact: true }).waitFor()
+  await preview.getByRole('dialog').getByText('仅历史使用', { exact: true }).waitFor()
   assert.equal((await get(files + '/' + first)).usage_count, 0)
   assert.equal((await get(files + '/' + saved)).usage_count, 1)
   const other = await post(studio + '/chapters/' + chapter + '/canvases' + query + '&request_id=' + randomUUID())
@@ -127,6 +145,8 @@ try {
   for (let attempt = 0; attempt < 2; attempt++) await data(await client.put(otherPath, { data: body }))
   const cards = async () => (await locations(first)).map(row => row.card_id).sort()
   assert.deepEqual(await cards(), ['one', 'two'])
+  assert.equal((await filtered('unused')).pagination.total, 0)
+  assert.equal((await filtered('history')).pagination.total, 0)
   assert.deepEqual((await get(path + '/files' + query)).items.find(row => row.file_id === first).used_by, [])
   await page.goto(url.replace(canvas.id, other.id))
   const consumer = await openCanvasCard(page, 'consumer')

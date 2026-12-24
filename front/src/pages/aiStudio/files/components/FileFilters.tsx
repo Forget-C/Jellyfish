@@ -1,9 +1,10 @@
 import { FilePositionFilter } from './FilePositionFilter'
 import { Button, Input, Select } from 'antd'
 import { useUiText } from '../../../../uiText'
-import type { FileType } from '../../../../services/generated'
+import type { FileRead, FileType } from '../../../../services/generated'
 
-export type FileFiltersValue = { search?: string; query?: string; tag?: string; fileType?: FileType; projectId?: string; chapterTitle?: string; chapterId?: string; canvasId?: string }
+type UsageFilter = Exclude<FileRead['usage_status'], 'unknown' | null | undefined>
+export type FileFiltersValue = { usageStatus?: UsageFilter; search?: string; query?: string; tag?: string; fileType?: FileType; projectId?: string; chapterTitle?: string; chapterId?: string; canvasId?: string }
 
 export function FileFilters({ value, tags, onChange, projectId }: {
   projectId?: string
@@ -28,7 +29,24 @@ export function FileFilters({ value, tags, onChange, projectId }: {
     <Select<FileType> aria-label={uiText("按类型筛选")} placeholder={uiText("按类型筛选")}
       style={{ width: 120 }} allowClear value={value.fileType} onChange={fileType => onChange({ ...value, fileType })}
       options={[{ value: 'image', label: uiText("图片") }, { value: 'video', label: uiText("视频") }, { value: 'audio', label: uiText("音频") }]} />
+    {import.meta.env.VITE_USE_MOCK !== 'true' && <Select<UsageFilter>
+      aria-label={uiText("按使用状态筛选")} placeholder={uiText("按使用状态筛选")}
+      style={{ width: 152 }} allowClear value={value.usageStatus}
+      onChange={usageStatus => onChange({ ...value, usageStatus })}
+      options={[
+        { value: 'unused', label: uiText("未使用") },
+        { value: 'history', label: uiText("仅历史使用") },
+        { value: 'in_use', label: uiText("使用中") },
+      ]} />}
     {import.meta.env.VITE_USE_MOCK !== 'true' && <FilePositionFilter value={value} onChange={onChange} projectId={projectId} />}
-    {(value.query || value.tag || value.fileType || value.projectId || value.chapterTitle || value.chapterId || value.canvasId) && <Button onClick={() => onChange({})}>{uiText("清除筛选")}</Button>}
+    {(value.usageStatus || value.query || value.tag || value.fileType || value.projectId || value.chapterTitle || value.chapterId || value.canvasId) && <Button onClick={() => onChange({})}>{uiText("清除筛选")}</Button>}
   </>
+}
+
+
+export function FileUsageLabel({ status }: { status: FileRead['usage_status'] }) {
+  const uiText = useUiText()
+  if (!status) return null
+  const labels = { unused: '未使用', history: '仅历史使用', in_use: '使用中', unknown: '使用情况未核清' }
+  return <span className="text-xs truncate" title={uiText(labels[status])}>{uiText(labels[status])}</span>
 }

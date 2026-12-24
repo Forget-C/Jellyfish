@@ -137,13 +137,17 @@ async def list_canvas_files(db: AsyncSession, project_id: str, canvas_id: str, *
                                                 max_page=max(1, (len(filtered) + page_size - 1) // page_size)))
 
 
-async def canvas_locations(db, file_id: str, projects: dict[str, str]) -> list[FileCanvasLocation] | None:
+async def canvas_locations(db, scopes: dict[str, set[str]]) -> dict[str, list[FileCanvasLocation] | None]:
     """只在已获准的范围内重算卡片用途。旧文档无法核实时保留未知状态。"""
+    projects = defaultdict(set)
+    for file_id, scope in scopes.items():
+        for project_id in scope:
+            projects[project_id].add(file_id)
     query = select(GenerationCanvas).where(or_(
-        and_(GenerationCanvas.kind == 'scene', GenerationCanvas.project_id.in_(projects)),
+        and_(GenerationCanvas.kind == 'scene', GenerationCanvas.project_id.in_(projects.keys())),
         and_(GenerationCanvas.kind == 'free', GenerationCanvas.project_id.is_(None), *free_canvas_scope(db)),
     )).order_by(GenerationCanvas.id)
-    locations = []
+    locations = {key: [] for key in scopes}
     for canvas in await db.scalars(query):
         source = canvas.document.get('fixed_source') or {}
         chapter = None
@@ -151,19 +155,23 @@ async def canvas_locations(db, file_id: str, projects: dict[str, str]) -> list[F
             chapter = await db.get(Chapter, source['chapter_id'])
             if not chapter or chapter.project_id != canvas.project_id or not await allows_chapter(db, chapter, 'read'):
                 continue
+        ids = projects[canvas.project_id] if canvas.project_id else scopes.keys()
         try:
-            usage = await current_file_usage(db, canvas, {file_id})
+            usage = await current_file_usage(db, canvas, ids)
         except (HTTPException, ValidationError):
-            return None
-        if not usage.get(file_id):
+            for key in ids:
+                locations[key] = None
             continue
         cards = {card['id']: card for card in canvas.document['cards']}
-        for card_id, reasons in usage[file_id].items():
-            for reason in sorted(reasons):
-                locations.append(FileCanvasLocation(
-                    project_id=canvas.project_id, chapter_id=chapter.id if chapter else None,
-                    chapter_title=chapter.title if chapter else None, canvas_id=canvas.id,
-                    canvas_name=canvas.document['name'], card_id=card_id,
-                    card_name=_source_view(canvas, card_id, cards).name, kind=reason,
-                ))
+        for file_id, uses in usage.items():
+            if locations[file_id] is None:
+                continue
+            for card_id, reasons in uses.items():
+                for reason in sorted(reasons):
+                    locations[file_id].append(FileCanvasLocation(
+                        project_id=canvas.project_id, chapter_id=chapter.id if chapter else None,
+                        chapter_title=chapter.title if chapter else None, canvas_id=canvas.id,
+                        canvas_name=canvas.document['name'], card_id=card_id,
+                        card_name=_source_view(canvas, card_id, cards).name, kind=reason,
+                    ))
     return locations

@@ -171,7 +171,7 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
     projects = dict((await db.execute(
         select(Project.id, Project.name).where(Project.id.in_(ids)).order_by(Project.id),
     )).all()) if ids else {}
-    canvases = await canvas_locations(db, view.id, projects)
+    canvases = (await canvas_locations(db, {view.id: set(projects)}))[view.id]
     assets = await asset_locations(db, view.id)
     fixed, unverified = await fixed_locations(db, view.id, usages)
     count = len(assets) + len(fixed) + len(canvases or []) + sum(task.state != "history" for task in tasks)
@@ -185,14 +185,26 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
     complete = admin and ids == projects.keys() and canvases is not None and not unverified and not view.deleted
     if complete and await _verified_dependencies(db, detail, usages):
         detail.usage_count = count
+    detail.usage_status = usage_status(bool(count), detail.usage_count is not None, tasks)
     return detail
+
+
+def usage_status(active, complete, tasks):
+    """可见依赖足以说明在用，只有完整核实后才能区分仅历史和未使用。"""
+    if active:
+        return "in_use"
+    if not complete:
+        return "unknown"
+    return "history" if tasks else "unused"
 
 
 async def _verified_dependencies(db, detail: FileDetailRead, usages: list[FileUsageRecord]) -> bool:
     """不能凭没有可见位置认定无依赖。零处结论须另核实原有保护条件。"""
     file_id = detail.id
     tasks = detail.task_locations
-    if any(task.state == "unknown" for task in tasks) or not await _verified_registrations(db, detail, usages):
+    if any(task.state == "unknown" for task in tasks) or not await verified_registrations(
+            db, detail.canvas_locations, detail.fixed_locations, usages,
+    ):
         return False
     metadata = SqlAlchemyFileMetadataRepository(db)
     record = await metadata.get(file_id)
@@ -213,20 +225,20 @@ async def _verified_dependencies(db, detail: FileDetailRead, usages: list[FileUs
     return True
 
 
-async def _verified_registrations(db, detail, usages):
+async def verified_registrations(db, canvases, fixed, usages):
     """核实已登记来源。制作记录在 fixed_locations 已逐项对照，未匹配时不会进入此处。"""
     card_refs = {
         (location.project_id, "canvas_content", f"{location.canvas_id}:{location.card_id}")
-        for location in detail.canvas_locations if location.kind in {"card_content", "reference_image"}
+        for location in canvases if location.kind in {"card_content", "reference_image"}
     }
     card_refs.update(
         (location.project_id, "generation_upload", f"{location.canvas_id}:media:{location.card_id}")
-        for location in detail.canvas_locations if location.kind == "current_output"
+        for location in canvases if location.kind == "current_output"
     )
     for row in usages:
         if row.project_id and not row.source_ref and row.usage_kind in {"upload", "generated", "generation_upload"}:
             continue
-        if row.usage_kind in {"directing_take", "directing_reference"} and detail.fixed_locations:
+        if row.usage_kind in {"directing_take", "directing_reference"} and fixed:
             continue
         if (row.project_id, row.usage_kind, row.source_ref) in card_refs:
             continue

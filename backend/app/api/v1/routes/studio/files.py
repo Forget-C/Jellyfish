@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import cast
+from typing import Literal, cast
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
@@ -22,6 +22,7 @@ from app.schemas.studio.files import FilePositions
 from app.services.studio.file_access import require_file_project
 from app.services.studio.file_join import check_file_join, file_join_targets, join_file_project
 from app.services.studio.file_locations import file_usage_detail
+from app.services.studio.file_listing import list_file_usage
 from app.services.studio.file_positions import file_positions, position_file_ids
 from app.services.studio.files import build_file_service
 
@@ -35,6 +36,7 @@ router = APIRouter()
 )
 async def list_files_api(
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    usage_status: Literal["unused", "history", "in_use"] | None = Query(None, description="未使用包含已核清的仅历史项"),
     q: str | None = Query(None, description="关键字，过滤 name"),
     order: str | None = Query(None),
     is_desc: bool = Query(False),
@@ -55,13 +57,13 @@ async def list_files_api(
             )
 
     await require_file_project(db, project_id, "read")
-    items, total = await build_file_service(db).list_files(FileListQuery(
+    items, total = await list_file_usage(db, usage_status, FileListQuery(
         q=q, order=order, is_desc=is_desc, page=page, page_size=page_size,
         project_id=project_id, file_type=file_type,
         position_ids=await position_file_ids(db, project_id, chapter_id, chapter_title, canvas_id),
     ))
     return paginated_response(
-        [FileRead.model_validate(item) for item in items], page=page, page_size=page_size, total=total,
+        items, page=page, page_size=page_size, total=total,
     )
 
 
