@@ -1259,6 +1259,8 @@
   "缺少材料": "Missing materials",
   "补齐所需材料": "Include required materials",
   "本次取消该要求": "Skip this requirement for this run",
+  "可见画布用途 · {{count}} 处": "Visible canvas uses · {{count}}",
+  "画布用途未核清": "Canvas uses could not be verified",
   "卡片持有": "Held by card",
   "参考主图": "Primary reference image",
   "已采用输入": "Adopted input",

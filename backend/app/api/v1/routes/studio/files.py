@@ -18,6 +18,7 @@ from app.api.tenant import get_tenant_db
 from app.models.types import FileType
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate, FileUsageRead
+from app.services.generation_canvas.files import canvas_locations
 from app.services.studio.file_access import require_file_project
 from app.services.studio.file_join import check_file_join, file_join_targets, join_file_project
 from app.services.studio.file_locations import asset_locations
@@ -199,6 +200,7 @@ async def get_file_detail(
     projects, usage_count = await file_ownership_summary(db, view.id, usages)
     return success_response(FileDetailRead(
         projects=projects, usage_count=usage_count,
+        canvas_locations=await canvas_locations(db, file_id, projects),
         generation_task_id=await TaskQueries(db).generation_task_id(file_id),
         asset_locations=await asset_locations(db, view.id),
         **asdict(view), usages=[FileUsageRead.model_validate(usage) for usage in usages],

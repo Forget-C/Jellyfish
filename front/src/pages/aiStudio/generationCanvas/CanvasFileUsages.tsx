@@ -2,7 +2,7 @@ import type { CanvasFileUsage } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { useUiText } from '../../../uiText'
 
-const reasonLabels = {
+export const reasonLabels = {
   current_output: '当前输出',
   card_content: '卡片持有',
   reference_image: '参考主图',

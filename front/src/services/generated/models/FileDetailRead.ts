@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { FileAssetLocation } from './FileAssetLocation';
+import type { FileCanvasLocation } from './FileCanvasLocation';
 import type { FileTypeEnum } from './FileTypeEnum';
 import type { FileUsageRead } from './FileUsageRead';
 /**
@@ -30,6 +31,7 @@ export type FileDetailRead = {
      */
     tags?: Array<string>;
     deleted?: boolean;
+    canvas_locations?: (Array<FileCanvasLocation> | null);
     /**
      * 可回看的项目生成任务 ID
      */
