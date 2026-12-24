@@ -49,6 +49,7 @@ export type GenerateLook = {
      */
     additional_instruction?: string;
     request_id: string;
+    actual_actor_id?: (string | null);
     model_id: string;
     view_angle: string;
 };

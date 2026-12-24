@@ -40,12 +40,16 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   const [error, setError] = useState('')
   const [selectedId, setSelectedId] = useState('')
   const selected = looks?.find(item => item.id === selectedId) ?? looks?.[0]
+  const [recordId, setRecordId] = useState<string>()
+  const record = selected?.tasks?.find(task => task.task_id === recordId)
+  const generation = record?.generation
   const [borrow, setBorrow] = useState<BorrowDraft>()
   const [draft, setDraft] = useState<CharacterLookPatch>()
   const [upload, setUpload] = useState<{ id: string; target?: CharacterLookRead }>()
   const [preparation, setPreparation] = useState<{ name: string; request_id: string }>()
   const [saving, setSaving] = useState(false)
   useEffect(() => {
+    if (!open) setRecordId(undefined)
     if (!open || saving || borrow || draft || upload || preparation) return
     let active = true
     let timer: number | undefined
@@ -266,14 +270,17 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
             {t(views.find(([value]) => value === task.view_angle)?.[1] ?? task.view_angle)} · <Tag>{t(({
               queued: '排队中', running: '生成中', succeeded: '生成成功', failed: '生成失败', cancelled: '已取消',
             } as Record<string, string>)[task.status] ?? task.status)}</Tag>{task.error} {task.task_id}
+            {task.generation && <Button type="link" onClick={() => setRecordId(task.task_id)}>{t('生成记录')}</Button>}
           </div>)}
           <Image.PreviewGroup key={selected.id}>
             {selected.images.map((image, index) => {
+              const batch = image.source === 'generation' && selected.tasks?.find(task => task.generation?.file_id === image.file_id)
               const label = t(views.find(([value]) => value === image.view_angle)?.[1] ?? image.view_angle)
               return <div key={image.id} role="group" aria-label={t('{{label}}图片 {{value2}}', { label, value2: index + 1 })}
                 className="mb-3 flex flex-wrap items-center gap-2">
                 <Image width={90} alt={selected.name} src={buildFileDownloadUrl(image.file_id)} />
                 {label}
+                {batch && <Button onClick={() => setRecordId(batch.task_id)}>{t('本图生成记录')}</Button>}
                 {image.source === 'upload' && <Tag>{t('上传')}</Tag>}
                 {image.is_primary ? <Tag>{t('主图')}</Tag> :
                   <Button disabled={saving || selectionDisabled} onClick={() => changeImage(image.id, 'primary')}>
@@ -321,6 +328,16 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
           </div>)}</dl>
         </section>}
     </Modal>
+    {open && record && generation && <Modal open title={t('生成记录')} footer={null} onCancel={() => setRecordId(undefined)}
+      styles={{ body: { maxHeight: '65dvh', overflowY: 'auto' } }}>
+      <div className="break-all">
+        {generation.model_name} · {t(views.find(([value]) => value === record.view_angle)?.[1] ?? record.view_angle)}
+        <small className="block">{record.task_id}</small>
+        {generation.actual_actor && <p>{t('实际演员 · {{name}}', { name: generation.actual_actor.name })} · {generation.actual_actor.id}</p>}
+        <LookReferences value={generation.references} />
+        <p className="mt-3 whitespace-pre-wrap">{generation.execution_prompt}</p>
+      </div>
+    </Modal>}
     {/* 退出确认按次挂载，避免快速重试沿用上一轮正在关闭的弹窗。 */}
     {pending && <AssetDetailLeaveGuard navigationManaged dirty={dirty} busy={saving} detecting={false}
       canCancelDetection={false} cancellingDetection={false} partialSave={false} cancelDetection={async () => false}

@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AssetViewAngle } from './AssetViewAngle';
+import type { LookGenerationRead } from './LookGenerationRead';
 /**
  * 套别下可恢复的任务进度。
  */
@@ -11,4 +12,5 @@ export type LookTaskRead = {
     view_angle: AssetViewAngle;
     status: string;
     error?: (string | null);
+    generation?: (LookGenerationRead | null);
 };

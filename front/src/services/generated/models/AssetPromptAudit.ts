@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { LookActorRead } from './LookActorRead';
 /**
  * 提交时冻结的渲染元数据；用于重现输入，不作为授权或模板真实性证明。
  */
@@ -12,5 +13,5 @@ export type AssetPromptAudit = {
     variables: Record<string, string>;
     execution_prompt: string;
     reference_file_ids: Array<string>;
+    actual_actor?: (LookActorRead | null);
 };
-

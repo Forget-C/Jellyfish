@@ -62,6 +62,14 @@ def validate_display_overrides(value: dict[str, str] | None) -> dict[str, str] |
     return value
 
 
+class LookActorRead(BaseModel):
+    """定妆图片采用演员时的项目档案快照。"""
+
+    id: str
+    name: str
+    origin: str
+
+
 class AssetPromptAudit(BaseModel):
     """提交时冻结的渲染元数据；用于重现输入，不作为授权或模板真实性证明。"""
 
@@ -72,3 +80,4 @@ class AssetPromptAudit(BaseModel):
     variables: dict[str, str]
     execution_prompt: str
     reference_file_ids: list[str]
+    actual_actor: LookActorRead | None = None
