@@ -25,3 +25,4 @@
 - `test_review_delivery` 分步通过 3 项，增加断点及反馈缺失、反证对照后 `test_review_delivery`、`test_story_staged::test_worker_stops[missing-3]`、`[counter-3]`、`test_semantic_review` 共 7 项通过。再增加两层在途额度核销断言后，四组各自通过，实际输出上限、等待与重复输入见检查点。程序代查、人工补充、预留、晚回包 5 项和分步版同稿 3 项同跑通过。单项计数不叠加。
 - 压缩定位对照中，实收的「澄清」匹配不带上下文，凭引用重取 [36,38)，同时越界定位拒绝，章节不变。此例仅证实工具重取，无后续模型采用。另有压缩诊断在原任务及第 3 次请求前重启两组，均收到历史提交与位置回执，保留未决。公开章节的取消、空答、异常限定、截断、无效交付均维持旧手改概述，独立灯亮事件在截断后保留。选段补交门开属于另行授权，不当作原任务继续。
 - T28 首轮合集 `test_story_release`、`test_story_lookup`、`test_story_new_evidence`、`test_review_failures`、`test_review_progress`、`test_review_reading`、`test_compaction::test_compact_diagnosis`、`test_story_resume::test_resume` 共 33 通过、1 失败（上述 gap）。运行期间仅编辑测试与记录，失败项按已收集旧代码计，单项修后通过。8 个重启点在实验上限 8 下各只实收 5 次，与不中断组均为 4 工具、1 修正，重读内容一致。只按受控范围通过，不替代真实语义、MySQL 交错和整体验收。
+- 提交 `1f2157c10`，同步集成 `81c41dbde` 后在 `9214467b7` 复验 `test_review_delivery` 和 `test_review_failures::test_review_and_outline_failures` 共 5 项通过。仅此范围复验第 33 票合入后旧稿与未决项保护，git diff --check 通过。
