@@ -1,7 +1,7 @@
 """按本次提供的事实序号回填原始依据，模型无权提交或修改事实。"""
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter, ValidationError
 
 from app.core.contracts.source_analysis import AnalysisResult
 from app.services.chapters.fact_coverage import source_units
@@ -19,16 +19,47 @@ class Assessment(BaseModel):
     reason: str = Field(pattern=r'\S')
 
 
+class Gap(BaseModel):
+    """允许已被事件覆盖的原句单独报告关键依据缺口。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    start: int = Field(ge=0)
+    reason: str = Field(pattern=r'\S')
+
+
+class Incomplete(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    gap: Gap
+
+
+class View(BaseModel):
+    """逐项核对人物说法、听见和认知，不能互作证明。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    event: PositiveInt
+    field: Literal['statement', 'reception', 'cognition']
+    value: str
+    when: str
+    wording: str = Field(pattern=r'\S')
+
+
 class Citations(BaseModel):
     """序号只在本次任务中有效，交付时解析成原始事实。"""
     model_config = ConfigDict(extra='forbid', strict=True)
     events: list[PositiveInt] = []
     relations: list[PositiveInt] = []
+    views: list[View] = []
 
-    def resolve(self, events, relations):
+    def resolve(self, events, relations, text):
         if not self.events and not self.relations:
             raise DirectingOutputError('请为概述及各项补充剧情事实依据')
-        result = dict(events=[events[index - 1] for index in dict.fromkeys(self.events)])
+        cited = {index: events[index - 1] for index in self.events}
+        result = dict(events=list(cited.values()))
+        expected = {(index, field, record[key], event['story_time'])
+                    for index, event in cited.items()
+                    for field, key in [('statement', 'channel'), ('reception', 'channel'), ('cognition', 'stance')]
+                    if (record := event.get(field))}
+        actual = {(v.event, v.field, v.value, v.when) for v in self.views if v.wording in text}
+        if expected != actual or len(actual) != len(self.views):
+            raise DirectingOutputError('请核对大纲中人物陈述、听见与认知的时间和限定')
         if self.relations:
             result['relations'] = [relations[index - 1] for index in dict.fromkeys(self.relations)]
         return result
@@ -93,10 +124,16 @@ def read_outline(llm, inputs):
     questions = outline_questions(inputs, events, relations)
     reply = ask(dict(questions=questions, identities=identities, events=events, relations=relations, suggestion=inputs.suggestion))
     try:
-        overview = Overview.model_validate_json(reply)
-        outline = dict(summary=overview.summary.strip(), **overview.resolve(events, relations))
+        overview = TypeAdapter(Overview | Incomplete).validate_json(reply)
+        if isinstance(overview, Incomplete):
+            gap = overview.gap
+            source = next((row for row in [*events, *relations] if row['start'] == gap.start), None)
+            if source is None:
+                raise DirectingOutputError('请核对缺口的剧情事实依据')
+            raise DirectingOutputError(f"请回到剧情事实核对「{source['excerpt'][:80]}」：{gap.reason[:160]}")
+        outline = dict(summary=overview.summary.strip(), **overview.resolve(events, relations, overview.summary))
         if overview.items:
-            outline['items'] = [dict(kind=item.kind, text=item.text.strip(), **item.resolve(events, relations))
+            outline['items'] = [dict(kind=item.kind, text=item.text.strip(), **item.resolve(events, relations, item.text))
                                 for item in overview.items]
     except (ValidationError, IndexError) as error:
         raise DirectingOutputError('请核对概述与所引事实') from error
