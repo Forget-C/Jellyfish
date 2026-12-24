@@ -169,11 +169,12 @@ class ChapterRelationDecision(BaseModel):
 
 
 class ChapterOutlineEdit(BaseModel):
-    """只编辑文字。原大纲用于校验顺序和依据，不从客户端采用事实。"""
+    """编辑文字或选用已核验的更新建议。原大纲仅用于校验顺序和依据。"""
     model_config = ConfigDict(extra='forbid', strict=True)
     original: dict
     summary: str = Field(pattern=r'\S')
     items: list[str]
+    adopt: list[int] = Field(default_factory=list, description="采用建议的范围。0 为概述，线索从 1 开始。")
 
 
 class ChapterCreate(ChapterBase):

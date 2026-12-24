@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding } from './chapter-entry.mjs'
 
+const linked = process.argv.includes('--linked')
+const revised = '一束微光。\n灯亮了。'
 const kept = '阿旧出场。灯亮。'
 const raw = kept + '门开。'
 const events = ['灯亮', '门开'].map(action => ({ start: raw.indexOf(action), excerpt: action, action,
@@ -16,8 +18,8 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
       { unit: 1, name: '阿旧', excerpt: '阿旧', reason: '原文出现', attributes: { kind: 'person' } },
     ] }),
     CANVAS_BROWSER_FACTS: JSON.stringify({ events, no_additions: [{ start: 0, excerpt: '阿旧出场。', reason: '无新增' }] }),
-    CANVAS_BROWSER_OUTLINE: JSON.stringify({ summary: '灯亮了。', events: [1], items, assessments }),
-    CANVAS_BROWSER_OUTLINE_UPDATES: JSON.stringify([{ items: [{ ...items[0], text: '灯为何亮起？' }], assessments }]) },
+    CANVAS_BROWSER_OUTLINE: JSON.stringify({ summary: '灯亮了。', events: [linked ? 2 : 1], items, assessments }),
+    CANVAS_BROWSER_OUTLINE_UPDATES: JSON.stringify([{ ...(linked && { summary: revised, events: [1] }), items: [{ ...items[0], text: '灯为何亮起？' }], assessments }]) },
 })
 try {
   const page = await device()
@@ -51,14 +53,65 @@ try {
   assert.ok(changed.understanding.outline.items[1].needs_review)
   await open()
   await button('故事理解').click()
-  await page.getByText('依据已变化，待核对', { exact: true }).waitFor()
-  assert.equal(await page.getByText('沿用已有依据', { exact: true }).count(), 2)
+  await page.getByText('依据已变化，待核对', { exact: true }).first().waitFor()
+  assert.equal(await page.getByText('沿用已有依据', { exact: true }).count(), linked ? 1 : 2)
   await analyze('生成大纲')
   const payload = JSON.parse((await send(controls)).analysis_calls.at(-1))
-  assert.deepEqual(payload.update, { summary: false, items: [{ position: 2, kind: '未决线索' }] })
+  assert.deepEqual(payload.update, { summary: linked, items: [{ position: 2, kind: '未决线索' }] })
   const { outline } = (await send(path)).understanding
   assert.deepEqual([outline.summary, ...outline.items.map(row => row.text)], wording)
   await page.getByText(/更新建议.*灯为何亮起/).waitFor()
+  const calls = (await send(controls)).analysis_calls.length
+  const find = q => send(studio + '/chapters?project_id=canvas-project&q=' + encodeURIComponent(q))
+  const unchanged = async () => {
+    assert.equal((await find('灯光乍现')).items[0].id, id)
+    assert.equal((await find('一束微光')).pagination.total, 0)
+    assert.deepEqual((await send(path)).understanding.outline, outline)
+    assert.equal((await send(controls)).analysis_calls.length, calls)
+  }
+  if (!linked) {
+    await button('编辑大纲').click()
+    await page.getByLabel('大纲概述').fill('一束微光。')
+    await button('预览大纲').click()
+  }
+  await button('核对大纲更新').click({ timeout: 3000 })
+  const review = page.getByRole('region', { name: '核对大纲更新' })
+  if (linked) {
+    await review.getByLabel('筛选大纲').fill('线索')
+    await review.getByText('大纲概述、未决线索 2 · 未决定').waitFor()
+  }
+  for (const [name, value] of [['保留当前', wording[2]], ['采用建议', '灯为何亮起？'], ['自定义', '谁点亮了灯？']]) {
+    await review.getByRole('button', { name, exact: true }).click()
+    if (name === '自定义') {
+      const field = review.getByLabel('自定义未决线索 2')
+      await field.fill(value)
+      await review.getByLabel('筛选大纲').fill('概述')
+      await review.getByLabel('筛选大纲').clear()
+      assert.equal(await field.inputValue(), value)
+      await review.getByRole('button', { name: '暂缓核对', exact: true }).click()
+      await review.getByRole('button', { name, exact: true }).click()
+      assert.equal(await field.inputValue(), value)
+    }
+    await button('预览完整大纲').click()
+    const preview = page.getByRole('region', { name: '完整大纲' })
+    const overview = linked ? (name === '保留当前' ? wording[0] : revised) : '一束微光。'
+    for (const text of [overview, wording[1], value]) assert.ok((await preview.innerText()).includes(text))
+    await unchanged()
+    if (name !== '自定义') await button('关闭预览').click()
+  }
+  await button('应用到编辑稿').click()
+  await page.getByText('谁点亮了灯？', { exact: true }).waitFor()
+  await unchanged()
+  const receipt = page.waitForResponse(r => r.url().endsWith('/chapters/' + id) && r.request().method() === 'PATCH')
+  await button('保存').click()
+  const response = await receipt
+  assert.ok(response.ok(), await response.text())
+  const result = (await send(path)).understanding.outline
+  assert.equal(result.summary, linked ? revised : '一束微光。')
+  assert.deepEqual(result.items[1], { ...outline.items[1].proposal, text: '谁点亮了灯？', manual: true })
+  assert.equal((await find('一束微光')).items[0].id, id)
+  assert.equal((await find('灯光乍现')).pagination.total, 0)
+  assert.equal((await send(controls)).analysis_calls.length, calls)
   console.log('outline update passed')
 } finally {
   await cleanup()

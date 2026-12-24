@@ -2,6 +2,8 @@
 import json
 from uuid import uuid4
 
+import pytest
+
 from .controlled import CHAPTER
 from .test_fact_batches import facts_task
 from .test_owner_correction import call, feedback
@@ -288,7 +290,8 @@ def test_outline_preserves_feature_context():
         assert payload['features'] == before['features']
 
 
-def test_outline_update():
+@pytest.mark.parametrize("linked", [False, True])
+def test_outline_update(linked):
     """删去一条线索所引的唯一句子，其他人工文字仍按原稿保留。"""
     client = None
 
@@ -303,7 +306,7 @@ def test_outline_update():
         assert analyze('story_facts')['status'] == 'succeeded'
         assessment = dict(start=0, impact='无新增', reason='仅介绍人物')
         items = [dict(kind='未决线索', text='谁开灯？', events=[1]), dict(kind='未决线索', text='谁开门？', events=[2])]
-        replies.append((json.dumps(dict(summary='灯亮了。', events=[1], items=items, assessments=[assessment])), 'stop'))
+        replies.append((json.dumps(dict(summary='灯亮了。', events=[2 if linked else 1], items=items, assessments=[assessment])), 'stop'))
         original = analyze('outline')['result']['outline']
         edit = dict(original=original, summary='灯光乍现。', items=['开灯的人呢？', '门外是谁？'])
         client.patch(CHAPTER, json=dict(outline_edit=edit, expected_basis_version=read()["basis_version"])).raise_for_status()
@@ -319,13 +322,28 @@ def test_outline_update():
             replies.append((invalid, 'stop'))
             assert analyze('outline')['status'] == 'failed'
             assert read() == before
-        replies.append((json.dumps(dict(items=[dict(kind='未决线索', text='谁点的灯？', events=[1])],
+        overview = dict(summary='灯光亮起。', events=[1]) if linked else {}
+        replies.append((json.dumps(dict(**overview, items=[dict(kind='未决线索', text='谁点的灯？', events=[1])],
                                        assessments=[assessment])), 'stop'))
         task = analyze('outline')
         assert task['status'] == 'succeeded', task
         payload = json.loads(receipts[-1]['request']['messages'][-1]['content'])
-        assert payload['update'] == dict(summary=False, items=[dict(position=2, kind='未决线索')])
+        assert payload['update'] == dict(summary=linked, items=[dict(position=2, kind='未决线索')])
         updated = read()['understanding']['outline']
         assert updated['summary'] == edit['summary']
         assert [item['text'] for item in updated['items']] == edit['items']
         assert updated['items'][1]['proposal']['text'] == '谁点的灯？'
+        choice = dict(original=updated, summary=updated['summary'], items=[edit['items'][0], '是谁让灯亮了？'])
+        for positions in [[0], [1], [2, 2], [-1], [3]]:
+            assert client.patch(CHAPTER, json=dict(outline_edit=dict(choice, adopt=positions),
+                                expected_basis_version=read()['basis_version'])).status_code == 422
+        if linked:
+            assert client.patch(CHAPTER, json=dict(outline_edit=dict(choice, adopt=[2]),
+                                expected_basis_version=read()['basis_version'])).status_code == 422
+            choice['summary'] = overview['summary']
+        client.patch(CHAPTER, json=dict(outline_edit=dict(choice, adopt=[0, 2] if linked else [2]),
+                     expected_basis_version=read()['basis_version'])).raise_for_status()
+        saved = read()['understanding']['outline']
+        assert saved['summary'] == choice['summary']
+        assert saved['items'][0] == updated['items'][0]
+        assert saved['items'][1] == dict(updated['items'][1]['proposal'], text='是谁让灯亮了？', manual=True)

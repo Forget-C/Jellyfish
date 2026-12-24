@@ -1802,6 +1802,8 @@ function ChapterEditor({
 
   const outlineEdit = useMemo(() => outlineDraft && ({
     original: outlineBasis ?? {},
+    adopt: outlineBasis && [outlineBasis, ...(outlineBasis.items ?? [])].flatMap((row, i) =>
+      row.proposal && !(i ? outlineDraft.items?.[i - 1] : outlineDraft)?.proposal ? [i] : []),
     summary: outlineDraft.summary,
     items: outlineDraft.items?.map(item => item.text) ?? [],
   }), [outlineDraft, outlineBasis])

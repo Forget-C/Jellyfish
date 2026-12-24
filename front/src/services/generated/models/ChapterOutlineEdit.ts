@@ -3,10 +3,14 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * 只编辑文字。原大纲用于校验顺序和依据，不从客户端采用事实。
+ * 编辑文字或选用已核验的更新建议。原大纲仅用于校验顺序和依据。
  */
 export type ChapterOutlineEdit = {
     original: Record<string, any>;
     summary: string;
     items: Array<string>;
+    /**
+     * 采用建议的范围。0 为概述，线索从 1 开始。
+     */
+    adopt?: Array<number>;
 };

@@ -572,6 +572,23 @@ def apply_outline_edit(values, chapter=None):
     if any(not text.strip() for text in edit['items']):
         raise HTTPException(422, '大纲内容不能为空')
     result = deepcopy(outline)
+    positions = edit.get('adopt', [])
+    selected = set(positions)
+    rows = [result, *result.get('items', [])]
+    if len(selected) != len(positions) or not selected.issubset(range(len(rows))):
+        raise HTTPException(422, '请选择有效的大纲范围')
+    for index in selected:
+        row = rows[index]
+        proposal = row.get('proposal')
+        if not proposal or proposal.get('needs_review'):
+            raise HTTPException(422, '请选择有效的大纲建议')
+        if not selected.issuperset(row.get('proposal_group', [])):
+            raise HTTPException(422, '请一并核对关联的大纲建议')
+        items = row.get('items')
+        row.clear()
+        row.update(proposal)
+        if items is not None:
+            row['items'] = items
     if result['summary'] != edit['summary']:
         result.update(summary=edit['summary'], manual=True)
     for row, text in zip(result.get('items', []), edit['items'], strict=True):
