@@ -14,4 +14,3 @@ export type LookGenerationRead = {
     model_name: string;
     file_id?: (string | null);
 };
-
