@@ -2,9 +2,10 @@
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter
 
 from app.core.contracts.source_analysis import AnalysisResult
+from app.services.chapters.candidate_json import parse_candidate
 from app.services.chapters.fact_coverage import source_units
 from app.services.chapters.fact_references import fact_source
 from app.services.chapters.identity_reading import reading_agent
@@ -272,7 +273,7 @@ def read_outline(llm, inputs):
                      suggestion=inputs.suggestion, **scope, **outline_context(inputs, identities)))
     try:
         contract = ItemUpdate if scope and not scope['update']['summary'] else Overview
-        overview = TypeAdapter(contract | Incomplete).validate_json(reply)
+        overview = TypeAdapter(contract | Incomplete).validate_python(parse_candidate(reply))
         if isinstance(overview, Incomplete):
             gap = overview.gap
             source = next((row for row in [*events, *relations] if row['start'] == gap.start), None)
@@ -285,7 +286,7 @@ def read_outline(llm, inputs):
         if overview.items:
             outline['items'] = [dict(kind=item.kind, text=item.text.strip(), **item.resolve(events, relations, item.text))
                                 for item in overview.items]
-    except (ValidationError, IndexError) as error:
+    except (ValueError, IndexError) as error:
         raise DirectingOutputError('请核对概述与所引事实') from error
     decisions = {item.start: item for item in overview.assessments}
     for unit in questions:

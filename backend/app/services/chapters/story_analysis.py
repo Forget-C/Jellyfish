@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.contracts.source_analysis import AnalysisResult, ContextFeature, LocatedEvent, StateEvidence
 from app.core.story_relations import Endpoint, relations as relation_catalog
 from app.models.task import Task
+from app.services.chapters.candidate_json import parse_candidate
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.event_causes import check_causes, locate_causes
 from app.services.chapters.identity_reading import can_recheck, reading_agent
@@ -419,7 +420,7 @@ class FactBatches:
     def submit(self, reply):
         """只在完整校验通过后替换进度。"""
         try:
-            batch = json.loads(reply)
+            batch = parse_candidate(reply)
         except ValueError as error:
             raise DirectingOutputError('剧情事实无法解析') from error
         if not isinstance(batch, dict) or any(not isinstance(rows, list) for rows in batch.values()):
