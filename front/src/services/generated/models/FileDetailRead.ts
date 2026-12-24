@@ -30,6 +30,10 @@ export type FileDetailRead = {
     tags?: Array<string>;
     deleted?: boolean;
     /**
+     * 可回看的项目生成任务 ID
+     */
+    generation_task_id?: (string | null);
+    /**
      * 可见项目归属，按项目 ID 映射名称
      */
     projects?: Record<string, string>;

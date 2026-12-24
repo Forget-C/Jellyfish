@@ -905,10 +905,14 @@ class TaskService:
                 "ordinal": ordinal, "file_id": file_id, "media_type": file.type,
             })
         await self.db.flush()
+        from app.services.studio.file_usages import upsert_file_usage
+        if row.project_id and row.kind in MEDIA_KINDS:
+            # 归属随完整输出登记，独立于画布历史和终态采用；项目内只保留一条空来源关系。
+            await upsert_file_usage(self.db, file_id=file_id, project_id=row.project_id, chapter_id=None,
+                                    usage_kind="generated")
         if row.target_type == "canvas_node":
             # 逐张登记时固定画布历史。后续失权或取消只结算已登记事实，不再新增引用。
             from app.models.generation_canvas import CanvasRunNode
-            from app.services.studio.file_usages import upsert_file_usage
             node = await self.db.get(CanvasRunNode, row.target_id)
             if node is None or node.task_id != row.id:
                 raise ValueError("canvas output target changed")

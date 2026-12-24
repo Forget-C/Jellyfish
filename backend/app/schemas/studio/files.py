@@ -73,6 +73,7 @@ class FileDetailRead(FileRead):
 
     model_config = ConfigDict(from_attributes=True)
 
+    generation_task_id: str | None = Field(None, description="可回看的项目生成任务 ID")
     projects: dict[str, str] = Field(default_factory=dict, description="可见项目归属，按项目 ID 映射名称")
     usage_count: int | None = Field(None, description="已核清的实际使用处数，未知或受限时为空")
     usages: list[FileUsageRead] = Field(default_factory=list)

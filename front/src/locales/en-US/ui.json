@@ -1823,6 +1823,7 @@
   "上传失败，原文件已保留。请选择文件重试。": "Upload failed. The original file was retained. Select a file to retry.",
   "上传媒体文件": "Upload media file",
   "上传尚未完成": "Upload incomplete",
+  "查看生成任务": "View generation task",
   "项目归属": "Projects",
   "未使用 · 0 处": "Unused · 0 locations",
   "使用情况未核清": "Usage not verified",

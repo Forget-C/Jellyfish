@@ -1,3 +1,4 @@
+import { FileOwnership } from '../../../files/components/FileOwnership'
 import { FileFilters, type FileFiltersValue } from '../../../files/components/FileFilters'
 import { useManagedFiles } from '../../../files/useManagedFiles'
 import { useUiText } from '../../../../../uiText'
@@ -254,6 +255,7 @@ export function FilesTab() {
             {uiText("您的浏览器不支持视频播放")}
           </video>
         ) : null}
+        {previewVideo && <FileOwnership key={previewVideo.id} fileId={previewVideo.id} />}
       </Modal>
     </>
   )

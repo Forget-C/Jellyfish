@@ -143,7 +143,7 @@ class StudioFileService:
         async with self._transaction():
             if await self._metadata.get(file_id) is None:
                 await self._metadata.add(FileRecord(
-                    id=file_id, type=file_type, name=f"{task_id}-{ordinal}", storage_key=key,
+                    id=file_id, type=file_type, name=f"generated-{file_id[:12]}", storage_key=key,
                     content_type=content_type, size_bytes=size, content_hash=content_hash,
                     duration_ms=duration_ms,
                 ))
