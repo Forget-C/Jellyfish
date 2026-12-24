@@ -129,3 +129,23 @@ class ConfirmLookUploads(LookUploadBatch):
 
     name: str = Field(min_length=1, max_length=255)
     request_id: UUID
+
+
+class BorrowLookImage(BaseModel):
+    """选择时看到的完整来源，任何一级错配都拒绝保存。"""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    source_character_id: str = Field(min_length=1, max_length=64)
+    look_id: str = Field(min_length=1, max_length=36)
+    image_id: str = Field(min_length=1, max_length=36)
+    file_id: str = Field(min_length=1, max_length=64)
+    purpose: str = Field(min_length=1, max_length=255)
+
+
+class BorrowedLookRead(BorrowLookImage):
+    """仅返回借用图片与来源标识，不复制原套资料。"""
+
+    character_id: str
+    source_name: str
+    look_name: str
+    view_angle: AssetViewAngle

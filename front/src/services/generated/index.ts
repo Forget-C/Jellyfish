@@ -92,6 +92,7 @@ export type { ApiResponse_ImageContentCard_ } from './models/ApiResponse_ImageCo
 export type { ApiResponse_ImageGenerationOptionsRead_ } from './models/ApiResponse_ImageGenerationOptionsRead_';
 export type { ApiResponse_LabChatSnapshot_ } from './models/ApiResponse_LabChatSnapshot_';
 export type { ApiResponse_LabModels_ } from './models/ApiResponse_LabModels_';
+export type { ApiResponse_list_BorrowedLookRead__ } from './models/ApiResponse_list_BorrowedLookRead__';
 export type { ApiResponse_list_CanvasBatchEntry__ } from './models/ApiResponse_list_CanvasBatchEntry__';
 export type { ApiResponse_list_CanvasCheckProduct__ } from './models/ApiResponse_list_CanvasCheckProduct__';
 export type { ApiResponse_list_CanvasCheckReportRead__ } from './models/ApiResponse_list_CanvasCheckReportRead__';
@@ -218,6 +219,8 @@ export type { Body_create_character_look } from './models/Body_create_character_
 export type { Body_stage_character_look_upload } from './models/Body_stage_character_look_upload';
 export type { Body_update_project_with_cover_upload_api_v1_studio_projects__project_id__cover_upload_patch } from './models/Body_update_project_with_cover_upload_api_v1_studio_projects__project_id__cover_upload_patch';
 export type { Body_upload_file_api_api_v1_studio_files_upload_post } from './models/Body_upload_file_api_api_v1_studio_files_upload_post';
+export type { BorrowedLookRead } from './models/BorrowedLookRead';
+export type { BorrowLookImage } from './models/BorrowLookImage';
 export type { CandidateBatch } from './models/CandidateBatch';
 export type { CandidateEdit } from './models/CandidateEdit';
 export type { CandidatePage } from './models/CandidatePage';

@@ -3,6 +3,7 @@ import { Alert, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from
 import { useUiText } from '../../../../uiText'
 import { StudioCharacterLooksService, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
 import { DefaultActor } from './DefaultActor'
 import { buildFileDownloadUrl } from '../utils'
 
@@ -42,13 +43,14 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   const [recordId, setRecordId] = useState<string>()
   const record = selected?.tasks?.find(task => task.task_id === recordId)
   const generation = record?.generation
+  const [borrow, setBorrow] = useState<BorrowDraft>()
   const [draft, setDraft] = useState<CharacterLookPatch>()
   const [upload, setUpload] = useState<{ id: string; target?: CharacterLookRead }>()
   const [preparation, setPreparation] = useState<{ name: string; request_id: string }>()
   const [saving, setSaving] = useState(false)
   useEffect(() => {
     if (!open) setRecordId(undefined)
-    if (!open || saving || draft || upload || preparation) return
+    if (!open || saving || borrow || draft || upload || preparation) return
     let active = true
     let timer: number | undefined
     const refresh = () => {
@@ -62,7 +64,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     }
     refresh()
     return () => { active = false; window.clearTimeout(timer) }
-  }, [open, characterId, saving, draft, upload, preparation])
+  }, [open, characterId, saving, borrow, draft, upload, preparation])
   const [pending, setPending] = useState<{ id?: string; trigger: Element | null }>()
   const requestBody: CharacterLookPatch = {}
   if (selected && draft) {
@@ -74,12 +76,13 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     }
     if (draft.references && draft.references !== selected.references) requestBody.references = draft.references
   }
-  const dirty = preparation ? !!preparation.name.trim() : upload ? uploadDirty : Object.keys(requestBody).length > 0
+  const dirty = borrow ? !!(borrow.choice || borrow.purpose.trim()) : preparation ? !!preparation.name.trim() : upload ? uploadDirty : Object.keys(requestBody).length > 0
   useLayoutEffect(() => {
     onState({ dirty, busy: saving })
   }, [onState, dirty, saving])
   const leave = (id?: string) => {
     setPreparation(undefined)
+    setBorrow(undefined)
     setPending(undefined)
     setError('')
     if (id) setSelectedId(id)
@@ -90,7 +93,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   const requestLeave = (id?: string) => {
     if (saving || id && id === selected?.id) return
     if (dirty) setPending({ id, trigger: document.activeElement })
-    else if (draft || upload || preparation || id) leave(id)
+    else if (borrow || draft || upload || preparation || id) leave(id)
     else {
       onClose()
       setLooks(undefined)
@@ -135,7 +138,22 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
       return false
     } finally { setSaving(false) }
   }
-  const save = async () => preparation ? prepare() : upload ? await submitUpload.current?.() ?? false : update()
+  const saveBorrow = async () => {
+    if (!borrow?.choice || !borrow.purpose.trim() || saving || selectionDisabled) return false
+    setSaving(true)
+    setError('')
+    try {
+      await StudioCharacterLooksService.borrowLookImage({
+        characterId, requestBody: { ...borrow.choice, purpose: borrow.purpose.trim() },
+      })
+      leave()
+      return true
+    } catch (e) {
+      setError(apiErrorMessage(e))
+      return false
+    } finally { setSaving(false) }
+  }
+  const save = async () => borrow ? saveBorrow() : preparation ? prepare() : upload ? await submitUpload.current?.() ?? false : update()
   useImperativeHandle(saveRef, () => save)
   useWorkspaceDraft({ name: t('定妆照'), dirty, busy: saving, save, discard: () => leave() })
   const changeImage = async (imageId: string, choice: 'primary' | 'view-default' | 'remove') => {
@@ -178,9 +196,13 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         event.stopPropagation()
         requestLeave()
       }}>{node}</div>}
-      maskClosable={!upload && !draft && !preparation} closable={!saving} keyboard={!saving}
+      maskClosable={!borrow && !upload && !draft && !preparation} closable={!saving} keyboard={!saving}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
-      footer={preparation ? <Space>
+      footer={borrow ? <Space>
+        <Button autoInsertSpace={false} disabled={saving} onClick={() => requestLeave()}>{t('取消')}</Button>
+        <Button type="primary" loading={saving} disabled={selectionDisabled || !borrow.choice || !borrow.purpose.trim()}
+          onClick={saveBorrow}>{t('确认借用')}</Button>
+      </Space> : preparation ? <Space>
         <Button disabled={saving} onClick={() => requestLeave()}>{t('取消新建')}</Button>
         <Button type="primary" disabled={!dirty} loading={saving} onClick={() => void prepare(true)}>{t('保存并配置生成')}</Button>
       </Space> : draft ? <Space key="edit">
@@ -194,6 +216,10 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         {!!selected?.images.length && <Button disabled={saving} onClick={() => setDraft({ name: selected.name, references: selected.references,
           ...Object.fromEntries(notes.map(([key]) => [key, selected[key]])),
         })}>{t('编辑定妆照')}</Button>}
+        {projectId && <Button disabled={saving || selectionDisabled} onClick={() => {
+          setError('')
+          setBorrow({ purpose: '' })
+        }}>{t('借用定妆图片')}</Button>}
         {selected && <Button disabled={saving || generationDisabled ||
           selected.tasks?.some(task => ['queued', 'running'].includes(task.status))} onClick={() => {
           onClose()
@@ -207,7 +233,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
           setUpload({ id: crypto.randomUUID() })
         }}>{t('新建定妆照')}</Button>
       </Space>}>
-      {selected && looks && !upload && !preparation && (
+      {selected && looks && !borrow && !upload && !preparation && (
         <div className="mb-3 flex flex-wrap gap-2">
           {looks.map(look => <Button key={look.id} autoInsertSpace={false} aria-pressed={look.id === selected.id}
             className="h-auto max-w-full whitespace-normal break-all"
@@ -216,7 +242,10 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         </div>
       )}
       {error && <Alert type="error" message={error} />}
-      {preparation ? <label>{t('新套名称')}<Input autoFocus disabled={saving} maxLength={255}
+      {open && projectId && !borrow && !draft && !upload && !preparation &&
+        <BorrowedImages key={characterId} characterId={characterId} disabled={saving || selectionDisabled} setSaving={setSaving} />}
+      {borrow && projectId ? <BorrowPicker projectId={projectId} characterId={characterId}
+        draft={borrow} onChange={setBorrow} disabled={saving} /> : preparation ? <label>{t('新套名称')}<Input autoFocus disabled={saving} maxLength={255}
         value={preparation.name} onChange={e => setPreparation({ ...preparation, name: e.target.value })} /></label>
         : draft ? <Space direction="vertical" className="w-full">
         <label>{t('套名')}<Input value={draft.name ?? ''} disabled={saving} maxLength={255}

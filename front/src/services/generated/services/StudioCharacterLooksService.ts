@@ -2,13 +2,16 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ApiResponse_bool_ } from '../models/ApiResponse_bool_';
 import type { ApiResponse_CharacterLookRead_ } from '../models/ApiResponse_CharacterLookRead_';
+import type { ApiResponse_list_BorrowedLookRead__ } from '../models/ApiResponse_list_BorrowedLookRead__';
 import type { ApiResponse_list_CharacterLookRead__ } from '../models/ApiResponse_list_CharacterLookRead__';
 import type { ApiResponse_LookImageRead_ } from '../models/ApiResponse_LookImageRead_';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ApiResponse_UUID_ } from '../models/ApiResponse_UUID_';
 import type { Body_create_character_look } from '../models/Body_create_character_look';
 import type { Body_stage_character_look_upload } from '../models/Body_stage_character_look_upload';
+import type { BorrowLookImage } from '../models/BorrowLookImage';
 import type { CharacterLookPatch } from '../models/CharacterLookPatch';
 import type { ConfirmLookUploads } from '../models/ConfirmLookUploads';
 import type { GenerateLook } from '../models/GenerateLook';
@@ -67,6 +70,79 @@ export class StudioCharacterLooksService {
             },
             formData: formData,
             mediaType: 'multipart/form-data',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Read Borrowed
+     * 查看本角色借用的定妆图片。
+     * @returns ApiResponse_list_BorrowedLookRead__ Successful Response
+     * @throws ApiError
+     */
+    public static listBorrowedLookImages({
+        characterId,
+    }: {
+        characterId: string,
+    }): CancelablePromise<ApiResponse_list_BorrowedLookRead__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/borrowed',
+            path: {
+                'character_id': characterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Borrow
+     * 为目标角色保存同项目图片引用。
+     * @returns ApiResponse_bool_ Successful Response
+     * @throws ApiError
+     */
+    public static borrowLookImage({
+        characterId,
+        requestBody,
+    }: {
+        characterId: string,
+        requestBody: BorrowLookImage,
+    }): CancelablePromise<ApiResponse_bool_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/borrowed',
+            path: {
+                'character_id': characterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Release
+     * 仅解除该角色借用的指定图片。
+     * @returns ApiResponse_bool_ Successful Response
+     * @throws ApiError
+     */
+    public static releaseLookImage({
+        characterId,
+        imageId,
+    }: {
+        characterId: string,
+        imageId: string,
+    }): CancelablePromise<ApiResponse_bool_> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/borrowed/{image_id}',
+            path: {
+                'character_id': characterId,
+                'image_id': imageId,
+            },
             errors: {
                 422: `Validation Error`,
             },

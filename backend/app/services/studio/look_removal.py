@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.core.tenant_access import TenantAsyncSession
-from app.models.character_looks import CharacterLook, CharacterLookImage
+from app.models.character_looks import BorrowedLookImage, CharacterLookImage, CharacterLook
 from app.models.studio import FileItem, FileUsage
 from app.models.task import Task, TaskInput, TaskOutput
 from app.schemas.studio.character_looks import CharacterLookRead
@@ -47,6 +47,10 @@ async def remove_look_image(db: TenantAsyncSession, character_id: str, look_id: 
     ).with_for_update())
     if not usage:
         raise HTTPException(409, "无法核实图片使用，请重新核对")
+    if await db.scalar(select(BorrowedLookImage.character_id).where(
+        BorrowedLookImage.image_id == target.id,
+    ).limit(1).with_for_update()) is not None:
+        raise HTTPException(409, "其他角色仍在借用这张图片，请先解除借用")
     if len(images) == 1:
         await _check_last_image(db, target)
     # 已消费的上传回执不可再用于追加。
