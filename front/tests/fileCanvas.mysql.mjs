@@ -151,10 +151,24 @@ try {
     const link = page.getByRole('link', { name: /卡片持有/ })
     assert.equal(await link.count(), 1)
     assert.ok((await link.innerText()).includes(chapter))
+    const opened = page.waitForEvent('popup')
     await link.press('Enter')
-    await page.waitForURL(url + '?card=' + copy.id)
-    await page.locator('.wb-details:visible img[src*="' + saved + '"]').first().waitFor()
+    const target = await opened
+    await target.waitForURL(url + '?card=' + copy.id)
+    await target.locator('.wb-details:visible img[src*="' + saved + '"]').first().waitFor()
+    await target.close()
+    await link.waitFor()
   }
+  const actor = randomUUID()
+  await post(studio + '/entities/actor', { id: actor, name: actor, project_id: id })
+  await post(studio + '/entities/actor/' + actor + '/images', { file_id: first })
+  const fourth = id + '-fourth'
+  await post(studio + '/projects', { id: fourth, name: fourth, style: '真人都市' })
+  assert.equal((await client.put(files + '/' + first + '/projects/' + fourth)).status(), 403)
+  const mixed = await get(files + '/' + first)
+  assert.equal(mixed.canvas_locations.length, 2)
+  assert.ok(mixed.asset_locations.some(row => row.asset_id === actor))
+  console.log('exclusive protected', actor)
 } finally {
   provider?.close()
   await browser.close()

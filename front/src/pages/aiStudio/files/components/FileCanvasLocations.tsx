@@ -19,7 +19,7 @@ export function FileCanvasLocations({ detail }: { detail: FileDetailRead }) {
         row.card_name, uiText(reasonLabels[row.kind])].filter(Boolean).join(' › ')
       const path = base + '/canvases/' + encodeURIComponent(row.canvas_id) + '?card=' + encodeURIComponent(row.card_id)
       return <li key={path + ':' + row.kind}>
-        {project && !base ? label : <a href={path}>{label}</a>}
+        {project && !base ? label : <a href={path} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', paddingBlock: 6 }}>{label}</a>}
       </li>
     })}</ul>
   </section>

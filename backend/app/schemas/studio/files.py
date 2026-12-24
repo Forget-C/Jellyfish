@@ -70,6 +70,19 @@ class FileRead(FileBase):
     deleted: bool = False
 
 
+class FileAssetLocation(BaseModel):
+    """可见的资产使用位置。项目为空时属于共享库。"""
+
+    kind: str
+    project_id: str | None
+    project_name: str | None
+    asset_id: str
+    asset_name: str
+    image_id: int | None = None
+    reference_role: str | None = None
+    source_image_id: int | None = None
+
+
 class FileCanvasLocation(BaseModel):
     """一张可读画布上一张卡的一个实际用途。"""
 
@@ -91,6 +104,7 @@ class FileDetailRead(FileRead):
     canvas_locations: list[FileCanvasLocation] | None = None
     generation_task_id: str | None = Field(None, description="可回看的项目生成任务 ID")
     projects: dict[str, str] = Field(default_factory=dict, description="可见项目归属，按项目 ID 映射名称")
+    asset_locations: list[FileAssetLocation] = Field(default_factory=list)
     usage_count: int | None = Field(None, description="已核清的实际使用处数，未知或受限时为空")
     usages: list[FileUsageRead] = Field(default_factory=list)
     width: int | None = None

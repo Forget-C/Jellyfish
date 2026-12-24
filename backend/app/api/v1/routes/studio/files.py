@@ -21,6 +21,7 @@ from app.schemas.studio import FileDetailRead, FileRead, FileUpdate, FileUsageRe
 from app.services.generation_canvas.files import canvas_locations
 from app.services.studio.file_access import require_file_project
 from app.services.studio.file_join import check_file_join, file_join_targets, join_file_project
+from app.services.studio.file_locations import asset_locations
 from app.services.studio.file_metadata import file_ownership_summary
 from app.services.studio.files import build_file_service
 from app.services.task_queries import TaskQueries
@@ -201,6 +202,7 @@ async def get_file_detail(
         projects=projects, usage_count=usage_count,
         canvas_locations=await canvas_locations(db, file_id, projects),
         generation_task_id=await TaskQueries(db).generation_task_id(file_id),
+        asset_locations=await asset_locations(db, view.id),
         **asdict(view), usages=[FileUsageRead.model_validate(usage) for usage in usages],
     ))
 

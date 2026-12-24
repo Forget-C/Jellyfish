@@ -77,7 +77,7 @@ export function DashboardTab({ projectId, project, projectLoading, chapterData }
       <section className="overview-project-header" aria-label={uiText("项目信息")}>
         <div className="overview-info-body" aria-busy={projectLoading}>
           {projectLoading ? <OverviewSkeleton /> : project && <>
-            {cover && <img className="overview-project-cover" src={cover} alt="" onError={event => { event.currentTarget.hidden = true }} />}
+            {cover && <Link to={projectTabLocation(projectId, 'settings')} aria-label={uiText("在项目设置中管理封面")}><img className="overview-project-cover" src={cover} alt="" onError={event => { event.currentTarget.hidden = true }} /></Link>}
             <div className="overview-project-copy">
               <h3 title={project.name}>{project.name}</h3>
               {projectMeta && <p className="overview-project-meta">{projectMeta}</p>}
