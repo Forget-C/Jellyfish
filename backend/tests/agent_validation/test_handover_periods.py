@@ -76,3 +76,37 @@ def test_long_custody_alone_does_not_establish_possession_or_title():
         handover("交接完成", delivery, None, jiu, item)
     with pytest.raises(ValueError):
         handover("捡到", delivery, None, None, item)
+
+
+@pytest.mark.parametrize("action", ["递出", "递出未接住", "拒收", "交接完成"])
+def test_review_result_against_effective_holding_changes(action):
+    from app.services.story_facts.handover import review_handover
+
+    result = handover(action, delivery, lin, jiu, item)
+    start = Period(received, "started", delivery)
+    review = review_handover(result, [start, Period(owner, "continued", delivery)])
+    assert review.action == action
+    if action == "交接完成":
+        assert review.missing == (Period(held, "ended", delivery),)
+        assert not review.unsupported
+    else:
+        assert review.unsupported == (start,)
+        assert not review.missing
+
+
+def test_unresolved_pair_keeps_action_and_marks_both_ends_pending():
+    from app.services.story_facts.handover import review_handover
+
+    other = Endpoint("另一副眼镜", "object")
+    first = handover("交接完成", delivery, lin, jiu, item)
+    second = handover("交接完成", later, jiu, engineer, item)
+    similar = handover("交接完成", delivery, lin, engineer, other)
+    unknown = handover("交接完成", delivery, lin, jiu, None)
+    review = review_handover(unknown, list(first.periods))
+    assert review.action == "交接完成"
+    assert review.pending == {"开始持有", "结束持有"}
+    assert review.unsupported == first.periods
+    assert review_handover(first, list(similar.periods)).missing == first.periods
+    assert review_handover(second, list(first.periods)).unsupported == first.periods
+    assert not review_handover(second, list(second.periods)).missing
+    assert review_handover(first, [first.periods[0]]).missing == (first.periods[1],)
