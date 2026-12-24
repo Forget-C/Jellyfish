@@ -175,6 +175,37 @@ export class StudioCharacterLooksService {
         });
     }
     /**
+     * Choose Image
+     * 设置套内主图或该成员实际视角的默认图。
+     * @returns ApiResponse_CharacterLookRead_ Successful Response
+     * @throws ApiError
+     */
+    public static selectCharacterLookImage({
+        characterId,
+        lookId,
+        imageId,
+        choice,
+    }: {
+        characterId: string,
+        lookId: string,
+        imageId: string,
+        choice: 'primary' | 'view-default',
+    }): CancelablePromise<ApiResponse_CharacterLookRead_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/images/{image_id}/selection/{choice}',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+                'image_id': imageId,
+                'choice': choice,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Record Actor
      * 为指定定妆照成员补记实际使用的项目演员。
      * @returns ApiResponse_LookImageRead_ Successful Response

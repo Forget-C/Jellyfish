@@ -1,4 +1,5 @@
 """项目角色定妆照。"""
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Form, UploadFile
@@ -10,7 +11,7 @@ from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.character_looks import (
     CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookActorChoice, LookImageRead, LookUploadBatch,
 )
-from app.services.studio.character_looks import create_look, list_looks, record_look_actor, update_look
+from app.services.studio.character_looks import create_look, list_looks, record_look_actor, select_look_image, update_look
 from app.services.studio.look_uploads import append_uploads, confirm_uploads, stage_upload
 
 router = APIRouter(prefix="/character/{character_id}/looks")
@@ -65,6 +66,15 @@ async def edit_look(
 ) -> ApiResponse[CharacterLookRead]:
     """局部更新当前角色指定套别的名称、造型说明或参考图片。"""
     return success_response(await update_look(db, character_id, look_id, patch))
+
+
+@router.put("/{look_id}/images/{image_id}/selection/{choice}", operation_id="select_character_look_image")
+async def choose_image(
+    character_id: str, look_id: str, image_id: str, choice: Literal["primary", "view-default"],
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """设置套内主图或该成员实际视角的默认图。"""
+    return success_response(await select_look_image(db, character_id, look_id, image_id, choice))
 
 
 @router.put("/{look_id}/images/{image_id}/actor", operation_id="record_character_look_actor")
