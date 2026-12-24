@@ -1,3 +1,4 @@
+import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -52,7 +53,7 @@ try {
   const foreign = await add(other, 'blue', 'FRONT', otherId)
   for (const [name, cast] of [['林渡', null], ['林海', actorId]]) {
     const url = await create('character', name)
-    if (cast) await send(url + '/default-actor', { actor_id: cast }, 'PUT')
+    if (cast) await assignActor(send, url, cast)
     await add(url, 'orange', 'BACK')
     const original = await send(url + '/images')
     const check = async references => {

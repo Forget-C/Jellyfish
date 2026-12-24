@@ -77,8 +77,18 @@ try {
   await send(base + '/images/' + c + '/selection/primary', undefined, 'PUT')
   await remove(b)
   await check([c, d], c, [c, d])
+  const peer = await device()
+  const stale = (await storyboardRequests(peer).send(url)).find(item => item.id === saved.id)
   await remove(d)
+  const staleRemoval = await peer.request.delete(base + '/images/' + c, { data: stale })
+  assert.equal(staleRemoval.status(), 409)
   await check([c], c, [c])
+  const last = (await send(url)).find(item => item.id === saved.id)
+  const ref = { file_id: other.images[0].file_id, role: 'identity' }
+  const changes = references => ({ references, expected: { references: references.length ? [] : [ref] } })
+  await send(base, changes([ref]), 'PATCH')
+  assert.equal((await peer.request.delete(base + '/images/' + c, { data: last })).status(), 409)
+  await send(base, changes([]), 'PATCH')
   const fileId = saved.images.find(item => item.id === c).file_id
   await send(entity, { references: [{ file_id: fileId, role: 'identity' }] }, 'PATCH')
   assert.equal((await page.request.delete(fileUrl(c))).status(), 409)
@@ -118,6 +128,10 @@ try {
   await page.locator('button[aria-pressed]').getByText('工装', { exact: true }).waitFor({ state: 'hidden' })
   assert.deepEqual(await send(url), [other])
   for (const id of [a, b, c, d]) await download(id)
+  const projectUrl = studio + '/projects/' + project.id
+  assert.equal((await page.request.delete(projectUrl)).status(), 409)
+  await send(url + '/' + other.id + '/remove', other)
+  assert.equal((await page.request.delete(projectUrl)).status(), 200)
   console.log({ role: role.id, look: saved.id, ids })
 } finally {
   await cleanup()

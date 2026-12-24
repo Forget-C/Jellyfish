@@ -43,7 +43,8 @@ try {
     return (await result.json()).data.id
   }
   const look = await makeLook(role, '工装', 'gray')
-  const patch = references => page.request.patch(looks + '/' + look.id, { data: { references } })
+  let original = []
+  const patch = references => page.request.patch(looks + '/' + look.id, { data: { references, expected: { references: original } } })
   const files = () => readdir(output + '/media')
   const elsewhere = await project()
   const twin = await create('character', '林渡', elsewhere.id)
@@ -79,6 +80,7 @@ try {
   const valid = [library, coat, prop]
   await send(controls, { subject: ['default', 'member'], denied_projects: [elsewhere.id] })
   assert.equal((await patch(valid)).status(), 200)
+  original = valid
   assert.deepEqual((await send(looks))[0].references, valid)
   await send(controls, { subject: ['default', 'admin'] })
   const removed = await upload(await picture('待删', 'red'))
@@ -138,7 +140,7 @@ try {
   for (const mismatch of [{ look_id: look.id }, { image_id: foreign.images[0].id }, { file_id: portrait.file_id }]) {
     await reject(borrow({ ...borrowed(source), ...mismatch }), 409)
   }
-  await reject(page.request.patch(looks + '/' + foreign.id, { data: { name: '错套' } }), 404)
+  await reject(page.request.patch(looks + '/' + foreign.id, { data: { name: '错套', expected: { name: foreign.name } } }), 404)
   for (const image of [foreign.images[0], source.images[0]]) {
     await reject(page.request.put(looks + '/' + look.id + '/images/' + image.id + '/selection/view-default'), 404)
   }

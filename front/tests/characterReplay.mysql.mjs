@@ -1,3 +1,4 @@
+import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -40,7 +41,7 @@ try {
   await loseReceipt(roles, target)
   const other = roles + '/' + target.id
   assert.equal((await retry(other)).default_actor_id, a.id)
-  await send(other + '/default-actor', { actor_id: b.id }, 'PUT')
+  await assignActor(send, other, b.id)
   assert.equal((await retry(roles, target)).default_actor_id, b.id)
   assert.deepEqual(await list(roles), [create.id, target.id].sort())
   console.log('roles', create.id, target.id, a.id, b.id)
@@ -71,7 +72,7 @@ try {
   await loseReceipt(imports, next)
   const stale = { actor_id: next.id, expected_actor_id: a.id }
   await assert.rejects(send(cast, stale, 'PUT'), /409/)
-  await send(cast, { actor_id: b.id }, 'PUT')
+  await send(cast, { actor_id: b.id, expected_actor_id: copy.id }, 'PUT')
   assert.equal((await retry(imports, next)).id, next.id)
   await assert.rejects(retry(cast, stale, 'PUT'), /409/)
   const current = (await (await fresh())(role)).default_actor_id
@@ -79,7 +80,7 @@ try {
   const confirmed = { ...stale, expected_actor_id: current }
   await loseReceipt(cast, confirmed, 'PUT')
   assert.equal((await retry(role)).default_actor_id, next.id)
-  await send(cast, { actor_id: a.id }, 'PUT')
+  await send(cast, { actor_id: a.id, expected_actor_id: next.id }, 'PUT')
   await assert.rejects(retry(cast, confirmed, 'PUT'), /409/)
   assert.equal((await (await fresh())(role)).default_actor_id, a.id)
   assert.deepEqual(await list(actors), [a.id, b.id, copy.id, next.id].sort())

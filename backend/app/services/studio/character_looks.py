@@ -104,16 +104,15 @@ async def update_look(db: TenantAsyncSession, character_id: str, look_id: str,
     if look is None or look.id != look_id:
         raise HTTPException(404, "定妆照不存在")
     changes = patch.model_dump(exclude_unset=True, mode="json", exclude={"expected"})
-    if patch.expected is not None:
-        expected = patch.expected.model_fields_set
-        if expected != changes.keys():
-            raise HTTPException(422, "请核对定妆照修改项")
-        # 衍生套保存的参考可能省略空来源字段，按公开模型比较，避免把补齐的 null 当作更改。
-        current = {key: getattr(look, key) for key in expected}
-        if "references" in current:
-            current["references"] = current["references"] or []
-        if LookEditValues.model_validate(current) != patch.expected:
-            raise HTTPException(409, "定妆照已变化，请核对后重试。")
+    expected = patch.expected.model_fields_set
+    if expected != changes.keys():
+        raise HTTPException(422, "请核对定妆照修改项")
+    # 衍生套保存的参考可能省略空来源字段，按公开模型比较，避免把补齐的 null 当作更改。
+    current = {key: getattr(look, key) for key in expected}
+    if "references" in current:
+        current["references"] = current["references"] or []
+    if LookEditValues.model_validate(current) != patch.expected:
+        raise HTTPException(409, "定妆照已变化，请核对后重试。")
     if "references" in changes:
         await validate_resource_references(db, "character", role.project_id, changes["references"], saving=True)
     for field, value in changes.items():

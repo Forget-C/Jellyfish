@@ -1,3 +1,4 @@
+import { editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -76,7 +77,7 @@ try {
   const coat = await reference('costume', '大衣', files[3])
   const glasses = await reference('prop', '眼镜', files[4])
   const description = '夜班领口'
-  await send(base, { description, hair_makeup: '短发', references: [coat, glasses] }, 'PATCH')
+  await editLook(send, base, { description, hair_makeup: '短发', references: [coat, glasses] })
   const selected = { name: '夜班', request_id: crypto.randomUUID(), description, references: [coat],
     images: [{ ...choice(second), actor_id: actor.id }, choice(third)] }
   const copy = await send(derive, selected)
@@ -94,7 +95,7 @@ try {
   }
   assert.equal((await send(url)).length, 3)
   assert.equal((await page.request.post(derive, { data: { ...selected, name: '改动' } })).status(), 409)
-  const revised = await send(url + '/' + copy.id, { name: '雨夜', description: '防雨' }, 'PATCH')
+  const revised = await editLook(send, url + '/' + copy.id, { name: '雨夜', description: '防雨' })
   assert.deepEqual(await send(derive, selected), revised)
   const button = name => page.getByRole('button', { name, exact: true })
   const open = async name => {
@@ -134,9 +135,9 @@ try {
   const target = url + '/' + winter.id
   await set(target, inherited.id, 'primary')
   await set(target, inherited.id, 'view-default')
-  await send(target, { name: '冬季', description: '加厚' }, 'PATCH')
+  await editLook(send, target, { name: '冬季', description: '加厚' })
   await set(base, third, 'primary')
-  await send(base, { name: '工装改', description: '夏季' }, 'PATCH')
+  await editLook(send, base, { name: '工装改', description: '夏季' })
   const extra = await upload(files[4])
   await send(base + '/uploads', { images: [{ upload_id: extra, view_angle: 'BACK' }] })
   await send(base + '/images/' + second, undefined, 'DELETE')

@@ -1,3 +1,4 @@
+import { editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -180,7 +181,7 @@ try {
       source_image_id: image.id, file_id: image.file_id, view_angle: 'FRONT' }
   }
   const references = [await material('costume', '夹克', 'lime'), await material('prop', '眼镜', 'gold')]
-  await send(base, { description: '短袖', references }, 'PATCH')
+  await editLook(send, base, { description: '短袖', references })
   const before = await send(looks)
   const b = await send(await create('actor', '吴凡'))
   await cast('林渡', a.name, b.name)

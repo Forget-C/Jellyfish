@@ -1,3 +1,4 @@
+import { assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -68,8 +69,8 @@ try {
     assert.equal(response.status(), status, await response.text())
   }
   const actor = await create(project.id, '江涛', 'actor')
-  await send(entity + '/default-actor', { actor_id: actor.id }, 'PUT')
-  await send(base, { description: '工装说明', costume: '夹克' }, 'PATCH')
+  await assignActor(send, entity, actor.id)
+  await editLook(send, base, { description: '工装说明', costume: '夹克' })
   const button = name => page.getByRole('button', { name, exact: true })
   const open = async (name, look) => {
     await page.goto(origin + '/projects/' + project.id + '?tab=roles')
@@ -96,8 +97,8 @@ try {
   assert.equal(winter.images[0].file_id, member(third).file_id)
   assert.equal((await send(targetUrl)).default_actor_id, null)
   assert.equal((await send(entity)).default_actor_id, actor.id)
-  const edited = await send(targetUrl + '/looks/' + winter.id, { description: '加厚' }, 'PATCH')
-  await send(base, { name: '夏装', description: '薄款' }, 'PATCH')
+  const edited = await editLook(send, targetUrl + '/looks/' + winter.id, { description: '加厚' })
+  await editLook(send, base, { name: '夏装', description: '薄款' })
   await send(base + '/images/' + second + '/selection/primary', undefined, 'PUT')
   await send(base + '/uploads', { images: [{ upload_id: await upload(files[3]), view_angle: 'BACK' }] })
   await send(base + '/images/' + third, undefined, 'DELETE')

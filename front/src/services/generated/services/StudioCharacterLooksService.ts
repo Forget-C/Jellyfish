@@ -419,10 +419,12 @@ export class StudioCharacterLooksService {
         characterId,
         lookId,
         imageId,
+        requestBody,
     }: {
         characterId: string,
         lookId: string,
         imageId: string,
+        requestBody?: (LookRemoval | null),
     }): CancelablePromise<ApiResponse_list_CharacterLookRead__> {
         return __request(OpenAPI, {
             method: 'DELETE',
@@ -432,6 +434,8 @@ export class StudioCharacterLooksService {
                 'look_id': lookId,
                 'image_id': imageId,
             },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

@@ -33,7 +33,7 @@ try {
   const dinner = await create(first, '晚宴', 'red')
   const second = await create(other, '工装', 'green')
   const patch = async (url, id, data, status = 200) => {
-    const response = await page.request.patch(url + '/' + id, { data })
+    const response = await page.request.patch(url + '/' + id, { data: { ...data, expected: 'description' in data ? { description: null } : {} } })
     assert.equal(response.status(), status, await response.text())
     return (await response.json()).data
   }

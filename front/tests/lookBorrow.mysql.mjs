@@ -1,3 +1,4 @@
+import { assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -45,7 +46,7 @@ try {
     id: crypto.randomUUID(), project_id: project.id, name: '周宁',
   })
   const targetUrl = roles + '/' + target.id
-  await send(targetUrl + '/default-actor', { actor_id: actor.id }, 'PUT')
+  await assignActor(send, targetUrl, actor.id)
   const path = role => roles + '/' + role.id + '/looks/borrowed'
   const file = saved.images.find(i => i.id === d).file_id
   const body = { source_character_id: role.id, look_id: saved.id, image_id: d, file_id: file, purpose: '袖口细节' }
@@ -65,13 +66,13 @@ try {
     id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
   })
   await borrow(await newRole('叶青', elsewhere.id), body, 400)
-  await send(base, { name: '旧工装' }, 'PATCH')
+  await editLook(send, base, { name: '旧工装' })
   await send(base + '/images/' + b + '/selection/primary', undefined, 'PUT')
   await send(base + '/uploads', { images: [front(await upload(files[4]))] })
   assert.deepEqual(await send(path(target)), [{ ...reference, look_name: '旧工装' }])
   assert.equal((await send(targetUrl)).default_actor_id, actor.id)
   assert.equal((await send(targetUrl)).project_id, project.id)
-  assert.equal((await page.request.patch(targetUrl + '/looks/' + saved.id, { data: { name: '冒用' } })).status(), 404)
+  assert.equal((await page.request.patch(targetUrl + '/looks/' + saved.id, { data: { name: '冒用', expected: { name: saved.name } } })).status(), 404)
   const member = base + '/images/' + d
   // 来源成员不支持就地覆写，连同借用关系一起重读确认。
   assert.equal((await page.request.patch(member, { data: { file_id: other.images[0].file_id } })).status(), 405)
@@ -145,9 +146,9 @@ try {
   const derived = await send(base + '/derive', {
     name: '夜班', request_id: crypto.randomUUID(), images: [{ image_id: a, file_id: replacement.file_id }],
   })
-  await send(base, { references: [{ file_id: other.images[0].file_id, role: 'identity' }] }, 'PATCH')
+  await editLook(send, base, { references: [{ file_id: other.images[0].file_id, role: 'identity' }] })
   const last = url + '/' + other.id + '/images/' + e
-  assert.equal((await page.request.delete(last)).status(), 409)
+  assert.equal((await page.request.delete(last, { data: other })).status(), 409)
   await page.goto(origin + '/projects/' + project.id + '?tab=roles')
   await button('林渡').click()
   await button('定妆照').click()
@@ -163,7 +164,7 @@ try {
   await suit.waitFor({ state: 'hidden' })
   assert.deepEqual((await send(url)).find(item => item.id === derived.id), derived)
   assert.deepEqual((await send(url)).find(item => item.id === other.id), other)
-  assert.equal((await page.request.delete(last)).status(), 200)
+  assert.equal((await page.request.delete(last, { data: other })).status(), 200)
   assert.deepEqual(await send(url), [derived])
   assert.equal((await send(studio + '/files/' + replacement.file_id)).usages
     .filter(item => item.usage_kind === 'character_look').length, 1)

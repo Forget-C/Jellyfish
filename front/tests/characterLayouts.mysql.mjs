@@ -1,3 +1,4 @@
+import { assignActor } from './lookConfirmations.mjs'
 import english from '../src/locales/en-US/ui.json' with { type: 'json' }
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -19,7 +20,7 @@ try {
   const role = await create('character', '林渡' + 'LongName'.repeat(6))
   await create('character', '无图角色')
   const entity = studio + '/entities/character/' + role.id
-  await send(entity + '/default-actor', { actor_id: current.id }, 'PUT')
+  await assignActor(send, entity, current.id)
   const looks = entity + '/looks'
   const image = async (color, target = looks + '/uploads') => {
     await setup.setContent('<body style="background:' + color + '">' + color)

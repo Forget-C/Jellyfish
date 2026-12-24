@@ -57,7 +57,7 @@ class LookEditValues(LookNotes):
 class CharacterLookPatch(LookEditValues):
     """按字段核对修改前的值。"""
 
-    expected: LookEditValues | None = None
+    expected: LookEditValues
 
 
 class PrepareLook(BaseModel):

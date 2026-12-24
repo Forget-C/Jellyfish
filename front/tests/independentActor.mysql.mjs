@@ -1,3 +1,4 @@
+import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -38,7 +39,7 @@ try {
     await send(role + '/images', { file_id, view_angle })
   }
   const cast = await create('actor', '项目演员')
-  await send(role + '/default-actor', { actor_id: cast.id }, 'PUT')
+  await assignActor(send, role, cast.id)
   const images = async path => (await send(path + '/images')).items
   const publish = name => send(role + '/publish-to-library', { name })
   const shared = await publish('林渡副本')

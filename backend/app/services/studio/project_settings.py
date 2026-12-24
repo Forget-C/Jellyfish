@@ -4,7 +4,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenant_access import TenantAsyncSession
-from app.models.character_looks import CharacterLook
+from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import Character, Project
 from app.models.types import ProjectStyle, ProjectVisualStyle
 from app.schemas.studio.projects import ProjectUpdate
@@ -106,8 +106,15 @@ async def remove_project(db: TenantAsyncSession, project_id: str) -> None:
             Character.project_id == project_id,
         ).with_for_update().execution_options(populate_existing=True))
         characters = roles.all()
-        if await db.scalar(select(CharacterLook.id).join(Character).where(Character.project_id == project_id).limit(1)):
-            raise HTTPException(409, "请先处理项目角色的定妆照")
+        # 无成员、无长期参考且不在等待首图的建套回执随项目移除。
+        rows = await db.execute(select(CharacterLook, CharacterLookImage.id)
+            .join(Character, Character.id == CharacterLook.character_id)
+            .outerjoin(CharacterLookImage, CharacterLookImage.look_id == CharacterLook.id)
+            .where(Character.project_id == project_id).with_for_update())
+        for look, image_id in rows:
+            if image_id or look.awaiting_first_image or look.references:
+                raise HTTPException(409, "请先处理项目角色的定妆照")
+            await db.delete(look)
         await clear_removed_canvas_assistant_records(db, project_id, canvas_ids)
         await retire_cover(db, project.cover_file_id)
         from app.services.studio.task_retirement import retire_project_tasks

@@ -1,3 +1,4 @@
+import { assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -50,8 +51,8 @@ try {
   const glasses = await reference('prop', await create('prop', '眼镜'), 'lime')
   const target = looks + '/' + look.id
   const saved = [profile, coat, glasses]
-  await send(target, { references: saved, requirements: '雨夜' }, 'PATCH')
-  await send(role + '/default-actor', { actor_id: other.id }, 'PUT')
+  await editLook(send, target, { references: saved, requirements: '雨夜' })
+  await assignActor(send, role, other.id)
   await page.goto(origin + '/projects/' + id + '?tab=roles')
   const button = name => page.getByRole('button', { name, exact: true })
   page.setDefaultTimeout(7000)
@@ -65,6 +66,11 @@ try {
   assert.equal((await send(role)).default_actor_id, other.id)
   const instruction = page.getByLabel('本次附加要求')
   await instruction.fill('雪夜')
+  await button('取消').last().click()
+  await button('定妆照').click()
+  await button('生成定妆照').click()
+  await button('本次演员 · 江涛').waitFor()
+  assert.equal(await instruction.inputValue(), '雪夜')
   await button('预览提示词').click()
   const prompt = await page.getByLabel('最终提示词').inputValue()
   for (const fragment of ['工装', '雨夜', '雪夜', '图 1：身份参考', '图 2：服装参考', '图 3：道具参考']) {
@@ -125,7 +131,7 @@ try {
   await page.getByText('本图生成记录', { exact: true }).click()
   await page.getByRole('dialog', { name: '生成记录' }).getByText(prompt, { exact: true }).waitFor()
   const temporary = [subject, glasses, coat]
-  await send(target, { requirements: '晴日' }, 'PATCH')
+  await editLook(send, target, { requirements: '晴日' })
   const config = { references: temporary, model_id: 'story-image-model', view_angle: 'FRONT', additional_instruction: '金色背景' }
   const preview = await send(studio + '/generation-prompts/assets/draft/render', {
     ...config, asset_type: 'character', resource: { id: character.id, name: character.name, project_id: id }, look_id: look.id,
@@ -135,9 +141,9 @@ try {
   }
   await send(controls, { media_hold: true })
   const second = await send(target + '/tasks', { ...config, actual_actor_id: other.id, request_id: crypto.randomUUID() })
-  await send(role + '/default-actor', { actor_id: actor.id }, 'PUT')
+  await assignActor(send, role, actor.id)
   await send(role + '/images/' + alternate.source_image_id, { is_primary: true, is_view_default: true }, 'PATCH')
-  await send(target, { requirements: '雾天' }, 'PATCH')
+  await editLook(send, target, { requirements: '雾天' })
   await send(entities + 'actor/' + other.id, { name: '吴凡新名' }, 'PATCH')
   await send(controls, { media_hold: false })
   await page.reload()

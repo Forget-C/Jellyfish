@@ -1,3 +1,4 @@
+import { editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -51,7 +52,7 @@ try {
   const expired = await reference('prop', await create('prop', '已移除'), 'black')
   const props = await resources('prop')
   const all = [front, left, coat, glasses, bag]
-  const save = references => send(looks + '/' + look.id, { references, props: '红色发夹' }, 'PATCH')
+  const save = references => editLook(send, looks + '/' + look.id, { references, props: '红色发夹' })
   const read = async () => (await send(looks))[0]
   await save(all)
   assert.deepEqual((await read()).references, all)

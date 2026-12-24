@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Alert, message, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
-import { StudioCharacterLooksService, type CastingDifference, type DeriveLook, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead, type LookTaskRead } from '../../../../services/generated'
+import { StudioCharacterLooksService, type CastingDifference, type DeriveLook, type AssetViewAngle, type LookEditValues, type CharacterLookRead, type LookTaskRead } from '../../../../services/generated'
 import { ResourceComparison } from '../../../../components/ResourceComparison'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
@@ -44,7 +44,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   const [derivation, setDerivation] = useState<DeriveLook>()
   const [borrow, setBorrow] = useState<BorrowDraft>()
   const [conflict, setConflict] = useState<CharacterLookRead>()
-  const [draft, setDraft] = useState<CharacterLookPatch>()
+  const [draft, setDraft] = useState<LookEditValues>()
   const latestDraft = useRef(draft)
   useLayoutEffect(() => { latestDraft.current = draft }, [draft])
   const [upload, setUpload] = useState<{ id: string; target?: CharacterLookRead }>()
@@ -85,7 +85,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     return () => request.cancel()
   }, [open, characterId, looks, saving])
   const [pending, setPending] = useState<{ id?: string; trigger: Element | null }>()
-  const requestBody: CharacterLookPatch = {}
+  const requestBody: LookEditValues = {}
   if (selected && draft) {
     const name = draft.name?.trim() ?? ''
     if (name !== selected.name) requestBody.name = name
@@ -144,7 +144,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
       // 保存期间可继续打字。只把提交后改过的文字叠到回执上，避免带回未编辑的旧字段。
       const latest = latestDraft.current
       if (latest && latest !== draft) {
-        const next: CharacterLookPatch = {
+        const next: LookEditValues = {
           name: latest.name === draft.name ? data.name : latest.name,
           references: data.references,
         }
@@ -252,6 +252,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     }
   }
   const [removal, setRemoval] = useState<CharacterLookRead>()
+  const [imageRemoval, setImageRemoval] = useState<CharacterLookRead>()
   const removeLook = async () => {
     if (!removal || removal.id !== selected?.id || saving || selectionDisabled) return
     setSaving(true)
@@ -274,8 +275,10 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     setError('')
     try {
       if (choice === 'remove') {
+        if (imageRemoval?.id !== selected.id) return
+        const { tasks: _tasks, derived_from: _origin, ...confirmed } = imageRemoval
         const { data } = await StudioCharacterLooksService.removeCharacterLookImage({
-          characterId, lookId: selected.id, imageId,
+          characterId, lookId: selected.id, imageId, requestBody: confirmed.images.length === 1 ? confirmed : undefined,
         })
         if (!data) throw new Error(t('结果不明，请用原请求重试'))
         setLooks(data)
@@ -455,7 +458,8 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
                 })}>{t('补入档案照')}</Button>
                 <Popconfirm
                   title={<span className="break-all">{selected.name} · {t('{{label}}图片 {{value2}}', { label, value2: index + 1 })}</span>}
-                  description={t(selected.images.length === 1
+                  onOpenChange={visible => setImageRemoval(visible ? selected : undefined)}
+                  description={t((imageRemoval ?? selected).images.length === 1
                     ? '移除最后一张图片后，这套造型将不可用，套内参考将解除。原件保留在项目文件中。'
                     : '仅从本套移除，缺失的默认图在同一视角内补选。原件保留在项目文件中。')}
                   okText={t('确认移除')} cancelText={t('取消')} cancelButtonProps={{ autoInsertSpace: false }}

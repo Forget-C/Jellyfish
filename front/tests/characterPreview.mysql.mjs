@@ -62,7 +62,7 @@ try {
   const noSubject = await render({ resource: imageRole, look_id: null, references: [] })
   assert.equal(noSubject.status(), 422, await noSubject.text())
   assert.match(await noSubject.text(), /主体/)
-  await request(studio + entity + '/looks/' + looks[0].id, { references, costume: '金色袖扣' }, 'PATCH')
+  await request(studio + entity + '/looks/' + looks[0].id, { references, costume: '金色袖扣', expected: { references: [], costume: null } }, 'PATCH')
   const second = await page.request.post(studio + entity + '/looks', { multipart: {
     request_id: crypto.randomUUID(), name: '巡演', view_angle: 'LEFT',
     file: { name: 'stage.png', mimeType: 'image/png', buffer: await page.screenshot({

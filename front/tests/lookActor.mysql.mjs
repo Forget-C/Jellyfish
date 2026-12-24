@@ -1,3 +1,4 @@
+import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -19,7 +20,7 @@ try {
   const a = await create('actor', '江涛')
   const b = await create('actor', '吴凡')
   const role = entities + 'character/' + (await create('character', '林渡')).id
-  await send(role + '/default-actor', { actor_id: b.id }, 'PUT')
+  await assignActor(send, role, b.id)
   const looks = role + '/looks'
   const file = { name: '江涛.png', mimeType: 'image/png', buffer: await page.screenshot() }
   const upload = async name => {

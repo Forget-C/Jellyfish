@@ -1,3 +1,4 @@
+import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -22,7 +23,7 @@ try {
   const library = await create('actor', a.name, null)
   const role = entities + 'character/' + first.id
   const actor = entities + 'actor/'
-  const cast = actor_id => send(role + '/default-actor', { actor_id }, 'PUT')
+  const cast = actor_id => assignActor(send, role, actor_id)
   await cast(a.id)
   await create('actor', a.name, await project())
   for (let i = 0; i < 12; i++) await create('actor', '备选' + i, null)

@@ -1,3 +1,4 @@
+import { editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -95,7 +96,7 @@ try {
   assert.deepEqual(await (await page.request.get(studio + '/files/' + chosen.file_id + '/download')).body(), bytes.get(chosen.file_id))
   assert.equal((await page.request.delete(image(chosen))).status(), 409)
   assert.equal((await page.request.delete(studio + '/files/' + chosen.file_id)).status(), 409)
-  await assert.rejects(send(looks + '/' + look.id, { references: [cancelled] }, 'PATCH'), /^AssertionError.*400/)
+  await assert.rejects(editLook(send, looks + '/' + look.id, { references: [cancelled] }), /^AssertionError.*400/)
   await button('正面 #' + stale.source_image_id).click()
   await button('应用参考').click()
   await send(image(stale), { file_id: first.file_id }, 'PATCH')

@@ -151,11 +151,11 @@ async def record_actor(
 
 @router.delete("/{look_id}/images/{image_id}", operation_id="remove_character_look_image")
 async def remove_image(
-    character_id: str, look_id: str, image_id: str,
+    character_id: str, look_id: str, image_id: str, confirmed: LookRemoval | None = None,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[list[CharacterLookRead]]:
     """移除一个定妆照成员，保留原件，返回当前可用套别。"""
-    return success_response(await remove_look_image(db, character_id, look_id, image_id))
+    return success_response(await remove_look_image(db, character_id, look_id, image_id, confirmed))
 
 
 @router.post("/{look_id}/derive", operation_id="derive_character_look")
