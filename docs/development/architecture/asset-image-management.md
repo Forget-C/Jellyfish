@@ -18,6 +18,8 @@
 
 `PUT /studio/entities/character/{character_id}/looks/{look_id}/images/{image_id}/actor` 为具体图片补记实际演员。服务端核实该角色、套别、图片与项目演员后，保存演员编号、当时姓名和档案来源。列表返回各成员自己的 `actual_actor`，未知时为空。相同人选重试保留原记录，不同人选不能覆盖。记录仅供追溯，不随改名或默认选角变化，也不授予当前演员档案的访问权。
 
+`GET /studio/entities/character/{character_id}/looks/casting-differences` 列出有效成员中实际演员与当前默认演员均已知且身份不同的图片。通过 `PUT /studio/entities/character/{character_id}/looks/{look_id}/images/{image_id}/retain` 明确保留时提交核对过的默认演员编号。服务端锁定角色和成员复核，过期差异返回 409。决定只对该成员与该默认演员生效，不修改原图、实际演员或角色选角，也不建立新的演员引用。
+
 `GET /studio/entities/character/{character_id}/looks` 按角色归属读取有有效图片的套别。`POST` 同路径接收套名、视角、图片和请求标识。服务器校验图片内容并锁定角色，在同一事务创建套别、首图及项目文件使用。首图同时为套内主图和该视角默认图。相同角色和请求标识下重试须保持名称、视角及上传内容一致。
 
 多图建套和补图先逐张 `POST /studio/entities/character/{character_id}/looks/uploads`。每张有效上传返回独立回执，只能由当前用户在原角色下确认。失败项可以单独重试或移除。未确认的文件沿用项目上传保留规则，取消不会建立图片成员。

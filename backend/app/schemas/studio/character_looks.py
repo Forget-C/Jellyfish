@@ -149,3 +149,12 @@ class BorrowedLookRead(BorrowLookImage):
     source_name: str
     look_name: str
     view_angle: AssetViewAngle
+
+
+class CastingDifference(BaseModel):
+    """仅在当前选角与成员记录的演员身份均明确且不同时返回。"""
+
+    image_id: str
+    actor_id: str
+    actor_name: str
+    retained: bool

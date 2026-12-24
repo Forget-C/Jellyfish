@@ -55,6 +55,7 @@ export type { ApiResponse_CanvasRunRead_ } from './models/ApiResponse_CanvasRunR
 export type { ApiResponse_CanvasSaved_ } from './models/ApiResponse_CanvasSaved_';
 export type { ApiResponse_CanvasSnapshot_ } from './models/ApiResponse_CanvasSnapshot_';
 export type { ApiResponse_CanvasStreamConnection_ } from './models/ApiResponse_CanvasStreamConnection_';
+export type { ApiResponse_CastingDifference_ } from './models/ApiResponse_CastingDifference_';
 export type { ApiResponse_ChapterCanvasBasis_ } from './models/ApiResponse_ChapterCanvasBasis_';
 export type { ApiResponse_ChapterOverview_ } from './models/ApiResponse_ChapterOverview_';
 export type { ApiResponse_ChapterRead_ } from './models/ApiResponse_ChapterRead_';
@@ -96,6 +97,7 @@ export type { ApiResponse_list_BorrowedLookRead__ } from './models/ApiResponse_l
 export type { ApiResponse_list_CanvasBatchEntry__ } from './models/ApiResponse_list_CanvasBatchEntry__';
 export type { ApiResponse_list_CanvasCheckProduct__ } from './models/ApiResponse_list_CanvasCheckProduct__';
 export type { ApiResponse_list_CanvasCheckReportRead__ } from './models/ApiResponse_list_CanvasCheckReportRead__';
+export type { ApiResponse_list_CastingDifference__ } from './models/ApiResponse_list_CastingDifference__';
 export type { ApiResponse_list_ChapterRecord__ } from './models/ApiResponse_list_ChapterRecord__';
 export type { ApiResponse_list_CharacterLookRead__ } from './models/ApiResponse_list_CharacterLookRead__';
 export type { ApiResponse_list_ExperimentSessionRead__ } from './models/ApiResponse_list_ExperimentSessionRead__';
@@ -384,6 +386,7 @@ export type { CanvasVideoFrameResult } from './models/CanvasVideoFrameResult';
 export type { CanvasVisualContinuity } from './models/CanvasVisualContinuity';
 export type { CardDisplayTitleEdit } from './models/CardDisplayTitleEdit';
 export type { CardTextEdit } from './models/CardTextEdit';
+export type { CastingDifference } from './models/CastingDifference';
 export type { ChapterCanvasBasis } from './models/ChapterCanvasBasis';
 export type { ChapterCanvasSummary } from './models/ChapterCanvasSummary';
 export type { ChapterConsistencyRequest } from './models/ChapterConsistencyRequest';

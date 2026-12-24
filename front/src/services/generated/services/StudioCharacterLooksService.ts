@@ -3,8 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ApiResponse_bool_ } from '../models/ApiResponse_bool_';
+import type { ApiResponse_CastingDifference_ } from '../models/ApiResponse_CastingDifference_';
 import type { ApiResponse_CharacterLookRead_ } from '../models/ApiResponse_CharacterLookRead_';
 import type { ApiResponse_list_BorrowedLookRead__ } from '../models/ApiResponse_list_BorrowedLookRead__';
+import type { ApiResponse_list_CastingDifference__ } from '../models/ApiResponse_list_CastingDifference__';
 import type { ApiResponse_list_CharacterLookRead__ } from '../models/ApiResponse_list_CharacterLookRead__';
 import type { ApiResponse_LookImageRead_ } from '../models/ApiResponse_LookImageRead_';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
@@ -399,6 +401,60 @@ export class StudioCharacterLooksService {
                 'look_id': lookId,
                 'image_id': imageId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Read Casting Differences
+     * 按定妆图片列出当前选角差异与保留状态。
+     * @returns ApiResponse_list_CastingDifference__ Successful Response
+     * @throws ApiError
+     */
+    public static listCastingDifferences({
+        characterId,
+    }: {
+        characterId: string,
+    }): CancelablePromise<ApiResponse_list_CastingDifference__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/casting-differences',
+            path: {
+                'character_id': characterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Retain Image
+     * 保留与当前选角不同的定妆照，不改变实际演员或原图。
+     * @returns ApiResponse_CastingDifference_ Successful Response
+     * @throws ApiError
+     */
+    public static retainCharacterLookImage({
+        characterId,
+        lookId,
+        imageId,
+        requestBody,
+    }: {
+        characterId: string,
+        lookId: string,
+        imageId: string,
+        requestBody: LookActorChoice,
+    }): CancelablePromise<ApiResponse_CastingDifference_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/images/{image_id}/retain',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+                'image_id': imageId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

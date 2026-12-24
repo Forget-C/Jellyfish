@@ -8,13 +8,15 @@ from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
 from app.models.types import AssetViewAngle
 from app.schemas.task import TaskCreatedRead
-from app.schemas.studio.character_looks import GenerateLook, PrepareLook
+from app.schemas.studio.character_looks import CastingDifference, GenerateLook, PrepareLook
 from app.services.studio.look_generation import generation_looks, prepare_look, submit_look
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.character_looks import (
     BorrowedLookRead, BorrowLookImage, CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookActorChoice, LookImageRead, LookUploadBatch,
 )
-from app.services.studio.character_looks import create_look, list_looks, record_look_actor, select_look_image, update_look
+from app.services.studio.character_looks import (
+    casting_differences, create_look, list_looks, record_look_actor, retain_look_image, select_look_image, update_look,
+)
 from app.services.studio.look_borrowing import borrow_image, borrowed_images, release_image
 from app.services.studio.look_removal import remove_look_image
 from app.services.studio.look_uploads import append_uploads, confirm_uploads, stage_upload
@@ -143,3 +145,20 @@ async def remove_image(
 ) -> ApiResponse[list[CharacterLookRead]]:
     """移除一个定妆照成员，保留原件，返回当前可用套别。"""
     return success_response(await remove_look_image(db, character_id, look_id, image_id))
+
+
+@router.get("/casting-differences", operation_id="list_casting_differences")
+async def read_casting_differences(
+    character_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[CastingDifference]]:
+    """按定妆图片列出当前选角差异与保留状态。"""
+    return success_response(await casting_differences(db, character_id))
+
+
+@router.put("/{look_id}/images/{image_id}/retain", operation_id="retain_character_look_image")
+async def retain_image(
+    character_id: str, look_id: str, image_id: str, choice: LookActorChoice,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CastingDifference]:
+    """保留与当前选角不同的定妆照，不改变实际演员或原图。"""
+    return success_response(await retain_look_image(db, character_id, look_id, image_id, choice.actor_id))
