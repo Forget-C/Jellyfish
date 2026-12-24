@@ -14,9 +14,14 @@ export type FactReceipt = {
   goal?: { complete: boolean; protected_relations?: number[]; unchanged_relations?: number[] }
   relations?: AutomaticReading['relations']
   draft_id?: string
-  stages?: { ownership_reviews?: {
-    index: number; kind: string; reason: string; counter?: ReferenceEvidence[]; adopted: boolean
-  }[] }[]
+  fact_target?: { span?: SourceSpan }
+  stages?: {
+    questions?: { start: number; excerpt: string; need: string }[]
+    no_additions?: { start: number; excerpt: string; reason: string }[]
+    ownership_reviews?: {
+      index: number; kind: string; reason: string; counter?: ReferenceEvidence[]; adopted: boolean
+    }[]
+  }[]
 }
 
 export const evidenceButtonStyle = { whiteSpace: 'normal', height: 'auto', maxWidth: '100%' } as const
@@ -151,7 +156,25 @@ export function ChapterStoryFacts({ notes, factActions, receipt, review, identit
       active && person.identity_id && (!person.role_id || stage) && matches(person.identity_id, person.role_id)
         ? (person.states ?? []).filter(valid).map(state => ({ row, state, role: person.role_id }))
         : [])).sort((a, b) => a.state.start - b.state.start) : []
+  const target = receipt?.fact_target?.span
+  // 只展示任务回执中定位仍有效的逐句核对结果。选段之外不推断已读或未读。
+  const coverage = receipt?.stages?.flatMap(stage => [
+    ...stage.questions?.map(row => ({ ...row, label: uiText('待核实的事实'), detail: row.need })) ?? [],
+    ...stage.no_additions?.map(row => ({ ...row, label: uiText('核实为空'), detail: row.reason })) ?? [],
+  ]).sort((a, b) => a.start - b.start)
   return <>
+    {target && (target.start > 0 || target.end < text.length) && <div>
+      <p>{uiText('仅核对所选正文，其他范围未进入本次查漏')}</p>
+      <Button type="link" onClick={() => locate(target)}>{target.start + 1}–{target.end}</Button>
+    </div>}
+    {coverage?.map((row, i) => {
+      const anchor = { ...row, end: row.start + Array.from(row.excerpt).length }
+      return valid(anchor) && <div key={i}>
+        <Button type="link" style={evidenceButtonStyle} onClick={() => locate(anchor)}>
+          {row.label} · {uiText(row.detail)} · {row.excerpt}
+        </Button>
+      </div>
+    })}
     {receipt?.budget?.search_results?.includes('查询失败') && <p>{uiText('查询失败，请重新查阅')}</p>}
     {receipt?.budget?.search_results?.includes('无权访问') && <p>{uiText('无权查证，出处状态未变')}</p>}
     {receipt?.unchanged && <p>{uiText('本次未改变剧情事实')}</p>}
