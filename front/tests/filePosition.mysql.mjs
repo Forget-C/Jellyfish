@@ -51,7 +51,7 @@ try {
   const shared = await upload(id + '共用')
   const one = await upload(id + '唯一')
   const unused = await upload(id)
-  await data(await client.put(files + '/' + shared + '/projects/' + other))
+  await data(await client.put(files + '/' + shared + '/projects/' + other + '?request_id=' + randomUUID()))
   const first = await place(id, chapter, 1, [shared, one])
   const next = await place(id, second, 2, [shared])
   const twin = await addCanvas(chapter, query, [one])

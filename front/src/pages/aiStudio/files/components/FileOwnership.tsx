@@ -40,6 +40,6 @@ export function FileOwnership({ fileId, allowJoin, projectId, onRemoved }: {
     <FileFixedLocations detail={detail} />
     <FileTaskLocations key={fileId} detail={detail} />
     {onRemoved && <FileRemoval key={projectId} file={detail} projectId={projectId} onRemoved={onRemoved} />}
-    {allowJoin && <FileJoin file={detail} onJoined={(id, name) => setDetail({ ...detail, projects: { ...detail.projects, [id]: name } })} />}
+    {allowJoin && <FileJoin file={detail} onJoined={setDetail} />}
   </div>
 }

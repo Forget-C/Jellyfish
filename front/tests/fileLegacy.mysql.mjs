@@ -104,7 +104,7 @@ try {
     console.log('legacy asset, upload, independent, unknown and download OK')
     const second = randomUUID().slice(0, 8)
     await post(studio + '/projects', { id: second, name: second, style: '真人都市' })
-    await data(await client.put(files + '/' + output.id + '/projects/' + second))
+    await data(await client.put(files + '/' + output.id + '/projects/' + second + '?request_id=' + randomUUID()))
     await writeFile(grants + '.new', JSON.stringify({ default: { reader: { [second]: 'read' } } }))
     await rename(grants + '.new', grants)
     const headers = { 'X-Synth-User': 'reader' }

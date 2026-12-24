@@ -65,7 +65,7 @@ try {
   const actor = studio + '/entities/actor'
   await data(await admin.post(actor, { data: { id: run, name: run, project_id: b } }))
   const image = files + '/' + ids[0]
-  await data(await admin.put(image + '/projects/' + b))
+  await data(await admin.put(image + '/projects/' + b + '?request_id=' + randomUUID()))
   const images = actor + '/' + run + '/images'
   const added = await data(await admin.post(images, { data: { file_id: ids[0] } }))
   await check(ids.slice(1))

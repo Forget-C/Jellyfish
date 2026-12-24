@@ -7,6 +7,7 @@ import type { ApiResponse_dict_ } from '../models/ApiResponse_dict_';
 import type { ApiResponse_dict_str__str__ } from '../models/ApiResponse_dict_str__str__';
 import type { ApiResponse_FileDetailRead_ } from '../models/ApiResponse_FileDetailRead_';
 import type { ApiResponse_FilePositions_ } from '../models/ApiResponse_FilePositions_';
+import type { ApiResponse_FileProjectResult_ } from '../models/ApiResponse_FileProjectResult_';
 import type { ApiResponse_FileRead_ } from '../models/ApiResponse_FileRead_';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_FileRead__ } from '../models/ApiResponse_PaginatedData_FileRead__';
@@ -235,15 +236,20 @@ export class StudioFilesService {
     public static updateFileMetaApiV1StudioFilesFileIdPatch({
         fileId,
         requestBody,
+        requestId,
     }: {
         fileId: string,
         requestBody: FileUpdate,
+        requestId?: (string | null),
     }): CancelablePromise<ApiResponse_FileRead_> {
         return __request(OpenAPI, {
             method: 'PATCH',
             url: '/api/v1/studio/files/{file_id}',
             path: {
                 'file_id': fileId,
+            },
+            query: {
+                'request_id': requestId,
             },
             body: requestBody,
             mediaType: 'application/json',
@@ -283,9 +289,11 @@ export class StudioFilesService {
     public static releaseUploadRetention({
         fileId,
         projectId,
+        requestId,
     }: {
         fileId: string,
         projectId: string,
+        requestId?: (string | null),
     }): CancelablePromise<ApiResponse_NoneType_> {
         return __request(OpenAPI, {
             method: 'DELETE',
@@ -295,6 +303,7 @@ export class StudioFilesService {
             },
             query: {
                 'project_id': projectId,
+                'request_id': requestId,
             },
             errors: {
                 409: `本项目仍有其他用途，长期参考冲突列出使用对象和解除方法`,
@@ -303,7 +312,7 @@ export class StudioFilesService {
         });
     }
     /**
-     * 共用原件，新增归属返回 true，已有归属返回 false
+     * 加入项目，重放返回原请求是否新增归属，当前归属请查回执
      * 仅加入目标项目，不复制原件或原项目业务记录。
      * @returns ApiResponse_bool_ Successful Response
      * @throws ApiError
@@ -311,9 +320,11 @@ export class StudioFilesService {
     public static joinFileProject({
         fileId,
         projectId,
+        requestId,
     }: {
         fileId: string,
         projectId: string,
+        requestId: string,
     }): CancelablePromise<ApiResponse_bool_> {
         return __request(OpenAPI, {
             method: 'PUT',
@@ -321,6 +332,9 @@ export class StudioFilesService {
             path: {
                 'file_id': fileId,
                 'project_id': projectId,
+            },
+            query: {
+                'request_id': requestId,
             },
             errors: {
                 422: `Validation Error`,
@@ -335,9 +349,11 @@ export class StudioFilesService {
     public static removeFileProject({
         fileId,
         projectId,
+        requestId,
     }: {
         fileId: string,
         projectId: string,
+        requestId: string,
     }): CancelablePromise<ApiResponse_NoneType_> {
         return __request(OpenAPI, {
             method: 'DELETE',
@@ -346,8 +362,43 @@ export class StudioFilesService {
                 'file_id': fileId,
                 'project_id': projectId,
             },
+            query: {
+                'request_id': requestId,
+            },
             errors: {
                 409: `本项目仍有使用或保护尚未核清`,
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 核实本人归属请求的原始结果和当前归属
+     * @returns ApiResponse_FileProjectResult_ Successful Response
+     * @throws ApiError
+     */
+    public static fileProjectResult({
+        fileId,
+        projectId,
+        requestId,
+        action,
+    }: {
+        fileId: string,
+        projectId: string,
+        requestId: string,
+        action: 'join' | 'remove',
+    }): CancelablePromise<ApiResponse_FileProjectResult_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/files/{file_id}/projects/{project_id}',
+            path: {
+                'file_id': fileId,
+                'project_id': projectId,
+            },
+            query: {
+                'request_id': requestId,
+                'action': action,
+            },
+            errors: {
                 422: `Validation Error`,
             },
         });

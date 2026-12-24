@@ -1,3 +1,4 @@
+import { useFileConfirmation } from './useFileConfirmation'
 import { useEffect, useState } from 'react'
 import { Alert, Button } from 'antd'
 import { StudioFilesService, type FileDetailRead } from '../../../../services/generated'
@@ -5,12 +6,13 @@ import { useUiText } from '../../../../uiText'
 
 export function FileJoin({ file, onJoined }: {
   file: FileDetailRead
-  onJoined: (id: string, name: string) => void
+  onJoined: (detail: FileDetailRead) => void
 }) {
+  const confirm = useFileConfirmation(file.id, 'join')
   const uiText = useUiText()
   const [targets, setTargets] = useState<Record<string, string> | null>()
   const [target, setTarget] = useState('')
-  const [status, setStatus] = useState<'idle' | 'saving' | 'added' | 'error'>('idle')
+  const [status, setStatus] = useState<'idle' | 'saving' | 'added' | 'error' | 'reversed' | 'unknown' | 'confirmed'>('idle')
   useEffect(() => {
     const request = StudioFilesService.fileJoinTargets({ fileId: file.id })
     void request.then(({ data }) => setTargets(data ?? null))
@@ -24,13 +26,20 @@ export function FileJoin({ file, onJoined }: {
   async function join() {
     if (!target || !targets || saving || existing) return
     setStatus('saving')
+    let committed = false
     try {
-      const { data } = await StudioFilesService.joinFileProject({ fileId: file.id, projectId: target })
-      if (typeof data !== 'boolean') throw new Error()
-      onJoined(target, targets[target])
-      setStatus(data ? 'added' : 'idle')
+      const result = await confirm(target)
+      if (!result) {
+        setStatus('unknown')
+        return
+      }
+      committed = true
+      const { data } = await StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId: file.id })
+      if (data?.id !== file.id) throw new Error()
+      onJoined(data)
+      setStatus(!data.projects?.[target] ? 'reversed' : result.changed ? 'added' : 'idle')
     } catch {
-      setStatus('error')
+      setStatus(committed ? 'confirmed' : 'error')
     }
   }
   return <div className="file-join">
@@ -44,8 +53,11 @@ export function FileJoin({ file, onJoined }: {
       : <>
         <p>{file.name} → {targets[target]} · #{target}</p>
         <p>{uiText("目标项目将共用原件，不复制项目资料或生成历史。")}</p>
+        {status === 'unknown' && <Alert type="warning" message={uiText("尚未核实加入结果，重试时会先查询原请求。")} />}
+        {status === 'confirmed' && <Alert type="warning" message={uiText("加入请求已完成，详情刷新失败，请重新打开文件核对。")} />}
+        {status === 'reversed' && <Alert type="warning" message={uiText("原请求已完成，当前已不在该项目中。")} />}
         {status === 'error' && <Alert type="error" message={uiText("加入失败，请核对文件和项目权限后重试")} />}
-        <Button type="primary" loading={saving} onClick={join}>{uiText("确认加入项目")}</Button>
+        <Button type="primary" loading={saving} disabled={status === 'confirmed'} onClick={join}>{uiText("确认加入项目")}</Button>
       </>)}
   </div>
 }

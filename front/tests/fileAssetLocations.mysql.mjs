@@ -34,7 +34,7 @@ try {
   const image = await upload('ordinary')
   console.log(run, image.id)
   const path = files + '/' + image.id
-  await data(await admin.put(path + '/projects/' + b))
+  await data(await admin.put(path + '/projects/' + b + '?request_id=' + randomUUID()))
   const actor = studio + '/entities/actor/' + run
   await data(await admin.post(studio + '/entities/actor', { data: { id: run, name: run, project_id: a } }))
   const add = async (url, file_id, extra = {}) =>

@@ -63,8 +63,8 @@ try {
     assert.deepEqual(await (await client.get(files + '/' + output.file_id + '/download')).body(), images[i])
   }
   const join = files + '/' + first + '/projects/' + second
-  assert.equal(await data(await client.put(join)), true)
-  assert.equal(await data(await client.put(join)), false)
+  assert.equal(await data(await client.put(join + '?request_id=' + randomUUID())), true)
+  assert.equal(await data(await client.put(join + '?request_id=' + randomUUID())), false)
   await writeFile(grants + '.new', JSON.stringify({ default: { reader: { [second]: 'read' } } }))
   await rename(grants + '.new', grants)
   const headers = { 'X-Synth-User': 'reader' }
@@ -254,8 +254,8 @@ try {
   assert.deepEqual(await cards(), ['one', 'two'])
   const third = id + '-third'
   await post(studio + '/projects', { id: third, name: third, style: '真人都市' })
-  assert.equal(await data(await client.put(files + '/' + saved + '/projects/' + third)), true)
-  const joined = await client.put(files + '/' + first + '/projects/' + third)
+  assert.equal(await data(await client.put(files + '/' + saved + '/projects/' + third + '?request_id=' + randomUUID())), true)
+  const joined = await client.put(files + '/' + first + '/projects/' + third + '?request_id=' + randomUUID())
   if (process.env.S12A_INTERRUPT_WORKER === '1') assert.equal(joined.status(), 403)
   else assert.equal(await data(joined), true)
   const item = items.find(value => value.id === saved)
@@ -279,7 +279,7 @@ try {
   await post(studio + '/entities/actor/' + actor + '/images', { file_id: first })
   const fourth = id + '-fourth'
   await post(studio + '/projects', { id: fourth, name: fourth, style: '真人都市' })
-  assert.equal((await client.put(files + '/' + first + '/projects/' + fourth)).status(), 403)
+  assert.equal((await client.put(files + '/' + first + '/projects/' + fourth + '?request_id=' + randomUUID())).status(), 403)
   const mixed = await get(files + '/' + first)
   assert.equal(mixed.canvas_locations.length, 2)
   if (process.env.S12A_INTERRUPT_WORKER !== '1') {
