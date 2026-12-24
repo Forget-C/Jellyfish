@@ -115,7 +115,10 @@ try {
     assert.deepEqual((await filtered(state)).items.map(row => [row.id, row.usage_status]), [[first, 'history']])
     assert.equal((await data(await client.get(files + '?project_id=' + second + '&usage_status=' + state, { headers }))).pagination.total, 0)
   }
-  assert.equal((await filtered('in_use')).pagination.total, 3)
+  const active = await filtered('in_use')
+  assert.equal(active.pagination.total, 3)
+  assert.equal(active.items.find(row => row.id === saved)?.usage_status, 'in_use')
+  assert.equal((await get(files + '/' + saved)).usage_status, 'in_use')
   assert.equal((await filtered('history&canvas_id=' + canvas.id)).pagination.total, 1)
   for (const url of [web + '/projects/' + id + '?tab=files', web + '/files']) {
     await preview.goto(url)
@@ -128,6 +131,9 @@ try {
     await preview.getByRole('button', { name: '预览' + items.find(item => item.id === first).name }).click()
     await preview.getByRole('dialog').getByText('仅历史使用', { exact: true }).waitFor()
   }
+  await preview.goto(web + '/projects/' + id + '?tab=files')
+  await preview.getByRole('button', { name: '预览' + items.find(item => item.id === saved).name }).click()
+  await preview.getByRole('dialog').getByText('使用中 · 1 处', { exact: true }).waitFor()
   await reopen()
   await preview.getByRole('dialog').getByText('仅历史使用', { exact: true }).waitFor()
   assert.equal((await get(files + '/' + first)).usage_count, 0)

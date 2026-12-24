@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { writeFile, rename } from 'node:fs/promises'
-import { request } from 'playwright'
+import { chromium, request } from 'playwright'
 
 const { SYNTH_GRANTS: grants, S12A_FRONT: web, S12A_API: baseURL } = process.env
 assert.match(web, /^http:\/\/127\.0\.0\.1:412\d{2}$/)
@@ -45,6 +45,21 @@ try {
     assert.deepEqual(seen.sort(), [...expected].sort())
   }
   await check(ids)
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ locale: 'zh-CN' })
+    for (const url of [web + '/projects/' + a + '?tab=files', web + '/files']) {
+      await page.goto(url)
+      await page.getByRole('combobox', { name: '按使用状态筛选' }).click()
+      await page.locator('.ant-select-item-option-content:visible').filter({ hasText: /^未使用$/ }).click()
+      await page.getByRole('button', { name: '预览' + run + 'same' }).first().click()
+      await page.getByRole('dialog').getByText('未使用 · 0 处', { exact: true }).waitFor()
+      await page.reload()
+      await page.getByText('未使用', { exact: true }).first().waitFor()
+    }
+  } finally {
+    await browser.close()
+  }
   await grant('read', 'none')
   assert.equal((await data(await member.get(query))).pagination.total, 0)
   const actor = studio + '/entities/actor'
@@ -61,6 +76,13 @@ try {
   await check(ids)
   assert.deepEqual(await (await admin.get(image + '/download')).body(), buffer)
   assert.equal((await admin.get(query.replace('unused', 'invalid'))).status(), 422)
+  const file = { name: run + 'disposable.png', mimeType: 'image/png', buffer }
+  const personal = await data(await admin.post(files + '/upload', { multipart: { file } }))
+  const find = () => admin.get(files + '?usage_status=unused&q=' + run + 'disposable').then(data)
+  assert.deepEqual((await find()).items.map(row => row.id), [personal.id])
+  assert.ok((await admin.delete(files + '/' + personal.id)).ok())
+  assert.equal((await find()).pagination.total, 0)
+  assert.equal((await admin.get(files + '/' + personal.id + '/download')).status(), 410)
 } finally {
   await admin.dispose()
   await member.dispose()
