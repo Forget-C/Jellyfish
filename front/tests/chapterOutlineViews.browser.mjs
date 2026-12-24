@@ -47,6 +47,7 @@ for (const [line, wording, listener, change, stance] of [
     return event
   })
   const views = [...valid.views, { event: 2, field: 'statement', value: '对话', when: '午间', wording: '林渡澄清' }]
+  if (line && !listener) views.push({ event: 3, field: 'nature', value: '实际发生', when: '午间', wording: '阿旧离开' })
   if (listener) views.push({ event: 3, field: 'reception', value: '直接', when: '午间', wording })
   if (change) views.push({ event: 4, field: 'cognition', value: stance, when: '傍晚', wording })
   await check({ raw: text, events: rows, identities: people, refs, valid: {

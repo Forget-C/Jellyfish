@@ -154,3 +154,40 @@ def test_outline_needs_full_reading_even_with_manual_person_and_old_summary():
             followup=dict(task_id=tasks[0]['task_id'], intent='reanalyze_with_new_budget')))
         assert response.status_code == 422 and '全文身份' in response.text, response.text
         assert len(receipts) == 1 and read() == before
+
+
+def test_outline_excludes_disputed_cause_but_keeps_result():
+    raw = '阿旧出场。电池过热且保护失效导致停机。'
+    with facts_task(raw) as (read, analyze, event, _, replies, receipts):
+        cause = dict(start=5, excerpt=raw[5:-1], meaning='cause',
+                     sources=[dict(start=5, excerpt='电池过热', action='电池过热')])
+        rows = [event('阿旧出场'), event('电池过热'), event('保护失效'), dict(event('停机'), causes=[cause])]
+        replies.append((json.dumps(dict(events=rows)), 'stop'))
+        facts = analyze('story_facts')['result']['events']
+        assert facts[-1]['causes'][0]['meaning'] == 'cause'
+        replies.append((json.dumps(dict(summary='发生停机。', events=[4])), 'stop'))
+        task = analyze('outline')
+        payload = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+        assert not payload['events'][-1].get('causes')
+        assert task['result']['outline']['events'][0]['action'] == '停机'
+        assert read()['understanding']['events'] == facts
+
+
+def test_outline_preserves_negation_and_memory():
+    raw = '阿旧没有离开。回忆中天亮。现在下雨。'
+    with facts_task(raw) as (read, analyze, event, _, replies, receipts):
+        rows = [dict(event('阿旧没有离开'), action='离开', nature='否定'),
+                dict(event('回忆中天亮'), action='天亮', layer='回忆'), event('现在下雨')]
+        replies.append((json.dumps(dict(events=rows)), 'stop'))
+        facts = analyze('story_facts')['result']['events']
+        assert len(facts) == 3
+        views = [dict(event=1, field='nature', value='否定', when='待定', wording='没有走'),
+                 dict(event=2, field='layer', value='回忆', when='待定', wording='记忆中的天亮')]
+        draft = dict(summary='阿旧没有走。记忆中的天亮与眼前的雨相对。', events=[1, 2, 3], views=views)
+        replies.append((json.dumps(draft), 'stop'))
+        task = analyze('outline')
+        assert json.loads(receipts[-1]['request']['messages'][-1]['content'])['events'] == facts
+        assert task['result']['outline']['events'] == facts
+        replies.append((json.dumps(dict(summary='阿旧走了。天亮了。', events=[1, 2])), 'stop'))
+        assert analyze('outline')['status'] == 'failed'
+        assert read()['understanding']['outline'] == task['result']['outline']
