@@ -254,7 +254,7 @@ export function ReviewNavigation({ target, rows, span, locate, visible, reviewId
   const focus = useRef<HTMLElement>(null)
   const unavailable = !!target && !rows.includes(target)
   useLayoutEffect(() => {
-    if (visible && target) {
+    if (visible && target && (!unavailable || document.activeElement === document.body)) {
       focus.current?.focus()
       focus.current?.scrollIntoView({ block: 'nearest' })
     }

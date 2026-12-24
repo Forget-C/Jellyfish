@@ -112,6 +112,13 @@ try {
   assert.deepEqual(await selected(), [17, '他'])
   await button('内容分类').click()
   assert.equal(await scope.inputValue(), '仍在修改')
+  await input.focus()
+  await input.evaluate(el => el.setSelectionRange(17, 18))
+  await button(/核对选段.*18/).click()
+  await input.fill(raw.replace('他看着他', '他看着门'))
+  await page.getByText(/请重新选择疑问/).waitFor({ timeout: 2500 })
+  assert.ok(await input.evaluate(el => document.activeElement === el))
+  assert.equal(await queue.locator('details[open]').count(), 0)
   assert.equal((await (await page.request.get(api + '/test/runtime-controls')).json()).analysis_calls.length, 2)
 } finally {
   await cleanup()
