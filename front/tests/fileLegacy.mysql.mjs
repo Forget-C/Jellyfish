@@ -46,13 +46,16 @@ try {
     const file = { name: id + '.png', mimeType: 'image/png', buffer: provider.images[0] }
     const upload = fields => client.post(files + '/upload', { multipart: { file, ...fields } }).then(data)
     const retained = await upload({ project_id: id, usage_kind: 'generation_upload' })
+    const street = await upload({ project_id: id, usage_kind: 'generation_upload', file: { ...file, name: id + '-street.png' } })
     const unknown = await upload({ project_id: id, usage_kind: 'legacy_unknown', source_ref: 'old' })
     const independent = await upload({})
     const asset = await upload({ project_id: id })
     await post(studio + '/entities/actor', { id, name: id, project_id: id })
     const selected = await post(studio + '/entities/actor/' + id + '/images', { file_id: asset.id })
-    await writeFile(manifest, JSON.stringify({ id, runs, retained, unknown, independent, asset, selected,
+    await writeFile(manifest, JSON.stringify({ id, street, providerPort: provider.port, runs, retained, unknown, independent, asset, selected,
       bytes: provider.images.map(image => image.toString('base64')) }))
+    console.log('seed', street.id, provider.calls.map(call => call.path))
+    assert.equal(provider.calls.length, 2)
     console.log(id, runs.map(run => run.output.id), retained.id, unknown.id, independent.id, asset.id)
   } else if (process.argv[2] === 'original') {
     // 旧后端重读，确认新版本没有回写名称。
