@@ -48,11 +48,24 @@ class EvidenceReview:
     breaks: dict[str, tuple[str, str]] = field(default_factory=dict)
     verified: dict[str, list[Span]] = field(default_factory=dict)
 
+    def new_evidence(self, read: list[Span]) -> set[Span]:
+        """在同一稿内，只列完整支持或反证组中此前未读的原文范围。"""
+        remaining = {span for group in (*self.support, *self.counter)
+                     for key in group for span in self.verified.get(key, ())}
+        for start, end in read:
+            if not 0 <= start < end:
+                raise ValueError('已读范围无效')
+            remaining = {(a, b) for left, right in remaining
+                         for a, b in ((left, min(start, right)), (max(end, left), right)) if a < b}
+        return remaining
+
 
 def review_evidence(claim: str, scope: str | EvidenceScope, groups: list[EvidenceGroup],
-                    available: Container[str], *, roots: dict[str, str] | None = None) -> EvidenceReview:
+                    available: Container[str], *, roots: dict[str, str] | None = None,
+                    locations: dict[str, list[Span]] | None = None) -> EvidenceReview:
     """仅复核给定判断和适用范围，位置本身不表示支持。"""
     result = EvidenceReview()
+    canonical = {}
     for group in groups:
         if (group.claim, group.scope) != (claim, scope):
             continue
@@ -67,7 +80,12 @@ def review_evidence(claim: str, scope: str | EvidenceScope, groups: list[Evidenc
         else:
             index = result.counter if group.refutes else result.support
             keys = group.origins if roots is None else (roots[key] for key in group.origins)
-            index.setdefault(frozenset(keys), []).append(group)
+            origins = frozenset(keys)
+            if locations is not None:
+                # 单条多处引用与分列的必要材料可指向同一组原句。
+                spans = frozenset(span for key in origins for span in locations[key])
+                origins = canonical.setdefault((group.refutes, spans), origins)
+            index.setdefault(origins, []).append(group)
     return result
 
 
@@ -80,7 +98,7 @@ class EvidenceLink:
     expected: str | None = None
     pending: bool = False
     strength: Strength = '直接'
-    unavailable: Literal['not_readable', 'query_failed', 'unspecified'] | None = None
+    unavailable: Literal['not_readable', 'query_failed', 'unspecified', 'invalidated'] | None = None
 
     def __post_init__(self):
         if self.strength not in _STRENGTHS:
@@ -90,11 +108,8 @@ class EvidenceLink:
 def review_chapter_evidence(claim: str, scope: str | EvidenceScope, groups: list[EvidenceGroup],
                             citations: Citations, links: dict[str, EvidenceLink]) -> EvidenceReview:
     """按实际原文位置归并同源判断，保留各次表述以供回读。"""
-    canonical = {}
-    roots = {}
-    for key, spans in citations.locations.items():
-        roots[key] = canonical.setdefault(tuple(sorted(set(spans))), key)
-    denied = {key for key, parts in citations.parts.items() if 'not_readable' in parts}
+    roots = {key: spans for key, spans in citations.locations.items()
+             if key in links and not links[key].unavailable}
     resolved = {}
     breaks = {}
     checked = []
@@ -104,17 +119,20 @@ def review_chapter_evidence(claim: str, scope: str | EvidenceScope, groups: list
         weakest = group.strength
         for key in group.origins:
             root, reason, strength = _trace_origin(key, links, roots)
-            if reason == 'invalid_citation' and root in denied:
-                reason = 'not_readable'
+            if reason == 'invalid_citation':
+                parts = citations.parts.get(root, [])
+                reason = 'not_readable' if 'not_readable' in parts else next(
+                    (part for part in parts if isinstance(part, str)), reason)
             if reason:
                 breaks[key] = (root, reason)
             else:
-                resolved[key] = roots[root]
+                resolved[key] = root
                 weakest = max(weakest, strength, key=_STRENGTHS.index)
-        checked.append(replace(group, strength=weakest))
-    result = review_evidence(claim, scope, checked, resolved, roots=resolved)
+        restricted = any(key in breaks and breaks[key][1] == 'not_readable' for key in group.origins)
+        checked.append(replace(group, strength=weakest, source='受限' if restricted else group.source))
+    result = review_evidence(claim, scope, checked, resolved, roots=resolved, locations=roots)
     result.breaks = breaks
-    result.verified = citations.locations
+    result.verified = roots
     return result
 
 
