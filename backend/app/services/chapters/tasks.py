@@ -298,7 +298,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     inputs = basis(chapter)
     if body.scope in ('story_facts', 'outline'):
         from app.services.chapters.story_analysis import fact_basis
-        inputs.prior = fact_basis(chapter.understanding or {})
+        inputs.prior = fact_basis(chapter.understanding or {}, outline=body.scope == 'outline')
     inputs.outline_only = body.scope == 'outline'
     inputs.facts_only = body.scope == 'story_facts'
     inputs.references_only = body.scope == 'references'
@@ -456,9 +456,9 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         if previous:
             if previous.result.get('classifications') != inputs.classifications:
                 raise HTTPException(409, '草稿分类已变化，请重新核对')
-            inputs.prior = fact_basis(previous.result)
+            inputs.prior = fact_basis(previous.result, outline=body.scope == 'outline')
         elif chapter and chapter.raw_text == inputs.raw_text and basis(chapter).explanations == inputs.explanations:
-            inputs.prior = fact_basis(chapter.understanding or {})
+            inputs.prior = fact_basis(chapter.understanding or {}, outline=body.scope == 'outline')
         else:
             inputs.prior = {}
         require_fact_sources(inputs, body.fact_target, body.project_id, clue_project)

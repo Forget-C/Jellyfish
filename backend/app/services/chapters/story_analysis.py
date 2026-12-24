@@ -27,9 +27,11 @@ from app.services.story_facts.information import Judgment, Listener
 from app.services.story_facts.periods import StoryTime
 
 
-def fact_basis(data):
+def fact_basis(data, *, outline=False):
     """已有事实参与迟到核对，不能被另一批结果覆盖。"""
     prior = previous_references(data)
+    if outline and data.get('outline'):
+        prior['outline_basis'] = [data['outline']]
     if features := data.get('features'):
         prior['features'] = features
     if checks := (data.get('identity_reading') or {}).get('project_checks'):

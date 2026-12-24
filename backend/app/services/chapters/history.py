@@ -353,9 +353,9 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         previous_id = task.input_snapshot.get('agent_request', {}).get('previous_task_id')
         if previous_id:
             previous = await db.get(Task, previous_id)
-            expected.prior = fact_basis(previous.result)
+            expected.prior = fact_basis(previous.result, outline=inputs.get('outline_only'))
         elif chapter and chapter.raw_text == candidate.raw_text:
-            expected.prior = fact_basis(chapter.understanding or {})
+            expected.prior = fact_basis(chapter.understanding or {}, outline=inputs.get('outline_only'))
         else:
             expected.prior = {}
     if inputs.get('references_only'):

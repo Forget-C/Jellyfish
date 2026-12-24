@@ -49,6 +49,11 @@ export function ChapterOutline({ reading, identities, locate, draft, disabled, o
         <span key={i}>{source({ ...quote, end: quote.start + Array.from(quote.excerpt).length }, quote.excerpt)}</span>)}
     </div>
   })
+  const status = (row: Pick<typeof outline, 'needs_review' | 'proposal'>) => row.needs_review
+    ? <div role="status">{uiText('依据已变化，待核对')}
+      {row.proposal && <p>{uiText('更新建议')} · {row.proposal.summary ?? row.proposal.text}</p>}
+    </div>
+    : <small>{uiText('沿用已有依据')}</small>
   return <section>
     <Button disabled={disabled} onClick={() => setEditing(!editing)}>
       {uiText(editing ? '预览大纲' : '编辑大纲')}
@@ -58,16 +63,16 @@ export function ChapterOutline({ reading, identities, locate, draft, disabled, o
     {editing ? <Input.TextArea aria-label={uiText('大纲概述')} autoSize disabled={disabled}
       value={outline.summary} onChange={e => onEdit({ ...outline, summary: e.target.value, manual: true })} />
       : <p>{outline.summary}</p>}
-    {events(outline.events)}
-    {relations(outline.relations)}
+    {status(outline)}
+    {!outline.needs_review && <>{events(outline.events)}{relations(outline.relations)}</>}
     {outline.items?.map((item, i) => <div key={i}>
       <strong>{uiText(item.kind)}</strong> <small>{uiText(item.manual ? '人工编辑' : '自动生成')}</small>
       {editing ? <Input.TextArea aria-label={uiText(item.kind) + ' ' + (i + 1)} autoSize disabled={disabled}
         value={item.text} onChange={e => onEdit({ ...outline, items: outline.items?.map((row, index) =>
           index === i ? { ...row, text: e.target.value, manual: true } : row) })} />
         : <span>{item.text}</span>}
-      {events(item.events)}
-      {relations(item.relations)}
+      {status(item)}
+      {!item.needs_review && <>{events(item.events)}{relations(item.relations)}</>}
     </div>)}
   </section>
 }

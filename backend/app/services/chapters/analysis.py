@@ -437,7 +437,7 @@ def matches_analysis_basis(chapter, task):
     current = basis(chapter).model_dump(mode='json')
     if snapshot.pop('facts_only', False) or snapshot.pop('outline_only', False):
         from app.services.chapters.story_analysis import fact_basis
-        current['prior'] = fact_basis(chapter.understanding or {})
+        current['prior'] = fact_basis(chapter.understanding or {}, outline=task.input_snapshot['agent_input'].get('outline_only'))
     if snapshot.pop('references_only', False):
         from app.services.chapters.reference_reading import previous_references
         current['prior'] = previous_references(chapter.understanding or {})

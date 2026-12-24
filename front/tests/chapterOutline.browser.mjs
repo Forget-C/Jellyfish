@@ -30,7 +30,7 @@ async function checkOutline(scenario) {
     { kind: '未决线索', text: '来者是谁？', events: [1] }] : []
   const summary = first + '。'
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 'chapter-outline-', port: 25626, apiPort: 28626,
+    prefix: 'chapter-outline-', port: 25632, apiPort: 28632,
     env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
       CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
@@ -235,8 +235,16 @@ async function checkOutline(scenario) {
       await search.fill('门外人影')
       await row.getByText(/镜片反映门外人影/).waitFor()
       await search.clear()
+      const moved = await send(path, { raw_text: '\n' + raw }, 'PATCH')
+      assert.equal(moved.understanding.outline.events[0].start, 1)
+      const changed = await send(path, { raw_text: raw.replace('推门', '敲门') }, 'PATCH')
+      assert.equal(changed.understanding.outline.summary, revised.summary)
+      assert.ok(changed.understanding.outline.items[1].needs_review)
+      await page.reload()
       await button(/匿名来访 · 编辑章节/).click()
-      assert.equal(await input.inputValue(), raw)
+      assert.equal(await input.inputValue(), changed.raw_text)
+      await button('故事理解').click()
+      await page.getByText('依据已变化，待核对', { exact: true }).first().waitFor()
     }
     console.log(scenario, 'passed')
   } finally {
