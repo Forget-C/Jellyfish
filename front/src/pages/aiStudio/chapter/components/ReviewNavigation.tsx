@@ -126,6 +126,31 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
     return person ? identityLabel(person, names) : uiText('身份失效')
   }
   rows.push(...references)
+  // 以后文明确指向为线索，回查原文较早的行动。仅提醒缺失的物件联系，不推断陈述为真。
+  for (const event of actual) {
+    const subject = event.statement
+    if (!subject || !valid(subject) || event.judgments?.statement
+      || subject.start < event.start || subject.end > event.end) continue
+    for (const { reference, identity } of effective) {
+      if (reference.start < subject.start || reference.end > subject.end || !valid(reference)
+        || reference.concealed || (reference.certainty ?? '已确定') !== '已确定'
+        || (reference.scope ?? '成员') !== '成员' || reference.evidence?.some(item => !valid(item))
+        || effective.filter(row => sameSpan(row.reference, reference)).length !== 1) continue
+      const targets = reference.targets ?? (identity ? [identity.id] : [])
+      if (targets.length !== 1) continue
+      const [id] = targets
+      const object = [...identities, ...roster?.identities ?? []].find(item => item.id === id)
+      if (!object || !valid(object) || object.attributes?.kind !== 'object'
+        || event.participants.some(person => person.identity_id && valid(person) && (person.identity_id === id || sameSpan(person, reference)))
+        || reading.fact_waits?.some(wait => valid(wait) && sameSpan(wait.anchor, reference))) continue
+      const evidence = actual.filter(earlier => earlier.end <= event.start && earlier.participants.some(person =>
+        person.identity_id === id && !person.reference_issue && valid(person)
+        && earlier.start <= person.start && person.end <= earlier.end)).sort((a, b) => a.start - b.start)
+      if (evidence.length) rows.push({ subject, evidence: [reference, ...evidence], pending: true,
+        label: uiText('陈述缺少前文物件的联系'), reason: [name(id), subject.scope, event.story_time].join(' · '),
+        identityAnchor: reference })
+    }
+  }
   // 同一处的确定指向与事件参与者独立保存。只提示差异，不改写事件或重复专项待核对项。
   for (const event of reading.events ?? []) {
     if (!valid(event) || event.reference_issue || event.judgments?.event?.pending_review) continue

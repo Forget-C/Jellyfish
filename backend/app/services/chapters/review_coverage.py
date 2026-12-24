@@ -105,6 +105,8 @@ def review_coverage(inputs: AnalysisInput, readings: list[Reading], *,
     """从冻结的章节和实读记录查漏，不从候选数推算完成率。"""
     text = inputs.raw_text
     scope = _scope(inputs)
+    # 按原文核对独立批次，保留真正的重复阅读和缺口诊断。
+    readings = sorted(readings, key=lambda row: row.start)
     # 空白遮蔽保留全章坐标，但不把选段外的文字记为未读。
     masked = [' '] * len(text)
     units = []
