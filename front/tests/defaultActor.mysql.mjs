@@ -85,6 +85,7 @@ try {
   await page.getByText('请选择有效的本项目演员', { exact: true }).waitFor()
   assert.equal((await send(role(first))).default_actor_id, a.id)
   await page.getByRole('radio', { name: b.name, exact: true }).check()
+  await page.getByText('默认演员 · ' + b.name, { exact: true }).waitFor()
   await save(b.id)
   await open(b.name)
   await choose(b.name, '解除选角')

@@ -74,7 +74,7 @@ try {
   await button('返回档案照').click()
   await button('生成图片').click()
   await button('生成').last().click()
-  await page.getByText('本图生成记录').waitFor()
+  await page.getByText('本图生成记录', { exact: true }).filter({ visible: true }).waitFor()
   const [portrait] = await gallery()
   assert.notDeepEqual(await download(portrait.file_id), bytes)
   assert.deepEqual(await send(entity + '/looks'), [saved])
