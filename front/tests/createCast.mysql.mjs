@@ -1,3 +1,4 @@
+import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -25,7 +26,7 @@ try {
   }
   assert.equal((await list()).length, 1)
   const b = await actor('吴凡')
-  await send(roles + '/' + saved.id + '/default-actor', { actor_id: b.id }, 'PUT')
+  await assignActor(send, roles + '/' + saved.id, b.id)
   const current = await send(roles + '/' + saved.id)
   assert.equal(current.default_actor_id, b.id)
   assert.deepEqual(await send(roles, request), current)

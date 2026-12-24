@@ -1,3 +1,4 @@
+import { assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -21,8 +22,8 @@ try {
   const c = await create('actor', '周明')
   const role = entities + 'character/' + (await create('character', '林渡')).id
   const other = entities + 'character/' + (await create('character', '林海')).id
-  const cast = actor_id => send(role + '/default-actor', { actor_id }, 'PUT')
-  await send(other + '/default-actor', { actor_id: a.id }, 'PUT')
+  const cast = actor_id => assignActor(send, role, actor_id)
+  await assignActor(send, other, a.id)
   await cast(a.id)
   const looks = role + '/looks'
   const upload = async (name, width) => {
@@ -53,7 +54,7 @@ try {
     return { source_kind: kind, role: kind, source_id, source_image_id: image.id, file_id, view_angle }
   }
   const references = [await reference('costume', '大衣', 'orange'), await reference('prop', '眼镜', 'lime')]
-  await send(looks + '/' + work.id, { references }, 'PATCH')
+  await editLook(send, looks + '/' + work.id, { references })
   await send(role, { references }, 'PATCH')
   const read = async () => {
     assert.deepEqual((await send(role)).references, references)

@@ -119,6 +119,8 @@ export function BorrowedImages({ characterId, disabled, setSaving, onReplace }: 
     {items.map(item => <div key={item.image_id} className="mb-3 flex flex-wrap items-center gap-2 break-all">
       <Image width={80} src={buildFileDownloadUrl(item.file_id)} alt={item.look_name} />
       <div><div>{item.source_name} · {item.look_name} · {t(angleLabels[item.view_angle] ?? item.view_angle)}</div>
+        {(item.borrowed_source_name !== item.source_name || item.borrowed_look_name !== item.look_name) &&
+          <div>{t('借用时')} · {item.borrowed_source_name ?? t('未记录')} · {item.borrowed_look_name ?? t('未记录')}</div>}
         <div>{item.purpose}</div></div>
       <Button disabled={disabled} onClick={() => onReplace(item)}>{t('替换借图')}</Button>
       <Popconfirm title={t('仅解除当前角色的借用，原图保留。')} okText={t('确认解除')} cancelText={t('取消')}

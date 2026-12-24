@@ -1,3 +1,4 @@
+import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -21,7 +22,7 @@ try {
   const first = await create('character', '林渡')
   const second = await create('character', '林海')
   const role = r => entities + 'character/' + r.id
-  const cast = (r, actor_id) => send(role(r) + '/default-actor', { actor_id }, 'PUT')
+  const cast = (r, actor_id) => assignActor(send, role(r), actor_id)
   for (const r of [first, second]) {
     assert.equal((await send(role(r))).default_actor_id, null)
     await cast(r, a.id)

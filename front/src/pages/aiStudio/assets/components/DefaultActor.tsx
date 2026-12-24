@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Input, Modal, Pagination, Radio, Space, Spin } from 'antd'
 import { useUiText } from '../../../../uiText'
-import { StudioEntitiesService } from '../../../../services/generated'
+import { ApiError, StudioEntitiesService } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { LibraryImportDrawer } from './ResourceCreateButton'
@@ -70,7 +70,7 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
       setConflict(false)
       if (!characterId || choiceRef.current === choice) setOpen(false)
     } catch (reason) {
-      if (characterId && apiErrorMessage(reason) === '当前选角已变化，请核对后重试。') {
+      if (characterId && reason instanceof ApiError && reason.status === 409) {
         try {
           const { data } = await StudioEntitiesApi.get('character', characterId)
           if (data?.id === characterId) {

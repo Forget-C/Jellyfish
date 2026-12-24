@@ -302,6 +302,59 @@ async def store_media_output(
         raise ProviderDataError(str(error)) from error
 
 
+async def _look_files(db, task_id, *, lock):
+    """收取和发布分别读取同一任务的不可变文件身份。"""
+    from app.services.studio.files import require_available_file
+
+    result = await db.get(TaskOutput, (task_id, 0), with_for_update=lock, populate_existing=True)
+    if not result:
+        raise ProviderDataError("output_file_missing")
+    inputs = set(await db.scalars(select(TaskInput.file_id).where(TaskInput.task_id == task_id)))
+    return [await require_available_file(db, file_id=file_id, expected_type="image", lock=lock)
+            for file_id in [result.file_id, *sorted(inputs)]]
+
+
+async def prepare_look_delivery(access: TenantAccess, task_id: str):
+    """归档完成后释放读取事务，再检查存储和解码。交付时仅复核登记与版本。"""
+    from fastapi import HTTPException
+    from app.services.studio.character_looks import verify_image_storage
+    from app.services.studio.image_upload import image_format
+
+    def versions(files):
+        return [(item.id, item.storage_key, item.size_bytes, item.content_hash) for item in files]
+
+    async with access.session() as db:
+        archived = await _look_files(db, task_id, lock=False)
+        expected = versions(archived)
+    output, *references = archived
+    inputs_available = True
+    try:
+        for item in references:
+            await verify_image_storage(access.storage, item)
+    except HTTPException as error:
+        if error.status_code != 409:
+            raise
+        inputs_available = False
+    data = await access.storage.download_file(key=output.storage_key)
+    if len(data) != output.size_bytes or (output.content_hash and hashlib.sha256(data).hexdigest() != output.content_hash):
+        raise ProviderDataError("stored_output_incomplete")
+    await anyio.to_thread.run_sync(image_format, data)
+
+    async def publish(db, task):
+        if task.id != task_id or versions(await _look_files(db, task.id, lock=True)) != expected:
+            raise ProviderDataError("stored_output_changed")
+        if not inputs_available:
+            # 提供方已有结果。与成员失效一样保留归档，只拒绝写入造型。
+            artifact = await db.get(TaskOutput, (task.id, 0))
+            if artifact.delivery_status is None:
+                artifact.delivery_status = "conflicted"
+                artifact.delivery_reason = "reference_unavailable"
+            return
+        await deliver_media(db, task)
+
+    return publish
+
+
 async def deliver_media(db: AsyncSession, task: Task) -> None:
     """仅在 TaskService.finish 持有任务锁的事务中进行业务 CAS 发布。"""
     relations = (await db.execute(select(TaskInput, FileItem).join(FileItem, FileItem.id == TaskInput.file_id)

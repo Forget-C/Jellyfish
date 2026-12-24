@@ -53,3 +53,5 @@ class BorrowedLookImage(Base):
     image_id: Mapped[str] = mapped_column(ForeignKey("character_look_images.id"), primary_key=True, index=True)
     file_id: Mapped[str] = mapped_column(ForeignKey("files.id"), index=True)
     purpose: Mapped[str] = mapped_column(String(255))
+    borrowed_source_name: Mapped[str | None] = mapped_column(String(255))
+    borrowed_look_name: Mapped[str | None] = mapped_column(String(255))

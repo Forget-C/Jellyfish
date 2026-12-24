@@ -520,7 +520,7 @@ _Avoid_：人工备注、验收要求、检查通过决定
 
 ### 项目资源与资产
 
-本节包含[项目专属资源与独立入库副本](docs/development/adr/0007-project-resource-ownership-and-library-copies.md)与[图片来源资源与独立项目导入](docs/development/adr/0008-image-source-resources-and-project-imports.md)已确认的领域边界。当前实现见[资产图片管理架构](docs/development/architecture/asset-image-management.md)。[角色档案照与定妆照](docs/development/adr/0070-project-character-look-photos.md)、[故事角色与制作选角](docs/development/adr/0076-story-roles-and-casting.md)已确认，待实施。
+本节包含[项目专属资源与独立入库副本](docs/development/adr/0007-project-resource-ownership-and-library-copies.md)与[图片来源资源与独立项目导入](docs/development/adr/0008-image-source-resources-and-project-imports.md)已确认的领域边界。当前实现见[资产图片管理架构](docs/development/architecture/asset-image-management.md)。[角色档案照与定妆照](docs/development/adr/0070-project-character-look-photos.md)的项目资产管理、默认演员和按档案照入库已实施。[故事角色与制作选角](docs/development/adr/0076-story-roles-and-casting.md)涉及的故事身份映射和实际场次选用仍待实施。
 
 **资产库**：
 保存同一**租户**内可跨项目复用的演员、场所、道具和服装的共享资产集合。项目角色独立归属各自项目。

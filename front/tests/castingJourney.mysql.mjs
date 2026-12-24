@@ -1,3 +1,4 @@
+import { editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -180,7 +181,7 @@ try {
       source_image_id: image.id, file_id: image.file_id, view_angle: 'FRONT' }
   }
   const references = [await material('costume', '夹克', 'lime'), await material('prop', '眼镜', 'gold')]
-  await send(base, { description: '短袖', references }, 'PATCH')
+  await editLook(send, base, { description: '短袖', references })
   const before = await send(looks)
   const b = await send(await create('actor', '吴凡'))
   await cast('林渡', a.name, b.name)
@@ -211,7 +212,7 @@ try {
   const borrowed = targetLooks + '/borrowed'
   const loan = { source_character_id: roleId, character_id: target.id, look_id: work.id,
     image_id: side.id, file_id: side.file_id, purpose: '袖口细节', source_name: '林渡',
-    look_name: '工装', view_angle: 'LEFT' }
+    look_name: '工装', borrowed_source_name: '林渡', borrowed_look_name: '工装', view_angle: 'LEFT' }
   assert.deepEqual(await send(borrowed), [loan])
   assert.deepEqual(await send(targetLooks), [])
   await open(page, '林渡', '工装')

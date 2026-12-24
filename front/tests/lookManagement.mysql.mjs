@@ -33,7 +33,7 @@ try {
   const dinner = await create(first, '晚宴', 'red')
   const second = await create(other, '工装', 'green')
   const patch = async (url, id, data, status = 200) => {
-    const response = await page.request.patch(url + '/' + id, { data })
+    const response = await page.request.patch(url + '/' + id, { data: { ...data, expected: 'description' in data ? { description: null } : {} } })
     assert.equal(response.status(), status, await response.text())
     return (await response.json()).data
   }
@@ -77,7 +77,7 @@ try {
   await input('道具与配饰').clear()
   const written = page.waitForRequest(r => r.method() === 'PATCH')
   await click('保存定妆照')
-  assert.deepEqual((await written).postDataJSON(), { props: null, requirements: '淋湿、微笑、临时伤妆' })
+  assert.deepEqual((await written).postDataJSON(), { props: null, requirements: '淋湿、微笑、临时伤妆', expected: { props: '腕表', requirements: '淋湿' } })
   await page.getByText('淋湿、微笑、临时伤妆', { exact: true }).waitFor()
   await click('返回档案照')
   await page.goto(home)

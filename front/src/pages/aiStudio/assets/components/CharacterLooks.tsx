@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Alert, message, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
-import { StudioCharacterLooksService, type CastingDifference, type DeriveLook, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead, type LookTaskRead } from '../../../../services/generated'
+import { ApiError, StudioCharacterLooksService, type CastingDifference, type DeriveLook, type AssetViewAngle, type LookEditValues, type CharacterLookRead, type LookTaskRead } from '../../../../services/generated'
 import { ResourceComparison } from '../../../../components/ResourceComparison'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
@@ -41,18 +41,30 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   const [recordId, setRecordId] = useState<string>()
   const record = selected?.tasks?.find(task => task.task_id === recordId)
   const generation = record?.generation
-  const [derivation, setDerivation] = useState<DeriveLook>()
-  const [borrow, setBorrow] = useState<BorrowDraft>()
+  const [editor, setEditor] = useState<
+    | { kind: 'derive'; value: DeriveLook }
+    | { kind: 'borrow'; value: BorrowDraft }
+    | { kind: 'edit'; value: LookEditValues }
+    | { kind: 'upload'; value: { id: string; target?: CharacterLookRead } }
+    | { kind: 'prepare'; value: { name: string; request_id: string } }
+  >()
+  const derivation = editor?.kind === 'derive' ? editor.value : undefined
+  const borrow = editor?.kind === 'borrow' ? editor.value : undefined
+  const draft = editor?.kind === 'edit' ? editor.value : undefined
+  const upload = editor?.kind === 'upload' ? editor.value : undefined
+  const preparation = editor?.kind === 'prepare' ? editor.value : undefined
+  const setDerivation = (value: DeriveLook) => setEditor({ kind: 'derive', value })
+  const setBorrow = (value: BorrowDraft) => setEditor({ kind: 'borrow', value })
+  const setDraft = (value: LookEditValues) => setEditor({ kind: 'edit', value })
+  const setUpload = (value: { id: string; target?: CharacterLookRead }) => setEditor({ kind: 'upload', value })
+  const setPreparation = (value: { name: string; request_id: string }) => setEditor({ kind: 'prepare', value })
   const [conflict, setConflict] = useState<CharacterLookRead>()
-  const [draft, setDraft] = useState<CharacterLookPatch>()
   const latestDraft = useRef(draft)
   useLayoutEffect(() => { latestDraft.current = draft }, [draft])
-  const [upload, setUpload] = useState<{ id: string; target?: CharacterLookRead }>()
-  const [preparation, setPreparation] = useState<{ name: string; request_id: string }>()
   const [saving, setSaving] = useState(false)
   useEffect(() => {
     if (!open) setRecordId(undefined)
-    if (!open || saving || derivation || borrow || draft || upload || preparation) return
+    if (!open || saving || editor) return
     let active = true
     let timer: number | undefined
     const refresh = () => {
@@ -66,7 +78,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     }
     refresh()
     return () => { active = false; window.clearTimeout(timer) }
-  }, [open, characterId, saving, derivation, borrow, draft, upload, preparation])
+  }, [open, characterId, saving, editor])
   // 差异读取失败时仍可查看原图和任务，补记演员的成功回执也不受影响。
   useEffect(() => {
     if (!open || !looks?.some(look => look.images.some(image => image.actual_actor))) {
@@ -85,7 +97,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     return () => request.cancel()
   }, [open, characterId, looks, saving])
   const [pending, setPending] = useState<{ id?: string; trigger: Element | null }>()
-  const requestBody: CharacterLookPatch = {}
+  const requestBody: LookEditValues = {}
   if (selected && draft) {
     const name = draft.name?.trim() ?? ''
     if (name !== selected.name) requestBody.name = name
@@ -102,21 +114,17 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     onState({ dirty, busy: saving })
   }, [onState, dirty, saving])
   const leave = (id?: string) => {
-    setPreparation(undefined)
-    setDerivation(undefined)
-    setBorrow(undefined)
     setPending(undefined)
     setError('')
     if (id) setSelectedId(id)
     setConflict(undefined)
-    setDraft(undefined)
     setUploadDirty(false)
-    setUpload(undefined)
+    setEditor(undefined)
   }
   const requestLeave = (id?: string) => {
     if (saving || id && id === selected?.id) return
     if (dirty) setPending({ id, trigger: document.activeElement })
-    else if (derivation || borrow || draft || upload || preparation || id) leave(id)
+    else if (editor || id) leave(id)
     else {
       onClose()
       setLooks(undefined)
@@ -144,7 +152,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
       // 保存期间可继续打字。只把提交后改过的文字叠到回执上，避免带回未编辑的旧字段。
       const latest = latestDraft.current
       if (latest && latest !== draft) {
-        const next: CharacterLookPatch = {
+        const next: LookEditValues = {
           name: latest.name === draft.name ? data.name : latest.name,
           references: data.references,
         }
@@ -152,15 +160,18 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         setDraft(next)
         return false
       }
-      setDraft(undefined)
+      setEditor(undefined)
       return true
     } catch (e) {
       const message = apiErrorMessage(e)
-      if (message === '定妆照已变化，请核对后重试。') {
+      if (e instanceof ApiError && e.status === 409) {
         try {
           const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId })
           const latest = data?.find(row => row.id === selected.id)
-          if (latest) {
+          if (latest && Object.keys(requestBody).some(key => {
+            const field = key as keyof LookEditValues
+            return JSON.stringify(latest[field]) !== JSON.stringify((conflict ?? selected)[field])
+          })) {
             setPending(undefined)
             setConflict(latest)
             return false
@@ -170,7 +181,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
           return false
         }
       }
-      setError(message === '参考图片不属于所选对象' ? t('参考图片已失效，请移除或重新选择') : message)
+      setError(t(message))
       return false
     } finally {
       setSaving(false)
@@ -252,6 +263,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     }
   }
   const [removal, setRemoval] = useState<CharacterLookRead>()
+  const [imageRemoval, setImageRemoval] = useState<CharacterLookRead>()
   const removeLook = async () => {
     if (!removal || removal.id !== selected?.id || saving || selectionDisabled) return
     setSaving(true)
@@ -274,8 +286,10 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     setError('')
     try {
       if (choice === 'remove') {
+        if (imageRemoval?.id !== selected.id) return
+        const { tasks: _tasks, derived_from: _origin, ...confirmed } = imageRemoval
         const { data } = await StudioCharacterLooksService.removeCharacterLookImage({
-          characterId, lookId: selected.id, imageId,
+          characterId, lookId: selected.id, imageId, requestBody: confirmed.images.length === 1 ? confirmed : undefined,
         })
         if (!data) throw new Error(t('结果不明，请用原请求重试'))
         setLooks(data)
@@ -370,7 +384,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         <LookReferences projectId={projectId} value={conflict.references} />
       </div>} />}
       {error && <Alert type="error" message={error} />}
-      {open && projectId && !derivation && !borrow && !draft && !upload && !preparation &&
+      {open && projectId && !editor &&
         <BorrowedImages key={characterId} characterId={characterId} disabled={saving || selectionDisabled} setSaving={setSaving}
           onReplace={replacing => { setError(''); setBorrow({ replacing, purpose: replacing.purpose }) }} />}
       {derivation && selected ? <DeriveLookForm projectId={projectId} characterName={characterName} source={selected} value={derivation} onChange={setDerivation} disabled={saving} />
@@ -391,7 +405,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
           setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
           setSelectedId(data.id)
           setUploadDirty(false)
-          setUpload(undefined)
+          setEditor(undefined)
         }} /> : !looks ? !error && <Spin /> : !selected ? t('暂无定妆照') :
         <section className="mb-3">
           <Popconfirm key={'remove-' + selected.id} disabled={saving || selectionDisabled}
@@ -455,7 +469,8 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
                 })}>{t('补入档案照')}</Button>
                 <Popconfirm
                   title={<span className="break-all">{selected.name} · {t('{{label}}图片 {{value2}}', { label, value2: index + 1 })}</span>}
-                  description={t(selected.images.length === 1
+                  onOpenChange={visible => setImageRemoval(visible ? selected : undefined)}
+                  description={t((imageRemoval ?? selected).images.length === 1
                     ? '移除最后一张图片后，这套造型将不可用，套内参考将解除。原件保留在项目文件中。'
                     : '仅从本套移除，缺失的默认图在同一视角内补选。原件保留在项目文件中。')}
                   okText={t('确认移除')} cancelText={t('取消')} cancelButtonProps={{ autoInsertSpace: false }}
@@ -506,7 +521,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         {generation.model_name} · {t(views.find(([value]) => value === record.view_angle)?.[1] ?? record.view_angle)}
         <small className="block">{record.task_id}</small>
         {generation.actual_actor && <p>{t('实际演员 · {{name}}', { name: generation.actual_actor.name })} · {generation.actual_actor.id}</p>}
-        <LookReferences value={generation.references} />
+        <LookReferences value={generation.references} historicalNames={generation.reference_names ?? {}} />
         <p className="mt-3 whitespace-pre-wrap">{generation.execution_prompt}</p>
       </div>
     </Modal>}

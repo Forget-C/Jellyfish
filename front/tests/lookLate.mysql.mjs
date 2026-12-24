@@ -1,3 +1,4 @@
+import { assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -87,9 +88,9 @@ try {
   })
   const original = await actor('江涛')
   const replacement = await actor('吴凡')
-  await send(entity + '/default-actor', { actor_id: original.id }, 'PUT')
+  await assignActor(send, entity, original.id)
   const oldRef = { file_id: source.file_id, role: 'design' }
-  await send(target, { references: [oldRef] }, 'PATCH')
+  await editLook(send, target, { references: [oldRef] })
   const request = { request_id: crypto.randomUUID(), model_id: input.model_id, view_angle: 'LEFT',
     actual_actor_id: original.id, references: [oldRef], additional_instruction: '雪夜' }
   await send(controls, { media_hold: true })
@@ -99,8 +100,8 @@ try {
   await waitUntil(async () => (await calls()).length === 3)
   const recovered = await send(tasks, request)
   assert.ok(recovered.reused)
-  await send(entity + '/default-actor', { actor_id: replacement.id }, 'PUT')
-  await send(target, { references: [] }, 'PATCH')
+  await assignActor(send, entity, replacement.id)
+  await editLook(send, target, { references: [] })
   for (const choice of ['primary', 'view-default']) {
     const selected = await page.request.put(target + '/images/' + second + '/selection/' + choice)
     assert.ok(selected.ok(), await selected.text())
@@ -136,7 +137,7 @@ try {
   assert.equal(member.actual_actor.id, original.id)
   assert.equal((await send(entity)).default_actor_id, replacement.id)
   const remove = async (id, status) => {
-    const response = await page.request.delete(target + '/images/' + id)
+    const response = await page.request.delete(target + '/images/' + id, { data: (await send(url)).find(row => row.id === look.id) })
     assert.equal(response.status(), status, await response.text())
   }
   await remove(member.id, 200)

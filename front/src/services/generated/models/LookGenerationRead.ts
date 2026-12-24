@@ -14,6 +14,7 @@ export type LookGenerationRead = {
      */
     look_image_id?: (string | null);
     references: Array<AssetPromptReference>;
+    reference_names?: Record<string, string>;
     execution_prompt: string;
     model_name: string;
     file_id?: (string | null);

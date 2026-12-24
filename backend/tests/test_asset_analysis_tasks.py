@@ -178,6 +178,10 @@ async def test_recreating_actor_cannot_reclaim_analysis(asset_task_client, monke
     first = await client.post(path, json=body)
     assert first.status_code == 201, first.text
     task = first.json()["data"]["task_id"]
+    blocked = await client.delete(entities + "/asset")
+    assert blocked.status_code == 409 and "任务" in blocked.json()["detail"], blocked.text
+    await process_task(sessions, monkeypatch, [])
+    assert (await client.get(f"/api/v1/film/tasks/{task}/result")).json()["data"]["status"] == "succeeded"
     assert (await client.delete(entities + "/asset")).status_code == 200
     replacement = await client.post(entities, json={"id": "asset", "project_id": "project", "name": "人物"})
     assert replacement.status_code == 201, replacement.text

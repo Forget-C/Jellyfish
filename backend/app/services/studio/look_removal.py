@@ -39,7 +39,7 @@ async def _check_active_files(db, file_ids):
 
 
 async def remove_look_image(db: TenantAsyncSession, character_id: str, look_id: str,
-                            image_id: str) -> list[CharacterLookRead]:
+                            image_id: str, confirmed: LookRemoval | None) -> list[CharacterLookRead]:
     """沿角色父链锁定成员，按列表稳定顺序补选，原件继续作为项目文件保留。"""
     role = await require_character(db, character_id, write=True)
     images = list(await db.scalars(select(CharacterLookImage)
@@ -60,8 +60,11 @@ async def remove_look_image(db: TenantAsyncSession, character_id: str, look_id: 
     ).limit(1)):
         raise HTTPException(409, "图片正在局部修改，请等待任务结束")
     if len(images) == 1:
-        look = await db.get(CharacterLook, look_id, with_for_update=True)
-        await _retire_look(db, look, images)
+        # 仅确认单图不能授权解除整套参考。最后一图按整套删除的同一规则复核。
+        if not confirmed or len(confirmed.images) != 1 or confirmed.images[0].id != image_id:
+            raise HTTPException(409, "定妆照已变化，请重新核对")
+        await remove_look(db, character_id, look_id, confirmed)
+        return await list_looks(db, role.id)
     await _release_member(db, role.project_id, target)
     images.remove(target)
     if target.is_primary and images:

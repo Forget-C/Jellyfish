@@ -1,3 +1,4 @@
+import { editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -51,9 +52,21 @@ try {
   const expired = await reference('prop', await create('prop', '已移除'), 'black')
   const props = await resources('prop')
   const all = [front, left, coat, glasses, bag]
-  const save = references => send(looks + '/' + look.id, { references, props: '红色发夹' }, 'PATCH')
+  const save = references => editLook(send, looks + '/' + look.id, { references, props: '红色发夹' })
   const read = async () => (await send(looks))[0]
+  const missing = { unavailable_media_key: 'files/' + glasses.file_id + '.png' }
+  await send(controls, missing)
+  await assert.rejects(save(all), /409/)
+  assert.deepEqual((await read()).references, [])
+  await send(controls, { unavailable_media_key: null })
   await save(all)
+  await send(controls, missing)
+  const member = look.images[0]
+  await assert.rejects(send(looks + '/' + look.id + '/derive', {
+    request_id: crypto.randomUUID(), name: '缺图', references: [glasses],
+    images: [{ image_id: member.id, file_id: member.file_id }],
+  }), /409/)
+  await send(controls, { unavailable_media_key: null })
   assert.deepEqual((await read()).references, all)
   const imageUrl = ref => entities + ref.source_kind + '/' + ref.source_id + '/images/' + ref.source_image_id
   const otherActor = await reference('actor', await create('actor', '吴凡'), 'gold')

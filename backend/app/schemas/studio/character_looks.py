@@ -57,7 +57,7 @@ class LookEditValues(LookNotes):
 class CharacterLookPatch(LookEditValues):
     """按字段核对修改前的值。"""
 
-    expected: LookEditValues | None = None
+    expected: LookEditValues
 
 
 class PrepareLook(BaseModel):
@@ -84,6 +84,7 @@ class LookGenerationRead(BaseModel):
     actual_actor: LookActorRead | None = None
     look_image_id: str | None = Field(None, min_length=1, max_length=64, description="局部修改所选的定妆照成员")
     references: list[AssetPromptReference]
+    reference_names: dict[str, str] = Field(default_factory=dict)
     execution_prompt: str
     model_name: str
     file_id: str | None = None
@@ -187,6 +188,8 @@ class BorrowedLookRead(BorrowLookImage):
     character_id: str
     source_name: str
     look_name: str
+    borrowed_source_name: str | None = None
+    borrowed_look_name: str | None = None
     view_angle: AssetViewAngle
 
 

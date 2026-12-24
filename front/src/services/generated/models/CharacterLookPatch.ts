@@ -15,5 +15,5 @@ export type CharacterLookPatch = {
     props?: (string | null);
     requirements?: (string | null);
     name?: (string | null);
-    expected?: (LookEditValues | null);
+    expected: LookEditValues;
 };

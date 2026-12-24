@@ -15,5 +15,7 @@ export type BorrowedLookRead = {
     character_id: string;
     source_name: string;
     look_name: string;
+    borrowed_source_name?: (string | null);
+    borrowed_look_name?: (string | null);
     view_angle: AssetViewAngle;
 };

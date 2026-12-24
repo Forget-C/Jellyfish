@@ -8,7 +8,8 @@ from app.services.studio.entity_specs import entity_spec
 from app.services.studio.files import require_available_file
 
 
-async def validate_resource_references(db, kind, project_id, references, *, saving=False):
+async def validate_resource_references(db, kind, project_id, references, *, saving=False,
+                                       missing_image="参考图片不属于所选对象"):
     """校验明确图片来源；选择参考不创建资产或项目关联。"""
     subjects, costumes = set(), set()
     allowed_roles = {
@@ -71,7 +72,7 @@ async def validate_resource_references(db, kind, project_id, references, *, savi
             query = query.where(spec.image_model.view_angle == reference["view_angle"])
         image = await db.scalar(query.limit(1))
         if image is None:
-            raise HTTPException(400, "参考图片不属于所选对象")
+            raise HTTPException(400, missing_image)
     if len(subjects) > 1 or len(costumes) > 1:
         raise HTTPException(400, "最多选择一个参考主体和一项参考服装")
 

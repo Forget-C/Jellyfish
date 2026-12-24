@@ -1,3 +1,4 @@
+import { assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -50,8 +51,8 @@ try {
   const scene = await reference('scene', await create('scene', '车站'), 'cyan', 'LEFT')
   const target = looks + '/' + look.id
   const saved = [subject, coat, glasses]
-  await send(target, { references: saved, requirements: '雨夜' }, 'PATCH')
-  await send(role + '/default-actor', { actor_id: other.id }, 'PUT')
+  await editLook(send, target, { references: saved, requirements: '雨夜' })
+  await assignActor(send, role, other.id)
   await page.goto(origin + '/projects/' + id + '?tab=roles')
   const button = name => page.getByRole('button', { name, exact: true })
   page.setDefaultTimeout(7000)
@@ -142,7 +143,7 @@ try {
   const accepted = page.waitForResponse(r => r.url().endsWith(look.id + '/tasks'))
   await button('生成').last().click()
   const taskId = (await (await accepted).json()).data.task_id
-  await send(role + '/default-actor', { actor_id: actor.id }, 'PUT')
+  await assignActor(send, role, actor.id)
   await page.reload()
   await button(alternate.name).click()
   await send(controls, { media_hold: false })
