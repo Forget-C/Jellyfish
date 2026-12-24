@@ -17,15 +17,21 @@ export function FileOwnership({ fileId, allowJoin }: { fileId: string; allowJoin
       .catch(() => { if (!request.isCancelled) setDetail(null) })
     return () => request.cancel()
   }, [fileId])
-  if (detail === undefined) return <Skeleton active paragraph={false} />
+  if (detail === undefined || (detail && detail.id !== fileId)) return <Skeleton active paragraph={false} />
   if (!detail) return <Alert type="warning" message={uiText("无法读取文件详情")} />
+  const count = detail.visible_usage_count ?? 0
+  const summary = detail.usage_count === 0
+    ? uiText(detail.task_locations?.length ? '仅历史使用' : '未使用 · 0 处')
+    : detail.usage_count != null
+      ? uiText('使用中 · {{count}} 处', { count: detail.usage_count })
+      : count > 0
+        ? uiText('使用中 · 可见位置 {{count}} 处，完整使用情况未核清', { count })
+        : uiText('使用情况未核清')
   return <div>
     <p style={{ overflowWrap: 'anywhere' }}>#{detail.id}</p>
     <p>{uiText("项目归属")}　{Object.entries(detail.projects ?? {}).map(([id, name]) =>
       <a key={id} href={`/projects/${encodeURIComponent(id)}?tab=files`} style={{ marginInlineEnd: 8, overflowWrap: 'anywhere' }}>{name}</a>)}</p>
-    <p>{detail.usage_count === 0
-      ? uiText(detail.task_locations?.length ? '仅历史使用' : '未使用 · 0 处')
-      : uiText("使用情况未核清")}</p>
+    <p>{summary}</p>
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />
     <FileFixedLocations detail={detail} />

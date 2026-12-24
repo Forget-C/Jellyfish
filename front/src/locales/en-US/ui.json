@@ -1856,6 +1856,8 @@
   "未找到指定图片，请重新核对用途": "Image unavailable. Check its usage again.",
   "角色档案照": "Character profile photo",
   "共享库": "Shared library",
+  "使用中 · {{count}} 处": "In use · {{count}} locations",
+  "使用中 · 可见位置 {{count}} 处，完整使用情况未核清": "In use · {{count}} visible locations, full usage unverified",
   "使用情况未核清": "Usage not verified",
   "无法读取文件详情": "Could not load file details",
   "上传文件": "Upload file",

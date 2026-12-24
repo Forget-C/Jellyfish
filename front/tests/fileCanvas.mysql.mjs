@@ -70,6 +70,8 @@ try {
   const headers = { 'X-Synth-User': 'reader' }
   const restricted = await data(await client.get(files + '/' + first, { headers }))
   assert.deepEqual(restricted.canvas_locations, [])
+  assert.equal(restricted.visible_usage_count, 0)
+  assert.equal(restricted.usage_count, null)
   assert.ok(!JSON.stringify(restricted).includes(canvas.id))
   assert.equal((await client.get(files + '/' + first, { headers: { 'X-Synth-Tenant': 'other' } })).status(), 404)
   await closeCanvasDetails(page)
@@ -111,7 +113,7 @@ try {
   await reopen()
   await preview.getByText('仅历史使用', { exact: true }).waitFor()
   assert.equal((await get(files + '/' + first)).usage_count, 0)
-  assert.notEqual((await get(files + '/' + saved)).usage_count, 0)
+  assert.equal((await get(files + '/' + saved)).usage_count, 1)
   const other = await post(studio + '/chapters/' + chapter + '/canvases' + query + '&request_id=' + randomUUID())
   const otherPath = studio + '/generation-canvases/' + other.id + query
   const body = { request_id: randomUUID(), expected_revision: other.revision, document: {
@@ -150,6 +152,7 @@ try {
     assert.equal(calls.length, 3)
     const active = (await taskRows(first)).find(row => row.role === 'input')
     assert.equal(active.state, 'running')
+    assert.equal((await get(files + '/' + first)).usage_count, 4)
     console.log('active input', active.task_id)
     const task = '/api/v1/film/tasks/' + active.task_id + '/result'
     assert.equal((await client.get(task, { headers })).status(), 404)
@@ -182,6 +185,7 @@ try {
   await preview.getByText('任务历史', { exact: true }).waitFor()
   assert.equal(await preview.getByText('仅历史使用', { exact: true }).count(), 0)
   assert.deepEqual((await taskRows(first)).map(row => [row.role, row.state]), [['input', 'history'], ['output', 'history']])
+  assert.equal((await get(files + '/' + first)).usage_count, 3)
   assert.equal(calls[2].path, '/images/edits')
   assert.equal(calls[2].body.images.length, 1)
   const sent = calls[2].body.images[0].image_url
@@ -252,7 +256,23 @@ try {
   assert.equal((await client.put(files + '/' + first + '/projects/' + fourth)).status(), 403)
   const mixed = await get(files + '/' + first)
   assert.equal(mixed.canvas_locations.length, 2)
+  if (process.env.S12A_INTERRUPT_WORKER !== '1') {
+    assert.equal(mixed.usage_count, 3)
+    assert.deepEqual(await data(await client.get(files + '/' + first, { headers })), restricted)
+    await reopen()
+    await preview.getByText('使用中 · 3 处', { exact: true }).waitFor()
+  }
   assert.ok(mixed.asset_locations.some(row => row.asset_id === actor))
+  await writeFile(grants + '.new', JSON.stringify({ default: { reader: { [id]: 'read' } } }))
+  await rename(grants + '.new', grants)
+  const shared = await data(await client.get(files + '/' + first, { headers }))
+  assert.ok(!shared.task_locations.some(row => row.role === 'input'))
+  assert.ok(!shared.usages.some(row => row.usage_kind === 'canvas_run'))
+  assert.equal(shared.visible_usage_count, 3)
+  assert.equal(shared.usage_count, null)
+  await writeFile(grants + '.new', '{}')
+  await rename(grants + '.new', grants)
+  assert.equal((await client.get(files + '/' + first, { headers })).status(), 404)
   console.log('exclusive protected', actor)
 } finally {
   provider?.close()

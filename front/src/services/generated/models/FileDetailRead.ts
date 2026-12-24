@@ -50,6 +50,10 @@ export type FileDetailRead = {
     unverified_directing_usages?: Array<number>;
     asset_locations?: Array<FileAssetLocation>;
     /**
+     * 仅计有权查看的实际位置和用途，不含归属及历史
+     */
+    visible_usage_count?: number;
+    /**
      * 已核清的实际使用处数，未知或受限时为空
      */
     usage_count?: (number | null);

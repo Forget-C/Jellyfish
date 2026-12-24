@@ -80,7 +80,7 @@ try {
     const { retained, asset, selected, independent, unknown, bytes } = samples
     const contents = Buffer.from(bytes[Number(output.name.split('-')[1])], 'base64')
     const projectFiles = (await get(files + query)).items
-    const globalFiles = (await get(files)).items
+    const globalFiles = (await get(files + '?page_size=100')).items
     assert.ok(!projectFiles.some(row => row.id === independent.id))
     assert.ok(globalFiles.some(row => row.id === independent.id))
     for (const file of [retained, asset, output, unknown]) {

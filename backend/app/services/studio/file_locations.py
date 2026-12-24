@@ -1,12 +1,19 @@
 """文件详情中的业务位置只取自实际使用方，目录登记不参与累加。"""
 
+from dataclasses import asdict
+
 from sqlalchemy import or_, select
 
 from app.core.tenant_access import TenantAsyncSession
-from app.core.contracts.file_service import FileUsageRecord
+from app.core.contracts.file_service import FileConflict, FileUsageRecord, FileView
 from app.models.directing import CutFrame, CutTakeReference, DirectingRevision, ProjectStyleRecord, Sequence, Take
-from app.models.studio import Chapter, Project
-from app.schemas.studio.files import FileAssetLocation, FileFixedLocation
+from app.models.task import TaskInput, TaskOutput
+from app.models.studio import Chapter, FileItem, Project
+from app.schemas.studio.files import FileAssetLocation, FileDetailRead, FileFixedLocation, FileUsageRead
+from app.services.generation_canvas.files import canvas_locations
+from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
+from app.services.studio.file_usages import verified_canvas_usage
+from app.services.task_queries import TaskQueries
 from app.services.studio.entity_specs import entity_spec
 from app.services.studio.project_access import readable_projects
 from app.services.studio.resource_references import saved_reference_matches
@@ -144,3 +151,85 @@ async def fixed_locations(
                     kind="style", record_id=style.id, project_id=style.project_id, project_name=name,
                 ))
     return result, sorted(pending.values())
+
+
+def _visible_registrations(usages, admin, unverified):
+    """受限用户的业务位置只由各领域授权返回，避免从原始登记反查私人任务和卡片。"""
+    result = []
+    for row in usages:
+        if admin or row.usage_kind == "upload" or (row.usage_kind in {"generated", "generation_upload"} and not row.source_ref):
+            result.append(FileUsageRead.model_validate(row))
+        elif row.id in unverified:
+            result.append(FileUsageRead.model_validate(row).model_copy(update={"source_ref": ""}))
+    return result
+
+
+async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list[FileUsageRecord]) -> FileDetailRead:
+    """各使用方按业务位置和用途去重。归属与历史另列，不参与实际依赖计数。"""
+    tasks, generation_task_id = await TaskQueries(db).file_locations(view.id)
+    ids = {row.project_id for row in usages if row.project_id}
+    projects = dict((await db.execute(
+        select(Project.id, Project.name).where(Project.id.in_(ids)).order_by(Project.id),
+    )).all()) if ids else {}
+    canvases = await canvas_locations(db, view.id, projects)
+    assets = await asset_locations(db, view.id)
+    fixed, unverified = await fixed_locations(db, view.id, usages)
+    count = len(assets) + len(fixed) + len(canvases or []) + sum(task.state != "history" for task in tasks)
+    admin = db.access.principal.membership.is_tenant_admin
+    detail = FileDetailRead(
+        **asdict(view), usages=_visible_registrations(usages, admin, unverified),
+        fixed_locations=fixed, unverified_directing_usages=unverified, projects=projects,
+        canvas_locations=canvases, task_locations=tasks, generation_task_id=generation_task_id,
+        asset_locations=assets, visible_usage_count=count,
+    )
+    complete = admin and ids == projects.keys() and canvases is not None and not unverified and not view.deleted
+    if complete and await _verified_dependencies(db, detail, usages):
+        detail.usage_count = count
+    return detail
+
+
+async def _verified_dependencies(db, detail: FileDetailRead, usages: list[FileUsageRecord]) -> bool:
+    """不能凭没有可见位置认定无依赖。零处结论须另核实原有保护条件。"""
+    file_id = detail.id
+    tasks = detail.task_locations
+    if any(task.state == "unknown" for task in tasks) or not await _verified_registrations(db, detail, usages):
+        return False
+    metadata = SqlAlchemyFileMetadataRepository(db)
+    record = await metadata.get(file_id)
+    needs_owner = not detail.visible_usage_count and not detail.projects and not tasks
+    if (not record or record.deleted_at or record.delete_requested_at
+            or (needs_owner and not await db.scalar(select(FileItem.owner_user_id).where(FileItem.id == file_id)))):
+        return False
+    for relation, role in ((TaskInput, "input"), (TaskOutput, "output")):
+        actual = await db.scalars(select(relation.task_id).where(relation.file_id == file_id))
+        if set(actual) != {task.task_id for task in tasks if task.role == role}:
+            return False
+    if detail.visible_usage_count:
+        return True
+    try:
+        await metadata.require_unreferenced(record, ignored_usage_ids=tuple(row.id for row in usages))
+    except FileConflict:
+        return False
+    return True
+
+
+async def _verified_registrations(db, detail, usages):
+    """核实已登记来源。制作记录在 fixed_locations 已逐项对照，未匹配时不会进入此处。"""
+    card_refs = {
+        (location.project_id, "canvas_content", f"{location.canvas_id}:{location.card_id}")
+        for location in detail.canvas_locations if location.kind in {"card_content", "reference_image"}
+    }
+    card_refs.update(
+        (location.project_id, "generation_upload", f"{location.canvas_id}:media:{location.card_id}")
+        for location in detail.canvas_locations if location.kind == "current_output"
+    )
+    for row in usages:
+        if row.project_id and not row.source_ref and row.usage_kind in {"upload", "generated", "generation_upload"}:
+            continue
+        if row.usage_kind in {"directing_take", "directing_reference"} and detail.fixed_locations:
+            continue
+        if (row.project_id, row.usage_kind, row.source_ref) in card_refs:
+            continue
+        if row.usage_kind not in {"canvas_run", "canvas_history"} or not await verified_canvas_usage(db, row):
+            return False
+    return True
