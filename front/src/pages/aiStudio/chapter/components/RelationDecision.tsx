@@ -15,6 +15,7 @@ export type RelationActions = {
   drafts: ChapterRelationDecision[]
   stage: (changes: ChapterRelationDecision[]) => void
   explain: (span: SourceSpan) => void
+  allowNotes?: boolean
   disabled: boolean
 }
 
@@ -81,7 +82,7 @@ export function RelationDecision(props: ({ subject: Subject; evidence: [Event] }
         </select></label>
         {!props.hideExplanation && <Button size="small" disabled={actions.disabled} onClick={() => actions.explain(row)}>{t('补充原意解释')}</Button>}
       </Space>
-      <Input.TextArea aria-label={t(restriction ? action : '决定理由')} maxLength={1000} readOnly={actions.disabled} value={reason}
+      <Input.TextArea aria-label={t(restriction ? action : '决定理由')} maxLength={1000} readOnly={actions.disabled && !actions.allowNotes} value={reason}
         placeholder={t(restriction ? '在原有限制上追加，不解除原限制' : action === '纠正理解' ? '填写纠正后的理解及理由' : '决定理由')} onChange={e => edit(e.target.value)} />
       <TextComparison compact title={t('人工决定')} beforeLabel={t('原判')} afterLabel={t('本次待核对')}
         state={{ before: [label, relation?.scope, ...Object.values(relation?.qualifiers ?? {}), relation?.period?.when, relation?.period?.until,

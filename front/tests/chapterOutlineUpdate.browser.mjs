@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding } from './chapter-entry.mjs'
 
+const during = process.argv.find(arg => arg.startsWith('--during='))?.split('=')[1]
 const linked = process.argv.includes('--linked')
 const revised = '一束微光。\n灯亮了。'
 const kept = '阿旧出场。灯亮。'
@@ -11,7 +12,8 @@ const events = ['灯亮', '门开'].map(action => ({ start: raw.indexOf(action),
 const assessments = [{ start: 0, impact: '无新增', reason: '仅介绍人物' }]
 const items = ['谁开灯？', '谁开门？'].map((text, i) => ({ kind: '未决线索', text, events: [i + 1] }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-outline-update-', port: 25672, apiPort: 28672,
+  prefix: 'chapter-outline-update-', port: during === 'discard' ? 25635 : during ? 25634 : 25672,
+  apiPort: during === 'discard' ? 28635 : during ? 28634 : 28672,
   env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [kept, '门开。'].map(excerpt => ({ excerpt, category: '剧情正文' })) }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [
@@ -21,7 +23,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     CANVAS_BROWSER_OUTLINE: JSON.stringify({ summary: '灯亮了。', events: [linked ? 2 : 1], items, assessments }),
     CANVAS_BROWSER_OUTLINE_UPDATES: JSON.stringify([{ ...(linked && { summary: revised, events: [1] }), items: [{ ...items[0], text: '灯为何亮起？' }], assessments }]) },
 })
-try {
+async function exercise() {
   const page = await device()
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
@@ -29,14 +31,22 @@ try {
   const url = origin + '/projects/canvas-project?tab=chapters'
   const { id, open } = await enterUnderstanding({ page, url, index: 2, title: '亮灯', raw })
   const path = studio + '/chapters/' + id
-  const analyze = async name => {
+  const analyze = async (name, discard = false) => {
     if (!await button(name).isVisible()) await button('分析设置').click()
     const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
     await button(name).click()
     const response = await receipt
     assert.ok(response.ok(), await response.text())
     const task = (await response.json()).data.task_id
-    await button('取消分析').waitFor({ state: 'hidden' })
+    if (discard) {
+      for (let i = 0; i < 150; i++) {
+        const status = (await send(api + '/api/v1/film/tasks/' + task + '/status')).status
+        if (status === 'succeeded') return
+        assert.ok(!['failed', 'cancelled'].includes(status), status)
+        await new Promise(resolve => setTimeout(resolve, 200))
+      }
+      assert.fail('formal task did not complete')
+    } else await button('取消分析').waitFor({ state: 'hidden' })
     const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
     assert.equal(result.status, 'succeeded', JSON.stringify(result))
   }
@@ -55,6 +65,62 @@ try {
   await button('故事理解').click()
   await page.getByText('依据已变化，待核对', { exact: true }).first().waitFor()
   assert.equal(await page.getByText('沿用已有依据', { exact: true }).count(), linked ? 1 : 2)
+  if (during) {
+    await send(controls, { pause_worker: true })
+    const calls = (await send(controls)).analysis_calls.length
+    const finished = analyze('生成大纲', during === 'discard')
+    await button('取消分析').waitFor()
+    let field
+    if (during === 'outline') {
+      await button('编辑大纲').click()
+      field = page.getByRole('textbox', { name: '大纲概述' })
+    } else if (during === 'reason') {
+      await button('剧情事实').click()
+      await page.getByText('处理事件', { exact: true }).first().click()
+      field = page.getByLabel('决定理由').first()
+    } else field = page.getByRole('textbox', { name: '章节原文', exact: true })
+    const input = (await field.inputValue()) + '等他回来。'
+    await field.fill(input)
+    if (during === 'discard') {
+      await button('放弃草稿').click()
+      await button('放弃修改并继续').click()
+      await field.waitFor({ state: 'hidden' })
+      await send(controls, { pause_worker: false })
+      await finished
+      await open()
+      assert.equal(await field.inputValue(), kept)
+      await button('故事理解').click()
+      await page.getByText(/更新建议.*灯为何亮起/).waitFor()
+      assert.equal(await button('放弃草稿').count(), 0)
+      console.log('discarded local input before formal outline returned')
+      return
+    }
+    await send(controls, { pause_worker: false })
+    await finished
+    assert.equal(await field.inputValue(), input)
+    assert.ok(await field.evaluate(element => document.activeElement === element))
+    if (during === 'outline') {
+      const position = await field.evaluate(element => [element.selectionStart, element.selectionEnd])
+      await button('剧情事实').click()
+      await page.getByText('处理事件', { exact: true }).first().click()
+      assert.deepEqual(await field.evaluate(element => [element.selectionStart, element.selectionEnd]), position)
+      assert.equal(await field.inputValue(), input)
+    }
+    await button('查看旧分析').click({ timeout: 4000 })
+    const dialog = page.getByRole('dialog', { name: '依据已变化，旧分析仅供查看' })
+    for (const text of ['发起依据', '当前输入', '返回大纲', input, '灯为何亮起？', wording[0]]) {
+      assert.ok((await dialog.innerText()).includes(text), text)
+    }
+    await button('关闭旧分析').click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(await field.inputValue(), input)
+    assert.equal((await send(controls)).analysis_calls.length, calls + 1)
+    const fresh = await send(path)
+    assert.equal(fresh.raw_text, kept)
+    assert.equal(fresh.understanding.outline.summary, wording[0])
+    console.log('outline during', during, 'passed')
+    return
+  }
   await analyze('生成大纲')
   const payload = JSON.parse((await send(controls)).analysis_calls.at(-1))
   assert.deepEqual(payload.update, { summary: linked, items: [{ position: 2, kind: '未决线索' }] })
@@ -113,6 +179,10 @@ try {
   assert.equal((await find('灯光乍现')).pagination.total, 0)
   assert.equal((await send(controls)).analysis_calls.length, calls)
   console.log('outline update passed')
+}
+
+try {
+  await exercise()
 } finally {
   await cleanup()
 }
