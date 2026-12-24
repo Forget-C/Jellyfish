@@ -22,6 +22,8 @@ from app.services.studio.file_access import require_file_project
 from app.services.studio.file_join import check_file_join, file_join_targets, join_file_project
 from app.services.studio.file_metadata import file_ownership_summary
 from app.services.studio.files import build_file_service
+from app.services.task_queries import TaskQueries
+
 router = APIRouter()
 
 
@@ -59,10 +61,13 @@ async def list_files_api(
     )
 
 
-def _reject_canvas_origin_ref(usage_kind: str | None, source_ref: str | None) -> None:
-    """Only saved canvas media producers may establish these provenance refs."""
+def _reject_system_origin(usage_kind: str | None, source_ref: str | None) -> None:
+    """项目生成归属和画布处理来源只能由实际保存流程登记。"""
+    kind = (usage_kind or '').strip().casefold()
+    if kind == 'generated':
+        raise HTTPException(status_code=422, detail='生成文件归属由系统记录')
     parts = (source_ref or '').split(':', 2)
-    if ((usage_kind or '').strip().casefold() == 'generation_upload' and len(parts) == 3
+    if (kind == 'generation_upload' and len(parts) == 3
             and parts[1].casefold() in {'media', 'processor', 'frame'}):
         raise HTTPException(status_code=422, detail='画布媒体来源由系统记录')
 
@@ -83,7 +88,7 @@ async def upload_file_api(
     usage_kind: str | None = Form(None, description="与 project_id 同时提供时写入 file_usages"),
     source_ref: str | None = Form(None),
 ) -> ApiResponse[FileRead]:
-    _reject_canvas_origin_ref(usage_kind, source_ref)
+    _reject_system_origin(usage_kind, source_ref)
     await require_file_project(db, project_id, "create", chapter_id)
     try:
         view = await build_file_service(db).upload_file(FileUpload(
@@ -193,6 +198,7 @@ async def get_file_detail(
     projects, usage_count = await file_ownership_summary(db, view.id, usages)
     return success_response(FileDetailRead(
         projects=projects, usage_count=usage_count,
+        generation_task_id=await TaskQueries(db).generation_task_id(file_id),
         **asdict(view), usages=[FileUsageRead.model_validate(usage) for usage in usages],
     ))
 
@@ -212,7 +218,7 @@ async def update_file_meta(
         raise HTTPException(403, "仅租户管理员可修改文件信息")
     usage = FileUsageUpdate(**body.usage.model_dump()) if body.usage is not None else None
     if usage:
-        _reject_canvas_origin_ref(usage.usage_kind, usage.source_ref)
+        _reject_system_origin(usage.usage_kind, usage.source_ref)
         await require_file_project(db, usage.project_id, "create", usage.chapter_id)
         await check_file_join(db, file_id, usage.project_id)
     try:

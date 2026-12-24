@@ -103,6 +103,17 @@ class TaskQueries:
             raise PermissionUnavailable
         self.db = db
 
+    async def generation_task_id(self, file_id: str) -> str | None:
+        """只从实际输出核对生成出处。无权回看或来源不唯一时不提供跳转。"""
+        stmt = select(Task).join(TaskOutput, TaskOutput.task_id == Task.id).where(
+            TaskOutput.file_id == file_id, Task.kind.in_(MEDIA_KINDS), Task.project_id.is_not(None),
+        )
+        reads = await self._reads(stmt)
+        if len(reads) != 1:
+            return None
+        task_id, access = next(iter(reads.items()))
+        return task_id if access != TaskRead.LEGACY else None
+
     async def list(
         self, *, statuses: list[str] | None = None, task_kind: str | None = None,
         target_type: str | None = None, target_id: str | None = None, project_id: str | None = None,
