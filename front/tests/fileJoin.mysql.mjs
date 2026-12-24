@@ -16,8 +16,8 @@ const [a, b, c] = ['-a', '-b', '-c'].map(s => run + s)
 const admin = await request.newContext({ baseURL })
 const headers = { 'X-Synth-User': 'operator' }
 const member = await request.newContext({ baseURL, extraHTTPHeaders: headers })
-async function grant(source, target) {
-  await writeFile(grants + '.new', JSON.stringify({ default: { operator: { [a]: source, [b]: target, [c]: 'operate' } } }))
+async function grant(source, target, third = 'operate') {
+  await writeFile(grants + '.new', JSON.stringify({ default: { operator: { [a]: source, [b]: target, [c]: third } } }))
   await rename(grants + '.new', grants)
 }
 async function data(response) {
@@ -120,6 +120,21 @@ try {
     await preview.click()
     await target.selectOption(c)
     const submit = dialog.getByRole('button', { name: '确认加入项目' })
+    for (const [source, destination] of [['read', 'operate'], ['operate', 'read']]) {
+      await grant(source, source, destination)
+      console.log(new Date().toISOString(), 'revoked', source, destination)
+      const receipt = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes(path + '/projects/' + c))
+      await submit.click()
+      assert.equal((await receipt).status(), 403)
+      await dialog.getByText(/加入失败/).waitFor()
+      assert.deepEqual(Object.keys((await data(await admin.get(path))).projects).sort(), [a, b])
+      assert.equal((await data(await admin.get(files, { params: { project_id: c } }))).pagination.total, 0)
+      assert.deepEqual(await (await member.get(path + '/download')).body(), buffer)
+      await grant('operate', 'operate')
+      await page.reload()
+      await preview.click()
+      await target.selectOption(c)
+    }
     await grant('none', 'none')
     await submit.click()
     await dialog.getByText(/加入失败/).waitFor()

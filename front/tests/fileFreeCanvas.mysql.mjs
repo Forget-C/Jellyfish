@@ -21,6 +21,7 @@ const member = await request.newContext({ baseURL, extraHTTPHeaders: headers })
 async function grant(source, target) {
   await writeFile(grants + '.new', JSON.stringify({ default: { operator: { [a]: source, [b]: target, [c]: 'operate' } } }))
   await rename(grants + '.new', grants)
+  console.log(run, new Date().toISOString(), source, target)
 }
 async function data(response) {
   assert.ok(response.ok(), await response.text())
@@ -57,7 +58,11 @@ try {
   const select = async image => {
     await detail.getByRole('button', { name: /^(从素材中选择|选择素材)$/ }).click()
     const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes(canvas.id))
-    await page.getByRole('dialog', { name: '文件管理' }).getByRole('button', { name: '选用 ' + image.name }).click()
+    const picker = page.getByRole('dialog', { name: '文件管理' })
+    const choice = picker.getByRole('button', { name: '选用 ' + image.name })
+    await choice.waitFor()
+    if (image === other) assert.equal(await picker.getByRole('button', { name: '选用 ' + source.name }).count(), 0)
+    await choice.click()
     await data(await saved)
     await page.reload()
     await openCanvasCard(page, 'one')
@@ -87,6 +92,11 @@ try {
   const submission = await submit()
   await grant('none', 'none')
   for (const suffix of ['', '/download', '/thumbnail']) assert.equal((await member.get(file + suffix)).status(), 404)
+  const range = await member.get(file + '/download', { headers: { Range: 'bytes=7-80' }, maxRedirects: 0 })
+  assert.equal(range.status(), 404)
+  assert.equal(range.headers()['content-range'], undefined)
+  assert.deepEqual(await (await admin.get(file + '/download')).body(), provider.images[0])
+  assert.deepEqual(Object.keys((await data(await admin.get(file))).projects).sort(), [a, b])
   assert.deepEqual(await read(), before)
   console.log('revoked, start worker')
   const result = async task => {
