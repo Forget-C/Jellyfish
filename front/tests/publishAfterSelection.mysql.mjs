@@ -10,7 +10,7 @@ try {
   const { send } = storyboardRequests(page)
   const writes = []
   page.on('request', request => {
-    if (request.method() === 'POST') writes.push(request.url())
+    if (request.method() === 'POST') writes.push(new URL(request.url()).pathname)
   })
   const project = () => send(studio + '/projects', {
     id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
@@ -117,6 +117,6 @@ try {
   const [replacement] = await images(library)
   assert.deepEqual(await bytes(replacement.file_id), await bytes(blue))
   assert.deepEqual(writes, [role + '/profile-images', role + '/publish-to-library',
-    target + '/profile-images', target + '/publish-to-library'])
+    target + '/profile-images', target + '/publish-to-library'].map(url => new URL(url).pathname))
   console.log({ target, library, adopted: adopted.id, replacement: replacement.file_id })
 } finally { await cleanup() }
