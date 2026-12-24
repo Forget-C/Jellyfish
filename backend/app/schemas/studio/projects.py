@@ -253,7 +253,8 @@ class ChapterRead(ChapterBase):
         basis = chapter_basis_version(self.raw_text, [item.model_dump() for item in self.source_explanations or []],
                                       self.title, self.condensed_text, self.understanding, self.manual_decisions)
         # 旧回执按请求编号查回。新写入还须核实序号、摘要、状态和章节实例。
-        fields = [self.draft_instance_id, basis, self.index, self.summary, self.status.value]
+        # ChapterStatus 是字符串枚举，JSON 直接按原状态值编码。
+        fields = [self.draft_instance_id, basis, self.index, self.summary, self.status]
         return sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
 
     next_canvas_name: str = Field(default="", description="当前预计的下一个画布名称")

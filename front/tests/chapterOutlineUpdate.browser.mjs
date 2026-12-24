@@ -4,7 +4,8 @@ import { checkLayouts } from './chapterOutlineLayouts.mjs'
 import { enterUnderstanding } from './chapter-entry.mjs'
 
 const during = process.argv.find(arg => arg.startsWith('--during='))?.split('=')[1]
-const merged = process.argv.includes('--merged')
+const deniedOnly = process.argv.includes('--denied')
+const merged = process.argv.includes('--merged') || deniedOnly
 const layouts = process.argv.includes('--layouts')
 const port = merged ? 25673 : layouts ? 25650 : { outline: 25634, discard: 25635, raw: 25637, reason: 25638 }[during] ?? 25672
 const linked = layouts || process.argv.includes('--linked')
@@ -68,6 +69,32 @@ async function exercise() {
   const find = q => send(studio + '/chapters?project_id=canvas-project&q=' + encodeURIComponent(q))
   const countCalls = async () => (await send(controls)).analysis_calls.length
   const before = await countCalls()
+  if (deniedOnly) {
+    const project = studio + '/projects/canvas-project'
+    const snapshot = () => Promise.all([project, project + '/directing/chapters/' + id, path, path + '/history']
+      .map(endpoint => send(endpoint)))
+    const saved = await snapshot()
+    await open()
+    await button('故事理解').click()
+    if (!await button('生成大纲').isVisible()) await button('分析设置').click()
+    const subject = ['default', 'admin']
+    await send(controls, { subject, denied_actions: ['execute'] })
+    const denied = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
+    await button('生成大纲').click()
+    assert.equal((await denied).status(), 403)
+    await page.getByText(/无权生成本章大纲。请联系项目管理员/).first().waitFor()
+    assert.equal(await countCalls(), before)
+    assert.deepEqual(await snapshot(), saved)
+    await send(controls, { subject, denied_actions: [] })
+    await analyze('生成大纲')
+    const [after, directing, current, history] = await snapshot()
+    assert.equal(await countCalls(), before + 1)
+    assert.deepEqual(after, saved[0])
+    assert.deepEqual(directing, saved[1])
+    assert.deepEqual(history, saved[3])
+    assert.equal(current.summary, wording[0])
+    return
+  }
   if (merged) {
     await open()
     await button('故事理解').click()

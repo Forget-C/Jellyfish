@@ -159,3 +159,41 @@ def test_two_deliveries_can_share_one_sentence_without_double_reading():
     duplicate = review_coverage(inputs, [*readings, readings[0]])
     assert duplicate['body'].body_errors == [('duplicate', (0, len(LINE)))]
     assert not duplicate['complete']
+
+
+@pytest.mark.parametrize("decision", ["确认当前判断", "暂缓", "所指失效"])
+def test_recheck_saved_decisions_and_outline_sources(decision):
+    from app.services.chapters.outline import outline_facts
+    from app.services.chapters.revision import check_outline
+
+    inputs = source()
+    person = dict(start=2, end=4, excerpt="镜子", name="镜子", identity_id="mirror", role="被递交物")
+    event = dict(start=0, end=16, excerpt=LINE, action="交给", nature="实际发生", story_time="待定",
+                 layer="现实", audience="可见", is_fact=True, participants=[person])
+    if decision == "所指失效":
+        person.update(needs_review=True, reference_issue="归属待核对")
+    else:
+        event["judgments"] = {"event": dict(action=decision, reason="人工判断", pending_review=decision == "暂缓")}
+    inputs.prior["events"] = [event]
+    result = review_coverage(inputs, [Reading(start=0, excerpt=LINE, state="reused")])
+    usable = decision == "确认当前判断"
+    assert result["usable"]["events"] == ([event] if usable else [])
+    assert bool(result["waiting"]) == (decision == "暂缓")
+    assert bool(result["expired"]) == (decision == "所指失效")
+    assert outline_facts(inputs)[0] == result["usable"]["events"]
+    data = dict(events=[event], classifications=inputs.classifications, outline=dict(summary="交镜", events=[event]))
+    assert bool(check_outline(data).get("needs_review")) != usable
+    assert event.get("judgments") or person["needs_review"]
+
+
+def test_explicit_exclusion_invalidates_only_dependent_outline_items():
+    from app.services.chapters.revision import check_outline
+
+    inputs = source()
+    event = dict(start=0, end=16, excerpt=LINE)
+    other = dict(start=16, end=21, excerpt=END)
+    inputs.classifications.append(dict(start=2, end=4, excerpt="镜子", category="剧情正文", exclude=["剧情事实"]))
+    outline = dict(summary="夜晚", events=[other], items=[dict(text="交镜", events=[event])])
+    updated = check_outline(dict(events=[event, other], classifications=inputs.classifications, outline=outline))
+    assert not updated.get("needs_review")
+    assert updated["items"][0]["needs_review"]

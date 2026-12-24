@@ -2,6 +2,7 @@
 import re
 
 from app.services.chapters.analysis_scope import automatic_classification
+from app.services.chapters.fact_references import excluded_source, lost_participant, pending_judgment, relation_sources
 from app.services.story_facts.coverage import Selection, locate_selections
 
 
@@ -282,7 +283,10 @@ def check_outline(data, *, event=None, relation=None):
             sources = [move(item) if move else item for item in row[key]]
             result[key] = sources
             if any(not present(key, item) or item.get('needs_review') or item.get('pending_review')
-                   or item.get('reference_issue') or item.get('support_issue') for item in sources):
+                   or item.get('reference_issue') or item.get('support_issue')
+                   or lost_participant(item) or pending_judgment(item)
+                   or any(excluded_source(data.get('classifications', []), span) for span in relation_sources(item))
+                   for item in sources):
                 result['needs_review'] = True
         if proposal := row.get('proposal'):
             candidate = check(proposal)

@@ -572,21 +572,27 @@ async def _deliver_draft(db, task, result, scoped):
             merge_reading(kept, result, inputs['authorized'], inputs['identities'], inputs['raw_text'], scoped)
         for key in ('mentions', 'events', 'references', 'features'):
             result[key] = kept.get(key, [])
+        if kept.get('outline'):
+            for key in ('outline', 'relations', 'fact_waits'):
+                if key in kept:
+                    result[key] = kept[key]
     if inputs.get('identity_only') or inputs.get('references_only'):
         result['classifications'] = inputs['classifications']
-        return
-    # 草稿仅向当前任务返回索引，采用时基于实际保存内容重新计算。
-    indexed = summarize(dict(result, identities=inputs['identities']), inputs['raw_text'])
-    _record_goal(inputs, result)
-    result['summaries'] = indexed.get('summaries', {})
-    existing = inputs['classifications']
-    if spans := classification_ranges(inputs, result):
-        existing = list(retain(existing, spans, inputs['raw_text']))
-    rows = merge_classifications(inputs['raw_text'], existing, result)
-    if inputs.get('classification_only'):
-        result['classification_progress'] = classification_progress(inputs, rows, result['classifications'])
-    result['classifications'] = rows
-    return
+    else:
+        # 草稿仅向当前任务返回索引，采用时基于实际保存内容重新计算。
+        indexed = summarize(dict(result, identities=inputs['identities']), inputs['raw_text'])
+        _record_goal(inputs, result)
+        result['summaries'] = indexed.get('summaries', {})
+        existing = inputs['classifications']
+        if spans := classification_ranges(inputs, result):
+            existing = list(retain(existing, spans, inputs['raw_text']))
+        rows = merge_classifications(inputs['raw_text'], existing, result)
+        if inputs.get('classification_only'):
+            result['classification_progress'] = classification_progress(inputs, rows, result['classifications'])
+        result['classifications'] = rows
+    if result.get('outline'):
+        from .revision import check_outline
+        result['outline'] = check_outline(result)
 
 
 async def deliver_analysis(db, task, result):

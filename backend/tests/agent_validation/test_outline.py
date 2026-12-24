@@ -91,10 +91,18 @@ def test_outline():
         assert read()['summary_from_outline']
         assert read()['summary'] == '灯亮了。'
         assert search('屋里')['pagination']['total'] == 0
-        save()
+        comparison = read()['understanding']['outline']
+        assert comparison['summary'] == '灯亮了。'
+        assert comparison['proposal']['summary'] == '屋里亮起来了。'
+        save(outline_edit=dict(original=comparison, adopt=[0], summary='屋里亮起来了。', items=[]))
         assert search('屋里')['items'][0]['summary'] == '屋里亮起来了。'
         assert search('亮了')['pagination']['total'] == 0
         count = len(receipts)
+        rows = read()['source_classifications']
+        save(source_classifications=[dict(row, exclude=['剧情事实'], keep=[]) for row in rows])
+        assert read()['understanding']['outline']['needs_review']
+        assert read()['summary'] == ''
+        assert search('屋里')['pagination']['total'] == 0
         save(raw_text="阿旧出场。灯灭。")
         stale = read()
         assert stale["understanding"]["outline"]["needs_review"]
@@ -143,11 +151,15 @@ def test_draft_outline():
         replies.append((json.dumps(dict(events=[event])), 'stop'))
         resumed = analyze('story_facts')
         assert resumed['outline'] == result['outline']
+        replies.append((json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop'))
+        refreshed = analyze('classification')
+        assert refreshed['outline'] == result['outline']
+        assert refreshed['events'] == facts['events']
         assert result['identity_reading'] == reading
         assert result['events'] == facts['events']
         assert client.get(url + '/' + body['draft_id']).status_code == 404
         creation = dict(id=body['draft_id'], project_id='project', title='登场', index=27, raw_text=raw,
-                        source_classifications=result['classifications'],
+                        source_classifications=refreshed['classifications'],
                         draft_analysis=dict(task_id=body['previous_task_id'], draft_id=body['draft_id']),
                         outline_edit=dict(original=result['outline'], summary='阿旧初次出现。', items=[]))
         forged = dict(creation['outline_edit'], original=dict(result['outline'], events=[]))
@@ -269,7 +281,9 @@ def test_outline_request():
             assert [tool['function']['name'] for tool in request['tools']] == ['search_source']
             result = feedback(receipts[-1]['request'], 'search_source')
             assert result['explanations'][0]['text'] == '阿旧是人名'
-            assert task['result']['outline']['summary'] == summary
+            current = task['result']['outline']
+            assert current.get('proposal', current)['summary'] == summary
+            assert current['summary'] == next(iter(variants.values()))
             assert read()['understanding'] == dict(before, outline=task['result']['outline'])
 
 

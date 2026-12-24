@@ -8,7 +8,7 @@ from .independent_relations import read_relations, same_relation_evidence
 from .ownership_evidence import Finding, same_ownership_scope
 from .analysis_scope import covered, gaps
 from .fact_coverage import fact_stage, source_units
-from .fact_references import Anchor, fact_source
+from .fact_references import Anchor, fact_source, lost_participant, pending_judgment
 
 
 class Reading(Anchor):
@@ -58,10 +58,10 @@ def _deliveries(inputs, scope, progress):
         for row in inputs.prior.get(key, []):
             if not covered(row, scope):
                 continue
-            if (row.get('needs_review') or inputs.raw_text[row['start']:row['end']] != row['excerpt']
+            if (row.get('needs_review') or lost_participant(row) or inputs.raw_text[row['start']:row['end']] != row['excerpt']
                     or not fact_source(inputs, row, action=row.get('action'))):
                 expired.append(row)
-            elif row.get('pending_review') or row.get('review_reason'):
+            elif row.get('pending_review') or row.get('review_reason') or pending_judgment(row):
                 waiting.append(row)
             else:
                 usable[key].append(row)
@@ -128,7 +128,9 @@ def review_coverage(inputs: AnalysisInput, readings: list[Reading], *,
                           [Selection('source', row.excerpt, row.start) for row in readings], {},
                           outcomes=[row.state for row in readings])
     usable, pending, waiting, expired = _deliveries(inputs, scope, progress.model_dump() if progress else {})
-    events = [LocatedEvent.model_validate(row) for row in usable['events']]
+    # 人工决定属于已保存记录，不能混入严格的模型输出契约，也不能从回执中丢失。
+    events = [LocatedEvent.model_validate({k: v for k, v in row.items() if k != 'judgments'})
+              for row in usable['events']]
     findings, empty = _findings(readings, units)
     ownership_questions, limits = _review_ownership(inputs, usable, waiting, ownership or [], scope)
     findings.extend(limits)

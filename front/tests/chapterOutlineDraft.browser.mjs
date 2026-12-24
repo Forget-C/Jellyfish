@@ -29,7 +29,8 @@ try {
   const before = await chapters()
   const drafts = new Set()
   const tasks = []
-  for (const index of [0, 1]) {
+  const regenerate = process.argv.includes('--regenerate')
+  for (const index of regenerate ? [1] : [0, 1]) {
     await enterUnderstanding({ page, url, index, title: '登场', raw, candidate })
     const summary = index ? '从正文开始。' : '从创意开始。'
     const reason = index ? '再核对原句' : '再对照候选'
@@ -71,6 +72,23 @@ try {
     await button('编辑大纲').click()
     await field('大纲概述').fill(summary)
     await button('预览大纲').click()
+    if (regenerate) {
+      if (!await button('生成大纲').isVisible()) await button('分析设置').click()
+      const submitted = page.waitForResponse(r => r.url().endsWith('/drafts/analysis/tasks'))
+      await button('生成大纲').click()
+      const response = await submitted
+      assert.ok(response.ok(), await response.text())
+      await button('核对大纲更新').waitFor({ timeout: 30000 })
+      await page.getByText(summary, { exact: true }).first().waitFor()
+      const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
+      await button('创建并继续').click()
+      const saved = await created
+      assert.ok(saved.ok(), await saved.text())
+      const chapter = await send(studio + '/chapters/' + (await saved.json()).data.id)
+      assert.equal(chapter.summary, summary)
+      assert.equal(chapter.understanding.outline.proposal.summary, '阿旧登场。')
+      break
+    }
     await button('剧情事实').click()
     await page.getByText('处理事件', { exact: true }).click()
     await field('决定理由').fill(reason)
@@ -91,13 +109,15 @@ try {
     await field('章节原文').waitFor({ state: 'hidden' })
     assert.deepEqual(await chapters(), before)
   }
-  assert.equal(drafts.size, 2)
-  for (const [i, draft] of [...drafts].entries()) {
-    await page.goto(url + '&newDraft=' + draft + '&sourceTask=' + tasks[i])
-    await page.getByText('本机已放弃这份新建稿').waitFor()
-    assert.equal((await page.request.get(studio + '/chapters/' + draft)).status(), 404)
+  if (!regenerate) {
+    assert.equal(drafts.size, 2)
+    for (const [i, draft] of [...drafts].entries()) {
+      await page.goto(url + '&newDraft=' + draft + '&sourceTask=' + tasks[i])
+      await page.getByText('本机已放弃这份新建稿').waitFor()
+      assert.equal((await page.request.get(studio + '/chapters/' + draft)).status(), 404)
+    }
+    assert.equal((await send(api + '/api/v1/film/tasks?target_type=chapter_draft_analysis')).items.length, 8)
   }
-  assert.equal((await send(api + '/api/v1/film/tasks?target_type=chapter_draft_analysis')).items.length, 8)
 } finally {
   await cleanup()
 }

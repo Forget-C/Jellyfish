@@ -2,7 +2,7 @@ import { ListComparison } from '../../../../components/ListComparison'
 import { eventSubjects, RelationDecision, type RelationActions } from './RelationDecision'
 import { useTranslation } from 'react-i18next'
 import { Button, Select } from 'antd'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ComponentRef } from 'react'
 import type { ReferenceEvidence, SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { sameSpan } from '../../directing/sourceSelection'
@@ -204,6 +204,14 @@ export function ChapterStoryFacts({ participants: conflicts, notes, factActions,
   })) : []
   const comparisons = scope.flatMap(item => item.comparison ? [item.comparison] : [])
   const active = step === undefined ? undefined : comparisons[step]
+  const toggle = useRef<ComponentRef<typeof Button>>(null)
+  const heading = useRef<HTMLElement>(null)
+  const wasReviewing = useRef(false)
+  useLayoutEffect(() => {
+    if (step !== undefined) heading.current?.focus()
+    else if (wasReviewing.current && preview) toggle.current?.focus()
+    wasReviewing.current = step !== undefined
+  }, [step, preview])
   const chosen = scope.flatMap(item => item.change ? [item.change] : [])
   // 只展示同一对象、同一角色在正文中的观察间隔。叙述顺序不保证剧情先后。
   const states = choice ? rows.flatMap(({ row, participants }) =>
@@ -271,11 +279,11 @@ export function ChapterStoryFacts({ participants: conflicts, notes, factActions,
         {preview && <>
           <p>{uiText('先在各项填写决定理由，再勾选要一起应用的判断。交接两端共同生效。')}</p>
           <strong>{uiText('本次纳入 {{total}}', { total: chosen.length })}</strong>
-          {comparisons.length > 1 && <Button onClick={() => setStep(active ? undefined : 0)}>
+          {comparisons.length > 1 && <Button ref={toggle} onClick={() => setStep(active ? undefined : 0)}>
             {uiText(active ? '返回总览' : '逐项核对')}
           </Button>}
           {active && step !== undefined ? <section aria-live="polite">
-            <strong>{active.subject} · {step + 1} / {comparisons.length}</strong>
+            <strong ref={heading} tabIndex={-1}>{active.subject} · {step + 1} / {comparisons.length}</strong>
             <ListComparison scope={uiText('人工决定')} beforeLabel={uiText('原判')}
               afterLabel={uiText('本次待核对')} groups={[active]} />
             <Button disabled={!step} onClick={() => setStep(step - 1)}>{uiText('上一项')}</Button>

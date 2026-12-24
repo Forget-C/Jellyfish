@@ -59,9 +59,33 @@ def wait_for(span, need, use):
     return dict(span, need=need, anchor=use.source, status=status, reason=use.reason)
 
 
+def relation_sources(row):
+    """合读摘录没有结束位置，以字符而非字节计算。"""
+    yield row
+    for source in [*row.get('joint_sources', []), *row.get('event_links', [])]:
+        yield dict(source, end=source['start'] + len(source['excerpt']))
+
+
+def lost_participant(event):
+    """迁移后有些事件只在参与者上标记所指失效。"""
+    return any(row.get('needs_review') or row.get('reference_issue')
+               for row in event.get('participants', []))
+
+
+def pending_judgment(event):
+    """未决的人工判断不能充当完成证据。"""
+    return any(row.get('pending_review') for row in event.get('judgments', {}).values())
+
+
+def excluded_source(classifications, span):
+    """局部排除优先于覆盖整段的分类，合读出处须逐个核对。"""
+    return any(not row.get('needs_review') and '剧情事实' in row.get('exclude', [])
+               and row['start'] < span['end'] and span['start'] < row['end'] for row in classifications)
+
+
 def fact_source(inputs, span, categories=('剧情正文', '背景设定'), action=None):
     """可读背景不等于事实依据。局部排除优先于覆盖整段的其他分类。"""
-    if not covered(span, inputs.authorized):
+    if not covered(span, inputs.authorized) or excluded_source(inputs.classifications, span):
         return False
     eligible = False
     for row in inputs.classifications:
@@ -69,8 +93,6 @@ def fact_source(inputs, span, categories=('剧情正文', '背景设定'), actio
             continue
         if row['start'] >= span['end'] or span['start'] >= row['end']:
             continue
-        if '剧情事实' in row.get('exclude', []):
-            return False
         if row['start'] <= span['start'] and span['end'] <= row['end'] and not row.get('question'):
             if row['category'] in categories or (action and row['category'] == '连续性说明'
                                                  and row.get('scope') and action in span['excerpt']):

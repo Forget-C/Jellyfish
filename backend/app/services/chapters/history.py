@@ -386,6 +386,9 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         if task.result.get('classification_progress'):
             values['understanding']['analyzed'] = True
         return
+    if task.result.get('outline'):
+        current = {**(current or {}), **{key: task.result[key] for key in
+                   ('outline', 'events', 'relations', 'fact_waits') if key in task.result}}
     if inputs.get('references_only'):
         current = {**(current or {}), 'references': task.result['references'],
                    'source_mentions': task.result.get('source_mentions', []),

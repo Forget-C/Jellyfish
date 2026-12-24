@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter
 from app.core.contracts.source_analysis import AnalysisResult
 from app.services.chapters.candidate_json import parse_candidate
 from app.services.chapters.fact_coverage import source_units
-from app.services.chapters.fact_references import fact_source
+from app.services.chapters.fact_references import fact_source, lost_participant, pending_judgment, relation_sources
 from app.services.chapters.identity_reading import reading_agent
 from app.services.chapters.reference_reading import reading_identities
 from app.services.directing.errors import DirectingOutputError
@@ -155,13 +155,6 @@ class Overview(Citations):
     summary: str = Field(pattern=r'\S')
 
 
-def relation_sources(row):
-    """合读摘录没有结束位置，以字符而非字节计算。"""
-    yield row
-    for source in [*row.get('joint_sources', []), *row.get('event_links', [])]:
-        yield dict(source, end=source['start'] + len(source['excerpt']))
-
-
 def outline_facts(inputs):
     """接单与执行均排除待复核或合读证据失效的关系。"""
     def valid(row):
@@ -171,7 +164,7 @@ def outline_facts(inputs):
 
     events = [row for row in inputs.prior.get('events', []) if valid(row)
               and row.get('nature', '待定') != '待定' and row.get('layer', '待定') != '待定'
-              and not any(item.get('pending_review') for item in row.get('judgments', {}).values())]
+              and not lost_participant(row) and not pending_judgment(row)]
     relations = [row for row in inputs.prior.get('relations', []) if all(map(valid, relation_sources(row)))]
     return [supported_causes(row, events, valid) for row in events], relations
 
@@ -266,7 +259,7 @@ def _matches(row, candidate):
 def preserve_wording(previous, replacements, scope):
     """只有明确限定的单项补写可以改变依据。无法配对时交付完整对照稿。"""
     items = [_without_proposal(row) for row in previous.get('items', [])]
-    if not scope and not any(row.get('manual') for row in [previous, *items]):
+    if not previous:
         return replacements
     base = _without_proposal(previous)
     if items:
@@ -275,7 +268,7 @@ def preserve_wording(previous, replacements, scope):
     summary = not scope or scope['update']['summary']
     indices = ([target['position'] - 1 for target in scope['update']['items']]
                if scope else list(range(len(items))))
-    if indices and not candidates:
+    if scope and indices and not candidates:
         raise DirectingOutputError('请逐项核对本次更新的大纲范围')
     pairs = {}
     for index in indices:

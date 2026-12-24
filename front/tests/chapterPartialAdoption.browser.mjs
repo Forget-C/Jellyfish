@@ -197,10 +197,13 @@ try {
   assert.match(await batch.innerText(), /未纳入.*纠正理解.*说话对象尚未明确/)
   await batch.getByText('逐项核对').click({ timeout: 4000 })
   assert.match(await batch.innerText(), /1 \/ 2/)
+  assert.match(await batch.locator('strong:focus').innerText(), /1 \/ 2/)
   await batch.getByText('下一项').click()
   assert.match(await batch.innerText(), /2 \/ 2/)
+  assert.match(await batch.locator('strong:focus').innerText(), /2 \/ 2/)
   await batch.getByText('上一项').click()
   await batch.getByText('返回总览').click()
+  assert.equal(await batch.locator('button:focus').innerText(), '逐项核对')
   await batch.getByText('应用所选决定到编辑稿').click()
   assert.deepEqual((await send(chapter)).understanding.events, first.events)
   const access = async denied_actions => {

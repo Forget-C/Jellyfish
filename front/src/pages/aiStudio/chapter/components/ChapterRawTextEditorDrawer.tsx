@@ -89,6 +89,20 @@ type SourceReceipts = {
   rejection?: { id: string; requestId: string; position?: number }
   simplify?: { id: string; pending: boolean; source: string }
 }
+type Outline = NonNullable<AutomaticReading['outline']>
+
+/** 只有当前稿与新回执的依据逐项相同时，才把本机措辞带入新对照。 */
+function keepOutlineEdits(draft: Outline, next: Outline) {
+  const basis = (row: Outline | NonNullable<Outline['items']>[number]) =>
+    JSON.stringify(['kind' in row ? row.kind : null, row.events, row.relations, row.needs_review])
+  if (basis(draft) !== basis(next) || (draft.items?.length ?? 0) !== (next.items?.length ?? 0)
+    || draft.items?.some((row, i) => basis(row) !== basis(next.items![i]))) return
+  return {
+    ...next, summary: draft.summary, manual: draft.manual,
+    items: next.items?.map((row, i) => ({ ...row, text: draft.items![i].text, manual: draft.items![i].manual })),
+  }
+}
+
 function outlineWording(outline: AutomaticReading['outline'], proposed = false) {
   if (!outline) return ''
   return [proposed ? outline.proposal?.summary ?? outline.summary : outline.summary,
@@ -1036,13 +1050,22 @@ function ChapterEditor({
               && outlineStart.source !== latestOutlineInput.current
             const facts = 'fact_target' in reading ? reading : undefined
             if (reading.draft_id) {
-              const [, raw, , items, notes, mentions] = JSON.parse(currentText.current)
+              const [, raw, , items, notes, mentions, , , , localOutline] = JSON.parse(currentText.current)
               const active = currentReading.current.draftReading
               if (!mounted.current || reading.draft_id !== active?.id || reading.project_id !== projectId ||
                   (reading.chapter_id ?? undefined) !== chapterId) return
               if (revised() || active.source !== JSON.stringify([raw, items, notes, mentions])) {
                 setOldAnalysis(reading)
                 return
+              }
+              if (localOutline) {
+                const updated = reading.outline && keepOutlineEdits(localOutline, reading.outline)
+                if (!updated) {
+                  setOldAnalysis(reading)
+                  return
+                }
+                setOutlineBasis(reading.outline)
+                setOutlineDraft(updated)
               }
               setUndoChange({ kind: 'analysis', raw, before: items, after: reading.classifications })
               setProgress({ raw, rows: reading.classifications, report: reading.classification_progress, facts })

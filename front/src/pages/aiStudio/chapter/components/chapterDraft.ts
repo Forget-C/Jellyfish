@@ -31,10 +31,13 @@ export function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) =>
           && Array.isArray(item.keep) && Array.isArray(item.exclude))))
       && Array.isArray(draft.notes) && draft.notes.every((note: SourceExplanation) =>
         typeof note?.id === 'string' && typeof note.text === 'string' && typeof note.source_version === 'string')) {
-      // 旧建章回执的比较快照尚无第九项。仅补空决定，保持原请求内容与编号。
+      // 旧回执比较快照依次缺少人工决定、大纲稿。只补比较值，保持原请求与编号。
       if (old === undefined && typeof draft.pending?.input === 'string') {
         const fields = JSON.parse(draft.pending.input)
-        if (Array.isArray(fields) && fields.length === 8) draft.pending.input = JSON.stringify([...fields, []])
+        if (Array.isArray(fields) && (fields.length === 8 || fields.length === 9)) {
+          if (fields.length === 8) fields.push([])
+          draft.pending.input = JSON.stringify([...fields, null])
+        }
       }
       const request = draft.unverifiedSimplify
       if (request && (typeof request.source !== 'string' || typeof request.requestId !== 'string')) delete draft.unverifiedSimplify

@@ -85,7 +85,9 @@ def test_handover_outline(listener, stance, wording):
             proof['support'] = [dict(field='events', index=1, wording='阿旧接过')]
             revised = summary.replace('林渡递给阿旧工程师的眼镜', '阿旧接过林渡送来的工程师的眼镜')
             assert outline(revised)['status'] == 'succeeded'
-            assert read()['understanding']['outline']['summary'] == revised
+            comparison = read()['understanding']['outline']
+            assert comparison['summary'] == summary
+            assert comparison['proposal']['summary'] == revised
 
 
 def test_turn_requires_both_conditions_at_the_right_time():
