@@ -29,8 +29,15 @@ export type FileDetailRead = {
      */
     tags?: Array<string>;
     deleted?: boolean;
+    /**
+     * 可见项目归属，按项目 ID 映射名称
+     */
+    projects?: Record<string, string>;
+    /**
+     * 已核清的实际使用处数，未知或受限时为空
+     */
+    usage_count?: (number | null);
     usages?: Array<FileUsageRead>;
     width?: (number | null);
     height?: (number | null);
 };
-
