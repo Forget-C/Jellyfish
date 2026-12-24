@@ -4,7 +4,7 @@ import { PlusOutlined, ReloadOutlined, CloseOutlined } from '@ant-design/icons'
 import { Link } from 'react-router-dom'
 import type { InputRef } from 'antd'
 import { Alert, Button, Collapse, Input, Image, Checkbox, Tag, Space, Tabs, Modal, Select, Dropdown, Tooltip, message } from 'antd'
-import { LlmService, FilmService, StudioProjectsService, StudioEntitiesService, StudioGenerationPromptsService, type AssetViewAngle, type DraftAssetPromptRenderBody, type RenderedPromptSnapshot, type AssetPromptReference, type AssetImagePromptRenderBody, type TaskOutputHistoryRead } from '../../../../services/generated'
+import { LlmService, FilmService, StudioProjectsService, StudioEntitiesService, StudioGenerationPromptsService, type AssetViewAngle, type CharacterLookRead, type DraftAssetPromptRenderBody, type RenderedPromptSnapshot, type AssetPromptReference, type AssetImagePromptRenderBody, type TaskOutputHistoryRead } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { ProjectVisualStyleAndStyleFields } from '../../project/ProjectVisualStyleAndStyleFields'
 import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
@@ -103,6 +103,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     return () => { observer.disconnect(); window.removeEventListener('resize', update); body.style.height = '' }
   }, [fullDetail, open, drawerId, assetId, kind, page, isDrawer, drawerBody])
   const [imageModels, setImageModels] = useState<{id:string;name:string}[]>([])
+  const [generationLook, setGenerationLook] = useState<CharacterLookRead>()
+  const defaultModel = useRef<string>()
   const [selectedModel, setSelectedModel] = useState<string>()
   const [modelsFailed, setModelsFailed] = useState(false)
   const [references, setReferences] = useState<AssetPromptReference[]>([])
@@ -168,17 +170,18 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       void Promise.all(requested.map(async angle => {
         const response = await StudioGenerationPromptsService.renderDraftAssetImagePromptApiV1StudioGenerationPromptsAssetsDraftRenderPost({ requestBody: {
           ...editingGeneration, asset_type: kind, view_angle: angle,
+          ...(kind === 'character' && fullDetail ? { look_id: generationLook?.id, model_id: selectedModel } : {}),
           ...(editingGeneration.mode === 'edit' && editingImage ? { image_id: editingImage.id } : {}),
           resource: { id: resource?.id ?? draftId.current, ...payload, ...draftStyles, ...((resource ? resource.project_id : projectId) ? { project_id: resource ? resource.project_id : projectId } : {}) } as DraftAssetPromptRenderBody['resource'],
         } })
         if (!response.data) throw new Error(uiText("预览结果缺失"))
         return [angle, response.data] as const
       })).then(entries => { if (active) setPreviews(Object.fromEntries(entries)) })
-        .catch(() => { if (active) setPreviewError(uiText("预览更新失败，输入已保留；生成时会重新校验最新输入")) })
+        .catch(cause => { if (active) setPreviewError(uiText(apiErrorMessage(cause))) })
         .finally(() => { if (active) setPreviewBusy(false) })
     }, 300)
     return () => { active = false; window.clearTimeout(timer) }
-  }, [uiText, open, page, showPreview, payload, editingGeneration, editingAngles, editingImage, previewRetry, kind, projectId, resource])
+  }, [uiText, open, page, showPreview, payload, editingGeneration, editingAngles, editingImage, previewRetry, kind, projectId, resource, fullDetail, selectedModel, generationLook])
   useEffect(() => {
     if (!open || page !== 'generation') return
     let active = true
@@ -196,7 +199,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     let active = true
     setSelectedModel(undefined); setImageModels([]); setModelsFailed(false)
     void Promise.all([LlmService.getModelSettingsApiV1LlmModelSettingsGet(), LlmService.listModelsApiV1LlmModelsGet({ category: 'image', page: 1, pageSize: 100 })])
-      .then(([settings, models]) => { if (active) { setImageModels(models.data?.items ?? []); setSelectedModel(settings.data?.default_image_model_id ?? undefined) } })
+      .then(([settings, models]) => { if (active) { setImageModels(models.data?.items ?? []); defaultModel.current = settings.data?.default_image_model_id ?? undefined; setSelectedModel(defaultModel.current) } })
       .catch(() => { if (active) setModelsFailed(true) })
     return () => { active = false }
   }, [fullDetail, open, projectId, kind, assetId, modelRetry])
@@ -212,6 +215,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     draftId.current = crypto.randomUUID()
     setDraftActor(null)
     normalGenerationConfig.current = {}
+    setGenerationLook(undefined)
     acceptedAngles.current.clear()
     setOpeningDetails(false)
     setAnalysisRequest(0); setAnalysisError(''); setAnalysisCompleted(false)
@@ -545,13 +549,13 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       uiText("选择参考{{value1}}", { value1: value === 'subject' ? uiText("主体") : value === 'costume' ? uiText("服装") : uiText("道具") })
     if (temporary) {
       const disabled = busy || generating || analysisBusy || loadFailed
-      const defaults = defaultReferences()
+      const defaults = generationLook?.references ?? defaultReferences()
       const resetDisabled = JSON.stringify(current) === JSON.stringify(defaults)
       return <>
         <div className="asset-reference-heading">
           <h3>{uiText("本次参考 ·")} {current.length} {uiText("张")}</h3>
           <Space wrap>
-            {fullDetail && kind === 'character' && resource && !imageBased &&
+            {fullDetail && kind === 'character' && resource && !generationLook && !imageBased &&
               <Button disabled={disabled || resetDisabled} onClick={() => void saveReferences(current)}>{uiText("保存长期参考")}</Button>}
             <Tooltip title={uiText("恢复默认参考")}><Button type="text" aria-label={uiText("重置")} icon={<ReloadOutlined />} disabled={disabled || resetDisabled} onClick={() => setEditingGeneration(value => ({ ...value, references: defaults }))}>{uiText("重置")}</Button></Tooltip>
           </Space>
@@ -637,6 +641,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
           setPage(pickerReturn)
         }} />
   const generationPanel = <div className="resource-editor-fields asset-generation-fields">
+        {fullDetail && kind === 'character' && <strong className="break-all">{name} · {generationLook ? uiText("定妆照") + ' · ' + generationLook.name : uiText("档案照")}</strong>}
         <div className="asset-generation-basics">
           {fullDetail && <label>{uiText("图片模型")}<Select className="w-full" aria-label={uiText("图片模型")} value={selectedModel} options={imageModels.map(model => ({ value: model.id, label: model.name }))} onChange={setSelectedModel} />{modelsFailed && <Alert type="error" message={uiText("读取图片模型失败")} action={<Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型列表")}</Button>} />}</label>}
           {editingGeneration.mode !== 'edit' && <div className="asset-generation-angles" role="group" aria-label={uiText("本次生成角度")}><span>{uiText("本次生成角度")}</span><Checkbox.Group options={angles.map(angle => ({ ...angle, disabled: editingAngles.length === 1 && editingAngles[0] === angle.value }))} value={editingAngles} onChange={values => { if (values.length) setEditingAngles(values as Angle[]) }} /></div>}
@@ -644,7 +649,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         {editingGeneration.mode === 'edit' && <><p>{uiText("局部修改仅处理当前一张图片，原图保留。")}</p><label>{uiText("修改要求")}<Input.TextArea aria-label={uiText("修改要求")} value={editingGeneration.edit_instruction ?? ''}
           onChange={event => setEditingGeneration(value => ({ ...value, edit_instruction: event.target.value }))} /></label><label>{uiText("保持内容")}<Input.TextArea aria-label={uiText("保持内容")} value={editingGeneration.preserve_instruction ?? ''}
           onChange={event => setEditingGeneration(value => ({ ...value, preserve_instruction: event.target.value }))} /></label></>}
-        {imageBased && <ProjectVisualStyleAndStyleFields layout="horizontal" disabled={generating} visual_style={editingGeneration.visual_style ?? visualStyle} style={editingGeneration.style ?? style} options={options} onChange={next => setEditingGeneration(value => ({ ...value, visual_style: next.visual_style as AssetImagePromptRenderBody['visual_style'], style: next.style as AssetImagePromptRenderBody['style'] }))} />}
+        {(imageBased || (fullDetail && kind === 'character')) && <ProjectVisualStyleAndStyleFields layout="horizontal" disabled={generating} visual_style={editingGeneration.visual_style ?? visualStyle} style={editingGeneration.style ?? style} options={options} onChange={next => setEditingGeneration(value => ({ ...value, visual_style: next.visual_style as AssetImagePromptRenderBody['visual_style'], style: next.style as AssetImagePromptRenderBody['style'] }))} />}
         <label>{uiText("本次附加要求")}<Input.TextArea aria-label={uiText("本次附加要求")} value={editingGeneration.additional_instruction ?? ''} rows={3}
           onChange={event => setEditingGeneration(value => ({ ...value, additional_instruction: event.target.value }))} /></label>
         {editingGeneration.mode !== 'edit' && <section className="asset-generation-references">{referenceSection(true)}{imageBased && !editingGeneration.references?.some(reference => !['costume', 'prop', 'style'].includes(reference.role)) && <Alert type="warning" message={uiText("请选择有效主体参考图后生成")} />}</section>}
@@ -664,12 +669,21 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         {!fullDetail && <p>{uiText("默认图片模型：")}{typeof modelName === 'object' ? modelName.name : uiText(modelName)}{uiText("。生成设置在关闭对象后恢复默认。")}{modelName === '读取失败' && <Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型信息")}</Button>}</p>}
 
       </div>
-  const openGeneration = () => {
+  const openGeneration = (look?: CharacterLookRead) => {
+    const changed = look?.id !== generationLook?.id
+    setGenerationLook(look)
+    setShowPreview(false)
+    setPreviews({})
+    setPreviewError('')
+    if (changed) {
+      setEditingAngles(['FRONT'])
+      setSelectedModel(defaultModel.current)
+    }
     acceptedAngles.current.clear()
     setEditingImage(undefined)
-    const config: AssetImagePromptRenderBody = { ...normalGenerationConfig.current, mode: undefined }
-    if (!imageBased) { delete config.style; delete config.visual_style }
-    if (config.references === undefined) config.references = defaultReferences()
+    const config: AssetImagePromptRenderBody = { ...(changed ? {} : normalGenerationConfig.current), mode: undefined }
+    if (!imageBased && kind !== 'character') { delete config.style; delete config.visual_style }
+    if (config.references === undefined) config.references = look?.references ?? defaultReferences()
     if (imageBased) {
       const defaultVisual = resource?.project_id ? visualStyle ?? defaultVisualStyle : defaultVisualStyle
       config.style ??= (resource?.project_id ? style : getDefaultStyle(defaultVisual)) as AssetImagePromptRenderBody['style']
@@ -697,7 +711,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     disabled={detailsLocked || busy || generating || analysisBusy || loadFailed} onAnalysis={resource && !detailsLocked ? () => { if (kind !== 'actor' || analysisCompleted || analysisError) setAnalysisOpen(true); else setAnalysisRequest(value => value + 1) } : undefined} analysisBusy={analysisBusy} analysisCancelling={analysisCancelling} analysisCompleted={analysisCompleted} analysisError={analysisError} onCancelAnalysis={() => void analysisCancel.current()}  styles={detailStyles} />)
   const detailPictures = <AssetPictures projectId={resource?.project_id ?? undefined} assetName={resource?.name} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={dirty || busy || generating || analysisBusy || loadFailed}
     emptyMessage={kind !== 'character' ? undefined : !resource || imageError || loadFailed ? '' : generating || activeTasks.length ? uiText("档案照生成中，请等待") : uiText("暂无档案照，请补充图片")}
-    onPrimary={setPrimary} onEdit={image => { acceptedAngles.current.clear(); setEditingImage(image); setEditingGeneration({ mode: 'edit', references: [{ file_id: image.file_id!, role: 'design' }], edit_instruction: '' });  setPage('generation') }}
+    onPrimary={setPrimary} onEdit={image => { setGenerationLook(undefined); normalGenerationConfig.current = {}; acceptedAngles.current.clear(); setEditingImage(image); setEditingGeneration({ mode: 'edit', references: [{ file_id: image.file_id!, role: 'design' }], edit_instruction: '' });  setPage('generation') }}
     feedback={<>{openingUnsaved && <Alert type="info" message={uiText("请先保存详情，再生成或修改图片")} />}{imageError && <Alert type="error" message={imageError} action={resource && <Button onClick={() => void reloadImages(resource.id)}>{uiText("重试读取图片")}</Button>} />}</>}
     candidates={angle => <>{imageError && <Alert type="error" message={imageError} />}{candidates.filter(candidate => candidate.angle === angle && !images.some(image => image.file_id === candidate.fileId)).map(candidate => <div key={candidate.fileId}>
       <Image width={112} src={buildFileDownloadUrl(candidate.fileId)} alt={uiText("待采用候选")} /><Button disabled={busy} onClick={async () => { if (!resource) return; setBusy(true); try { await StudioEntitiesApi.createImage(kind, resource.id, { file_id: candidate.fileId, view_angle: candidate.angle }); await reloadImages(resource.id) } catch { setImageError(uiText("采用候选失败，请重试")) } finally { setBusy(false) } }}>{uiText("加入视角文件夹")}</Button>
@@ -771,8 +785,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     </ResourceEditorFrame>
     {fullDetail && <Modal title={uiText("智能检测")} forceRender open={analysisOpen} onCancel={() => setAnalysisOpen(false)} footer={<Button aria-label={uiText("完成")} onClick={() => setAnalysisOpen(false)}>{uiText("完成")}</Button>}>{analysis}</Modal>}
     {fullDetail && <AssetGenerationDialog label={labels[kind]} referencePurpose={purpose} referenceUploading={referenceUploading || referencePreview} references={page === 'references'} editing={editingGeneration.mode === 'edit'} open={page === 'generation' || page === 'references'} generating={generating} dirty={dirty}
-      disabled={(imageBased && !editingGeneration.references?.some(reference => !['costume', 'prop', 'style'].includes(reference.role))) || busy || analysisBusy || loadFailed || !selectedModel || !imageModels.some(model => model.id === selectedModel) || !!activeTasks.length}
-      error={error} onCancel={() => setPage(page === 'references' ? pickerReturn : 'editor')} onGenerate={() => void generate(editingAngles, editingGeneration)}>
+      disabled={!!generationLook || (showPreview && (previewBusy || !!previewError)) || (imageBased && !editingGeneration.references?.some(reference => !['costume', 'prop', 'style'].includes(reference.role))) || busy || analysisBusy || loadFailed || !selectedModel || !imageModels.some(model => model.id === selectedModel) || !!activeTasks.length}
+      error={error} onCancel={() => setPage(page === 'references' ? pickerReturn : 'editor')} onGenerate={() => { if (!generationLook) void generate(editingAngles, editingGeneration) }}>
       {error && <Alert type="error" message={error} />}{page === 'references' ? referencePicker : generationPanel}
       {Object.entries(tasks).filter(([, task]) => task?.status === 'failed').map(([angle, task]) => <Alert key={angle} type="error" message={`${angleLabel(angle)}：${task?.error}`} />)}
     </AssetGenerationDialog>}

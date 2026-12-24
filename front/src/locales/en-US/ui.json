@@ -1,4 +1,8 @@
 {
+  "请选择可用的图片模型": "Choose an available image model.",
+  "所选模型不支持本次输入，请调整参考图片或更换图片模型": "This model cannot use these inputs. Adjust the reference images or choose another model.",
+  "当前角色下找不到该定妆照，请重新选择": "This look is unavailable for this character. Choose another look.",
+  "生成定妆照": "Generate look photos",
   "记录实际演员": "Record performer",
   "实际演员 · {{name}}": "Performer · {{name}}",
   "确认记录": "Confirm performer",
