@@ -1,6 +1,6 @@
 import type { FileFiltersValue } from './components/FileFilters'
 import { uiText, useUiText } from '../../../uiText'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { StudioFilesService, type FileRead } from '../../../services/generated'
 import api from '../../../services/aiStudioApi'
 
@@ -30,7 +30,10 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
   const reset = useRef(onReset)
   reset.current = onReset
   const filtered = Boolean(query || tag)
-  const load = useCallback(async (refresh = false) => {
+  // A completed upload or queued observer may invoke a previous filter's callback.
+  const activeLoad = useRef<(refresh?: boolean) => Promise<void>>()
+  const load = useCallback(async (refresh = false): Promise<void> => {
+    if (activeLoad.current !== load) return
     if (working.current || (!refresh && !cursor.current.more)) return
     working.current = true
     setBusy(true)
@@ -81,7 +84,8 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
     }
   }, [query, tag, filtered, projectId, chapterTitle, chapterId, usageStatus, ranges, canvasId, fileType])
   useEffect(() => { setTags([]) }, [projectId])
-  useEffect(() => {
+  useLayoutEffect(() => {
+    activeLoad.current = load
     const generation = ++epoch.current
     request.current?.cancel()
     working.current = false
@@ -90,7 +94,7 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
     setFiles([]); setScanned(0); setTotal(undefined); setMore(true)
     reset.current()
     void load()
-    return () => { epoch.current = generation + 1; request.current?.cancel() }
+    return () => { activeLoad.current = undefined; epoch.current = generation + 1; request.current?.cancel() }
   }, [load, refreshKey])
   const countLabel = filtered
     ? more ? uiText("已找到 {{length}} 项 · 已检查 {{scanned}} 项", { length: files.length, scanned }) : uiText("共 {{length}} 个文件", { length: files.length })
