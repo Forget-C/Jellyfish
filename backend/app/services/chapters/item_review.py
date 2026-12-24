@@ -2,7 +2,7 @@
 from app.core.contracts.chapter_relations import RelationClaim
 from app.services.chapters.fact_references import Anchor, fact_source
 from app.services.chapters.independent_relations import read_relations, same_relation_evidence
-from app.services.chapters.ownership_evidence import Finding
+from app.services.chapters.ownership_evidence import Finding, same_ownership_scope
 
 
 def _roles(inputs, row, events):
@@ -37,6 +37,7 @@ def review_item(inputs, item, relations, events, findings: list[Finding]):
         row, = read_relations(dict(relations=[claim]), inputs, events=events)
         matches = [f for checked, f in evidence if same_relation_evidence(row, checked)]
         basis = matches[0] if len(matches) == 1 else None
+        basis = next((f for checked, f in evidence if f.counter and same_ownership_scope(row, checked)), basis)
         roles = list(_roles(inputs, row, events))
         limits = []
         if (not basis or basis.kind != '客观归属' or basis.counter or row.get('review_reason')

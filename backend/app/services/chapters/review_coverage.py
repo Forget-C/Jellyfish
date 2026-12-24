@@ -5,7 +5,7 @@ from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, Fa
 from app.services.story_facts.coverage import Selection, check_coverage
 
 from .independent_relations import read_relations, same_relation_evidence
-from .ownership_evidence import Finding
+from .ownership_evidence import Finding, same_ownership_scope
 from .analysis_scope import covered, gaps
 from .fact_coverage import fact_stage, source_units
 from .fact_references import Anchor, fact_source
@@ -71,6 +71,8 @@ def _deliveries(inputs, scope, progress):
 def _review_ownership(inputs, usable, waiting, findings, scope):
     """正向读证只提出交付要求，必须在本章实读到同一有效关系才能满足。"""
     questions, limits = [], []
+    # 同轮正反读证都对照原有章节，避免顺序改变漏交判断。
+    originals = list(usable['relations'])
     for finding in findings:
         if finding.claim.code != 'owns':
             raise ValueError('请核对拥有关系')
@@ -80,11 +82,13 @@ def _review_ownership(inputs, usable, waiting, findings, scope):
             raise ValueError('归属反证不可用')
         if row.get('period', {}).get('change') in ('ended', 'denied'):
             continue
-        matches = [saved for saved in usable['relations'] if same_relation_evidence(row, saved)]
+        matches = [saved for saved in originals if same_relation_evidence(row, saved)
+                   or (counter and same_ownership_scope(row, saved))]
         positive = finding.kind == '客观归属' and not finding.counter and not row.get('review_reason')
         if matches and not positive:
             for saved in matches:
-                usable['relations'].remove(saved)
+                if saved in usable['relations']:
+                    usable['relations'].remove(saved)
             need = '归属依据不成立'
         elif any(same_relation_evidence(row, saved) for saved in waiting):
             need = '暂缓未解决归属'

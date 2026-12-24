@@ -332,16 +332,19 @@ def read_facts(llm, inputs):
         if isinstance(error, BudgetExceeded) or not batches.result:
             raise
         return batches.partial(str(error))
-    objects = sorted({row['target'] for row in result.relations
-                      if row['code'] == 'owns' and not row.get('review_reason')})
-    if objects:
+    risks = [row for row in result.relations if row['code'] == 'owns' and not row.get('review_reason')]
+    if risks:
         llm.budget.verified_batch = (0, result)
         if not llm.budget.recovering and not can_recheck(llm.budget.report(), []):
             result.stages[0]['review_stop'] = '复核额度不足，尚缺客观归属依据'
             return result
         _, _, reread = reading_agent(llm, inputs, 'story-facts', ownership_review=True)
         evidence = {k: v for k, v in payload.items() if k not in ('suggestion', 'resolved_waits')}
-        result = restore_owner(batches, reread(dict(evidence, review_objects=objects)))
+        # 只提供物件及原文起止坐标，不提示首判人选、方向、置信度或纠正意见。
+        spans = {(ref['start'], ref['start'] + len(ref['excerpt']))
+                 for row in risks for ref in (row, *row.get('joint_sources', []), *row.get('event_links', []))}
+        evidence.update(review_objects=sorted({row['target'] for row in risks}), review_spans=sorted(spans))
+        result = restore_owner(batches, reread(evidence))
     return result
 
 

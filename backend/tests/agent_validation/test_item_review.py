@@ -181,3 +181,25 @@ def test_unresolved_owner_or_counterevidence_is_not_verified_absence():
         result = review_coverage(inputs, [Reading(start=0, excerpt=text, state='checked')], ownership=[evidence])
         assert not result['complete'] and not result['usable']['relations']
         assert result['questions'][0]['need'] == '核实真实归属'
+
+
+def test_later_counter_restricts_same_ownership_without_changing_manual_decision():
+    from app.services.chapters.review_coverage import Reading, review_coverage
+
+    first, last = '林渡拥有眼镜。', '那是传闻，实际仅代管。'
+    inputs = chapter(first + last, '林渡')
+    original = claim(first, '林渡')
+    counter = dict(start=len(first), excerpt=last)
+    rows = read_relations(dict(relations=[original]), inputs)
+    rows[0].pop('pending_review')
+    rows[0].update(decision='confirmed')
+    inputs.prior = dict(relations=rows)
+    before = deepcopy(inputs.prior)
+    direct = Finding(claim=original, kind='客观归属', reason='首句明示', counter=[])
+    later = Finding(claim=dict(original, joint_sources=[counter]), kind='转述', reason='后文澄清', counter=[counter])
+    for evidence in ([direct, later], [later, direct]):
+        report = review_coverage(inputs, [Reading(start=0, excerpt=first+last, state='checked')], ownership=evidence)
+        assert not report['usable']['relations']
+        assert any(q.get('reason') == '后文澄清' for q in report['questions'])
+        assert '拥有' in review_item(inputs, '眼镜', rows, [], evidence)[0]['insufficient_for']
+        assert inputs.prior == before
