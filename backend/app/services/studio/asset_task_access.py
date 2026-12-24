@@ -16,9 +16,19 @@ ANALYSIS_TARGETS = {
 SLOT_TARGETS = {f"{kind}_image_slot": kind for kind in (*ANALYSIS_TARGETS.values(), "character")}
 
 
+ASSET_IMAGE_TARGETS = frozenset({*SLOT_TARGETS, "character_look_image_slot"})
+ASSET_TASK_TARGETS = ASSET_IMAGE_TARGETS.union(ANALYSIS_TARGETS)
+
+
 async def _asset_for_task(db, row):
     """目标晚于旧任务、槽位已换父级或类型不一致时不转移原任务。"""
-    if row.target_type in SLOT_TARGETS:
+    if row.target_type == "character_look_image_slot":
+        from app.models.character_looks import CharacterLook
+        look = await db.get(CharacterLook, row.target_id)
+        if not look or look.id != row.target_id or look.character_id != row.parent or not row.project_id:
+            return None
+        spec, parent = entity_spec("character"), row.parent
+    elif row.target_type in SLOT_TARGETS:
         kind = SLOT_TARGETS[row.target_type]
         spec = entity_spec(kind)
         try:
@@ -62,7 +72,7 @@ async def verified_task_project(db: TenantAsyncSession, task_id: str, project_id
         if session.created_at > row.created_at:
             raise HTTPException(404, "Task not found")
         return project_id
-    if row.target_type not in SLOT_TARGETS and row.target_type not in ANALYSIS_TARGETS:
+    if row.target_type not in ASSET_TASK_TARGETS:
         return project_id
     asset = await _asset_for_task(db, row)
     if asset is None:

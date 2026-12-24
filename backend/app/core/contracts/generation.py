@@ -54,6 +54,7 @@ class GenerationTarget(BaseModel):
     kind: GenerationTargetKind
     entity_id: str = Field(min_length=1)
     slot_id: str | None = None
+    look_angle: str | None = None
     asset_type: Literal["actor", "character", "scene", "prop", "costume"] | None = None
 
     @model_validator(mode="after")

@@ -5,13 +5,16 @@
 import type { ApiResponse_CharacterLookRead_ } from '../models/ApiResponse_CharacterLookRead_';
 import type { ApiResponse_list_CharacterLookRead__ } from '../models/ApiResponse_list_CharacterLookRead__';
 import type { ApiResponse_LookImageRead_ } from '../models/ApiResponse_LookImageRead_';
+import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ApiResponse_UUID_ } from '../models/ApiResponse_UUID_';
 import type { Body_create_character_look } from '../models/Body_create_character_look';
 import type { Body_stage_character_look_upload } from '../models/Body_stage_character_look_upload';
 import type { CharacterLookPatch } from '../models/CharacterLookPatch';
 import type { ConfirmLookUploads } from '../models/ConfirmLookUploads';
+import type { GenerateLook } from '../models/GenerateLook';
 import type { LookActorChoice } from '../models/LookActorChoice';
 import type { LookUploadBatch } from '../models/LookUploadBatch';
+import type { PrepareLook } from '../models/PrepareLook';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -24,14 +27,19 @@ export class StudioCharacterLooksService {
      */
     public static listCharacterLooks({
         characterId,
+        includePending = false,
     }: {
         characterId: string,
+        includePending?: boolean,
     }): CancelablePromise<ApiResponse_list_CharacterLookRead__> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/api/v1/studio/entities/character/{character_id}/looks',
             path: {
                 'character_id': characterId,
+            },
+            query: {
+                'include_pending': includePending,
             },
             errors: {
                 422: `Validation Error`,
@@ -59,6 +67,61 @@ export class StudioCharacterLooksService {
             },
             formData: formData,
             mediaType: 'multipart/form-data',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Prepare
+     * 保存待生成的套名，空套不进入选图列表。
+     * @returns ApiResponse_CharacterLookRead_ Successful Response
+     * @throws ApiError
+     */
+    public static prepareCharacterLook({
+        characterId,
+        requestBody,
+    }: {
+        characterId: string,
+        requestBody: PrepareLook,
+    }): CancelablePromise<ApiResponse_CharacterLookRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/prepare',
+            path: {
+                'character_id': characterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Generate
+     * 按当前角色、套别及角度发起生成。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static generateCharacterLook({
+        characterId,
+        lookId,
+        requestBody,
+    }: {
+        characterId: string,
+        lookId: string,
+        requestBody: GenerateLook,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/tasks',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
