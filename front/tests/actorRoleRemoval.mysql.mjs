@@ -118,7 +118,11 @@ try {
   assert.deepEqual(await (await page.request.get(studio + '/files/' + fileId + '/download')).body(), buffer)
   await send(role(second) + '/looks/borrowed/' + image.id, undefined, 'DELETE')
   for (const look of [work, dinner]) {
-    await send(looks + '/' + look.id + '/images/' + look.images[0].id, undefined, 'DELETE')
+    const member = looks + '/' + look.id + '/images/' + look.images[0].id
+    assert.equal((await page.request.delete(member)).status(), 409)
+    const confirmed = (await send(looks)).find(item => item.id === look.id)
+    assert.deepEqual(confirmed, look)
+    await send(member, confirmed, 'DELETE')
   }
   const cleared = await inspect(role(first))
   assert.deepEqual(cleared.looks, [])
