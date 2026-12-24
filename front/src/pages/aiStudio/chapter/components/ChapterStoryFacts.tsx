@@ -30,9 +30,23 @@ export const changes: Record<string, string> = {
   observed: '观察', started: '开始', continued: '持续', changed: '变化', ended: '结束', denied: '否定',
 }
 
-const causeLabels: Record<string, string> = {
+export const causeLabels: Record<string, string> = {
   cause: '明示原因', joint: '共同必要条件', inferred: '推断原因', motive: '动机',
   purpose: '目的', necessary: '必要条件', possible: '可能原因',
+}
+
+type Event = NonNullable<AutomaticReading['events']>[number]
+
+/** 只提出待核对问题。未列入原因的独立事件也可能是背景，不能自动补为共同条件。 */
+export function reviewCause(subject: Event, link: NonNullable<Event['causes']>[number],
+  events: Event[], valid: (item: ReferenceEvidence) => boolean) {
+  const others = events.filter(event => event !== subject && event.start >= link.start && event.end <= link.end
+    && event.layer === subject.layer && event.nature === '实际发生' && valid(event)
+    && !event.reference_issue && !event.judgments?.event && !sameSpan(subject, event)
+    && !link.sources.some(source => source.action === event.action && sameSpan(event, source)))
+  const issue = others.some(event => event.action === subject.action) ? '因果依据涉及多次同类事件'
+    : others.length && ['cause', 'joint'].includes(link.meaning) ? '请核对是否遗漏共同条件' : undefined
+  return { others, issue }
 }
 
 type Participant = NonNullable<AutomaticReading['events']>[number]['participants'][number]
@@ -118,9 +132,12 @@ export function ChapterStoryFacts({ participants: conflicts, notes, factActions,
       ...(words?.intent_basis ? [{ ...words.intent_basis, label: uiText('话语依据') }] : []),
       ...(row.steps ?? []).map(q => ({ ...q, label: uiText('动作') })),
       ...(row.outcome ? [{ ...row.outcome, label: uiText('结果') }] : []),
-      ...(row.causes ?? []).flatMap(link => valid(link) && link.sources.every(valid)
-        ? [{ ...link, label: uiText('因果依据') }, ...link.sources.map(q => ({ ...q, label: uiText(causeLabels[link.meaning]) }))]
-        : [{ ...link, label: uiText('待核对') }]),
+      ...(row.causes ?? []).flatMap(link => {
+        if (!valid(link) || !link.sources.every(valid)) return [{ ...link, label: uiText('待核对') }]
+        const { issue } = reviewCause(row, link, reading?.events ?? [], valid)
+        return [{ ...link, label: uiText(issue ?? '因果依据') },
+          ...link.sources.map(q => ({ ...q, label: uiText(issue ? '待核对' : causeLabels[link.meaning]) }))]
+      }),
       ...(row.time_links ?? []).map(q => ({ ...q, label: uiText(q.relation) })),
       ...(row.accounts ?? []).map(q => ({ ...q, label: [q.viewpoint, q.told_at].filter(Boolean).join(' · ') })),
     ]

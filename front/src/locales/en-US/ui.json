@@ -1,4 +1,6 @@
 {
+  "请核对是否遗漏共同条件": "Check for missing joint conditions",
+  "因果依据涉及多次同类事件": "Causal evidence spans multiple occurrences of the same event type",
   "核对交接结果": "Check the handover outcome",
   "核对因果依据与共同条件": "Check causal evidence and joint conditions",
   "陈述缺少前文物件的联系": "The statement is missing a link to an earlier object",
