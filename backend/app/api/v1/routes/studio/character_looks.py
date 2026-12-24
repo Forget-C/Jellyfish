@@ -63,7 +63,7 @@ async def edit_look(
     character_id: str, look_id: str, patch: CharacterLookPatch,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[CharacterLookRead]:
-    """局部更新当前角色指定套别的名称或造型说明。"""
+    """局部更新当前角色指定套别的名称、造型说明或参考图片。"""
     return success_response(await update_look(db, character_id, look_id, patch))
 
 

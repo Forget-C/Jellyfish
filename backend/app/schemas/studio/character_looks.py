@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.contracts.asset_prompts import AssetPromptReference
 from app.models.types import AssetViewAngle
 
 
@@ -39,6 +40,7 @@ class LookNotes(BaseModel):
     """各项可单独清空，文字不代表建立了资源引用。"""
 
     model_config = ConfigDict(str_strip_whitespace=True)
+    references: list[AssetPromptReference] = Field(default_factory=list)
     description: str | None = Field(default=None, max_length=16000)
     hair_makeup: str | None = Field(default=None, max_length=16000)
     costume: str | None = Field(default=None, max_length=16000)

@@ -16,6 +16,7 @@ from app.models.types import AssetViewAngle
 from app.schemas.studio.character_looks import CharacterLookPatch, CharacterLookRead, LookImageRead
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.files import upload_file
+from app.services.studio.resource_references import validate_resource_references
 from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
 
 
@@ -42,7 +43,7 @@ async def list_looks(db: TenantAsyncSession, character_id: str) -> list[Characte
         if look.id not in result:
             result[look.id] = CharacterLookRead(
                 id=look.id, character_id=character_id, name=look.name, images=[],
-                description=look.description, hair_makeup=look.hair_makeup,
+                references=look.references or [], description=look.description, hair_makeup=look.hair_makeup,
                 costume=look.costume, props=look.props, requirements=look.requirements,
             )
         result[look.id].images.append(LookImageRead.model_validate(image))
@@ -95,13 +96,16 @@ async def create_look(db: TenantAsyncSession, character_id: str, request_id: str
 async def update_look(db: TenantAsyncSession, character_id: str, look_id: str,
                       patch: CharacterLookPatch) -> CharacterLookRead:
     """按原角色和套别锁定目标，保留未提交的说明、图片和建套依据。"""
-    await require_character(db, character_id, write=True)
+    role = await require_character(db, character_id, write=True)
     look = await db.scalar(select(CharacterLook).where(
         CharacterLook.character_id == character_id, CharacterLook.id == look_id,
     ).with_for_update())
     if look is None or look.id != look_id:
         raise HTTPException(404, "定妆照不存在")
-    for field, value in patch.model_dump(exclude_unset=True).items():
+    changes = patch.model_dump(exclude_unset=True, mode="json")
+    if "references" in changes:
+        await validate_resource_references(db, "character", role.project_id, changes["references"], saving=True)
+    for field, value in changes.items():
         setattr(look, field, value or None)
     await db.flush()
     for saved in await list_looks(db, character_id):

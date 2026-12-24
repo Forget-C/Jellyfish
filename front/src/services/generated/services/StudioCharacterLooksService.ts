@@ -147,7 +147,7 @@ export class StudioCharacterLooksService {
     }
     /**
      * Edit Look
-     * 局部更新当前角色指定套别的名称或造型说明。
+     * 局部更新当前角色指定套别的名称、造型说明或参考图片。
      * @returns ApiResponse_CharacterLookRead_ Successful Response
      * @throws ApiError
      */

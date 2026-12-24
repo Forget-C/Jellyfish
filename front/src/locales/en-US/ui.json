@@ -2663,6 +2663,7 @@
   "参考": "Reference",
   "参考 {{value1}} · {{value2}}": "Reference {{value1}} · {{value2}}",
   "参考不可用": "Reference unavailable",
+  "选择资源后，逐张勾选参考图片。": "Choose an asset, then select individual images.",
   "参考主体": "Reference subject",
   "参考主体图片 {{value1}}": "Reference subject image {{value1}}",
   "参考主体类别": "Reference subject type",

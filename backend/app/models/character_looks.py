@@ -19,6 +19,7 @@ class CharacterLook(Base):
     costume: Mapped[str | None] = mapped_column(Text)
     props: Mapped[str | None] = mapped_column(Text)
     requirements: Mapped[str | None] = mapped_column(Text)
+    references: Mapped[list[dict] | None] = mapped_column(JSON(none_as_null=True))
     request_id: Mapped[str] = mapped_column(String(36))
     fingerprint: Mapped[str] = mapped_column(String(64))
 

@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict'
+import { storyRuntime } from './story-runtime.mjs'
+import { storyboardRequests } from './browser-runtime.mjs'
+
+const { api, studio, origin, device, cleanup } = await storyRuntime({
+  env: { PORTRAIT_BROWSER_FIXTURE: '1' },
+  prefix: 'jellyfish-s05a15-', port: 15115, apiPort: 18115,
+})
+try {
+  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const bytes = new Map()
+  const project = () => send(studio + '/projects', {
+    id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
+  })
+  const { id } = await project()
+  const entities = studio + '/entities/'
+  const create = (kind, name, project_id = id) => send(entities + kind, {
+    id: crypto.randomUUID(), name, project_id,
+  })
+  const role = entities + 'character/' + (await create('character', '林渡')).id
+  const looks = role + '/looks'
+  const picture = async (name, color) => {
+    await page.setContent(`<body style="background:${color};font-size:40px">${name}</body>`)
+    return { name: name + '.png', mimeType: 'image/png', buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 300, height: 200 } }) }
+  }
+  const response = await page.request.post(looks, { multipart: {
+    request_id: crypto.randomUUID(), name: '工装', view_angle: 'FRONT', file: await picture('工装', 'gray'),
+  } })
+  assert.ok(response.ok(), await response.text())
+  const look = (await response.json()).data
+  const reference = async (source_kind, resource, color, view_angle = 'FRONT') => {
+    const file = await picture(resource.name + view_angle, color)
+    const upload = await page.request.post(studio + '/files/upload', { multipart: { file } })
+    assert.ok(upload.ok(), await upload.text())
+    const file_id = (await upload.json()).data.id
+    bytes.set(file_id, file.buffer)
+    const member = await send(entities + source_kind + '/' + resource.id + '/images', { file_id, view_angle })
+    return { file_id, role: source_kind === 'actor' ? 'identity' : source_kind,
+      source_kind, source_id: resource.id, source_image_id: member.id, view_angle }
+  }
+  const actor = await create('actor', '江涛', null)
+  const front = await reference('actor', actor, 'yellow')
+  const left = await reference('actor', actor, 'cyan', 'LEFT')
+  const coat = await reference('costume', await create('costume', '大衣'), 'orange')
+  const glasses = await reference('prop', await create('prop', '眼镜'), 'lime')
+  const bag = await reference('prop', await create('prop', '背包'), 'pink')
+  await send(entities + 'prop/' + glasses.source_id, { references: [bag] }, 'PATCH')
+  const resources = async kind => (await send(entities + kind + '?project_id=' + id)).items.map(item => item.id).sort()
+  const expired = await reference('prop', await create('prop', '已移除'), 'black')
+  const props = await resources('prop')
+  const all = [front, left, coat, glasses, bag]
+  const save = references => send(looks + '/' + look.id, { references, props: '红色发夹' }, 'PATCH')
+  const read = async () => (await send(looks))[0]
+  await save(all)
+  assert.deepEqual((await read()).references, all)
+  const imageUrl = ref => entities + ref.source_kind + '/' + ref.source_id + '/images/' + ref.source_image_id
+  const otherActor = await reference('actor', await create('actor', '吴凡'), 'gold')
+  const otherCoat = await reference('costume', await create('costume', '雨衣'), 'blue')
+  assert.ok((await page.request.delete(imageUrl(expired))).ok())
+  for (const invalid of [otherActor, otherCoat, expired, { ...glasses, role: 'identity' },
+    { ...left, file_id: front.file_id }, { ...left, view_angle: 'BACK' }]) {
+    await assert.rejects(save([...all, invalid]), /^AssertionError.*400/)
+    assert.deepEqual((await read()).references, all)
+  }
+  const next = await reference('actor', actor, 'green')
+  await send(imageUrl(next), { is_view_default: true }, 'PATCH')
+  await send(entities + 'prop/' + glasses.source_id, { name: '圆框眼镜' }, 'PATCH')
+  assert.equal((await read()).props, '红色发夹')
+  assert.equal((await send(role)).default_actor_id, null)
+  assert.deepEqual((await read()).references, all)
+  assert.equal((await page.request.delete(imageUrl(glasses))).status(), 409)
+  assert.equal((await page.request.delete(entities + 'prop/' + glasses.source_id)).status(), 409)
+  assert.equal((await page.request.delete(studio + '/files/' + glasses.file_id)).status(), 409)
+  await save([front])
+  assert.deepEqual((await read()).references, [front])
+  assert.equal((await page.request.delete(imageUrl(bag))).status(), 409)
+  await send(entities + 'prop/' + glasses.source_id, { references: [] }, 'PATCH')
+  assert.ok((await page.request.delete(imageUrl(bag))).ok())
+  await save([])
+  assert.deepEqual((await read()).references, [])
+  await save([front])
+  const button = name => page.getByRole('button', { name, exact: true })
+  const open = async () => {
+    await page.goto(origin + '/projects/' + id + '?tab=roles')
+    await button('林渡').click()
+    await button('定妆照').click()
+  }
+  const writes = []
+  page.on('request', r => {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(r.method())) writes.push(new URL(r.url()).pathname)
+  })
+  await open()
+  await button('编辑定妆照').click()
+  const chooseLeft = async () => {
+    await button('参考主体').click({ timeout: 4000 })
+    await page.getByLabel('选择参考资源 江涛', { exact: true }).click()
+    await page.locator('.reference-picture .ant-image').first().click()
+    await page.locator('.ant-image-preview-img').waitFor()
+    await page.keyboard.press('Escape')
+    await page.locator('.ant-image-preview-img').waitFor({ state: 'hidden' })
+    await button('侧面 #' + left.source_image_id).click()
+    await button('应用参考').click()
+  }
+  await chooseLeft()
+  await button('取消编辑').click()
+  assert.deepEqual((await read()).references, [front])
+  await button('编辑定妆照').click()
+  await chooseLeft()
+  for (const [type, name, ref] of [['参考服装', '大衣', coat], ['参考道具', '圆框眼镜', glasses]]) {
+    await button(type).click()
+    await page.getByRole('dialog').last().getByText('项目资源', { exact: true }).click()
+    await page.getByLabel('选择参考资源 ' + name, { exact: true }).click()
+    await button('正面 #' + ref.source_image_id).click()
+    await button('应用参考').click()
+  }
+  await button('保存定妆照').click()
+  await button('编辑定妆照').waitFor()
+  await open()
+  for (const ref of [front, left, coat, glasses]) {
+    const downloaded = await page.request.get(studio + '/files/' + ref.file_id + '/download')
+    assert.deepEqual(await downloaded.body(), bytes.get(ref.file_id))
+    await page.locator('img[src*="' + ref.file_id + '"]').waitFor()
+  }
+  assert.deepEqual((await read()).references, [front, left, coat, glasses])
+  await page.getByText('道具 · 圆框眼镜', { exact: false }).waitFor()
+  assert.deepEqual(writes, [new URL(looks).pathname + '/' + look.id])
+  assert.deepEqual(await resources('prop'), props)
+  assert.deepEqual((await send(controls)).media_calls, [])
+  assert.deepEqual(await resources('actor'), [otherActor.source_id])
+  assert.deepEqual((await send(role)).references, [])
+  assert.equal((await send(role)).default_actor_id, null)
+  console.log(look.id, (await read()).references)
+} finally {
+  await cleanup()
+}

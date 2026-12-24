@@ -2,11 +2,13 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AssetPromptReference } from './AssetPromptReference';
 import type { LookImageRead } from './LookImageRead';
 /**
  * 只返回有可用图片的套别。
  */
 export type CharacterLookRead = {
+    references?: Array<AssetPromptReference>;
     description?: (string | null);
     hair_makeup?: (string | null);
     costume?: (string | null);

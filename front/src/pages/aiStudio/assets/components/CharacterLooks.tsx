@@ -6,6 +6,7 @@ import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { DefaultActor } from './DefaultActor'
 import { buildFileDownloadUrl } from '../utils'
 
+import { LookReferences } from './LookReferences'
 import { LookUploadForm } from './LookUploadForm'
 
 const notes = [
@@ -58,6 +59,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views }:
       const value = draft[field]?.trim() || null
       if (value !== selected[field]) requestBody[field] = value
     }
+    if (draft.references && draft.references !== selected.references) requestBody.references = draft.references
     if (!Object.keys(requestBody).length) return cancel()
     setSaving(true)
     setError('')
@@ -87,7 +89,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views }:
         <Button type="primary" loading={saving} form={upload.id} htmlType="submit">{t('保存定妆照')}</Button>
       </Space> : <Space key="browse" wrap>
         <Button onClick={cancel}>{t('返回档案照')}</Button>
-        {selected && <Button onClick={() => setDraft({ name: selected.name,
+        {selected && <Button onClick={() => setDraft({ name: selected.name, references: selected.references,
           ...Object.fromEntries(notes.map(([key]) => [key, selected[key]])),
         })}>{t('编辑定妆照')}</Button>}
         {selected && <Button onClick={() => setUpload({ id: crypto.randomUUID(), target: selected })}>{t('追加图片')}</Button>}
@@ -99,6 +101,8 @@ export function CharacterLooks({ projectId, characterId, characterName, views }:
       {draft ? <Space direction="vertical" className="w-full">
         <label>{t('套名')}<Input value={draft.name ?? ''} disabled={saving} maxLength={255}
           onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
+        <LookReferences projectId={projectId} value={draft.references} disabled={saving}
+          onChange={references => setDraft({ ...draft, references })} />
         {notes.map(([field, label]) => <label key={field}>{t(label)}
           <Input.TextArea autoSize={{ minRows: 2, maxRows: 6 }} value={draft[field] ?? ''} maxLength={16000}
             disabled={saving} onChange={e => setDraft({ ...draft, [field]: e.target.value })} />
@@ -137,6 +141,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views }:
                 }))
               }} />}
           </Space>)}
+          <LookReferences value={selected.references} />
           <dl>{notes.map(([field, label]) => selected[field] && <div key={field} className="mt-2">
             <dt className="font-medium">{t(label)}</dt>
             <dd className="whitespace-pre-wrap break-all">{selected[field]}</dd>
