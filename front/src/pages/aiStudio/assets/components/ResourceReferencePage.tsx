@@ -135,7 +135,7 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
           return false
         }}><Button loading={uploading}>{uiText("上传参考图")}</Button></Upload>}</Space>
         <Input.Search value={search} disabled={uploading} allowClear aria-label={uiText("搜索参考对象")} placeholder={uiText("搜索名称或描述")} onChange={event => { setSearch(event.target.value); if (!event.target.value) { setQuery(''); setPage(1) } }} onSearch={text => { setQuery(text.trim()); setPage(1) }} /></>
-        : <Space wrap><Button disabled={uploading} onClick={back}>{uiText("返回资源列表")}</Button><strong>{view === 'pictures' ? source?.name : uiText("已选参考图片")}</strong></Space>}
+        : <Space wrap><Button disabled={uploading} onClick={back}>{uiText("返回资源列表")}</Button><strong>{view === 'pictures' ? source?.name : uiText("已选参考图片")}</strong>{view === 'pictures' && sourceKind === 'character' && <Tag>{uiText('档案照')}</Tag>}</Space>}
       {view === 'resources' && <p>{explicitPictures ? uiText("选择资源后，逐张勾选参考图片。") : uiText("点击资源，按本次生成角度选用默认图；缺失视角时使用主图。")}</p>}
     </div>
     <div className="resource-reference-content" ref={content}>
@@ -147,12 +147,22 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
           {!busy && !sources.length && !error && <Empty description={uiText("未找到匹配的资源")} />}{total > 12 && <Pagination size="small" current={page} pageSize={12} total={total} disabled={uploading} onChange={setPage} showSizeChanger={false} />}</>
           : view === 'pictures' && source ? <div className="reference-picture-grid">
             {pictureCache[`${sourceKind}:${source.id}`].filter(row => row.file_id).map(row => {
-              const match = chosen.find(item => item.source_kind === sourceKind && item.source_id === source.id && item.source_image_id === row.id)
+              const previous = chosen.find(item => item.source_kind === sourceKind && item.source_id === source.id && item.source_image_id === row.id)
+              // 同一成员可替换文件，只有重新点选才能更新草稿中的旧参考。
+              const checked = previous?.file_id === row.file_id
+              const toggle = () => {
+                if (previous && checked) return remove(previous)
+                const next = referenceFrom(row, sourceKind, source.id)
+                setSelected(previous ? selected.map(item => item === previous ? next : item) : [...selected, next])
+              }
               const label = uiText(angleLabels[row.view_angle ?? ''] ?? '图片') + ' #' + row.id
               return <div className="reference-picture" key={row.id}>
                 <Image src={buildFileDownloadUrl(row.file_id!)} alt={source.name} />
-                <Button aria-pressed={!!match} type={match ? 'primary' : 'default'}
-                  onClick={() => match ? remove(match) : setSelected([...selected, referenceFrom(row, sourceKind, source.id)])}>{label}</Button>
+                <Button aria-pressed={checked} type={checked ? 'primary' : 'default'} onClick={toggle}>{label}</Button>
+                {(row.is_primary || row.is_view_default) && <Space size={0} wrap>
+                  {row.is_primary && <Tag>{uiText('主图')}</Tag>}
+                  {row.is_view_default && <Tag>{uiText('视角默认')}</Tag>}
+                </Space>}
               </div>
             })}
           </div> : <div className="reference-picture-grid">{chosen.map((reference, index) => {
