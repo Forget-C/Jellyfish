@@ -3653,6 +3653,8 @@
   "恢复系统默认模板失败": "Could not restore system default template",
   "恢复继承": "Restore inheritance",
   "恢复默认": "Restore defaults",
+  "保存长期参考": "Save as lasting references",
+  "长期参考已保存": "References saved for future use",
   "恢复默认参考": "Restore default references",
   "恢复默认封面": "Restore default cover",
   "您的浏览器不支持视频播放": "Your browser does not support video playback",
