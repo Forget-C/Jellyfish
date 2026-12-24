@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Alert, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
-import { StudioCharacterLooksService, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead } from '../../../../services/generated'
+import { StudioCharacterLooksService, type AssetViewAngle, type DeriveLook, type CharacterLookPatch, type CharacterLookRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
 import { DefaultActor } from './DefaultActor'
@@ -12,11 +12,7 @@ import { LookReferences } from './LookReferences'
 import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
 import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
 import { LookUploadForm } from './LookUploadForm'
-
-const notes = [
-  ['description', '造型说明'], ['hair_makeup', '妆发'], ['costume', '服装'],
-  ['props', '道具与配饰'], ['requirements', '其他要求'],
-] as const
+import { DeriveLookForm, notes } from './DeriveLookForm'
 
 /** 定妆照单独提交，上传中的文件不进入正式套别。 */
 export function CharacterLooks({ onProfile, projectId, characterId, characterName, views, selectionDisabled, generationDisabled, onGenerate, open, onClose, onState, saveRef }: {
@@ -43,6 +39,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   const [recordId, setRecordId] = useState<string>()
   const record = selected?.tasks?.find(task => task.task_id === recordId)
   const generation = record?.generation
+  const [derivation, setDerivation] = useState<DeriveLook>()
   const [borrow, setBorrow] = useState<BorrowDraft>()
   const [draft, setDraft] = useState<CharacterLookPatch>()
   const [upload, setUpload] = useState<{ id: string; target?: CharacterLookRead }>()
@@ -50,7 +47,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   const [saving, setSaving] = useState(false)
   useEffect(() => {
     if (!open) setRecordId(undefined)
-    if (!open || saving || borrow || draft || upload || preparation) return
+    if (!open || saving || derivation || borrow || draft || upload || preparation) return
     let active = true
     let timer: number | undefined
     const refresh = () => {
@@ -64,7 +61,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     }
     refresh()
     return () => { active = false; window.clearTimeout(timer) }
-  }, [open, characterId, saving, borrow, draft, upload, preparation])
+  }, [open, characterId, saving, derivation, borrow, draft, upload, preparation])
   const [pending, setPending] = useState<{ id?: string; trigger: Element | null }>()
   const requestBody: CharacterLookPatch = {}
   if (selected && draft) {
@@ -76,12 +73,15 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     }
     if (draft.references && draft.references !== selected.references) requestBody.references = draft.references
   }
-  const dirty = borrow ? !!(borrow.choice || borrow.purpose.trim()) : preparation ? !!preparation.name.trim() : upload ? uploadDirty : Object.keys(requestBody).length > 0
+  const canDerive = !!derivation?.name.trim() && !!derivation.images.length && !selectionDisabled
+  const dirty = derivation ? !!(derivation.name || derivation.images.length || derivation.references?.length || notes.some(([key]) => derivation[key]))
+    : borrow ? !!(borrow.choice || borrow.purpose.trim()) : preparation ? !!preparation.name.trim() : upload ? uploadDirty : Object.keys(requestBody).length > 0
   useLayoutEffect(() => {
     onState({ dirty, busy: saving })
   }, [onState, dirty, saving])
   const leave = (id?: string) => {
     setPreparation(undefined)
+    setDerivation(undefined)
     setBorrow(undefined)
     setPending(undefined)
     setError('')
@@ -93,7 +93,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   const requestLeave = (id?: string) => {
     if (saving || id && id === selected?.id) return
     if (dirty) setPending({ id, trigger: document.activeElement })
-    else if (borrow || draft || upload || preparation || id) leave(id)
+    else if (derivation || borrow || draft || upload || preparation || id) leave(id)
     else {
       onClose()
       setLooks(undefined)
@@ -153,7 +153,24 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
       return false
     } finally { setSaving(false) }
   }
-  const save = async () => borrow ? saveBorrow() : preparation ? prepare() : upload ? await submitUpload.current?.() ?? false : update()
+  const saveDerivation = async () => {
+    if (!selected || !derivation || saving || !canDerive) return false
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await StudioCharacterLooksService.deriveCharacterLook({
+        characterId, lookId: selected.id, requestBody: derivation,
+      })
+      if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
+      leave(data.id)
+      return true
+    } catch (e) {
+      setError(t(apiErrorMessage(e)))
+      return false
+    } finally { setSaving(false) }
+  }
+  const save = async () => derivation ? saveDerivation() : borrow ? saveBorrow() : preparation ? prepare() : upload ? await submitUpload.current?.() ?? false : update()
   useImperativeHandle(saveRef, () => save)
   useWorkspaceDraft({ name: t('定妆照'), dirty, busy: saving, save, discard: () => leave() })
   const changeImage = async (imageId: string, choice: 'primary' | 'view-default' | 'remove') => {
@@ -196,9 +213,12 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         event.stopPropagation()
         requestLeave()
       }}>{node}</div>}
-      maskClosable={!borrow && !upload && !draft && !preparation} closable={!saving} keyboard={!saving}
+      maskClosable={!derivation && !borrow && !upload && !draft && !preparation} closable={!saving} keyboard={!saving}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
-      footer={borrow ? <Space>
+      footer={derivation ? <Space>
+        <Button disabled={saving} onClick={() => requestLeave()}>{t('取消衍生')}</Button>
+        <Button type="primary" loading={saving} disabled={!canDerive} onClick={saveDerivation}>{t('保存新套')}</Button>
+      </Space> : borrow ? <Space>
         <Button autoInsertSpace={false} disabled={saving} onClick={() => requestLeave()}>{t('取消')}</Button>
         <Button type="primary" loading={saving} disabled={selectionDisabled || !borrow.choice || !borrow.purpose.trim()}
           onClick={saveBorrow}>{t('确认借用')}</Button>
@@ -216,6 +236,10 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         {!!selected?.images.length && <Button disabled={saving} onClick={() => setDraft({ name: selected.name, references: selected.references,
           ...Object.fromEntries(notes.map(([key]) => [key, selected[key]])),
         })}>{t('编辑定妆照')}</Button>}
+        {!!selected?.images.length && <Button disabled={saving || selectionDisabled} onClick={() => {
+          setError('')
+          setDerivation({ request_id: crypto.randomUUID(), name: '', images: [] })
+        }}>{t('衍生新套')}</Button>}
         {projectId && <Button disabled={saving || selectionDisabled} onClick={() => {
           setError('')
           setBorrow({ purpose: '' })
@@ -233,7 +257,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
           setUpload({ id: crypto.randomUUID() })
         }}>{t('新建定妆照')}</Button>
       </Space>}>
-      {selected && looks && !borrow && !upload && !preparation && (
+      {selected && looks && !derivation && !borrow && !upload && !preparation && (
         <div className="mb-3 flex flex-wrap gap-2">
           {looks.map(look => <Button key={look.id} autoInsertSpace={false} aria-pressed={look.id === selected.id}
             className="h-auto max-w-full whitespace-normal break-all"
@@ -242,9 +266,10 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         </div>
       )}
       {error && <Alert type="error" message={error} />}
-      {open && projectId && !borrow && !draft && !upload && !preparation &&
+      {open && projectId && !derivation && !borrow && !draft && !upload && !preparation &&
         <BorrowedImages key={characterId} characterId={characterId} disabled={saving || selectionDisabled} setSaving={setSaving} />}
-      {borrow && projectId ? <BorrowPicker projectId={projectId} characterId={characterId}
+      {derivation && selected ? <DeriveLookForm source={selected} value={derivation} onChange={setDerivation} disabled={saving} />
+        : borrow && projectId ? <BorrowPicker projectId={projectId} characterId={characterId}
         draft={borrow} onChange={setBorrow} disabled={saving} /> : preparation ? <label>{t('新套名称')}<Input autoFocus disabled={saving} maxLength={255}
         value={preparation.name} onChange={e => setPreparation({ ...preparation, name: e.target.value })} /></label>
         : draft ? <Space direction="vertical" className="w-full">
@@ -264,6 +289,9 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
           setUpload(undefined)
         }} /> : !looks ? !error && <Spin /> : !selected ? t('暂无定妆照') :
         <section className="mb-3">
+          {selected.derived_from && <p className="break-all">
+            {t('衍生自')} · {selected.derived_from.character_name} · {selected.derived_from.look_name} <small>{selected.derived_from.look_id}</small>
+          </p>}
           {selectionDisabled && <p>{t('对象设定尚未保存，请先保存再调整图片选择。')}</p>}
           {!selected.images.length && <p>{t('尚无可用图片')}</p>}
           {selected.tasks?.map(task => <div key={task.task_id} className="mb-2 break-all" role="status">
@@ -281,6 +309,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
                 <Image width={90} alt={selected.name} src={buildFileDownloadUrl(image.file_id)} />
                 {label}
                 {batch && <Button onClick={() => setRecordId(batch.task_id)}>{t('本图生成记录')}</Button>}
+                {image.source === 'derived' && <Tag>{t('衍生')}</Tag>}
                 {image.source === 'upload' && <Tag>{t('上传')}</Tag>}
                 {image.is_primary ? <Tag>{t('主图')}</Tag> :
                   <Button disabled={saving || selectionDisabled} onClick={() => changeImage(image.id, 'primary')}>
