@@ -21,4 +21,3 @@ export type ApiResponse_CharacterLookRead_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

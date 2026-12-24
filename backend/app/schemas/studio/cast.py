@@ -104,6 +104,8 @@ class CharacterBase(BaseModel):
 class CharacterCreate(CharacterBase):
     """创建项目角色及明确图片参考，拒绝未声明的字段。"""
 
+    default_actor_id: str | None = Field(None, description="建档时明确指定的本项目演员 ID")
+
     adopt_reference: AssetPromptReference | None = None
 
     model_config = ConfigDict(extra="forbid")

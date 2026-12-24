@@ -63,6 +63,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const initialOptions = useRef({ seed, defaultVisualStyle, getDefaultStyle })
   initialOptions.current = { seed, defaultVisualStyle, getDefaultStyle }
   const serverTasks = useTaskUiStore(state => state.serverItems)
+  const [draftActor, setDraftActor] = useState<string | null>(null)
   const [resource, setResource] = useState<Resource>()
   const [openingDetails, setOpeningDetails] = useState(false)
   const openingUnsaved = openingDetails && !resource?.details_editable
@@ -200,7 +201,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     return () => { active = false }
   }, [fullDetail, open, projectId, kind, assetId, modelRetry])
   const serialized = JSON.stringify(payload)
-  const dirty = openingDetails && !resource?.details_editable || !!baseline && serialized !== baseline
+  const dirty = !resource && !!draftActor || openingDetails && !resource?.details_editable || !!baseline && serialized !== baseline
 
   useEffect(() => {
     if (!open) return
@@ -209,6 +210,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     const { seed, defaultVisualStyle, getDefaultStyle } = initialOptions.current
     setBusy(true); lock.current = true; setLoadFailed(false); setFollowupPending(false)
     draftId.current = crypto.randomUUID()
+    setDraftActor(null)
     normalGenerationConfig.current = {}
     acceptedAngles.current.clear()
     setOpeningDetails(false)
@@ -264,8 +266,10 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       if (resource) response = await StudioEntitiesApi.update(kind, resource.id, { ...payload, ...(openingDetails ? { details_editable: true } : {}) })
       else {
         try { response = await StudioEntitiesApi.create(kind, { id: draftId.current, ...payload,
+          ...(kind === 'character' && draftActor ? { default_actor_id: draftActor } : {}),
           ...(projectId ? { project_id: projectId } : {}), ...(adoptReference ? { adopt_reference: adoptReference } : {}) }) }
         catch (cause) {
+          if (kind === 'character') throw cause
           let existing
           try { existing = await StudioEntitiesApi.get(kind, draftId.current) } catch { throw cause }
           if (!existing.data || (existing.data.project_id ?? undefined) !== projectId) throw cause
@@ -288,7 +292,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       try { await onSaved?.(next); setFollowupPending(false) }
       catch { setFollowupPending(true); setError(uiText("对象已保存，但场次关联或列表刷新未完成；请重试保存，不会重复创建对象")); return false }
       return true
-    } catch (cause) { setError(apiErrorMessage(cause)); return false }
+    } catch (cause) { setError(uiText(apiErrorMessage(cause))); return false }
     finally { lock.current = false; setBusy(false) }
   }
   const draftHost = useWorkspaceDraftStatus()
@@ -296,6 +300,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     busy: open && (busy || generating || analysisBusy), save,
     discard: () => {
       if (!baseline) return
+      setDraftActor(null)
       const saved = JSON.parse(baseline)
       if (imageBased) { setName(saved.name); return }
       setName(saved.name); setDescription(kind === 'character' ? saved.description : saved.supplementary_info)
@@ -679,7 +684,9 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     onApply={(nextFacts, nextDescription) => { setFacts(nextFacts); setDescription(nextDescription) }} onState={onAnalysisState} />
   const detailStyles = detailsLocked ? <div className="grid grid-cols-2 gap-3"><label>{uiText("视觉风格")}<Input disabled value={(resource as Resource & { visual_style?: string })?.visual_style ?? ''} placeholder={uiText("未提供")} /></label><label>{uiText("视频风格")}<Input disabled value={(resource as Resource & { style?: string })?.style ?? ''} placeholder={uiText("未提供")} /></label></div> : imageBased ? <div className="grid grid-cols-2 gap-3"><label>{uiText("视觉风格")}<Input disabled placeholder={uiText("未提供")} /></label><label>{uiText("视频风格")}<Input disabled placeholder={uiText("未提供")} /></label></div> : <ProjectVisualStyleAndStyleFields layout="horizontal" disabled={detailsLocked || imageBased || busy || generating || analysisBusy || loadFailed} visual_style={visualStyle} style={style} options={options} onChange={next => { setVisualStyle(next.visual_style); setStyle(next.style) }} />
   const detailFields = (kind === 'character' ? <CharacterFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} name={name} onName={setName} description={description} onDescription={setDescription} disabled={busy || generating || analysisBusy || loadFailed} styles={<>
-    {resource?.project_id && resource.id === assetId && <DefaultActor characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
+    {!assetId && !resource && projectId && <DefaultActor projectId={projectId} actorId={draftActor}
+      disabled={busy || generating || loadFailed} onSaved={setDraftActor} />}
+    {resource?.project_id && (!assetId || resource.id === assetId) && <DefaultActor characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
       disabled={busy || loadFailed} onSaved={actorId => {
         const next = { ...resource, default_actor_id: actorId }
         setResource(next)

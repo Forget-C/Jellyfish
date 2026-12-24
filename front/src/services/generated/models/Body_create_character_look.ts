@@ -9,4 +9,3 @@ export type Body_create_character_look = {
     name: string;
     view_angle: AssetViewAngle;
 };
-
