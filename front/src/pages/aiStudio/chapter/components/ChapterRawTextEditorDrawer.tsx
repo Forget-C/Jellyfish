@@ -105,6 +105,7 @@ export type LocalChapter = {
   fromIdea?: boolean
   understanding?: boolean
   pane?: EditorPane
+  outlineDraft?: AutomaticReading['outline']
   relationDrafts?: NonNullable<ChapterCreate['relation_decisions']>
   identityDraft?: IdentityDraft
   draftReading?: DraftReading
@@ -414,6 +415,7 @@ function ChapterEditor({
   const saveFeedback = useRef<HTMLDivElement>(null)
   const historyTrigger = useRef<HTMLButtonElement>(null)
   const [loading, setLoading] = useState(!!chapterId || !!local?.analysisId)
+  const [outlineDraft, setOutlineDraft] = useState(local?.outlineDraft)
   const [relationDrafts, setRelationDrafts] = useState(local?.relationDrafts ?? [])
   const [identityDraft, setIdentityDraft] = useState(local?.identityDraft)
   const [pending, setPending] = useState(local?.pending)
@@ -1962,13 +1964,13 @@ function ChapterEditor({
   // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
   const review = useMemo(() => consistencyResult
     ? { taskId: reportId, basis: checkBasis, report: consistencyResult, decisions, intent } : undefined, [reportId, checkBasis, consistencyResult, decisions, intent])
-  const needsDraft = !!unverifiedSimplify || !!Object.keys(receipts.requests ?? {}).length || !!analysisSuggestion
+  const needsDraft = !!outlineDraft || !!unverifiedSimplify || !!Object.keys(receipts.requests ?? {}).length || !!analysisSuggestion
     || !!conflict || hasUnsavedChanges || !!review || !!receipts.check || !!receipts.simplify?.pending
   useLayoutEffect(() => {
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        writeWorkDraft(draftKey, { unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
+        writeWorkDraft(draftKey, { unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
       } else if (stored.current) {
         removeWorkDraft(draftKey)
       }
@@ -1982,7 +1984,7 @@ function ChapterEditor({
       setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
         : uiText("未能清除浏览器暂存"))
     }
-  }, [leaving, uiText, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [leaving, uiText, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -2162,6 +2164,7 @@ function ChapterEditor({
       setRelationDrafts([])
       setIdentityDraft(undefined)
       setRestore(undefined)
+      setOutlineDraft(undefined)
       setDraftReading(undefined)
       setAnalysisId(undefined)
       setOldAnalysis(undefined)
@@ -2259,6 +2262,7 @@ function ChapterEditor({
     setDraftReading(draftReading && analysisId ? { id: draftReading.id } : undefined)
     setIdentityDraft(undefined)
     setUndoChange(undefined)
+    setOutlineDraft(undefined)
     setRestore(record)
     setChapterTitle(record.title)
     setRawText(record.raw_text)
@@ -2479,7 +2483,9 @@ function ChapterEditor({
                 </p>)}
               </div>
             }><Button>{uiText('分析设置')}</Button></Popover>}
-            {reading?.outline && <ChapterOutline reading={reading} identities={identities} locate={locateJudgment} />}
+            {reading?.outline && <ChapterOutline reading={reading} identities={identities} locate={locateJudgment}
+              draft={outlineDraft} disabled={actionsLoading || !!pending || !!conflict}
+              onEdit={next => { if (canWrite()) setOutlineDraft(next) }} />}
             {reading && <MentionReader data={reading} people={[...identities, ...(reading.identity_reading?.identities ?? [])]} locate={locateJudgment} />}
             {reading?.identity_reading && <IdentityRoster data={reading} reading={reading.identity_reading} locate={locateJudgment} />}
             <StoryRoles owners={[...identities, ...reading?.identity_reading?.identities ?? []]} raw={rawText}

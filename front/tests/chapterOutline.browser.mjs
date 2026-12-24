@@ -90,15 +90,39 @@ async function checkOutline(scenario) {
       assert.deepEqual(after.outline, result.outline)
       if (items.length) {
         assert.deepEqual(after.outline.items, items.map(item => ({ ...item, events: facts.events })))
-        const item = page.getByText('来者是谁？', { exact: true }).locator('..')
+        const directing = studio + '/projects/canvas-project/directing/chapters/' + id
+        const source = await send(directing)
+        const chapter = await send(studio + '/chapters/' + id)
+        const writes = []
+        page.on('request', request => {
+          if (request.method() !== 'GET' && request.url().includes('/api/')) writes.push(request.url())
+        })
+        await button('编辑大纲').click()
+        for (const [name, value] of [['大纲概述', '阿旧的眼镜被来者戴着。'], ['关键行动 1', '来者推门而入'], ['未决线索 2', '眼镜是谁的？']]) {
+          await page.getByRole('textbox', { name, exact: true }).fill(value)
+        }
+        await button('预览大纲').click()
+        assert.equal(await page.getByText('人工编辑', { exact: true }).count(), 3)
+        await page.getByText('阿旧的眼镜被来者戴着。', { exact: true }).waitFor()
+        await page.getByText('来者推门而入', { exact: true }).waitFor()
+        const item = page.getByText('眼镜是谁的？', { exact: true }).locator('..')
         const input = page.getByRole('textbox', { name: '章节原文', exact: true })
         for (const [label, excerpt] of [['推门', first], ['陌生人', identities[0].excerpt], ['访客', first], ['佩戴眼镜', '戴着眼镜']]) {
           await item.getByRole('button', { name: label, exact: true }).click()
           assert.equal(await input.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), excerpt)
           await button('返回判断').click()
         }
+        assert.deepEqual(writes, [])
+        assert.deepEqual(await send(studio + '/chapters/' + id), chapter)
+        const preparation = { notes: [{ id: 'door', text: '从门外反拍，镜片反光。' }] }
+        const saved = await send(directing + '/shooting-explanations', {
+          source_version: source.source_version, expected_version: 0, request_id: crypto.randomUUID(), preparation,
+        }, 'PUT')
+        assert.equal(saved.preparation.notes[0].text, preparation.notes[0].text)
+        await page.getByText('阿旧的眼镜被来者戴着。', { exact: true }).waitFor()
       }
     }
+    assert.deepEqual((await send(studio + '/chapters/' + id)).understanding, after)
     const calls = (await send(controls)).analysis_calls
     assert.equal(calls.length, detailed ? 5 : 4)
     const payload = JSON.parse(calls.at(-1))
