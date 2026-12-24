@@ -14,7 +14,7 @@ from tests.services.test_task_mysql import isolated_database_url
 
 @pytest_asyncio.fixture
 async def studio():
-    engine = create_async_engine(isolated_database_url())
+    engine = create_async_engine(isolated_database_url(), isolation_level="READ COMMITTED")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
     async def database():

@@ -154,12 +154,15 @@ async def test_single_consumer_retains_uploaded_input_until_canvas_history_remov
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['mysql'], indirect=True)
 @pytest.mark.parametrize('operation', ['initial_upload', 'release'])
-async def test_canvas_upload_and_retention_http_success_waits_for_real_database_commit(runtime, image_storage, operation):
+async def test_canvas_upload_and_retention_http_success_waits_for_real_database_commit(runtime, image_storage, operation, monkeypatch):
     """File upload and retention success must describe committed file/usage changes."""
     import socket
     import uvicorn
     from fastapi import Request
     from app.api.v1.routes.studio.files import router
+    from app.api.permissions import get_permission_policy
+    # 控制提交时机的会话与 HTTP 入口必须使用同一授权策略实例。
+    monkeypatch.setitem(runtime.app.dependency_overrides, get_permission_policy, lambda: runtime.sessions.kw['access'].policy)
     from app.dependencies import get_db
     runtime.app.include_router(router, prefix='/files')
     uploaded = await runtime.client.post('/files/upload', files={'file': ('commit.png', b'commit', 'image/png')},

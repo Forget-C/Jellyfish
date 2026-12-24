@@ -181,7 +181,8 @@ async def test_retired_tasks_cannot_restart_replay_or_publish(copy_url):
         assert {old, queued} <= inspect_copy(copy_url)['tasks'].keys()
         result = inspect_copy(copy_url, '--retire-tasks', old, queued)
         assert set(result['retired']) == {old, queued}
-        async with sessions.begin() as db:
+        from tests.support.tenant import business_sessions
+        async with (await business_sessions(engine)).begin() as db:
             service = TaskService(db)
             assert not await service.claim(queued, worker_id='new')
             assert not await service.requeue_storyboard(old, worker_id='old')

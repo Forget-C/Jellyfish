@@ -177,12 +177,15 @@ async def test_single_publication_stream_marks_unexecuted_downstream_stale(runti
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['mysql'], indirect=True)
 @pytest.mark.parametrize('operation', ['save', 'precheck', 'submit'])
-async def test_real_http_success_waits_for_canvas_transaction_commit(runtime, operation):
+async def test_real_http_success_waits_for_canvas_transaction_commit(runtime, operation, monkeypatch):
     """A received success must already be visible to the next HTTP connection."""
     import asyncio
     import socket
     import httpx
     import uvicorn
+    from app.api.permissions import get_permission_policy
+    # 控制提交时机的会话与 HTTP 入口必须使用同一授权策略实例。
+    monkeypatch.setitem(runtime.app.dependency_overrides, get_permission_policy, lambda: runtime.sessions.kw['access'].policy)
     from app.dependencies import get_db
     ready, release = asyncio.Event(), asyncio.Event()
     preview = await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'm'})

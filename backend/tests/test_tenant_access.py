@@ -48,7 +48,8 @@ def engine(tmp_path):
         require_separate_mysql_database(url, allow_dispatched=True)
     else:
         url = f"sqlite+aiosqlite:///{tmp_path}/shared.db"
-    return create_async_engine(url, pool_size=2, max_overflow=0)
+    options = {"isolation_level": "READ COMMITTED"} if os.getenv(TARGET_ENV) else {}
+    return create_async_engine(url, pool_size=2, max_overflow=0, **options)
 
 
 @asynccontextmanager
