@@ -12,6 +12,15 @@ def quote_context(text, start, end):
     return left[-3:], right[:3]
 
 
+def reading_context(text, start, end):
+    """已断句处的空行不改变章内判断，句中新增断行仍需核对。"""
+    left, right = quote_context(text, start, end)
+    for parts in (left, right):
+        if len(parts) == 3:
+            parts[1] = parts[1].strip('\r\n') or '\n'
+    return left, right
+
+
 def sentence_context(text, start, end):
     """独立提及、特征及线索按所在句核对，不因邻句内容变化失效。"""
     left, right = quote_context(text, start, end)
@@ -42,7 +51,7 @@ def relocate(data, before, after):
     # 在完整句后追加独立句，不改变前句的语境。重复位置仍在全稿中核对。
     appended = after.startswith(before) and before.endswith(('。', '！', '？', '!', '?'))
 
-    def move(row, field='excerpt', *, contextual=True, context=quote_context):
+    def move(row, field='excerpt', *, contextual=True, context=reading_context):
         if row.get('needs_review'):
             return dict(row)
         quote = row[field]
@@ -101,8 +110,8 @@ def relocate(data, before, after):
         return item
 
     def classification(row):
-        # 自动分类只按所在句计算分析缺口，指代和人工判断仍核对相邻语境。
-        return local_fact(row) if automatic_classification(row) else move(row)
+        # 自动分类只按所在句计算分析缺口，人工分类还要核对相邻断行。
+        return local_fact(row) if automatic_classification(row) else move(row, context=quote_context)
 
     def source_mention(row):
         item = local_fact(row)
