@@ -153,6 +153,8 @@ try {
   for (const action of await page.getByRole('button', { name: /^下载long-|^批量下载/ }).all()) assert.ok(await action.isDisabled())
   await page.context().setOffline(false)
   await button('重试读取文件').click()
+  await page.getByText('已加载 48 / 共 69 个文件').waitFor()
+  await button('加载更多').click()
   await page.getByText('已显示全部 69 个文件').waitFor()
   await page.getByRole('button', { name: /^下载long-/ }).first().waitFor()
 } catch (error) {

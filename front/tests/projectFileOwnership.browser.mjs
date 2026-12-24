@@ -43,7 +43,7 @@ try {
   await button('前往文件管理').click()
   await button('预览' + name).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByText('素材' + id + 'A').waitFor()
+  await dialog.getByRole('link', { name: '素材' + id + 'A', exact: true }).waitFor()
   await dialog.getByText('未使用 · 0 处').waitFor()
   await page.goto(project('B'))
   await page.getByText(/暂无文件/).waitFor()
