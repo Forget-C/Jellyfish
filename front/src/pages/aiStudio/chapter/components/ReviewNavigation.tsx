@@ -2,7 +2,7 @@ import { sameSpan } from '../../directing/sourceSelection'
 import { evidenceButtonStyle } from './ChapterStoryFacts'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Button } from 'antd'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReferenceEvidence, SourceClassification, SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { uiText, useUiText } from '../../../../uiText'
 import { eventSubjects } from './RelationDecision'
@@ -19,6 +19,7 @@ type Judgment = {
   suggestion?: string
   evidence?: Citation[]
   identityAnchor?: ReferenceEvidence
+  people?: string[]
   notes?: string[]
   decision?: string
   pending?: boolean
@@ -173,6 +174,7 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
           name(transfer.started) + uiText('开始持有'), event.outcome.excerpt] : []
       rows.push({ subject: event, label: uiText('指代与行动主体不一致'), pending: true,
         reason: [event.action, person.role, name(person.identity_id), '→', name(targets[0])].join(' · '),
+        people: [person.identity_id, targets[0]],
         comparison: { before: name(person.identity_id), after: name(targets[0]) },
         suggestion: [uiText('影响行动归属，请核对该处指代和剧情事实。'), ...impact].join(' · '),
         identityAnchor: reference, evidence: [reference, ...reference.evidence ?? []] })
@@ -213,7 +215,7 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
       : subject.review_reason === 'direction' ? '关系方向冲突' : '待语义复核'
     const decision = subject.decision
     const closed = decision && ['有意留白', '明确排除', '纠正理解'].includes(decision.action)
-    rows.push({ subject, label, reason, pending: subject.pending_review && !closed,
+    rows.push({ subject, label, reason, people: [subject.source, subject.target], pending: subject.pending_review && !closed,
       decision: decision && [uiText('人工决定'), uiText(decision.action), decision.reason].join(' · '),
       comparison: subject.pending_review ? {
         before: views.length ? uiText('误认') + ' · ' + views.map(view => view.excerpt).join('、') : uiText('尚未证实'),
@@ -226,34 +228,50 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
   return rows
 }
 
+export function touchesSelection(row: Judgment, span?: SourceSpan) {
+  return !!span && [row.subject, ...row.evidence ?? []].some(c =>
+    !c.needs_review && c.start < span.end && c.end > span.start)
+}
+
 export function ReviewNavigation({ target, rows, span, locate, visible, reviewIdentity }: {
-  target?: ReferenceEvidence
+  target?: Judgment
   reviewIdentity: (anchor: SourceSpan) => void
   visible: boolean; rows: Judgment[]; span?: SourceSpan; locate: (span: SourceSpan) => void
 }) {
   const t = useUiText()
   const [later, setLater] = useState<string[]>([])
+  const focus = useRef<HTMLElement>(null)
+  const unavailable = !!target && !rows.includes(target)
+  useLayoutEffect(() => {
+    if (visible && target) {
+      focus.current?.focus()
+      focus.current?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [target, visible, unavailable])
   if (!visible) return null
-  const active = (row: Judgment) => !!span && [row.subject, ...row.evidence ?? []]
-    .some(c => !c.needs_review && c.start < span.end && c.end > span.start)
+  const active = (row: Judgment) => touchesSelection(row, span)
   const pending = (row: Judgment) => row.pending || row.subject.needs_review
-  const entries = rows.filter(row => pending(row) || active(row) || row.subject === target).map(row => {
+  const entries = rows.filter(row => pending(row) || active(row) || row === target).map(row => {
     const key = JSON.stringify(row)
-    return { row, key, rank: later.includes(key) ? 2 : row.subject === target ? -1 : active(row) ? 0 : 1 }
-  }).sort((a, b) => a.rank - b.rank || a.row.subject.start - b.row.subject.start)
+    return { row, key, rank: later.includes(key) ? 2 : active(row) ? 0 : 1 }
+  }).sort((a, b) => Number(b.row === target) - Number(a.row === target)
+    || a.rank - b.rank || a.row.subject.start - b.row.subject.start)
   const link = (quote: Citation) => quote.needs_review ? <span>{t('依据失效')}</span>
     : <Button style={evidenceButtonStyle} type="link" onClick={() => locate(quote)}>
       {quote.purpose && t(quote.purpose) + ' · '}{quote.excerpt}{quote.condition && ' · ' + quote.condition}
     </Button>
   return <>
+    {unavailable && <section role="status" tabIndex={-1} ref={focus}>
+      {t('依据失效')} · {t('请重新选择疑问')}
+    </section>}
     {[true, false].map(queue => {
       const group = entries.filter(({ row }) => !!pending(row) === queue)
       if (!group.length) return null
       const title = t(queue ? '当前疑问' : '选段相关判断')
       return <section key={title} aria-label={title}>
         <strong>{title} · {group.length}</strong>
-        {group.map(({ row, key, rank }) => <details key={key} open={row.subject === target || undefined}>
-          <summary>{rank === 2 ? t('暂缓') + ' · ' : active(row) && t('影响当前选段') + ' · '}
+        {group.map(({ row, key, rank }) => <details key={key} open={row === target || undefined}>
+          <summary ref={row === target ? focus : undefined}>{rank === 2 ? t('暂缓') + ' · ' : active(row) && t('影响当前选段') + ' · '}
             {row.subject.start + 1} · {row.subject.needs_review ? t('依据失效') : row.subject.excerpt} · {row.label}
             {row.reason && ' · ' + row.reason.slice(0, 48)}</summary>
           {row.reason && row.reason.length > 48 && <p>{row.reason}</p>}

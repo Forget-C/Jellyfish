@@ -150,6 +150,11 @@ try {
       assert.match(await issue.innerText(), /林渡[\s\S]*周宁/)
       await issue.getByRole('button', { name: lines[1], exact: true }).click()
       assert.deepEqual(await selection(), [6, 12])
+      await button('返回判断').click()
+      await button('剧情事实').click()
+      await button(/核对参与者.*他/).click({ timeout: 2500 })
+      assert.equal(await issue.count(), 1)
+      assert.ok(await issue.locator('summary').evaluate(el => el === document.activeElement))
     }
     const calls = (await controls()).analysis_calls
     assert.equal(calls.length, 9 * (index + 1))

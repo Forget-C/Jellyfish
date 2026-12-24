@@ -1,9 +1,10 @@
 import type { RelationActions } from './RelationDecision'
 import { ChapterRelations } from './ChapterRelations'
 import { ChapterStoryFacts, type FactReceipt } from './ChapterStoryFacts'
-import { ReviewNavigation, type reviewIndex } from './ReviewNavigation'
+import { ReviewNavigation, touchesSelection, type reviewIndex } from './ReviewNavigation'
 import { ClassificationProgress, type ClassificationReceipt } from './ClassificationProgress'
 import { TextComparison } from '../../../../components/TextComparison'
+import { identityLabel } from './ReferenceDecision'
 import { ReviewReferences } from './ReviewReferences'
 import { IdentityChanges, type IdentityActions } from './IdentityChanges'
 import { ReferenceReader, type AutomaticReading } from './ReferenceReader'
@@ -44,18 +45,21 @@ export function SourceClassifications({ relationActions, factReceipt, checks, cl
 }) {
   const uiText = useUiText()
   const [tab, setTab] = useState('内容分类')
-  const [target, setTarget] = useState<ReferenceEvidence>()
-  const review = (subject: ReferenceEvidence) => {
-    setTarget(subject)
+  const [target, setTarget] = useState<typeof checks[number]>()
+  const openIssue = (issue?: typeof checks[number]) => {
+    setTarget(issue)
     setTab('待核对')
   }
+  const review = (subject: ReferenceEvidence, anchor?: ReferenceEvidence) =>
+    openIssue(checks.find(check => check.subject === subject && (!anchor || check.identityAnchor === anchor)))
   const pending = checks.some(row => row.pending || row.subject.needs_review)
   const resultTab = reading?.events?.length || reading?.relations?.length || reading?.fact_waits?.length
     ? '剧情事实' : reading?.identity_reading || identities.length ? '故事身份' : '内容分类'
   const [checked, setChecked] = useState<string[]>([])
   const [preview, setPreview] = useState<Batch>()
   const characters = Array.from(raw)
-  const matches = (item: SourceClassification) =>
+  const people = [...identities, ...reading?.identity_reading?.identities ?? []]
+  const matches = (item: ReferenceEvidence) =>
     !item.needs_review && item.end <= characters.length && characters.slice(item.start, item.end).join('') === item.excerpt
   const visible = items.filter(item => tab === '内容分类' || (tab === '待核对'
     ? item.question?.trim() || !matches(item)
@@ -152,6 +156,20 @@ export function SourceClassifications({ relationActions, factReceipt, checks, cl
         <Button onClick={() => setPreview(undefined)}>{uiText('取消预览')}</Button>
       </Space>
     </div>}
+    {tab !== '待核对' && span && checks.filter(row =>
+      row.pending && matches(row.subject) && touchesSelection(row, span)).map(row =>
+      <Button key={JSON.stringify(row)} size="small" onClick={() => openIssue(row)}>
+        {[uiText('核对选段'), row.subject.start + 1, row.label, row.identityAnchor && row.identityAnchor.start + 1]
+          .filter(Boolean).join(' · ')}
+      </Button>)}
+    {tab === '故事身份' && checks.filter(row => row.pending && row.people && matches(row.subject)).flatMap(row =>
+      row.people?.map(id => {
+        const person = people.find(item => item.id === id && matches(item))
+        if (!person) return null
+        return <Button key={JSON.stringify([id, row])} size="small" onClick={() => openIssue(row)}>
+          {[uiText('核对身份'), identityLabel(person, people), row.label, row.subject.start + 1].join(' · ')}
+        </Button>
+      }) ?? [])}
     <ReviewNavigation target={target} visible={tab === '待核对'} rows={checks} span={span} locate={locate}
       reviewIdentity={anchor => { setTab('故事身份'); locate(anchor) }} />
     {tab === '待核对' && <ReviewReferences key={JSON.stringify([raw, identityActions.disabled, !!identityActions.draft])} empty={!pending} {...{ span, raw, identities, reading, locate, onIdentities }}
@@ -170,6 +188,7 @@ export function SourceClassifications({ relationActions, factReceipt, checks, cl
         style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>{uiText('待核对')} · {quote.excerpt}</Button>)}
     </div>}
     {tab === '剧情事实' && <ChapterStoryFacts
+      participants={checks.filter(row => row.pending && row.identityAnchor && row.comparison)}
       notes={new Map(checks.flatMap(check => check.notes?.length ? [[check.subject, check.notes] as const] : []))}
       factActions={relationActions} receipt={factReceipt} review={review} {...{ identities, reading, raw, span, locate }} />}
     {tab !== '剧情事实' && visible.map(item => {

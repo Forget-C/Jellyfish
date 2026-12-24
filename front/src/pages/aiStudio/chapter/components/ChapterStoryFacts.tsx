@@ -53,11 +53,12 @@ function citation(person: Participant, identities: SourceIdentity[], reading?: A
 }
 
 /** 原文选区只过滤当前视图，不在正文中插入注解。 */
-export function ChapterStoryFacts({ notes, factActions, receipt, review, identities, reading, raw, span, locate }: {
+export function ChapterStoryFacts({ participants: conflicts, notes, factActions, receipt, review, identities, reading, raw, span, locate }: {
   notes: Map<ReferenceEvidence, string[]>
   factActions: RelationActions
   receipt?: FactReceipt
-  review: (row: ReferenceEvidence) => void
+  participants: { subject: ReferenceEvidence; identityAnchor?: ReferenceEvidence }[]
+  review: (row: ReferenceEvidence, anchor?: ReferenceEvidence) => void
   identities: SourceIdentity[]
   reading?: AutomaticReading | null; raw: string; span?: SourceSpan; locate: (source: SourceSpan) => void
 }) {
@@ -227,6 +228,9 @@ export function ChapterStoryFacts({ notes, factActions, receipt, review, identit
       key={JSON.stringify(row)} hidden={!visible.has(row)}>
       <Button type="link" disabled={!current} onClick={() => locate(row)}>{row.action}</Button>
       <span>{current ? uiText(row.nature) : uiText(row.reference_issue ?? '待核对')} · {uiText(row.layer)} · {row.story_time}</span>
+      {current && conflicts.filter(issue => issue.subject === row).map(({ identityAnchor: anchor }) =>
+        anchor && <Button key={anchor.start} size="small" onClick={() => review(row, anchor)}>
+          {uiText('核对参与者')} · {anchor.excerpt} · {anchor.start + 1}</Button>)}
       {current && reading?.fact_waits?.filter(wait => valid(wait) && sameSpan(wait, row)).map((wait, index) =>
         <Button key={index} size="small" onClick={() => review(wait)}>{uiText('待核对')} · {uiText(wait.need)} · {wait.anchor.excerpt}</Button>)}
       {current && reading?.relations?.filter(link => valid(link) && link.pending_review &&
