@@ -88,6 +88,7 @@ try {
     const info = await detail(item.id)
     assert.deepEqual(info.canvas_locations.map(row => [row.card_id, row.kind]), [[card, 'current_output']])
     assert.ok(info.usages.some(row => row.source_ref === canvas.id + ':media:' + card))
+    assert.equal(info.usage_count, 1)
     const bytes = await download(item.id)
     originals.set(item.id, bytes)
     const decode = args => execFileSync('ffmpeg', ['-v', 'error', '-i', '-', ...args, '-'], { input: bytes })
