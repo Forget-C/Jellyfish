@@ -77,7 +77,12 @@ events.push({ ...event('昨天送书', '送书'), story_time: '昨天',
 const partial = structuredClone(events)
 events.push(event('当时林渡正在递出钥匙', '递出', { 林渡: '递交者', 钥匙: '被递交物' }),
   event('林渡递出钩子', '递出', { 林渡: '递交者', 钩子: '被递交物' }))
-partial.find(e => e.excerpt === '首次停机').causes = []
+partial.find(e => e.excerpt === '首次停机').causes = [
+  cause('cause', '电池过热且保护失效导致首次停机', '电池过热'),
+]
+partial.find(e => e.excerpt === '再次停机').causes = [
+  cause('cause', '电池过热且保护失效导致首次停机。再次停机源于线路断开', '保护失效'),
+]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-occurrences-', port: 15311, apiPort: 18311,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
@@ -123,6 +128,16 @@ try {
   const missing = await analyze('分析剧情事实')
   assert.equal(missing.goal.complete, false)
   assert.ok(missing.stages[0].questions.some(q => q.start === raw.indexOf('且保护失效') && q.need === '共同条件'))
+  await button('待核对').click()
+  const crossed = page.locator('details').filter({ hasText: '因果依据涉及多次同类事件' })
+  assert.equal(await crossed.count(), 1)
+  assert.match(await crossed.locator('summary').textContent(), /再次停机/)
+  const incomplete = page.locator('details').filter({ hasText: '请核对是否遗漏共同条件' })
+  assert.equal(await incomplete.count(), 1)
+  assert.match(await incomplete.locator('summary').textContent(), /首次停机/)
+  await incomplete.locator('summary').click()
+  await incomplete.getByRole('button', { name: '保护失效', exact: true }).waitFor()
+  await button('故事身份').click()
   const { events: rows, stages } = await analyze('分析剧情事实')
   assert.ok(!stages[0].questions.some(q => q.need === '共同条件'))
   assert.deepEqual(rows[0].participants.map(p => [p.name, p.role]), Object.entries({
@@ -157,6 +172,10 @@ try {
     assert.equal(await button('爆炸').count(), 1)
   }
   await button('待核对').click()
+  // 补交不会撤销已经采用的错误联系，原疑问仍应可见。
+  assert.equal(await crossed.count(), 1)
+  assert.equal(rows.filter(row => row.action === '停机').length, 3)
+  assert.deepEqual(rows[23].causes.map(link => link.sources[0].excerpt), ['线路断开'])
   const account = page.locator('details').filter({ hasText: '爆炸 · 发生时间 · 十年前' })
   await account.locator('summary').click({ timeout: 3000 })
   await account.getByText(/剧情正文 · 林渡 · 讲述时间 · 今天/).waitFor()
@@ -180,10 +199,15 @@ try {
   assert.deepEqual(selected, [raw.lastIndexOf('接住'), raw.lastIndexOf('接住') + 2])
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
-  assert.deepEqual((await send(chapter)).understanding.events, rows)
+  const saved = (await send(chapter)).understanding.events
+  assert.deepEqual(saved[23].causes.map(link => link.sources[0].excerpt), ['保护失效', '线路断开'])
+  const expected = structuredClone(rows)
+  for (const i of [22, 23]) expected[i].causes.unshift(missing.events[i].causes[0])
+  assert.deepEqual(saved, expected)
   await open()
   await button('剧情事实').click()
   await select('首次停机')
+  assert.equal(await button('明示原因 · 电池过热').count(), 0)
   await button('共同必要条件 · 保护失效').waitFor()
   await button('共同必要条件 · 电池过热').click()
   await select('再次停机')
@@ -196,7 +220,7 @@ try {
   assert.deepEqual(rows[22].causes[0].sources.map(q => raw.slice(q.start, q.end)), ['保护失效', '电池过热'])
   await send(chapter, { raw_text: '序。' + raw }, 'PATCH')
   const shifted = (await send(chapter)).understanding.events
-  assert.equal(shifted[22].causes[0].sources[0].start, raw.indexOf('保护失效') + 2)
+  assert.equal(shifted[22].causes[1].sources[0].start, raw.indexOf('保护失效') + 2)
   assert.equal(shifted[10].time_links[0].start, raw.indexOf('很久以前') + 2)
   assert.equal(shifted[8].participants[2].start, raw.lastIndexOf('周宁') + 2)
   assert.equal(shifted[8].steps[0].start, raw.lastIndexOf('伸手') + 2)
