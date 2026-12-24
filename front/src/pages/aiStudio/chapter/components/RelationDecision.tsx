@@ -6,7 +6,8 @@ import { useUiText } from '../../../../uiText'
 import type { EvidenceReading } from './IdentityEvidence'
 import type { ChapterRelation } from './ChapterRelations'
 
-export type UnsubmittedReasons = Map<string, { label: string; reason: string; action: ChapterRelationDecision['action'] }>
+export type UnsubmittedReason = { label: string; reason: string; action: ChapterRelationDecision['action'] }
+export type UnsubmittedReasons = Map<string, UnsubmittedReason>
 
 export type RelationActions = {
   unsubmitted: UnsubmittedReasons
