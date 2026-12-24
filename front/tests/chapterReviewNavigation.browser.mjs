@@ -9,13 +9,15 @@ const references = [['他', 1, 0], ['他', 2, 1], ['扶住桌子', 1, 0]].map(([
   excerpt, occurrence, role: excerpt === '他' ? '代词' : '省略主语', reason: '承接前句',
   targets: occurrence === 2 ? [0, 1] : [person], evidence: ['林渡看向林宁', ...(occurrence === 2 ? [{ excerpt: '林宁', occurrence: 1, purpose: '反证', condition: '如果他已离开' }] : [])], certainty: occurrence === 2 ? '多候选' : '已确定',
 }))
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-reference-reading-', port: 15131, apiPort: 18131,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 try {
-  const page = await device({ viewport: { width: 1440, height: 900 }, hasTouch: true })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, hasTouch: true })
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const page = await context.newPage()
   page.setDefaultTimeout(12000)
   const button = name => page.getByRole('button', { name, exact: true })
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -83,12 +85,14 @@ try {
   assert.equal(await results.evaluate(el => el.scrollTop), top)
   assert.equal(await input.inputValue(), raw)
   // 已有章的最后一处疑问与分类交叠，选中它应排到前面，且不丢失未保存分类。
+  const evidence = '他提到当时屋内还有另一人。'.repeat(16)
   const existing = await page.request.post(studio + '/chapters', { data: {
-    id: 'review-focus', index: 80, project_id: 'canvas-project', title: '优先核对', raw_text: raw,
+    id: 'review-focus', index: 80, project_id: 'canvas-project', title: '优先核对', raw_text: raw + evidence,
     source_classifications: [{ id: 'line', start: 14, end: 18, excerpt: '他看着他', category: '剧情正文' }],
     source_identities: [{ id: 'lin', name: '林渡', source: 'manual', mentioned_only: false,
       start: 0, end: 2, excerpt: '林渡', references: [14, 17].map(start => ({
         start, end: start + 1, excerpt: '他', origin: '模型推断', certainty: '有倾向', reason: '是否承接前句',
+        evidence: [{ start: raw.length, end: raw.length + evidence.length, excerpt: evidence }],
       })) }],
   } })
   assert.ok(existing.ok(), await existing.text())
@@ -97,6 +101,32 @@ try {
   await button(/优先核对 · 编辑章节/).click()
   await button('故事理解').click()
   const scope = page.getByRole('textbox', { name: '适用范围' })
+  const other = await page.context().newPage()
+  other.setDefaultTimeout(6000)
+  await other.goto(url)
+  await other.getByRole('button', { name: /优先核对 · 编辑章节/ }).click()
+  await other.getByRole('button', { name: '接管编辑' }).waitFor()
+  await other.getByRole('button', { name: '故事理解', exact: true }).click()
+  await other.getByRole('button', { name: '待核对', exact: true }).click()
+  const detail = other.getByRole('region', { name: '当前疑问' }).locator('details').first()
+  await detail.locator('summary').press('Enter')
+  const full = detail.getByRole('button', { name: evidence, exact: true })
+  for (const touch of [false, true]) {
+    if (touch) {
+      await other.setViewportSize({ width: 390, height: 844 })
+      await other.getByRole('button', { name: '结果', exact: true }).tap()
+      await full.tap()
+    } else await full.press('Enter')
+    const back = other.getByRole('button', { name: '返回判断' })
+    await back.waitFor()
+    assert.equal(await other.locator('textarea[aria-label="章节原文"]').evaluate(el =>
+      el.value.slice(el.selectionStart, el.selectionEnd)), evidence)
+    if (touch) await back.tap()
+    else await back.press('Enter')
+    await other.waitForFunction(text => document.activeElement?.textContent === text, evidence)
+  }
+  assert.equal(await other.getByRole('button', { name: '确认已选位置' }).count(), 0)
+  await other.close()
   await scope.fill('仍在修改')
   await input.focus()
   await input.evaluate(el => el.setSelectionRange(17, 18))
@@ -104,6 +134,30 @@ try {
   assert.equal(await queue.locator('details[open]').count(), 1)
   assert.ok(await queue.locator('summary').first().evaluate(el => el === document.activeElement))
   assert.match(await queue.locator('summary').first().innerText(), /影响当前选段 · 18/)
+  const history = async () => {
+    const response = await page.request.get(studio + '/chapters/review-focus/history')
+    assert.ok(response.ok())
+    return (await response.json()).data
+  }
+  const before = await history()
+  const filter = page.getByLabel('筛选疑问', { exact: true })
+  const status = page.getByLabel('核对状态', { exact: true })
+  await filter.fill('承接前句', { timeout: 2000 })
+  assert.equal(await queue.locator('summary').count(), 2)
+  await status.selectOption({ label: '已解决' })
+  assert.equal(await queue.count(), 0)
+  await status.selectOption({ label: '等待人工决定' })
+  assert.equal(await queue.locator('summary').count(), 2)
+  await button('内容分类').click()
+  assert.equal(await scope.inputValue(), '仍在修改')
+  await button('待核对').click()
+  assert.equal(await filter.inputValue(), '承接前句')
+  await filter.clear()
+  await status.selectOption({ label: '全部疑问' })
+  assert.equal(await page.getByRole('region', { name: '选段相关判断' }).count(), 1)
+  await status.selectOption({ label: '已解决' })
+  assert.equal(await page.getByRole('region', { name: '已解决' }).count(), 0)
+  await status.selectOption({ label: '全部疑问' })
   const overlap = page.getByRole('region', { name: '选段相关判断' })
   await overlap.locator('summary').filter({ hasText: '他看着他' }).click()
   await overlap.getByRole('button', { name: '他看着他', exact: true }).click()
@@ -115,6 +169,7 @@ try {
   await input.focus()
   await input.evaluate(el => el.setSelectionRange(17, 18))
   await button(/核对选段.*18/).click()
+  assert.deepEqual(await history(), before)
   await input.fill(raw.replace('他看着他', '他看着门'))
   await page.getByText(/请重新选择疑问/).waitFor({ timeout: 2500 })
   assert.ok(await input.evaluate(el => document.activeElement === el))

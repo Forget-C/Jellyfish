@@ -9,6 +9,8 @@ import type { AutomaticReading } from './ReferenceReader'
 
 type Props = {
   span?: SourceSpan
+  readOnly: boolean
+  visible: boolean
   empty: boolean
   raw: string
   identities: SourceIdentity[]
@@ -18,13 +20,14 @@ type Props = {
   onIdentities: (items: SourceIdentity[], batch?: boolean) => void
 }
 
-export function ReviewReferences({ span, empty, raw, identities, reading, disabled, locate, onIdentities }: Props) {
+export function ReviewReferences({ readOnly, visible, span, empty, raw, identities, reading, disabled, locate, onIdentities }: Props) {
   const t = useUiText()
   const [opened, setOpened] = useState<string[]>([])
   const [checked, setChecked] = useState<string[]>([])
   const [deferred, setDeferred] = useState<string[]>([])
   const [preview, setPreview] = useState<{ target?: string; exclude?: boolean }>()
   const [feedback, setFeedback] = useState<{ items: SourceIdentity[]; lines: string[] }>()
+  if (!visible) return null
   const text = Array.from(raw)
   const valid = (ref: ReferenceEvidence) => !ref.needs_review && text.slice(ref.start, ref.end).join('') === ref.excerpt
   const mentions = reading?.mentions ?? []
@@ -122,7 +125,7 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
   }))
   return <>
     <strong>{t('全部指代')} · {rows.length}</strong>
-    <Space wrap>
+    {!readOnly && <Space wrap>
       <Button disabled={disabled || !selected.length} onClick={() => setPreview({})}>{t('确认已选位置')}</Button>
       <Button disabled={disabled || !selected.length} onClick={() => setPreview({ exclude: true })}>{t('排除已选指向')}</Button>
       <label>{t('批量指定指向')}
@@ -132,7 +135,7 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
           {candidates.filter(valid).map(item => <option key={item.id} value={item.id}>{identityLabel(item, candidates)}</option>)}
         </select>
       </label>
-    </Space>
+    </Space>}
     {preview && !!selected.length && <div role="group" aria-label={t('批量核对')}>
       {plan.filter(item => item.status !== '可处理').map(({ ref, status }) =>
         <p key={position(ref)}>{position(ref)} · {ref.excerpt} · {t(status)} · {t('保留原决定')}</p>)}
@@ -175,36 +178,38 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
             </div>)}
             <Space wrap>{(ref.evidence ?? []).map((citation, index) =>
               <Button key={index} disabled={!valid(citation)} onClick={() => locate(citation)}>{citation.excerpt}</Button>)}</Space>
-            <Checkbox disabled={disabled || stale}
-              checked={checked.includes(revision)} onChange={e => setChecked(e.target.checked
-                ? [...checked, revision] : checked.filter(id => id !== revision))}>{t('已核对此处')}</Checkbox>
-            <label>{t('仅此处指向')}
-              <select aria-label={t('仅此处指向')} value="" disabled={disabled || stale}
-                onChange={event => update([ref], { origin: '人工决定', certainty: '已确定',
-                  targets: [event.target.value], scope: '成员', concealed: false })}>
-                <option value="" disabled>{t('故事身份')}</option>
-                {candidates.filter(valid).map(item => <option key={item.id} value={item.id}
-                  disabled={ref.excluded?.includes(item.id)}>{identityLabel(item, candidates)}</option>)}
-              </select>
-            </label>
-            <ReferenceDecision identity={identity} reference={ref} identities={candidates.filter(valid)} disabled={disabled || stale}
-              update={change => update([ref], change)} />
-            <Input aria-label={t('补充解释')} disabled={disabled || stale} maxLength={1000} value={identity.references?.includes(ref) ? ref.reason ?? '' : ''}
-              onChange={event => update([ref], { origin: '人工决定', reason: event.target.value })} />
-            <Space wrap>
-              <Button aria-label={t('暂缓')} onClick={() => {
-                setChecked(checked.filter(id => id !== revision))
-                setDeferred([...deferred, revision])
-              }}>{t('暂缓')}</Button>
-              {identity.references?.includes(ref) && <Popconfirm title={t('解除此处保护')}
-                description={<>{identity.name} · {ref.excerpt} · {t(ref.origin ?? '人工决定')}
-                  <p>{t('仅移除此处的指向、排除和解释，保留身份及其他位置。')}</p></>}
-                okText={t('解除此处保护')} cancelText={t('取消')} disabled={disabled || stale}
-                onConfirm={() => onIdentities(identities.map(item => item === identity
-                  ? { ...item, references: item.references?.filter(other => other !== ref) } : item))}>
-                <Button disabled={disabled || stale}>{t('重新开放')}</Button>
-              </Popconfirm>}
-            </Space>
+            {!readOnly && <>
+              <Checkbox disabled={disabled || stale}
+                checked={checked.includes(revision)} onChange={e => setChecked(e.target.checked
+                  ? [...checked, revision] : checked.filter(id => id !== revision))}>{t('已核对此处')}</Checkbox>
+              <label>{t('仅此处指向')}
+                <select aria-label={t('仅此处指向')} value="" disabled={disabled || stale}
+                  onChange={event => update([ref], { origin: '人工决定', certainty: '已确定',
+                    targets: [event.target.value], scope: '成员', concealed: false })}>
+                  <option value="" disabled>{t('故事身份')}</option>
+                  {candidates.filter(valid).map(item => <option key={item.id} value={item.id}
+                    disabled={ref.excluded?.includes(item.id)}>{identityLabel(item, candidates)}</option>)}
+                </select>
+              </label>
+              <ReferenceDecision identity={identity} reference={ref} identities={candidates.filter(valid)} disabled={disabled || stale}
+                update={change => update([ref], change)} />
+              <Input aria-label={t('补充解释')} disabled={disabled || stale} maxLength={1000} value={identity.references?.includes(ref) ? ref.reason ?? '' : ''}
+                onChange={event => update([ref], { origin: '人工决定', reason: event.target.value })} />
+              <Space wrap>
+                <Button aria-label={t('暂缓')} onClick={() => {
+                  setChecked(checked.filter(id => id !== revision))
+                  setDeferred([...deferred, revision])
+                }}>{t('暂缓')}</Button>
+                {identity.references?.includes(ref) && <Popconfirm title={t('解除此处保护')}
+                  description={<>{identity.name} · {ref.excerpt} · {t(ref.origin ?? '人工决定')}
+                    <p>{t('仅移除此处的指向、排除和解释，保留身份及其他位置。')}</p></>}
+                  okText={t('解除此处保护')} cancelText={t('取消')} disabled={disabled || stale}
+                  onConfirm={() => onIdentities(identities.map(item => item === identity
+                    ? { ...item, references: item.references?.filter(other => other !== ref) } : item))}>
+                  <Button disabled={disabled || stale}>{t('重新开放')}</Button>
+                </Popconfirm>}
+              </Space>
+            </>}
           </>}
         </>}
       </section>)}

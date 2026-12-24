@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ChapterOutlineEdit } from './ChapterOutlineEdit';
 import type { ChapterRelationDecision } from './ChapterRelationDecision';
 import type { ChapterStatus } from './ChapterStatus';
 import type { DraftAnalysisReceipt } from './DraftAnalysisReceipt';
@@ -15,6 +16,7 @@ import type { SourceIdentity } from './SourceIdentity';
  */
 export type ChapterSave = {
     role_changes?: (RoleChanges | null);
+    outline_edit?: (ChapterOutlineEdit | null);
     relation_decisions?: (Array<ChapterRelationDecision> | null);
     identity_changes?: (Array<IdentityChange> | null);
     draft_analysis?: (DraftAnalysisReceipt | null);

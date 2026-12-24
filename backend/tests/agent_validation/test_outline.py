@@ -105,6 +105,16 @@ def test_draft_outline():
         assert result['identity_reading'] == reading
         assert result['events'] == facts['events']
         assert client.get(url + '/' + body['draft_id']).status_code == 404
+        creation = dict(id=body['draft_id'], project_id='project', title='登场', index=27, raw_text=raw,
+                        source_classifications=result['classifications'],
+                        draft_analysis=dict(task_id=body['previous_task_id'], draft_id=body['draft_id']),
+                        outline_edit=dict(original=result['outline'], summary='阿旧初次出现。', items=[]))
+        forged = dict(creation['outline_edit'], original=dict(result['outline'], events=[]))
+        assert client.post(url, json=dict(creation, outline_edit=forged)).status_code == 409
+        saved = client.post(url, json=creation)
+        assert saved.status_code == 201, saved.text
+        record, = client.get(url + '/' + body['draft_id'] + '/history').json()['data']
+        assert record['understanding']['outline'] == dict(summary='阿旧初次出现。', events=facts['events'], manual=True)
 
 
 def test_outline_cannot_skip_unresolved_turn():
