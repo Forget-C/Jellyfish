@@ -40,6 +40,7 @@ def test_diagnosis_and_delivery():
             if cap == 3:
                 stopped(run, '任务模型请求次数已达上限', 3)
                 assert not any(feedback(r, 'owner') for r in run.requests)
+                assert [item["request"] for item in run.result["result"]["budget"]["reading"]] == [2]
                 continue
             check_f637(run)
             assert feedback(run.requests[4], 'edit_event')['complete']
@@ -76,6 +77,10 @@ def test_scattered_selection():
         messages = run.requests[-1]['messages'][-5:]
         assert [json.loads(m['content'])['status'] for m in messages] == expected
         assert sorted(run.result['result']['budget']['search_results']) == sorted(expected)
+        reading = run.result["result"]["budget"]["reading"]
+        assert [item["status"] for item in reading] == expected
+        assert reading[0]["positions"] == [[5, 6], [19, 20]]
+        assert not any(item["new_text"] for item in reading)
 
 
 def test_compacted_reference_and_denied_offset():

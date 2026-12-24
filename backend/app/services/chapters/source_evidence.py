@@ -1,6 +1,9 @@
 """只在一次执行内还原逐字查证的短引用。"""
+import json
 from threading import Lock
 from secrets import token_urlsafe
+
+from langchain_core.messages import ToolMessage
 
 from app.services.directing.errors import DirectingOutputError
 
@@ -16,6 +19,43 @@ class Evidence:
         self.references = {}
         self.positions = {}
         self.lock = Lock()
+
+    def received(self, request, usage):
+        """仅在模型回包后核对本轮实发文字。新增范围不代表已解决语义疑问。"""
+        replies = []
+        for message in reversed(request):
+            if not isinstance(message, ToolMessage):
+                break
+            if message.name == 'search_source':
+                replies.append(('agent', json.loads(message.content)))
+            elif message.name == 'submit_events' and (material := json.loads(message.content).get('material')):
+                replies.append(('program', material['result']))
+        if not replies:
+            return
+        payload = json.loads(request[1].content)
+        base = payload.get('segment_start', 0)
+        visible = payload['raw_text']
+        reading = usage.setdefault('reading', [])
+        seen = {i for item in reading for a, b in item['new_text'] for i in range(a, b)}
+        for origin, result in reversed(replies):
+            positions, fresh = [], []
+            for row in result.get('matches', []):
+                start, end = row['start'], row['end']
+                positions.append([start, end])
+                if not row.get('context'):
+                    continue
+                left = next(a for a, b in self.spans if a <= start < end <= b)
+                first = max(left, start - 32)
+                for i, char in enumerate(row['context'], first):
+                    if i in seen or (0 <= i - base < len(visible) and visible[i - base] == char):
+                        continue
+                    seen.add(i)
+                    if fresh and fresh[-1][1] == i:
+                        fresh[-1][1] += 1
+                    else:
+                        fresh.append([i, i + 1])
+            reading.append(dict(origin=origin, request=usage['requests'], status=result.get('status'),
+                                positions=positions, new_text=fresh))
 
     def restore(self, result):
         """同一授权输入的已核实查证结果恢复原引用，供后续回读。"""

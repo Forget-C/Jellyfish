@@ -42,6 +42,8 @@ def test_program_search():
         assert result['applied'] and result['goal']['complete']
         assert_handover(basis, [LocatedEvent.model_validate(e) for e in run.after['understanding']['events']])
         assert len(run.requests) == 3
+        assert [item["origin"] for item in result["budget"]["reading"]] == ["agent", "program"]
+        assert not any(item["new_text"] for item in result["budget"]["reading"])
         assert result['budget']['task']['used']['tools'] == 4
     control = check_expanded('E')
     before = control.result['result']
