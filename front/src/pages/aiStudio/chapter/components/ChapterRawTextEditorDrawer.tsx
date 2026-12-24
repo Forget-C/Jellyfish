@@ -1136,9 +1136,13 @@ function ChapterEditor({
       setAnalysisId(data?.task_id)
       analysis.trackTaskData(data)
     } catch (error) {
-      message.error((options.scope === 'story_facts' || options.scope === 'outline') && error instanceof ApiError && error.status === 403
-        ? uiText('无权发起本次分析。仍可查看本机输入，保存需有编辑权限。')
-        : apiErrorMessage(error))
+      if (error instanceof ApiError && error.status === 403 && options.scope === 'outline') {
+        message.error(uiText('无权生成本章大纲。请联系项目管理员核对执行权限和所需故事资料的读取权限。'))
+      } else {
+        message.error(options.scope === 'story_facts' && error instanceof ApiError && error.status === 403
+          ? uiText('无权发起本次分析。仍可查看本机输入，保存需有编辑权限。')
+          : apiErrorMessage(error))
+      }
     } finally {
       setSubmittingAnalysis(false)
     }
