@@ -125,16 +125,20 @@ class DeriveLook(LookNotes, PrepareLook):
     images: list[DeriveImage] = Field(min_length=1)
 
 
-class CharacterLookRead(LookNotes):
-    """管理视图可包含准备中的套别，此时 images 为空。"""
-
-    derived_from: LookOrigin | None = None
-    tasks: list[LookTaskRead] = Field(default_factory=list)
+class LookRemoval(LookNotes):
+    """仅核对确认时的角色、套别、说明、参考和成员，不接收任务详情作为删除依据。"""
 
     id: str
     character_id: str
     name: str
     images: list[LookImageRead]
+
+
+class CharacterLookRead(LookRemoval):
+    """管理视图可包含准备中的套别，此时 images 为空。"""
+
+    derived_from: LookOrigin | None = None
+    tasks: list[LookTaskRead] = Field(default_factory=list)
 
 
 class LookUploadChoice(BaseModel):

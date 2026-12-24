@@ -120,8 +120,8 @@ class StudioEntitiesService:
             body=body,
         )
 
-    async def delete_entity(self, *, entity_type: str, entity_id: str) -> None:
-        await delete_entity_service(self._db, entity_type=entity_type, entity_id=entity_id)
+    async def delete_entity(self, *, entity_type: str, entity_id: str, review: str | None = None) -> None:
+        await delete_entity_service(self._db, entity_type=entity_type, entity_id=entity_id, review=review)
 
     async def list_entity_images(
         self,

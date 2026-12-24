@@ -97,7 +97,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   }
   const canDerive = !!derivation?.name.trim() && !!derivation.images.length && !selectionDisabled
   const dirty = derivation ? !!(derivation.target_character_id || derivation.name || derivation.images.length || derivation.references?.length || notes.some(([key]) => derivation[key]))
-    : borrow ? !!(borrow.choice || borrow.purpose.trim()) : preparation ? !!preparation.name.trim() : upload ? uploadDirty : Object.keys(requestBody).length > 0
+    : borrow ? !!(borrow.choice || borrow.purpose.trim() !== (borrow.replacing?.purpose ?? '')) : preparation ? !!preparation.name.trim() : upload ? uploadDirty : Object.keys(requestBody).length > 0
   useLayoutEffect(() => {
     onState({ dirty, busy: saving })
   }, [onState, dirty, saving])
@@ -197,9 +197,12 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     setSaving(true)
     setError('')
     try {
-      await StudioCharacterLooksService.borrowLookImage({
-        characterId, requestBody: { ...borrow.choice, purpose: borrow.purpose.trim() },
-      })
+      const requestBody = { ...borrow.choice, purpose: borrow.purpose.trim() }
+      if (borrow.replacing) {
+        await StudioCharacterLooksService.replaceBorrowedLookImage({ characterId, imageId: borrow.replacing.image_id, requestBody })
+      } else {
+        await StudioCharacterLooksService.borrowLookImage({ characterId, requestBody })
+      }
       leave()
       return true
     } catch (e) {
@@ -246,6 +249,23 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
       setError(apiErrorMessage(e))
     } finally {
       setSaving(false)
+    }
+  }
+  const [removal, setRemoval] = useState<CharacterLookRead>()
+  const removeLook = async () => {
+    if (!removal || removal.id !== selected?.id || saving || selectionDisabled) return
+    setSaving(true)
+    setError('')
+    try {
+      const { tasks: _tasks, derived_from: _origin, ...requestBody } = removal
+      await StudioCharacterLooksService.removeCharacterLook({ characterId, lookId: removal.id, requestBody })
+      setLooks(previous => previous?.filter(item => item.id !== removal.id))
+      setSelectedId('')
+    } catch (e) {
+      setError(apiErrorMessage(e))
+    } finally {
+      setSaving(false)
+      setRemoval(undefined)
     }
   }
   const changeImage = async (imageId: string, choice: 'primary' | 'view-default' | 'remove') => {
@@ -296,7 +316,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
       </Space> : borrow ? <Space>
         <Button autoInsertSpace={false} disabled={saving} onClick={() => requestLeave()}>{t('取消')}</Button>
         <Button type="primary" loading={saving} disabled={selectionDisabled || !borrow.choice || !borrow.purpose.trim()}
-          onClick={saveBorrow}>{t('确认借用')}</Button>
+          onClick={saveBorrow}>{t(borrow.replacing ? '确认替换' : '确认借用')}</Button>
       </Space> : preparation ? <Space>
         <Button disabled={saving} onClick={() => requestLeave()}>{t('取消新建')}</Button>
         <Button type="primary" disabled={!dirty} loading={saving} onClick={() => void prepare(true)}>{t('保存并配置生成')}</Button>
@@ -347,7 +367,8 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
       </div>} />}
       {error && <Alert type="error" message={error} />}
       {open && projectId && !derivation && !borrow && !draft && !upload && !preparation &&
-        <BorrowedImages key={characterId} characterId={characterId} disabled={saving || selectionDisabled} setSaving={setSaving} />}
+        <BorrowedImages key={characterId} characterId={characterId} disabled={saving || selectionDisabled} setSaving={setSaving}
+          onReplace={replacing => { setError(''); setBorrow({ replacing, purpose: replacing.purpose }) }} />}
       {derivation && selected ? <DeriveLookForm projectId={projectId} characterName={characterName} source={selected} value={derivation} onChange={setDerivation} disabled={saving} />
         : borrow && projectId ? <BorrowPicker projectId={projectId} characterId={characterId}
         draft={borrow} onChange={setBorrow} disabled={saving} /> : preparation ? <label>{t('新套名称')}<Input autoFocus disabled={saving} maxLength={255}
@@ -369,6 +390,14 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
           setUpload(undefined)
         }} /> : !looks ? !error && <Spin /> : !selected ? t('暂无定妆照') :
         <section className="mb-3">
+          <Popconfirm key={'remove-' + selected.id} disabled={saving || selectionDisabled}
+            title={<span className="break-all">{characterName} · {removal?.name ?? selected.name}</span>}
+            description={t('移除全套 {{count}} 张图片及套内参考，原件保留在项目文件中。', { count: (removal ?? selected).images.length })}
+            onOpenChange={visible => setRemoval(visible ? selected : undefined)}
+            okText={t('确认移除整套')} cancelText={t('取消')} cancelButtonProps={{ autoInsertSpace: false }}
+            okButtonProps={{ danger: true }} overlayStyle={{ maxWidth: 'min(320px, 90vw)' }} onConfirm={removeLook}>
+            <Button danger disabled={saving || selectionDisabled}>{t('移除整套')}</Button>
+          </Popconfirm>
           {selected.derived_from && <p className="break-all">
             {t('衍生自')} · {selected.derived_from.character_name} · {selected.derived_from.look_name} <small>{selected.derived_from.look_id}</small>
           </p>}
@@ -423,7 +452,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
                 <Popconfirm
                   title={<span className="break-all">{selected.name} · {t('{{label}}图片 {{value2}}', { label, value2: index + 1 })}</span>}
                   description={t(selected.images.length === 1
-                    ? '移除最后一张图片后，这套造型将不可用。原件保留在项目文件中。'
+                    ? '移除最后一张图片后，这套造型将不可用，套内参考将解除。原件保留在项目文件中。'
                     : '仅从本套移除，缺失的默认图在同一视角内补选。原件保留在项目文件中。')}
                   okText={t('确认移除')} cancelText={t('取消')} cancelButtonProps={{ autoInsertSpace: false }}
                   okButtonProps={{ danger: true }} overlayStyle={{ maxWidth: 'min(320px, 90vw)' }}
