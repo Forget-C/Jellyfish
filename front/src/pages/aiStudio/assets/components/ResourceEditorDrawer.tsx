@@ -686,7 +686,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const detailFields = (kind === 'character' ? <CharacterFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} name={name} onName={setName} description={description} onDescription={setDescription} disabled={busy || generating || analysisBusy || loadFailed} styles={<>
     {!assetId && !resource && projectId && <DefaultActor projectId={projectId} actorId={draftActor}
       disabled={busy || generating || loadFailed} onSaved={setDraftActor} />}
-    {resource?.project_id && (!assetId || resource.id === assetId) && <DefaultActor characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
+    {resource?.project_id && (!assetId || resource.id === assetId) && <DefaultActor key={resource.id} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
       disabled={busy || loadFailed} onSaved={actorId => {
         const next = { ...resource, default_actor_id: actorId }
         setResource(next)

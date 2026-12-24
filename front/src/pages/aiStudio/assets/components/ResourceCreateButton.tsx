@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Alert, Button, ConfigProvider, Image, Input, Popover, Select, Tag, Upload, message, type UploadFile } from 'antd'
 import { FileAddOutlined, ImportOutlined, InboxOutlined, UploadOutlined } from '@ant-design/icons'
 import { StudioEntitiesService, StudioFilesService, type ImageSourceRequest } from '../../../../services/generated'
-import { ResourceSelectionDrawer } from './ResourceSelectionDrawer'
+import { ResourceSelectionDrawer, type CastingTarget } from './ResourceSelectionDrawer'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
 import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
 import { useWorkspaceDraft, useWorkspaceDraftStatus } from '../../directing/WorkspaceDrafts'
@@ -118,9 +118,10 @@ export function ResourceImageSourceDrawer({ kind, projectId, onClose, onCreated,
   </>
 }
 
-function LibraryImportDrawer({ kind, projectId, onClose, onCreated }: { kind: ResourceKind; projectId: string; onClose: () => void; onCreated: (id: string) => void | Promise<unknown> }) {
+export function LibraryImportDrawer({ kind, projectId, onClose, onCreated, casting }: { casting?: CastingTarget; kind: ResourceKind; projectId: string; onClose: () => void; onCreated: (id: string) => void | Promise<unknown> }) {
+  const t = useUiText()
   const importedId = useRef<string>()
-  return <ResourceSelectionDrawer mode="import" kind={kind} projectId={projectId} onClose={onClose} onConfirm={async (choice, name, requestId) => {
+  return <ResourceSelectionDrawer mode="import" casting={casting} kind={kind} projectId={projectId} onClose={onClose} onConfirm={async (choice, name, requestId) => {
     try {
       if (!importedId.current) {
         await StudioEntitiesService.createImageSourceEntityApiV1StudioEntitiesEntityTypeImageSourcePost({ entityType: kind,
@@ -129,6 +130,12 @@ function LibraryImportDrawer({ kind, projectId, onClose, onCreated }: { kind: Re
       }
       await onCreated(importedId.current)
       return { complete: true, created: true }
-    } catch (cause) { return { complete: false, created: !!importedId.current, error: (importedId.current ? '资源已创建，列表刷新失败；重试不会重复创建。' : '') + apiErrorMessage(cause) } }
+    } catch (cause) {
+      const created = !!importedId.current
+      const prefix = !created ? '' : casting
+        ? t('已导入项目演员「{{name}}」，指定尚未确认。', { name })
+        : t('资源已创建，列表刷新失败；重试不会重复创建。')
+      return { complete: false, created, error: prefix + t(apiErrorMessage(cause)) }
+    }
   }} />
 }
