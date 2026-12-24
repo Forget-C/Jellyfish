@@ -34,7 +34,7 @@
 .asset-generation-references > .resource-editor-fields > .ant-space:not(:first-child) { border:1px solid #e5eaf0; border-radius:8px; padding:8px; }
 .asset-generation-dialog:has(.resource-reference-page) .ant-modal-body { flex-direction:column; gap:12px; }
 .asset-generation-dialog:has(.resource-reference-page) .ant-modal-body > .ant-alert { flex:none; }
-.asset-reference-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; }
+.asset-reference-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; }
 .asset-reference-heading h3 { margin:0; }
 .asset-reference-row { display:flex; align-items:flex-start; gap:12px; min-width:0; }
 .asset-reference-add.ant-btn { flex:none; width:88px; height:88px; border-style:dashed; font-size:24px; }

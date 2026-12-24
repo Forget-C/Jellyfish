@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { PlusOutlined, ReloadOutlined, CloseOutlined } from '@ant-design/icons'
 import { Link } from 'react-router-dom'
 import type { InputRef } from 'antd'
-import { Alert, Button, Collapse, Input, Image, Checkbox, Tag, Space, Tabs, Modal, Select, Dropdown, Tooltip } from 'antd'
+import { Alert, Button, Collapse, Input, Image, Checkbox, Tag, Space, Tabs, Modal, Select, Dropdown, Tooltip, message } from 'antd'
 import { LlmService, FilmService, StudioProjectsService, StudioEntitiesService, StudioGenerationPromptsService, type AssetViewAngle, type DraftAssetPromptRenderBody, type RenderedPromptSnapshot, type AssetPromptReference, type AssetImagePromptRenderBody, type TaskOutputHistoryRead } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { ProjectVisualStyleAndStyleFields } from '../../project/ProjectVisualStyleAndStyleFields'
@@ -512,6 +512,28 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     }
     return () => { active = false }
   }, [currentReferences])
+  // 保存确切参考时只提交图片，不连带保存角色设定草稿或本次生成参数。
+  const saveReferences = async (items: AssetPromptReference[]) => {
+    if (!resource || lock.current) return
+    const epoch = loadEpoch.current
+    lock.current = true
+    setBusy(true)
+    try {
+      const response = await StudioEntitiesApi.update(kind, resource.id, { references: items })
+      if (epoch !== loadEpoch.current) return
+      if (!response.data) throw new Error(uiText("对象保存失败"))
+      const saved = response.data as Resource
+      setResource(saved)
+      savedResource.current = saved
+      setReferences(items)
+      setBaseline(previous => JSON.stringify({ ...JSON.parse(previous), references: items }))
+      void message.success(uiText("长期参考已保存"))
+    } catch (cause) {
+      if (epoch === loadEpoch.current) void message.error(apiErrorMessage(cause))
+    } finally {
+      if (epoch === loadEpoch.current) { lock.current = false; setBusy(false) }
+    }
+  }
   const referenceSection = (temporary = false) => {
     const current = temporary ? editingGeneration.references ?? references : references
     const purposeLabel = (value: 'subject' | 'costume' | 'prop') =>
@@ -519,10 +541,16 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     if (temporary) {
       const disabled = busy || generating || analysisBusy || loadFailed
       const defaults = defaultReferences()
-      const referenceKeys = (items: AssetPromptReference[]) => items.map(item => `${item.file_id}:${item.role}:${item.view_angle ?? ''}`).sort().join('|')
-      const resetDisabled = referenceKeys(current) === referenceKeys(defaults)
+      const resetDisabled = JSON.stringify(current) === JSON.stringify(defaults)
       return <>
-        <div className="asset-reference-heading"><h3>{uiText("本次参考 ·")} {current.length} {uiText("张")}</h3><Tooltip title={uiText("恢复默认参考")}><Button type="text" aria-label={uiText("重置")} icon={<ReloadOutlined />} disabled={disabled || resetDisabled} onClick={() => setEditingGeneration(value => ({ ...value, references: defaults }))}>{uiText("重置")}</Button></Tooltip></div>
+        <div className="asset-reference-heading">
+          <h3>{uiText("本次参考 ·")} {current.length} {uiText("张")}</h3>
+          <Space wrap>
+            {fullDetail && kind === 'character' && resource && !imageBased &&
+              <Button disabled={disabled || resetDisabled} onClick={() => void saveReferences(current)}>{uiText("保存长期参考")}</Button>}
+            <Tooltip title={uiText("恢复默认参考")}><Button type="text" aria-label={uiText("重置")} icon={<ReloadOutlined />} disabled={disabled || resetDisabled} onClick={() => setEditingGeneration(value => ({ ...value, references: defaults }))}>{uiText("重置")}</Button></Tooltip>
+          </Space>
+        </div>
         <div className="asset-reference-row">
           <Dropdown trigger={['click']} menu={{ items: (['subject', ...(kind === 'character' ? ['costume', 'prop'] : [])] as ('subject' | 'costume' | 'prop')[]).map(value => ({ key: value, label: purposeLabel(value) })), onClick: ({ key }) => { setPurpose(key as 'subject' | 'costume' | 'prop'); setPickerReturn('generation'); setPage('references') } }}><Button className="asset-reference-add" aria-label={uiText("添加参考图片")} icon={<PlusOutlined />} disabled={disabled} /></Dropdown>
           <div className="asset-reference-strip">{!current.length && <span className="asset-reference-empty">{uiText("添加参考图片")}</span>}{current.map((reference, index) => {
