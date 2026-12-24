@@ -13,9 +13,9 @@ from .test_admission import execute
 
 
 @contextmanager
-def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparisons=None):
+def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparisons=None, passages=None):
     # 空列表表示经公开编辑准备人工身份，不再追加自动身份。
-    replies = [(json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop')]
+    replies = [(json.dumps(dict(classifications=[dict(excerpt=text, category='剧情正文') for text in passages or [raw]])), 'stop')]
     if identities is None:
         identities = [dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]
     if identities:

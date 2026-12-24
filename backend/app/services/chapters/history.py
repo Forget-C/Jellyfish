@@ -696,7 +696,8 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
         chapter.understanding = summarize(chapter.understanding, chapter.raw_text)
     # 列表与检索共用原摘要列。正式大纲移除后不沿用其概述。
     if outline := (chapter.understanding or {}).get('outline'):
-        chapter.summary = outline['summary']
+        # 只看概述自身的依据，附属线索单独待核对。
+        chapter.summary = '' if outline.get('needs_review') else outline['summary']
     elif (previous.understanding or {}).get('outline'):
         chapter.summary = ''
     await flush_and_refresh(db, chapter)
@@ -823,7 +824,7 @@ async def create(db, body, readable_project=None):
     apply_outline_edit(values)
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
     if outline := (values["understanding"] or {}).get("outline"):
-        values["summary"] = outline["summary"]
+        values["summary"] = "" if outline.get("needs_review") else outline["summary"]
     try:
         obj = await create_and_refresh(db, Chapter(**values, draft_instance_id=uuid4().hex))
     except IntegrityError as exc:
