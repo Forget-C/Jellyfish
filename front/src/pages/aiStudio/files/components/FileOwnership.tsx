@@ -1,3 +1,4 @@
+import { FileFixedLocations } from './FileFixedLocations'
 import { FileAssetLocations } from './FileAssetLocations'
 import { FileCanvasLocations } from './FileCanvasLocations'
 import { FileJoin } from './FileJoin'
@@ -27,6 +28,7 @@ export function FileOwnership({ fileId, allowJoin }: { fileId: string; allowJoin
       : uiText("使用情况未核清")}</p>
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />
+    <FileFixedLocations detail={detail} />
     <FileTaskLocations key={fileId} detail={detail} />
     {allowJoin && <FileJoin file={detail} onJoined={(id, name) => setDetail({ ...detail, projects: { ...detail.projects, [id]: name } })} />}
   </div>

@@ -21,7 +21,7 @@ from app.schemas.studio import FileDetailRead, FileRead, FileUpdate, FileUsageRe
 from app.services.generation_canvas.files import canvas_locations
 from app.services.studio.file_access import require_file_project
 from app.services.studio.file_join import check_file_join, file_join_targets, join_file_project
-from app.services.studio.file_locations import asset_locations
+from app.services.studio.file_locations import asset_locations, fixed_locations
 from app.services.studio.file_metadata import file_ownership_summary
 from app.services.studio.files import build_file_service
 from app.services.task_queries import TaskQueries
@@ -201,8 +201,12 @@ async def get_file_detail(
     projects, usage_count = await file_ownership_summary(db, view.id, usages, tasks)
     canvases = await canvas_locations(db, view.id, projects)
     assets = await asset_locations(db, view.id)
+    fixed, unverified = await fixed_locations(db, view.id, usages)
+    if canvases is None or canvases or assets or fixed or unverified:
+        usage_count = None
     return success_response(FileDetailRead(
-        projects=projects, usage_count=usage_count if canvases == [] and not assets else None,
+        fixed_locations=fixed, unverified_directing_usages=unverified,
+        projects=projects, usage_count=usage_count,
         canvas_locations=canvases,
         task_locations=tasks, generation_task_id=generation_task_id,
         asset_locations=assets,
