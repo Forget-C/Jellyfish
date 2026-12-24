@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { FileAssetLocation } from './FileAssetLocation';
 import type { FileTypeEnum } from './FileTypeEnum';
 import type { FileUsageRead } from './FileUsageRead';
 /**
@@ -37,6 +38,7 @@ export type FileDetailRead = {
      * 可见项目归属，按项目 ID 映射名称
      */
     projects?: Record<string, string>;
+    asset_locations?: Array<FileAssetLocation>;
     /**
      * 已核清的实际使用处数，未知或受限时为空
      */
