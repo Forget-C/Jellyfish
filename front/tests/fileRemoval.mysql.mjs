@@ -30,6 +30,47 @@ async function upload(name) {
   return data(await admin.post(files + '/upload', { multipart: { project_id: a, file } }))
 }
 const browser = await chromium.launch()
+async function retryRefresh(more) {
+  const page = await browser.newPage({ locale: 'zh-CN', extraHTTPHeaders: headers, viewport: { width: 900, height: 600 } })
+  page.setDefaultTimeout(15000)
+  await page.addInitScript(url => { window.__ENV = { BACKEND_URL: url } }, baseURL)
+  await grant('operate', 'none')
+  // 同秒上传按文件 ID 再排序，取首屏的实际项目文件。
+  const stale = more
+    ? (await data(await member.get(files + '?project_id=' + a + '&order=updated_at&is_desc=true&page_size=24')))
+      .items.find(item => item.name.startsWith(run + '-page-'))
+    : await upload('-stale')
+  console.log('refresh', more, stale.id)
+  await page.goto(web + '/projects/' + a + '?tab=files')
+  const preview = page.getByRole('button', { name: '预览' + stale.name })
+  await preview.waitFor()
+  assert.equal(await page.getByRole('button', { name: '加载更多' }).count(), Number(more))
+  await data(await admin.delete(files + '/' + stale.id + '/projects/' + a + '?request_id=' + randomUUID()))
+  const offline = page.waitForResponse(response => response.url() === baseURL + files + '/' + stale.id && response.status() === 404)
+    .then(() => page.context().setOffline(true))
+  await preview.click()
+  await offline
+  await page.getByText('文件不可用或不属于当前项目').waitFor()
+  await page.keyboard.press('Escape')
+  const retry = page.getByRole('button', { name: '重试读取文件' })
+  await retry.waitFor()
+  await page.context().setOffline(false)
+  const fresh = await upload('-fresh-' + more)
+  const refreshed = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return response.request().method() === 'GET' && url.pathname === files && url.searchParams.get('project_id') === a
+  })
+  await retry.click()
+  const response = await refreshed
+  assert.equal(new URL(response.url()).searchParams.get('page'), '1')
+  assert.ok((await data(response)).items.some(item => item.id === fresh.id))
+  await retry.waitFor({ state: 'hidden' })
+  // 点击底部重试后回到虚拟列表顶部，核对更新后的首屏。
+  await page.locator('.project-files-virtual').evaluate(grid => grid.closest('.app-workspace-scroll').scrollTo(0, 0))
+  await page.getByRole('button', { name: '预览' + fresh.name }).waitFor()
+  assert.equal(await preview.count(), 0)
+  await page.close()
+}
 async function removeLast(file) {
   const page = await browser.newPage({ locale: 'zh-CN', extraHTTPHeaders: headers })
   page.setDefaultTimeout(15000)
@@ -39,6 +80,12 @@ async function removeLast(file) {
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: '从项目移除' }).click()
   await dialog.getByText(/可能失去/).waitFor()
+  const cancel = dialog.getByRole('button', { name: /^取\s*消$/ })
+  assert.ok(await cancel.evaluate(button => button === document.activeElement))
+  await cancel.press('Enter')
+  const trigger = dialog.getByRole('button', { name: '从项目移除' })
+  await dialog.locator('button:focus').filter({ hasText: '从项目移除' }).waitFor()
+  await trigger.press('Enter')
   await dialog.getByRole('button', { name: '确认移除' }).click()
   await dialog.waitFor({ state: 'hidden' })
   await page.reload()
@@ -170,6 +217,9 @@ try {
   await dialog.getByText(new RegExp('scene-' + b)).waitFor()
   assert.equal(await start.count(), 0)
   assert.deepEqual(await (await member.get(path + '/download')).body(), buffer)
+  await retryRefresh(false)
+  for (let i = 0; i < 24; i++) await upload('-page-' + i)
+  await retryRefresh(true)
 } finally {
   await browser.close()
   await member.dispose()

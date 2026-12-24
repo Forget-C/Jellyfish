@@ -24,7 +24,7 @@ from app.schemas.studio.files import FilePositions, FileProjectResult
 from app.services.studio.file_access import require_file_project
 from app.services.studio.file_join import file_join_targets, join_file_project, remove_file_project
 from app.services.studio.file_receipts import file_project_result
-from app.services.studio.file_legacy import confirm_legacy_usage, release_retention
+from app.services.studio.file_legacy import reject_system_origin, release_retention, update_file_metadata
 from app.services.studio.file_locations import file_usage_detail, request_file_deletion
 from app.services.studio.file_listing import FileRanges, list_file_usage
 from app.services.studio.file_positions import file_positions, position_file_ids
@@ -89,17 +89,6 @@ async def list_file_positions(
     return success_response(await file_positions(db, project_id))
 
 
-def _reject_system_origin(usage_kind: str | None, source_ref: str | None) -> None:
-    """项目生成归属和画布处理来源只能由实际保存流程登记。"""
-    kind = (usage_kind or '').strip().casefold()
-    if kind == 'generated':
-        raise HTTPException(status_code=422, detail='生成文件归属由系统记录')
-    parts = (source_ref or '').split(':', 2)
-    if (kind == 'generation_upload' and len(parts) == 3
-            and parts[1].casefold() in {'media', 'processor', 'frame'}):
-        raise HTTPException(status_code=422, detail='画布媒体来源由系统记录')
-
-
 @router.post(
     "/upload",
     response_model=ApiResponse[FileRead],
@@ -116,7 +105,7 @@ async def upload_file_api(
     usage_kind: str | None = Form(None, description="与 project_id 同时提供时写入 file_usages"),
     source_ref: str | None = Form(None),
 ) -> ApiResponse[FileRead]:
-    _reject_system_origin(usage_kind, source_ref)
+    reject_system_origin(usage_kind, source_ref)
     await require_file_project(db, project_id, "create", chapter_id)
     try:
         view = await build_file_service(db).upload_file(FileUpload(
@@ -241,12 +230,8 @@ async def update_file_meta(
     if changes and not db.access.principal.membership.is_tenant_admin:
         raise HTTPException(403, "仅租户管理员可修改文件信息")
     usage = FileUsageUpdate(**body.usage.model_dump()) if body.usage is not None else None
-    if usage:
-        _reject_system_origin(usage.usage_kind, usage.source_ref)
-        if not await confirm_legacy_usage(db, file_id, usage, changes, request_id):
-            changes, usage = {}, None
     try:
-        view = await build_file_service(db).update_file(file_id, changes, usage=usage)
+        view = await update_file_metadata(db, file_id, changes, usage, request_id)
     except FileNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except FileDeleted as error:

@@ -10,13 +10,14 @@ from app.core.contracts.file_service import FileConflict, FileUsageRecord, FileV
 from app.models.directing import CutFrame, CutTakeReference, DirectingRevision, ProjectStyleRecord, Sequence, Take
 from app.models.studio_file_usages import FileProjectReceipt
 from app.models.task import TaskInput, TaskOutput
-from app.models.studio import Chapter, FileItem, Project
+from app.models.studio import Chapter, FileItem, FileUsage, Project
 
 from app.schemas.studio.files import FileAssetLocation, FileDetailRead, FileFixedLocation, FileUsageRead
 from app.services.generation_canvas.files import canvas_locations
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.studio.file_receipts import known_upload_ids
-from app.services.studio.file_usages import verified_canvas_usage
+from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_USAGE, mcp_upload_origin
+from app.services.studio.file_usages import ordinary_ownership, verified_canvas_usage
 from app.services.task_queries import TaskQueries
 from app.services.studio.entity_specs import entity_spec
 from app.services.studio.project_access import allows_project, readable_projects, require_project
@@ -161,7 +162,7 @@ def _visible_registrations(usages, admin, unverified):
     """受限用户的业务位置只由各领域授权返回，避免从原始登记反查私人任务和卡片。"""
     result = []
     for row in usages:
-        if admin or row.usage_kind == "upload" or (row.usage_kind in {"generated", "generation_upload"} and not row.source_ref):
+        if admin or ordinary_ownership(row):
             result.append(FileUsageRead.model_validate(row))
         elif row.id in unverified:
             result.append(FileUsageRead.model_validate(row).model_copy(update={"source_ref": ""}))
@@ -193,10 +194,11 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
     projects = dict((await db.execute(
         select(Project.id, Project.name).where(Project.id.in_(ids)).order_by(Project.id),
     )).all()) if ids else {}
-    canvases = (await canvas_locations(db, {view.id: set(projects)}))[view.id]
+    locations, incomplete = await canvas_locations(db, {view.id: set(projects)})
+    canvases = locations[view.id]
     assets = await asset_locations(db, view.id)
     fixed, unverified = await fixed_locations(db, view.id, usages)
-    count = len(assets) + len(fixed) + len(canvases or []) + sum(task.state != "history" for task in tasks)
+    count = len(assets) + len(fixed) + len(canvases) + sum(task.state != "history" for task in tasks)
     admin = db.access.principal.membership.is_tenant_admin
     measurements = await file_measurements(db, {view.id: generation_task_id})
     detail = FileDetailRead(
@@ -204,14 +206,18 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
         **asdict(view), usages=_visible_registrations(usages, admin, unverified),
         fixed_locations=fixed, unverified_directing_usages=unverified, projects=projects,
         removal_project_ids=[pid for pid in projects if not view.deleted and await allows_project(db, pid, "delete")],
-        canvas_locations=canvases, task_locations=tasks, generation_task_id=generation_task_id,
+        canvas_locations=canvases if canvases or view.id not in incomplete else None,
+        task_locations=tasks, generation_task_id=generation_task_id,
         asset_locations=assets, visible_usage_count=count,
     )
-    complete = admin and ids == projects.keys() and canvases is not None and not unverified and not view.deleted
+    complete = admin and ids == projects.keys() and view.id not in incomplete and not unverified and not view.deleted
     if complete and await _verified_dependencies(db, detail, usages):
         detail.usage_count = count
     detail.usage_status = usage_status(bool(count), detail.usage_count is not None, tasks)
-    detail.can_request_deletion = admin and not usages and detail.usage_status == "unused"
+    detail.can_request_deletion = (
+        admin and detail.usage_status == "unused"
+        and all(row.usage_kind == CANVAS_MCP_UPLOAD_USAGE for row in usages)
+    )
     if admin and detail.usage_status == "unused" and len(projects) == 1:
         project_id = next(iter(projects))
         if project_id in detail.removal_project_ids and await _ordinary_upload(db, view.id, project_id, usages):
@@ -278,6 +284,13 @@ async def verified_registrations(db, canvases, fixed, usages):
         for location in canvases if location.kind == "current_output"
     )
     for row in usages:
+        if row.usage_kind == CANVAS_MCP_UPLOAD_USAGE:
+            origin = select(FileUsage.id).join(FileItem, FileItem.id == FileUsage.file_id).where(
+                FileUsage.id == row.id, FileUsage.file_id == row.file_id, mcp_upload_origin(FileUsage.source_ref),
+            )
+            if await db.scalar(origin) is None:
+                return False
+            continue
         if row.project_id and not row.source_ref and row.usage_kind in {"upload", "generated", "generation_upload"}:
             continue
         if row.usage_kind in {"directing_take", "directing_reference"} and fixed:

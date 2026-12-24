@@ -1,3 +1,4 @@
+import { WorkbenchButton } from '../../../../components/workbench/WorkbenchButton'
 import { useFileConfirmation } from './useFileConfirmation'
 import { useEffect, useState } from 'react'
 import { Alert, Button } from 'antd'
@@ -44,6 +45,12 @@ export function FileJoin({ file, projectId, disabled, onJoined }: {
       setStatus(committed ? 'confirmed' : 'error')
     }
   }
+  const action = {
+    loading: saving,
+    disabled: disabled || status === 'confirmed',
+    onClick: join,
+    children: uiText("确认加入项目"),
+  }
   return <div className="file-join">
     {!projectId && <select aria-label={uiText("目标项目")} value={target} disabled={saving}
       onChange={event => { setTarget(event.target.value); setStatus('idle') }}>
@@ -59,7 +66,7 @@ export function FileJoin({ file, projectId, disabled, onJoined }: {
         {status === 'confirmed' && <Alert type="warning" message={uiText("加入请求已完成，详情刷新失败，请重新打开文件核对。")} />}
         {status === 'reversed' && <Alert type="warning" message={uiText("原请求已完成，当前已不在该项目中。")} />}
         {status === 'error' && <Alert type="error" message={uiText("加入失败，请核对文件和项目权限后重试")} />}
-        <Button type="primary" loading={saving} disabled={disabled || status === 'confirmed'} onClick={join}>{uiText("确认加入项目")}</Button>
+        {projectId ? <WorkbenchButton variant="primary" {...action} /> : <Button type="primary" {...action} />}
       </>)}
   </div>
 }

@@ -137,7 +137,7 @@ async def list_canvas_files(db: AsyncSession, project_id: str, canvas_id: str, *
                                                 max_page=max(1, (len(filtered) + page_size - 1) // page_size)))
 
 
-async def canvas_locations(db, scopes: dict[str, set[str]]) -> dict[str, list[FileCanvasLocation] | None]:
+async def canvas_locations(db, scopes: dict[str, set[str]]) -> tuple[dict[str, list[FileCanvasLocation]], set[str]]:
     """只在已获准的范围内重算卡片用途。旧文档无法核实时保留未知状态。"""
     projects = defaultdict(set)
     for file_id, scope in scopes.items():
@@ -148,10 +148,11 @@ async def canvas_locations(db, scopes: dict[str, set[str]]) -> dict[str, list[Fi
         and_(GenerationCanvas.kind == 'free', GenerationCanvas.project_id.is_(None), *free_canvas_scope(db)),
     )).order_by(GenerationCanvas.id)
     locations = {key: [] for key in scopes}
+    incomplete = set()
     for canvas in await db.scalars(query):
-        source = canvas.document.get('fixed_source') or {}
+        source = canvas.document.get('fixed_source') if isinstance(canvas.document, dict) else None
         chapter = None
-        if canvas.project_id and source.get('chapter_id'):
+        if canvas.project_id and isinstance(source, dict) and source.get('chapter_id'):
             chapter = await db.get(Chapter, source['chapter_id'])
             if not chapter or chapter.project_id != canvas.project_id or not await allows_chapter(db, chapter, 'read'):
                 continue
@@ -159,13 +160,10 @@ async def canvas_locations(db, scopes: dict[str, set[str]]) -> dict[str, list[Fi
         try:
             usage = await current_file_usage(db, canvas, ids)
         except (HTTPException, ValidationError):
-            for key in ids:
-                locations[key] = None
+            incomplete.update(ids)
             continue
         cards = {card['id']: card for card in canvas.document['cards']}
         for file_id, uses in usage.items():
-            if locations[file_id] is None:
-                continue
             for card_id, reasons in uses.items():
                 for reason in sorted(reasons):
                     locations[file_id].append(FileCanvasLocation(
@@ -174,4 +172,4 @@ async def canvas_locations(db, scopes: dict[str, set[str]]) -> dict[str, list[Fi
                         canvas_name=canvas.document['name'], card_id=card_id,
                         card_name=_source_view(canvas, card_id, cards).name, kind=reason,
                     ))
-    return locations
+    return locations, incomplete
