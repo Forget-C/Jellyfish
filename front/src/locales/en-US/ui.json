@@ -4270,6 +4270,7 @@
   "未采用前镜画面": "Previous shot frame not adopted",
   "未采用前镜画面，直接生成可能出现画面不连续": "Without a frame from the previous shot, the generated image may be discontinuous",
   "本图已保存的生成参数": "Saved generation settings for this image",
+  "重试此角度": "Retry this angle",
   "生成记录": "Generation record",
   "本图生成记录": "Generation records for this image",
   "本地内容的固定原文与服务器不同，请先核对后使用服务器内容": "The local snapshot uses different source text. Review it before using the server version.",
