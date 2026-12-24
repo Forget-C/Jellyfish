@@ -26,6 +26,7 @@ try {
   await button(role.name).click()
   await page.getByRole('heading', { name: '档案照' }).waitFor()
   await page.getByText('暂无档案照，请补充图片').waitFor()
+  await button('展开角色设定').click({ trial: true })
   assert.equal(await page.getByLabel('角色设定', { exact: true }).isEnabled(), true)
   await request(controls, { media_hold: true })
   await button('生成图片').click()
