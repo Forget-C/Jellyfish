@@ -106,7 +106,8 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
       setDraft(undefined)
       return true
     } catch (e) {
-      setError(apiErrorMessage(e))
+      const message = apiErrorMessage(e)
+      setError(message === '参考图片不属于所选对象' ? t('参考图片已失效，请移除或重新选择') : message)
       return false
     } finally {
       setSaving(false)

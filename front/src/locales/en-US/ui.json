@@ -4063,6 +4063,7 @@
   "档案照生成中，请等待": "Generating profile photos. Please wait.",
   "部分档案照不可用": "Some profile photos are unavailable.",
   "档案照不可用，请重新选择图片": "Profile photo unavailable. Select another image.",
+  "参考图片已失效，请移除或重新选择": "The reference image is no longer available. Remove it or select it again.",
   "档案照": "Profile photos",
   "暂无档案照，请补充图片": "No profile photos yet. Add a photo.",
   "暂无图片，生成后在这里预览": "Generated images will appear here",
