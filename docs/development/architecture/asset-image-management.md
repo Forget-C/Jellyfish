@@ -16,11 +16,15 @@
 
 按 [ADR 0070](../adr/0070-project-character-look-photos.md)，角色原有图片集合为档案照，入库只取其中的有效图片。项目角色详情的「定妆照」入口另行管理具体造型。选择默认演员、上传定妆照和维护档案照互不代替。
 
+`PUT /studio/entities/character/{character_id}/looks/{look_id}/images/{image_id}/actor` 为具体图片补记实际演员。服务端核实该角色、套别、图片与项目演员后，保存演员编号、当时姓名和档案来源。列表返回各成员自己的 `actual_actor`，未知时为空。相同人选重试保留原记录，不同人选不能覆盖。记录仅供追溯，不随改名或默认选角变化，也不授予当前演员档案的访问权。
+
 `GET /studio/entities/character/{character_id}/looks` 按角色归属读取有有效图片的套别。`POST` 同路径接收套名、视角、图片和请求标识。服务器校验图片内容并锁定角色，在同一事务创建套别、首图及项目文件使用。首图同时为套内主图和该视角默认图。相同角色和请求标识下重试须保持名称、视角及上传内容一致。
 
 多图建套和补图先逐张 `POST /studio/entities/character/{character_id}/looks/uploads`。每张有效上传返回独立回执，只能由当前用户在原角色下确认。失败项可以单独重试或移除。未确认的文件沿用项目上传保留规则，取消不会建立图片成员。
 
 在同一角色的 `looks` 路径下，`POST /confirm-uploads` 按确认的回执与视角列表建套。列表首图为主图，各视角第一张为该视角默认图。`POST /{look_id}/uploads` 对指定套别补图，只填补缺少的视角默认图。确认时核对实际文件和项目归属，整批在同一事务生效，重复确认不会新增成员。
+
+`PUT /{look_id}/images/{image_id}/selection/{choice}` 在角色写锁内核对所属套别、成员和文件。`primary` 只切换套内主图，`view-default` 只切换成员实际视角的默认图。预览不发起选择。角色设定有未保存修改时，先处理修改再调整选图。
 
 `PATCH /studio/entities/character/{character_id}/looks/{look_id}` 只修改该角色所属套别提交的文字字段。套名不可清空。造型说明、妆发、服装、道具与配饰、其他要求可分别用 `null` 或空白清空。说明不建立资产引用，不改写图片来源、首图选择或原建套请求。角色详情按套别标识切换同次列表读取的图片和说明。
 

@@ -8,8 +8,10 @@ from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
 from app.models.types import AssetViewAngle
 from app.schemas.common import ApiResponse, success_response
-from app.schemas.studio.character_looks import CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookUploadBatch
-from app.services.studio.character_looks import create_look, list_looks, select_look_image, update_look
+from app.schemas.studio.character_looks import (
+    CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookActorChoice, LookImageRead, LookUploadBatch,
+)
+from app.services.studio.character_looks import create_look, list_looks, record_look_actor, select_look_image, update_look
 from app.services.studio.look_uploads import append_uploads, confirm_uploads, stage_upload
 
 router = APIRouter(prefix="/character/{character_id}/looks")
@@ -73,3 +75,12 @@ async def choose_image(
 ) -> ApiResponse[CharacterLookRead]:
     """设置套内主图或该成员实际视角的默认图。"""
     return success_response(await select_look_image(db, character_id, look_id, image_id, choice))
+
+
+@router.put("/{look_id}/images/{image_id}/actor", operation_id="record_character_look_actor")
+async def record_actor(
+    character_id: str, look_id: str, image_id: str, choice: LookActorChoice,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[LookImageRead]:
+    """为指定定妆照成员补记实际使用的项目演员。"""
+    return success_response(await record_look_actor(db, character_id, look_id, image_id, choice.actor_id))

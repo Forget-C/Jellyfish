@@ -1,4 +1,4 @@
-import { rename } from "node:fs/promises"
+import { rename } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -97,6 +97,63 @@ try {
   await front.press('Enter')
   await row(second).getByText('视角默认').waitFor()
   await check(third, second)
+  // 存储暂时失效，同时另一客户端已改主图，失败后应重读而非保留旧标签。
+  await select(second, 'primary')
+  const media = output + '/media'
+  const retry = row(first).getByRole('button', { name: '设为主图' })
+  await rename(media, media + '-away')
+  try {
+    const response = page.waitForResponse(r => r.url().endsWith('/selection/primary'))
+    await retry.tap()
+    assert.equal((await response).status(), 409)
+    await row(second).getByText('主图', { exact: true }).waitFor()
+    await check(second, second)
+  } finally {
+    await rename(media + '-away', media)
+  }
+  await retry.tap()
+  await row(first).getByText('主图', { exact: true }).waitFor()
+  await check(first, second)
+  await cover.click()
+  await row(third).getByText('主图', { exact: true }).waitFor()
+  await row(first).getByRole('button', { name: '工装' }).press('Enter')
+  const preview = page.locator('img.ant-image-preview-img')
+  await preview.waitFor()
+  const src = await preview.getAttribute('src')
+  assert.ok(src.includes(saved.images.find(image => image.id === first).file_id))
+  await page.keyboard.press(saved.images.at(-1).id === first ? 'ArrowLeft' : 'ArrowRight')
+  await page.waitForFunction(old => {
+    const image = document.querySelector('img.ant-image-preview-img')
+    return image?.naturalWidth && image.getAttribute('src') !== old
+  }, src)
+  await page.keyboard.press('Escape')
+  await preview.waitFor({ state: 'hidden' })
+  await check(third, second)
+  const extra = await upload(files[3])
+  await send(target + '/uploads', { images: [{ upload_id: extra, view_angle: 'FRONT' }] })
+  await open()
+  await row(third).getByText('主图', { exact: true }).waitFor()
+  await row(second).getByText('视角默认').waitFor()
+  await check(third, second)
+  const reopened = await read()
+  assert.equal(reopened.images.length, 4)
+  for (const [index, id] of [first, second, third, extra].entries()) {
+    const member = reopened.images.find(image => image.id === id)
+    assert.equal(member.view_angle, index === 2 ? 'LEFT' : 'FRONT')
+    const download = await page.request.get(studio + '/files/' + member.file_id + '/download')
+    assert.deepEqual(await download.body(), files[index].buffer)
+  }
+  assert.deepEqual(await send(entity + '/images'), profile)
+  assert.deepEqual((await send(url)).find(item => item.id === dinner.id), dinner)
+  await button('返回档案照').click()
+  const field = page.getByRole('textbox', { name: '角色设定', exact: true })
+  await field.fill('未保存编辑')
+  await button('定妆照').click()
+  await page.locator('button[aria-pressed]').getByText('工装', { exact: true }).click()
+  assert.ok(await retry.isDisabled())
+  await button('返回档案照').click()
+  assert.equal(await field.inputValue(), '未保存编辑')
+  console.log({ role: role.id, cover: third, front: second, look: await read() })
 } finally {
   await cleanup()
 }

@@ -3,6 +3,7 @@ import { Alert, Button, Image, Input, Modal, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { StudioCharacterLooksService, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { DefaultActor } from './DefaultActor'
 import { buildFileDownloadUrl } from '../utils'
 
 import { LookUploadForm } from './LookUploadForm'
@@ -13,7 +14,8 @@ const notes = [
 ] as const
 
 /** 定妆照单独提交，上传中的文件不进入正式套别。 */
-export function CharacterLooks({ characterId, characterName, views, selectionDisabled }: {
+export function CharacterLooks({ projectId, characterId, characterName, views, selectionDisabled }: {
+  projectId?: string
   characterId: string
   characterName?: string
   selectionDisabled: boolean
@@ -155,6 +157,20 @@ export function CharacterLooks({ characterId, characterName, views, selectionDis
                   <Button disabled={saving || selectionDisabled} onClick={() => selectImage(image.id, 'view-default')}>
                     {t('设为{{label}}默认图', { label })}
                   </Button>}
+                {image.actual_actor ? <div className="break-all">
+                  <div>{t('实际演员 · {{name}}', { name: image.actual_actor.name })}</div>
+                  <Tag>{t(({ created: '设定创建', upload: '上传', library: '资产库导入', project: '项目转化' } as Record<string, string>)[image.actual_actor.origin] ?? '来源未提供')}</Tag>
+                  <small>{image.actual_actor.id}</small>
+                </div> : projectId && <DefaultActor projectId={projectId} actorId={null} disabled={saving}
+                  onRecord={async actorId => {
+                    const { data } = await StudioCharacterLooksService.recordCharacterLookActor({
+                      characterId, lookId: selected.id, imageId: image.id, requestBody: { actor_id: actorId },
+                    })
+                    if (!data) throw new Error(t('结果不明，请用原请求重试'))
+                    setLooks(previous => previous?.map(item => item.id !== selected.id ? item : {
+                      ...item, images: item.images.map(member => member.id === data.id ? data : member),
+                    }))
+                  }} />}
               </div>
             })}
           </Image.PreviewGroup>
