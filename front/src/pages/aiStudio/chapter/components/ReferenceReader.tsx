@@ -10,7 +10,7 @@ import { useUiText } from '../../../../uiText'
 
 type Citation = ReferenceEvidence & { group?: number; purpose?: string; condition?: string }
 type Target = { identity?: SourceIdentity; reference: SourceReference & { withdrawn_evidence?: Citation[]; role_id?: string | null; role?: string; explanation_ids?: string[]; candidates?: string[] } }
-type OutlineSources = { previous_text?: string; needs_review?: boolean; proposal?: { text?: string; summary?: string }; manual?: boolean; events?: EvidenceReading['events']; relations?: ChapterRelation[] }
+type OutlineSources = { previous_text?: string; needs_review?: boolean; proposal_group?: number[]; proposal?: { text?: string; summary?: string; events?: EvidenceReading['events']; relations?: ChapterRelation[] }; manual?: boolean; events?: EvidenceReading['events']; relations?: ChapterRelation[] }
 export type AutomaticReading = EvidenceReading & MentionReading & {
   outline?: OutlineSources & { summary: string; items?: (OutlineSources & { kind: string; text: string })[] }
   fact_waits?: (ReferenceEvidence & { reason: string; status: string; need: string; anchor: ReferenceEvidence
