@@ -163,7 +163,7 @@ export default function FileManager() {
               event.target.value = ''
               if (file) void uploadPersonalFile(file)
             }} />
-            <Button type="primary" disabled={busy} loading={uploading} onClick={() => uploadInput.current?.click()}>{uiText("上传文件")}</Button>
+            <Button type="primary" aria-label={uiText("上传文件")} disabled={busy} loading={uploading} onClick={() => uploadInput.current?.click()}>{uiText("上传文件")}</Button>
           </>}
           <Button type="text" icon={<ReloadOutlined />} loading={loadStatus === 'loading'} onClick={refresh}>{uiText("刷新")}</Button>
           <Button aria-expanded={batchMode} onClick={toggleBatchMode}>
