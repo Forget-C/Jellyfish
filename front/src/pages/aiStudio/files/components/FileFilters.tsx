@@ -1,0 +1,31 @@
+import { Button, Input, Select } from 'antd'
+import { useUiText } from '../../../../uiText'
+import type { FileType } from '../../../../services/generated'
+
+export type FileFiltersValue = { search?: string; query?: string; tag?: string; fileType?: FileType }
+
+export function FileFilters({ value, tags, onChange }: {
+  value: FileFiltersValue
+  tags: string[]
+  onChange: (filters: FileFiltersValue) => void
+}) {
+  const uiText = useUiText()
+  return <>
+    <Input.Search
+      aria-label={uiText("搜索文件名或标签")} placeholder={uiText("搜索文件名或标签")}
+      className="file-search" style={{ width: 'min(200px, 100%)' }} allowClear value={value.search ?? ''}
+      onSearch={text => onChange({ ...value, search: text, query: text.trim() })}
+      onChange={event => {
+        const search = event.target.value
+        onChange({ ...value, search, query: search ? value.query : '' })
+      }}
+    />
+    <Select<string> aria-label={uiText("按标签筛选")} placeholder={uiText("按标签筛选")}
+      style={{ width: 132 }} className="file-tag-filter" allowClear value={value.tag}
+      options={tags.map(tag => ({ label: tag, value: tag }))} onChange={tag => onChange({ ...value, tag })} />
+    <Select<FileType> aria-label={uiText("按类型筛选")} placeholder={uiText("按类型筛选")}
+      style={{ width: 120 }} allowClear value={value.fileType} onChange={fileType => onChange({ ...value, fileType })}
+      options={[{ value: 'image', label: uiText("图片") }, { value: 'video', label: uiText("视频") }, { value: 'audio', label: uiText("音频") }]} />
+    {(value.query || value.tag || value.fileType) && <Button onClick={() => onChange({})}>{uiText("清除筛选")}</Button>}
+  </>
+}

@@ -1,3 +1,4 @@
+import type { FileFiltersValue } from './components/FileFilters'
 import { uiText, useUiText } from '../../../uiText'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { StudioFilesService, type FileRead } from '../../../services/generated'
@@ -11,7 +12,8 @@ const normalize = (items: FileRead[]): FileEntry[] => {
 }
 
 /** Reads bounded search rounds. Refresh commits atomically so failures preserve the old list. */
-export function useManagedFiles(query: string, tag: string | undefined, onReset: () => void) {
+export function useManagedFiles({ query, tag, fileType }: FileFiltersValue, onReset: () => void,
+  projectId?: string, chapterTitle?: string, refreshKey = 0) {
   useUiText()
   const [files, setFiles] = useState<FileEntry[]>([])
   const [tags, setTags] = useState<string[]>([])
@@ -31,16 +33,15 @@ export function useManagedFiles(query: string, tag: string | undefined, onReset:
     if (working.current || (!refresh && !cursor.current.more)) return
     working.current = true
     setBusy(true)
-    setError('')
     const generation = epoch.current
     let next = refresh ? { page: 0, scanned: 0, more: true } : { ...cursor.current }
     let collected: FileEntry[] = []
     let matched = 0
     let latestTotal: number | undefined
     try {
-      const demo = DEMO_MODE ? normalize(await api.files.list()) : undefined
+      const demo = DEMO_MODE && !projectId ? normalize(await api.files.list()).filter(item => !fileType || item.type === fileType) : undefined
       for (let round = 0; round < (filtered ? 4 : 1) && next.more; round++) {
-        const pending = demo ? undefined : StudioFilesService.listFilesApiApiV1StudioFilesGet({ page: next.page + 1, pageSize: 24, order: 'updated_at', isDesc: true })
+        const pending = demo ? undefined : StudioFilesService.listFilesApiApiV1StudioFilesGet({ projectId, chapterTitle, fileType, page: next.page + 1, pageSize: 24, order: 'updated_at', isDesc: true })
         request.current = pending
         const data = demo ? { items: demo.slice(next.page * 24, (next.page + 1) * 24), pagination: { total: demo.length } } : (await pending)?.data
         if (generation !== epoch.current) return
@@ -71,21 +72,29 @@ export function useManagedFiles(query: string, tag: string | undefined, onReset:
         setTotal(latestTotal)
         reset.current()
       }
+      setError('')
     } catch {
       if (generation === epoch.current) setError(refresh ? 'refresh' : 'load')
     } finally {
       if (generation === epoch.current) { working.current = false; setBusy(false) }
     }
-  }, [query, tag, filtered])
+  }, [query, tag, filtered, projectId, chapterTitle, fileType])
+  useEffect(() => { setTags([]) }, [projectId])
   useEffect(() => {
     const generation = ++epoch.current
     request.current?.cancel()
     working.current = false
     cursor.current = { page: 0, scanned: 0, more: true }
+    setError('')
     setFiles([]); setScanned(0); setTotal(undefined); setMore(true)
     reset.current()
     void load()
     return () => { epoch.current = generation + 1; request.current?.cancel() }
-  }, [load])
-  return { files, tags, total, scanned, more, busy, error, filtered, load }
+  }, [load, refreshKey])
+  const countLabel = filtered
+    ? more ? uiText("已找到 {{length}} 项 · 已检查 {{scanned}} 项", { length: files.length, scanned }) : uiText("共 {{length}} 个文件", { length: files.length })
+    : uiText("已加载 {{length}}{{value2}} 个文件", { length: files.length, value2: total === undefined ? '' : uiText(" / 共 {{total}}", { total }) })
+
+  const emptyLabel = filtered || fileType ? more ? uiText("当前已检查范围内暂无匹配") : uiText("无匹配文件") : uiText("暂无文件")
+  return { files, tags, countLabel, emptyLabel, more, busy, error, filtered, load }
 }

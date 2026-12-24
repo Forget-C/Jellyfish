@@ -1,6 +1,7 @@
+import { FileFilters, type FileFiltersValue } from './components/FileFilters'
 import { useUiText } from '../../../uiText'
 import { useEffect, useId, useRef, useState } from 'react'
-import { Alert, Button, Checkbox, Empty, Input, Modal, Select, Skeleton, Tag } from 'antd'
+import { Alert, Button, Checkbox, Empty, Modal, Skeleton, Tag } from 'antd'
 import { FileImageOutlined, FileOutlined, ReloadOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components'
 import { StudioFilesService, type FileDetailRead, type FileRead } from '../../../services/generated'
@@ -43,8 +44,9 @@ function FileThumbnail({ src, name, type }: { src?: string; name: string; type: 
   )
 }
 
-function FileCard({ file, selected, onSelect, onPreview }: {
+function FileCard({ file, inView, selected, onSelect, onPreview }: {
   file: FileEntry
+  inView: boolean
   selected: boolean
   onSelect?: (checked: boolean) => void
   onPreview?: () => void
@@ -54,7 +56,7 @@ function FileCard({ file, selected, onSelect, onPreview }: {
   const name = typeof file.name === 'string' && file.name.trim() ? file.name : uiText("未命名文件")
   const type = file.type === 'image' ? '图片' : file.type === 'video' ? '视频' : file.type === 'audio' ? '音频' : '类型未知'
   const createdAt = typeof file.createdAt === 'string' && file.createdAt.trim() ? file.createdAt : uiText("时间未知")
-  const thumbnail = DEMO_MODE ? file.thumbnail : resolveAssetUrl(file.thumbnail)
+  const thumbnail = !inView && file.thumbnail?.endsWith('/download') ? undefined : DEMO_MODE ? file.thumbnail : resolveAssetUrl(file.thumbnail)
   const tags = file.tags
 
   return (
@@ -86,9 +88,7 @@ function FileCard({ file, selected, onSelect, onPreview }: {
 
 export default function FileManager() {
   const uiText = useUiText()
-  const [query, setQuery] = useState('')
-  const [search, setSearch] = useState('')
-  const [tagFilter, setTagFilter] = useState<string>()
+  const [filters, setFilters] = useState<FileFiltersValue>({})
   const [batchMode, setBatchMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [preview, setPreview] = useState<FileEntry | null>(null)
@@ -99,7 +99,7 @@ export default function FileManager() {
   const sentinel = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLElement | null>(null)
   const previewScroll = useRef(0)
-  const data = useManagedFiles(query, tagFilter, () => {
+  const data = useManagedFiles(filters, () => {
     setSelectedIds([]); setBatchMode(false); setFocusedId(undefined); setHintUsed(false)
     if (root.current) root.current.scrollTop = 0
   })
@@ -117,11 +117,7 @@ export default function FileManager() {
   }, [filtered, busy, error, more, load])
   const selected = new Set(selectedIds)
   const refresh = () => { void data.load(true) }
-  const searchFiles = (value: string) => setQuery(value.trim())
   const previewUrl = preview ? buildFileDownloadUrl(preview.id) : undefined
-  const countLabel = filtered ? data.more ? uiText("已找到 {{length}} 项 · 已检查 {{scanned}} 项", { length: visible.length, scanned: data.scanned }) : uiText("共 {{length}} 个文件", { length: visible.length })
-    : uiText("已加载 {{length}}{{value2}} 个文件", { length: visible.length, value2: data.total === undefined ? '' : uiText(" / 共 {{total}}", { total: data.total }) })
-
   const toggleBatchMode = () => {
     if (batchMode) setSelectedIds([])
     setBatchMode(!batchMode)
@@ -131,28 +127,8 @@ export default function FileManager() {
     <WorkspaceLayout className="management-page file-manager-page" style={{ position: 'relative' }}>
       <PageToolbar title={uiText("文件管理")} className="management-toolbar">
         <div className="management-tools">
-          <Input.Search
-            aria-label={uiText("搜索文件名或标签")}
-            className="file-search"
-            placeholder={uiText("搜索文件名或标签")}
-            allowClear
-            value={search}
-            onSearch={searchFiles}
-            onChange={event => {
-              setSearch(event.target.value)
-              if (!event.target.value) searchFiles('')
-            }}
-          />
-          <Select<string>
-            aria-label={uiText("按标签筛选")}
-            className="file-tag-filter"
-            placeholder={uiText("按标签筛选")}
-            allowClear
-            value={tagFilter}
-            onChange={value => { setTagFilter(value) }}
-            options={allTags.map(tag => ({ label: tag, value: tag }))}
-          />
-          <span className="management-count">{countLabel}</span>
+          <FileFilters value={filters} tags={allTags} onChange={setFilters} />
+          <span className="management-count">{data.countLabel}</span>
           <span className="management-count">{uiText("已发现标签")}</span>
           {DEMO_MODE && <Tag>{uiText("示例数据")}</Tag>}
         </div>
@@ -166,7 +142,7 @@ export default function FileManager() {
       {batchMode && (
         <div className="file-batch-actions management-surface">
           <span role="status">{uiText("已选")} {selected.size} {uiText("项")}</span>
-          <Button size="small" disabled={busy} onClick={() => setSelectedIds(visible.map(file => file.id))}>{uiText("选择已加载文件")}</Button>
+          <Button size="small" disabled={busy || !!error} onClick={() => setSelectedIds(visible.map(file => file.id))}>{uiText("选择已加载文件")}</Button>
           <Button size="small" disabled>{uiText("批量标记（暂未接入）")}</Button>
           <Button size="small" disabled>{uiText("批量导出（暂未接入）")}</Button>
         </div>
@@ -187,17 +163,18 @@ export default function FileManager() {
         )}
         {visible.length > 0 && (
           <FileVirtualGrid files={visible} viewport={viewport} root={root} pinnedIds={[focusedId, preview?.id]} onFocus={setFocusedId} className="file-card-grid file-virtual-grid">
-            {file => <FileCard
+            {(file, inView) => <FileCard
+              inView={inView}
               key={file.id}
               file={file}
               selected={selected.has(file.id)}
-              onPreview={!DEMO_MODE && !file.deleted && ['image', 'video', 'audio'].includes(file.type) ? () => {
+              onPreview={!error && !DEMO_MODE && !file.deleted && ['image', 'video', 'audio'].includes(file.type) ? () => {
                 trigger.current = document.activeElement as HTMLElement
                 previewScroll.current = root.current?.scrollTop || 0
                 setPreviewFailed(false)
                 setPreview(file)
               } : undefined}
-              onSelect={batchMode ? checked => setSelectedIds(ids => checked
+              onSelect={!error && batchMode ? checked => setSelectedIds(ids => checked
                 ? [...new Set([...ids, file.id])]
                 : ids.filter(id => id !== file.id)) : undefined}
             />}
@@ -205,13 +182,7 @@ export default function FileManager() {
         )}
         {loadStatus === 'loaded' && visible.length === 0 && (
           <div className="management-surface">
-            <Empty description={filtered ? data.more ? uiText("当前已检查范围内暂无匹配") : uiText("无匹配文件") : uiText("暂无文件")}>
-              {filtered && <Button onClick={() => {
-                setSearch('')
-                searchFiles('')
-                setTagFilter(undefined)
-              }}>{uiText("清除筛选")}</Button>}
-            </Empty>
+            <Empty description={data.emptyLabel} />
           </div>
         )}
         <div ref={sentinel} className="file-load-status" role="status">

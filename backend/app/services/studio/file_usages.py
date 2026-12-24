@@ -171,6 +171,7 @@ async def list_files_by_scope_paginated(
         .select_from(grouped_sub)
         .order_by(
             grouped_sub.c._ord_key.desc() if is_desc else grouped_sub.c._ord_key.asc(),
+            grouped_sub.c.id,  # 同一时间更新的文件跨页仍须保持稳定顺序。
         )
         .offset((page - 1) * page_size)
         .limit(page_size)
