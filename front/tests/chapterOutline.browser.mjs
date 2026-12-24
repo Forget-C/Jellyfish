@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding } from './chapter-entry.mjs'
 
-for (const scenario of ['有意留白', '关键缺失', '次要', '中断']) await checkOutline(scenario)
+// 接管专项使用独立空库，避免下一场景重复初始化同一个 MySQL 库。
+const scenarios = process.argv.includes('--takeover-only') ? ['有意留白'] : ['有意留白', '关键缺失', '次要', '中断']
+for (const scenario of scenarios) await checkOutline(scenario)
 
 async function checkOutline(scenario) {
   const critical = scenario === '关键缺失'
