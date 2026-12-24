@@ -41,8 +41,8 @@ export function AssetFields({ type, name, onName, facts, onFacts, description, o
 }
 
 /** 默认主图、手动预览与主图身份分离；全部图片操作集中在多视角集合中。 */
-export function AssetPictures({ type, assetId, assetName, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
-  type: StructuredAssetType | 'character'; assetId: string; assetName?: string; images: Picture[]; disabled: boolean; primaryDisabled: boolean
+export function AssetPictures({ projectId, type, assetId, assetName, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
+  projectId?: string; type: StructuredAssetType | 'character'; assetId: string; assetName?: string; images: Picture[]; disabled: boolean; primaryDisabled: boolean
   emptyMessage?: string
   savingViewDefault?: number
   onViewDefault: (image: Picture) => Promise<void>
@@ -78,7 +78,7 @@ export function AssetPictures({ type, assetId, assetName, images: members, empty
   const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: ({ RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[value] ?? value }))]
   return <div className="actor-pictures">
     <div className="actor-picture-heading"><h2>{type === 'character' ? uiText("档案照") : uiText("图片")}</h2>
-      {type === 'character' && assetId && <CharacterLooks key={assetId} characterId={assetId} characterName={assetName} views={views} />}
+      {type === 'character' && assetId && <CharacterLooks projectId={projectId} key={assetId} characterId={assetId} characterName={assetName} views={views} />}
       {hasUnavailable && selected && <span>{uiText("部分档案照不可用")} {retry}</span>}
     </div>
     {feedback}

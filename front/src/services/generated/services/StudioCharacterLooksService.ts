@@ -4,11 +4,13 @@
 /* eslint-disable */
 import type { ApiResponse_CharacterLookRead_ } from '../models/ApiResponse_CharacterLookRead_';
 import type { ApiResponse_list_CharacterLookRead__ } from '../models/ApiResponse_list_CharacterLookRead__';
+import type { ApiResponse_LookImageRead_ } from '../models/ApiResponse_LookImageRead_';
 import type { ApiResponse_UUID_ } from '../models/ApiResponse_UUID_';
 import type { Body_create_character_look } from '../models/Body_create_character_look';
 import type { Body_stage_character_look_upload } from '../models/Body_stage_character_look_upload';
 import type { CharacterLookPatch } from '../models/CharacterLookPatch';
 import type { ConfirmLookUploads } from '../models/ConfirmLookUploads';
+import type { LookActorChoice } from '../models/LookActorChoice';
 import type { LookUploadBatch } from '../models/LookUploadBatch';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
@@ -164,6 +166,38 @@ export class StudioCharacterLooksService {
             path: {
                 'character_id': characterId,
                 'look_id': lookId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Record Actor
+     * 为指定定妆照成员补记实际使用的项目演员。
+     * @returns ApiResponse_LookImageRead_ Successful Response
+     * @throws ApiError
+     */
+    public static recordCharacterLookActor({
+        characterId,
+        lookId,
+        imageId,
+        requestBody,
+    }: {
+        characterId: string,
+        lookId: string,
+        imageId: string,
+        requestBody: LookActorChoice,
+    }): CancelablePromise<ApiResponse_LookImageRead_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/images/{image_id}/actor',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+                'image_id': imageId,
             },
             body: requestBody,
             mediaType: 'application/json',

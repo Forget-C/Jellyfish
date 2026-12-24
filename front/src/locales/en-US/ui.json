@@ -1,4 +1,10 @@
 {
+  "记录实际演员": "Record performer",
+  "实际演员 · {{name}}": "Performer · {{name}}",
+  "确认记录": "Confirm performer",
+  "记录后保留当时的演员信息，不会更改默认选角。": "This saves the performer's current details and leaves the default casting unchanged.",
+  "此图片已记录实际演员，请重新核对": "A performer has already been recorded for this image. Check the saved details.",
+  "定妆照图片不存在": "Look image not found",
   "追加图片": "Add images",
   "取消追加": "Cancel adding images",
   "待上传": "Pending upload",

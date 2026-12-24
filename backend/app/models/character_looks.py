@@ -1,5 +1,5 @@
 """制作角色定妆照。图片选择只在所属套内生效。"""
-from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -35,3 +35,5 @@ class CharacterLookImage(Base):
     view_angle: Mapped[str] = mapped_column(String(32))
     is_primary: Mapped[bool]
     is_view_default: Mapped[bool]
+    # 仅作历史追溯，不能用此记录读取当前演员资料。
+    actual_actor: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True))

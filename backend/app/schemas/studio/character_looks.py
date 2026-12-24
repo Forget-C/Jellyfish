@@ -6,6 +6,21 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.models.types import AssetViewAngle
 
 
+class LookActorChoice(BaseModel):
+    """仅接受项目演员身份，名称及来源由服务端核实。"""
+
+    model_config = ConfigDict(extra="forbid")
+    actor_id: str = Field(min_length=1, max_length=64)
+
+
+class LookActorRead(BaseModel):
+    """定妆图片采用演员时的项目档案快照。"""
+
+    id: str
+    name: str
+    origin: str
+
+
 class LookImageRead(BaseModel):
     """实际图片及其当前选择。"""
 
@@ -17,6 +32,7 @@ class LookImageRead(BaseModel):
     view_angle: AssetViewAngle
     is_primary: bool
     is_view_default: bool
+    actual_actor: LookActorRead | None = None
 
 
 class LookNotes(BaseModel):

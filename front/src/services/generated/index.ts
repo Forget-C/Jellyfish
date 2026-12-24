@@ -108,6 +108,7 @@ export type { ApiResponse_list_StoryboardDraftSummary__ } from './models/ApiResp
 export type { ApiResponse_list_StoryboardTaskSummary__ } from './models/ApiResponse_list_StoryboardTaskSummary__';
 export type { ApiResponse_list_StoryConcern__ } from './models/ApiResponse_list_StoryConcern__';
 export type { ApiResponse_list_UndoEntry__ } from './models/ApiResponse_list_UndoEntry__';
+export type { ApiResponse_LookImageRead_ } from './models/ApiResponse_LookImageRead_';
 export type { ApiResponse_MediaModelDefaultsRead_ } from './models/ApiResponse_MediaModelDefaultsRead_';
 export type { ApiResponse_MergePreview_ } from './models/ApiResponse_MergePreview_';
 export type { ApiResponse_MergeReceipt_ } from './models/ApiResponse_MergeReceipt_';
@@ -544,6 +545,8 @@ export type { LastFrameCard } from './models/LastFrameCard';
 export type { LegacyCriterion } from './models/LegacyCriterion';
 export type { LibraryCopyRequest } from './models/LibraryCopyRequest';
 export type { LogLevel } from './models/LogLevel';
+export type { LookActorChoice } from './models/LookActorChoice';
+export type { LookActorRead } from './models/LookActorRead';
 export type { LookImageRead } from './models/LookImageRead';
 export type { LookUploadBatch } from './models/LookUploadBatch';
 export type { LookUploadChoice } from './models/LookUploadChoice';
