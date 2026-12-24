@@ -56,6 +56,10 @@ export type FileDetailRead = {
      */
     projects?: Record<string, string>;
     /**
+     * 可在全局核对无项目原件，申请时重新校验
+     */
+    can_request_deletion?: boolean;
+    /**
      * 可申请移除归属的项目，提交时另核使用与保护
      */
     removal_project_ids?: Array<string>;

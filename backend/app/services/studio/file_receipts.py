@@ -1,7 +1,7 @@
 """同一文件锁内认领归属请求，回执与实际变更共用调用方事务。"""
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from app.core.tenant_access import TenantAsyncSession, flush_request, request_initiator
 from app.models.studio import FileItem, FileUsage
@@ -47,3 +47,16 @@ async def file_project_result(db: TenantAsyncSession, file_id: str, project_id: 
     if not replay:
         raise HTTPException(404, "未查到该归属请求")
     return {"changed": receipt.changed, "present": await current_membership(db, file_id, project_id)}
+
+
+def known_upload_ids(file_ids):
+    """独立上传有持有人。项目首笔变更即解除才认原归属，后加再移除不能补证。"""
+    first = select(func.min(FileProjectReceipt.id)).where(
+        FileProjectReceipt.file_id.in_(file_ids), FileProjectReceipt.changed.is_(True),
+    ).group_by(FileProjectReceipt.file_id, FileProjectReceipt.project_id)
+    released = select(FileProjectReceipt.file_id).where(
+        FileProjectReceipt.id.in_(first), FileProjectReceipt.action.in_(("remove", "release")),
+    )
+    return select(FileItem.id).where(
+        FileItem.id.in_(file_ids), or_(FileItem.owner_user_id != "", FileItem.id.in_(released)),
+    )

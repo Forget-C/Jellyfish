@@ -25,7 +25,7 @@ from app.services.studio.file_access import require_file_project
 from app.services.studio.file_join import file_join_targets, join_file_project, remove_file_project
 from app.services.studio.file_receipts import file_project_result
 from app.services.studio.file_legacy import confirm_legacy_usage, release_retention
-from app.services.studio.file_locations import file_usage_detail
+from app.services.studio.file_locations import file_usage_detail, request_global_deletion
 from app.services.studio.file_listing import FileRanges, list_file_usage
 from app.services.studio.file_positions import file_positions, position_file_ids
 from app.services.studio.files import build_file_service
@@ -266,7 +266,7 @@ async def delete_file_api(
     if not db.access.principal.membership.is_tenant_admin:
         raise HTTPException(403, "仅租户管理员可删除文件")
     try:
-        await build_file_service(db).request_delete(file_id)
+        await request_global_deletion(db, file_id)
     except FileConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     return empty_response()
