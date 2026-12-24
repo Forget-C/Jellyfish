@@ -197,12 +197,15 @@ async def get_file_detail(
         view, usages = await build_file_service(db).get_file(file_id)
     except FileNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    projects, usage_count = await file_ownership_summary(db, view.id, usages)
+    tasks, generation_task_id = await TaskQueries(db).file_locations(view.id)
+    projects, usage_count = await file_ownership_summary(db, view.id, usages, tasks)
+    canvases = await canvas_locations(db, view.id, projects)
+    assets = await asset_locations(db, view.id)
     return success_response(FileDetailRead(
-        projects=projects, usage_count=usage_count,
-        canvas_locations=await canvas_locations(db, file_id, projects),
-        generation_task_id=await TaskQueries(db).generation_task_id(file_id),
-        asset_locations=await asset_locations(db, view.id),
+        projects=projects, usage_count=usage_count if canvases == [] and not assets else None,
+        canvas_locations=canvases,
+        task_locations=tasks, generation_task_id=generation_task_id,
+        asset_locations=assets,
         **asdict(view), usages=[FileUsageRead.model_validate(usage) for usage in usages],
     ))
 

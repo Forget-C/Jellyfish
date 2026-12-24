@@ -97,7 +97,21 @@ try {
     assert.deepEqual((await locations(result.file_id)).map(row => row.kind), ['current_output'])
   }
   assert.deepEqual(await locations(first), [])
+  const taskRows = async file => (await get(files + '/' + file)).task_locations
+  assert.deepEqual((await taskRows(first)).map(row => [row.role, row.state]), [['output', 'history']])
+  assert.deepEqual((await data(await client.get(files + '/' + first, { headers }))).task_locations, [])
   assert.deepEqual((await locations(saved)).map(row => row.card_id), [copy.id])
+  const preview = await browser.newPage({ locale: 'zh-CN' })
+  await preview.addInitScript(url => { window.__ENV = { BACKEND_URL: url } }, backend)
+  preview.setDefaultTimeout(6000)
+  async function reopen() {
+    await preview.goto(web + '/projects/' + id + '?tab=files')
+    await preview.getByRole('button', { name: '预览' + items.find(item => item.id === first).name }).click()
+  }
+  await reopen()
+  await preview.getByText('仅历史使用', { exact: true }).waitFor()
+  assert.equal((await get(files + '/' + first)).usage_count, 0)
+  assert.notEqual((await get(files + '/' + saved)).usage_count, 0)
   const other = await post(studio + '/chapters/' + chapter + '/canvases' + query + '&request_id=' + randomUUID())
   const otherPath = studio + '/generation-canvases/' + other.id + query
   const body = { request_id: randomUUID(), expected_revision: other.revision, document: {
@@ -127,14 +141,83 @@ try {
   await openCanvasCard(page, 'consumer')
   await page.getByRole('button', { name: '取消采用 @图片1' }).waitFor()
   console.log('saved, regenerated, scoped, adopted', first, saved, copy.id, other.id)
+  const release = provider.holdRequests()
+  const secondImage = provider.holdSecondImage()
   await consumer.getByRole('button', { name: '预检运行', exact: true }).click()
   await page.getByRole('dialog', { name: '运行预检' }).getByRole('button', { name: /^(?:仍然)?生成图片$/ }).click()
+  try {
+    for (let i = 0; calls.length < 3 && i < 100; i++) await page.waitForTimeout(150)
+    assert.equal(calls.length, 3)
+    const active = (await taskRows(first)).find(row => row.role === 'input')
+    assert.equal(active.state, 'running')
+    console.log('active input', active.task_id)
+    const task = '/api/v1/film/tasks/' + active.task_id + '/result'
+    assert.equal((await client.get(task, { headers })).status(), 404)
+    assert.deepEqual((await data(await client.get(files + '/' + first, { headers }))).task_locations, [])
+    assert.equal((await client.delete(files + '/' + first)).status(), 409)
+    assert.deepEqual(await (await client.get(files + '/' + first + '/download')).body(), images[0])
+    await reopen()
+    const [result] = await Promise.all([
+      preview.waitForResponse(r => r.url().endsWith(task)),
+      preview.getByRole('button', { name: /查看输入任务/ }).click(),
+    ])
+    assert.equal((await data(result)).status, 'running')
+    await preview.getByRole('dialog', { name: '任务结果' }).getByText('运行中', { exact: true }).waitFor()
+    release()
+    await Promise.race([secondImage.requested, page.waitForTimeout(12000).then(() => assert.fail('未请求第二张输出'))])
+    const saving = await get(task)
+    assert.equal(saving.stage, 'saving')
+    assert.equal(saving.outputs.length, 1)
+    const pending = saving.outputs[0].file_id
+    console.log('saving', pending)
+    assert.equal((await taskRows(pending))[0].state, 'pending')
+    assert.equal((await client.delete(files + '/' + pending)).status(), 409)
+    assert.deepEqual(await (await client.get(files + '/' + pending + '/download')).body(), images[0])
+  } finally {
+    release()
+    secondImage.release()
+  }
   await consumer.getByRole('region', { name: '本次运行', exact: true }).getByRole('status').filter({ hasText: '已完成' }).waitFor()
+  await reopen()
+  await preview.getByText('任务历史', { exact: true }).waitFor()
+  assert.equal(await preview.getByText('仅历史使用', { exact: true }).count(), 0)
+  assert.deepEqual((await taskRows(first)).map(row => [row.role, row.state]), [['input', 'history'], ['output', 'history']])
   assert.equal(calls[2].path, '/images/edits')
   assert.equal(calls[2].body.images.length, 1)
   const sent = calls[2].body.images[0].image_url
   assert.match(sent, /^data:image\/png;base64,/)
   assert.deepEqual(Buffer.from(sent.split(',')[1], 'base64'), images[0])
+  // 可选时序联验。仅在隔离环境暂停本票 Worker，看到 queued 后恢复，interrupt 后正常停止。
+  if (process.env.S12A_INTERRUPT_WORKER === '1') {
+    const resume = provider.holdRequests()
+    try {
+      console.log('pause worker')
+      await page.waitForTimeout(1500)
+      await consumer.getByRole('button', { name: '预检运行', exact: true }).press('Enter')
+      await page.getByRole('dialog', { name: '运行预检' }).getByRole('button', { name: /^(?:仍然)?生成图片$/ }).click()
+      await reopen()
+      await preview.getByText(/排队中 · #/).waitFor()
+      const queued = (await taskRows(first)).find(row => row.state === 'queued')
+      assert.equal(queued.role, 'input')
+      assert.equal((await client.delete(files + '/' + first)).status(), 409)
+      console.log('queued', queued.task_id)
+      for (let i = 0; calls.length < 4 && i < 100; i++) await page.waitForTimeout(150)
+      assert.equal(calls.length, 4)
+      console.log('interrupt worker')
+      const task = '/api/v1/film/tasks/' + queued.task_id + '/result'
+      for (let i = 0; i < 100 && (await get(task)).status === 'running'; i++) await page.waitForTimeout(150)
+      assert.equal((await get(task)).status, 'failed')
+      assert.deepEqual(await cards(), ['consumer', 'one', 'two'])
+      assert.equal((await taskRows(first)).find(row => row.task_id === queued.task_id).state, 'unknown')
+      await reopen()
+      await preview.getByText(/结果未核清，保留依赖/).waitFor()
+      assert.equal((await client.delete(files + '/' + first)).status(), 409)
+      assert.deepEqual(await (await client.get(files + '/' + first + '/download')).body(), images[0])
+      console.log('uncertain input protected')
+    } finally {
+      resume()
+    }
+  }
   const cancelSaved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes(other.id))
   await page.getByRole('button', { name: '取消采用 @图片1' }).click()
   await data(await cancelSaved)
@@ -142,7 +225,9 @@ try {
   const third = id + '-third'
   await post(studio + '/projects', { id: third, name: third, style: '真人都市' })
   assert.equal(await data(await client.put(files + '/' + saved + '/projects/' + third)), true)
-  assert.equal(await data(await client.put(files + '/' + first + '/projects/' + third)), true)
+  const joined = await client.put(files + '/' + first + '/projects/' + third)
+  if (process.env.S12A_INTERRUPT_WORKER === '1') assert.equal(joined.status(), 403)
+  else assert.equal(await data(joined), true)
   const item = items.find(value => value.id === saved)
   for (const entry of ['/projects/' + id + '?tab=files', '/files']) {
     await page.goto(web + entry)
