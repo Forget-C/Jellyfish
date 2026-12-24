@@ -44,10 +44,13 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
     let latestTotal: number | undefined
     try {
       const demo = DEMO_MODE && !projectId ? normalize(await api.files.list()).filter(item => !fileType || item.type === fileType) : undefined
+      const usage = usageStatus === 'unselected' || usageStatus === 'deleted_card'
+        ? { shortcut: usageStatus } as const
+        : { usageStatus }
       // On return replay only the pages already requested, including explicit search rounds.
       const limit = restore ? cursor.current.page : filtered ? 4 : 1
       for (let round = 0; round < limit && next.more; round++) {
-        const pending = demo ? undefined : StudioFilesService.listFilesApiApiV1StudioFilesGet({ projectId, chapterTitle, chapterId, usageStatus, ...ranges, canvasId, fileType, page: next.page + 1, pageSize: 24, order: 'updated_at', isDesc: true })
+        const pending = demo ? undefined : StudioFilesService.listFilesApiApiV1StudioFilesGet({ projectId, chapterTitle, chapterId, ...usage, ...ranges, canvasId, fileType, page: next.page + 1, pageSize: 24, order: 'updated_at', isDesc: true })
         request.current = pending
         const data = demo ? { items: demo.slice(next.page * 24, (next.page + 1) * 24), pagination: { total: demo.length } } : (await pending)?.data
         if (generation !== epoch.current) return

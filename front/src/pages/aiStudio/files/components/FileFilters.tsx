@@ -4,7 +4,8 @@ import { Button, Input, Select } from 'antd'
 import { useUiText } from '../../../../uiText'
 import type { FileRead, FileType } from '../../../../services/generated'
 
-type UsageFilter = Exclude<FileRead['usage_status'], 'unknown' | null | undefined>
+const largeBytes = 10 * 1024 * 1024
+type UsageFilter = 'unselected' | 'deleted_card' | Exclude<FileRead['usage_status'], 'unknown' | null | undefined>
 export type FileFiltersValue = { ranges?: FileRanges; usageStatus?: UsageFilter; search?: string; query?: string; tag?: string; fileType?: FileType; projectId?: string; chapterTitle?: string; chapterId?: string; canvasId?: string }
 
 export function FileFilters({ value, tags, onChange, projectId }: {
@@ -30,13 +31,18 @@ export function FileFilters({ value, tags, onChange, projectId }: {
     <Select<FileType> aria-label={uiText("按类型筛选")} placeholder={uiText("按类型筛选")}
       style={{ width: 120 }} allowClear value={value.fileType} onChange={fileType => onChange({ ...value, fileType })}
       options={[{ value: 'image', label: uiText("图片") }, { value: 'video', label: uiText("视频") }, { value: 'audio', label: uiText("音频") }]} />
-    {import.meta.env.VITE_USE_MOCK !== 'true' && <Select<UsageFilter>
+    {import.meta.env.VITE_USE_MOCK !== 'true' && <Select<UsageFilter | 'large'>
       aria-label={uiText("按使用状态筛选")} placeholder={uiText("按使用状态筛选")}
-      style={{ width: 152 }} allowClear value={value.usageStatus}
-      onChange={usageStatus => onChange({ ...value, usageStatus })}
+      popupMatchSelectWidth={224} style={{ width: 152 }} allowClear value={value.usageStatus}
+      onChange={usageStatus => onChange(usageStatus === 'large'
+        ? { ...value, usageStatus: 'unused', ranges: { ...value.ranges, minSizeBytes: Math.max(largeBytes, value.ranges?.minSizeBytes ?? 0) } }
+        : { ...value, usageStatus })}
       options={[
         { value: 'unused', label: uiText("未使用") },
+        { value: 'large', label: uiText("未使用大文件 ≥10 MiB"), disabled: (value.ranges?.maxSizeBytes ?? Infinity) < largeBytes },
         { value: 'history', label: uiText("仅历史使用") },
+        { value: 'unselected', label: uiText("未选用历史成果") },
+        { value: 'deleted_card', label: uiText("来源卡已删除") },
         { value: 'in_use', label: uiText("使用中") },
       ]} />}
     {import.meta.env.VITE_USE_MOCK !== 'true' && <FilePositionFilter value={value} onChange={onChange} projectId={projectId} />}

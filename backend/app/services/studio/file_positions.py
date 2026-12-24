@@ -1,9 +1,11 @@
 """按获准的真实位置查找文件，画布的章节归属取自固定来源。"""
 
+from pydantic import ValidationError
 from sqlalchemy import and_, or_, select
 
 from app.models.generation_canvas import GenerationCanvas
 from app.models.studio import Chapter, FileUsage, Project
+from app.schemas.generation_canvas import CanvasDocument
 from app.schemas.studio.files import FilePosition, FilePositions
 from app.services.generation_canvas.file_usage import current_file_usage
 from app.services.generation_canvas.files import canvas_file_origins
@@ -41,16 +43,16 @@ async def _canvases(db, projects, chapters, *, include_free, canvas_id=None):
         yield canvas, chapter_id
 
 
-async def position_file_ids(db, project_id, chapter_id, chapter_title, canvas_id):
+async def position_file_ids(db, project_id, chapter_id, chapter_title, canvas_id, shortcut=None):
     """先核对同一画布和所属章节，再合并当前卡片、画布成果与直接章节登记。"""
     title = (chapter_title or "").strip()
     by_chapter = chapter_id is not None or bool(title)
-    if not by_chapter and canvas_id is None:
+    if not by_chapter and canvas_id is None and not shortcut:
         return None
     projects = [project_id] if project_id is not None else await readable_projects(db)
     chapters = await _chapters(db, projects, chapter_id, title)
     ids = set()
-    if canvas_id is None:
+    if canvas_id is None and not shortcut:
         ids.update(await db.scalars(select(FileUsage.file_id).join(
             Chapter, and_(Chapter.id == FileUsage.chapter_id, Chapter.project_id == FileUsage.project_id),
         ).where(Chapter.id.in_(chapters.keys()))))
@@ -58,6 +60,16 @@ async def position_file_ids(db, project_id, chapter_id, chapter_title, canvas_id
         db, projects, chapters, include_free=project_id is None and not by_chapter, canvas_id=canvas_id,
     ):
         if by_chapter and source is None:
+            continue
+        if shortcut:
+            # 只有可读取的完整保存文档和同一画布的历史来源才能证明卡片已删。
+            try:
+                current = {card.id for card in CanvasDocument.model_validate(canvas.document).cards}
+            except ValidationError:
+                continue
+            for key, cards in (await canvas_file_origins(db, canvas)).items():
+                if cards and (shortcut == "unselected" or (cards - current).intersection(canvas.card_types)):
+                    ids.add(key)
             continue
         ids.update(await current_file_usage(db, canvas, None))
         ids.update(key for key, cards in (await canvas_file_origins(db, canvas)).items() if cards)

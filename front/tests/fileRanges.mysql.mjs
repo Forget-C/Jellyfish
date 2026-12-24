@@ -1,4 +1,5 @@
 // 复用 file_media_access.py 的隔离环境，另在相同环境的 backend 运行 python -m app.task_worker。
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { writeFile, rename } from 'node:fs/promises'
@@ -114,6 +115,19 @@ try {
     await dialog.getByText('生成时间未知').waitFor()
     await page.reload()
     await preview(copy.name).waitFor()
+  }
+  const audio = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+    '-t', '56', '-f', 'wav', 'pipe:1'], { maxBuffer: 12 * 1024 * 1024 })
+  const large = await upload(audio, id + '-large.wav', 'audio/wav')
+  assert.deepEqual((await list({ min_size_bytes: 10485760, usage_status: 'unused' })).items.map(row => row.id), [large.id])
+  for (const entry of [web + '/projects/' + id + '?tab=files', web + '/files']) {
+    await page.goto(entry)
+    await page.getByRole('combobox', { name: '按使用状态筛选' }).click()
+    await page.locator('.ant-select-item-option-content:visible').filter({ hasText: '未使用大文件' }).click()
+    await page.getByRole('button', { name: '预览' + large.name, exact: true }).waitFor()
+    await page.getByRole('button', { name: '预览' + copy.name, exact: true }).waitFor({ state: 'hidden' })
+    await page.getByRole('button', { name: '时间与大小' }).click()
+    assert.equal(await page.getByLabel('最小字节数').inputValue(), '10485760')
   }
   const sizesToCheck = [[1920,1080], [1440,900], [1366,768], [1024,768], [1024,440],
     [390,844], [375,768], [767,800], [768,800], [683,384]]
