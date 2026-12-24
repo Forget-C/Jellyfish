@@ -11,7 +11,7 @@ const references = [['他', 1, 0], ['他', 2, 1], ['扶住桌子', 1, 0]].map(([
 }))
 const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-reference-reading-', port: 15131, apiPort: 18131,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 try {
@@ -126,6 +126,17 @@ try {
     await other.waitForFunction(text => document.activeElement?.textContent === text, evidence)
   }
   assert.equal(await other.getByRole('button', { name: '确认已选位置' }).count(), 0)
+  await full.tap()
+  await other.getByRole('button', { name: '返回判断' }).waitFor()
+  const permissions = denied_projects => other.request.post(api + '/test/runtime-controls', {
+    data: { subject: ['default', 'admin'], denied_projects },
+  })
+  assert.ok((await permissions(['canvas-project'])).ok())
+  await other.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await other.locator('textarea[aria-label="章节原文"]').waitFor({ state: 'hidden' })
+  assert.equal(await other.getByText(evidence, { exact: true }).count(), 0)
+  assert.equal(await other.getByRole('button', { name: '返回判断' }).count(), 0)
+  assert.ok((await permissions([])).ok())
   await other.close()
   await scope.fill('仍在修改')
   await input.focus()

@@ -19,3 +19,4 @@
 - Chrome、隔离 SQLite、实际 Worker 与本地受控提供方运行 chapterOutline.browser.mjs 有意留白支。自动分析后记录仍 1 条，手改概述、关键行动及线索后整份理解与历史一致，事件未变。重放、空修改及空白线索拒绝均不增记录，待交文字保留。只修改线索后第三条记录仍用原文及已保存概述。仅延后 PATCH 请求发送，真实响应到达后续写标题保留，历史仍为原题。
 - test_draft_outline 通过。独立草稿四步实际任务生成大纲后章节仍 404，伪造引用创建被拒 409，按原依据手改概述创建成功且仅一条记录。test_chapter_history_api 31 项通过。8000 已占用，以 curl connect-to 指向本树 28637 独立后端运行 pnpm --dir front run openapi:update，核对仅 4 个 schema 变化。typecheck、git diff --check 通过。uv run --no-sync pylint app 仍有既有 projects.py E1101 与 tasks.py R0916。浏览器保留既有 Vite CSS、动态导入、浏览器数据及 Node 提示。
 - 追加改写正文再改回的复验通过，显示第三次记录所存线索，历史无新增。未单独实测剪贴板粘贴、已正式采用剧本、回执丢失、权限接管及 MySQL 交错，相关复合条件保留未勾选。此处只证明大纲文字保存，不计为事实语义判断通过。
+- 第 42 票补验。7e668ad50 加修复，chapterOutline 有意留白分支，Chrome、实际 Worker、本地受控提供方、隔离 SQLite。发送 PATCH 前交接编辑权，新窗口显示「核实保存结果」后续写标题。旧请求实际成功，新窗口重载后再存标题初测 409，查到回执后漏清已保存大纲。修复后两次均 200，重读标题和大纲正确。没有模拟真实断网、粘贴同文或已正式采用剧本，保留未勾选项。
