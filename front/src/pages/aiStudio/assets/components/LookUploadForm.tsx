@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useState, type Ref } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useState, type Ref } from 'react'
 import { Alert, Button, Image, Input, Radio, Space, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { StudioCharacterLooksService, type AssetViewAngle, type CharacterLookRead } from '../../../../services/generated'
@@ -71,7 +71,7 @@ export function LookUploadForm({ characterId, views, target, formId, saving, set
     }
   }
   const dirty = !!name.trim() || rows.length > 0 || angle !== 'FRONT'
-  useEffect(() => onDirty(dirty), [onDirty, dirty])
+  useLayoutEffect(() => onDirty(dirty), [onDirty, dirty])
   const submit = async () => {
     if (saving) return false
     const invalid = !target && !name.trim() ? t('请输入套名')

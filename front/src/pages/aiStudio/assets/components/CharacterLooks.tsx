@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Alert, Button, Image, Input, Modal, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { StudioCharacterLooksService, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead } from '../../../../services/generated'
@@ -45,7 +45,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
     })
     return () => request.cancel()
   }, [open, characterId])
-  const [pending, setPending] = useState<{ id?: string }>()
+  const [pending, setPending] = useState<{ id?: string; trigger: Element | null }>()
   const requestBody: CharacterLookPatch = {}
   if (selected && draft) {
     const name = draft.name?.trim() ?? ''
@@ -56,7 +56,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
     }
   }
   const dirty = upload ? uploadDirty : Object.keys(requestBody).length > 0
-  useEffect(() => {
+  useLayoutEffect(() => {
     onState({ dirty, busy: saving })
   }, [onState, dirty, saving])
   const leave = (id?: string) => {
@@ -69,7 +69,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
   }
   const requestLeave = (id?: string) => {
     if (saving || id && id === selected?.id) return
-    if (dirty) setPending({ id })
+    if (dirty) setPending({ id, trigger: document.activeElement })
     else if (draft || upload || id) leave(id)
     else {
       onClose()
@@ -208,8 +208,12 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
           </div>)}</dl>
         </section>}
     </Modal>
-    <AssetDetailLeaveGuard navigationManaged dirty={dirty} busy={saving} detecting={false}
+    {/* 退出确认按次挂载，避免快速重试沿用上一轮正在关闭的弹窗。 */}
+    {pending && <AssetDetailLeaveGuard navigationManaged dirty={dirty} busy={saving} detecting={false}
       canCancelDetection={false} cancellingDetection={false} partialSave={false} cancelDetection={async () => false}
-      closeRequested={!!pending} onContinue={() => setPending(undefined)} onClose={() => leave(pending?.id)} save={save} />
+      closeRequested onContinue={() => {
+        setPending(undefined)
+        if (pending.trigger instanceof HTMLElement) pending.trigger.focus({ preventScroll: true })
+      }} onClose={() => leave(pending.id)} save={save} />}
   </>
 }
