@@ -31,12 +31,52 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
   const names = [...identities, ...roster?.identities ?? [],
     ...(reading.mentions ?? []).map(item => ({ ...item, id: item.identity_id }))]
   const rows: Judgment[] = []
+  const text = Array.from(raw)
+  const valid = (row: ReferenceEvidence) => !row.needs_review && row.start >= 0 && row.start < row.end
+    && row.end <= text.length && text.slice(row.start, row.end).join('') === row.excerpt
+
   for (const subject of [...reading.mentions ?? [], ...classifications]) {
     rows.push({ subject, label: 'category' in subject ? uiText(subject.category) : subject.name,
       reason: subject.question ?? undefined, pending: !!subject.question?.trim() })
   }
+  // 同一处叙述又被当作独立事件时，只提示复查，保留各项已采用事实。
+  const actual = (reading.events ?? []).filter(event => valid(event) && !event.reference_issue
+    && !event.judgments?.event && event.nature === '实际发生' && event.layer === '现实')
+  // 分批交付时可能没有叙述链接。仅在参与对象和职责均明确且一致时询问次数。
+  const groups = new Map<string, typeof actual>()
+  for (const event of actual) {
+    if (event.participants.length < 2 || event.time_links?.length
+      || event.participants.some(p => !p.identity_id || !valid(p) || p.reference_issue)) continue
+    const roles = event.participants.map(p => JSON.stringify([p.identity_id, p.role, p.additional_roles])).sort()
+    const key = JSON.stringify([event.action, event.story_time, event.restriction, roles])
+    const group = groups.get(key) ?? []
+    group.push(event)
+    groups.set(key, group)
+  }
+  for (const [subject, ...others] of groups.values()) {
+    const evidence = others.filter(other => !sameSpan(subject, other)
+      && (!subject.outcome || !other.outcome || subject.outcome.excerpt === other.outcome.excerpt)
+      && !subject.accounts?.some(account => valid(account) && sameSpan(account, other))
+      && !other.accounts?.some(account => valid(account) && sameSpan(account, subject)))
+    if (evidence.length) rows.push({ subject, evidence, pending: true,
+      label: uiText('是复述还是另一次行动？'), reason: [subject.action, subject.story_time].join(' · '),
+      suggestion: uiText('请核对发生时间与结果，原有行动分别保留。') })
+  }
   for (const subject of [...reading.events ?? [], ...reading.features ?? []]) {
-    rows.push({ subject, label: 'action' in subject ? subject.action : subject.detail })
+    if ('action' in subject && valid(subject)) {
+      const evidence = subject.accounts?.filter(valid).map(account => {
+        const uses = classifications.filter(item => valid(item) && item.start <= account.start && item.end >= account.end)
+        return { ...account, condition: [...uses.map(item => uiText(item.category)), account.viewpoint,
+          uiText('讲述时间'), account.told_at || uiText('待定')].join(' · ') }
+      })
+      const repeated = actual.includes(subject) && evidence?.some(account =>
+        actual.some(other => other !== subject && other.action === subject.action && sameSpan(account, other)))
+      rows.push({ subject, label: subject.action, evidence,
+        reason: [repeated && uiText('可能重复计算行动'), uiText('发生时间'), subject.story_time, uiText(subject.layer), uiText(subject.nature)].filter(Boolean).join(' · '),
+        pending: !!repeated,
+        suggestion: repeated ? uiText('可能重复计算行动，请核对叙述处是否另有一次实际发生。')
+          : evidence?.length ? uiText('同一事件的多处叙述，不另计发生次数。') : undefined })
+    } else rows.push({ subject, label: 'action' in subject ? subject.action : subject.detail })
     if (!('judgments' in subject) || !subject.judgments) continue
     for (const key of Object.keys(eventSubjects) as (keyof typeof eventSubjects)[]) {
       const decision = subject.judgments[key]
@@ -87,9 +127,6 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
   }
   rows.push(...references)
   // 同一处的确定指向与事件参与者独立保存。只提示差异，不改写事件或重复专项待核对项。
-  const text = Array.from(raw)
-  const valid = (row: ReferenceEvidence) => !row.needs_review && row.start >= 0 && row.start < row.end
-    && row.end <= text.length && text.slice(row.start, row.end).join('') === row.excerpt
   for (const event of reading.events ?? []) {
     if (!valid(event) || event.reference_issue || event.judgments?.event?.pending_review) continue
     for (const person of event.participants) {
@@ -104,10 +141,15 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
         || targets.length !== 1 || targets[0] === person.identity_id
         || !names.some(item => item.id === targets[0] && valid(item))
         || reading.fact_waits?.some(wait => valid(wait) && sameSpan(wait, event) && sameSpan(wait.anchor, person))) continue
+      const transfer = event.judgments?.transfer?.pending_review ? undefined : event.transfer
+      const impact = transfer && [transfer.item, transfer.ended, transfer.started].includes(person.identity_id)
+        && event.outcome && valid(event.outcome)
+        ? [uiText('待核对'), name(transfer.item), name(transfer.ended) + uiText('结束持有'),
+          name(transfer.started) + uiText('开始持有'), event.outcome.excerpt] : []
       rows.push({ subject: event, label: uiText('指代与行动主体不一致'), pending: true,
         reason: [event.action, person.role, name(person.identity_id), '→', name(targets[0])].join(' · '),
         comparison: { before: name(person.identity_id), after: name(targets[0]) },
-        suggestion: uiText('影响行动归属，请核对该处指代和剧情事实。'),
+        suggestion: [uiText('影响行动归属，请核对该处指代和剧情事实。'), ...impact].join(' · '),
         identityAnchor: reference, evidence: [reference, ...reference.evidence ?? []] })
     }
   }

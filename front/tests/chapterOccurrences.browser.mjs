@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const raw = '林渡拿着钥匙。蒙面人用钩子从窗台偷取钥匙送往车站。钥匙失踪。十年前仓库爆炸。今天林渡回忆十年前仓库爆炸。周宁也回忆十年前仓库爆炸。今天仓库再次爆炸。林渡打算归还钥匙。林渡正在递出钥匙。周宁拒收。周宁没有接住。林渡伸手递出钥匙，周宁接住。很久以前暴雨持续七天。三天后放晴。雨中打雷。大风与暴雨局部重叠。另有地震，先后不明。梦境中钥匙断裂。平行世界钥匙断裂。假如钥匙断裂。钥匙没有断裂。听说钥匙断裂。现实中钥匙完好。电池过热且保护失效导致首次停机。再次停机源于线路断开。停电之后警报响起。保护停用与电芯发烫共同造成第三次停机。'
+const raw = '林渡拿着钥匙。蒙面人用钩子从窗台偷取钥匙送往车站。钥匙失踪。十年前仓库爆炸。今天林渡回忆十年前仓库爆炸。周宁也回忆十年前仓库爆炸。今天仓库再次爆炸。林渡打算归还钥匙。林渡正在递出钥匙。周宁拒收。周宁没有接住。林渡伸手递出钥匙，周宁接住。很久以前暴雨持续七天。三天后放晴。雨中打雷。大风与暴雨局部重叠。另有地震，先后不明。梦境中钥匙断裂。平行世界钥匙断裂。假如钥匙断裂。钥匙没有断裂。听说钥匙断裂。现实中钥匙完好。电池过热且保护失效导致首次停机。再次停机源于线路断开。停电之后警报响起。保护停用与电芯发烫共同造成第三次停机。昨天送书。今天回顾昨天送书。今天再次送书。当时林渡正在递出钥匙。林渡递出钩子。'
 const identities = ['林渡', '钥匙', '蒙面人', '钩子', '窗台', '车站', '周宁'].map((name, i) => ({
-  unit: 1, name, excerpt: ({ 林渡: "林渡拿着", 钥匙: "拿着钥匙", 周宁: "周宁也回忆" })[name] ?? name, reason: '直接出现', attributes: { kind: [0, 2, 6].includes(i) ? 'person' : 'object' },
+  unit: 1, name, excerpt: ({ 钩子: "用钩子", 林渡: "林渡拿着", 钥匙: "拿着钥匙", 周宁: "周宁也回忆" })[name] ?? name, reason: '直接出现', attributes: { kind: [0, 2, 6].includes(i) ? 'person' : 'object' },
 }))
 const quote = excerpt => ({ start: raw.indexOf(excerpt), excerpt })
 const event = (excerpt, action, roles = {}) => ({
@@ -17,7 +17,7 @@ const references = identities.flatMap(({ name, excerpt }, i) =>
   Array.from(raw.matchAll(new RegExp(name, 'g')), (_, n) => ({
     excerpt: name, occurrence: n + 1, role: '提及', targets: [i], certainty: '已确定',
     reason: '原称谓重现', evidence: [excerpt],
-  })).slice(1))
+  })).slice(name === '钩子' ? 0 : 1))
 const events = [
   event('蒙面人用钩子从窗台偷取钥匙送往车站', '偷取', { 蒙面人: '行动者', 钩子: '工具', 窗台: '来源', 钥匙: '被取物', 车站: '目标' }),
   event('钥匙失踪', '失踪', { 钥匙: '失踪物' }),
@@ -70,7 +70,13 @@ events.push(event('停电', '停电'), {
   ...event('第三次停机', '停机'),
   causes: [cause('joint', '保护停用与电芯发烫共同造成第三次停机', '电芯发烫', '保护停用')],
 })
+events.push({ ...event('昨天送书', '送书'), story_time: '昨天',
+  accounts: [{ ...quote('今天回顾昨天送书'), viewpoint: '回顾', told_at: '今天' }] },
+{ ...event('今天回顾昨天送书', '送书'), story_time: '昨天' },
+{ ...event('今天再次送书', '送书'), story_time: '今天' })
 const partial = structuredClone(events)
+events.push(event('当时林渡正在递出钥匙', '递出', { 林渡: '递交者', 钥匙: '被递交物' }),
+  event('林渡递出钩子', '递出', { 林渡: '递交者', 钩子: '被递交物' }))
 partial.find(e => e.excerpt === '首次停机').causes = []
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-occurrences-', port: 15311, apiPort: 18311,
@@ -150,6 +156,19 @@ try {
     await button('林渡 · 今天 · 今天林渡回忆十年前仓库爆炸').waitFor()
     assert.equal(await button('爆炸').count(), 1)
   }
+  await button('待核对').click()
+  const account = page.locator('details').filter({ hasText: '爆炸 · 发生时间 · 十年前' })
+  await account.locator('summary').click({ timeout: 3000 })
+  await account.getByText(/剧情正文 · 林渡 · 讲述时间 · 今天/).waitFor()
+  const duplicate = page.locator('details').filter({ hasText: '可能重复计算行动' })
+  assert.equal(await duplicate.count(), 1)
+  assert.match(await duplicate.textContent(), /今天回顾昨天送书/)
+  assert.doesNotMatch(await duplicate.textContent(), /今天再次送书/)
+  const unresolved = page.locator('details').filter({ hasText: '是复述还是另一次行动' })
+  assert.equal(await unresolved.count(), 1)
+  assert.match(await unresolved.textContent(), /当时林渡正在递出钥匙/)
+  assert.doesNotMatch(await unresolved.textContent(), /递出钩子|周宁接住/)
+  await button('剧情事实').click()
   await select('很久以前')
   for (const relation of ['之后', '期间', '局部重叠', '先后不明']) {
     await button(relation + ' · 很久以前暴雨持续七天').waitFor()
