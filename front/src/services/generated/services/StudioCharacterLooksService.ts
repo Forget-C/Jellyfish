@@ -14,6 +14,7 @@ import type { Body_stage_character_look_upload } from '../models/Body_stage_char
 import type { BorrowLookImage } from '../models/BorrowLookImage';
 import type { CharacterLookPatch } from '../models/CharacterLookPatch';
 import type { ConfirmLookUploads } from '../models/ConfirmLookUploads';
+import type { DeriveLook } from '../models/DeriveLook';
 import type { GenerateLook } from '../models/GenerateLook';
 import type { LookActorChoice } from '../models/LookActorChoice';
 import type { LookUploadBatch } from '../models/LookUploadBatch';
@@ -399,6 +400,35 @@ export class StudioCharacterLooksService {
                 'look_id': lookId,
                 'image_id': imageId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Derive
+     * 将本角色造型中勾选的内容保存为独立套别。
+     * @returns ApiResponse_CharacterLookRead_ Successful Response
+     * @throws ApiError
+     */
+    public static deriveCharacterLook({
+        characterId,
+        lookId,
+        requestBody,
+    }: {
+        characterId: string,
+        lookId: string,
+        requestBody: DeriveLook,
+    }): CancelablePromise<ApiResponse_CharacterLookRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/derive',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

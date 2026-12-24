@@ -87,9 +87,35 @@ class LookTaskRead(BaseModel):
     error: str | None = None
 
 
+class LookOrigin(BaseModel):
+    """衍生时的来源，仅供追溯，不作为当前读写凭据。"""
+
+    character_id: str
+    character_name: str
+    look_id: str
+    look_name: str
+    source_images: dict[str, str]  # 新成员到原成员
+
+
+class DeriveImage(BaseModel):
+    """锁定原成员及其文件。"""
+
+    model_config = ConfigDict(extra="forbid")
+    image_id: str = Field(min_length=1, max_length=36)
+    file_id: str = Field(min_length=1, max_length=64)
+    actor_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class DeriveLook(LookNotes, PrepareLook):
+    """按确认顺序衍生独立成员。"""
+
+    images: list[DeriveImage] = Field(min_length=1)
+
+
 class CharacterLookRead(LookNotes):
     """管理视图可包含准备中的套别，此时 images 为空。"""
 
+    derived_from: LookOrigin | None = None
     tasks: list[LookTaskRead] = Field(default_factory=list)
 
     id: str
