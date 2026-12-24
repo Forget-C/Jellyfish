@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from 'antd'
 import type { FileDetailRead, FileTaskLocation } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -11,7 +11,10 @@ const states = {
 /** 只陈述有权回看的任务，不据此推断全局空闲。 */
 export function FileTaskLocations({ detail }: { detail: FileDetailRead }) {
   const uiText = useUiText()
-  const [taskId, setTaskId] = useState<string>()
+  const [task, setTask] = useState<{ id: string; trigger: HTMLElement }>()
+  // Mount the nested portal closed so StrictMode cannot leave a stale Escape handler above the preview.
+  const [open, setOpen] = useState(false)
+  useEffect(() => { setOpen(Boolean(task)) }, [task])
   const rows = detail.task_locations ?? []
   if (!rows.length) return null
   const active = rows.filter(row => row.state !== 'history')
@@ -21,12 +24,15 @@ export function FileTaskLocations({ detail }: { detail: FileDetailRead }) {
       : row.task_id === detail.generation_task_id ? '查看生成任务' : '查看输出任务'
     return <li key={row.task_id + row.role}>
       {uiText(states[row.state])} · #{row.task_id}
-      <Button type="link" onClick={() => setTaskId(row.task_id)}>{uiText(action)}</Button>
+      <Button type="link" onClick={event => setTask({ id: row.task_id, trigger: event.currentTarget })}>{uiText(action)}</Button>
     </li>
   }
   return <section style={{ overflowWrap: 'anywhere' }}>
     {!!active.length && <><strong>{uiText('活动任务')}</strong><ul>{active.map(render)}</ul></>}
     {!!history.length && <><strong>{uiText('任务历史')}</strong><ul>{history.map(render)}</ul></>}
-    {taskId && <TaskResultDialog taskId={taskId} onClose={() => setTaskId(undefined)} />}
+    {task && <TaskResultDialog open={open} taskId={task.id} onClose={() => {
+      setTask(undefined)
+      requestAnimationFrame(() => task.trigger.focus({ preventScroll: true }))
+    }} />}
   </section>
 }

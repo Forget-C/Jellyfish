@@ -1,3 +1,4 @@
+import { useFileReturn } from './components/useFileReturn'
 import { FileOwnership } from './components/FileOwnership'
 import { FileFilters, FileUsageLabel, type FileFiltersValue } from './components/FileFilters'
 import { useUiText } from '../../../uiText'
@@ -85,14 +86,13 @@ export default function FileManager() {
   const [hintUsed, setHintUsed] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const sentinel = useRef<HTMLDivElement>(null)
-  const trigger = useRef<HTMLElement | null>(null)
-  const previewScroll = useRef(0)
-  const data = useManagedFiles(filters, () => {
+  const data = useManagedFiles(filters, restore => {
     setSelectedIds([]); setBatchMode(false); setFocusedId(undefined); setHintUsed(false)
-    if (root.current) root.current.scrollTop = 0
+    if (!restore && root.current) root.current.scrollTop = 0
   })
   const { files: visible, tags: allTags, busy, filtered, error, more, load } = data
   const loadStatus = busy ? 'loading' : error ? 'error' : 'loaded'
+  const fileReturn = useFileReturn(root, () => void data.load(true, true))
   const viewport = useFileViewport(root, visible.length)
   useEffect(() => { if (viewport.scrolling) setHintUsed(true) }, [viewport.scrolling])
   useEffect(() => {
@@ -181,8 +181,7 @@ export default function FileManager() {
               file={file}
               selected={selected.has(file.id)}
               onPreview={!error && !DEMO_MODE && !file.deleted && ['image', 'video', 'audio'].includes(file.type) ? () => {
-                trigger.current = document.activeElement as HTMLElement
-                previewScroll.current = root.current?.scrollTop || 0
+                fileReturn.remember()
                 setPreviewFailed(false)
                 setPreview(file)
               } : undefined}
@@ -204,14 +203,14 @@ export default function FileManager() {
       </WorkspaceScrollPanel>
       <FileScrollHint root={root} used={hintUsed} onUsed={() => setHintUsed(true)} visible={visible.length > 0 && !preview && !busy && !error && !viewport.scrolling && !viewport.blocked && viewport.remaining > 80} />
       <Modal title={preview ? uiText("{{value1}} · 预览", { value1: preview.name || '未命名文件' }) : uiText("文件预览")}
-        focusTriggerAfterClose={false} afterClose={() => { if (root.current) root.current.scrollTop = previewScroll.current; trigger.current?.focus({ preventScroll: true }) }}
+        focusTriggerAfterClose={false} afterClose={fileReturn.restore}
         open={Boolean(preview)} onCancel={() => { setFocusedId(preview?.id); setPreview(null) }} footer={null} destroyOnHidden
         width="min(720px, calc(100vw - 24px))">
-        {preview && <FileOwnership allowJoin key={preview.id} fileId={preview.id} onRemoved={() => {
+        {preview && <FileOwnership onUsage={data.updateUsage} onUnavailable={fileReturn.removed} allowJoin key={preview.id} fileId={preview.id} onRemoved={() => {
           setPreview(current => current?.id === preview.id ? null : current)
           refresh()
         }} />}
-        {previewFailed ? <Alert type="error" showIcon message={uiText("无法预览此文件")} /> : preview && previewUrl && (
+        {fileReturn.unavailable ? null : previewFailed ? <Alert type="error" showIcon message={uiText("无法预览此文件")} /> : preview && previewUrl && (
           <div className="file-preview-media">
             {preview.type === 'image' ? <img src={previewUrl} alt={preview.name || uiText("未命名文件")} onError={() => setPreviewFailed(true)} />
               : preview.type === 'audio' ? <audio src={previewUrl} controls preload="metadata" aria-label={uiText("音频预览")} onError={() => setPreviewFailed(true)} />

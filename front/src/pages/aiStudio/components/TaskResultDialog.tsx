@@ -105,8 +105,9 @@ function UsageReceipt({ usage }: { usage: TaskUsage }) {
 }
 
 /** 查看任务的历史结果，按受理时冻结的声明读取用户可见字段。 */
-export function TaskResultDialog({ taskId, onClose, simplification }: {
+export function TaskResultDialog({ taskId, open = true, onClose, simplification }: {
   taskId: string
+  open?: boolean
   onClose: () => void
   simplification?: { current: string; basis: string | null }
 }) {
@@ -126,7 +127,7 @@ export function TaskResultDialog({ taskId, onClose, simplification }: {
     return () => { active = false; request.cancel() }
   }, [taskId])
   const sections = result?.presentation?.sections.map((section) => renderResultSection(section, result)).filter(Boolean) ?? []
-  return <Modal title={uiText("任务结果")} open onCancel={onClose} footer={null} centered width={660} zIndex={1400}>
+  return <Modal title={uiText("任务结果")} open={open} onCancel={onClose} footer={null} centered width={660} zIndex={1400}>
     {failed ? <Alert type="error" showIcon message={uiText("任务结果加载失败")} /> : null}
     {!failed && !result ? <Spin /> : null}
     {result ? <div className="max-h-[65vh] overflow-y-auto">
