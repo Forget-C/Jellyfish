@@ -20,3 +20,4 @@
 - 复用单画布卡片关系、只读用途详情及管理定位返回。仅从精确范围已加载结果打开原件，后续页目标提示继续加载。文件管理在新标签页打开，原页保留选择。
 - stage.sh serve / worker 22，快照执行 S12A_FRONT=http://127.0.0.1:41222 S12A_API=http://127.0.0.1:51222 SYNTH_GRANTS=/private/tmp/s12a-env/t22.zQSZ6n/grants.json node tests/fileCanvasReturn.mysql.mjs。样本 bebd1006，画布 5c01c2c3d47f5ab99b9e795d3f0e63e7，原件 dbaa5fb716065d4fbb1645e7bea1bfcd。Chromium 在同名画布下定位到准确项目、章、画布和文件，核对单卡与演员用途、返回焦点及勾选、两份当前输出不变。受控读者详情由 200 变 404，重开旧链接不弹预览且可清除。10 视口 × 中英 × 雾蓝两主题检查入口可操作与预览横向溢出，另验键盘和模拟触控。
 - 限本票项目画布路径。真实账号、真机、自由画布、跨页目标、全域布局及 S12a 全量联验未覆盖。
+- 同步 5e5498445 后重启服务，在 front.i1pbKP 快照运行 pnpm --dir . run typecheck 和上述 Chromium 用例均通过。样本 4c141724，画布 6fd7aea608125423aa4fc3a765d7e670，原件 a31e853cc20d588d9a3056fa7c4f883a。Worker、服务和两容器已停止。
