@@ -15,7 +15,7 @@ from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.studio.file_usages import verified_canvas_usage
 from app.services.task_queries import TaskQueries
 from app.services.studio.entity_specs import entity_spec
-from app.services.studio.project_access import readable_projects
+from app.services.studio.project_access import allows_project, readable_projects
 from app.services.studio.resource_references import saved_reference_matches
 
 
@@ -179,6 +179,7 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
     detail = FileDetailRead(
         **asdict(view), usages=_visible_registrations(usages, admin, unverified),
         fixed_locations=fixed, unverified_directing_usages=unverified, projects=projects,
+        removal_project_ids=[pid for pid in projects if not view.deleted and await allows_project(db, pid, "delete")],
         canvas_locations=canvases, task_locations=tasks, generation_task_id=generation_task_id,
         asset_locations=assets, visible_usage_count=count,
     )
