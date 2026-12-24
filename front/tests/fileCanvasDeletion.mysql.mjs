@@ -32,7 +32,7 @@ try {
   await post(studio + '/chapters', { id: chapter, project_id: id, index: 1, title: chapter, raw_text: '开场。' })
   const query = '?project_id=' + id
   const options = { client, web, page, id, chapter, modelId: provider.id }
-  const { canvas, path, url } = await generateImages(options)
+  const { canvas, path, url, submission, receipt } = await generateImages(options)
   const outputs = (await get(files + query)).items
   const [kept, historical] = outputs.map(item => item.id)
   const detail = file => get(files + '/' + file)
@@ -64,6 +64,7 @@ try {
   await page.getByRole('button', { name: '确认删除', exact: true }).click()
   await card.waitFor({ state: 'detached' })
   await save(canvas.id)
+  const replay = () => page.request.post(backend + path + '/runs' + query, { data: submission })
   const check = async deleted => {
     assert.deepEqual(await locations(kept), [[other.id, 'reuse']])
     assert.equal((await detail(kept)).usage_status, 'in_use')
@@ -72,11 +73,17 @@ try {
     // 原画布消失后任务目标无从授权，不能把不可见的历史当作零处。
     assert.equal(old.usage_status, deleted ? 'unknown' : 'history')
     if (deleted) {
+      assert.equal((await replay()).status(), 404)
+      assert.equal((await client.get(path + query)).status(), 404)
+      assert.equal(provider.calls.length, 1)
       assert.equal(old.usage_count, null)
       assert.deepEqual(old.task_locations, [])
       assert.equal((await client.delete(files + '/' + historical)).status(), 409)
     }
   }
+  // 迟到的原请求可以读旧回执，不能在最新文档重建已删除的卡。
+  assert.equal((await data(await replay())).run_id, receipt.run_id)
+  assert.ok(!(await get(path + query)).document.cards.some(row => row.id === 'm'))
   await check(false)
   const unknown = await data(await client.post(files + '/upload', { multipart: {
     project_id: id, usage_kind: 'generation_upload', source_ref: canvas.id + ':unverified:upload',

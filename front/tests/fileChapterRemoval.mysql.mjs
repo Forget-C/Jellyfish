@@ -52,7 +52,7 @@ try {
   } finally {
     release()
   }
-  const { canvas, path, url } = await generating
+  const { canvas, path, url, submission } = await generating
   const media = async () => (await get(files + query)).items
   const items = await media()
   assert.equal(items.length, 2)
@@ -127,9 +127,34 @@ try {
   const stale = page.waitForResponse(r => new URL(r.url()).pathname === path)
   await page.goto(url)
   assert.equal((await stale).status(), 404)
+  const checkRetired = async () => {
+    const repeated = await page.request.post(backend + path + '/runs' + query, { data: submission })
+    assert.equal(repeated.status(), 404)
+    assert.equal((await client.get('/api/v1/film/tasks/' + result.task_id + '/result')).status(), 404)
+    assert.equal((await client.get(path + query)).status(), 404)
+    await download()
+  }
+  await checkRetired()
   assert.deepEqual(await locations(), [saved, selected].sort())
   assert.equal(calls.length, 1)
   console.log('reused, same-name replacement isolated', selected)
+
+  await data(await client.delete(studio + '/projects/' + id))
+  await post(studio + '/projects', { id, name: id, style: '真人都市' })
+  await post(studio + '/chapters', { id: chapter, project_id: id, index: 1, title: chapter, raw_text: '另一个项目。' })
+  await checkRetired()
+  assert.deepEqual(await media(), [])
+  assert.deepEqual((await get(source + '/canvases' + query)).items, [])
+  for (const item of items) {
+    const orphan = await detail(item.id)
+    assert.deepEqual(orphan.projects, {})
+    assert.deepEqual(orphan.canvas_locations, [])
+    const denied = await page.request.get(backend + files + '/' + item.id + '/download',
+      { headers: { 'X-Synth-User': 'reader' } })
+    assert.equal(denied.status(), 404)
+  }
+  assert.equal(calls.length, 1)
+  console.log('same project id, old run and grants isolated', id)
 } finally {
   await setGrants(initialGrants)
   provider?.close()
