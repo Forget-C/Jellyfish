@@ -1,5 +1,5 @@
 import { FileOwnership } from '../../../files/components/FileOwnership'
-import { FileFilters, type FileFiltersValue } from '../../../files/components/FileFilters'
+import { FileFilters, FileUsageLabel, type FileFiltersValue } from '../../../files/components/FileFilters'
 import { useManagedFiles } from '../../../files/useManagedFiles'
 import { useUiText } from '../../../../../uiText'
 import { useEffect, useRef, useState } from 'react'
@@ -215,7 +215,7 @@ export function FilesTab() {
                           <FileImageOutlined className="text-5xl" />
                         )
                       }
-                      meta={<Tag color={isVideo ? 'purple' : 'blue'}>{isVideo ? uiText("视频") : isAudio ? uiText("音频") : uiText("图片")}</Tag>}
+                      meta={<div className="flex items-center min-w-0"><Tag color={isVideo ? 'purple' : 'blue'}>{isVideo ? uiText("视频") : isAudio ? uiText("音频") : uiText("图片")}</Tag><FileUsageLabel status={file.usage_status} /></div>}
                       extra={
                         <Tooltip title={uiText("下载{{name}}", { name: file.name })}>
                           <Button disabled={!!error} type="text" icon={<DownloadOutlined />} aria-label={uiText("下载{{name}}", { name: file.name })}

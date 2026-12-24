@@ -1,5 +1,5 @@
 import { FileOwnership } from './components/FileOwnership'
-import { FileFilters, type FileFiltersValue } from './components/FileFilters'
+import { FileFilters, FileUsageLabel, type FileFiltersValue } from './components/FileFilters'
 import { useUiText } from '../../../uiText'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Button, Checkbox, Empty, Modal, Skeleton, Tag } from 'antd'
@@ -61,9 +61,10 @@ function FileCard({ file, inView, selected, onSelect, onPreview }: {
           <span title={createdAt}>{createdAt}</span>
         </div>
         <div className="file-card-tags" title={tags.length ? tags.join('、') : undefined}>
+          <FileUsageLabel status={file.usage_status} />
           {tags.slice(0, 2).map(tag => <Tag key={tag}>{tag}</Tag>)}
           {tags.length > 2 && <span>+{tags.length - 2}</span>}
-          {tags.length === 0 && <span>—</span>}
+          {tags.length === 0 && !file.usage_status && <span>—</span>}
         </div>
       </div>
     </article>

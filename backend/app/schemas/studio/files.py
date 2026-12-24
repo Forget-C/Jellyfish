@@ -69,6 +69,9 @@ class FileRead(FileBase):
 
     model_config = ConfigDict(from_attributes=True)
     deleted: bool = False
+    usage_status: Literal["unused", "history", "in_use", "unknown"] | None = Field(
+        None, exclude_if=lambda value: value is None, description="目录使用状态，未核清时为 unknown",
+    )
 
 
 class FileAssetLocation(BaseModel):

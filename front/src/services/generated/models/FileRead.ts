@@ -28,5 +28,8 @@ export type FileRead = {
      */
     tags?: Array<string>;
     deleted?: boolean;
+    /**
+     * 目录使用状态，未核清时为 unknown
+     */
+    usage_status?: ('unused' | 'history' | 'in_use' | 'unknown' | null);
 };
-

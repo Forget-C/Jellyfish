@@ -33,6 +33,10 @@ export type FileDetailRead = {
      */
     tags?: Array<string>;
     deleted?: boolean;
+    /**
+     * 目录使用状态，未核清时为 unknown
+     */
+    usage_status?: ('unused' | 'history' | 'in_use' | 'unknown' | null);
     canvas_locations?: (Array<FileCanvasLocation> | null);
     task_locations?: Array<FileTaskLocation>;
     /**
