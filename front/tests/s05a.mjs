@@ -22,6 +22,8 @@ const scripts = [
   'lookOwnership', 'lookDeletionRace', 'castingJourney', 'productionJourney', 'characterLayouts',
 ]
 const cases = [...new Set(scripts)]
+const generations = new Set(['characterPortraits', 'lookGenerate', 'lookBatch', 'lookAngles',
+  'lookEdit', 'lookLate', 'lookDeletionRace', 'productionJourney'])
 const path = name => 'front/tests/' + name + '.mysql.mjs'
 for (const name of cases) readFileSync(path(name))
 const issues = readdirSync(dir + '/issues').filter(f => /^\d\d-.*\.md$/.test(f)).sort()
@@ -86,6 +88,7 @@ try {
     const child = spawn(process.execPath, [path(name)], {
       stdio: ['ignore', log, log],
       env: { ...process.env, TMPDIR: folder, JELLYFISH_BROWSER_OUTPUT: folder, S05A_SUITE: String(slot),
+        S05A_NO_GENERATION: generations.has(name) ? '0' : '1',
         CANVAS_TEST_PYTHON: resolve('backend/.venv/bin/python'), CANVAS_BROWSER_MYSQL_STARTUP_MS: '120000',
         CANVAS_BROWSER_DATABASE_URL: 'mysql+aiomysql://root:' + secret + '@127.0.0.1:33141/' + db },
     })

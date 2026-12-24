@@ -17,6 +17,26 @@ try {
     })
     return studio + '/entities/character/' + character.id + '/looks'
   }
+  const projectUrl = studio + '/projects/' + project.id
+  const person = display_name => send(projectUrl + '/story-identities', {
+    request_id: crypto.randomUUID(), expected_revision: 0, attributes: { display_name, kind: 'person' },
+    role: { name: '青年' + display_name, stage: '青年', evidence: '手稿', confirmation: 'confirmed' },
+  })
+  const lin = await person('林渡')
+  const zhou = await person('周青')
+  await send(projectUrl + '/story-relations', {
+    request_id: crypto.randomUUID(), expected_revision: 0, source_id: zhou.id, target_id: lin.id,
+    semantic: 'older_sibling', scope: '青年', kinship_type: '收养', term: '哥哥',
+    evidence: '林渡由周家收养，周青为长兄', confirmed_setting: true,
+  })
+  const story = () => Promise.all([
+    send(projectUrl + '/story-identities/' + lin.id),
+    send(projectUrl + '/story-identities/' + zhou.id),
+    send(projectUrl + '/story-relations/' + lin.id),
+  ])
+  const before = await story()
+  assert.equal(before[0].roles[0].stage, '青年')
+  assert.equal(before[2].items[0].scope, '青年')
   const first = await role('林渡')
   const other = await role('周青')
   const create = async (url, name, color) => {
@@ -118,6 +138,32 @@ try {
   await page.locator('img[alt="雨天工装"]').waitFor()
   await page.getByText('淋湿、微笑、临时伤妆', { exact: true }).waitFor()
   assert.equal(await page.locator('img[alt="晚宴"]').count(), 0)
+  await network.send('Network.emulateNetworkConditions', {
+    offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
+  })
+  await page.goto(home)
+  await network.send('Network.emulateNetworkConditionsByRule', { offline: false, matchedNetworkConditions: [
+    { urlPattern: origin + new URL(first).pathname + '*', latency: 4000, downloadThroughput: -1, uploadThroughput: -1 },
+  ] })
+  const old = page.waitForRequest(r => new URL(r.url()).pathname === new URL(first).pathname)
+  await click('林渡')
+  await click('定妆照')
+  const reading = await old
+  let settled = false
+  const done = reading.response().then(result => { settled = true; return result })
+  await click('返回档案照')
+  assert.equal(settled, false)
+  await page.getByRole('button', { name: '返回', exact: true }).click()
+  await click('周青')
+  await click('定妆照')
+  await show('工装', second.images[0].file_id)
+  const previous = await done
+  if (previous) assert.equal(previous.status(), 200)
+  else assert.match(reading.failure().errorText, /ABORTED/)
+  await page.locator('img[alt="工装"][src*="' + second.images[0].file_id + '"]').waitFor()
+  assert.equal(await page.locator('img[alt="雨天工装"]').count(), 0)
+  assert.deepEqual(await story(), before)
+  console.log('Previous details:', previous?.status() ?? reading.failure().errorText)
   console.log({ work: work.id, dinner: dinner.id, other: second.id })
 } finally {
   await cleanup()

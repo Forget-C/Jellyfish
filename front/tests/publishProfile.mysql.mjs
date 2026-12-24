@@ -55,7 +55,14 @@ try {
   const side = rows.find(row => row.view_angle === 'LEFT')
   await send(role + '/images/' + alternate.id, { is_view_default: true }, 'PATCH')
   await send(role + '/images/' + side.id, { is_primary: true }, 'PATCH')
-  const before = await images(role)
+  // 已上传但尚未采用的候选与空槽都不能进入入库清单。
+  const staged = await page.request.post(looks + '/uploads', { multipart: { file: await picture('候选', 'lime') } })
+  assert.ok(staged.ok(), await staged.text())
+  const empty = await send(role + '/images', { view_angle: 'BACK' })
+  assert.equal(empty.file_id, null)
+  const all = await images(role)
+  assert.equal(all.length, 4)
+  const before = all.filter(image => image.file_id)
   assert.equal(before.find(row => row.is_primary).id, side.id)
   assert.ok(before.find(row => row.id === alternate.id).is_view_default)
   const writes = []
@@ -98,7 +105,7 @@ try {
     const download = await page.request.get(studio + '/files/' + member.file_id + '/download')
     assert.deepEqual(await download.body(), originals.get(source.file_id))
   }
-  assert.deepEqual(await images(role), before)
+  assert.deepEqual(await images(role), all)
   assert.deepEqual(await send(looks), [look])
   const link = page.getByRole('link', { name: '查看库中资产' }).first()
   await page.goto(new URL(await link.getAttribute('href'), origin).href)

@@ -3,12 +3,14 @@ import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await storyRuntime({
+const { api, studio, origin, device, cleanup } = await storyRuntime({
+  env: { CHAPTER_IDENTITY_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1' },
   prefix: 'jellyfish-s05a32-', port: 15132, apiPort: 18132,
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
-  const { send } = storyboardRequests(page)
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
   const project = async () => (await send(studio + '/projects', {
     id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
   })).id
@@ -57,6 +59,11 @@ try {
   assert.deepEqual(impact.looks.find(l => l.id === work.id).borrowers, [second.name])
   assert.equal(impact.looks.find(l => l.id === dinner.id).name, dinner.name)
   assert.equal((await page.request.delete(role(first))).status(), 409)
+  await send(controls, { subject: ['default', 'member'], denied_projects: [id] })
+  assert.equal((await page.request.get(role(first) + '/removal')).status(), 403)
+  assert.equal((await page.request.delete(role(first) + '?review=' + impact.review)).status(), 403)
+  await send(controls, { subject: ['default', 'admin'] })
+  assert.deepEqual(await inspect(role(first)), impact)
   const stale = impact
   await cast(first, a.id)
   await cast(second, null)

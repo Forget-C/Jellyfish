@@ -99,18 +99,21 @@ try {
   const input = page.getByLabel('上传图片', { exact: true })
   const name = page.getByRole('textbox', { name: '套名' })
   await name.fill('晚宴')
-  await input.setInputFiles(files.slice(0, 2))
   const ready = page.getByText('已上传，尚未应用', { exact: true })
-  await ready.nth(1).waitFor()
   const media = join(output, 'media')
   const mode = (await stat(media)).mode
   await chmod(media, 0o500)
   try {
-    await input.setInputFiles(files[2])
-    await page.getByRole('button', { name: '重试上传' }).waitFor()
+    await input.setInputFiles(files.slice(0, 2))
+    await page.getByRole('button', { name: '重试上传' }).nth(1).waitFor()
   } finally {
     await chmod(media, mode)
   }
+  // 从第三张到第一张依次完成，默认选择仍须遵循确认清单。
+  await input.setInputFiles(files[2])
+  await ready.first().waitFor()
+  await page.getByRole('button', { name: '重试上传' }).nth(1).click()
+  await ready.nth(1).waitFor()
   await page.getByRole('radio', { name: '侧面' }).nth(2).check()
   assert.equal(await name.inputValue(), '晚宴')
   assert.equal(await ready.count(), 2)
@@ -137,7 +140,7 @@ try {
   await page.getByRole('button', { name: '晚宴', pressed: true }).waitFor()
   const reopened = (await send(url)).find(look => look.id === created.id)
   await verify(reopened, expected)
-  assert.equal(posts.length, 9)
+  assert.equal(posts.length, 10)
   assert.ok(posts.every(path => path.startsWith(new URL(url).pathname + '/')))
   console.log({ saved, extra, reopened, posts })
 } finally {

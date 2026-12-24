@@ -58,6 +58,13 @@ try {
     await button('选择江涛').click()
   }
   const name = page.getByLabel('副本名称', { exact: true })
+  await button('默认演员 · ' + a.name).click()
+  await button('从资产库导入演员').click()
+  const browse = page.locator('.resource-selection-drawer')
+  await browse.locator('.ant-pagination-item-2').click()
+  await browse.getByRole('button', { name: '返回', exact: true }).click()
+  await browse.waitFor({ state: 'hidden' })
+  assert.equal(await button('放弃修改并离开').count(), 0)
   await choose(a.name)
   await name.fill('取消导入')
   await page.getByLabel('搜索来源资产', { exact: true }).fill('')

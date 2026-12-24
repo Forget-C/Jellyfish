@@ -3,12 +3,14 @@ import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await storyRuntime({
+const { api, studio, origin, device, cleanup } = await storyRuntime({
+  env: { CHAPTER_IDENTITY_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1' },
   prefix: 'jellyfish-s05a33-', port: 15133, apiPort: 18133,
 })
 try {
   const page = await device({ hasTouch: true, viewport: { width: 1440, height: 900 } })
-  const { send } = storyboardRequests(page)
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', {
     id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
   })
@@ -58,6 +60,11 @@ try {
   const [reference] = await send(path(target))
   assert.deepEqual(reference, { ...body, character_id: target.id, source_name: '林渡', look_name: '工装', borrowed_source_name: '林渡', borrowed_look_name: '工装', view_angle: 'LEFT' })
   assert.deepEqual(await send(roles + '/' + target.id + '/looks'), [])
+  await send(controls, { subject: ['default', 'member'], read_only: true })
+  assert.deepEqual(await send(path(target)), [reference])
+  assert.equal((await page.request.patch(base, { data: { name: '借用方误改', expected: { name: saved.name } } })).status(), 403)
+  assert.deepEqual((await send(url)).find(item => item.id === saved.id), saved)
+  await send(controls, { subject: ['default', 'admin'] })
   await borrow(target, body, 200)
   await borrow(target, { ...body, purpose: ' ' }, 422)
   await borrow(target, { ...body, look_id: other.id }, 409)

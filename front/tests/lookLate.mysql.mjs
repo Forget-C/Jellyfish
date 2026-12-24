@@ -126,7 +126,8 @@ try {
   assert.equal(outputs[0].file_id, done.generation.file_id)
   const output = await page.request.get(studio + '/files/' + outputs[0].file_id + '/download')
   assert.equal((await output.body()).readUInt32BE(16), 83)
-  assert.equal((await send(tasks, request)).task_id, done.task_id)
+  const replayed = await Promise.all([send(tasks, request), send(tasks, request)])
+  assert.deepEqual(replayed.map(item => item.task_id), [done.task_id, done.task_id])
   assert.deepEqual((await send(result)).outputs, outputs)
   const [after] = await send(url)
   assert.equal(after.images.length, 3)
@@ -196,6 +197,29 @@ try {
   assert.equal((await send(taskUrl + '/result')).outputs[0].delivery_status, 'conflicted')
   assert.deepEqual((await gallery()).map(i => i.file_id), [manual])
   assert.equal((await calls()).length, 6)
+  // 在途时禁止移除，任务终结后重建同名角色，重投旧请求不能改投新身份。
+  const roles = studio + '/entities/character'
+  const create = () => send(roles, { id: crypto.randomUUID(), name: '林海', description: '短发', project_id: project.id })
+  const old = roles + '/' + (await create()).id
+  const prepared = await send(old + '/looks/prepare', { name: '风衣', request_id: crypto.randomUUID() })
+  const submit = old + '/looks/' + prepared.id + '/tasks'
+  const seed = { request_id: crypto.randomUUID(), model_id: input.model_id, view_angle: 'LEFT' }
+  await send(controls, { media_hold: true })
+  const accepted = await send(submit, seed)
+  await waitUntil(async () => (await calls()).length === 7)
+  const review = async () => old + '?review=' + (await send(old + '/removal')).review
+  assert.equal((await page.request.delete(await review())).status(), 409)
+  await send(controls, { media_hold: false })
+  await waitUntil(async () => (await send(api + '/api/v1/film/tasks/' + accepted.task_id + '/status')).status === 'succeeded')
+  const [published] = await send(old + '/looks')
+  await send(old + '/looks/' + prepared.id + '/remove', published)
+  await send(await review(), undefined, 'DELETE')
+  const sameName = roles + '/' + (await create()).id
+  assert.notEqual(sameName, old)
+  assert.equal((await page.request.post(submit, { data: seed })).status(), 404)
+  assert.deepEqual(await send(sameName + '/looks?include_pending=true'), [])
+  assert.equal((await calls()).length, 7)
+  console.log({ old, sameName, task: accepted.task_id })
   console.log({ denied, reason: failed.error, profileTask })
   console.log({ stopped: stopped.task_id, stale: stale.task_id, done: done.task_id, member, edited: edited.task_id, rebuilt: rebuilt.id })
 } finally { await cleanup() }

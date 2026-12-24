@@ -153,7 +153,15 @@ try {
       }
       await act(button('移除图片').first())
       await button('确认移除').waitFor()
-      await page.getByText(t('仅从本套移除，缺失的默认图在同一视角内补选。原件保留在项目文件中。')).waitFor()
+      const readable = async key => {
+        if (language === 'en-US') assert.ok(english[key], key)
+        const notice = page.getByText(t(key), { exact: true })
+        await notice.scrollIntoViewIfNeeded()
+        const box = await notice.boundingBox()
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width + 1 && box.y >= 0 && box.y + box.height <= height + 1, key)
+        assert.ok(await notice.evaluate(node => node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1))
+      }
+      await readable('仅从本套移除，缺失的默认图在同一视角内补选。原件保留在项目文件中。')
       await hit('取消')
       await hit('生成定妆照')
       const angle = page.getByRole('checkbox', { name: t('侧面'), exact: true })
@@ -176,6 +184,7 @@ try {
       await hit('取消')
       await hit('进入资产库')
       await page.getByAltText(t('入库图片 {{id}}').replace('{{id}}', portrait.id)).waitFor()
+      await readable('将角色转为独立演员，只复制下列档案照并保留主图和各视角默认图。定妆照、角色设定、选角和生成记录留在项目中。')
       assert.ok(await button('确认入库').isEnabled())
       await hit('返回编辑')
       await hit('返回')

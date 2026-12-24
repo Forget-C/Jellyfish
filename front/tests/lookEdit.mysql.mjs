@@ -44,6 +44,13 @@ try {
   assert.ok(!source.is_primary && !source.is_view_default)
   await send(entity + '/images', { file_id: source.file_id, view_angle: 'LEFT' })
   const profile = async () => (await send(entity + '/images')).items.filter(i => i.file_id)
+  const peer = await send(studio + '/entities/character', {
+    id: crypto.randomUUID(), project_id: project.id, name: '借用角色',
+  })
+  const loan = studio + '/entities/character/' + peer.id + '/looks/borrowed'
+  await send(loan, { source_character_id: role.id, look_id: look.id, image_id: source.id, file_id: source.file_id, purpose: '袖口' })
+  const borrowed = await send(loan)
+  assert.equal(borrowed[0].file_id, source.file_id)
   const portraits = await profile()
   assert.equal(portraits[0].file_id, source.file_id)
   await page.goto(origin + '/projects/' + project.id + '?tab=roles')
@@ -148,5 +155,6 @@ try {
   assert.deepEqual(final[2].body.images, body.images)
   assert.match(final[2].body.prompt, /换成黑扣/)
   assert.doesNotMatch(final[2].body.prompt, /工装/)
+  assert.deepEqual(await send(loan), borrowed)
   console.log({ source, output, task: task.task_id })
 } finally { await cleanup() }

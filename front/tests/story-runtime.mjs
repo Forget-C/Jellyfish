@@ -13,5 +13,22 @@ export async function storyRuntime(options) {
     await once(server, 'listening')
     await new Promise(resolve => server.close(resolve))
   }
-  return chapterDeliveryRuntime(options)
+  if (process.env.S05A_NO_GENERATION !== '1') return chapterDeliveryRuntime(options)
+  const runtime = await chapterDeliveryRuntime({
+    ...options, env: { ...options.env, PORTRAIT_BROWSER_FIXTURE: '1' },
+  })
+  // 在关闭本脚本独占的后端前核对受控提供方实收，不用前端请求数推断。
+  const cleanup = async () => {
+    try {
+      const response = await fetch(runtime.api + '/test/runtime-controls')
+      assert.equal(response.status, 200)
+      const { media_calls, calls } = await response.json()
+      assert.deepEqual(media_calls, [])
+      assert.deepEqual(calls, [])
+      console.log('S05a zero model calls confirmed')
+    } finally {
+      await runtime.cleanup()
+    }
+  }
+  return { ...runtime, cleanup }
 }
