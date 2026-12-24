@@ -1,5 +1,5 @@
 """制作角色定妆照。图片选择只在所属套内生效。"""
-from sqlalchemy import ForeignKey, String, UniqueConstraint
+from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -14,6 +14,11 @@ class CharacterLook(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     character_id: Mapped[str] = mapped_column(ForeignKey("characters.id"))
     name: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text)
+    hair_makeup: Mapped[str | None] = mapped_column(Text)
+    costume: Mapped[str | None] = mapped_column(Text)
+    props: Mapped[str | None] = mapped_column(Text)
+    requirements: Mapped[str | None] = mapped_column(Text)
     request_id: Mapped[str] = mapped_column(String(36))
     fingerprint: Mapped[str] = mapped_column(String(64))
 

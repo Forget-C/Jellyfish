@@ -7,8 +7,8 @@ from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
 from app.models.types import AssetViewAngle
 from app.schemas.common import ApiResponse, success_response
-from app.schemas.studio.character_looks import CharacterLookRead
-from app.services.studio.character_looks import create_look, list_looks
+from app.schemas.studio.character_looks import CharacterLookPatch, CharacterLookRead
+from app.services.studio.character_looks import create_look, list_looks, update_look
 
 router = APIRouter(prefix="/character/{character_id}/looks")
 
@@ -29,3 +29,12 @@ async def upload_look(
 ) -> ApiResponse[CharacterLookRead]:
     """以一张上传图建立定妆照，同次重试须保持原内容。"""
     return success_response(await create_look(db, character_id, str(request_id), name, view_angle, file))
+
+
+@router.patch("/{look_id}", operation_id="update_character_look")
+async def edit_look(
+    character_id: str, look_id: str, patch: CharacterLookPatch,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """局部更新当前角色指定套别的名称或造型说明。"""
+    return success_response(await update_look(db, character_id, look_id, patch))

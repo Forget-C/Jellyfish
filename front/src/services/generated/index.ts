@@ -395,6 +395,7 @@ export type { ChapterUpdate } from './models/ChapterUpdate';
 export type { ChapterWorkbenchManagement } from './models/ChapterWorkbenchManagement';
 export type { CharacterCreate } from './models/CharacterCreate';
 export type { CharacterDescriptionCard } from './models/CharacterDescriptionCard';
+export type { CharacterLookPatch } from './models/CharacterLookPatch';
 export type { CharacterLookRead } from './models/CharacterLookRead';
 export type { CharacterUpdate } from './models/CharacterUpdate';
 export type { ChatConversationEvent } from './models/ChatConversationEvent';
