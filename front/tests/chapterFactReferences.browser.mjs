@@ -198,6 +198,20 @@ try {
   const result = page.getByRole('complementary', { name: '理解结果' })
   await result.getByText('补充解释 · 两个人都在屋里', { exact: true }).waitFor()
   assert.doesNotMatch(await result.innerText(), /窗外下雨/)
+  const revisedReading = async raw_text => (await send(chapter + '/identity-preview', { raw_text })).understanding
+  const spaced = await revisedReading(raw.replace('。他扶起', '。\n\n他扶起'))
+  assert.equal(spaced.references[0].start, 9)
+  assert.ok(!spaced.references[0].needs_review, JSON.stringify(spaced.references[0]))
+  const lifted = spaced.events.find(row => row.action === '扶起')
+  assert.ok(!lifted.needs_review)
+  assert.deepEqual(lifted.participants.map(p => p.start), [9, 12])
+  const switched = await revisedReading(raw.replace('林渡扶着周宁', '周宁扶着林渡'))
+  assert.equal(switched.references[0].needs_review, true)
+  assert.equal(switched.events.find(row => row.action === '扶起').needs_review, true)
+  assert.deepEqual(switched.events.find(row => row.action === '亮着'), first.events[3])
+  const repeated = await revisedReading(raw.slice(0, raw.indexOf('蒙面人推门')) + raw)
+  assert.equal(repeated.references[0].needs_review, true, JSON.stringify(repeated.references[0]))
+  assert.deepEqual((await send(chapter)).understanding, saved.understanding)
   const change = { source: first.events[2].participants[0].identity_id, target: 'other',
     move: [{ start: raw.indexOf('林工'), end: raw.indexOf('林工') + 2, excerpt: '林工' }], reason: '林工另有其人' }
   const preview = await send(chapter + '/identity-preview', { identity_changes: [change] })
