@@ -21,7 +21,8 @@ import { useTaskUiStore } from '../../components/taskUiStore'
 import { ResourceImage } from './ResourceImage'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
 import { AssetGenerationDialog } from './AssetGenerationDialog'
-import { AssetFields, AssetPictures, AssetDetailLayout, CharacterFields } from './AssetDetailPanels'
+import { CharacterLooks } from './CharacterLooks'
+import { views, AssetFields, AssetPictures, AssetDetailLayout, CharacterFields } from './AssetDetailPanels'
 import { DefaultActor } from './DefaultActor'
 import './resourceEditor.css'
 
@@ -298,6 +299,14 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       return true
     } catch (cause) { setError(uiText(apiErrorMessage(cause))); return false }
     finally { lock.current = false; setBusy(false) }
+  }
+  // 定妆照独立保存，离开页面时与角色档案共用一个路由拦截器。
+  const [looksOpen, setLooksOpen] = useState(false)
+  const [lookState, setLookState] = useState({ dirty: false, busy: false })
+  const saveLook = useRef<() => Promise<boolean>>(null)
+  const saveBeforeLeaving = async () => {
+    if (lookState.dirty && !await saveLook.current?.()) return false
+    return !dirty || await save()
   }
   const draftHost = useWorkspaceDraftStatus()
   useWorkspaceDraft({ name: `${labels[kind]}档案`, dirty: (open && dirty),
@@ -709,14 +718,15 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     {detailStyles}
   </>} /> : <AssetFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} type={kind} name={name} onName={setName} facts={facts} onFacts={setFacts} description={description} onDescription={setDescription}
     disabled={detailsLocked || busy || generating || analysisBusy || loadFailed} onAnalysis={resource && !detailsLocked ? () => { if (kind !== 'actor' || analysisCompleted || analysisError) setAnalysisOpen(true); else setAnalysisRequest(value => value + 1) } : undefined} analysisBusy={analysisBusy} analysisCancelling={analysisCancelling} analysisCompleted={analysisCompleted} analysisError={analysisError} onCancelAnalysis={() => void analysisCancel.current()}  styles={detailStyles} />)
-  const detailPictures = <AssetPictures projectId={resource?.project_id ?? undefined} assetName={resource?.name} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={dirty || busy || generating || analysisBusy || loadFailed}
+  const selectionDisabled = dirty || busy || generating || analysisBusy || loadFailed
+  const detailPictures = <AssetPictures onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={selectionDisabled}
     emptyMessage={kind !== 'character' ? undefined : !resource || imageError || loadFailed ? '' : generating || activeTasks.length ? uiText("档案照生成中，请等待") : uiText("暂无档案照，请补充图片")}
     onPrimary={setPrimary} onEdit={image => { setGenerationLook(undefined); normalGenerationConfig.current = {}; acceptedAngles.current.clear(); setEditingImage(image); setEditingGeneration({ mode: 'edit', references: [{ file_id: image.file_id!, role: 'design' }], edit_instruction: '' });  setPage('generation') }}
     feedback={<>{openingUnsaved && <Alert type="info" message={uiText("请先保存详情，再生成或修改图片")} />}{imageError && <Alert type="error" message={imageError} action={resource && <Button onClick={() => void reloadImages(resource.id)}>{uiText("重试读取图片")}</Button>} />}</>}
     candidates={angle => <>{imageError && <Alert type="error" message={imageError} />}{candidates.filter(candidate => candidate.angle === angle && !images.some(image => image.file_id === candidate.fileId)).map(candidate => <div key={candidate.fileId}>
       <Image width={112} src={buildFileDownloadUrl(candidate.fileId)} alt={uiText("待采用候选")} /><Button disabled={busy} onClick={async () => { if (!resource) return; setBusy(true); try { await StudioEntitiesApi.createImage(kind, resource.id, { file_id: candidate.fileId, view_angle: candidate.angle }); await reloadImages(resource.id) } catch { setImageError(uiText("采用候选失败，请重试")) } finally { setBusy(false) } }}>{uiText("加入视角文件夹")}</Button>
     </div>)}</>}
-    status={angle => { const task = tasks[angle as Angle]; return task ? <>{task.error ?? uiText(({ queued: '排队中', running: '生成中', submitting: '正在提交', succeeded: '生成成功', failed: '生成失败', cancelled: '已取消' } as Record<string,string>)[task.status])}{(task.status === 'failed') && <Button size="small" onClick={() => { acceptedAngles.current.delete(angle as Angle); void generate([angle as Angle], editingGeneration) }}>{uiText("重试")}</Button>}</> : null }} onGenerate={openGeneration} />
+    status={angle => { const task = tasks[angle as Angle]; return task ? <>{task.error ?? uiText(({ queued: '排队中', running: '生成中', submitting: '正在提交', succeeded: '生成成功', failed: '生成失败', cancelled: '已取消' } as Record<string,string>)[task.status])}{(task.status === 'failed') && <Button size="small" onClick={() => { acceptedAngles.current.delete(angle as Angle); void generate([angle as Angle], editingGeneration) }}>{uiText("重试")}</Button>}</> : null }} onGenerate={() => openGeneration()} />
   const detailBody = <AssetDetailLayout compact={detailCompact} fields={<>
     {objectKind && onKindChange && !resource && <>
       <label>{uiText("资源类型")}
@@ -790,8 +800,13 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       {error && <Alert type="error" message={error} />}{page === 'references' ? referencePicker : generationPanel}
       {Object.entries(tasks).filter(([, task]) => task?.status === 'failed').map(([angle, task]) => <Alert key={angle} type="error" message={`${angleLabel(angle)}：${task?.error}`} />)}
     </AssetGenerationDialog>}
-    {open && <AssetDetailLeaveGuard navigationManaged={draftHost.managed} dirty={dirty} busy={busy || generating} detecting={analysisBusy} canCancelDetection={analysisBusy && !analysisCancelling} cancellingDetection={analysisCancelling} partialSave={false}
-      closeRequested={closeRequested} onContinue={() => setCloseRequested(false)} onClose={closeEditor} save={save} cancelDetection={() => analysisCancel.current()} />}
+    {open && kind === 'character' && assetId && <CharacterLooks onGenerate={openGeneration}
+      generationDisabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length}
+      key={assetId} characterId={assetId}
+      projectId={resource?.project_id ?? undefined} characterName={resource?.name} views={views}
+      selectionDisabled={selectionDisabled} open={looksOpen} onClose={() => setLooksOpen(false)} onState={setLookState} saveRef={saveLook} />}
+    {open && <AssetDetailLeaveGuard navigationManaged={draftHost.managed} dirty={dirty || lookState.dirty} busy={busy || generating || lookState.busy} detecting={analysisBusy} canCancelDetection={analysisBusy && !analysisCancelling} cancellingDetection={analysisCancelling} partialSave={false}
+      closeRequested={closeRequested} onContinue={() => setCloseRequested(false)} onClose={closeEditor} save={saveBeforeLeaving} cancelDetection={() => analysisCancel.current()} />}
   </>
 }
 

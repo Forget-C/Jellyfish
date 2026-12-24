@@ -12,6 +12,7 @@ from app.schemas.studio.character_looks import (
     CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookActorChoice, LookImageRead, LookUploadBatch,
 )
 from app.services.studio.character_looks import create_look, list_looks, record_look_actor, select_look_image, update_look
+from app.services.studio.look_removal import remove_look_image
 from app.services.studio.look_uploads import append_uploads, confirm_uploads, stage_upload
 
 router = APIRouter(prefix="/character/{character_id}/looks")
@@ -84,3 +85,12 @@ async def record_actor(
 ) -> ApiResponse[LookImageRead]:
     """为指定定妆照成员补记实际使用的项目演员。"""
     return success_response(await record_look_actor(db, character_id, look_id, image_id, choice.actor_id))
+
+
+@router.delete("/{look_id}/images/{image_id}", operation_id="remove_character_look_image")
+async def remove_image(
+    character_id: str, look_id: str, image_id: str,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[CharacterLookRead]]:
+    """移除一个定妆照成员，保留原件，返回当前可用套别。"""
+    return success_response(await remove_look_image(db, character_id, look_id, image_id))

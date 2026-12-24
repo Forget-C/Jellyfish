@@ -1,17 +1,15 @@
-import type { CharacterLookRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Button, Image, Input, Modal, Tag, Tooltip, Tabs } from 'antd'
 import { AppstoreOutlined, CheckCircleOutlined, EditOutlined, EyeOutlined, PictureOutlined, StarOutlined } from '@ant-design/icons'
 import { ASSET_FIELDS, type AssetFacts, type StructuredAssetType } from './AssetFactsFields'
-import { CharacterLooks } from './CharacterLooks'
 import { ResourceImage } from './ResourceImage'
 import { buildFileDownloadUrl } from '../utils'
 import { AssetImageParameters } from './AssetImageParameters'
 import './actorDetail.css'
 
 type Picture = { id: number; file_id?: string | null; view_angle?: string; is_primary?: boolean; is_view_default?: boolean }
-const views = [['FRONT', '正面'], ['LEFT', '侧面'], ['TOP', '俯视'], ['BACK', '背面']] as const
+export const views = [['FRONT', '正面'], ['LEFT', '侧面'], ['TOP', '俯视'], ['BACK', '背面']] as const
 
 /** 固定高度的分类资产设定；长内容与检测结果通过显式展开保留完整编辑能力。 */
 export function AssetFields({ type, name, onName, facts, onFacts, description, onDescription, styles, onAnalysis, analysisBusy, analysisCancelling, analysisCompleted, analysisError, onCancelAnalysis, disabled, factsReadOnly = false }: {
@@ -42,13 +40,13 @@ export function AssetFields({ type, name, onName, facts, onFacts, description, o
 }
 
 /** 默认主图、手动预览与主图身份分离；全部图片操作集中在多视角集合中。 */
-export function AssetPictures({ projectId, type, assetId, assetName, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
-  projectId?: string; type: StructuredAssetType | 'character'; assetId: string; assetName?: string; images: Picture[]; disabled: boolean; primaryDisabled: boolean
+export function AssetPictures({ onLooks, type, assetId, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
+  onLooks: () => void; type: StructuredAssetType | 'character'; assetId: string; images: Picture[]; disabled: boolean; primaryDisabled: boolean
   emptyMessage?: string
   savingViewDefault?: number
   onViewDefault: (image: Picture) => Promise<void>
   onPrimary: (image: Picture) => Promise<boolean>; onEdit: (image: Picture) => void
-  candidates: (angle: string) => ReactNode; feedback: ReactNode; status: (angle: string) => ReactNode; onGenerate: (look?: CharacterLookRead) => void
+  candidates: (angle: string) => ReactNode; feedback: ReactNode; status: (angle: string) => ReactNode; onGenerate: () => void
 }) {
   const uiText = useUiText()
   const [selectedId, setSelectedId] = useState<number>()
@@ -79,7 +77,7 @@ export function AssetPictures({ projectId, type, assetId, assetName, images: mem
   const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: ({ RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[value] ?? value }))]
   return <div className="actor-pictures">
     <div className="actor-picture-heading"><h2>{type === 'character' ? uiText("档案照") : uiText("图片")}</h2>
-      {type === 'character' && assetId && <CharacterLooks onGenerate={onGenerate} generationDisabled={disabled} projectId={projectId} key={assetId} characterId={assetId} characterName={assetName} views={views} selectionDisabled={primaryDisabled} />}
+      {type === 'character' && assetId && <Button onClick={onLooks}>{uiText("定妆照")}</Button>}
       {hasUnavailable && selected && <span>{uiText("部分档案照不可用")} {retry}</span>}
     </div>
     {feedback}
@@ -96,7 +94,7 @@ export function AssetPictures({ projectId, type, assetId, assetName, images: mem
     </div>
     {selected && <AssetImageParameters type={type} key={`${assetId}:${selected.id}:${selected.file_id}`} assetId={assetId} imageId={selected.id} />}
     <div className="actor-task-summary">{views.map(([angle, label]) => <div key={angle} role="status">{status(angle) && <><span>{uiText(label)}：</span>{status(angle)}</>}</div>)}</div>
-    {<div className="actor-generate-action"><Button type="primary" disabled={disabled} onClick={() => onGenerate()}>{uiText("生成图片")}</Button></div>}
+    {<div className="actor-generate-action"><Button type="primary" disabled={disabled} onClick={onGenerate}>{uiText("生成图片")}</Button></div>}
     <Modal title={uiText("图片集合")} open={!!gallery} width={900} onCancel={() => setGallery(undefined)} footer={<Button aria-label={uiText("关闭")} onClick={() => setGallery(undefined)}>{uiText("关闭")}</Button>}>
       <Tabs activeKey={gallery} onChange={setGallery} items={available.map(({ value, label }) => ({ key: value, label, children: <>
         <div className="actor-gallery">{sorted(value).map((image, index) => card(image, index, label))}</div>
