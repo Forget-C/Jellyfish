@@ -691,7 +691,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       }}>{uiText("加入视角文件夹")}</Button>
     </Space></div>)}
     {dirty && resource && <p>{uiText("对象设定尚未保存，请先保存再调整图片选择。")}</p>}
-    {<div role="group" aria-label={uiText("本次生成角度")}>{uiText("本次生成角度")}<Checkbox.Group options={angles.map(angle => ({ ...angle, disabled: selectedAngles.length === 1 && selectedAngles[0] === angle.value }))} value={selectedAngles} onChange={values => { if (values.length) setSelectedAngles(values as Angle[]) }} /></div>}
+    {<div role="group" aria-label={uiText("本次生成角度")}>{uiText("本次生成角度")}<Checkbox.Group options={angles.map(angle => ({ ...angle, label: uiText(angle.label), disabled: selectedAngles.length === 1 && selectedAngles[0] === angle.value }))} value={selectedAngles} onChange={values => { if (values.length) setSelectedAngles(values as Angle[]) }} /></div>}
 
     {Object.entries(tasks).map(([angle, task]) => task && <div key={angle} role="status">{angleLabel(angle)} · {task.status === 'queued' ? uiText("排队中") : task.status === 'running' ? uiText("生成中") : task.status === 'submitting' ? uiText("正在提交") : task.status === 'succeeded' ? uiText("生成成功") : uiText("生成失败")}
       {task.error && <span>{task.error}</span>}{task.status === 'failed' && <Button disabled={generating} onClick={() => void generate([angle as Angle])}>{uiText("重试")}{angleLabel(angle)}</Button>}
@@ -709,12 +709,12 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const generationPanel = <div className="resource-editor-fields asset-generation-fields">
         {fullDetail && kind === 'character' && <strong className="break-all">{name} · {generationLook ? uiText("定妆照") + ' · ' + generationLook.name : uiText("档案照")}</strong>}
         {generationLook && editingImage && editingGeneration.mode === 'edit' &&
-          <div><Image width={90} src={buildFileDownloadUrl(editingImage.file_id!)} /> {angles.find(angle => angle.value === editingImage.view_angle)?.label}</div>}
+          <div><Image width={90} src={buildFileDownloadUrl(editingImage.file_id!)} /> {editingImage.view_angle && angleLabel(editingImage.view_angle)}</div>}
         {generationLook && resource?.project_id && <DefaultActor projectId={resource.project_id} batch
           actorId={batchActor} disabled={busy || generating} onSaved={setBatchActor} />}
         <div className="asset-generation-basics">
           {fullDetail && <label>{uiText("图片模型")}<Select className="w-full" aria-label={uiText("图片模型")} value={selectedModel} options={imageModels.map(model => ({ value: model.id, label: model.name }))} onChange={setSelectedModel} />{modelsFailed && <Alert type="error" message={uiText("读取图片模型失败")} action={<Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型列表")}</Button>} />}</label>}
-          {editingGeneration.mode !== 'edit' && <div className="asset-generation-angles" role="group" aria-label={uiText("本次生成角度")}><span>{uiText("本次生成角度")}</span><Checkbox.Group options={angles.map(angle => ({ ...angle, disabled: editingAngles.length === 1 && editingAngles[0] === angle.value }))} value={editingAngles} onChange={values => { if (values.length) setEditingAngles(values as Angle[]) }} /></div>}
+          {editingGeneration.mode !== 'edit' && <div className="asset-generation-angles" role="group" aria-label={uiText("本次生成角度")}><span>{uiText("本次生成角度")}</span><Checkbox.Group options={angles.map(angle => ({ ...angle, label: uiText(angle.label), disabled: editingAngles.length === 1 && editingAngles[0] === angle.value }))} value={editingAngles} onChange={values => { if (values.length) setEditingAngles(values as Angle[]) }} /></div>}
         </div>
         {editingGeneration.mode === 'edit' && <><p>{uiText("局部修改仅处理当前一张图片，原图保留。")}</p><label>{uiText("修改要求")}<Input.TextArea aria-label={uiText("修改要求")} value={editingGeneration.edit_instruction ?? ''}
           onChange={event => setEditingGeneration(value => ({ ...value, edit_instruction: event.target.value }))} /></label><label>{uiText("保持内容")}<Input.TextArea aria-label={uiText("保持内容")} value={editingGeneration.preserve_instruction ?? ''}
@@ -732,7 +732,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
           {previewBusy && <p role="status">{uiText("提示词正在更新，当前预览尚未生效")}</p>}
           {previewError && <Alert type="error" message={previewError} action={<Button onClick={() => setPreviewRetry(value => value + 1)}>{uiText("重试预览")}</Button>} />}
           {!previewBusy && !previewError && <Tabs items={Object.entries(previews).map(([angle, snapshot]) => ({ key: angle,
-            label: angles.find(value => value.value === angle)?.label ?? angle,
+            label: angleLabel(angle),
             children: <Input.TextArea aria-label={uiText("最终提示词")} readOnly value={snapshot.execution_prompt} rows={10} />,
           }))} />}
         </>}
