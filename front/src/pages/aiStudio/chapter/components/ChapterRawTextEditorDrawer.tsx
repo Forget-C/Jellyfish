@@ -1,3 +1,4 @@
+import { ChapterOutline } from './ChapterOutline'
 import {
   readChapterDraft, legacyNewDrafts, canResumeDraft, legacyChapter, hasLegacyChapter,
   adoptSimplification, adoptChapterDraft, independentChanges, damagedText, type DraftReadIssue,
@@ -1016,7 +1017,7 @@ function ChapterEditor({
               setClassifications(reading.classifications)
               setDraftReading({ referenceTask: 'reference_progress' in reading, reading: { source_mentions: reading.source_mentions, mention_issues: reading.mention_issues,
                 identity_reading: reading.identity_reading, mentions: reading.mentions, references: reading.references,
-                relations: reading.relations, fact_waits: reading.fact_waits, summaries: reading.summaries, events: reading.events, features: reading.features }, id: reading.draft_id, completed: taskId,
+                outline: reading.outline, relations: reading.relations, fact_waits: reading.fact_waits, summaries: reading.summaries, events: reading.events, features: reading.features }, id: reading.draft_id, completed: taskId,
                 source: JSON.stringify([raw, reading.classifications, notes, mentions]) })
               setAnalysisId(undefined)
               return
@@ -2467,7 +2468,6 @@ function ChapterEditor({
                   || !!conflict || !!pending || !ownership.editable || !rawText.trim()}
                   onClick={() => submitAnalysis({ scope: 'outline' })}>{uiText('生成大纲')}</Button>
                 <p>{uiText('复用本章全文身份和剧情事实，必要时查证原句。关键所指缺失时请先核对。')}</p>
-                {typeof reading?.outline?.summary === 'string' && <p>{reading.outline.summary}</p>}
                 <label>{uiText('本次生成建议')}
                   <Input.TextArea allowClear maxLength={2000} value={analysisSuggestion}
                     aria-label={uiText('本次生成建议')} placeholder={uiText('选填，仅指导本次生成')}
@@ -2479,6 +2479,7 @@ function ChapterEditor({
                 </p>)}
               </div>
             }><Button>{uiText('分析设置')}</Button></Popover>}
+            {reading?.outline && <ChapterOutline reading={reading} identities={identities} locate={locateJudgment} />}
             {reading && <MentionReader data={reading} people={[...identities, ...(reading.identity_reading?.identities ?? [])]} locate={locateJudgment} />}
             {reading?.identity_reading && <IdentityRoster data={reading} reading={reading.identity_reading} locate={locateJudgment} />}
             <StoryRoles owners={[...identities, ...reading?.identity_reading?.identities ?? []]} raw={rawText}
