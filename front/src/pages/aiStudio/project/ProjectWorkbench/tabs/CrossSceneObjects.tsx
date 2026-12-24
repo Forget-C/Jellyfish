@@ -476,7 +476,9 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       discardText()
       setFormal({})
       setShared([])
-      resetMembership()
+      setMoves({})
+      setStories({})
+      setNames({})
       setAssets({})
     }
     setNaming(undefined)
@@ -542,8 +544,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   }
   const queued = confirmations.find(entry => entry.state === 'pending')
   // 每次等新的草稿和清单对齐后再取下一组，避免连续点击使用同一旧修订。
-  useEffect(() => {
-    if (!queued || sending.current || saving || review?.revision !== draft.revision || text.busy) return
+  const submitQueued = (queued: Confirmation) => {
     const finish = (error?: string) => {
       const result: Confirmation = { ...queued, state: error ? 'failed' : 'saved', error }
       setConfirmations(current => current.map(entry => entry === queued ? result : entry))
@@ -596,7 +597,13 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       sending.current = false
       setSaving(false)
     })
-  })
+  }
+  const submitRef = useRef(submitQueued)
+  useLayoutEffect(() => { submitRef.current = submitQueued })
+  useEffect(() => {
+    if (!queued || sending.current || saving || review?.revision !== draft.revision || text.busy) return
+    submitRef.current(queued)
+  }, [queued, saving, review?.revision, draft.revision, text.busy])
   const label = adoptedChanges
     ? uiText(formalSave === 'saving' ? "保存中" : formalSave === 'failed' ? "重试保存" : "保存修改")
     : uiText("确认（{{count}}）", { count: additions.length })

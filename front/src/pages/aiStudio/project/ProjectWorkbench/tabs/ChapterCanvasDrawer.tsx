@@ -347,7 +347,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     if (draftId && !contextId && !view?.scene && !restore.current) {
       document.querySelector<HTMLButtonElement>('#storyboard-config .resource-editor-page-heading button')?.focus()
     }
-  }, [draftId, contextId])
+  }, [draftId, contextId, view?.scene])
   if (draftId) {
     const status = editor.readOnly ? editor.status ?? autosave.status
       : autosave.feedback ? autosave.status : temporary.status ?? editor.status ?? autosave.status

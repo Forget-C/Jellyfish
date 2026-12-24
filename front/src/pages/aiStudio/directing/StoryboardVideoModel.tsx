@@ -79,7 +79,7 @@ export function VideoModelInfo({ model, compact }: { model?: string | null; comp
   const modes = VIDEO_MODES.filter(([key]) => capability?.video_modes?.[key]?.supported)
   const ratios = [...new Set([...(capability?.ratios ?? []), ...modes.flatMap(([key]) => capability?.video_modes?.[key]?.ratios ?? [])])]
   if (!model) return <p>{uiText("保留镜头和预计时长，不创建视频生成卡。")}</p>
-  const duration = capability?.min_seconds != null && capability.max_seconds != null
+  const duration = typeof capability?.min_seconds === 'number' && typeof capability.max_seconds === 'number'
     ? `${capability.min_seconds}–${capability.max_seconds} ${uiText("秒")}` : ''
   const timings = modes.map(([key, label]) => {
     const values = Object.entries(capability?.video_modes?.[key]?.duration_by_resolution ?? {}).map(([resolution, value]) => {

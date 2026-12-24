@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { DraftRead } from '../../../../../services/generated'
 
 type View = {
@@ -66,7 +66,12 @@ function resolveView(draft: DraftRead, params: URLSearchParams, saved?: View): V
 export function useStoryboardLocation(project: string, chapter: string, draft: DraftRead | undefined, params: URLSearchParams) {
   const key = 'storyboard-view:' + JSON.stringify([project, chapter, draft?.id])
   // 仅地址变化时选取首次落点，后续任务轮询不会改变正在查看的场次。
-  const saved = useMemo(() => draft && resolveView(draft, params, params.has('step') ? undefined : readView(key)), [key, params])
+  const initial = () => ({ key, params, saved: draft && resolveView(draft, params, params.has('step') ? undefined : readView(key)) })
+  const [location, setLocation] = useState(initial)
+  const changed = location.key !== key || location.params !== params
+  const entry = changed ? initial() : location
+  if (changed) setLocation(entry)
+  const { saved } = entry
   const view = draft && !draft.delivered ? resolveView(draft, params, saved) : undefined
   const step = view?.step
   const scene = view?.scene

@@ -8,7 +8,7 @@ import { currentLanguage } from '../../../i18n'
 import { uiText, useUiText } from '../../../uiText'
 import { CheckStatus } from './CheckStatus'
 import { CaretRightOutlined } from '@ant-design/icons'
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, ConfigProvider, Input, Select, Switch, Tooltip, theme } from 'antd'
 import type { CanvasCheckItem, CanvasCheckReportRead, CheckCard } from '../../../services/generated'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
@@ -108,7 +108,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     }
   }, [reportSelection])
 
-  const groupKey = (category: string) => JSON.stringify([state.targetId, category])
+  const groupKey = useCallback((category: string) => JSON.stringify([state.targetId, category]), [state.targetId])
   const targetItem = items.find(item => item.id === state.itemTarget?.id)
   useLayoutEffect(() => {
     const target = state.itemTarget
@@ -123,7 +123,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     setOpenGroups(previous => previous[groupKey(targetItem.category)] === true ? previous : { ...previous, [groupKey(targetItem.category)]: true })
     setExpanded(previous => previous.includes(target.id) ? previous : [...previous, target.id])
     return () => cancelAnimationFrame(frame)
-  }, [state.itemTarget, targetItem, visible, tab])
+  }, [state.itemTarget, targetItem, visible, tab, groupKey])
   const applicability = (selected: CanvasCheckReportRead) => (item: typeof items[number] | undefined) => comparable
     ? checkApplicability(item, items.find(row => row.id === item?.id), selected.basis.target_card_id === basis?.target_card_id)
     : '待核对当前检查依据'

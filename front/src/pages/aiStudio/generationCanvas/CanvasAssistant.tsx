@@ -352,7 +352,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
     setResetOpen(false)
     setResetting(false)
     setResetError(undefined)
-  }, [canvasId, conversationGeneration, onConversationReset, snapshot])
+  }, [projectId, canvasId, conversationGeneration, onConversationReset, snapshot])
   useEffect(() => {
     if (!snapshot || !conversationGeneration || !recoveryBatch || snapshot.turns.some(turn => turn.request_id === recoveryBatch.sourceId)) return
     if (readConflictSubmission(canvasId, projectId)?.sourceId === recoveryBatch.sourceId) writeConflictSubmission(canvasId, projectId)
@@ -891,13 +891,15 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
     })
   }
   // 从报告首次打开助手时，对话快照尚未到达。只在本次打开期间发送一次。
+  const sendRef = useRef(send)
+  useLayoutEffect(() => { sendRef.current = send })
   const [repairRequest, setRepairRequest] = useState<CanvasAssistantMessage>()
   useEffect(() => {
     if (!repairRequest) return
     if (!open || historyError) { setRepairRequest(undefined); return }
     if (!turns || !snapshot || lifecycle.busy || pendingQuestion || sending || savingModel || savingApproval || uploadingReference) return
     setRepairRequest(undefined)
-    void send(repairRequest)
+    void sendRef.current(repairRequest)
   }, [repairRequest, open, historyError, turns, snapshot, lifecycle.busy, pendingQuestion, sending, savingModel, savingApproval, uploadingReference])
   useImperativeHandle(askRepair, () => (cardId, check_issue) => {
     openDrawer(false)

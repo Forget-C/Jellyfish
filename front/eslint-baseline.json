@@ -34,7 +34,7 @@
       "rule": "@typescript-eslint/no-explicit-any",
       "severity": 2,
       "fingerprint": "5afe94d5908053156b841aeca0702382b432362d90be257608b80db11abd1fd4",
-      "count": 2
+      "count": 1
     },
     {
       "file": "src/pages/aiStudio/components/TaskCenter.tsx",

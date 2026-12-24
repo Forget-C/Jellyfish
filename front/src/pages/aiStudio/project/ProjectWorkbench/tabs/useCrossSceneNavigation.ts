@@ -14,7 +14,7 @@ function readBrowse(key: string): Browse {
 export const storyGroupKey = (kind: CrossSceneItem['candidate']['kind'], story: string) => 'story:' + kind + ':' + story
 
 const kindOrder = ['character', 'scene', 'prop']
-export const compareName = (name: string) => name.trim().replace(/　/g, ' ').replace(/[\uFF01-\uFFEF]+/g, value => value.normalize('NFKC'))
+export const compareName = (name: string) => name.trim().replace(/\u3000/g, ' ').replace(/[\uFF01-\uFFEF]+/g, value => value.normalize('NFKC'))
   .replace(/[A-Z]/g, value => value.toLowerCase())
 
 /** 全场清单将更新作为候选返回，主图失效也可能覆盖更新原因，正式关系以本场已采用对象为准。 */

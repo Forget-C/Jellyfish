@@ -109,7 +109,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       setJoint(false); updateSelection({ product: report.product, quality: undefined })
       setPostTarget(undefined)
     }
-  }, [targetReportId, targetSerial, reports, products])
+  }, [targetReportId, targetSerial, reports, products, targetId, setJoint, updateSelection, setPostTarget])
   const currentOutputs = targetId ? modelOutputs?.[targetId] : undefined
   const currentOutput = (row: CanvasCheckProduct) => currentOutputs?.find(output => row.result_set_id &&
     output.result_set_id === row.result_set_id && output.source.position === row.source.position)

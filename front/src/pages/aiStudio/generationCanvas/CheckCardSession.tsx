@@ -119,6 +119,7 @@ function useCheckSession(props: CheckSessionProps) {
     else if (target && Array.isArray(target.path) && target.path[0] === 'acceptance_requirements') setTab('requirements')
     else if (itemId && reportTarget) { setTab('pre'); setItemTarget({ id: itemId, serial: reportTarget.serial }) }
   }, [reportTarget])
+  const contentTargetId = contentTarget?.id
   const mergeReports = (history: CanvasCheckReportRead[]) => setReports(previous => orderedReports([
     ...history, ...previous.filter(entry => !history.some(row => row.id === entry.id)),
   ]))
@@ -126,8 +127,8 @@ function useCheckSession(props: CheckSessionProps) {
     if (!saved || savedRevision === undefined) { setLoading(false); return }
     let active = true
     setLoading(true)
-    const request = contentTarget
-      ? Canvases.canvasContentCheckPreview({ projectId, canvasId, cardId, targetCardId: contentTarget.id, checkModelId, quality: contentQuality })
+    const request = contentTargetId
+      ? Canvases.canvasContentCheckPreview({ projectId, canvasId, cardId, targetCardId: contentTargetId, checkModelId, quality: contentQuality })
       : Canvases.canvasCheckPreview({ projectId, canvasId, cardId, checkModelId, targetCardId: targetId })
     Promise.all([request, Canvases.canvasCheckReports({ projectId, canvasId, cardId })])
       .then(([basis, history]) => {
@@ -139,7 +140,7 @@ function useCheckSession(props: CheckSessionProps) {
       .catch(() => { if (active) { setPreview(undefined); setError(uiText("读取检查依据或报告失败，请重试")) } })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [uiText, projectId, canvasId, cardId, savedRevision, saved, refresh, editorOpen, checkModelId, targetId, contentQuality])
+  }, [uiText, projectId, canvasId, cardId, savedRevision, saved, refresh, editorOpen, checkModelId, targetId, contentQuality, contentTargetId])
 
   const checking = reports.some(reportPending)
   // 仅保留浏览位置，指定产物只属于本次打开的会话。

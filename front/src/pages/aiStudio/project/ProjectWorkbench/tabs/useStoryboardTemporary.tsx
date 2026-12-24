@@ -1,5 +1,5 @@
 import { Alert, Button, Space } from 'antd'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { StudioChaptersService, type DraftRead, type TemporaryInputs_Input as TemporaryInputs } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
@@ -51,10 +51,12 @@ export function useStoryboardTemporary(projectId: string, chapterId: string, dra
       return false
     } finally { setSaving(false) }
   }
+  const saveRef = useRef(save)
+  useLayoutEffect(() => { saveRef.current = save })
   useEffect(() => {
     if (pending && readOnly && !failure) setFailure(uiText("重新取得编辑权后，请先核对临时编辑。"))
     if (!pending || readOnly || saving || failure) return
-    const timer = setTimeout(() => void save(), 300)
+    const timer = setTimeout(() => void saveRef.current(), 300)
     return () => clearTimeout(timer)
   }, [pending, readOnly, saving, failure, draft?.id, draft?.revision, uiText])
   useWorkspaceDraft({ name: uiText("分镜临时编辑"), busy: saving, dirty: !!pending, discard,

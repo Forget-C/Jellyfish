@@ -86,6 +86,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     return true
   }, [verifyOwner])
   const ownership = useCanvasEditOwnership(canvasDraftKey(projectId, canvasId ?? '', 'editor'), verifyTakeover)
+  const { canEdit } = ownership
   const [current, setCurrent] = useState<CanvasRead>()
   const [document, setDocument] = useState<CanvasDocument>()
   const [saving, setSaving] = useState(false)
@@ -172,14 +173,14 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
           } else if (!scoped && independent) {
             state.current.draftKey = previous ? key + ':previous' : key
             state.current.recovery = older; setRecovery(older)
-            if (raw && !older.draftKey && ownership.canEdit()) adoptCanvasItem(key, legacy, raw, older)
+            if (raw && !older.draftKey && canEdit()) adoptCanvasItem(key, legacy, raw, older)
           } else if (raw && scoped && same(scoped.document, older.document) && same(scoped.pending, older.pending) &&
-            ownership.canEdit() && readLegacyCanvasItem(legacy) === raw) localStorage.removeItem(legacy)
+            canEdit() && readLegacyCanvasItem(legacy) === raw) localStorage.removeItem(legacy)
         }
       } catch { setStorageError('本地恢复记录无法读取；未覆盖服务器内容') }
     }).catch(reason => { if (active) setError(reason instanceof ApiError && reason.status === 404 ? '此画布已不可用' : describe(reason)) })
     return () => { active = false }
-  }, [uiText, key, projectId, chapterId, canvasId, readCanvas, takeover])
+  }, [uiText, key, projectId, chapterId, canvasId, readCanvas, takeover, canEdit])
   const edit = (next: CanvasDocument | ((previous: CanvasDocument) => CanvasDocument), arrangement?: CanvasArrangementChange) => {
     const s = state.current
     if (!ownership.canEdit() || !s.document || s.recovery || s.initialBefore || s.scope !== key) return

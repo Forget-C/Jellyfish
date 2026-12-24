@@ -318,15 +318,16 @@ function DraftRecovery({ draftKey, ownership, onClose, children, chapterId, proj
   const [text, setText] = useState<string[]>([])
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
+  const { canEdit } = ownership
   useEffect(() => {
     if (ready || choice || text.length || failed) return
     let active = true
     const recover = async () => {
-      if (!ownership.canEdit()) return
+      if (!canEdit()) return
       if (chapterId) {
         if (!hasLegacyChapter(draftKey, projectId, chapterId)) return
         const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
-        if (!active || !ownership.canEdit() || data?.id !== chapterId || data.project_id !== projectId) return
+        if (!active || !canEdit() || data?.id !== chapterId || data.project_id !== projectId) return
         if (simplifySessionKey) adoptSimplification(simplifySessionKey, projectId, chapterId)
       }
       const legacy = legacyChapter(draftKey, chapterId)
@@ -345,7 +346,7 @@ function DraftRecovery({ draftKey, ownership, onClose, children, chapterId, proj
       else setFailed(true)
     })
     return () => { active = false }
-  }, [ready, choice, text, failed, draftKey, ownership.canEdit, chapterId, projectId, simplifySessionKey])
+  }, [ready, choice, text, failed, draftKey, canEdit, chapterId, projectId, simplifySessionKey])
   if (failed) return <Alert message={t("旧稿未能承接，原记录仍在本机。")} action={<Button onClick={onClose}>{t("返回章节列表")}</Button>} />
   if (ready) return children
   if (text.length) return <Modal open title={t("旧稿损坏，只能复制文字")} onCancel={onClose} footer={
@@ -3055,7 +3056,7 @@ function ChapterEditor({
             <span>{uiText('保存人')} · {selected.saved_by ?? uiText('未记录')}</span>
             {selected.decided_by && <span>{uiText('决定人')} · {selected.decided_by}</span>}
             {!!selected.initiated_by?.length && <span>{uiText('发起人')} · {selected.initiated_by.join(', ')}</span>}
-            {selected.restored_from != null && <span>{uiText('恢复来源')} #{selected.restored_from}</span>}
+            {selected.restored_from !== null && selected.restored_from !== undefined && <span>{uiText('恢复来源')} #{selected.restored_from}</span>}
           </Space>
           <Alert type="info" message={uiText("可选中文字复制。整条恢复将替换本机的标题、原文、精简稿、补充解释、原文理解和人工决定。再次保存才更新章节，不会回滚项目资料、画布或文件。")} />
           {rawText !== selected.raw_text && <Button aria-pressed={locateHistory}

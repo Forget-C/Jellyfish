@@ -203,12 +203,14 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   }, [completion])
   const running = clueStatus === 'running' || !!organizing || extractions > 0
     || draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
+  const updateRef = useRef(onUpdate)
+  useLayoutEffect(() => { updateRef.current = onUpdate }, [onUpdate])
   useEffect(() => {
     if (!running || busy || referencePanel) return
     let active = true
     const timer = setTimeout(() => {
       void StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId })
-        .then(({ data }) => { if (active && data) onUpdate(data) })
+        .then(({ data }) => { if (active && data) updateRef.current(data) })
         .catch(cause => { if (active) setError(apiErrorMessage(cause)) })
     }, 1000)
     return () => { active = false; clearTimeout(timer) }
@@ -245,7 +247,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   useLayoutEffect(() => {
     if (progress || cross || !configured) return
     try { localStorage.setItem(sceneKey, configured.id) } catch { /* 不影响切场。 */ }
-  }, [progress, cross, configured?.id, sceneKey])
+  }, [progress, cross, configured, sceneKey])
   const { current, blocker, summary, navigation, completed, nextTodo, todoCount } = useSceneProgress(draft, selected, sceneId, id => onScene(id))
   const run = current?.run
   const basis = run ?? (current && draft.comparison_evidence?.[current.scene.id])
@@ -706,7 +708,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       {discard?.objects.map(row => {
         const edit = draft.candidate_edits?.[row.scene_id]?.items[row.candidate.id]
         const fields = [edit?.story_id && uiText("所属分组"), edit?.appearance_id && uiText("形象"), edit?.reference_changed && uiText("参考图"),
-          edit?.name != null && uiText("本场名称"), edit?.description != null && uiText("描述")]
+          typeof edit?.name === 'string' && uiText("本场名称"), typeof edit?.description === 'string' && uiText("描述")]
         return <div key={row.scene_id + ':' + row.candidate.id}>
           <Button type="link" onClick={() => { setDiscard(undefined); onCross(row.scene_id, row.candidate.id) }}>
             {draft.scenes.find(scene => scene.id === row.scene_id)?.title} · {edit?.name ?? row.candidate.name}
