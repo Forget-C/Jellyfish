@@ -43,7 +43,8 @@ export function FileOwnership({ fileId, allowJoin, projectId, onRemoved }: {
     <FileCanvasLocations detail={detail} />
     <FileFixedLocations detail={detail} />
     <FileTaskLocations key={fileId} detail={detail} />
-    {!projectId && onRemoved && detail.can_request_deletion && <FileDeletion file={detail} onAccepted={onRemoved} />}
+    {onRemoved && (projectId ? detail.deletion_project_id === projectId : detail.can_request_deletion) &&
+      <FileDeletion key={projectId} file={detail} projectId={projectId} onAccepted={onRemoved} />}
     {onRemoved && <FileRemoval key={projectId} file={detail} projectId={projectId} onRemoved={onRemoved} />}
     {allowJoin && <FileJoin file={detail} onJoined={setDetail} />}
   </div>

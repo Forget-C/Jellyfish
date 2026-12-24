@@ -8,6 +8,7 @@ from sqlalchemy import or_, select
 from app.core.tenant_access import TenantAsyncSession
 from app.core.contracts.file_service import FileConflict, FileUsageRecord, FileView
 from app.models.directing import CutFrame, CutTakeReference, DirectingRevision, ProjectStyleRecord, Sequence, Take
+from app.models.studio_file_usages import FileProjectReceipt
 from app.models.task import TaskInput, TaskOutput
 from app.models.studio import Chapter, FileItem, Project
 
@@ -18,7 +19,7 @@ from app.services.studio.file_receipts import known_upload_ids
 from app.services.studio.file_usages import verified_canvas_usage
 from app.services.task_queries import TaskQueries
 from app.services.studio.entity_specs import entity_spec
-from app.services.studio.project_access import allows_project, readable_projects
+from app.services.studio.project_access import allows_project, readable_projects, require_project
 from app.services.studio.resource_references import saved_reference_matches
 
 
@@ -211,7 +212,23 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
         detail.usage_count = count
     detail.usage_status = usage_status(bool(count), detail.usage_count is not None, tasks)
     detail.can_request_deletion = admin and not usages and detail.usage_status == "unused"
+    if admin and detail.usage_status == "unused" and len(projects) == 1:
+        project_id = next(iter(projects))
+        if project_id in detail.removal_project_ids and await _ordinary_upload(db, view.id, project_id, usages):
+            detail.deletion_project_id = project_id
     return detail
+
+
+async def _ordinary_upload(db, file_id, project_id, usages):
+    """仅允许解除普通上传归属。后补加入的项目不能单独证明原件来源。"""
+    if not all(row.project_id == project_id and row.usage_kind in {"upload", "generation_upload"}
+               and not row.source_ref for row in usages):
+        return False
+    joined = await db.scalar(select(FileProjectReceipt.id).where(
+        FileProjectReceipt.file_id == file_id, FileProjectReceipt.project_id == project_id,
+        FileProjectReceipt.action == "join", FileProjectReceipt.changed.is_(True),
+    ).limit(1))
+    return not joined or bool(await db.scalar(known_upload_ids([file_id])))
 
 
 def usage_status(active, complete, tasks):
@@ -272,10 +289,12 @@ async def verified_registrations(db, canvases, fixed, usages):
     return True
 
 
-async def request_global_deletion(db: TenantAsyncSession, file_id: str) -> None:
+async def request_file_deletion(db: TenantAsyncSession, file_id: str, project_id: str | None) -> None:
     """锁内核实来源与实际画布。仅有历史时仍须经过原删除保护，不新增释放入口。"""
     from app.services.studio.files import build_file_service
 
+    if project_id is not None:
+        await require_project(db, project_id, "delete", lock=True)
     metadata = SqlAlchemyFileMetadataRepository(db)
     record = await metadata.get(file_id, for_update=True)
     if not record or record.delete_requested_at or record.deleted_at:
@@ -285,6 +304,13 @@ async def request_global_deletion(db: TenantAsyncSession, file_id: str) -> None:
     service = build_file_service(db)
     view, usages = await service.get_file(file_id)
     detail = await file_usage_detail(db, view, usages)
+    if project_id is not None:
+        if detail.deletion_project_id != project_id:
+            raise FileConflict("请重新核对文件归属和使用")
+        # 同一事务内仅解除核实过的上传归属。最终全局保护拒绝时一起回滚。
+        await metadata.remove_upload_retention(tuple(row.id for row in usages))
+        await service.request_delete(file_id)
+        return
     historical_output = detail.usage_status == "history" and all(
         task.role == "output" for task in detail.task_locations
     )
