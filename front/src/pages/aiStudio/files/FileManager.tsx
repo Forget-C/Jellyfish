@@ -1,3 +1,4 @@
+import { FileJoin } from './components/FileJoin'
 import { FileFilters, type FileFiltersValue } from './components/FileFilters'
 import { useUiText } from '../../../uiText'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -28,6 +29,7 @@ function FileOwnership({ fileId }: { fileId: string }) {
     <p>{uiText("项目归属")}　{Object.entries(detail.projects ?? {}).map(([id, name]) =>
       <a key={id} href={`/projects/${encodeURIComponent(id)}?tab=files`} style={{ marginInlineEnd: 8, overflowWrap: 'anywhere' }}>{name}</a>)}</p>
     <p>{detail.usage_count === 0 ? uiText("未使用 · 0 处") : uiText("使用情况未核清")}</p>
+    <FileJoin file={detail} onJoined={(id, name) => setDetail({ ...detail, projects: { ...detail.projects, [id]: name } })} />
   </div>
 }
 
