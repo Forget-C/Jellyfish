@@ -1,6 +1,9 @@
 {
   "默认演员 · {{name}}": "Default actor · {{name}}",
   "未选角": "Uncast",
+  "随建档保存": "Save with character",
+  "该创建请求已用于其他内容": "This creation request was already used for different details",
+  "当前范围内已存在同名对象": "This name is already in use here",
   "保存选角": "Save casting",
   "解除选角": "Remove casting",
   "选择本项目演员": "Choose an actor from this project",

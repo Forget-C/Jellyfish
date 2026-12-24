@@ -7,9 +7,9 @@ import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 
 type Actor = { id: string; name: string }
 
-/** 选角单独保存，取消或失败保留角色原人选及未提交的设定。 */
+/** 新角色暂存人选至建档，已有角色单独保存选角。 */
 export function DefaultActor({ projectId, characterId, actorId, disabled, onSaved }: {
-  projectId: string; characterId: string; actorId: string | null; disabled: boolean; onSaved: (id: string | null) => void
+  projectId: string; characterId?: string; actorId: string | null; disabled: boolean; onSaved: (id: string | null) => void
 }) {
   const t = useUiText()
   const [current, setCurrent] = useState<Actor>()
@@ -50,7 +50,7 @@ export function DefaultActor({ projectId, characterId, actorId, disabled, onSave
     setSaving(true)
     try {
       const id = choice?.id ?? null
-      await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id } })
+      if (characterId) await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id } })
       onSaved(id)
       setOpen(false)
     } catch (reason) {
@@ -68,7 +68,7 @@ export function DefaultActor({ projectId, characterId, actorId, disabled, onSave
       setOpen(true)
     }}><span className="truncate" title={name}>{t('默认演员 · {{name}}', { name })}</span></Button>
     <Modal title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}
-      okText={t('保存选角')} confirmLoading={saving} onOk={save}
+      okText={characterId ? t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
       okButtonProps={{ disabled: (choice?.id ?? null) === actorId || loading }}>
       <Space direction="vertical" className="w-full">
         <Input allowClear placeholder={t('搜索名称或描述')} disabled={saving} value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} />

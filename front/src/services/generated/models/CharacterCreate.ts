@@ -34,6 +34,10 @@ export type CharacterCreate = {
      * 画面表现形式（现实/动漫等）
      */
     visual_style?: ProjectVisualStyle;
+    /**
+     * 建档时明确指定的本项目演员 ID
+     */
+    default_actor_id?: (string | null);
     adopt_reference?: (AssetPromptReference | null);
     /**
      * 可选：章节 ID
