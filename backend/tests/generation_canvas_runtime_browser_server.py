@@ -50,6 +50,7 @@ project_id = os.environ.get('CANVAS_BROWSER_PROJECT_ID', 'canvas-project')
 provider_id = project_id + '-provider' if database_url else 'canvas-runtime-provider'
 model_id = project_id + '-text' if database_url else 'canvas-runtime-text'
 sessions = async_sessionmaker(engine, expire_on_commit=False)
+portrait_fixture = os.getenv('PORTRAIT_BROWSER_FIXTURE') == '1'
 storyboard_video_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE')
 storyboard_design_stacks = os.environ.get('CANVAS_BROWSER_STORYBOARD_DESIGN_STACKS') == '1'
 storyboard_planning_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_PLANNING') == '1'
@@ -70,7 +71,7 @@ if os.getenv('CANVAS_TEST_SCALE'):
             control['repeated_reads'] += int(query in seen_queries)
             seen_queries.add(query)
 
-if storyboard_video_fixture:
+if storyboard_video_fixture or portrait_fixture:
     control.update(media_calls=[], media_fail_next=False, media_hold=False)
 object_candidate_fixture = os.environ.get('CANVAS_BROWSER_OBJECT_CANDIDATE') == '1'
 if object_candidate_fixture:
@@ -1283,7 +1284,7 @@ async def set_control(body: dict = Body(...)):
     for key in ('sample_analysis', 'revised_sample', 'probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
-    if storyboard_video_fixture:
+    if storyboard_video_fixture or portrait_fixture:
         for key in ('media_fail_next', 'media_hold', 'visual_continuity_revision', 'unavailable_media_key'):
             if key in body:
                 control[key] = body[key]
@@ -1453,10 +1454,22 @@ async def lifespan(_app):
                 yield chunk
     stream.stream_events = controlled_stream
     client = None
-    if storyboard_video_fixture or os.environ.get('CANVAS_BROWSER_STORYBOARD_REFERENCES') == '1':
+    if portrait_fixture or storyboard_video_fixture or os.environ.get('CANVAS_BROWSER_STORYBOARD_REFERENCES') == '1':
         import httpx
 
         async def media_provider(request):
+            if portrait_fixture:
+                from base64 import b64encode
+                from io import BytesIO
+                from PIL import Image
+
+                assert request.method == 'POST' and request.url.host == 'fixture.test'
+                control['media_calls'].append({'path': request.url.path, 'body': json.loads(request.content)})
+                while control['media_hold']:
+                    await asyncio.sleep(.02)
+                result = BytesIO()
+                Image.new('RGB', (64, 96), 'teal').save(result, 'PNG')
+                return httpx.Response(200, json={'data': [{'b64_json': b64encode(result.getvalue()).decode()}]})
             if storyboard_video_fixture and request.method == 'POST':
                 control['media_calls'].append({'path': request.url.path, 'body': json.loads(request.content)})
                 if control['media_fail_next']:
@@ -1607,7 +1620,7 @@ async def prepare():
             from app.models.studio import Character, CharacterImage, FileItem
             await db.flush()
             image_model = None
-            if os.environ.get('CANVAS_BROWSER_SCENE_STORYBOARD') == '1':
+            if portrait_fixture or os.environ.get('CANVAS_BROWSER_SCENE_STORYBOARD') == '1':
                 image_model = 'story-image-model'
                 db.add(Model(id=image_model, name='gpt-image-1', provider_id=provider_id, category='image'))
                 await db.flush()
