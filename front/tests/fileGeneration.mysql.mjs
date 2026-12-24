@@ -1,6 +1,6 @@
 // 复用 file_media_access.py 的隔离环境，另在相同环境的 backend 运行 python -m app.task_worker。
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { writeFile, rename } from 'node:fs/promises'
 import { createImageProvider, generateImages } from './fileGeneration.helpers.mjs'
 import { chromium, request } from 'playwright'
@@ -111,8 +111,48 @@ try {
   const second = id + '-reader'
   await post(studio + '/projects', { id: second, name: second, style: '真人都市' })
   const filePath = files + '/' + repeated.id
+  const draft = studio + '/chapters/' + chapter + '/storyboard-drafts/' + randomUUID()
+  await data(await client.put(draft + query, { data: {
+    revision: 0, stage: 'configure', source_version: createHash('sha256').update('开场。').digest('hex'),
+    scenes: [{ id: 'opening', title: '开场', span: { start: 0, end: 3 } }],
+  } }))
+  const entities = studio + '/entities/'
+  const actor = await post(entities + 'actor', { id, name: id, project_id: id })
+  const picture = await post(entities + 'actor/' + actor.id + '/images', { file_id: original.id })
+  const references = ['style', 'identity'].map(role => ({
+    role, file_id: original.id, source_kind: 'actor', source_id: actor.id, source_image_id: picture.id,
+  }))
+  await post(entities + 'character', { id, name: id, project_id: id, references })
+  for (const kind of ['costume', 'prop']) {
+    await post(entities + kind, { id, name: id, project_id: id })
+    await post(entities + kind + '/' + id + '/images', { file_id: original.id })
+  }
+  const checkScope = async () => {
+    for (const resource of ['/chapters', '/entities/actor', '/entities/character', '/entities/costume', '/entities/prop']) {
+      const list = project => get(studio + resource + '?project_id=' + project)
+      assert.equal((await list(id)).pagination.total, 1)
+      assert.equal((await list(second)).pagination.total, 0)
+    }
+    assert.equal((await get(draft + query)).scenes[0].title, '开场')
+    assert.equal((await get(entities + 'character/' + id)).references.length, 2)
+  }
+  await checkScope()
   const join = filePath + '/projects/' + second
   assert.equal(await data(await client.put(join + '?request_id=' + randomUUID())), true)
+  assert.equal(await data(await client.put(join + '?request_id=' + randomUUID())), false)
+  await checkScope()
+  assert.ok(repeated.canvas_locations.length > 0)
+  assert.ok(repeated.task_locations.length > 0)
+  const joined = await get(filePath)
+  assert.equal(joined.generation_task_id, repeated.generation_task_id)
+  assert.equal((await get(files + query)).items.filter(item => item.id === repeated.id).length, 1)
+  assert.deepEqual(Object.keys(joined.projects).sort(), [id, second])
+  assert.deepEqual(joined.canvas_locations, repeated.canvas_locations)
+  assert.deepEqual(joined.task_locations, repeated.task_locations)
+  assert.deepEqual((await get(files + '?project_id=' + second)).items.map(row => row.id), [repeated.id])
+  assert.equal((await get(files)).pagination.total, initial + 4)
+  assert.equal(calls.length, 2)
+  console.log('shared once, source relations unchanged, management calls 0', repeated.id, draft)
   await nextPage.goto(web + '/files')
   await data(await client.delete(another.path + query + '&expected_revision=1'))
   assert.equal(await data(await client.put(join + '?request_id=' + randomUUID())), false)
@@ -134,6 +174,15 @@ try {
   assert.equal(calls.length, 3)
   assert.equal((await get(files + query)).pagination.total, 4)
   assert.equal((await get(files)).pagination.total, before.pagination.total)
+  const target = await post(entities + 'actor', { id: second, name: second, project_id: second })
+  const targetImages = entities + 'actor/' + target.id + '/images'
+  const targetFiles = async () => (await get(targetImages)).items.map(item => item.file_id).filter(file => file != null)
+  assert.deepEqual(await targetFiles(), [])
+  const selected = await post(targetImages, { file_id: repeated.id })
+  assert.equal(selected.file_id, repeated.id)
+  assert.deepEqual(await targetFiles(), [repeated.id])
+  assert.equal(calls.length, 3)
+  console.log('target selected shared original', repeated.id, target.id)
   console.log('independent save, restricted origin and unsaved failure OK', id, result.task_id, original.id)
 } catch (error) {
   console.error(provider?.calls, (await page.locator('body').innerText()).slice(-700))
