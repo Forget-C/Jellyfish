@@ -74,13 +74,15 @@ class SqlAlchemyFileMetadataRepository:
             items, total = await list_files_by_scope_paginated(
                 self._db, project_id=query.project_id, chapter_title=query.chapter_title,
                 q=query.q, order=query.order, is_desc=query.is_desc, page=query.page,
-                page_size=query.page_size, file_type=query.file_type,
+                page_size=query.page_size, file_type=query.file_type, position_ids=query.position_ids,
             )
         else:
             stmt = select(FileItem).where(
                 FileItem.delete_requested_at.is_(None), FileItem.deleted_at.is_(None),
                 FileItem.is_project_cover.is_(False), await file_condition(self._db),
             )
+            if query.position_ids is not None:
+                stmt = stmt.where(FileItem.id.in_(query.position_ids))
             if query.file_type is not None:
                 stmt = stmt.where(FileItem.type == query.file_type)
             stmt = apply_keyword_filter(stmt, q=query.q, fields=[FileItem.display_name])

@@ -18,9 +18,11 @@ from app.api.tenant import get_tenant_db
 from app.models.types import FileType
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate
+from app.schemas.studio.files import FilePositions
 from app.services.studio.file_access import require_file_project
 from app.services.studio.file_join import check_file_join, file_join_targets, join_file_project, remove_file_project
 from app.services.studio.file_locations import file_usage_detail
+from app.services.studio.file_positions import file_positions, position_file_ids
 from app.services.studio.files import build_file_service
 
 router = APIRouter()
@@ -40,6 +42,8 @@ async def list_files_api(
     page_size: int = Query(10, ge=1, le=100),
     project_id: str | None = Query(None, description="按 file_usages 限定项目；提供后仅返回该项目下有关联记录的文件"),
     file_type: FileType | None = Query(None, description="按文件类型筛选"),
+    chapter_id: str | None = Query(None, description="按章节身份筛选"),
+    canvas_id: str | None = Query(None, description="按画布身份筛选当前卡片与画布成果"),
     chapter_title: str | None = Query(None, description="章节标题（精确匹配，与 project_id 联用）"),
 
 ) -> ApiResponse[PaginatedData[FileRead]]:
@@ -53,11 +57,21 @@ async def list_files_api(
     await require_file_project(db, project_id, "read")
     items, total = await build_file_service(db).list_files(FileListQuery(
         q=q, order=order, is_desc=is_desc, page=page, page_size=page_size,
-        project_id=project_id, file_type=file_type, chapter_title=chapter_title,
+        project_id=project_id, file_type=file_type,
+        position_ids=await position_file_ids(db, project_id, chapter_id, chapter_title, canvas_id),
     ))
     return paginated_response(
         [FileRead.model_validate(item) for item in items], page=page, page_size=page_size, total=total,
     )
+
+
+@router.get("/filters/positions", operation_id="file_positions")
+async def list_file_positions(
+    project_id: str | None = None, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[FilePositions]:
+    """返回文件目录中可按身份筛选的项目、章节和画布。"""
+    await require_file_project(db, project_id, "read")
+    return success_response(await file_positions(db, project_id))
 
 
 def _reject_system_origin(usage_kind: str | None, source_ref: str | None) -> None:
