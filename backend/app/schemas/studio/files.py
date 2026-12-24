@@ -135,3 +135,19 @@ class FileDetailRead(FileRead):
     usages: list[FileUsageRead] = Field(default_factory=list)
     width: int | None = None
     height: int | None = None
+
+
+class FilePosition(BaseModel):
+    """位置候选携带稳定身份及其所属范围，同名目标可区分。"""
+
+    id: str
+    name: str
+    project_id: str | None = None
+    chapter_id: str | None = None
+    index: int | None = None
+
+
+class FilePositions(BaseModel):
+    projects: list[FilePosition]
+    chapters: list[FilePosition]
+    canvases: list[FilePosition]

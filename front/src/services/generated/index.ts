@@ -85,6 +85,7 @@ export type { ApiResponse_ExperimentSessionRead_ } from './models/ApiResponse_Ex
 export type { ApiResponse_ExtractionPreview_ } from './models/ApiResponse_ExtractionPreview_';
 export type { ApiResponse_FactUse_ } from './models/ApiResponse_FactUse_';
 export type { ApiResponse_FileDetailRead_ } from './models/ApiResponse_FileDetailRead_';
+export type { ApiResponse_FilePositions_ } from './models/ApiResponse_FilePositions_';
 export type { ApiResponse_FileRead_ } from './models/ApiResponse_FileRead_';
 export type { ApiResponse_IdentityImpact_ } from './models/ApiResponse_IdentityImpact_';
 export type { ApiResponse_ImageContentCard_ } from './models/ApiResponse_ImageContentCard_';
@@ -500,6 +501,8 @@ export type { FileAssetLocation } from './models/FileAssetLocation';
 export type { FileCanvasLocation } from './models/FileCanvasLocation';
 export type { FileDetailRead } from './models/FileDetailRead';
 export type { FileFixedLocation } from './models/FileFixedLocation';
+export type { FilePosition } from './models/FilePosition';
+export type { FilePositions } from './models/FilePositions';
 export type { FileRead } from './models/FileRead';
 export type { FileTaskLocation } from './models/FileTaskLocation';
 export type { FileType } from './models/FileType';

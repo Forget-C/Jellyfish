@@ -86,6 +86,7 @@ class FileListQuery:
     project_id: str | None = None
     file_type: FileType | None = None
     chapter_title: str | None = None
+    position_ids: set[str] | None = None
 
 
 @dataclass(frozen=True)
