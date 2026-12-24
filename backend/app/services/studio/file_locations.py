@@ -14,6 +14,7 @@ from app.models.studio import Chapter, FileItem, Project
 from app.schemas.studio.files import FileAssetLocation, FileDetailRead, FileFixedLocation, FileUsageRead
 from app.services.generation_canvas.files import canvas_locations
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
+from app.services.studio.file_receipts import known_upload_ids
 from app.services.studio.file_usages import verified_canvas_usage
 from app.services.task_queries import TaskQueries
 from app.services.studio.entity_specs import entity_spec
@@ -209,6 +210,7 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
     if complete and await _verified_dependencies(db, detail, usages):
         detail.usage_count = count
     detail.usage_status = usage_status(bool(count), detail.usage_count is not None, tasks)
+    detail.can_request_deletion = admin and not usages and detail.usage_status == "unused"
     return detail
 
 
@@ -233,7 +235,7 @@ async def _verified_dependencies(db, detail: FileDetailRead, usages: list[FileUs
     record = await metadata.get(file_id)
     needs_owner = not detail.visible_usage_count and not detail.projects and not tasks
     if (not record or record.deleted_at or record.delete_requested_at
-            or (needs_owner and not await db.scalar(select(FileItem.owner_user_id).where(FileItem.id == file_id)))):
+            or (needs_owner and not await db.scalar(known_upload_ids([file_id])))):
         return False
     for relation, role in ((TaskInput, "input"), (TaskOutput, "output")):
         actual = await db.scalars(select(relation.task_id).where(relation.file_id == file_id))
@@ -268,3 +270,26 @@ async def verified_registrations(db, canvases, fixed, usages):
         if row.usage_kind not in {"canvas_run", "canvas_history"} or not await verified_canvas_usage(db, row):
             return False
     return True
+
+
+async def request_global_deletion(db: TenantAsyncSession, file_id: str) -> None:
+    """锁内核实来源与实际画布。仅有历史时仍须经过原删除保护，不新增释放入口。"""
+    from app.services.studio.files import build_file_service
+
+    metadata = SqlAlchemyFileMetadataRepository(db)
+    record = await metadata.get(file_id, for_update=True)
+    if not record or record.delete_requested_at or record.deleted_at:
+        return
+    if record.id != file_id or record.is_project_cover:
+        raise FileConflict("请核对原件或在项目设置中管理封面")
+    service = build_file_service(db)
+    view, usages = await service.get_file(file_id)
+    detail = await file_usage_detail(db, view, usages)
+    historical_output = detail.usage_status == "history" and all(
+        task.role == "output" for task in detail.task_locations
+    )
+    if not detail.can_request_deletion and not historical_output:
+        # 保留可见长期参考的解除说明，未知或隐藏依赖不附带位置。
+        await metadata.require_unreferenced(record)
+        raise FileConflict("原件来源或依赖未核清，请保留文件")
+    await service.request_delete(file_id)
