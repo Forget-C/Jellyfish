@@ -168,9 +168,18 @@ class ChapterRelationDecision(BaseModel):
     reason: str = Field(pattern=r'\S', max_length=1000)
 
 
+class ChapterOutlineEdit(BaseModel):
+    """只编辑文字。原大纲用于校验顺序和依据，不从客户端采用事实。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    original: dict
+    summary: str = Field(pattern=r'\S')
+    items: list[str]
+
+
 class ChapterCreate(ChapterBase):
     project_instance_id: str | None = Field(None, description="打开新建稿时核实的项目实例")
     role_changes: RoleChanges | None = None
+    outline_edit: ChapterOutlineEdit | None = None
     relation_decisions: list[ChapterRelationDecision] | None = None
     identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
@@ -188,6 +197,7 @@ class ChapterCreate(ChapterBase):
 
 class ChapterUpdate(BaseModel):
     role_changes: RoleChanges | None = None
+    outline_edit: ChapterOutlineEdit | None = None
     relation_decisions: list[ChapterRelationDecision] | None = None
     identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
