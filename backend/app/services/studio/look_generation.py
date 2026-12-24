@@ -18,10 +18,11 @@ from app.schemas.task import TaskCreatedRead
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
 from app.services.studio.asset_access import require_asset_scope
-from app.services.studio.character_looks import list_looks, look_actor_snapshot, require_character
+from app.services.studio.character_looks import list_looks, look_actor_snapshot, require_character, require_look_file
 from app.services.studio.files import require_available_file
 from app.services.studio.generation.asset_image.draft_preview import render_draft_preview
 from app.services.studio.image_upload import image_format
+from app.services.studio.resource_references import validate_resource_references
 from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.services.task_service import require_task_access, require_task_initiator
 
@@ -136,11 +137,34 @@ async def submit_look(db, character_id, look_id, body):
     return TaskCreatedRead(task_id=accepted.task_id, status=accepted.status)
 
 
+async def _validate_look_inputs(db, role, snapshot):
+    """只核对受理时的依据，不读取后来保存的长期参考和当前选角。"""
+    audit = snapshot.asset_prompt_audit
+    target = snapshot.canonical_target
+    refs = [ref.model_dump(exclude_none=True) for ref in snapshot.asset_references or []]
+    if audit and audit.look_image_id:
+        source = await db.get(CharacterLookImage, audit.look_image_id, with_for_update=True, populate_existing=True)
+        if (not source or source.look_id != target.slot_id or source.view_angle != target.look_angle
+                or refs != [{"file_id": source.file_id, "role": "design"}]):
+            raise HTTPException(409, "局部修改原图已变化")
+    if audit and audit.actual_actor:
+        await look_actor_snapshot(db, role, audit.actual_actor.id)
+    await validate_resource_references(db, "character", role.project_id, refs, saving=True)
+    for ref in refs:
+        await require_look_file(db, ref["file_id"])
+
+
 async def publish_look_image(db, snapshot, file_id):
     """验证实际文件后新增成员，锁内只补空缺选择。"""
     target = snapshot.canonical_target
     actor = snapshot.asset_prompt_audit.actual_actor if snapshot.asset_prompt_audit else None
     role, look = await require_generation_look(db, target.entity_id, target.slot_id)
+    try:
+        await _validate_look_inputs(db, role, snapshot)
+    except HTTPException as exc:
+        if exc.status_code not in (400, 404, 409, 410, 422):
+            raise
+        return False
     file = await require_available_file(db, file_id=file_id, expected_type="image")
     data = await db.access.storage.download_file(key=file.storage_key)
     await to_thread.run_sync(image_format, data)

@@ -12,3 +12,12 @@
 - [ ] 让等待期间的输出位置已填入、目标权限失效或原目标不再适用。重核归属和依据后不得覆盖、改投或恢复失效目标，能从任务查到结果或未写入原因。
 - [ ] 通过公开任务和受控提供方对照延迟、重复到达与回执未知，核实外发次数、实际发布次数及图片数量。重复结果不能再次生效，不能从名称推断目标。
 - [ ] 核对原目标失效后同名新建对象的内容，迟到任务不写入新身份。若在途保护阻止移除，保留拦截结果并继续核对任务终态后旧回执的影响，不绕开保护伪造交错。
+
+## Comments
+
+- 基于 25a85aaf9 开始，快进至 1ff10b581。按 03 的环境变量运行 `node front/tests/lookLate.mysql.mjs`，Node 24.22.1、Chrome、独立 MySQL 8.0.39，15126、18126、33126，每轮新建 jellyfish_check_s05a26_ 空库、存储、Worker 和受控提供方。
+- 首轮锁住提供方响应后使局改原图不可读，任务错误地显示 succeeded。补原图复核后重跑显示未写入。第二轮以同文件的档案照为明确来源，外发后移除该档案成员，仍错误地发布。改为按冻结的演员、具体来源及实际文件复核，局改另核原套、成员和视角。两例复跑均显示未写入，原套不增图。
+- 不读取首次任务回执，实收后重放找回原任务。同请求更换演员返回 409。在途换角、切换套内主图与角度默认、清空长期参考，切到档案照页。核对原演员及参考、原套只多一个非默认成员、结果与文件，再重放不重复外发或写入。局改在途移除最后一图返回 409。终态移除后同名重建新套，旧地址重放返回 409，新套没有旧任务。
+- 增测执行权失效，任务失败并留有原因。首次档案照手填测试未准备角色描述，渲染返回 400，等待任务超时。补充合成描述后再测。
+- Python 3.12.7，backend 执行 `uv run --no-sync pytest -q tests/services/generation/publishers/test_publishers.py tests/test_asset_task_access.py tests/test_task_worker_access.py tests/test_structured_asset_prompts.py --basetemp=/private/tmp/s05a26-pytest` 共 44 通过。`uv run --no-sync pylint app` 仅报原有 schemas/studio/projects.py:244 E1101 与 services/chapters/tasks.py:431 R0916。首次使用规划目录的只读依赖，类型检查出现 JSX 与隐式 any 等错误，切换至集成树只读依赖后 `pnpm --dir front run typecheck` 通过。Alembic 唯一头 cf3748a06216。未改契约和迁移。公开接口验证重复提交和重复读取，未直接重投内部 Worker 回调。全量及同版联验留第 41 票。
+- 末轮实收六次。6283e37efd0a4da1b59b715d4d8ace1c 与 4eaf679269b24a1ea65086b381050f3b 均未写入。a1f90a2e3ed74207a605914ed9521ca1 只追加一次，下载文件 74f7f5beb61954898659040f43baf1ce 宽 83，左侧仍记江涛。7bf328ddc59149ea8a1cf650cd4036c5 局改成功，移除旧套图片后重建 bff21a9c-c150-4f66-afa3-1fa7f333a1e4。d4e0d1a6ed2c4a5eac59c7d6ee4b5c73 提示「任务执行资格已失效」。档案照任务 680cbec99d9545d6b40b8c0cd213e8d0 实收后人工填入空位，返回 conflicted，重读仅保留手填图片。
