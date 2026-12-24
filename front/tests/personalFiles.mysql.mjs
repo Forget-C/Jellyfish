@@ -30,7 +30,7 @@ async function upload(name, color, canvas = false) {
   if (canvas) await page.getByLabel('上传媒体文件', { exact: true }).setInputFiles(file)
   else {
     const chooser = page.waitForEvent('filechooser')
-    await button('上传文件').press('Enter')
+    await button('上传文件').click()
     await (await chooser).setFiles(file)
   }
   const { id, name: displayName } = await data(await response)
