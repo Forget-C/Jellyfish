@@ -15,6 +15,8 @@ from app.schemas.studio.entity_existence import (
     EntityNameExistenceCheckResponse,
 )
 from app.schemas.studio.cast import ActorCreate, ActorUpdate, CharacterCreate, CharacterUpdate
+from app.schemas.studio.profile_images import ProfileImageChoice
+from app.schemas.studio.assets import CharacterImageRead
 from app.schemas.studio.image_sources import ImageSourceRequest
 from app.schemas.studio.assets import SceneCreate, SceneUpdate, PropCreate, PropUpdate, CostumeCreate, CostumeUpdate
 from app.schemas.task import TaskCreatedRead
@@ -23,6 +25,15 @@ from app.services.studio.entities import StudioEntitiesService
 from app.core.contracts.asset_prompts import AssetPromptReference
 
 router = APIRouter()
+
+
+@router.post("/character/{entity_id}/profile-images", operation_id="choose_character_profile_image")
+async def add_profile_image(
+    entity_id: str, body: ProfileImageChoice, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterImageRead]:
+    """将明确选定的图片补入档案，已有主图和视角默认图保持不变。"""
+    from app.services.studio.profile_images import choose_profile_image
+    return success_response(await choose_profile_image(db, entity_id, body))
 
 
 class DefaultActorRequest(BaseModel):

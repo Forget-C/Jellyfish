@@ -5,6 +5,7 @@
 import type { ActorCreate } from '../models/ActorCreate';
 import type { ActorUpdate } from '../models/ActorUpdate';
 import type { AdoptReferenceMainRequest } from '../models/AdoptReferenceMainRequest';
+import type { ApiResponse_CharacterImageRead_ } from '../models/ApiResponse_CharacterImageRead_';
 import type { ApiResponse_dict_str__Any__ } from '../models/ApiResponse_dict_str__Any__';
 import type { ApiResponse_EntityNameExistenceCheckResponse_ } from '../models/ApiResponse_EntityNameExistenceCheckResponse_';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
@@ -19,6 +20,7 @@ import type { DefaultActorRequest } from '../models/DefaultActorRequest';
 import type { EntityNameExistenceCheckRequest } from '../models/EntityNameExistenceCheckRequest';
 import type { ImageSourceRequest } from '../models/ImageSourceRequest';
 import type { LibraryCopyRequest } from '../models/LibraryCopyRequest';
+import type { ProfileImageChoice } from '../models/ProfileImageChoice';
 import type { PropCreate } from '../models/PropCreate';
 import type { PropUpdate } from '../models/PropUpdate';
 import type { SceneCreate } from '../models/SceneCreate';
@@ -27,6 +29,32 @@ import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioEntitiesService {
+    /**
+     * Add Profile Image
+     * 将明确选定的图片补入档案，已有主图和视角默认图保持不变。
+     * @returns ApiResponse_CharacterImageRead_ Successful Response
+     * @throws ApiError
+     */
+    public static chooseCharacterProfileImage({
+        entityId,
+        requestBody,
+    }: {
+        entityId: string,
+        requestBody: ProfileImageChoice,
+    }): CancelablePromise<ApiResponse_CharacterImageRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{entity_id}/profile-images',
+            path: {
+                'entity_id': entityId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
     /**
      * Set Character Default Actor
      * 指定或解除本项目演员，不修改角色设定、照片或来源。
