@@ -25,13 +25,13 @@ from app.services.studio.file_usages import list_files_by_scope_paginated, remov
 from app.services.task_service import TaskService
 
 
-FILE_ORDER_FIELDS = {"name", "created_at", "updated_at"}
+FILE_ORDER_FIELDS = {"display_name", "created_at", "updated_at"}
 
 
 def _file_record(item: FileItem) -> FileRecord:
     """将持久化行投影为业务文件记录。"""
     return FileRecord(
-        id=item.id, type=item.type, name=item.name, storage_key=item.storage_key,
+        id=item.id, type=item.type, name=item.display_name, storage_key=item.storage_key,
         content_type=item.content_type, size_bytes=item.size_bytes, tags=item.tags,
         thumbnail_key=item.thumbnail_key, is_project_cover=item.is_project_cover,
         content_hash=item.content_hash, duration_ms=item.duration_ms, width=item.width, height=item.height,
@@ -82,9 +82,9 @@ class SqlAlchemyFileMetadataRepository:
             )
             if query.file_type is not None:
                 stmt = stmt.where(FileItem.type == query.file_type)
-            stmt = apply_keyword_filter(stmt, q=query.q, fields=[FileItem.name])
+            stmt = apply_keyword_filter(stmt, q=query.q, fields=[FileItem.display_name])
             stmt = apply_order(
-                stmt, model=FileItem, order=query.order, is_desc=query.is_desc,
+                stmt, model=FileItem, order="display_name" if query.order == "name" else query.order, is_desc=query.is_desc,
                 allow_fields=FILE_ORDER_FIELDS, default="created_at",
             )
             items, total = await paginate(

@@ -135,7 +135,7 @@ async def list_files_by_scope_paginated(
     """按项目及可选章节标题过滤文件（标题多命中时并集），去重后分页。"""
     allow_fields = allow_order_fields or {"name", "created_at", "updated_at"}
     order_col = order if order and order in allow_fields else default_order
-    ord_attr = getattr(FileItem, order_col)
+    ord_attr = FileItem.display_name if order_col == "name" else getattr(FileItem, order_col)
 
     def _apply_scope_filters(stmt: Select) -> Select:
         stmt = stmt.where(FileUsage.project_id == project_id)
@@ -158,7 +158,7 @@ async def list_files_by_scope_paginated(
     if file_type is not None:
         grouped = grouped.where(FileItem.type == file_type)
     if qn:
-        grouped = grouped.where(FileItem.name.ilike(f"%{qn}%"))
+        grouped = grouped.where(FileItem.display_name.ilike(f"%{qn}%"))
     grouped = grouped.group_by(FileItem.id)
     grouped_sub = grouped.subquery()
 
