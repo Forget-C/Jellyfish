@@ -25,6 +25,7 @@ function AssetLeaveDialog({ closeRequested = false, onContinue, onClose, dirty, 
   const [error, setError] = useState('')
   const lock = useRef(false)
   const continueButton = useRef<HTMLButtonElement>(null)
+  const saveLabel = partialSave && !dirty ? uiText("重试视角准备并离开") : uiText("保存并离开")
   const stay = () => {
     if (lock.current || busy) return
     setError('')
@@ -58,7 +59,7 @@ function AssetLeaveDialog({ closeRequested = false, onContinue, onClose, dirty, 
         finally { lock.current = false; setSubmitting(false) }
       }}>{cancellingDetection ? uiText("等待取消确认") : uiText("取消检测")}</Button> : <>
         <Button danger disabled={busy || submitting} onClick={() => void leave(false)}>{dirty ? uiText("放弃修改并离开") : partialSave ? uiText("离开（档案已保存）") : uiText("离开")}</Button>
-        {(dirty || partialSave) && <Button type="primary" disabled={busy} loading={submitting} onClick={() => void leave(true)}>{partialSave && !dirty ? uiText("重试视角准备并离开") : uiText("保存并离开")}</Button>}
+        {(dirty || partialSave) && <Button type="primary" aria-label={saveLabel} disabled={busy} loading={submitting} onClick={() => void leave(true)}>{saveLabel}</Button>}
       </>}
     </Space>}>
     <p>{busy ? uiText("请等待当前保存或提交完成，再决定是否离开。") : detecting ? uiText("检测结束或取消确认后，再处理未保存的修改。取消请求已受理不代表检测已经结束。") : dirty ? uiText("当前有未保存的修改，请选择保存、放弃或继续编辑。") : uiText("当前没有未保存的表单修改。")}</p>

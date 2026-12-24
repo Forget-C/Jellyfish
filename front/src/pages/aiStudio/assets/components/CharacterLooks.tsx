@@ -136,6 +136,13 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
   }
   return <>
     <Modal title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={() => requestLeave()}
+      modalRender={node => <div onKeyDown={event => {
+        // 取消浏览器刷新后，焦点仍在编辑区时由本层处理退出，避免被其他浮层截走。
+        if (!draft || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing
+          || !event.currentTarget.contains(event.target as Node) || pending) return
+        event.stopPropagation()
+        requestLeave()
+      }}>{node}</div>}
       maskClosable={!upload && !draft} closable={!saving} keyboard={!saving}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
       footer={draft ? <Space key="edit">
