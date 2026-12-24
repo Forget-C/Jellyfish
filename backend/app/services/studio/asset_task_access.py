@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.core.permissions import Action
 from app.core.tenant_access import TenantAsyncSession
+from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.task import Task
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.entity_specs import entity_spec
@@ -20,14 +21,23 @@ ASSET_IMAGE_TARGETS = frozenset({*SLOT_TARGETS, "character_look_image_slot"})
 ASSET_TASK_TARGETS = ASSET_IMAGE_TARGETS.union(ANALYSIS_TARGETS)
 
 
+async def _look_parent(db, row):
+    """准备中的首图不需要现有成员，移除最后一张图不能恢复旧套。"""
+    if not row.project_id or not row.target_id:
+        return None
+    look = await db.get(CharacterLook, row.target_id)
+    if not look or look.id != row.target_id or look.character_id != row.parent:
+        return None
+    if not look.awaiting_first_image and not await db.scalar(select(CharacterLookImage.id).where(
+            CharacterLookImage.look_id == look.id).limit(1)):
+        return None
+    return row.parent
+
+
 async def _asset_for_task(db, row):
     """目标晚于旧任务、槽位已换父级或类型不一致时不转移原任务。"""
     if row.target_type == "character_look_image_slot":
-        from app.models.character_looks import CharacterLook
-        look = await db.get(CharacterLook, row.target_id)
-        if not look or look.id != row.target_id or look.character_id != row.parent or not row.project_id:
-            return None
-        spec, parent = entity_spec("character"), row.parent
+        spec, parent = entity_spec("character"), await _look_parent(db, row)
     elif row.target_type in SLOT_TARGETS:
         kind = SLOT_TARGETS[row.target_type]
         spec = entity_spec(kind)

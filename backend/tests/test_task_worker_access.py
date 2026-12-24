@@ -329,7 +329,7 @@ async def test_temporary_failure_rechecks_delivery_without_repeating_request(eng
             worker.text_pool.shutdown()
 
 
-@pytest.mark.parametrize("target_type", [None, "missing_image_slot", "unknown"])
+@pytest.mark.parametrize("target_type", [None, "missing_image_slot", "character_look_image_slot", "unknown"])
 async def test_worker_rejects_missing_target_before_loading_model(engine, target_type):
     """未完成归属的任务不能使用后台执行者的会话补齐业务目标。"""
     from app.models.task import Task
