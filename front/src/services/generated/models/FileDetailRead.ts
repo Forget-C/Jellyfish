@@ -45,6 +45,10 @@ export type FileDetailRead = {
      * 目录使用状态，未核清时为 unknown
      */
     usage_status?: ('unused' | 'history' | 'in_use' | 'unknown' | null);
+    /**
+     * deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件
+     */
+    deletion_status?: ('pending' | 'deleted' | null);
     canvas_locations?: (Array<FileCanvasLocation> | null);
     task_locations?: Array<FileTaskLocation>;
     /**

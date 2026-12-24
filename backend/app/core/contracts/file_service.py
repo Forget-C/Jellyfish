@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import BinaryIO, Protocol, TypedDict
+from typing import BinaryIO, Literal, Protocol, TypedDict
 
 from app.models.types import FileType
 
@@ -101,6 +101,7 @@ class FileView:
     deleted: bool
     width: int | None = None
     height: int | None = None
+    deletion_status: Literal["pending", "deleted"] | None = None
 
 
 @dataclass(frozen=True)

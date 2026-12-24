@@ -1,3 +1,4 @@
+import { FileDeletionProgress } from './FileDeletionProgress'
 import { FileDeletion } from './FileDeletion'
 import { FileRemoval } from './FileRemoval'
 import { FileFixedLocations } from './FileFixedLocations'
@@ -23,6 +24,7 @@ export function FileOwnership({ fileId, allowJoin, projectId, onRemoved }: {
   }, [fileId])
   if (detail === undefined || (detail && detail.id !== fileId)) return <Skeleton active paragraph={false} />
   if (!detail) return <Alert type="warning" message={uiText("无法读取文件详情")} />
+  if (detail.deleted) return <FileDeletionProgress key={fileId} fileId={fileId} />
   const count = detail.visible_usage_count ?? 0
   const summary = detail.usage_count === 0
     ? uiText(detail.task_locations?.length ? '仅历史使用' : '未使用 · 0 处')

@@ -1,3 +1,4 @@
+import { useFileDraft } from '../../../files/fileDraft'
 import { useUiText } from '../../../../../uiText'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Form, Input, InputNumber, Select, Space, Switch, message } from 'antd'
@@ -32,6 +33,7 @@ export function SettingsTab({ project, saving, onSave }: {
   const { options, videoRatioOptions } = useProjectStyleOptions()
   const [error, setError] = useState('')
   const [cover, setCover] = useState<CoverDraft>()
+  useFileDraft(cover)
   const saved = settingsValues(project)
   const values = Form.useWatch([], form)
   const dirty = cover !== undefined || (values && Object.entries(saved).some(([key, value]) =>
