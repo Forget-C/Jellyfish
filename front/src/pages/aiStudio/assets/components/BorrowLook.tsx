@@ -10,15 +10,41 @@ import { angleLabels } from './ResourceReferencePage'
 type Role = { id: string; name: string }
 export type BorrowDraft = { choice?: Omit<BorrowLookImage, 'purpose'>; purpose: string }
 
+/** 项目角色按编号选择，支持分页查找。 */
+export function ProjectRolePicker({ projectId, characterId, placeholder, onSelect, disabled }: {
+  projectId: string; characterId?: string; placeholder: string; onSelect: (role: Role) => void; disabled: boolean
+}) {
+  const t = useUiText()
+  const [error, setError] = useState('')
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const [roles, setRoles] = useState<Role[]>([])
+  const [total, setTotal] = useState(0)
+  useEffect(() => {
+    setError('')
+    setRoles([])
+    const request = StudioEntitiesApi.list('character', { projectId, q: query, page, pageSize: 8 })
+    request.then(({ data }) => {
+      setRoles(((data?.items ?? []) as Role[]).filter(row => row.id !== characterId))
+      setTotal(data?.pagination.total ?? 0)
+    }).catch(e => { if (!request.isCancelled) setError(apiErrorMessage(e)) })
+    return () => request.cancel()
+  }, [projectId, characterId, page, query])
+  return <Space direction="vertical" className="w-full">
+      {error && <Alert type="error" message={error} />}
+      <Input placeholder={placeholder} value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} />
+      <Space wrap>{roles.map(role => <Button autoInsertSpace={false} className="h-auto whitespace-normal break-all"
+        key={role.id} onClick={() => onSelect(role)} disabled={disabled}>{role.name}{!characterId && <small> · {role.id}</small>}</Button>)}</Space>
+      {!roles.length && t('暂无可选角色')}
+      <Pagination simple hideOnSinglePage pageSize={8} current={page} total={total} onChange={setPage} />
+  </Space>
+}
+
 /** 从项目角色的实际套别选择具体图片，不选择库演员或档案照。 */
 export function BorrowPicker({ characterId, projectId, draft, onChange, disabled }: {
   characterId: string; projectId: string; draft: BorrowDraft; onChange: (draft: BorrowDraft) => void; disabled: boolean
 }) {
   const t = useUiText()
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState(1)
-  const [roles, setRoles] = useState<Role[]>([])
-  const [total, setTotal] = useState(0)
   const [source, setSource] = useState<Role>()
   const [looks, setLooks] = useState<CharacterLookRead[]>()
   const [error, setError] = useState('')
@@ -30,22 +56,12 @@ export function BorrowPicker({ characterId, projectId, draft, onChange, disabled
         .catch(e => { if (!request.isCancelled) setError(apiErrorMessage(e)) })
       return () => request.cancel()
     }
-    setRoles([])
-    const request = StudioEntitiesApi.list('character', { projectId, q: query, page, pageSize: 8 })
-    request.then(({ data }) => {
-      setRoles(((data?.items ?? []) as Role[]).filter(row => row.id !== characterId))
-      setTotal(data?.pagination.total ?? 0)
-    }).catch(e => { if (!request.isCancelled) setError(apiErrorMessage(e)) })
-    return () => request.cancel()
-  }, [projectId, characterId, source, page, query])
+  }, [source])
   return <Space direction="vertical" className="w-full">
     {error && <Alert type="error" message={error} />}
     {!source ? <>
-      <Input placeholder={t('搜索来源角色')} value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} />
-      <Space wrap>{roles.map(role => <Button autoInsertSpace={false} className="h-auto whitespace-normal break-all"
-        key={role.id} onClick={() => setSource(role)}>{role.name}</Button>)}</Space>
-      {!roles.length && t('暂无可选角色')}
-      <Pagination simple hideOnSinglePage pageSize={8} current={page} total={total} onChange={setPage} />
+      <ProjectRolePicker projectId={projectId} characterId={characterId} placeholder={t('搜索来源角色')}
+        onSelect={setSource} disabled={disabled} />
     </> : <>
       <div className="break-all">{source.name} <Button disabled={disabled} onClick={() => {
         setSource(undefined)

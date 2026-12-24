@@ -53,20 +53,37 @@ async def _selected_notes(db, role, source, body):
     return notes
 
 
+async def _roles(db, character_id, target_id):
+    """双向衍生按角色编号顺序取锁，防止互相等待。"""
+    roles = {}
+    for key in sorted({character_id, target_id}):
+        roles[key] = await require_character(db, key, write=True)
+    source, target = roles[character_id], roles[target_id]
+    if not source.project_id or source.project_id != target.project_id:
+        raise HTTPException(400, "只能在同一项目内衍生定妆照")
+    return source, target
+
+
 async def derive_look(db: TenantAsyncSession, character_id: str, look_id: str, body: DeriveLook) -> CharacterLookRead:
     """与编辑、删除共用角色锁。重试只重读目标，不依赖来源仍可用。"""
-    role = await require_character(db, character_id, write=True)
-    fingerprint = sha256(f"derive:{look_id}:{body.model_dump_json()}".encode()).hexdigest()
+    role, owner = await _roles(db, character_id, body.target_character_id or character_id)
+    # 保持新增目标字段前的同角色请求可重放。
+    payload = body.model_dump_json(exclude={"target_character_id"} if owner == role else set())
+    fingerprint = sha256(f"derive:{look_id}:{payload}".encode()).hexdigest()
     request_id = str(body.request_id)
+    # 来源锁串行化同一请求改投不同目标。目标锁仍约束其他建套方式。
     existing = await db.scalar(select(CharacterLook).where(
-        CharacterLook.character_id == role.id, CharacterLook.request_id == request_id,
-    ).with_for_update())
-    looks = {item.id: item for item in await list_looks(db, role.id)}
+        CharacterLook.request_id == request_id,
+        (CharacterLook.character_id == owner.id) |
+        (CharacterLook.derived_from["character_id"].as_string() == role.id),
+    ))
     if existing:
-        if existing.fingerprint != fingerprint or existing.id not in looks:
+        looks = {item.id: item for item in await list_looks(db, owner.id)}
+        if (existing.fingerprint != fingerprint or existing.id not in looks
+                or (existing.derived_from or {}).get("character_id") != role.id):
             raise HTTPException(409, "建套请求内容已变更或原套已不可用，请重新核对")
         return looks[existing.id]
-    source = looks.get(look_id)
+    source = next((item for item in await list_looks(db, role.id) if item.id == look_id), None)
     if not source:
         raise HTTPException(404, "定妆照不存在")
     images = await _selected_images(db, role, source, body.images)
@@ -74,7 +91,7 @@ async def derive_look(db: TenantAsyncSession, character_id: str, look_id: str, b
     members = {str(uuid4()): image.id for image in images}
     origin = LookOrigin(character_id=role.id, character_name=role.name, look_id=source.id,
                         look_name=source.name, source_images=members)
-    target = CharacterLook(id=str(uuid4()), character_id=role.id, name=body.name, **notes,
+    target = CharacterLook(id=str(uuid4()), character_id=owner.id, name=body.name, **notes,
                            request_id=request_id, fingerprint=fingerprint, derived_from=origin.model_dump())
     db.add(target)
     await db.flush()
@@ -89,4 +106,4 @@ async def derive_look(db: TenantAsyncSession, character_id: str, look_id: str, b
         db.add(FileUsage(file_id=image.file_id, project_id=role.project_id,
                          usage_kind="character_look", source_ref=image_id))
     await db.flush()
-    return next(item for item in await list_looks(db, role.id) if item.id == target.id)
+    return next(item for item in await list_looks(db, owner.id) if item.id == target.id)

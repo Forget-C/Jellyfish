@@ -16,5 +16,6 @@ export type DeriveLook = {
     costume?: (string | null);
     props?: (string | null);
     requirements?: (string | null);
+    target_character_id?: (string | null);
     images: Array<DeriveImage>;
 };

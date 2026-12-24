@@ -1,5 +1,6 @@
-import { useMemo } from 'react'
-import { Checkbox, Image, Input, Space, Tag } from 'antd'
+import { useMemo, useState } from 'react'
+import { ProjectRolePicker } from './BorrowLook'
+import { Button, Checkbox, Image, Input, Space, Tag } from 'antd'
 import type { CharacterLookRead, DeriveLook } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { buildFileDownloadUrl } from '../utils'
@@ -12,17 +13,31 @@ export const notes = [
 ] as const
 
 /** 逐项确认。演员只跟随对应图片，取消该图同时清除演员选择。 */
-export function DeriveLookForm({ source, value, onChange, disabled }: {
+export function DeriveLookForm({ projectId, characterName, source, value, onChange, disabled }: {
+  projectId?: string
+  characterName?: string
   source: CharacterLookRead
   value: DeriveLook
   onChange: (next: DeriveLook) => void
   disabled: boolean
 }) {
   const t = useUiText()
+  const [choosing, setChoosing] = useState(false)
+  const [targetName, setTargetName] = useState(characterName)
   const groups = useMemo(() => source.references?.map(ref => [ref]), [source.references])
   const { images, references = [] } = value
   return <Space direction="vertical" className="w-full break-all">
     <p>{t('衍生自')} · {source.name} <small>{source.id}</small></p>
+    {projectId && <>
+      <div>{t('目标角色')} · {targetName} <small>{value.target_character_id ?? source.character_id}</small></div>
+      <Button disabled={disabled} onClick={() => setChoosing(!choosing)}>{t(choosing ? '取消选择' : '选择目标角色')}</Button>
+      {choosing && <ProjectRolePicker projectId={projectId} disabled={disabled} placeholder={t('搜索目标角色')}
+        onSelect={role => {
+          setTargetName(role.name)
+          onChange({ ...value, target_character_id: role.id === source.character_id ? undefined : role.id })
+          setChoosing(false)
+        }} />}
+    </>}
     <label>{t('新套名称')}<Input autoFocus maxLength={255} disabled={disabled} value={value.name}
       onChange={event => onChange({ ...value, name: event.target.value })} /></label>
     <p>{t('至少选择一张图片。新套独立维护，共用所选文件。')}</p>

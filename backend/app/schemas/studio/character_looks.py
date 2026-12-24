@@ -113,6 +113,7 @@ class DeriveImage(BaseModel):
 class DeriveLook(LookNotes, PrepareLook):
     """按确认顺序衍生独立成员。"""
 
+    target_character_id: str | None = Field(default=None, min_length=1, max_length=64)
     images: list[DeriveImage] = Field(min_length=1)
 
 
