@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -109,12 +110,21 @@ class FileFixedLocation(BaseModel):
     sequence_title: str | None = None
 
 
+class FileTaskLocation(BaseModel):
+    """同一文件在一项获准查看的任务中的输入或输出，仅反映任务依赖。"""
+
+    task_id: str
+    role: Literal["input", "output"]
+    state: Literal["queued", "running", "pending", "unknown", "history"]
+
+
 class FileDetailRead(FileRead):
     """含 file_usages 列表（详情接口）。"""
 
     model_config = ConfigDict(from_attributes=True)
 
     canvas_locations: list[FileCanvasLocation] | None = None
+    task_locations: list[FileTaskLocation] = Field(default_factory=list)
     generation_task_id: str | None = Field(None, description="可回看的项目生成任务 ID")
     projects: dict[str, str] = Field(default_factory=dict, description="可见项目归属，按项目 ID 映射名称")
     fixed_locations: list[FileFixedLocation] = Field(default_factory=list)

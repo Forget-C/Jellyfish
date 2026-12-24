@@ -501,6 +501,7 @@ export type { FileCanvasLocation } from './models/FileCanvasLocation';
 export type { FileDetailRead } from './models/FileDetailRead';
 export type { FileFixedLocation } from './models/FileFixedLocation';
 export type { FileRead } from './models/FileRead';
+export type { FileTaskLocation } from './models/FileTaskLocation';
 export type { FileType } from './models/FileType';
 export type { FileTypeEnum } from './models/FileTypeEnum';
 export type { FileUpdate } from './models/FileUpdate';

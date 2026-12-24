@@ -6,35 +6,11 @@ from sqlalchemy import select
 from app.core.contracts.file_service import FileConflict, FileDeleted, FileNotFound
 from app.core.contracts.storage import StoredFileMissing
 from app.core.tenant_access import TenantAsyncSession
-from app.models.generation_canvas import CanvasRunNode, GenerationCanvas
-from app.models.task import TaskInput, TaskOutput
+from app.services.studio.file_usages import verified_canvas_usage
 from app.models.studio import FileItem, FileUsage, Project
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.studio.files import build_file_service
 from app.services.studio.project_access import allows_project, require_project
-
-
-async def _verified_canvas_usage(db, row: FileUsage) -> bool:
-    """核对项目画布的实际引用或任务输入输出。单独登记来源不能赋予共享资格。"""
-    canvas_id, _, source = row.source_ref.partition(":")
-    if not row.project_id or not source:
-        return False
-    canvas = await db.get(GenerationCanvas, canvas_id)
-    if not canvas or canvas.id != canvas_id or canvas.project_id != row.project_id or canvas.kind != "scene":
-        return False
-    if row.usage_kind == "canvas_content":
-        return any(card["id"] == source and card["type"] in {"content.image", "content.audio", "content.video"}
-                   and card.get("file_id") == row.file_id for card in canvas.document.get("cards", []))
-    node_id, _, ordinal = source.partition(":")
-    node = await db.get(CanvasRunNode, node_id)
-    if not node or node.id != node_id or node.canvas_id != canvas_id or not node.task_id:
-        return False
-    if row.usage_kind == "canvas_history":
-        positions = await db.scalars(select(TaskOutput.ordinal).where(
-            TaskOutput.task_id == node.task_id, TaskOutput.file_id == row.file_id))
-        return any(str(position) == ordinal for position in positions)
-    return source == node_id and await db.scalar(select(TaskInput.task_id).where(
-        TaskInput.task_id == node.task_id, TaskInput.file_id == row.file_id).limit(1)) is not None
 
 
 async def _shareable_projects(db, usages):
@@ -45,7 +21,7 @@ async def _shareable_projects(db, usages):
             row.usage_kind in {"generation_upload", "generated"} and not row.source_ref
         )):
             origins.add(row.project_id)
-        elif row.usage_kind not in {"canvas_history", "canvas_content", "canvas_run"} or not await _verified_canvas_usage(db, row):
+        elif row.usage_kind not in {"canvas_history", "canvas_content", "canvas_run"} or not await verified_canvas_usage(db, row):
             raise HTTPException(403, "无权共享此文件")
     if usages and not origins:
         raise HTTPException(403, "无权共享此文件")

@@ -21,8 +21,10 @@ from app.services.common import entity_not_found, flush_and_refresh, patch_model
 from app.services.studio.file_access import file_condition, visible_file
 from app.services.studio.project_access import readable_projects
 from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_PREFIX, mcp_upload_origin
-from app.services.studio.file_usages import list_files_by_scope_paginated, remove_upload_retention, upsert_file_usage
+from app.services.studio.file_usages import list_files_by_scope_paginated, remove_upload_retention, upsert_file_usage, verified_canvas_usage
 from app.services.task_service import TaskService
+from app.services.task_queries import task_file_state
+from app.schemas.studio.files import FileTaskLocation
 
 
 FILE_ORDER_FIELDS = {"display_name", "created_at", "updated_at"}
@@ -207,7 +209,7 @@ class SqlAlchemyFileMetadataRepository:
                 raise FileConflict("素材仍被固定记录使用")
         for relation in (TaskInput, TaskOutput):
             active = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
-                relation.file_id == record.id, Task.status.in_(["queued", "running"]),
+                relation.file_id == record.id, task_file_state() != "history",
             ).limit(1)
             if project_id is not None:
                 active = active.where(Task.project_id == project_id)
@@ -250,30 +252,35 @@ class SqlAlchemyFileMetadataRepository:
         )).exists())))
 
     async def has_active_task(self, task_id: str) -> bool:
-        """保护仍处于排队或运行状态的生成任务。"""
+        """保护尚未确认结束的生成任务。"""
         return bool(await self._db.scalar(select(select(Task.id).where(
-            Task.id == task_id, Task.status.in_(["queued", "running"]),
+            Task.id == task_id, task_file_state() != "history",
         ).exists())))
 
 
 async def file_ownership_summary(
-    db: TenantAsyncSession, file_id: str, usages: list[FileUsageRecord],
+    db: TenantAsyncSession, file_id: str, usages: list[FileUsageRecord], tasks: list[FileTaskLocation],
 ) -> tuple[dict[str, str], int | None]:
-    """只投影详情已获准的归属。仅普通上传可沿用完整引用保护核清零使用。"""
+    """只投影详情已获准的归属。仅可核实的归属和历史登记可从当前使用中排除。"""
     ids = {row.project_id for row in usages if row.project_id}
     projects = dict((await db.execute(
         select(Project.id, Project.name).where(Project.id.in_(ids)).order_by(Project.id),
     )).all()) if ids else {}
-    if not db.access.principal.membership.is_tenant_admin or not projects:
+    if (not db.access.principal.membership.is_tenant_admin or not projects or ids != projects.keys()
+            or any(task.state != "history" for task in tasks)):
         return projects, None
-    if any(row.usage_kind != "upload" or not row.project_id or row.source_ref for row in usages):
-        return projects, None
+    for row in usages:
+        if row.project_id and not row.source_ref and row.usage_kind in {"upload", "generated", "generation_upload"}:
+            continue
+        if row.usage_kind not in {"canvas_run", "canvas_history"} or not await verified_canvas_usage(db, row):
+            return projects, None
     metadata = SqlAlchemyFileMetadataRepository(db)
     record = await metadata.get(file_id)
     if not record or record.deleted_at or record.delete_requested_at:
         return projects, None
-    for relation in (TaskInput, TaskOutput):
-        if await db.scalar(select(relation.task_id).where(relation.file_id == file_id).limit(1)):
+    for relation, role in ((TaskInput, "input"), (TaskOutput, "output")):
+        actual = await db.scalars(select(relation.task_id).where(relation.file_id == file_id))
+        if set(actual) != {task.task_id for task in tasks if task.role == role}:
             return projects, None
     try:
         await metadata.require_unreferenced(record, ignored_usage_ids=tuple(row.id for row in usages))

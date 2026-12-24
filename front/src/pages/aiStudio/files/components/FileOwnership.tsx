@@ -3,14 +3,13 @@ import { FileAssetLocations } from './FileAssetLocations'
 import { FileCanvasLocations } from './FileCanvasLocations'
 import { FileJoin } from './FileJoin'
 import { useEffect, useState } from 'react'
-import { Alert, Button, Skeleton } from 'antd'
+import { Alert, Skeleton } from 'antd'
 import { StudioFilesService, type FileDetailRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
-import { TaskResultDialog } from '../../components/TaskResultDialog'
+import { FileTaskLocations } from './FileTaskLocations'
 
 export function FileOwnership({ fileId, allowJoin }: { fileId: string; allowJoin?: boolean }) {
   const uiText = useUiText()
-  const [showTask, setShowTask] = useState(false)
   const [detail, setDetail] = useState<FileDetailRead | null>()
   useEffect(() => {
     const request = StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId })
@@ -24,12 +23,13 @@ export function FileOwnership({ fileId, allowJoin }: { fileId: string; allowJoin
     <p style={{ overflowWrap: 'anywhere' }}>#{detail.id}</p>
     <p>{uiText("项目归属")}　{Object.entries(detail.projects ?? {}).map(([id, name]) =>
       <a key={id} href={`/projects/${encodeURIComponent(id)}?tab=files`} style={{ marginInlineEnd: 8, overflowWrap: 'anywhere' }}>{name}</a>)}</p>
-    <p>{detail.usage_count === 0 ? uiText("未使用 · 0 处") : uiText("使用情况未核清")}</p>
+    <p>{detail.usage_count === 0
+      ? uiText(detail.task_locations?.length ? '仅历史使用' : '未使用 · 0 处')
+      : uiText("使用情况未核清")}</p>
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />
     <FileFixedLocations detail={detail} />
-    {detail.generation_task_id && <Button onClick={() => setShowTask(true)}>{uiText("查看生成任务")}</Button>}
-    {detail.generation_task_id && showTask && <TaskResultDialog taskId={detail.generation_task_id} onClose={() => setShowTask(false)} />}
+    <FileTaskLocations key={fileId} detail={detail} />
     {allowJoin && <FileJoin file={detail} onJoined={(id, name) => setDetail({ ...detail, projects: { ...detail.projects, [id]: name } })} />}
   </div>
 }

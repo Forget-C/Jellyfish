@@ -7,21 +7,22 @@ from datetime import UTC, datetime, timedelta
 import json
 
 from fastapi import HTTPException
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, case, or_, select
 
 from app.core.permissions import PermissionUnavailable
 from app.core.tenant_access import TenantAsyncSession
-from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_STATUS_EVENT, TASK_TEXT_DELTA_EVENT, TERMINAL_TASK_STATUSES
+from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_STATUS_EVENT, TASK_TEXT_DELTA_EVENT, TASK_TRACKING_INTERRUPTED, TERMINAL_TASK_STATUSES
 from app.core.contracts.task_presentation import default_task_presentation
 from app.core.contracts.generation_delivery import DeliveredArtifact, GenerationDeliveryResult
-from app.models.task import Task, TaskEvent, TaskOutput
+from app.models.task import Task, TaskEvent, TaskInput, TaskOutput
+from app.schemas.studio.files import FileTaskLocation
 from app.services.chapters.analysis_order import analysis_order
 from app.services.studio.asset_access import require_asset_scope
 from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.models.approval import ApprovalDecision
 from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.services.task_sources import resolve_task_sources
-from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS
+from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS, SUBMISSION_UNKNOWN
 from app.models.studio_prompts_files_timeline import FileItem
 from app.schemas.task import StageUsage, RemoteCancellationStatus, TaskListItemRead, TaskOutputRead, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputHistoryRead, TaskOutputPageRead, ActorImageParametersRead, TaskPartialResultRead
 
@@ -94,6 +95,23 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
         raise HTTPException(status_code=422, detail="invalid_task_cursor") from error
 
 
+def task_file_state():
+    """查询和释放保护共用的文件依赖状态。执行中断不证明外部调用已结束。"""
+    uncertain = or_(
+        Task.stage == SUBMISSION_UNKNOWN,
+        Task.error_code.in_([TASK_TRACKING_INTERRUPTED, SUBMISSION_UNKNOWN, "execution_interrupted",
+                             "execution_timeout", "submission_interrupted", "chapter_request_unknown"]),
+        and_(Task.status == "cancelled", Task.provider_task_id.is_not(None),
+             or_(Task.remote_status.is_(None), Task.remote_status.not_in(["cancelled", "failed", "succeeded"]))),
+    )
+    return case(
+        (uncertain, "unknown"),
+        (Task.status.in_(TERMINAL_TASK_STATUSES), "history"),
+        (Task.stage == "saving", "pending"),
+        else_=Task.status,
+    )
+
+
 class TaskQueries:
     """统一的只读投影；调用方不能通过此对象改变任务状态。"""
 
@@ -103,16 +121,27 @@ class TaskQueries:
             raise PermissionUnavailable
         self.db = db
 
-    async def generation_task_id(self, file_id: str) -> str | None:
-        """只从实际输出核对生成出处。无权回看或来源不唯一时不提供跳转。"""
-        stmt = select(Task).join(TaskOutput, TaskOutput.task_id == Task.id).where(
-            TaskOutput.file_id == file_id, Task.kind.in_(MEDIA_KINDS), Task.project_id.is_not(None),
-        )
-        reads = await self._reads(stmt)
-        if len(reads) != 1:
-            return None
-        task_id, access = next(iter(reads.items()))
-        return task_id if access != TaskRead.LEGACY else None
+    async def file_locations(self, file_id: str) -> tuple[list[FileTaskLocation], str | None]:
+        """按实际任务目标授权。共享进度不授予查看输入或未发布成果的资格。"""
+        inputs = select(TaskInput.task_id).where(TaskInput.file_id == file_id)
+        outputs = select(TaskOutput.task_id).where(TaskOutput.file_id == file_id)
+        published = outputs.where(TaskOutput.delivery_status == "published")
+        rows = (await self.db.execute(select(
+            *TARGET_COLUMNS, task_file_state().label("state"), Task.kind, Task.id.in_(inputs).label("has_input"),
+            Task.id.in_(outputs).label("has_output"), Task.id.in_(published).label("published"),
+        ).where(or_(Task.id.in_(inputs), Task.id.in_(outputs))).order_by(Task.created_at.desc(), Task.id))).all()
+        reads = await task_reads(self.db, rows)
+        locations = []
+        generated = []
+        for row in rows:
+            private = reads.get(row.id) == TaskRead.PRIVATE
+            if private and row.has_input:
+                locations.append(FileTaskLocation(task_id=row.id, role="input", state=row.state))
+            if row.has_output and (private or (reads.get(row.id) == TaskRead.SHARED and row.published)):
+                locations.append(FileTaskLocation(task_id=row.id, role="output", state=row.state))
+                if row.project_id and row.kind in MEDIA_KINDS:
+                    generated.append(row.id)
+        return locations, generated[0] if len(generated) == 1 else None
 
     async def list(
         self, *, statuses: list[str] | None = None, task_kind: str | None = None,

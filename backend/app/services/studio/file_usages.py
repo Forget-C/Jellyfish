@@ -6,6 +6,9 @@ from sqlalchemy import Select, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.utils import normalize_q
+from app.core.contracts.file_service import FileUsageRecord
+from app.models.generation_canvas import CanvasRunNode, GenerationCanvas
+from app.models.task import TaskInput, TaskOutput
 from app.models.studio import (
     Chapter,
     FileItem,
@@ -16,6 +19,29 @@ from app.models.studio import (
     Scene,
 )
 from app.models.types import FileUsageKind
+
+
+async def verified_canvas_usage(db, row: FileUsage | FileUsageRecord) -> bool:
+    """核对项目画布的实际引用或任务输入输出。单独登记来源不能赋予共享资格。"""
+    canvas_id, _, source = row.source_ref.partition(":")
+    if not row.project_id or not source:
+        return False
+    canvas = await db.get(GenerationCanvas, canvas_id)
+    if not canvas or canvas.id != canvas_id or canvas.project_id != row.project_id or canvas.kind != "scene":
+        return False
+    if row.usage_kind == "canvas_content":
+        return any(card["id"] == source and card["type"] in {"content.image", "content.audio", "content.video"}
+                   and card.get("file_id") == row.file_id for card in canvas.document.get("cards", []))
+    node_id, _, ordinal = source.partition(":")
+    node = await db.get(CanvasRunNode, node_id)
+    if not node or node.id != node_id or node.canvas_id != canvas_id or not node.task_id:
+        return False
+    if row.usage_kind == "canvas_history":
+        positions = await db.scalars(select(TaskOutput.ordinal).where(
+            TaskOutput.task_id == node.task_id, TaskOutput.file_id == row.file_id))
+        return any(str(position) == ordinal for position in positions)
+    return source == node_id and await db.scalar(select(TaskInput.task_id).where(
+        TaskInput.task_id == node.task_id, TaskInput.file_id == row.file_id).limit(1)) is not None
 
 
 async def upsert_file_usage(

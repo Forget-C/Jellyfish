@@ -130,6 +130,9 @@ export function TaskResultDialog({ taskId, onClose, simplification }: {
     {failed ? <Alert type="error" showIcon message={uiText("任务结果加载失败")} /> : null}
     {!failed && !result ? <Spin /> : null}
     {result ? <div className="max-h-[65vh] overflow-y-auto">
+      <p style={{ overflowWrap: 'anywhere' }}>#{result.task_id} · <strong>{uiText({
+        queued: '排队中', running: '运行中', succeeded: '已完成', failed: '失败', cancelled: '已取消',
+      }[result.status])}</strong>{result.progress != null && ` · ${result.progress}%`}</p>
       {result.initiator_user_id || result.operation_source || result.decision_user_id ? <Descriptions size="small" column={1}>
         {result.initiator_user_id ? <Descriptions.Item label={uiText('发起人')}>{result.initiator_user_id}</Descriptions.Item> : null}
         {result.decision_user_id ? <Descriptions.Item label={uiText('决定人')}>{result.decision_user_id}</Descriptions.Item> : null}
