@@ -104,3 +104,52 @@ def test_linked_event_cannot_extend_authorized_source():
     inputs.authorized = [[0, len(text)]]
     with pytest.raises(ValueError, match='事件出处'):
         review_item(inputs, '眼镜', rows, [event], [])
+
+
+def test_delivery_does_not_discharge_missing_owner_until_chapter_reread():
+    from app.services.chapters.review_coverage import Reading, review_coverage
+
+    text = '工程师的眼镜由林渡转交给阿旧。'
+    inputs = chapter(text, '林渡', '工程师', '阿旧')
+    inputs.prior['events'] = [dict(start=0, end=len(text), excerpt=text, action='转交给', nature='实际发生',
+                                   story_time='待定', layer='现实', audience='可见', is_fact=True)]
+    owner = claim(text, '工程师')
+    findings = [Finding(claim=owner, kind='客观归属', reason='工程师的眼镜', counter=[])]
+    report = review_coverage(inputs, [Reading(start=0, excerpt=text, state='checked')], ownership=findings)
+    assert not report['complete']
+    assert report['questions'] == [dict(start=0, excerpt=text, need='补交拥有关系', reason='工程师的眼镜',
+                                       target='眼镜', specialist='剧情事实', restricted='拥有')]
+    assert not report['usable']['relations']
+
+    wrong = claim(text, '林渡')
+    findings.append(Finding(claim=wrong, kind='转交', reason='仅能证实转交', counter=[]))
+    giver, engineer = read_relations(dict(relations=[wrong, owner]), inputs)
+    for relations, needs in [
+        ([dict(giver, pending_review=False)], ['补交拥有关系', '归属依据不成立']),
+        ([giver], ['补交拥有关系', '暂缓未解决归属']),
+        ([dict(engineer, decision=dict(action='纠正理解', reason='改作说明'))], ['暂缓未解决归属']),
+        ([dict(engineer, pending_review=False)], []),
+    ]:
+        inputs.prior['relations'] = relations
+        before = deepcopy(inputs.prior)
+        report = review_coverage(inputs, [Reading(start=0, excerpt=text, state='checked')], ownership=findings)
+        assert [q['need'] for q in report['questions']] == needs
+        assert report['complete'] == (not needs)
+        assert report['usable']['events'] == before['events']
+        assert report['usable']['relations'] == ([] if needs else relations)
+        assert inputs.prior == before
+
+
+def test_source_only_supporting_custody_or_mistake_leaves_ownership_unknown():
+    from app.services.chapters.review_coverage import Reading, review_coverage
+
+    for text, kind in [('工程师委托林渡保管眼镜。', '代管'), ('工程师误认林渡拥有眼镜。', '误认')]:
+        inputs = chapter(text, '工程师', '林渡')
+        reading = Reading(start=0, excerpt=text, state='checked')
+        inputs.prior['events'] = [dict(start=0, end=len(text), excerpt=text, action=text[3:5], nature='实际发生',
+                                       story_time='待定', layer='现实', audience='可见', is_fact=True)]
+        evidence = Finding(claim=claim(text, '林渡'), kind=kind, reason='原文未说明物主', counter=[])
+        result = review_coverage(inputs, [reading], ownership=[evidence])
+        assert not result['usable']['relations'] and not result['questions']
+        assert result['findings'] == [dict(start=0, excerpt=text, reason='原文未说明物主',
+                                           target='眼镜', restricted='拥有', kind=kind)]

@@ -4,6 +4,8 @@ from typing import Literal
 from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, FactTarget, LocatedEvent
 from app.services.story_facts.coverage import Selection, check_coverage
 
+from .independent_relations import read_relations, same_relation_evidence
+from .ownership_evidence import Finding
 from .analysis_scope import covered, gaps
 from .fact_coverage import fact_stage, source_units
 from .fact_references import Anchor, fact_source
@@ -66,7 +68,39 @@ def _deliveries(inputs, scope, progress):
     return usable, pending, waiting, expired
 
 
+def _review_ownership(inputs, usable, waiting, findings):
+    """正向读证只提出交付要求，必须在本章实读到同一有效关系才能满足。"""
+    questions, limits = [], []
+    for finding in findings:
+        if finding.claim.code != 'owns':
+            raise ValueError('请核对拥有关系')
+        row, = read_relations(dict(relations=[finding.claim]), inputs, events=usable['events'])
+        if any(not fact_source(inputs, ref.locate(inputs.raw_text)) for ref in finding.counter):
+            raise ValueError('归属反证不可用')
+        if row.get('period', {}).get('change') in ('ended', 'denied'):
+            continue
+        matches = [saved for saved in usable['relations'] if same_relation_evidence(row, saved)]
+        positive = finding.kind == '客观归属' and not finding.counter and not row.get('review_reason')
+        if matches and not positive:
+            for saved in matches:
+                usable['relations'].remove(saved)
+            need = '归属依据不成立'
+        elif any(same_relation_evidence(row, saved) for saved in waiting):
+            need = '暂缓未解决归属'
+        elif positive and not matches:
+            need = '补交拥有关系'
+        else:
+            if not positive:
+                limits.append(dict(start=row['start'], excerpt=row['excerpt'], reason=finding.reason,
+                                   target=row['target'], restricted='拥有', kind=finding.kind))
+            continue
+        questions.append(dict(start=row['start'], excerpt=row['excerpt'], need=need, reason=finding.reason,
+                              target=row['target'], specialist='剧情事实', restricted='拥有'))
+    return questions, limits
+
+
 def review_coverage(inputs: AnalysisInput, readings: list[Reading], *,
+                    ownership: list[Finding] | None = None,
                     progress: AnalysisResult | None = None, stop: str | None = None):
     """从冻结的章节和实读记录查漏，不从候选数推算完成率。"""
     text = inputs.raw_text
@@ -87,10 +121,13 @@ def review_coverage(inputs: AnalysisInput, readings: list[Reading], *,
     usable, pending, waiting, expired = _deliveries(inputs, scope, progress.model_dump() if progress else {})
     events = [LocatedEvent.model_validate(row) for row in usable['events']]
     findings, empty = _findings(readings, units)
+    ownership_questions, limits = _review_ownership(inputs, usable, waiting, ownership or [])
+    findings.extend(limits)
     stage = fact_stage(inputs, units, events, usable['relations'], [], empty)
     questions = [dict(start=a, excerpt=text[a:b], need='核实原文分类')
                  for a, b in gaps(text, inputs.classifications, scope)]
     questions.extend(stage['questions'])
+    questions.extend(ownership_questions)
     if progress:
         for batch in progress.stages:
             for item in batch.get('questions', []):

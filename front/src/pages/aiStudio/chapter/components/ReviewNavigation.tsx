@@ -194,7 +194,9 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
         before: views.length ? uiText('误认') + ' · ' + views.map(view => view.excerpt).join('、') : uiText('尚未证实'),
         after: label + ' · ' + uiText(issue),
       } : undefined,
-      suggestion: views.length ? uiText('仍可使用误认事件，请另查实际归属') : undefined,
+      suggestion: views.length ? uiText('仍可使用误认事件。仅凭误认，物主仍未证实。请回到剧情事实核对同一时期拥有关系的正向依据。')
+        : subject.code === 'owns' && subject.pending_review
+          ? uiText('这项判断不能证明拥有。请回到剧情事实核对物主的正向依据，已核实的交接仍可使用。') : undefined,
       evidence: subject.needs_review ? [] : [...jointSources(subject).map(item => ({ ...item, purpose: '需合读' })),
         ...views.map(view => ({ ...view, purpose: '反证' }))] })
   }
