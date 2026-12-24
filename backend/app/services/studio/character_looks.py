@@ -14,7 +14,7 @@ from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import Actor, Character, FileItem
 from app.models.types import AssetViewAngle
-from app.schemas.studio.character_looks import CharacterLookPatch, CharacterLookRead, LookImageRead
+from app.schemas.studio.character_looks import CastingDifference, CharacterLookPatch, CharacterLookRead, LookImageRead
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.files import require_available_file, upload_file
 from app.services.studio.resource_references import validate_resource_references
@@ -150,9 +150,7 @@ async def select_look_image(db: TenantAsyncSession, character_id: str, look_id: 
     raise HTTPException(409, "定妆照已不可用")
 
 
-async def record_look_actor(db: TenantAsyncSession, character_id: str, look_id: str,
-                            image_id: str, actor_id: str) -> LookImageRead:
-    """逐图补记实际演员，同一请求重放保留当时姓名，不修改角色选角。"""
+async def _locked_member(db, character_id, look_id, image_id):
     character = await require_character(db, character_id, write=True)
     image = await db.scalar(select(CharacterLookImage)
         .join(CharacterLook, CharacterLookImage.look_id == CharacterLook.id)
@@ -163,6 +161,13 @@ async def record_look_actor(db: TenantAsyncSession, character_id: str, look_id: 
         .with_for_update())
     if image is None or image.id != image_id or image.look_id != look_id:
         raise HTTPException(404, "定妆照图片不存在")
+    return character, image
+
+
+async def record_look_actor(db: TenantAsyncSession, character_id: str, look_id: str,
+                            image_id: str, actor_id: str) -> LookImageRead:
+    """逐图补记实际演员，同一请求重放保留当时姓名，不修改角色选角。"""
+    character, image = await _locked_member(db, character_id, look_id, image_id)
     snapshot = await look_actor_snapshot(db, character, actor_id)
     await require_asset_scope(db, character.project_id, "update")
     if image.actual_actor is None:
@@ -179,3 +184,39 @@ async def look_actor_snapshot(db, character, actor_id):
     if actor is None or actor.project_id != character.project_id or actor.id != actor_id:
         raise HTTPException(422, "请选择有效的本项目演员")
     return {"id": actor.id, "name": actor.name, "origin": actor.origin}
+
+
+async def casting_differences(db: TenantAsyncSession, character_id: str) -> list[CastingDifference]:
+    """比较具体成员的固定人选与角色当前选角，未知来源无需核对。"""
+    role = await require_character(db, character_id, write=False)
+    if not role.default_actor_id:
+        return []
+    actor = await db.get(Actor, role.default_actor_id)
+    if not actor or actor.project_id != role.project_id or actor.id != role.default_actor_id:
+        return []
+    images = await db.scalars(select(CharacterLookImage)
+        .join(CharacterLook, CharacterLookImage.look_id == CharacterLook.id)
+        .join(FileItem, FileItem.id == CharacterLookImage.file_id)
+        .where(CharacterLook.character_id == role.id, FileItem.type == "image",
+               FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None))
+        .order_by(CharacterLookImage.id))
+    return [
+        CastingDifference(image_id=image.id, actor_id=actor.id, actor_name=actor.name,
+                          retained=actor.id in (image.retained_actor_ids or []))
+        for image in images if image.actual_actor and image.actual_actor["id"] != actor.id
+    ]
+
+
+async def retain_look_image(db: TenantAsyncSession, character_id: str, look_id: str,
+                            image_id: str, actor_id: str) -> CastingDifference:
+    """锁定当前选角与固定图片，不将旧页面的确认套用到另一人选。"""
+    role, image = await _locked_member(db, character_id, look_id, image_id)
+    if role.default_actor_id != actor_id or not image.actual_actor or image.actual_actor["id"] == actor_id:
+        raise HTTPException(409, "选角差异已变化，请重新核对")
+    actor = await look_actor_snapshot(db, role, actor_id)
+    await require_asset_scope(db, role.project_id, "update")
+    retained = image.retained_actor_ids or []
+    if actor_id not in retained:
+        image.retained_actor_ids = [*retained, actor_id]
+        await db.flush()
+    return CastingDifference(image_id=image_id, actor_id=actor_id, actor_name=actor["name"], retained=True)

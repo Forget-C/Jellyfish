@@ -40,6 +40,8 @@ class CharacterLookImage(Base):
     is_view_default: Mapped[bool]
     # 仅作历史追溯，不能用此记录读取当前演员资料。
     actual_actor: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True))
+    # 图片和实际演员一经记录即固定，保留决定仅对该成员与已核对的默认演员有效。
+    retained_actor_ids: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class BorrowedLookImage(Base):

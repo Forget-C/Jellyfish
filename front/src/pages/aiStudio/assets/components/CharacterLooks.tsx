@@ -1,7 +1,8 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Alert, message, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
-import { StudioCharacterLooksService, type AssetViewAngle, type DeriveLook, type CharacterLookPatch, type CharacterLookRead } from '../../../../services/generated'
+import { StudioCharacterLooksService, type CastingDifference, type DeriveLook, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead } from '../../../../services/generated'
+import { ResourceComparison } from '../../../../components/ResourceComparison'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
 import { DefaultActor } from './DefaultActor'
@@ -32,6 +33,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   const t = useUiText()
   const [uploadDirty, setUploadDirty] = useState(false)
   const submitUpload = useRef<() => Promise<boolean>>(null)
+  const [differences, setDifferences] = useState<CastingDifference[]>([])
   const [looks, setLooks] = useState<CharacterLookRead[]>()
   const [error, setError] = useState('')
   const [selectedId, setSelectedId] = useState('')
@@ -62,6 +64,23 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     refresh()
     return () => { active = false; window.clearTimeout(timer) }
   }, [open, characterId, saving, derivation, borrow, draft, upload, preparation])
+  // 差异读取失败时仍可查看原图和任务，补记演员的成功回执也不受影响。
+  useEffect(() => {
+    if (!open || !looks?.some(look => look.images.some(image => image.actual_actor))) {
+      setDifferences([])
+      return
+    }
+    if (saving) return
+    const request = StudioCharacterLooksService.listCastingDifferences({ characterId })
+    request.then(({ data }) => {
+      if (!request.isCancelled) setDifferences(data ?? [])
+    }).catch(e => {
+      if (request.isCancelled) return
+      setDifferences([])
+      setError(apiErrorMessage(e))
+    })
+    return () => request.cancel()
+  }, [open, characterId, looks, saving])
   const [pending, setPending] = useState<{ id?: string; trigger: Element | null }>()
   const requestBody: CharacterLookPatch = {}
   if (selected && draft) {
@@ -178,6 +197,22 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   const save = async () => derivation ? saveDerivation() : borrow ? saveBorrow() : preparation ? prepare() : upload ? await submitUpload.current?.() ?? false : update()
   useImperativeHandle(saveRef, () => save)
   useWorkspaceDraft({ name: t('定妆照'), dirty, busy: saving, save, discard: () => leave() })
+  const retain = async (difference: CastingDifference) => {
+    if (!selected || saving || selectionDisabled) return
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await StudioCharacterLooksService.retainCharacterLookImage({
+        characterId, lookId: selected.id, imageId: difference.image_id, requestBody: { actor_id: difference.actor_id },
+      })
+      if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      setDifferences(previous => previous.map(row => row.image_id === data.image_id ? data : row))
+    } catch (e) {
+      setError(apiErrorMessage(e))
+    } finally {
+      setSaving(false)
+    }
+  }
   const changeImage = async (imageId: string, choice: 'primary' | 'view-default' | 'remove') => {
     if (!selected || saving || selectionDisabled) return
     setSaving(true)
@@ -307,6 +342,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
           </div>)}
           <Image.PreviewGroup key={selected.id}>
             {selected.images.map((image, index) => {
+              const difference = differences.find(row => row.image_id === image.id)
               const batch = image.source === 'generation' && selected.tasks?.find(task => task.generation?.file_id === image.file_id)
               const label = t(views.find(([value]) => value === image.view_angle)?.[1] ?? image.view_angle)
               return <div key={image.id} role="group" aria-label={t('{{label}}图片 {{value2}}', { label, value2: index + 1 })}
@@ -352,6 +388,19 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
                       ...item, images: item.images.map(member => member.id === data.id ? data : member),
                     }))
                   }} />}
+                {image.actual_actor && difference && <div className="w-full">
+                  {difference.retained
+                    ? <div className="break-all">
+                      <Tag role="status">{t('已保留此图')}</Tag>
+                      {t('当前默认演员')} · {difference.actor_name} · {difference.actor_id}
+                    </div>
+                    : <ResourceComparison location={t('选角差异')} beforeLabel={t('定妆时')} afterLabel={t('当前默认演员')}
+                      before={{ ...image.actual_actor, preview: <span>{t('原图与实际演员记录不变')}</span> }}
+                      after={{ id: difference.actor_id, name: difference.actor_name, preview:
+                        <Button disabled={saving || selectionDisabled} onClick={() => retain(difference)}>
+                          {t('保留此图用于当前选角')}
+                        </Button> }} />}
+                </div>}
               </div>
             })}
           </Image.PreviewGroup>
