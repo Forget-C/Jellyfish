@@ -16,6 +16,7 @@ from app.models.studio import Chapter, Project, PromptTemplate
 from app.services.common import entity_already_exists, entity_not_found
 from app.services.studio.entity_specs import DEFAULT_VIEW_ANGLES, LINK_MODEL_BY_ENTITY, entity_spec, normalize_entity_type
 from app.services.studio.entity_thumbnails import resolve_thumbnails
+from app.services.studio.project_access import allows_project
 from app.utils.project_links import upsert_project_link
 
 ENTITY_ORDER_FIELDS = {"name", "style", "visual_style", "created_at", "updated_at"}
@@ -42,6 +43,25 @@ def _asset_read_payload(obj: Any, thumbnail: str) -> dict[str, Any]:
         "visual_style": obj.visual_style,
         "thumbnail": thumbnail,
     }
+
+
+async def _filter_project_sources(db, rows: list[dict[str, Any]]) -> None:
+    """库副本可独立读取，来源编号仅对仍能查看原项目的成员返回。"""
+    sources = [row for row in rows if row["origin"] == "project" and row["source_id"]]
+    if not sources or db.access.principal.membership.is_tenant_admin:
+        return
+    visible = set()
+    for kind in {row["source_kind"] for row in sources} & {"actor", "character", "scene", "prop", "costume"}:
+        model = entity_spec(kind).model
+        ids = [row["source_id"] for row in sources if row["source_kind"] == kind]
+        for key, project_id in await db.execute(select(model.id, model.project_id).where(model.id.in_(ids))):
+            if project_id and await allows_project(db, project_id, "read"):
+                visible.add((kind, key))
+    for row in sources:
+        if (row["source_kind"], row["source_id"]) not in visible:
+            row["source_id"] = None
+            if "source_character_id" in row:
+                row["source_character_id"] = None
 
 
 async def list_entities_paginated(
@@ -112,6 +132,7 @@ async def list_entities_paginated(
             payload.append(read_model.model_validate(item).model_copy(update={"thumbnail": thumbnail}).model_dump())
         else:
             payload.append(_asset_read_payload(item, thumbnail))
+    await _filter_project_sources(db, payload)
     return payload, total
 
 
@@ -232,8 +253,11 @@ async def get_entity(
     thumbnail = thumbnails.get(entity_id, "")
     if entity_type_norm in {"actor", "character"}:
         read_model = spec.read_model
-        return read_model.model_validate(obj).model_copy(update={"thumbnail": thumbnail}).model_dump()
-    return _asset_read_payload(obj, thumbnail)
+        result = read_model.model_validate(obj).model_copy(update={"thumbnail": thumbnail}).model_dump()
+    else:
+        result = _asset_read_payload(obj, thumbnail)
+    await _filter_project_sources(db, [result])
+    return result
 
 
 async def update_entity(
