@@ -1,5 +1,5 @@
 import { sameSpan } from '../../directing/sourceSelection'
-import { evidenceButtonStyle } from './ChapterStoryFacts'
+import { causeLabels, evidenceButtonStyle, reviewCause } from './ChapterStoryFacts'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Button } from 'antd'
 import { useState } from 'react'
@@ -42,6 +42,17 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
   // 同一处叙述又被当作独立事件时，只提示复查，保留各项已采用事实。
   const actual = (reading.events ?? []).filter(event => valid(event) && !event.reference_issue
     && !event.judgments?.event && event.nature === '实际发生' && event.layer === '现实')
+  // 一条依据跨越多次同类结果时，列出各次发生供回查，不自行改指。
+  for (const subject of actual) {
+    for (const link of subject.causes ?? []) {
+      if (!valid(link) || !link.sources.every(valid)) continue
+      const { others, issue } = reviewCause(subject, link, actual, valid)
+      rows.push({ subject, pending: !!issue,
+        label: uiText(issue ?? '因果依据'),
+        reason: [issue && uiText('原判'), subject.story_time, uiText(causeLabels[link.meaning]), ...link.sources.map(source => source.excerpt)].filter(Boolean).join(' · '),
+        evidence: [link, ...link.sources.map(source => ({ ...source, purpose: causeLabels[link.meaning] })), ...others] })
+    }
+  }
   // 分批交付时可能没有叙述链接。仅在参与对象和职责均明确且一致时询问次数。
   const groups = new Map<string, typeof actual>()
   for (const event of actual) {
