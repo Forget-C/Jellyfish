@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+import { checkLayouts } from './chapterOutlineLayouts.mjs'
 import { enterUnderstanding } from './chapter-entry.mjs'
 
 const during = process.argv.find(arg => arg.startsWith('--during='))?.split('=')[1]
-const port = { outline: 25634, discard: 25635, raw: 25637, reason: 25638 }[during] ?? 25672
-const linked = process.argv.includes('--linked')
-const revised = '一束微光。\n灯亮了。'
+const layouts = process.argv.includes('--layouts')
+const port = layouts ? 25650 : { outline: 25634, discard: 25635, raw: 25637, reason: 25638 }[during] ?? 25672
+const linked = layouts || process.argv.includes('--linked')
+const revised = (layouts ? '走廊尽头的灯忽明忽暗。'.repeat(35) : '') + '一束微光。\n灯亮了。'
 const kept = '阿旧出场。灯亮。'
 const raw = kept + '门开。'
 const events = ['灯亮', '门开'].map(action => ({ start: raw.indexOf(action), excerpt: action, action,
@@ -141,6 +143,12 @@ async function exercise() {
   assert.deepEqual([outline.summary, ...outline.items.map(row => row.text)], wording)
   await page.getByText(/更新建议.*灯为何亮起/).waitFor()
   const calls = (await send(controls)).analysis_calls.length
+  if (layouts) {
+    await page.goto(url)
+    await checkLayouts(device, url, revised)
+    await open()
+    await button('故事理解').click()
+  }
   const unchanged = async () => {
     assert.equal((await find('灯光乍现')).pagination.total, linked ? 0 : 1)
     assert.equal((await find('一束微光')).pagination.total, 0)
@@ -190,6 +198,10 @@ async function exercise() {
   assert.equal((await find('一束微光')).items[0].id, id)
   assert.equal((await find('灯光乍现')).pagination.total, 0)
   assert.equal((await send(controls)).analysis_calls.length, calls)
+  if (layouts) {
+    await page.close()
+    return checkLayouts(device, url, revised, true)
+  }
   const input = page.getByRole('textbox', { name: '章节原文', exact: true })
   const newText = '阿旧出场。灯灭。'
   await input.fill(newText)

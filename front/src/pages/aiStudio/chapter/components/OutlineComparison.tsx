@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from 'react'
+import { useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 import { Button } from 'antd'
 import { LinkedComparison } from '../../../../components/LinkedComparison'
 import { useUiText } from '../../../../uiText'
@@ -15,6 +15,15 @@ export function OutlineComparison({ outline, disabled, onEdit }: {
   const t = useUiText()
   const [open, setOpen] = useState(false)
   const [trial, setTrial] = useState<Submission>()
+  const heading = useRef<HTMLElement>(null)
+  const trigger = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (trial) heading.current?.focus()
+    else {
+      trigger.current?.focus()
+      trigger.current = null
+    }
+  }, [trial])
   const rows = [outline, ...(outline.items ?? [])]
   const subject = rows.map((row, index) => 'kind' in row ? t(row.kind) + ' ' + index : t('大纲概述'))
   const groups: Group[] = []
@@ -67,13 +76,16 @@ export function OutlineComparison({ outline, disabled, onEdit }: {
     <section hidden={!open} aria-label={t('核对大纲更新')}>
       <div hidden={!!trial}>
         <p>{t('共享依据的更新一并处理。保留原文不会恢复失效依据。')}</p>
-        <LinkedComparison groups={groups} processing={disabled} onSubmit={setTrial} deferLabel={t('暂缓核对')}
+        <LinkedComparison groups={groups} processing={disabled} onSubmit={submission => {
+          trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+          setTrial(submission)
+        }} deferLabel={t('暂缓核对')}
           labels={{ before: t('当前内容'), after: t('更新建议'), custom: t('自定义'), filter: t('筛选大纲'),
             pending: t('未决定'), submit: t('预览完整大纲'), change: t('核对大纲更新'),
             keep: t('保留当前'), accept: t('采用建议') }} />
       </div>
       {trial && <section aria-label={t('完整大纲')}>
-        <strong>{t('完整大纲')}</strong>
+        <strong ref={heading} tabIndex={-1}>{t('完整大纲')}</strong>
         {preview.map((entry, i) => <p key={i} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
           {subject[i]} · {entry.label}<br />{entry.text}
         </p>)}
