@@ -128,6 +128,7 @@ class FileDetailRead(FileRead):
     task_locations: list[FileTaskLocation] = Field(default_factory=list)
     generation_task_id: str | None = Field(None, description="可回看的项目生成任务 ID")
     projects: dict[str, str] = Field(default_factory=dict, description="可见项目归属，按项目 ID 映射名称")
+    removal_project_ids: list[str] = Field(default_factory=list, description="可申请移除归属的项目，提交时另核使用与保护")
     fixed_locations: list[FileFixedLocation] = Field(default_factory=list)
     unverified_directing_usages: list[int] = Field(default_factory=list, description="未核实的制作登记 ID，保留既有保护")
     asset_locations: list[FileAssetLocation] = Field(default_factory=list)

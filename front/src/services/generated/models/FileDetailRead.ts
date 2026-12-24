@@ -47,6 +47,10 @@ export type FileDetailRead = {
      * 可见项目归属，按项目 ID 映射名称
      */
     projects?: Record<string, string>;
+    /**
+     * 可申请移除归属的项目，提交时另核使用与保护
+     */
+    removal_project_ids?: Array<string>;
     fixed_locations?: Array<FileFixedLocation>;
     /**
      * 未核实的制作登记 ID，保留既有保护
