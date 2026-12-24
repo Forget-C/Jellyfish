@@ -694,6 +694,7 @@ export type { RemovalTarget } from './models/RemovalTarget';
 export type { RenderedPromptSnapshot } from './models/RenderedPromptSnapshot';
 export type { RepairImpact } from './models/RepairImpact';
 export type { ReplyUpdate } from './models/ReplyUpdate';
+export type { ReviewedProfileImage } from './models/ReviewedProfileImage';
 export type { ReviewReceipt } from './models/ReviewReceipt';
 export type { ReviewWrite } from './models/ReviewWrite';
 export type { RoleChanges } from './models/RoleChanges';

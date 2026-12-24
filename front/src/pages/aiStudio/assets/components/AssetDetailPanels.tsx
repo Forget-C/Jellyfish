@@ -6,9 +6,9 @@ import { ASSET_FIELDS, type AssetFacts, type StructuredAssetType } from './Asset
 import { ResourceImage } from './ResourceImage'
 import { buildFileDownloadUrl } from '../utils'
 import { AssetImageParameters } from './AssetImageParameters'
+import type { ResourcePicture as Picture } from '../resourceImages'
 import './actorDetail.css'
 
-type Picture = { id: number; file_id?: string | null; view_angle?: string; is_primary?: boolean; is_view_default?: boolean }
 export const views = [['FRONT', '正面'], ['LEFT', '侧面'], ['TOP', '俯视'], ['BACK', '背面']] as const
 
 /** 固定高度的分类资产设定；长内容与检测结果通过显式展开保留完整编辑能力。 */

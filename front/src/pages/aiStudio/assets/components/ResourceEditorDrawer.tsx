@@ -12,7 +12,7 @@ import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
 import { ASSET_FIELDS, OVERVIEW_FIELDS, AssetFactsFields, pickAssetFacts, type AssetFacts } from './AssetFactsFields'
 import { ResourceReferencePage } from './ResourceReferencePage'
 import { buildFileDownloadUrl } from '../utils'
-import { readResourceImages } from '../resourceImages'
+import { readResourceImages, type ResourcePicture as Picture } from '../resourceImages'
 import { assetAdapters } from '../assetAdapters'
 import { useWorkspaceDraft, useWorkspaceDraftStatus } from '../../directing/WorkspaceDrafts'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -36,12 +36,13 @@ const displayFields = [
   ['visible_detail_instruction', '细节强调'], ['negative_prompt', '排除内容'],
 ] as const
 
-type Picture = { id: number; file_id?: string | null; view_angle?: string; is_primary?: boolean; is_view_default?: boolean }
 
 /** 仅核对入库预览中的有效成员和选择，忽略空位和列表顺序。 */
 function profileSnapshot(images: Picture[]) {
-  return JSON.stringify(images.filter(row => row.file_id).sort((a, b) => a.id - b.id)
-    .map(row => [row.id, row.file_id, row.view_angle, row.is_primary, row.is_view_default]))
+  return images.flatMap(row => row.file_id ? [{
+    id: row.id, file_id: row.file_id, view_angle: row.view_angle ?? 'FRONT',
+    is_primary: !!row.is_primary, is_view_default: !!row.is_view_default,
+  }] : []).sort((a, b) => a.id - b.id)
 }
 type GenerationState = { taskId?: string; status: string; error?: string; slotId?: number; candidate?: boolean; originalFile?: string }
 export type Resource = AssetFacts & { default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
@@ -503,11 +504,12 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     if (!resource?.project_id || busy || dirty) return
     setBusy(true); setError('')
     try {
-      if (kind === 'character') {
+      const reviewed = kind === 'character' ? profileSnapshot(images) : undefined
+      if (reviewed) {
         const epoch = loadEpoch.current
         const latest = await readResourceImages(kind, resource.id)
         if (epoch !== loadEpoch.current) return
-        if (profileSnapshot(latest) !== profileSnapshot(images)) {
+        if (JSON.stringify(profileSnapshot(latest)) !== JSON.stringify(reviewed)) {
           setImages(latest)
           setProfileAdded(false)
           setError(uiText("档案照已变化，请重新核对后再入库。"))
@@ -515,7 +517,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         }
       }
       const response = await StudioEntitiesService.publishEntityToLibraryApiV1StudioEntitiesEntityTypeEntityIdPublishToLibraryPost({
-        entityType: kind, entityId: resource.id, requestBody: { name: publishName.trim() },
+        entityType: kind, entityId: resource.id, requestBody: { name: publishName.trim(), expected_profile_images: reviewed },
       })
       if (!response.data?.id) throw new Error(uiText("未能确认入库结果，请重试"))
       const next = { ...resource, library_copy_id: String(response.data.id) }
