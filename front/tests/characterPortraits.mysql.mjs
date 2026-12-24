@@ -33,7 +33,7 @@ try {
   await page.getByRole('dialog').getByRole('button', { name: '生成', exact: true }).click()
   await page.getByText('档案照生成中，请等待').waitFor({ timeout: 6000 })
   await request(controls, { media_hold: false })
-  await page.getByText('本图生成记录').waitFor()
+  await page.getByText('本图生成记录', { exact: true }).filter({ visible: true }).waitFor()
   const gallery = path + '/' + role.id + '/images'
   const rows = async target => (await send(target)).items
   const [generated] = await rows(gallery)
@@ -76,7 +76,7 @@ try {
 
   await page.goto(origin + '/projects/' + project_id + '?tab=roles')
   await button(role.name).click()
-  await page.getByText('本图生成记录').waitFor()
+  await page.getByText('本图生成记录', { exact: true }).filter({ visible: true }).waitFor()
   await button('查看多角度图片').click()
   await button('设为正面默认图 ' + front.id).click()
   await button('设为正面默认图 ' + generated.id).waitFor()
@@ -123,7 +123,13 @@ try {
   assert.equal(calls.length, 1)
   assert.equal(calls[0].body.model, 'gpt-image-1')
   assert.match(calls[0].body.prompt, /绿色衬衣/)
-  assert.equal((await rows(path + '?project_id=' + project_id)).length, 3)
+  const roles = await rows(path + '?project_id=' + project_id)
+  assert.equal(roles.length, 3)
+  for (const member of roles) {
+    const url = path + '/' + member.id
+    assert.equal((await send(url)).default_actor_id, null)
+    assert.deepEqual(await send(url + '/looks?include_pending=true'), [])
+  }
   assert.equal((await rows('/entities/actor?project_id=' + project_id)).length, 0)
   console.log(JSON.stringify({ project_id, role: role.id, imageRole: imageRole.id, task: history.task_id,
     saved: members(saved), primary: side.id, frontDefault: front.id, calls: calls.length }))
