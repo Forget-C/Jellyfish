@@ -1,3 +1,4 @@
+import { sameSpan } from '../../directing/sourceSelection'
 import { evidenceButtonStyle } from './ChapterStoryFacts'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Button } from 'antd'
@@ -25,7 +26,7 @@ type Judgment = {
 }
 
 /** 只索引当前稿可读的判断。人工指向覆盖同位置的自动结果，选段查询仍可查到已确定项。 */
-export function reviewIndex(reading: AutomaticReading, identities: SourceIdentity[], classifications: SourceClassification[], explanations: Map<string, string>) {
+export function reviewIndex(reading: AutomaticReading, identities: SourceIdentity[], classifications: SourceClassification[], explanations: Map<string, string>, raw: string) {
   const roster = reading.identity_reading
   const names = [...identities, ...roster?.identities ?? [],
     ...(reading.mentions ?? []).map(item => ({ ...item, id: item.identity_id }))]
@@ -71,7 +72,8 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
   const automatic = (reading.references ?? []).filter(item => !manual.some(({ reference }) =>
     item.start === reference.start && item.end === reference.end && item.excerpt === reference.excerpt))
   const references: Judgment[] = []
-  for (const { reference, identity } of [...manual, ...automatic.map(reference => ({ reference, identity: undefined }))]) {
+  const effective = [...manual, ...automatic.map(reference => ({ reference, identity: undefined }))]
+  for (const { reference, identity } of effective) {
     const ids = 'explanation_ids' in reference && Array.isArray(reference.explanation_ids) ? reference.explanation_ids : []
     references.push({ subject: reference, notes: ids.map(id => explanations.get(id) || uiText('依据失效')),
       label: referenceLabel({ reference, identity, identities: names }),
@@ -84,6 +86,31 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
     return person ? identityLabel(person, names) : uiText('身份失效')
   }
   rows.push(...references)
+  // 同一处的确定指向与事件参与者独立保存。只提示差异，不改写事件或重复专项待核对项。
+  const text = Array.from(raw)
+  const valid = (row: ReferenceEvidence) => !row.needs_review && row.start >= 0 && row.start < row.end
+    && row.end <= text.length && text.slice(row.start, row.end).join('') === row.excerpt
+  for (const event of reading.events ?? []) {
+    if (!valid(event) || event.reference_issue || event.judgments?.event?.pending_review) continue
+    for (const person of event.participants) {
+      if (!person.identity_id || person.reference_issue || !valid(person)
+        || person.start < event.start || person.end > event.end) continue
+      const matches = effective.filter(({ reference }) => sameSpan(reference, person))
+      if (matches.length !== 1) continue
+      const { reference, identity } = matches[0]
+      const targets = reference.targets ?? (identity ? [identity.id] : [])
+      if (!valid(reference) || reference.concealed || (reference.certainty ?? '已确定') !== '已确定'
+        || (reference.scope ?? '成员') !== '成员' || reference.evidence?.some(item => !valid(item))
+        || targets.length !== 1 || targets[0] === person.identity_id
+        || !names.some(item => item.id === targets[0] && valid(item))
+        || reading.fact_waits?.some(wait => valid(wait) && sameSpan(wait, event) && sameSpan(wait.anchor, person))) continue
+      rows.push({ subject: event, label: uiText('指代与行动主体不一致'), pending: true,
+        reason: [event.action, person.role, name(person.identity_id), '→', name(targets[0])].join(' · '),
+        comparison: { before: name(person.identity_id), after: name(targets[0]) },
+        suggestion: uiText('影响行动归属，请核对该处指代和剧情事实。'),
+        identityAnchor: reference, evidence: [reference, ...reference.evidence ?? []] })
+    }
+  }
   for (const subject of reading.fact_waits ?? []) {
     const { anchor, clue, status, need } = subject
     const matching = references.filter(row => row.subject.start === anchor.start && row.subject.end === anchor.end

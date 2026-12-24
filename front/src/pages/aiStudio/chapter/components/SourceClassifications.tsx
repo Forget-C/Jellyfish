@@ -49,6 +49,9 @@ export function SourceClassifications({ relationActions, factReceipt, checks, cl
     setTarget(subject)
     setTab('待核对')
   }
+  const pending = checks.some(row => row.pending || row.subject.needs_review)
+  const resultTab = reading?.events?.length || reading?.relations?.length || reading?.fact_waits?.length
+    ? '剧情事实' : reading?.identity_reading || identities.length ? '故事身份' : '内容分类'
   const [checked, setChecked] = useState<string[]>([])
   const [preview, setPreview] = useState<Batch>()
   const characters = Array.from(raw)
@@ -96,6 +99,10 @@ export function SourceClassifications({ relationActions, factReceipt, checks, cl
     ? [uiText(active.key === 'keep' ? '保留用途' : '排除用途'), ...(item[active.key] ?? []).map(use => uiText(use))].join(' · ')
     : [uiText(item.category), item.marker && uiText(item.marker)].filter(Boolean).join(' · ')
   return <aside className="chapter-editor-explanations chapter-classifications" aria-label={uiText("理解结果")}>
+    {!!checks.length && <Button type="primary" onClick={() => {
+      setTarget(undefined)
+      setTab(pending ? '待核对' : resultTab)
+    }}>{uiText(pending ? '核对疑问' : '查看结果')}</Button>}
     <Space wrap size={4}>
       {['待核对', '故事身份', '内容分类', '剧情事实'].map(name => <Button key={name} size="small"
         aria-pressed={tab === name} type={tab === name ? 'primary' : 'text'}
@@ -147,7 +154,7 @@ export function SourceClassifications({ relationActions, factReceipt, checks, cl
     </div>}
     <ReviewNavigation target={target} visible={tab === '待核对'} rows={checks} span={span} locate={locate}
       reviewIdentity={anchor => { setTab('故事身份'); locate(anchor) }} />
-    {tab === '待核对' && <ReviewReferences key={JSON.stringify([raw, identityActions.disabled, !!identityActions.draft])} empty={!checks.some(row => row.pending || row.subject.needs_review)} {...{ span, raw, identities, reading, locate, onIdentities }}
+    {tab === '待核对' && <ReviewReferences key={JSON.stringify([raw, identityActions.disabled, !!identityActions.draft])} empty={!pending} {...{ span, raw, identities, reading, locate, onIdentities }}
       disabled={disabled || identityActions.disabled || !!identityActions.draft} />}
     {tab === '故事身份' && <IdentityChanges locate={locate} identities={identities} reading={reading} actions={identityActions} />}
     {(tab === '故事身份' || tab === '剧情事实') && <ChapterRelations actions={relationActions} review={review} {...{ identities, reading, raw, locate }} />}

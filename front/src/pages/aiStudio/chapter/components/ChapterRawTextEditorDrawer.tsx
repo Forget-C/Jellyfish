@@ -1951,8 +1951,8 @@ function ChapterEditor({
   const currentReadingForReview = identityDraft?.impact.understanding ?? revision?.reading ?? reviewReading
   const checks = useMemo(() => reviewIndex(currentReadingForReview ?? {}, comparedIdentities, classifications,
     new Map(explanations.filter(note => note.source_version === rawVersion && note.policy_version === SOURCE_POLICY_VERSION)
-      .map(note => [note.id, note.text]))),
-    [currentReadingForReview, comparedIdentities, classifications, explanations, rawVersion])
+      .map(note => [note.id, note.text])), rawText),
+    [rawText, currentReadingForReview, comparedIdentities, classifications, explanations, rawVersion])
   const sourceChanged = !!relationDrafts.length || !!roleDraft || rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
     || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
   const remaining = [chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
