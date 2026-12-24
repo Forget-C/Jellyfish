@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom'
 import { useFileReturn } from './components/useFileReturn'
 import { FileOwnership } from './components/FileOwnership'
 import { FileFilters, FileUsageLabel, type FileFiltersValue } from './components/FileFilters'
@@ -74,7 +75,13 @@ function FileCard({ file, inView, selected, onSelect, onPreview }: {
 
 export default function FileManager() {
   const uiText = useUiText()
-  const [filters, setFilters] = useState<FileFiltersValue>({})
+  const [params, setParams] = useSearchParams()
+  const [filters, setFilters] = useState<FileFiltersValue>(() => params.get('canvas') ? {
+    canvasId: params.get('canvas')!,
+    chapterId: params.get('chapter') || undefined,
+    projectId: params.get('project') || undefined,
+  } : {})
+  const [target, setTarget] = useState(filters.canvasId && params.get('file'))
   const uploadInput = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
   const [uploadFailed, setUploadFailed] = useState(false)
@@ -91,8 +98,18 @@ export default function FileManager() {
     if (!restore && root.current) root.current.scrollTop = 0
   })
   const { files: visible, tags: allTags, busy, filtered, error, more, load } = data
-  const loadStatus = busy ? 'loading' : error ? 'error' : 'loaded'
   const fileReturn = useFileReturn(root, () => void data.load(true, true))
+  // Only open a file returned by the scoped directory, never an unverified URL ID.
+  useEffect(() => {
+    if (!target || error || busy || DEMO_MODE) return
+    const file = visible.find(item => item.id === target && !item.deleted)
+    if (file) {
+      fileReturn.remember(file.id)
+      setTarget(null)
+      setPreview(file)
+    }
+  }, [visible, busy, error, target])
+  const loadStatus = busy ? 'loading' : error ? 'error' : 'loaded'
   const viewport = useFileViewport(root, visible.length)
   useEffect(() => { if (viewport.scrolling) setHintUsed(true) }, [viewport.scrolling])
   useEffect(() => {
@@ -130,7 +147,11 @@ export default function FileManager() {
     <WorkspaceLayout className="management-page file-manager-page" style={{ position: 'relative' }}>
       <PageToolbar title={uiText("文件管理")} className="management-toolbar">
         <div className="management-tools">
-          <FileFilters value={filters} tags={allTags} onChange={setFilters} />
+          <FileFilters value={filters} tags={allTags} onChange={next => {
+            setTarget(null)
+            setFilters(next)
+            if (params.has('canvas')) setParams({}, { replace: true })
+          }} />
           <span className="management-count">{data.countLabel}</span>
           <span className="management-count">{uiText("已发现标签")}</span>
           {DEMO_MODE && <Tag>{uiText("示例数据")}</Tag>}
@@ -160,6 +181,10 @@ export default function FileManager() {
         </div>
       )}
       <WorkspaceScrollPanel ref={root} className="management-panel">
+        {target && !busy && !visible.some(file => file.id === target && !file.deleted) &&
+          <Alert type="info" showIcon message={uiText(!error && more
+            ? '已加载的画布文件中未找到原件，可加载更多或清除筛选。'
+            : '当前画布范围内无法定位原件，请返回画布或清除筛选。')} />}
         {loadStatus === 'error' && (
           <Alert
             showIcon

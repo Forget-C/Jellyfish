@@ -11,7 +11,8 @@ import { ApiError, StudioFilesService, type FileDetailRead } from '../../../../s
 import { useUiText } from '../../../../uiText'
 import { FileTaskLocations } from './FileTaskLocations'
 
-export function FileOwnership({ fileId, allowJoin, projectId, onUsage, onUnavailable, onRemoved }: {
+export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, onUsage, onUnavailable, onRemoved }: {
+  canvasFilesHref?: string
   onUsage?: (id: string, status: FileDetailRead['usage_status']) => void
   fileId: string; allowJoin?: boolean; projectId?: string; onUnavailable?: () => void; onRemoved?: () => void
 }) {
@@ -70,9 +71,12 @@ export function FileOwnership({ fileId, allowJoin, projectId, onUsage, onUnavail
         ? uiText('使用中 · 可见位置 {{count}} 处，完整使用情况未核清', { count })
         : uiText('使用情况未核清')
   return <div ref={locations} tabIndex={-1}>
+    {canvasFilesHref && <p><a href={canvasFilesHref} target="_blank" rel="noopener noreferrer">
+      {uiText('在文件管理中查看当前画布')}
+    </a></p>}
     <p style={{ overflowWrap: 'anywhere' }}>#{detail.id}</p>
     <p>{uiText("项目归属")}　{Object.entries(detail.projects ?? {}).map(([id, name]) =>
-      <a key={id} href={`/projects/${encodeURIComponent(id)}?tab=files`} style={{ marginInlineEnd: 8, overflowWrap: 'anywhere' }}>{name}</a>)}</p>
+      <a key={id} target={canvasFilesHref ? '_blank' : undefined} rel="noopener noreferrer" href={`/projects/${encodeURIComponent(id)}?tab=files`} style={{ marginInlineEnd: 8, overflowWrap: 'anywhere' }}>{name}</a>)}</p>
     <p>{detail.generated_at ? uiText('生成时间（UTC）') + ' ' + detail.generated_at.slice(0, 19).replace('T', ' ')
       : uiText('生成时间未知')}</p>
     <p>{detail.size_bytes == null ? uiText('文件大小未知') : uiText('文件大小') + ' ' + detail.size_bytes + ' B'}</p>

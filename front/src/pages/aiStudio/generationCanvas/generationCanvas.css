@@ -535,6 +535,9 @@
 .wb-details:has(.generation-files:not([hidden])) .wb-details-body { display: flex; overflow: hidden; }
 .generation-files:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 8px; }
 .generation-files-preview { display: grid; place-items: center; padding: 8px; }
+.generation-file-detail { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.generation-file-detail a { color: var(--wb-text); text-decoration: underline; }
+.generation-file-detail .generation-file-usage { grid-column: auto; }
 .generation-files-preview .generation-playback-content { width: 100%; }
 .generation-files-filters, .generation-files-pagination { display: flex; gap: 8px; align-items: center; }
 .generation-files-filters > .ant-select { flex: 1; min-width: 0; }
