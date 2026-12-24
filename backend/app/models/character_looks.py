@@ -39,3 +39,14 @@ class CharacterLookImage(Base):
     is_view_default: Mapped[bool]
     # 仅作历史追溯，不能用此记录读取当前演员资料。
     actual_actor: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True))
+
+
+class BorrowedLookImage(Base):
+    """角色只依赖具体成员及原件，未获得套别或编辑权。"""
+
+    __tablename__ = "borrowed_look_images"
+
+    character_id: Mapped[str] = mapped_column(ForeignKey("characters.id"), primary_key=True)
+    image_id: Mapped[str] = mapped_column(ForeignKey("character_look_images.id"), primary_key=True, index=True)
+    file_id: Mapped[str] = mapped_column(ForeignKey("files.id"), index=True)
+    purpose: Mapped[str] = mapped_column(String(255))

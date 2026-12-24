@@ -36,6 +36,7 @@ PARENTS = {
     "canvas_generation_approvals": ("request_id", "approval_requests"),
     "chapter_history": ("chapter_id", "chapters"),
     "chapters": ("project_id", "projects"),
+    "borrowed_look_images": ("character_id", "characters"),
     "character_look_images": ("look_id", "character_looks"),
     "character_looks": ("character_id", "characters"),
     "character_images": ("character_id", "characters"),

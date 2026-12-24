@@ -12,9 +12,10 @@ from app.schemas.studio.character_looks import GenerateLook, PrepareLook
 from app.services.studio.look_generation import generation_looks, prepare_look, submit_look
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.character_looks import (
-    CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookActorChoice, LookImageRead, LookUploadBatch,
+    BorrowedLookRead, BorrowLookImage, CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookActorChoice, LookImageRead, LookUploadBatch,
 )
 from app.services.studio.character_looks import create_look, list_looks, record_look_actor, select_look_image, update_look
+from app.services.studio.look_borrowing import borrow_image, borrowed_images, release_image
 from app.services.studio.look_removal import remove_look_image
 from app.services.studio.look_uploads import append_uploads, confirm_uploads, stage_upload
 
@@ -29,6 +30,32 @@ async def read_looks(
     if include_pending:
         return success_response(await generation_looks(db, character_id))
     return success_response(await list_looks(db, character_id))
+
+
+@router.get("/borrowed", operation_id="list_borrowed_look_images")
+async def read_borrowed(
+    character_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[BorrowedLookRead]]:
+    """查看本角色借用的定妆图片。"""
+    return success_response(await borrowed_images(db, character_id))
+
+
+@router.post("/borrowed", operation_id="borrow_look_image")
+async def borrow(
+    character_id: str, body: BorrowLookImage, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[bool]:
+    """为目标角色保存同项目图片引用。"""
+    await borrow_image(db, character_id, body)
+    return success_response(True)
+
+
+@router.delete("/borrowed/{image_id}", operation_id="release_look_image")
+async def release(
+    character_id: str, image_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[bool]:
+    """仅解除该角色借用的指定图片。"""
+    await release_image(db, character_id, image_id)
+    return success_response(True)
 
 
 @router.post("/prepare", operation_id="prepare_character_look")

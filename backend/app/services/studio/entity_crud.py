@@ -312,7 +312,11 @@ async def delete_entity(
         return
     await require_asset_scope(db, obj.project_id, "delete")
     if entity_type == "character":
-        from app.models.character_looks import CharacterLook
+        from app.models.character_looks import BorrowedLookImage, CharacterLook
+        if await db.scalar(select(BorrowedLookImage.image_id).where(
+            BorrowedLookImage.character_id == obj.id,
+        ).limit(1).with_for_update()) is not None:
+            raise HTTPException(409, "请先解除角色借用的定妆图片")
         if await db.scalar(select(CharacterLook.id).where(CharacterLook.character_id == obj.id).limit(1)):
             raise HTTPException(409, "请先处理角色的定妆照")
     if entity_type == "actor" and obj.project_id is not None:
