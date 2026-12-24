@@ -1252,6 +1252,10 @@ async def read_control():
 
 @app.post('/test/runtime-controls')
 async def set_control(body: dict = Body(...)):
+    if portrait_fixture and os.getenv('CANVAS_BROWSER_MEDIA_STORAGE') and body.get('cleanup_files'):
+        # 仅在本地媒体适配器启用时推进一轮真实删除，区分删除登记与字节清理。
+        from app.services.file_cleanup import FileCleaner
+        await FileCleaner(sessions).run_once()
     if 'pause_worker' in body:
         # 暂停应答前等待当前领取轮次结束，避免随后提交的任务被这轮取走。不等待已启动的执行任务。
         async with worker_tick:
@@ -1691,6 +1695,12 @@ if __name__ == '__main__':
             with readable_path(key, 'GetObject').open('rb') as source:
                 copyfileobj(source, target, length=1024 * 1024)
 
+        async def delete_file(*, key):
+            path = object_path(key).resolve()
+            path.relative_to(media_dir.resolve())
+            path.unlink(missing_ok=True)
+
+        storage.delete_file = delete_file
         storage.upload_file = upload_file
         storage.download_file = download_file
         storage.copy_file_to = copy_file_to
