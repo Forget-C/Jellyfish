@@ -369,6 +369,10 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       await group.getByText('共同有效日期 · 2024-01-02').waitFor()
       await compare.nth(1).check()
       await group.getByText('未证实共同有效日期').waitFor()
+      await group.getByText('前一段已结束，不能据此认定持续成立').waitFor()
+      await compare.nth(0).uncheck()
+      await compare.nth(3).check()
+      await group.getByText('这些关系在剧情中何时同时成立？').waitFor()
       const decide = async (index, action, reason) => {
         await group.getByText('处理判断', { exact: true }).nth(index).click({ timeout: 3000 })
         await group.getByLabel('处理方式').selectOption(action)

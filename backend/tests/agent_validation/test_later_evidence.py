@@ -97,13 +97,15 @@ def test_later_counterevidence_and_replay(interrupted):
         assert saved['relations'] == [relation] and saved['events'] == result['events']
 
 
-def test_alias_links_earlier_day_without_reopening_later_change_or_other_item():
+@pytest.mark.parametrize('action', ['拥有', '买下'])
+def test_alias_links_earlier_day_without_reopening_later_change_or_other_item(action):
+    from app.services.chapters.ownership_evidence import review_candidates
     from app.core.contracts.source_analysis import FactTarget
     from app.services.directing.errors import DirectingOutputError
 
     first = DAY + '小林拥有此表。'
     other = DAY + '小林拥有另表。'
-    next_day = '2024年1月2日小林拥有此表。'
+    next_day = f'2024年1月2日小林{action}此表。'
     inputs = chapter(TEXT + first + other + next_day)
     owner, view = claims({'林渡': 'p', '铜表': 'w', '阿旧': 'a'})
     inputs.identities.append(dict(id='a', name='阿旧', start=9, end=11, excerpt='阿旧', attributes=dict(kind='person')))
@@ -116,6 +118,11 @@ def test_alias_links_earlier_day_without_reopening_later_change_or_other_item():
     batches.submit(json.dumps(dict(relations=links)))
     result = batches.submit(json.dumps(dict(events=[view])))
     assert [r.get('review_reason') for r in result.relations] == ['mistaken_ownership', None, None]
+    findings = [dict(claim=link, kind='客观归属', reason='另有原句', counter=[]) for link in links]
+    review_candidates(inputs, result, json.dumps(dict(findings=findings)))
+    assert [bool(row.get('pending_review')) for row in result.relations] == [True, False, False]
+    assert result.events[0].cognition.stance == '误认'
+    assert result.events[0].cognition.when == DAY
     inputs.fact_target = FactTarget(mode='selection', span=dict(start=0, end=20))
     scoped = FactBatches(inputs)
     scoped.submit(json.dumps(dict(events=[view])))
