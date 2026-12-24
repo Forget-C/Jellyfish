@@ -101,6 +101,9 @@ try {
   assert.deepEqual(await locations(first), [])
   const taskRows = async file => (await get(files + '/' + file)).task_locations
   assert.deepEqual((await taskRows(first)).map(row => [row.role, row.state]), [['output', 'history']])
+  assert.equal((await get(files + '/' + first)).deletion_project_id, null)
+  assert.equal((await client.delete(files + '/' + first + query)).status(), 409)
+  assert.deepEqual(await (await client.get(files + '/' + first + '/download')).body(), images[0])
   assert.deepEqual((await data(await client.get(files + '/' + first, { headers }))).task_locations, [])
   assert.deepEqual((await locations(saved)).map(row => row.card_id), [copy.id])
   const preview = await browser.newPage({ locale: 'zh-CN' })
