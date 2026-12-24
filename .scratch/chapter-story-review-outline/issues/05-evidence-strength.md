@@ -18,3 +18,4 @@
 - 初测同组出处拆开或合并引用被重复计证。首修导致旧例转述顺序变化，改为按每组实际位置在归组时去重，保留顺序。直接支持、合读组、反证和循环分别返回。
 - 初测重复句歧义被合并为通用错误，受限位置仍回显，缺少已读范围对照。修后保留具体断点，遮蔽受限转述，区分失效与暂时查询失败。`new_evidence` 仅列同稿完整支持或反证组中此前未读的范围，不能证明模型收到材料。
 - `backend/tests/agent_validation` 下 chapter_evidence、story_evidence、judgment_citations 和 reference_chain 的移除转述例共 22 项通过。扩展运行整份 reference_chain 时受控反证例因沙箱禁止绑定端口失败，获准后单例重跑通过。保留原失败，不计入 V1。
+- 变更模块 Pylint 通过。使用主树虚拟环境运行 `uv run --no-sync pylint app` 仍报未改动的 `app/schemas/studio/projects.py:244` E1101、`app/services/chapters/tasks.py:431` R0916，全量检查未通过。
