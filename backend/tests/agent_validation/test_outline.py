@@ -67,6 +67,28 @@ def test_outline():
         assert analyze('outline')['status'] == 'failed'
         assert read() == after
 
+        def search(q):
+            return client.get('/api/v1/studio/chapters', params=dict(project_id='project', q=q)).raise_for_status().json()['data']
+
+        def save(**values):
+            client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'], **values)).raise_for_status()
+
+        save()
+        assert read()['summary'] == '灯亮了。'
+        assert read()['summary_from_outline']
+        assert search('旧摘要')['pagination']['total'] == 0
+        assert search('亮了')['items'][0]['id'] == 'chapter'
+        save(summary='绕过大纲')
+        assert read()['summary'] == '灯亮了。'
+        replies.append((json.dumps(dict(summary='屋里亮起来了。', events=[1], assessments=[assessment])), 'stop'))
+        assert analyze('outline')['status'] == 'succeeded'
+        assert read()['summary_from_outline']
+        assert read()['summary'] == '灯亮了。'
+        assert search('屋里')['pagination']['total'] == 0
+        save()
+        assert search('屋里')['items'][0]['summary'] == '屋里亮起来了。'
+        assert search('亮了')['pagination']['total'] == 0
+
 
 def test_draft_outline():
 
@@ -113,6 +135,7 @@ def test_draft_outline():
         assert client.post(url, json=dict(creation, outline_edit=forged)).status_code == 409
         saved = client.post(url, json=creation)
         assert saved.status_code == 201, saved.text
+        assert saved.json()["data"]["summary"] == "阿旧初次出现。"
         record, = client.get(url + '/' + body['draft_id'] + '/history').json()['data']
         assert record['understanding']['outline'] == dict(summary='阿旧初次出现。', events=facts['events'], manual=True)
 

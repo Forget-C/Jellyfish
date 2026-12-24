@@ -694,6 +694,11 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     # 旧章可能尚无查证摘要。仅重建派生信息不能构成首次改稿。
     if chapter.raw_text != previous.raw_text or chapter.understanding != previous.understanding:
         chapter.understanding = summarize(chapter.understanding, chapter.raw_text)
+    # 列表与检索共用原摘要列。正式大纲移除后不沿用其概述。
+    if outline := (chapter.understanding or {}).get('outline'):
+        chapter.summary = outline['summary']
+    elif (previous.understanding or {}).get('outline'):
+        chapter.summary = ''
     await flush_and_refresh(db, chapter)
     await archive(db, chapter, previous, restored_from=record_id, decision=decision, initiators=initiators)
     from app.services.task_service import TaskService
@@ -817,6 +822,8 @@ async def create(db, body, readable_project=None):
     apply_relation_decisions(values)
     apply_outline_edit(values)
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
+    if outline := (values["understanding"] or {}).get("outline"):
+        values["summary"] = outline["summary"]
     try:
         obj = await create_and_refresh(db, Chapter(**values, draft_instance_id=uuid4().hex))
     except IntegrityError as exc:

@@ -21,7 +21,15 @@ try {
   for (let index = 21; index <= 30; index++) {
     await send(chapters, { project_id: project, id: crypto.randomUUID(), index, title: '旧信' + index })
   }
+  const other = await send(studio + '/projects', { id: crypto.randomUUID(), name: '隔壁', style: '真人都市' })
+  await send(chapters, { project_id: other.id, id: crypto.randomUUID(), index: 1, title: '旧信外篇', summary: '渡口旧事' })
+  const find = page => send(chapters + '?project_id=' + project + '&q=旧信&page_size=6&page=' + page)
+  const first = await find(1)
+  assert.deepEqual(first.pagination, { page: 1, page_size: 6, total: 10, max_page: 2 })
+  assert.deepEqual(first.items.map(c => c.index), [21, 22, 23, 24, 25, 26])
+  assert.deepEqual((await find(2)).items.map(c => c.index), [27, 28, 29, 30])
   const before = await snapshot()
+  assert.equal(before[0].summary_from_outline, false)
   assert.equal(before[0].summary, '渡口旧事')
   assert.ok(!before[1].summary)
   await page.goto(origin + '/projects/' + project + '?tab=chapters')

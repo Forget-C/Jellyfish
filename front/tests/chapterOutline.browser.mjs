@@ -132,12 +132,16 @@ async function checkOutline(scenario) {
     if (detailed) {
       const path = studio + '/chapters/' + id
       const history = () => send(path + '/history')
+      const find = q => send(studio + '/chapters?project_id=canvas-project&q=' + encodeURIComponent(q))
+      assert.equal((await find('阿旧的眼镜')).pagination.total, 0)
       assert.equal((await history()).length, 1)
       const response = page.waitForResponse(r => r.url().endsWith('/chapters/' + id) && r.request().method() === 'PATCH')
       await button('保存').click()
       const saved = await response
       assert.ok(saved.ok(), await saved.text())
       const current = await send(path)
+      assert.equal(current.summary, '阿旧的眼镜被来者戴着。')
+      assert.equal((await find('阿旧的眼镜')).items[0].id, id)
       assert.equal(current.understanding.outline.summary, '阿旧的眼镜被来者戴着。')
       assert.equal(current.understanding.outline.items[1].text, '眼镜是谁的？')
       assert.deepEqual(current.understanding.events, facts.events)
@@ -150,6 +154,8 @@ async function checkOutline(scenario) {
       assert.deepEqual(await history(), records)
       await button('编辑大纲').click()
       const clue = page.getByRole('textbox', { name: '未决线索 2', exact: true })
+      const overview = page.getByRole('textbox', { name: '大纲概述', exact: true })
+      await overview.fill('本机改词')
       await clue.fill('   ')
       const submit = async () => {
         const receipt = page.waitForResponse(r => r.url().endsWith('/chapters/' + id) && r.request().method() === 'PATCH')
@@ -160,6 +166,9 @@ async function checkOutline(scenario) {
       assert.equal(await clue.inputValue(), '   ')
       assert.deepEqual(await history(), records)
       await button('核实保存结果').click()
+      assert.equal((await find('本机改词')).pagination.total, 0)
+      assert.equal((await find('阿旧的眼镜')).items[0].id, id)
+      await overview.fill(current.summary)
       await clue.fill('来者向谁借了眼镜？')
       // 只延后发送请求，让作者在保存期间继续输入，响应由实际服务返回。
       const release = Promise.withResolvers()
@@ -190,6 +199,26 @@ async function checkOutline(scenario) {
       await input.fill(raw)
       await page.getByText('来者向谁借了眼镜？', { exact: true }).waitFor()
       assert.deepEqual(await history(), [latest, ...older])
+      await page.goto(url)
+      const search = page.getByRole('searchbox', { name: '搜索章节' })
+      await search.fill('阿旧的眼镜')
+      const row = page.getByRole('row').filter({ has: button(/匿名来访 · 编辑章节/) })
+      await row.waitFor()
+      assert.match(await row.innerText(), /大纲概述.*阿旧的眼镜/)
+      assert.equal(await row.locator('.chapter-table-preview').innerText(), raw)
+      assert.equal((await find('暂不揭晓')).pagination.total, 0)
+      const original = latest.understanding.outline
+      const revised = await send(path, { outline_edit: {
+        original, summary: '镜片反映门外人影。', items: original.items.map(item => item.text),
+      } }, 'PATCH')
+      assert.equal(revised.summary, '镜片反映门外人影。')
+      assert.equal((await find('阿旧的眼镜')).pagination.total, 0)
+      assert.equal((await send(path)).summary, revised.summary)
+      await search.fill('门外人影')
+      await row.getByText(/镜片反映门外人影/).waitFor()
+      await search.clear()
+      await button(/匿名来访 · 编辑章节/).click()
+      assert.equal(await input.inputValue(), raw)
     }
     console.log(scenario, 'passed')
   } finally {

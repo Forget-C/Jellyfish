@@ -230,6 +230,7 @@ class ChapterRead(ChapterBase):
     draft_instance_id: str | None = Field(None, description="区分同号重建章节的本机暂存范围")
     understanding: dict | None = None
     understanding_unsaved: bool = False
+    summary_from_outline: bool = Field(False, description="摘要来自正式保存的章节大纲")
     manual_decisions: list[dict] = Field(default_factory=list)
 
     @field_validator("understanding", mode="before")
