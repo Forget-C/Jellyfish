@@ -2,11 +2,12 @@
 from contextlib import contextmanager
 import json
 from hashlib import sha256
+from threading import Event
 from uuid import uuid4
 
 import pytest
 
-from tests.simplification_baseline import stop, workload
+from tests.simplification_baseline import stop, wait_for, workload
 from .controlled import CHAPTER, provider
 from .test_admission import execute
 
@@ -33,19 +34,39 @@ def facts_task(raw, identities=None, *, prepare=None, interrupt=None):
         worker = launch()
         followup = {}
 
-        def analyze(scope):
+        def analyze(scope, *, cancel=False, **options):
             nonlocal worker
             before = read()
             resume = interrupt and scope == 'story_facts'
             if resume:
                 stop(worker)
+            if cancel:
+                release = Event()
+                count = len(receipts)
+                answer, delivery = replies[-1]
+
+                def hold(_):
+                    release.wait(30)
+                    return answer
+
+                replies[-1] = (hold, delivery)
             accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
-                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup))
+                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **options, **followup))
             if resume:
                 assert launch(interrupt=interrupt).wait(timeout=45) == 81
                 assert read() == before
                 worker = launch()
-            task = execute(client, worker, accepted)
+            if cancel:
+                path = '/api/v1/film/tasks/' + accepted.raise_for_status().json()['data']['task_id']
+                try:
+                    wait_for(worker, lambda: len(receipts) > count)
+                    client.post(path + '/cancel', json={}).raise_for_status()
+                finally:
+                    release.set()
+                wait_for(worker, lambda: client.get(path + '/status').json()['data']['status'] == 'cancelled')
+                task = client.get(path + '/result').raise_for_status().json()['data']
+            else:
+                task = execute(client, worker, accepted)
             followup['followup'] = dict(task_id=task['task_id'], intent='reanalyze_with_new_budget')
             return task
 
