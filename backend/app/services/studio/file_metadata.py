@@ -266,9 +266,8 @@ async def file_ownership_summary(
     projects = dict((await db.execute(
         select(Project.id, Project.name).where(Project.id.in_(ids)).order_by(Project.id),
     )).all()) if ids else {}
-    if not db.access.principal.membership.is_tenant_admin or not projects:
-        return projects, None
-    if ids != projects.keys() or any(task.state != "history" for task in tasks):
+    if (not db.access.principal.membership.is_tenant_admin or not projects or ids != projects.keys()
+            or any(task.state != "history" for task in tasks)):
         return projects, None
     for row in usages:
         if row.project_id and not row.source_ref and row.usage_kind in {"upload", "generated", "generation_upload"}:
