@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 import json
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import HTTPException
 
@@ -351,7 +351,8 @@ async def _require_project_actor(db: AsyncSession, project_id: str, actor_id: st
             raise HTTPException(422, "请选择有效的本项目演员")
 
 
-async def set_default_actor(db: AsyncSession, character_id: str, actor_id: str | None) -> None:
+async def set_default_actor(db: AsyncSession, character_id: str, actor_id: str | None,
+                            expected_actor_id: str | None | Literal[False] = False) -> None:
     """锁定角色与明确指定的项目演员，选角独立于图片来源的详情编辑权限。"""
     character = await db.get(Character, character_id, with_for_update=True, populate_existing=True)
     if character is None or character.id != character_id:
@@ -359,5 +360,7 @@ async def set_default_actor(db: AsyncSession, character_id: str, actor_id: str |
     await require_asset_scope(db, character.project_id, "update")
     await _require_project_actor(db, character.project_id, actor_id)
     await require_asset_scope(db, character.project_id, "update")
+    if expected_actor_id is not False and character.default_actor_id != expected_actor_id:
+        raise HTTPException(409, "当前选角已变化，请核对后重试。")
     character.default_actor_id = actor_id
     await db.flush()

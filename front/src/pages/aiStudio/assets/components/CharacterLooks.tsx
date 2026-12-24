@@ -43,7 +43,10 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   const generation = record?.generation
   const [derivation, setDerivation] = useState<DeriveLook>()
   const [borrow, setBorrow] = useState<BorrowDraft>()
+  const [conflict, setConflict] = useState<CharacterLookRead>()
   const [draft, setDraft] = useState<CharacterLookPatch>()
+  const latestDraft = useRef(draft)
+  useLayoutEffect(() => { latestDraft.current = draft }, [draft])
   const [upload, setUpload] = useState<{ id: string; target?: CharacterLookRead }>()
   const [preparation, setPreparation] = useState<{ name: string; request_id: string }>()
   const [saving, setSaving] = useState(false)
@@ -105,6 +108,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     setPending(undefined)
     setError('')
     if (id) setSelectedId(id)
+    setConflict(undefined)
     setDraft(undefined)
     setUploadDirty(false)
     setUpload(undefined)
@@ -119,7 +123,8 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
       setError('')
     }
   }
-  const update = async () => {
+  const update = async (reviewed = false) => {
+    if (conflict && !reviewed) return false
     if (!selected || !draft) return false
     if (!draft.name?.trim()) { setError(t('请输入套名')); return false }
     if (!dirty) { leave(); return true }
@@ -127,14 +132,44 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
     setError('')
     try {
       const { data } = await StudioCharacterLooksService.updateCharacterLook({
-        characterId, lookId: selected.id, requestBody,
+        characterId, lookId: selected.id, requestBody: {
+          ...requestBody,
+          expected: Object.fromEntries(Object.keys(requestBody).map(key =>
+            [key, (conflict ?? selected)[key as keyof CharacterLookRead]])),
+        },
       })
       if (!data) throw new Error(t('结果不明，请用原请求重试'))
       setLooks(previous => previous?.map(item => item.id === data.id ? data : item))
+      setConflict(undefined)
+      // 保存期间可继续打字。只把提交后改过的文字叠到回执上，避免带回未编辑的旧字段。
+      const latest = latestDraft.current
+      if (latest && latest !== draft) {
+        const next: CharacterLookPatch = {
+          name: latest.name === draft.name ? data.name : latest.name,
+          references: data.references,
+        }
+        for (const [key] of notes) next[key] = latest[key] === draft[key] ? data[key] : latest[key]
+        setDraft(next)
+        return false
+      }
       setDraft(undefined)
       return true
     } catch (e) {
       const message = apiErrorMessage(e)
+      if (message === '定妆照已变化，请核对后重试。') {
+        try {
+          const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId })
+          const latest = data?.find(row => row.id === selected.id)
+          if (latest) {
+            setPending(undefined)
+            setConflict(latest)
+            return false
+          }
+        } catch (refreshError) {
+          setError(apiErrorMessage(refreshError))
+          return false
+        }
+      }
       setError(message === '参考图片不属于所选对象' ? t('参考图片已失效，请移除或重新选择') : message)
       return false
     } finally {
@@ -291,7 +326,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         <Button type="primary" disabled={!dirty} loading={saving} onClick={() => void prepare(true)}>{t('保存并配置生成')}</Button>
       </Space> : draft ? <Space key="edit" wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t('取消编辑')}</Button>
-        <Button type="primary" loading={saving} onClick={update}>{t('保存定妆照')}</Button>
+        <Button type="primary" loading={saving} aria-label={conflict ? t('核对后保存') : t('保存定妆照')} onClick={() => void update(true)}>{conflict ? t('核对后保存') : t('保存定妆照')}</Button>
       </Space> : upload ? <Space key="create" wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t(upload.target ? '取消追加' : '取消新建')}</Button>
         <Button type="primary" loading={saving} form={upload.id} htmlType="submit">{t('保存定妆照')}</Button>
@@ -329,6 +364,11 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
             disabled={saving} onClick={() => requestLeave(look.id)}>{look.name}</Button>)}
         </div>
       )}
+      {conflict && <Alert type="warning" message={t('定妆照已变化，请核对后重试。')} description={<div className="break-all">
+        <div>{t('套名')} · {conflict.name}</div>
+        {notes.map(([key, title]) => <div key={key}>{t(title)} · {conflict[key] || '—'}</div>)}
+        <LookReferences projectId={projectId} value={conflict.references} />
+      </div>} />}
       {error && <Alert type="error" message={error} />}
       {open && projectId && !derivation && !borrow && !draft && !upload && !preparation &&
         <BorrowedImages key={characterId} characterId={characterId} disabled={saving || selectionDisabled} setSaving={setSaving}
@@ -338,13 +378,13 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
         draft={borrow} onChange={setBorrow} disabled={saving} /> : preparation ? <label>{t('新套名称')}<Input autoFocus disabled={saving} maxLength={255}
         value={preparation.name} onChange={e => setPreparation({ ...preparation, name: e.target.value })} /></label>
         : draft ? <Space direction="vertical" className="w-full">
-        <label>{t('套名')}<Input value={draft.name ?? ''} disabled={saving} maxLength={255}
+        <label>{t('套名')}<Input value={draft.name ?? ''} maxLength={255}
           onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
         <LookReferences projectId={projectId} value={draft.references} disabled={saving}
           onChange={references => setDraft({ ...draft, references })} />
         {notes.map(([field, label]) => <label key={field}>{t(label)}
           <Input.TextArea autoSize={{ minRows: 2, maxRows: 6 }} value={draft[field] ?? ''} maxLength={16000}
-            disabled={saving} onChange={e => setDraft({ ...draft, [field]: e.target.value })} />
+            onChange={e => setDraft({ ...draft, [field]: e.target.value })} />
         </label>)}
       </Space> : upload ? <LookUploadForm characterId={characterId} views={views} target={upload.target}
         key={upload.id} formId={upload.id} saveRef={submitUpload} onDirty={setUploadDirty} saving={saving} setSaving={setSaving} onSaved={data => {

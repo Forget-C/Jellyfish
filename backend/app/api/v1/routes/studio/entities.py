@@ -40,6 +40,7 @@ class DefaultActorRequest(BaseModel):
     """明确传 null 解除选角，省略字段不生效。"""
 
     actor_id: str | None = Field(..., min_length=1, max_length=64)
+    expected_actor_id: str | None = Field(None, min_length=1, max_length=64, description="编辑前的选角，null 表示未选角")
 
 
 @router.put("/character/{entity_id}/default-actor", operation_id="set_character_default_actor")
@@ -48,7 +49,7 @@ async def set_character_default_actor(
 ) -> ApiResponse[None]:
     """指定或解除本项目演员，不修改角色设定、照片或来源。"""
     from app.services.studio.entity_crud import set_default_actor
-    await set_default_actor(db, entity_id, body.actor_id)
+    await set_default_actor(db, entity_id, **body.model_dump(exclude_unset=True))
     return empty_response()
 
 

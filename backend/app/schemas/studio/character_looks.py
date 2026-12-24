@@ -40,7 +40,7 @@ class LookNotes(BaseModel):
     requirements: str | None = Field(default=None, max_length=16000)
 
 
-class CharacterLookPatch(LookNotes):
+class LookEditValues(LookNotes):
     """只更新请求中出现的字段，套名不能清空。"""
 
     model_config = ConfigDict(extra="forbid")
@@ -52,6 +52,12 @@ class CharacterLookPatch(LookNotes):
         if value is None:
             raise ValueError("请输入套名")
         return value
+
+
+class CharacterLookPatch(LookEditValues):
+    """按字段核对修改前的值。"""
+
+    expected: LookEditValues | None = None
 
 
 class PrepareLook(BaseModel):

@@ -782,7 +782,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       disabled={busy || generating || loadFailed} onSaved={setDraftActor} />}
     {resource?.project_id && (!assetId || resource.id === assetId) && <DefaultActor key={resource.id} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
       disabled={busy || loadFailed} onSaved={actorId => {
-        const next = { ...resource, default_actor_id: actorId }
+        if (savedResource.current?.id !== resource.id) return
+        const next = { ...savedResource.current, default_actor_id: actorId }
         setResource(next)
         savedResource.current = next
       }} />}
