@@ -105,6 +105,11 @@ try {
   }
   await chooseLeft()
   await button('取消编辑').click()
+  await button('继续编辑').click()
+  await button('继续编辑').waitFor({ state: 'hidden' })
+  await page.locator('img[src*="' + left.file_id + '"]').waitFor()
+  await button('取消编辑').click()
+  await button('放弃修改并离开').click()
   assert.deepEqual((await read()).references, [front])
   await button('编辑定妆照').click()
   await chooseLeft()
