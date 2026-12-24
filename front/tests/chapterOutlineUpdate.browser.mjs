@@ -3,6 +3,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding } from './chapter-entry.mjs'
 
 const during = process.argv.find(arg => arg.startsWith('--during='))?.split('=')[1]
+const port = { outline: 25634, discard: 25635, raw: 25637, reason: 25638 }[during] ?? 25672
 const linked = process.argv.includes('--linked')
 const revised = '一束微光。\n灯亮了。'
 const kept = '阿旧出场。灯亮。'
@@ -12,8 +13,7 @@ const events = ['灯亮', '门开'].map(action => ({ start: raw.indexOf(action),
 const assessments = [{ start: 0, impact: '无新增', reason: '仅介绍人物' }]
 const items = ['谁开灯？', '谁开门？'].map((text, i) => ({ kind: '未决线索', text, events: [i + 1] }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-outline-update-', port: during === 'discard' ? 25635 : during ? 25634 : 25672,
-  apiPort: during === 'discard' ? 28635 : during ? 28634 : 28672,
+  prefix: 'chapter-outline-update-', port, apiPort: port + 3000,
   env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [kept, '门开。'].map(excerpt => ({ excerpt, category: '剧情正文' })) }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [
@@ -74,6 +74,10 @@ async function exercise() {
   if (during) {
     await send(controls, { pause_worker: true })
     const calls = (await send(controls)).analysis_calls.length
+    const history = path + '/history'
+    const directing = studio + '/projects/canvas-project/directing/chapters/' + id
+    const records = await send(history)
+    const downstream = await send(directing)
     const finished = analyze('生成大纲', during === 'discard')
     await button('取消分析').waitFor()
     let field
@@ -124,6 +128,9 @@ async function exercise() {
     const fresh = await send(path)
     assert.equal(fresh.raw_text, kept)
     assert.equal(fresh.understanding.outline.summary, wording[0])
+    assert.equal(fresh.understanding.outline.items[0].text, wording[1])
+    assert.deepEqual(await send(history), records)
+    assert.deepEqual(await send(directing), downstream)
     console.log('outline during', during, 'passed')
     return
   }
