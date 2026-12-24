@@ -28,6 +28,12 @@ try {
   await button(/问答 · 编辑章节/).click()
   await button('故事理解').click()
   await button('待核对').click()
+  const status = page.getByLabel('核对状态')
+  await status.selectOption({ label: '不再适用' })
+  const stale = page.getByRole('region', { name: '当前疑问' }).locator('summary')
+  assert.equal(await stale.count(), 1)
+  assert.match(await stale.innerText(), /14 · 依据失效/)
+  await status.selectOption({ label: '全部疑问' })
   const row = n => page.locator('section.chapter-classification').filter({ has: button('第 ' + n + '–' + n + ' 字') })
   for (const n of [6, 8, 10, 12, 14]) {
     await row(n).getByText('查看依据与反证').click()
