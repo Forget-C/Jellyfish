@@ -107,10 +107,21 @@ try {
     assert.deepEqual(await download.body(), image.bytes)
   }
   await assert.rejects(send(actor + 'image-source', { ...payload, id: crypto.randomUUID() }), /^AssertionError.*409/)
+  await choose(copy.name)
+  await name.fill('另一份项目演员')
+  await button('导入并指定').click()
+  await button('默认演员 · 另一份项目演员').waitFor()
+  await open('另一份项目演员')
+  const next = (await send(role)).default_actor_id
+  assert.notEqual(next, copy.id)
+  assert.equal((await send(actor + next)).source_id, library.id)
+  assert.equal((await send(actor + 'image-source', payload)).id, copy.id)
+  assert.equal((await send(role)).default_actor_id, next)
+  assert.deepEqual(writes.slice(2), writes.slice(0, 2))
   await send(actor + library.id, { name: '更名后' }, 'PATCH')
   assert.equal((await send(actor + copy.id)).name, copy.name)
   assert.deepEqual(await members(), saved)
-  assert.equal((await actors()).length, 3)
+  assert.equal((await actors()).length, 4)
   console.log({ character: first.id, actor: copy.id, source: library.id, writes })
 } finally {
   await cleanup()

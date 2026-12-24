@@ -72,6 +72,7 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, kind, object
     return () => { current = false }
   }, [kind, selected, pictureRetry])
   const blocked = disabled || !selected || loading || selected.source === 'library' && !created && (!copyName.trim() || picturesLoading || !!pictureError || !pictures.length)
+  const content = useRef<HTMLDivElement>(null)
   const submit = async () => {
     if (lock.current || blocked || !selected) return false
     lock.current = true; setPending(true); setError('')
@@ -79,6 +80,7 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, kind, object
       const result = await onConfirm(selected, copyName.trim(), requestId.current)
       if (result.created) setCreated(true)
       if (result.complete) { accepted.current = true; return true }
+      content.current?.scrollTo({ top: 0 })
       setError(result.error || uiText("操作未完成，请重试。"))
       return false
     } catch (cause) { setError(apiErrorMessage(cause)); return false }
@@ -89,13 +91,13 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, kind, object
   const host = useWorkspaceDraftStatus()
   useWorkspaceDraft({ name: title, dirty, busy: pending, save: submit, discard: onClose })
   const close = () => { if (previewOpen || lock.current) return; if (dirty) setCloseRequested(true); else onClose() }
-  const action = uiText(casting ? created ? '重试指定' : '导入并指定' : importing ? created ? '重试刷新' : '导入' : selected?.source === 'library' ? '导入并选用' : '确认选用')
+  const action = casting ? uiText(created ? '重试指定' : '导入并指定')
+    : uiText(importing ? created ? '重试刷新' : '导入' : selected?.source === 'library' ? '导入并选用' : '确认选用')
   return <><ResourceEditorFrame id={id} open drawer drawerWidth={720} className="resource-selection-drawer" title={title} backLabel={uiText("返回")} onClose={close}
     actions={<Button type="primary" aria-label={action} loading={pending} disabled={blocked} onClick={async () => { if (await submit()) onClose() }}>{action}</Button>}>
     <div className="object-resource-picker resource-import-form resource-editor-fields">
       <div className="object-resource-picker-toolbar">
-      {casting && <p className="break-all">{uiText('为「{{character}}」指定项目副本，当前默认演员为「{{current}}」。', casting)}</p>}
-      {importing && <p>{uiText("复制全部有效图片，后续修改与资产库独立保存。")}</p>}
+      {importing && !casting && <p>{uiText("复制全部有效图片，后续修改与资产库独立保存。")}</p>}
       {assetId && <Alert type="info" showIcon message={uiText("重新选用将更新本场及沿用它的画布动态参考。原资源、固定图片与已受理任务会保留。")} />}
       {!importing && !sameName && <Segmented aria-label={uiText("资源来源")} value={source} options={[{ value: 'project', label: uiText("项目资源") }, { value: 'library', label: uiText("资产库") }]} disabled={pending || created} onChange={value => {
         setSource(value as typeof source); setSearch(''); setQuery(''); setPage(1); setSelected(undefined); setPictures([])
@@ -103,9 +105,10 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, kind, object
       {!sameName && <Input.Search value={search} aria-label={importing ? uiText("搜索来源资产") : source === 'library' ? uiText("搜索资产库资源") : uiText("搜索项目资源")} placeholder={uiText("搜索名称或描述")} allowClear onSearch={value => { setQuery(value.trim()); setPage(1) }} onChange={event => { setSearch(event.target.value); if (!event.target.value) { setQuery(''); setPage(1) } }} disabled={pending || created} />}
       {sameName && <Button disabled={pending || created} onClick={() => { setSameName(false); setPage(1); setSelected(undefined); setPictures([]) }}>{uiText("选用其他资源")}</Button>}
       </div>
-      <div className="object-resource-picker-content resource-import-content">
+      <div ref={content} className="object-resource-picker-content resource-import-content">
+      {casting && <p className="break-all">{uiText('为「{{character}}」指定项目副本，当前默认演员为「{{current}}」。', casting)}</p>}
       {error && <Alert type="error" message={error} action={casting && created ? null : <Button disabled={pending} onClick={() => setRetry(value => value + 1)}>{importing ? uiText("重试来源") : uiText("重试资源")}</Button>} />}
-      {loading ? <Skeleton active title={false} paragraph={{ rows: 3 }} /> : rows.length ? <>
+      {casting && created ? null : loading ? <Skeleton active title={false} paragraph={{ rows: 3 }} /> : rows.length ? <>
         <div className="object-resource-grid" role="group" aria-label={sameName ? uiText("同名资源图片选择") : source === 'library' ? uiText("资产库图片选择") : uiText("项目资源图片选择")}>{rows.map(row => <DisplayImageCard key={`${row.source}:${row.id}`} variant="project"
           title={<span title={row.name}>{row.name}</span>} imageUrl={resolveAssetUrl(row.thumbnail)} imageAlt={row.name}
           imageFit={kind === 'scene' ? 'cover' : 'contain'} enablePreview={false}
