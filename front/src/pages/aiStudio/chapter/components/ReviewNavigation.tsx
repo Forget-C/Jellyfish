@@ -104,10 +104,15 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
         || targets.length !== 1 || targets[0] === person.identity_id
         || !names.some(item => item.id === targets[0] && valid(item))
         || reading.fact_waits?.some(wait => valid(wait) && sameSpan(wait, event) && sameSpan(wait.anchor, person))) continue
+      const transfer = event.judgments?.transfer?.pending_review ? undefined : event.transfer
+      const impact = transfer && [transfer.item, transfer.ended, transfer.started].includes(person.identity_id)
+        && event.outcome && valid(event.outcome)
+        ? [uiText('待核对'), name(transfer.item), name(transfer.ended) + uiText('结束持有'),
+          name(transfer.started) + uiText('开始持有'), event.outcome.excerpt] : []
       rows.push({ subject: event, label: uiText('指代与行动主体不一致'), pending: true,
         reason: [event.action, person.role, name(person.identity_id), '→', name(targets[0])].join(' · '),
         comparison: { before: name(person.identity_id), after: name(targets[0]) },
-        suggestion: uiText('影响行动归属，请核对该处指代和剧情事实。'),
+        suggestion: [uiText('影响行动归属，请核对该处指代和剧情事实。'), ...impact].join(' · '),
         identityAnchor: reference, evidence: [reference, ...reference.evidence ?? []] })
     }
   }
