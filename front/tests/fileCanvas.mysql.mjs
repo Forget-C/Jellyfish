@@ -175,6 +175,27 @@ try {
   await openCanvasCard(page, 'consumer')
   await page.getByRole('button', { name: '取消采用 @图片1' }).waitFor()
   console.log('saved, regenerated, scoped, adopted', first, saved, copy.id, other.id)
+  // 第二客户端在提供方仍被阻塞时尝试删卡及其各层来源。
+  async function checkBusy(state) {
+    const canvasPath = studio + '/generation-canvases/' + other.id
+    const current = await get(otherPath)
+    const remove = await page.request.put(backend + otherPath, { data: {
+      request_id: randomUUID(), expected_revision: current.revision,
+      document: { ...current.document, cards: current.document.cards.filter(card => card.id !== 'consumer'),
+        edges: [], input_order: {} },
+    } })
+    assert.equal(remove.status(), 409, await remove.text())
+    for (const target of [canvasPath + query + '&expected_revision=' + current.revision,
+      studio + '/chapters/' + chapter, studio + '/projects/' + id,
+      files + '/' + first + '/projects/' + id + '?request_id=' + randomUUID()]) {
+      const denied = await page.request.delete(backend + target)
+      assert.equal(denied.status(), 409, target + ' ' + await denied.text())
+    }
+    assert.deepEqual((await get(otherPath)).document, current.document)
+    assert.deepEqual(await cards(), ['consumer', 'one', 'two'])
+    assert.deepEqual(await (await client.get(files + '/' + first + '/download')).body(), images[0])
+    console.log('protected', state, other.id)
+  }
   const release = provider.holdRequests()
   const secondImage = provider.holdSecondImage()
   await consumer.getByRole('button', { name: '预检运行', exact: true }).click()
@@ -186,6 +207,7 @@ try {
     assert.equal(active.state, 'running')
     assert.equal((await get(files + '/' + first)).usage_count, 4)
     console.log('active input', active.task_id)
+    await checkBusy(active.state)
     const task = '/api/v1/film/tasks/' + active.task_id + '/result'
     assert.equal((await client.get(task, { headers })).status(), 404)
     assert.deepEqual((await data(await client.get(files + '/' + first, { headers }))).task_locations, [])
@@ -205,6 +227,9 @@ try {
     assert.equal(saving.outputs.length, 1)
     const pending = saving.outputs[0].file_id
     console.log('saving', pending)
+    await checkBusy(saving.stage)
+    const unjoin = files + '/' + pending + '/projects/' + id + '?request_id=' + randomUUID()
+    assert.equal((await page.request.delete(backend + unjoin)).status(), 409)
     assert.equal((await taskRows(pending))[0].state, 'pending')
     assert.equal((await client.delete(files + '/' + pending)).status(), 409)
     assert.deepEqual(await (await client.get(files + '/' + pending + '/download')).body(), images[0])
@@ -236,6 +261,7 @@ try {
       const queued = (await taskRows(first)).find(row => row.state === 'queued')
       assert.equal(queued.role, 'input')
       assert.equal((await client.delete(files + '/' + first)).status(), 409)
+      await checkBusy(queued.state)
       console.log('queued', queued.task_id)
       for (let i = 0; calls.length < 4 && i < 100; i++) await page.waitForTimeout(150)
       assert.equal(calls.length, 4)
