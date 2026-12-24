@@ -41,6 +41,11 @@ try {
   const roles = studio + '/entities/character'
   const newRole = (name, project_id = project.id) => send(roles, { id: crypto.randomUUID(), project_id, name })
   const target = await newRole('叶青')
+  const actor = await send(studio + '/entities/actor', {
+    id: crypto.randomUUID(), project_id: project.id, name: '周宁',
+  })
+  const targetUrl = roles + '/' + target.id
+  await send(targetUrl + '/default-actor', { actor_id: actor.id }, 'PUT')
   const path = role => roles + '/' + role.id + '/looks/borrowed'
   const file = saved.images.find(i => i.id === d).file_id
   const body = { source_character_id: role.id, look_id: saved.id, image_id: d, file_id: file, purpose: '袖口细节' }
@@ -64,6 +69,9 @@ try {
   await send(base + '/images/' + b + '/selection/primary', undefined, 'PUT')
   await send(base + '/uploads', { images: [front(await upload(files[4]))] })
   assert.deepEqual(await send(path(target)), [{ ...reference, look_name: '旧工装' }])
+  assert.equal((await send(targetUrl)).default_actor_id, actor.id)
+  assert.equal((await send(targetUrl)).project_id, project.id)
+  assert.equal((await page.request.patch(targetUrl + '/looks/' + saved.id, { data: { name: '冒用' } })).status(), 404)
   const member = base + '/images/' + d
   assert.equal((await page.request.delete(member)).status(), 409)
   const fileUrl = studio + '/files/' + file
@@ -85,8 +93,8 @@ try {
   }
   const button = await enter(page)
   await button('借用定妆图片').click({ timeout: 4000 })
-  await button('林渡').last().click()
-  await button('旧工装 · 侧面').click()
+  await page.getByRole('dialog').getByRole('button', { name: '林渡', exact: true }).click()
+  await page.getByRole('button', { name: /^旧工装 · 侧面 #/ }).click()
   await page.getByLabel('借用用途').fill('袖口细节')
   await button('确认借用').click()
   await button('解除借用').waitFor()
@@ -102,6 +110,7 @@ try {
   assert.equal((await page.request.delete(path(third) + '/' + d)).status(), 200)
   assert.equal((await page.request.delete(member)).status(), 200)
   assert.deepEqual(await (await page.request.get(fileUrl + '/download')).body(), files[3].buffer)
+  assert.equal((await send(targetUrl)).default_actor_id, actor.id)
   console.log({ project: project.id, reference })
 } finally {
   await cleanup()
