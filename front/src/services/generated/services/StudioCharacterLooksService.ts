@@ -1,0 +1,60 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { ApiResponse_CharacterLookRead_ } from '../models/ApiResponse_CharacterLookRead_';
+import type { ApiResponse_list_CharacterLookRead__ } from '../models/ApiResponse_list_CharacterLookRead__';
+import type { Body_create_character_look } from '../models/Body_create_character_look';
+import type { CancelablePromise } from '../core/CancelablePromise';
+import { OpenAPI } from '../core/OpenAPI';
+import { request as __request } from '../core/request';
+export class StudioCharacterLooksService {
+    /**
+     * Read Looks
+     * 列出当前角色的定妆照和有效图片。
+     * @returns ApiResponse_list_CharacterLookRead__ Successful Response
+     * @throws ApiError
+     */
+    public static listCharacterLooks({
+        characterId,
+    }: {
+        characterId: string,
+    }): CancelablePromise<ApiResponse_list_CharacterLookRead__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/entities/character/{character_id}/looks',
+            path: {
+                'character_id': characterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Upload Look
+     * 以一张上传图建立定妆照，同次重试须保持原内容。
+     * @returns ApiResponse_CharacterLookRead_ Successful Response
+     * @throws ApiError
+     */
+    public static createCharacterLook({
+        characterId,
+        formData,
+    }: {
+        characterId: string,
+        formData: Body_create_character_look,
+    }): CancelablePromise<ApiResponse_CharacterLookRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks',
+            path: {
+                'character_id': characterId,
+            },
+            formData: formData,
+            mediaType: 'multipart/form-data',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+}

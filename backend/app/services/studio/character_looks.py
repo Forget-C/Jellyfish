@@ -1,0 +1,81 @@
+"""定妆照和首张有效图片作为一个事务发布。"""
+from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
+
+from anyio import to_thread
+
+from fastapi import HTTPException, UploadFile
+from sqlalchemy import select
+from starlette.datastructures import Headers
+
+from app.core.tenant_access import TenantAsyncSession
+from app.models.character_looks import CharacterLook, CharacterLookImage
+from app.models.studio import Character, FileItem
+from app.models.types import AssetViewAngle
+from app.schemas.studio.character_looks import CharacterLookRead, LookImageRead
+from app.services.studio.asset_access import require_asset_scope
+from app.services.studio.files import upload_file
+from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
+
+
+async def _character(db: TenantAsyncSession, character_id: str, *, write: bool) -> Character:
+    role = await db.get(Character, character_id, with_for_update=write, populate_existing=write)
+    if role is None or role.id != character_id:
+        raise HTTPException(404, "角色不存在")
+    await require_asset_scope(db, role.project_id, "update" if write else "read")
+    return role
+
+
+async def list_looks(db: TenantAsyncSession, character_id: str) -> list[CharacterLookRead]:
+    """沿角色父链核权，档案成员始终不参与套内选择。"""
+    await _character(db, character_id, write=False)
+    rows = await db.execute(select(CharacterLook, CharacterLookImage)
+        .join(CharacterLookImage, CharacterLookImage.look_id == CharacterLook.id)
+        .join(FileItem, FileItem.id == CharacterLookImage.file_id)
+        .where(CharacterLook.character_id == character_id, FileItem.type == "image",
+               FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None))
+        .order_by(CharacterLook.id, CharacterLookImage.id))
+    result = {}
+    for look, image in rows:
+        if look.id not in result:
+            result[look.id] = CharacterLookRead(id=look.id, character_id=character_id, name=look.name, images=[])
+        result[look.id].images.append(LookImageRead.model_validate(image))
+    return list(result.values())
+
+
+async def create_look(db: TenantAsyncSession, character_id: str, request_id: str, name: str,
+                      angle: AssetViewAngle, file: UploadFile) -> CharacterLookRead:
+    """锁住角色后写入所属套别、首图和使用记录。"""
+    name = name.strip()
+    if not name:
+        raise HTTPException(422, "请输入套名")
+    await _character(db, character_id, write=False)
+    data = await file.read(MAX_IMAGE_BYTES + 1)
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(413, "图片不能超过 20 MB")
+    suffix, media_type = await to_thread.run_sync(image_format, data)
+    fingerprint = sha256(f"{name}\0{angle.value}\0".encode() + data).hexdigest()
+    role = await _character(db, character_id, write=True)
+    existing = await db.scalar(select(CharacterLook).where(
+        CharacterLook.character_id == role.id, CharacterLook.request_id == request_id))
+    if existing:
+        if existing.fingerprint == fingerprint:
+            for saved in await list_looks(db, role.id):
+                if saved.id == existing.id:
+                    return saved
+        raise HTTPException(409, "建套请求内容已变更或原套已不可用，请重新核对")
+    await file.seek(0)
+    file.filename = f"{Path(file.filename or name).stem}.{suffix}"
+    file = UploadFile(file.file, filename=file.filename, size=len(data), headers=Headers({"content-type": media_type}))
+    look = CharacterLook(id=str(uuid4()), character_id=role.id, name=name, request_id=request_id, fingerprint=fingerprint)
+    db.add(look)
+    await db.flush()
+    image_id = str(uuid4())
+    item = await upload_file(db, file=file, project_id=role.project_id,
+                             usage_kind="character_look", source_ref=image_id)
+    image = CharacterLookImage(id=image_id, look_id=look.id, file_id=item.id, view_angle=angle.value,
+                               source="upload", is_primary=True, is_view_default=True)
+    db.add(image)
+    await db.flush()
+    return CharacterLookRead(id=look.id, character_id=role.id, name=name, images=[LookImageRead.model_validate(image)])

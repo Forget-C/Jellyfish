@@ -9,6 +9,7 @@ from app.api.v1.routes.studio import (
     text_trials,
     generation_canvases,
     directing,
+    character_looks,
     entities,
     experiment_sessions,
     files,
@@ -43,6 +44,7 @@ router.include_router(chapters.router, prefix="/chapters", tags=["studio/chapter
 
 router.include_router(project_assets.router, prefix="/project-assets", tags=["studio/project-assets"])
 
+router.include_router(character_looks.router, prefix="/entities", tags=["studio/character-looks"])
 router.include_router(entities.router, prefix="/entities", tags=["studio/entities"])
 router.include_router(prompts.router, prefix="/prompts", tags=["studio/prompts"])
 router.include_router(experiment_sessions.router, prefix="/experiment-sessions", tags=["studio/experiment-sessions"])

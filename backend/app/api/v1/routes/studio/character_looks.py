@@ -1,0 +1,31 @@
+"""项目角色定妆照。"""
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Form, UploadFile
+
+from app.api.tenant import get_tenant_db
+from app.core.tenant_access import TenantAsyncSession
+from app.models.types import AssetViewAngle
+from app.schemas.common import ApiResponse, success_response
+from app.schemas.studio.character_looks import CharacterLookRead
+from app.services.studio.character_looks import create_look, list_looks
+
+router = APIRouter(prefix="/character/{character_id}/looks")
+
+
+@router.get("", operation_id="list_character_looks")
+async def read_looks(
+    character_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[CharacterLookRead]]:
+    """列出当前角色的定妆照和有效图片。"""
+    return success_response(await list_looks(db, character_id))
+
+
+@router.post("", operation_id="create_character_look")
+async def upload_look(
+    character_id: str, file: UploadFile, request_id: UUID = Form(),
+    name: str = Form(min_length=1, max_length=255), view_angle: AssetViewAngle = Form(),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """以一张上传图建立定妆照，同次重试须保持原内容。"""
+    return success_response(await create_look(db, character_id, str(request_id), name, view_angle, file))
