@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { Alert, Button, Image, Input, Modal, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { StudioCharacterLooksService, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead } from '../../../../services/generated'
@@ -7,6 +7,7 @@ import { DefaultActor } from './DefaultActor'
 import { buildFileDownloadUrl } from '../utils'
 
 import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
+import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
 import { LookUploadForm } from './LookUploadForm'
 
 const notes = [
@@ -15,14 +16,19 @@ const notes = [
 ] as const
 
 /** 定妆照单独提交，上传中的文件不进入正式套别。 */
-export function CharacterLooks({ projectId, characterId, characterName, views }: {
+export function CharacterLooks({ projectId, characterId, characterName, views, open, onClose, onState, saveRef }: {
+  open: boolean
+  onClose: () => void
+  onState: (state: { dirty: boolean; busy: boolean }) => void
+  saveRef: Ref<() => Promise<boolean>>
   projectId?: string
   characterId: string
   characterName?: string
   views: ReadonlyArray<readonly [AssetViewAngle, string]>
 }) {
   const t = useUiText()
-  const [open, setOpen] = useState(false)
+  const [uploadDirty, setUploadDirty] = useState(false)
+  const submitUpload = useRef<() => Promise<boolean>>(null)
   const [looks, setLooks] = useState<CharacterLookRead[]>()
   const [error, setError] = useState('')
   const [selectedId, setSelectedId] = useState('')
@@ -48,12 +54,16 @@ export function CharacterLooks({ projectId, characterId, characterName, views }:
       if (value !== selected[field]) requestBody[field] = value
     }
   }
-  const dirty = Object.keys(requestBody).length > 0
+  const dirty = upload ? uploadDirty : Object.keys(requestBody).length > 0
+  useEffect(() => {
+    onState({ dirty, busy: saving })
+  }, [onState, dirty, saving])
   const leave = (id?: string) => {
     setPending(undefined)
     setError('')
     if (id) setSelectedId(id)
     setDraft(undefined)
+    setUploadDirty(false)
     setUpload(undefined)
   }
   const requestLeave = (id?: string) => {
@@ -61,7 +71,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views }:
     if (dirty) setPending({ id })
     else if (draft || upload || id) leave(id)
     else {
-      setOpen(false)
+      onClose()
       setLooks(undefined)
       setError('')
     }
@@ -87,8 +97,10 @@ export function CharacterLooks({ projectId, characterId, characterName, views }:
       setSaving(false)
     }
   }
+  const save = async () => upload ? await submitUpload.current?.() ?? false : update()
+  useImperativeHandle(saveRef, () => save)
+  useWorkspaceDraft({ name: t('定妆照'), dirty, busy: saving, save, discard: () => leave() })
   return <>
-    <Button onClick={() => setOpen(true)}>{t('定妆照')}</Button>
     <Modal title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={() => requestLeave()}
       maskClosable={!upload && !draft} closable={!saving} keyboard={!saving}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
@@ -125,9 +137,10 @@ export function CharacterLooks({ projectId, characterId, characterName, views }:
             disabled={saving} onChange={e => setDraft({ ...draft, [field]: e.target.value })} />
         </label>)}
       </Space> : upload ? <LookUploadForm characterId={characterId} views={views} target={upload.target}
-        formId={upload.id} saving={saving} setSaving={setSaving} onSaved={data => {
+        key={upload.id} formId={upload.id} saveRef={submitUpload} onDirty={setUploadDirty} saving={saving} setSaving={setSaving} onSaved={data => {
           setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
           setSelectedId(data.id)
+          setUploadDirty(false)
           setUpload(undefined)
         }} /> : !looks ? !error && <Spin /> : !selected ? t('暂无定妆照') :
         <section className="mb-3">
@@ -160,6 +173,6 @@ export function CharacterLooks({ projectId, characterId, characterName, views }:
     </Modal>
     <AssetDetailLeaveGuard navigationManaged dirty={dirty} busy={saving} detecting={false}
       canCancelDetection={false} cancellingDetection={false} partialSave={false} cancelDetection={async () => false}
-      closeRequested={!!pending} onContinue={() => setPending(undefined)} onClose={() => leave(pending?.id)} save={update} />
+      closeRequested={!!pending} onContinue={() => setPending(undefined)} onClose={() => leave(pending?.id)} save={save} />
   </>
 }

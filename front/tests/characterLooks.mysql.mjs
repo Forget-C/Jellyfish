@@ -67,6 +67,7 @@ try {
   await button('保存定妆照').click()
   await page.getByText('请上传定妆照图片').waitFor()
   await button('取消新建').click()
+  await button('放弃修改并离开').click()
   assert.deepEqual(await send(url), [saved])
   await button('新建定妆照').click()
   await name.fill('晚宴')
