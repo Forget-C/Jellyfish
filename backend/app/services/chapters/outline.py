@@ -230,12 +230,31 @@ def update_scope(previous):
     return {}
 
 
+def group_proposals(outline):
+    """新旧稿共同引用同一处事件或关系时，连通的变动范围必须一起核对。"""
+    rows = [outline, *outline.get('items', [])]
+    groups = []
+    for index, row in enumerate(rows):
+        if not (proposal := row.get('proposal')):
+            continue
+        sources = {(item['start'], item['excerpt']) for side in (row, proposal)
+                   for key in ('events', 'relations') for item in side.get(key, [])}
+        members = [index]
+        for previous, positions in groups.copy():
+            if previous & sources:
+                groups.remove((previous, positions))
+                sources.update(previous)
+                members.extend(positions)
+        groups.append((sources, members))
+    for _, positions in groups:
+        for index in positions:
+            rows[index]['proposal_group'] = sorted(positions)
+
+
 def preserve_wording(previous, replacements, scope):
     """按已冻结的顺序逐项核对。人工文字失去依据后，建议与旧文并列供核对。"""
     def replace(row, proposal):
-        if row.get('manual'):
-            return dict(row, proposal=proposal)
-        return dict(proposal, previous_text=row.get('text', row.get('summary')))
+        return dict(row, proposal=proposal)
 
     if not scope:
         if any(row.get('manual') for row in [previous, *previous.get('items', [])]):
@@ -254,6 +273,7 @@ def preserve_wording(previous, replacements, scope):
     result = replace(previous, replacements) if scope['update']['summary'] else dict(previous)
     if items:
         result['items'] = items
+    group_proposals(result)
     return result
 
 

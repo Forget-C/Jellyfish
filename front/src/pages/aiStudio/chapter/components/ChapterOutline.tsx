@@ -4,6 +4,7 @@ import { Button, Input } from 'antd'
 import type { SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { evidenceButtonStyle } from './ChapterStoryFacts'
+import { OutlineComparison } from './OutlineComparison'
 import type { AutomaticReading } from './ReferenceReader'
 
 /** 展开一项时只读当次所引事实，原文定位复用编辑器的选区恢复。 */
@@ -52,6 +53,8 @@ export function ChapterOutline({ reading, identities, locate, draft, disabled, o
   const status = (row: Pick<typeof outline, 'needs_review' | 'proposal' | 'previous_text'>) => row.needs_review
     ? <div role="status">{uiText('依据已变化，待核对')}
       {row.proposal && <p>{uiText('更新建议')} · {row.proposal.summary ?? row.proposal.text}</p>}
+      {row.proposal?.events?.map((event, i) => <span key={i}>{source(event, event.excerpt)}</span>)}
+      {relations(row.proposal?.relations)}
     </div>
     : row.previous_text
       ? <p>{uiText('更新前，待核对')} · {row.previous_text}</p>
@@ -76,5 +79,6 @@ export function ChapterOutline({ reading, identities, locate, draft, disabled, o
       {status(item)}
       {!item.needs_review && <>{events(item.events)}{relations(item.relations)}</>}
     </div>)}
+    <OutlineComparison key={JSON.stringify(outline)} outline={outline} disabled={disabled} onEdit={onEdit} />
   </section>
 }
