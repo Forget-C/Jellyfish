@@ -10,6 +10,15 @@ from app.services.studio.file_usages import upsert_file_usage
 from app.services.studio.files import require_available_file
 
 
+async def register_processed_media(db, *, file_id, project_id, canvas_id, card_id):
+    """保留画布来源，项目内独立保存的处理成果在删除来源画布后仍可重选。"""
+    await upsert_file_usage(db, file_id=file_id, project_id=project_id, chapter_id=None,
+                            usage_kind='generation_upload', source_ref=f'{canvas_id}:media:{card_id}')
+    if project_id:
+        await upsert_file_usage(db, file_id=file_id, project_id=project_id, chapter_id=None,
+                                usage_kind='generated')
+
+
 @dataclass(frozen=True)
 class SavedMediaReference:
     """每个持久引用位置独立保留文件、保护位置和原有文件诊断信息。"""
