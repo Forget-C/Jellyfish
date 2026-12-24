@@ -8,6 +8,7 @@ const identities = ['林渡', '工程师', '眼镜', '阿旧'].map((name, i) => 
 }))
 const events = [{
   start: 0, excerpt: raw, action: '递给', nature: '实际发生', layer: '现实', story_time: '待定', audience: '可见',
+  transfer: { giver: 0, item: 7, recipient: 11 }, outcome: { start: 9, excerpt: '递给阿旧' },
   participants: identities.map(({ name }, identity_id) => ({
     start: raw.indexOf(name), excerpt: name, identity_id, role: ['递交者', '仅关联', '被递交物', '接收方'][identity_id],
   })),
@@ -48,6 +49,7 @@ try {
   const first = await analyze('分析剧情事实')
   assert.ok(first.stages[0].questions.some(q => q.need === '归属限定'), JSON.stringify(first.stages))
   assert.deepEqual((await read()).relations ?? [], [])
+  assert.deepEqual(first.events[0].transfer, { ended: people[0].id, started: people[3].id, item: people[2].id })
   await button('待核对').click()
   const gap = page.getByRole('region', { name: '当前疑问' }).locator('summary').filter({ hasText: '工程师的眼镜 · 归属限定' })
   await gap.click({ timeout: 5000 })
