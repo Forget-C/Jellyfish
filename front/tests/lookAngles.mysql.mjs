@@ -114,5 +114,40 @@ try {
     await new Promise(resolve => setTimeout(resolve, 200))
   }
   assert.equal((await request(controls)).media_calls.length, 5)
+  // 只延迟浏览器收取回执，首角度已受理后通过公开接口停用模型提供方。
+  await button('生成新套').click()
+  await page.getByLabel('新套名称').fill('局部受理')
+  await button('保存并配置生成').click()
+  await angles.getByText('侧面').click()
+  const currentLook = async () => (await send(entity + '/looks?include_pending=true')).find(row => row.name === '局部受理')
+  const endpoint = origin + new URL(studio).pathname + entity + '/looks/' + (await currentLook()).id + '/tasks'
+  const { provider_id } = await request(api + '/api/v1/llm/models/story-image-model')
+  const provider = api + '/api/v1/llm/providers/' + provider_id
+  const network = await page.context().newCDPSession(page)
+  await network.send('Network.enable')
+  await network.send('Network.emulateNetworkConditionsByRule', { offline: false, matchedNetworkConditions: [
+    { urlPattern: endpoint, latency: 3500, downloadThroughput: -1, uploadThroughput: -1 },
+  ] })
+  const begin = submissions.length
+  await button('生成').last().click()
+  for (let n = 0; n < 80 && !(await currentLook()).tasks.length; n++) {
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  assert.equal((await currentLook()).tasks.length, 1)
+  await request(provider, { status: 'disabled' }, 'PATCH')
+  await page.getByText(/设定已保存，生成提交失败/).first().waitFor({ timeout: 16000 })
+  await network.detach()
+  const accepted = submissions[begin].view_angle
+  const rejected = submissions[begin + 1].view_angle
+  assert.notEqual(accepted, rejected)
+  const checkbox = angles.getByRole('checkbox', { name: accepted === 'FRONT' ? '正面' : '侧面' })
+  assert.ok(await checkbox.isDisabled())
+  assert.ok(!await checkbox.isChecked())
+  await request(provider, { status: 'active' }, 'PATCH')
+  const retry = page.waitForResponse(response => response.url() === endpoint)
+  await button('生成').last().click()
+  assert.ok((await retry).ok())
+  assert.deepEqual(submissions.slice(begin).map(item => item.view_angle), [accepted, rejected, rejected])
+  assert.equal((await currentLook()).tasks.length, 2)
   console.log({ project_id, role: role.id, look: after.id, submissions, tasks: final.tasks })
 } finally { await cleanup() }
