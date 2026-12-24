@@ -130,6 +130,7 @@ class FileDetailRead(FileRead):
     fixed_locations: list[FileFixedLocation] = Field(default_factory=list)
     unverified_directing_usages: list[int] = Field(default_factory=list, description="未核实的制作登记 ID，保留既有保护")
     asset_locations: list[FileAssetLocation] = Field(default_factory=list)
+    visible_usage_count: int = Field(0, description="仅计有权查看的实际位置和用途，不含归属及历史")
     usage_count: int | None = Field(None, description="已核清的实际使用处数，未知或受限时为空")
     usages: list[FileUsageRead] = Field(default_factory=list)
     width: int | None = None
