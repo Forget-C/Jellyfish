@@ -152,3 +152,10 @@ class FilePositions(BaseModel):
     projects: list[FilePosition]
     chapters: list[FilePosition]
     canvases: list[FilePosition]
+
+
+class FileProjectResult(BaseModel):
+    """已提交的原始操作结果与核实时的当前归属。"""
+
+    changed: bool
+    present: bool

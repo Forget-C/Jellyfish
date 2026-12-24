@@ -61,3 +61,19 @@ class FileUsage(Base, TimestampMixin):
 
 
 __all__ = ["FileUsage"]
+
+
+class FileProjectReceipt(Base):
+    """独立保留已提交的意图，移除归属或删除项目不能释放旧请求号。"""
+
+    __tablename__ = "file_project_receipts"
+    __table_args__ = (UniqueConstraint("tenant_id", "request_id", name="uq_file_project_request"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64))
+    request_id: Mapped[str] = mapped_column(String(64))
+    initiator_user_id: Mapped[str] = mapped_column(String(64))
+    file_id: Mapped[str] = mapped_column(String(64))
+    project_id: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(64))
+    changed: Mapped[bool]

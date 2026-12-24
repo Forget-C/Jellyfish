@@ -228,7 +228,7 @@ async def flush_request(db: AsyncSession, request, conflict: Exception) -> None:
     except IntegrityError as error:
         detail = str(error.orig)
         table = request.__tablename__
-        if ("uq_chapter_save_request" in detail or "uq_directing_request" in detail
+        if ("uq_file_project_request" in detail or "uq_chapter_save_request" in detail or "uq_directing_request" in detail
                 or f"UNIQUE constraint failed: {table}.tenant_id, {table}.request_id" in detail):
             raise conflict from error
         raise

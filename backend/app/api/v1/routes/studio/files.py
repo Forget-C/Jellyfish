@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import cast
+from typing import Literal, cast
 from urllib.parse import quote
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
@@ -18,9 +19,11 @@ from app.api.tenant import get_tenant_db
 from app.models.types import FileType
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate
-from app.schemas.studio.files import FilePositions
+from app.schemas.studio.files import FilePositions, FileProjectResult
 from app.services.studio.file_access import require_file_project
-from app.services.studio.file_join import check_file_join, file_join_targets, join_file_project, remove_file_project
+from app.services.studio.file_join import file_join_targets, join_file_project, remove_file_project
+from app.services.studio.file_receipts import file_project_result
+from app.services.studio.file_legacy import confirm_legacy_usage, release_retention
 from app.services.studio.file_locations import file_usage_detail
 from app.services.studio.file_positions import file_positions, position_file_ids
 from app.services.studio.files import build_file_service
@@ -219,6 +222,7 @@ async def get_file_detail(
 async def update_file_meta(
     file_id: str,
     body: FileUpdate,
+    request_id: UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[FileRead]:
     changes = cast(FilePatch, body.model_dump(exclude_unset=True, exclude={"usage"}))
@@ -227,8 +231,8 @@ async def update_file_meta(
     usage = FileUsageUpdate(**body.usage.model_dump()) if body.usage is not None else None
     if usage:
         _reject_system_origin(usage.usage_kind, usage.source_ref)
-        await require_file_project(db, usage.project_id, "create", usage.chapter_id)
-        await check_file_join(db, file_id, usage.project_id)
+        if not await confirm_legacy_usage(db, file_id, usage, changes, request_id):
+            changes, usage = {}, None
     try:
         view = await build_file_service(db).update_file(file_id, changes, usage=usage)
     except FileNotFound as error:
@@ -263,12 +267,12 @@ async def delete_file_api(
     operation_id="release_upload_retention", summary="显式清理画布上传保留关系",
 )
 async def release_upload_retention_api(
-    file_id: str, project_id: str = Query(...), db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    file_id: str, project_id: str = Query(...), request_id: UUID | None = None,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     """仅清理指定项目的上传保留。本项目仍有实际使用时拒绝，保留原件及其他项目的用途。"""
-    await require_file_project(db, project_id, "delete")
     try:
-        await build_file_service(db).release_upload_retention(file_id, project_id)
+        await release_retention(db, file_id, project_id, request_id)
     except FileNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except FileDeleted as error:
@@ -279,12 +283,12 @@ async def release_upload_retention_api(
 
 
 @router.put("/{file_id}/projects/{project_id}", response_model=ApiResponse[bool],
-            operation_id="join_file_project", summary="共用原件，新增归属返回 true，已有归属返回 false")
+            operation_id="join_file_project", summary="加入项目，重放返回原请求是否新增归属，当前归属请查回执")
 async def join_file_project_api(
-    file_id: str, project_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    file_id: str, project_id: str, request_id: UUID, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[bool]:
     """仅加入目标项目，不复制原件或原项目业务记录。"""
-    return success_response(await join_file_project(db, file_id, project_id))
+    return success_response(await join_file_project(db, file_id, project_id, str(request_id)))
 
 
 @router.get("/{file_id}/projects", response_model=ApiResponse[dict[str, str]],
@@ -300,10 +304,20 @@ async def file_join_targets_api(
                operation_id="remove_file_project", summary="仅移除指定项目的文件归属，保留原件",
                responses={409: {"description": "本项目仍有使用或保护尚未核清"}})
 async def remove_file_project_api(
-    file_id: str, project_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    file_id: str, project_id: str, request_id: UUID, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     try:
-        await remove_file_project(db, file_id, project_id)
+        await remove_file_project(db, file_id, project_id, str(request_id))
     except FileConflict as error:
         raise HTTPException(409, str(error)) from error
     return empty_response()
+
+
+@router.get("/{file_id}/projects/{project_id}", response_model=ApiResponse[FileProjectResult],
+            operation_id="file_project_result", summary="核实本人归属请求的原始结果和当前归属")
+async def file_project_result_api(
+    file_id: str, project_id: str, request_id: UUID, action: Literal["join", "remove"],
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[FileProjectResult]:
+    result = await file_project_result(db, file_id, project_id, str(request_id), action)
+    return success_response(FileProjectResult(**result))

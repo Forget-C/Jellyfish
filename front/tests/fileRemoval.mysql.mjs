@@ -62,7 +62,7 @@ try {
   const path = files + '/' + image.id
   await grant('read', 'none')
   const remove = path + '/projects/' + a
-  assert.equal((await member.delete(remove)).status(), 403)
+  assert.equal((await member.delete(remove + '?request_id=' + randomUUID())).status(), 403)
   await grant('operate', 'none')
   await removeLast(image)
   assert.deepEqual((await data(await admin.get(path))).projects, {})
@@ -72,7 +72,7 @@ try {
     file: { name: run + '-personal.png', mimeType: 'image/png', buffer },
   } }))
   const own = files + '/' + personal.id
-  await data(await member.put(own + '/projects/' + a))
+  await data(await member.put(own + '/projects/' + a + '?request_id=' + randomUUID()))
   await removeLast(personal)
   assert.deepEqual((await data(await member.get(own))).projects, {})
   assert.deepEqual(await (await member.get(own + '/download')).body(), buffer)
@@ -84,21 +84,21 @@ try {
     project_id: a, file: uploadFile, usage_kind: 'generation_upload',
   } }))
   const canvasPath = files + '/' + canvas.id
-  await data(await admin.put(canvasPath + '/projects/' + b))
-  await data(await member.delete(canvasPath + '/projects/' + a))
+  await data(await admin.put(canvasPath + '/projects/' + b + '?request_id=' + randomUUID()))
+  await data(await member.delete(canvasPath + '/projects/' + a + '?request_id=' + randomUUID()))
   assert.deepEqual((await data(await admin.get(canvasPath))).projects, { [b]: b })
   assert.deepEqual(await (await admin.get(canvasPath + '/download')).body(), buffer)
 
   const unverified = await upload('unknown')
   const uncertain = files + '/' + unverified.id
   await data(await admin.patch(uncertain, { data: { usage: { project_id: a, usage_kind: 'directing_take', source_ref: run } } }))
-  assert.equal((await member.delete(uncertain + '/projects/' + a)).status(), 409)
-  await data(await admin.put(remove))
-  await data(await admin.put(path + '/projects/' + b))
+  assert.equal((await member.delete(uncertain + '/projects/' + a + '?request_id=' + randomUUID())).status(), 409)
+  await data(await admin.put(remove + '?request_id=' + randomUUID()))
+  await data(await admin.put(path + '/projects/' + b + '?request_id=' + randomUUID()))
   const scenes = studio + '/entities/scene'
   const references = [{ file_id: image.id, role: 'design' }]
   for (const id of [a, b]) await data(await admin.post(scenes, { data: { id, project_id: id, name: 'scene-' + id, references } }))
-  assert.equal((await member.delete(remove)).status(), 409)
+  assert.equal((await member.delete(remove + '?request_id=' + randomUUID())).status(), 409)
   const sizes = [[1920,1080], [1440,900], [1366,768], [1024,768], [1024,440],
     [390,844], [375,768], [767,800], [768,800], [683,384]]
   for (const locale of ['zh-CN', 'en-US']) for (const theme of ['mist', 'solid']) {

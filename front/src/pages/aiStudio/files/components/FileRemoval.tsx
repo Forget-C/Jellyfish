@@ -1,6 +1,7 @@
+import { useFileConfirmation } from './useFileConfirmation'
 import { useState } from 'react'
 import { Alert, Button, Space } from 'antd'
-import { ApiError, StudioFilesService, type FileDetailRead } from '../../../../services/generated'
+import { ApiError, type FileDetailRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 export function FileRemoval({ file, projectId: fixedProject, onRemoved }: {
@@ -8,8 +9,9 @@ export function FileRemoval({ file, projectId: fixedProject, onRemoved }: {
   projectId?: string
   onRemoved: () => void
 }) {
+  const confirm = useFileConfirmation(file.id, 'remove')
   const uiText = useUiText()
-  const [status, setStatus] = useState<'idle' | 'confirm' | 'saving' | 'blocked' | 'unknown'>('idle')
+  const [status, setStatus] = useState<'idle' | 'confirm' | 'saving' | 'blocked' | 'unknown' | 'reversed'>('idle')
   const [selected, setSelected] = useState('')
   const targets = file.removal_project_ids ?? []
   if (!targets.length || (fixedProject && !targets.includes(fixedProject))) return null
@@ -21,8 +23,10 @@ export function FileRemoval({ file, projectId: fixedProject, onRemoved }: {
     if (saving || !targets.includes(projectId)) return
     setStatus('saving')
     try {
-      await StudioFilesService.removeFileProject({ fileId: file.id, projectId })
-      onRemoved()
+      const result = await confirm(projectId)
+      if (!result) setStatus('unknown')
+      else if (result.present) setStatus('reversed')
+      else onRemoved()
     } catch (error) {
       setStatus(error instanceof ApiError && error.status === 409 ? 'blocked' : 'unknown')
     }
@@ -40,6 +44,7 @@ export function FileRemoval({ file, projectId: fixedProject, onRemoved }: {
       <p>{file.name} · #{file.id}</p>
       <p>{uiText("保留原件和其他项目的使用。移除后，你可能失去对原件的访问权限。")}</p>
       {status === 'blocked' && <Alert type="warning" message={uiText("本项目仍有使用或保护尚未核清。请查看使用位置，处理后重试。")} />}
+      {status === 'reversed' && <Alert type="warning" message={uiText("原请求已移除归属，当前已重新加入。")} />}
       {status === 'unknown' && <Alert type="error" message={uiText("未能确认移除结果，请重新打开文件核对归属和权限。")} />}
     </>}
     <Space wrap>

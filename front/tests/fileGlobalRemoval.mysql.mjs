@@ -35,7 +35,7 @@ try {
   const image = await upload('shared')
   console.log(run, image.id)
   const path = files + '/' + image.id
-  await data(await admin.put(path + '/projects/' + b))
+  await data(await admin.put(path + '/projects/' + b + '?request_id=' + randomUUID()))
   await grant('operate', 'operate')
   const page = await browser.newPage({ locale: 'zh-CN', extraHTTPHeaders: headers })
   page.setDefaultTimeout(12000)
@@ -80,7 +80,7 @@ try {
   }
   await checkRetained(false)
   const remove = path + '/projects/' + a
-  await data(await admin.put(remove))
+  await data(await admin.put(remove + '?request_id=' + randomUUID()))
   const scenes = studio + '/entities/scene'
   const references = [{ file_id: image.id, role: 'design' }]
   for (const id of [a, b]) await data(await admin.post(scenes, { data: { id, project_id: id, name: 'scene-' + id, references } }))
@@ -89,7 +89,7 @@ try {
   await preview.click()
   await dialog.getByText(new RegExp('scene-' + a)).waitFor()
   assert.equal(await start.count(), 0)
-  assert.equal((await member.delete(remove)).status(), 403)
+  assert.equal((await member.delete(remove + '?request_id=' + randomUUID())).status(), 403)
   await grant('operate', 'none')
   await page.reload()
   await preview.click()

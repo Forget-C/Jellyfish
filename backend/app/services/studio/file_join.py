@@ -12,6 +12,7 @@ from app.models.task import Task, TaskInput, TaskOutput
 from app.models.generation_canvas import GenerationCanvas
 from app.services.generation_canvas.file_usage import current_file_usage
 from app.models.studio import FileItem, FileUsage, Project
+from app.services.studio.file_receipts import file_confirmation, save_confirmation
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.studio.files import build_file_service
 from app.services.studio.project_access import allows_project, require_project
@@ -61,16 +62,21 @@ async def check_file_join(db: TenantAsyncSession, file_id: str, project_id: str 
     return True
 
 
-async def join_file_project(db: TenantAsyncSession, file_id: str, project_id: str) -> bool:
+async def join_file_project(db: TenantAsyncSession, file_id: str, project_id: str, request_id: str) -> bool:
     """确认原件仍可用，仅登记无章节、无业务来源的项目归属。"""
+    receipt, replay = await file_confirmation(db, file_id, project_id, request_id, "join")
+    if replay:
+        return receipt.changed
     if not await check_file_join(db, file_id, project_id):
+        receipt.changed = False
+        await save_confirmation(db, receipt)
         return False
     try:
         await build_file_service(db).get_storage_info(file_id)
     except (StoredFileMissing, FileNotFound, FileDeleted) as error:
         raise HTTPException(404, "File not found") from error
     db.add(FileUsage(file_id=file_id, project_id=project_id, usage_kind="upload", source_ref=""))
-    await db.flush()
+    await save_confirmation(db, receipt)
     return True
 
 
@@ -81,9 +87,11 @@ async def file_join_targets(db: TenantAsyncSession, file_id: str) -> dict[str, s
     return {key: name for key, name in rows if await allows_project(db, key, "create")}
 
 
-async def remove_file_project(db: TenantAsyncSession, file_id: str, project_id: str) -> None:
+async def remove_file_project(db: TenantAsyncSession, file_id: str, project_id: str, request_id: str) -> None:
     """与加入按相同顺序锁定项目和原件，只解除该项目可核实的目录登记。"""
-    await require_project(db, project_id, "delete", lock=True)
+    receipt, replay = await file_confirmation(db, file_id, project_id, request_id, "remove")
+    if replay:
+        return
     metadata = SqlAlchemyFileMetadataRepository(db)
     record = await metadata.get(file_id, for_update=True)
     if not record or record.id != file_id or record.is_project_cover:
@@ -100,6 +108,7 @@ async def remove_file_project(db: TenantAsyncSession, file_id: str, project_id: 
     await metadata.require_unreferenced(record, project_id=project_id, ignored_usage_ids=ids)
     await _require_project_released(db, file_id, project_id)
     await metadata.remove_upload_retention(ids)
+    await save_confirmation(db, receipt)
 
 
 async def _require_project_released(db, file_id, project_id):

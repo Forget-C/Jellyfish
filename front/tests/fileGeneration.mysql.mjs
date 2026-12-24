@@ -74,7 +74,7 @@ try {
   assert.equal(retained.generation_task_id, null)
   assert.equal(retained.usages.filter(row => row.usage_kind === 'generated').length, 1)
   console.log('history', id, original.id)
-  assert.equal((await client.delete(files + '/' + original.id + '/projects/' + id)).status(), 409)
+  assert.equal((await client.delete(files + '/' + original.id + '/projects/' + id + '?request_id=' + randomUUID())).status(), 409)
   const next = await post(studio + '/chapters/' + chapter + '/canvases' + query + '&request_id=' + randomUUID())
   await page.goto(url.replace(canvas.id, next.id))
   await openCardList(page)
@@ -112,10 +112,10 @@ try {
   await post(studio + '/projects', { id: second, name: second, style: '真人都市' })
   const filePath = files + '/' + repeated.id
   const join = filePath + '/projects/' + second
-  assert.equal(await data(await client.put(join)), true)
+  assert.equal(await data(await client.put(join + '?request_id=' + randomUUID())), true)
   await nextPage.goto(web + '/files')
   await data(await client.delete(another.path + query + '&expected_revision=1'))
-  assert.equal(await data(await client.put(join)), false)
+  assert.equal(await data(await client.put(join + '?request_id=' + randomUUID())), false)
   await writeFile(grants + '.new', JSON.stringify({ default: { reader: { [second]: 'read' } } }))
   await rename(grants + '.new', grants)
   const headers = { 'X-Synth-User': 'reader' }
