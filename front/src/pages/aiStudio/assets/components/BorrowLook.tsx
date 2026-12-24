@@ -8,7 +8,7 @@ import { buildFileDownloadUrl } from '../utils'
 import { angleLabels } from './ResourceReferencePage'
 
 type Role = { id: string; name: string }
-export type BorrowDraft = { choice?: Omit<BorrowLookImage, 'purpose'>; purpose: string }
+export type BorrowDraft = { replacing?: BorrowedLookRead; choice?: Omit<BorrowLookImage, 'purpose'>; purpose: string }
 
 /** 项目角色按编号选择，支持分页查找。 */
 export function ProjectRolePicker({ projectId, characterId, placeholder, onSelect, disabled }: {
@@ -59,6 +59,10 @@ export function BorrowPicker({ characterId, projectId, draft, onChange, disabled
   }, [source])
   return <Space direction="vertical" className="w-full">
     {error && <Alert type="error" message={error} />}
+    {draft.replacing && <div className="break-all">
+      {t('替换借图')} · {draft.replacing.source_name} · {draft.replacing.look_name} · {draft.replacing.purpose}
+      <Image width={60} src={buildFileDownloadUrl(draft.replacing.file_id)} alt={draft.replacing.look_name} />
+    </div>}
     {!source ? <>
       <ProjectRolePicker projectId={projectId} characterId={characterId} placeholder={t('搜索来源角色')}
         onSelect={setSource} disabled={disabled} />
@@ -66,14 +70,14 @@ export function BorrowPicker({ characterId, projectId, draft, onChange, disabled
       <div className="break-all">{source.name} <Button disabled={disabled} onClick={() => {
         setSource(undefined)
         setLooks(undefined)
-        onChange({ purpose: draft.purpose })
+        onChange({ replacing: draft.replacing, purpose: draft.purpose })
       }}>{t('更换来源角色')}</Button></div>
       {!looks && !error && <Spin />}
       {looks?.length === 0 && t('暂无定妆照')}
       {looks?.flatMap(look => look.images.map((image, index) =>
         <div key={image.id} className="flex flex-wrap items-center gap-2">
           <Image width={80} src={buildFileDownloadUrl(image.file_id)} alt={look.name} />
-          <Button disabled={disabled} className="h-auto whitespace-normal break-all"
+          <Button disabled={disabled || draft.replacing?.image_id === image.id} className="h-auto whitespace-normal break-all"
             aria-label={look.name + ' · ' + t(angleLabels[image.view_angle] ?? image.view_angle) + ' #' + (index + 1)}
             aria-pressed={draft.choice?.image_id === image.id}
             type={draft.choice?.image_id === image.id ? 'primary' : 'default'}
@@ -87,8 +91,9 @@ export function BorrowPicker({ characterId, projectId, draft, onChange, disabled
   </Space>
 }
 
-/** 借图只能预览、解除，不进入套内编辑和生成操作。 */
-export function BorrowedImages({ characterId, disabled, setSaving }: {
+/** 借图只能预览、替换或解除，不进入套内编辑和生成操作。 */
+export function BorrowedImages({ characterId, disabled, setSaving, onReplace }: {
+  onReplace: (image: BorrowedLookRead) => void
   characterId: string; disabled: boolean; setSaving: (busy: boolean) => void
 }) {
   const t = useUiText()
@@ -115,6 +120,7 @@ export function BorrowedImages({ characterId, disabled, setSaving }: {
       <Image width={80} src={buildFileDownloadUrl(item.file_id)} alt={item.look_name} />
       <div><div>{item.source_name} · {item.look_name} · {t(angleLabels[item.view_angle] ?? item.view_angle)}</div>
         <div>{item.purpose}</div></div>
+      <Button disabled={disabled} onClick={() => onReplace(item)}>{t('替换借图')}</Button>
       <Popconfirm title={t('仅解除当前角色的借用，原图保留。')} okText={t('确认解除')} cancelText={t('取消')}
         disabled={disabled} onConfirm={() => release(item.image_id)}>
         <Button disabled={disabled}>{t('解除借用')}</Button>

@@ -8,7 +8,7 @@ from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
 from app.models.types import AssetViewAngle
 from app.schemas.task import TaskCreatedRead
-from app.schemas.studio.character_looks import CastingDifference, DeriveLook, GenerateLook, PrepareLook
+from app.schemas.studio.character_looks import CastingDifference, DeriveLook, GenerateLook, LookRemoval, PrepareLook
 from app.services.studio.look_generation import generation_looks, prepare_look, submit_look
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.character_looks import (
@@ -19,7 +19,7 @@ from app.services.studio.character_looks import (
 )
 from app.services.studio.look_borrowing import borrow_image, borrowed_images, release_image
 from app.services.studio.look_derivation import derive_look
-from app.services.studio.look_removal import remove_look_image
+from app.services.studio.look_removal import remove_look, remove_look_image
 from app.services.studio.look_uploads import append_uploads, confirm_uploads, stage_upload
 
 router = APIRouter(prefix="/character/{character_id}/looks")
@@ -49,6 +49,16 @@ async def borrow(
 ) -> ApiResponse[bool]:
     """为目标角色保存同项目图片引用。"""
     await borrow_image(db, character_id, body)
+    return success_response(True)
+
+
+@router.put("/borrowed/{image_id}", operation_id="replace_borrowed_look_image")
+async def replace_borrowed(
+    character_id: str, image_id: str, body: BorrowLookImage,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[bool]:
+    """用另一张明确图片替换当前角色的指定借用，失败时保留原引用。"""
+    await borrow_image(db, character_id, body, replace_id=image_id)
     return success_response(True)
 
 
@@ -171,3 +181,13 @@ async def retain_image(
 ) -> ApiResponse[CastingDifference]:
     """保留与当前选角不同的定妆照，不改变实际演员或原图。"""
     return success_response(await retain_look_image(db, character_id, look_id, image_id, choice.actor_id))
+
+
+@router.post("/{look_id}/remove", operation_id="remove_character_look")
+async def remove_set(
+    character_id: str, look_id: str, confirmed: LookRemoval,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[bool]:
+    """核对确认时的范围，移除整套并保留原件。"""
+    await remove_look(db, character_id, look_id, confirmed)
+    return success_response(True)

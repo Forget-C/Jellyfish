@@ -27,7 +27,8 @@ async def borrowed_images(db: TenantAsyncSession, character_id: str) -> list[Bor
     ) for use, image, look, source in rows]
 
 
-async def borrow_image(db: TenantAsyncSession, character_id: str, body: BorrowLookImage) -> None:
+async def borrow_image(db: TenantAsyncSession, character_id: str, body: BorrowLookImage,
+                       *, replace_id: str | None = None) -> None:
     """目标角色锁串行化重放，成员锁与移除互斥。"""
     target = await require_character(db, character_id, write=True)
     source = await require_character(db, body.source_character_id, write=False)
@@ -46,7 +47,15 @@ async def borrow_image(db: TenantAsyncSession, character_id: str, body: BorrowLo
     ).with_for_update()):
         raise HTTPException(409, "无法核实来源图片使用")
     saved = await db.get(BorrowedLookImage, (target.id, image.id), with_for_update=True)
-    if saved:
+    if replace_id is not None:
+        old = await db.get(BorrowedLookImage, (target.id, replace_id), with_for_update=True)
+        if old is None or old.image_id != replace_id:
+            raise HTTPException(409, "原借用已变化，请重新核对")
+        if saved:
+            raise HTTPException(409, "该角色已借用此图，请选择其他图片")
+        # 仅在新选择全部通过后，才在同一事务解除旧引用。
+        await db.delete(old)
+    elif saved:
         if (saved.file_id, saved.purpose) != (body.file_id, body.purpose):
             raise HTTPException(409, "该角色已借用此图，请先核对用途")
         return

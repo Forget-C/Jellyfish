@@ -16,10 +16,10 @@ export type CharacterLookRead = {
     costume?: (string | null);
     props?: (string | null);
     requirements?: (string | null);
-    derived_from?: (LookOrigin | null);
-    tasks?: Array<LookTaskRead>;
     id: string;
     character_id: string;
     name: string;
     images: Array<LookImageRead>;
+    derived_from?: (LookOrigin | null);
+    tasks?: Array<LookTaskRead>;
 };
