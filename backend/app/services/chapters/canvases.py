@@ -28,6 +28,17 @@ def delivered_chapter_canvases():
                    GenerationCanvas.document['fixed_source']['chapter_id'].as_string() == Chapter.id))
 
 
+async def delete_delivered_canvases(db: AsyncSession, chapter: Chapter) -> None:
+    """章节已持锁。按交付回执锁定本章画布，沿用画布占用保护和文件释放规则。"""
+    statement = delivered_chapter_canvases().where(
+        Chapter.id == chapter.id, Chapter.project_id == chapter.project_id,
+    ).order_by(GenerationCanvas.id).with_for_update()
+    store = CanvasStore(db, chapter.project_id)
+    for row in await db.execute(statement):
+        canvas = await store.get(row.id, lock=True)
+        await store.delete_record(canvas, expected_revision=canvas.revision)
+
+
 async def delivered_store(db: AsyncSession, project_id: str, chapter_id: str, canvas_id: str) -> CanvasStore:
     """只有当前章节已交付的画布才允许从列表管理。"""
     if not await db.scalar(delivered_chapter_canvases().where(
