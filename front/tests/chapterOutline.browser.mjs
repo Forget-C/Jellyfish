@@ -240,11 +240,12 @@ async function checkOutline(scenario) {
       const changed = await send(path, { raw_text: raw.replace('推门', '敲门') }, 'PATCH')
       assert.equal(changed.understanding.outline.summary, revised.summary)
       assert.ok(changed.understanding.outline.items[1].needs_review)
-      await page.reload()
-      await button(/匿名来访 · 编辑章节/).click()
-      assert.equal(await input.inputValue(), changed.raw_text)
-      await button('故事理解').click()
-      await page.getByText('依据已变化，待核对', { exact: true }).first().waitFor()
+      const fresh = await device()
+      await fresh.goto(url)
+      await fresh.getByRole('button', { name: /匿名来访 · 编辑章节/ }).click()
+      assert.equal(await fresh.getByRole('textbox', { name: '章节原文', exact: true }).inputValue(), changed.raw_text)
+      await fresh.getByRole('button', { name: '故事理解', exact: true }).click()
+      await fresh.getByText('依据已变化，待核对', { exact: true }).first().waitFor()
     }
     console.log(scenario, 'passed')
   } finally {

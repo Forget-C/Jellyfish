@@ -312,8 +312,13 @@ def test_outline_update():
         outline = read()['understanding']['outline']
         assert outline['items'][1]['needs_review']
         assert not outline['items'][0].get('needs_review')
-        replies.append((json.dumps(dict(classifications=[dict(excerpt=changed, category='剧情正文')])),'stop'))
+        replies.append((json.dumps(dict(classifications=[dict(excerpt=changed, category='剧情正文')])), 'stop'))
         assert analyze('classification')['status'] == 'succeeded'
+        before = read()
+        for invalid in ['', json.dumps(dict(items=[], assessments=[assessment]))]:
+            replies.append((invalid, 'stop'))
+            assert analyze('outline')['status'] == 'failed'
+            assert read() == before
         replies.append((json.dumps(dict(items=[dict(kind='未决线索', text='谁点的灯？', events=[1])],
                                        assessments=[assessment])), 'stop'))
         task = analyze('outline')
