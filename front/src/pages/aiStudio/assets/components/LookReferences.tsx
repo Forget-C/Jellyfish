@@ -1,0 +1,47 @@
+import { useState } from 'react'
+import { Button, Image, Modal, Space } from 'antd'
+import type { AssetPromptReference } from '../../../../services/generated'
+import { useUiText } from '../../../../uiText'
+import { buildFileDownloadUrl } from '../utils'
+import { ResourceReferencePage, useReferenceNames, angleLabels } from './ResourceReferencePage'
+import './assetGeneration.css'
+
+const labels = { subject: '参考主体', costume: '参考服装', prop: '参考道具' }
+type Purpose = keyof typeof labels
+
+/** 选择只应用到套别草稿，正式保存前允许继续核对或取消。 */
+export function LookReferences({ projectId, value = [], onChange, disabled, historicalNames }: {
+  historicalNames?: Record<string, string>
+  projectId?: string
+  value?: AssetPromptReference[]
+  onChange?: (references: AssetPromptReference[]) => void
+  disabled?: boolean
+}) {
+  const t = useUiText()
+  const [names] = useReferenceNames(value)
+  const [purpose, setPurpose] = useState<Purpose>()
+  return <>
+    {onChange && <Space wrap>{(Object.keys(labels) as Purpose[]).map(key =>
+      <Button key={key} disabled={disabled} onClick={() => setPurpose(key)}>{t(labels[key])}</Button>
+    )}</Space>}
+    {value.map((ref, i) => {
+      const source = `${ref.source_kind}:${ref.source_id}`
+      const label = t(labels[ref.role === 'prop' || ref.role === 'costume' ? ref.role : 'subject'])
+      return <div key={i} className="mt-2 flex items-center gap-2">
+        <Image width={64} src={buildFileDownloadUrl(ref.file_id)} alt={label + ' #' + (ref.source_image_id ?? i + 1)} />
+        <div className="min-w-0 break-all">
+          {label} · {t(angleLabels[ref.view_angle ?? ''] ?? '图片')} {ref.source_image_id && '#' + ref.source_image_id}
+          {ref.source_kind && <div>{t(({ actor: '演员', character: '角色', costume: '服装', prop: '道具', scene: '场所' })[ref.source_kind])} · {names[source]}
+            {historicalNames && <div>{t('提交时')} · {historicalNames[source] ?? t('未记录')}</div>}
+            <small className="block">{ref.source_id}</small></div>}
+        </div>
+      </div>
+    })}
+    {purpose && onChange && <Modal open centered width={760} className="asset-generation-dialog"
+      maskClosable={false} title={t(labels[purpose])} footer={null} onCancel={() => setPurpose(undefined)}>
+      <ResourceReferencePage explicitPictures generationAngles={[]} kind="character" purpose={purpose}
+        projectId={projectId} value={value} returnLabel={t('返回编辑')}
+        onApply={next => { onChange(next); setPurpose(undefined) }} onCancel={() => setPurpose(undefined)} />
+    </Modal>}
+  </>
+}

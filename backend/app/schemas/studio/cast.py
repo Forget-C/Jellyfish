@@ -104,6 +104,8 @@ class CharacterBase(BaseModel):
 class CharacterCreate(CharacterBase):
     """创建项目角色及明确图片参考，拒绝未声明的字段。"""
 
+    default_actor_id: str | None = Field(None, description="建档时明确指定的本项目演员 ID")
+
     adopt_reference: AssetPromptReference | None = None
 
     model_config = ConfigDict(extra="forbid")
@@ -141,6 +143,7 @@ class CharacterUpdate(BaseModel):
 
 
 class CharacterRead(SourceInfo, CharacterBase):
+    default_actor_id: str | None = None
     details_editable: bool = False
     created_at: datetime | None = None
     style: ProjectStyle | None = None
@@ -150,3 +153,23 @@ class CharacterRead(SourceInfo, CharacterBase):
     model_config = ConfigDict(from_attributes=True)
 
     thumbnail: str = Field("", description="缩略图下载地址")
+
+
+class RemovalLook(BaseModel):
+    """定妆照与实际借图人。"""
+
+    id: str
+    name: str
+    borrowers: list[str]
+
+
+class CastRemoval(BaseModel):
+    """删除项影响按实际归属列出。"""
+
+    roles: list[str]
+    looks: list[RemovalLook]
+    name: str
+    image_count: int
+    default_actor: str | None
+    blockers: list[str]
+    review: str

@@ -82,6 +82,7 @@ async def test_active_task_blocks_delete_but_history_survives_delete_request():
 async def test_business_adoption_rejects_deleted_and_wrong_media():
     """资产采用仍校验媒体、删除保护与 CAS；场次采用由 directing 回归验证。"""
     from types import SimpleNamespace
+    from app.core.contracts.generation import GenerationTarget
     from app.core.identity import SingleUserIdentityProvider
     from app.core.tenant_access import TenantAccess
     from app.models.studio import Actor
@@ -109,7 +110,8 @@ async def test_business_adoption_rejects_deleted_and_wrong_media():
                 await adopt(wrong.id)
             assert error.value.status_code == 422
             await adopt(file.id)
-            snapshot = SimpleNamespace(canonical_target=SimpleNamespace(entity_id="actor", asset_type="actor", slot_id=str(slot["id"])))
+            snapshot = SimpleNamespace(canonical_target=GenerationTarget(
+                kind="asset_image_slot", entity_id="actor", asset_type="actor", slot_id=str(slot["id"])))
             assert not await AssetImagePublisher()._publish_file(db, snapshot=snapshot, file_id=file.id, expected_version_id=1)
             with pytest.raises(HTTPException) as error:
                 await delete_file(db, file_id=file.id)

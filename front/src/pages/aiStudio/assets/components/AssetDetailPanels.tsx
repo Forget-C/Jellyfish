@@ -6,10 +6,10 @@ import { ASSET_FIELDS, type AssetFacts, type StructuredAssetType } from './Asset
 import { ResourceImage } from './ResourceImage'
 import { buildFileDownloadUrl } from '../utils'
 import { AssetImageParameters } from './AssetImageParameters'
+import type { ResourcePicture as Picture } from '../resourceImages'
 import './actorDetail.css'
 
-type Picture = { id: number; file_id?: string | null; view_angle?: string; is_primary?: boolean; is_view_default?: boolean }
-const views = [['FRONT', '正面'], ['LEFT', '侧面'], ['TOP', '俯视'], ['BACK', '背面']] as const
+export const views = [['FRONT', '正面'], ['LEFT', '侧面'], ['TOP', '俯视'], ['BACK', '背面']] as const
 
 /** 固定高度的分类资产设定；长内容与检测结果通过显式展开保留完整编辑能力。 */
 export function AssetFields({ type, name, onName, facts, onFacts, description, onDescription, styles, onAnalysis, analysisBusy, analysisCancelling, analysisCompleted, analysisError, onCancelAnalysis, disabled, factsReadOnly = false }: {
@@ -40,8 +40,10 @@ export function AssetFields({ type, name, onName, facts, onFacts, description, o
 }
 
 /** 默认主图、手动预览与主图身份分离；全部图片操作集中在多视角集合中。 */
-export function AssetPictures({ type, assetId, images, disabled, primaryDisabled, savingViewDefault, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
-  type: StructuredAssetType | 'character'; assetId: string; images: Picture[]; disabled: boolean; primaryDisabled: boolean
+export function AssetPictures({ onProfile, onLooks, type, assetId, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
+  onProfile: () => void
+  onLooks: () => void; type: StructuredAssetType | 'character'; assetId: string; images: Picture[]; disabled: boolean; primaryDisabled: boolean
+  emptyMessage?: string
   savingViewDefault?: number
   onViewDefault: (image: Picture) => Promise<void>
   onPrimary: (image: Picture) => Promise<boolean>; onEdit: (image: Picture) => void
@@ -50,15 +52,20 @@ export function AssetPictures({ type, assetId, images, disabled, primaryDisabled
   const uiText = useUiText()
   const [selectedId, setSelectedId] = useState<number>()
   const [gallery, setGallery] = useState<string>()
-  const primaryId = images.find(image => image.is_primary && image.file_id)?.id
+  // 下载失败仅影响本次可选范围，不改写已保存的主图或角度默认图。
+  const [unavailable, setUnavailable] = useState<Set<string>>(new Set())
+  const images = useMemo(() => members.filter(image => image.file_id && !unavailable.has(image.file_id)), [members, unavailable])
+  const hasUnavailable = members.some(image => image.file_id && unavailable.has(image.file_id))
+  const retry = hasUnavailable && <Button size="small" onClick={() => setUnavailable(new Set())}>{uiText("重试图片")}</Button>
+  const primaryId = images.find(image => image.is_primary)?.id
   const rank = (angle?: string) => { const index = views.findIndex(([value]) => value === angle); return index < 0 ? views.length : index }
-  const ordered = useMemo(() => images.filter(image => image.file_id).sort((a, b) => Number(!!b.is_view_default) - Number(!!a.is_view_default) || (a.is_view_default && b.is_view_default ? rank(a.view_angle) - rank(b.view_angle) : 0) || b.id - a.id), [images])
+  const ordered = useMemo(() => [...images].sort((a, b) => Number(!!b.is_view_default) - Number(!!a.is_view_default) || (a.is_view_default && b.is_view_default ? rank(a.view_angle) - rank(b.view_angle) : 0) || b.id - a.id), [images])
   useEffect(() => {
     if (selectedId === undefined || !ordered.some(image => image.id === selectedId)) setSelectedId(primaryId ?? [...ordered].sort((a, b) => b.id - a.id)[0]?.id)
   }, [ordered, selectedId, primaryId])
   const selected = ordered.find(image => image.id === selectedId) ?? ordered.find(image => image.id === primaryId) ?? ordered[0]
   const angleLabel = (angle: string) => uiText(({ FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面', RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[angle] ?? angle)
-  const sorted = (angle: string) => images.filter(image => image.file_id && (image.view_angle ?? 'FRONT') === angle).sort((a, b) => Number(!!b.is_view_default) - Number(!!a.is_view_default) || b.id - a.id)
+  const sorted = (angle: string) => images.filter(image => (image.view_angle ?? 'FRONT') === angle).sort((a, b) => Number(!!b.is_view_default) - Number(!!a.is_view_default) || b.id - a.id)
   const card = (image: Picture, index: number, label: string) => <div key={image.id} className="actor-picture-card">
     <ResourceImage src={buildFileDownloadUrl(image.file_id!)!} alt={uiText("{{label}}图片 {{value2}}", { label, value2: index + 1 })} />
     <div className="actor-picture-actions">{image.is_primary && <Tag>{uiText("主图")}</Tag>}{image.is_view_default && <Tag>{uiText("视角默认")}</Tag>}
@@ -70,16 +77,20 @@ export function AssetPictures({ type, assetId, images, disabled, primaryDisabled
   const other = [...new Set(images.map(image => image.view_angle ?? 'FRONT'))].filter(angle => !views.some(([value]) => value === angle))
   const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: ({ RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[value] ?? value }))]
   return <div className="actor-pictures">
-    <div className="actor-picture-heading"><h2>{uiText("图片")}</h2></div>
+    <div className="actor-picture-heading"><h2>{type === 'character' ? uiText("档案照") : uiText("图片")}</h2>
+      {type === 'character' && assetId && <Button size="small" disabled={primaryDisabled} onClick={onProfile}>{uiText("从参考图补选")}</Button>}
+      {type === 'character' && assetId && <Button onClick={onLooks}>{uiText("定妆照")}</Button>}
+      {hasUnavailable && selected && <span>{uiText("部分档案照不可用")} {retry}</span>}
+    </div>
     {feedback}
     <div className="actor-feature-image">
       {selected ? <button className="actor-feature-trigger" aria-label={uiText("查看多角度图片")} onClick={() => setGallery(selected.view_angle ?? 'FRONT')}>
         <Image key={selected.file_id} preview={false} src={buildFileDownloadUrl(selected.file_id!)} alt={uiText("{{value1}}图片 {{value2}}", { value1: angleLabel(selected.view_angle ?? 'FRONT'), value2: sorted(selected.view_angle ?? 'FRONT').findIndex(image => image.id === selected.id) + 1 })} />
-      </button> : <div className="actor-empty"><PictureOutlined aria-hidden="true" /><span>{uiText("暂无图片，生成后在这里预览")}</span></div>}
+      </button> : <div className="actor-empty"><PictureOutlined aria-hidden="true" /><span>{hasUnavailable ? uiText("档案照不可用，请重新选择图片") : emptyMessage ?? uiText("暂无图片，生成后在这里预览")}</span>{retry}</div>}
     </div>
     {selected && <div className="actor-preview-caption"><span>{angleLabel(selected.view_angle ?? 'FRONT')} {uiText("· 当前预览")}</span>{selected.is_primary && <Tag>{uiText("主图")}</Tag>}{selected.is_view_default && <Tag>{uiText("视角默认")}</Tag>}</div>}
     <div className="actor-thumbnail-row"><div className="actor-thumbnails" role="group" aria-label={uiText("多视角缩略图")}>{ordered.map(image => <button key={image.id} aria-label={uiText("预览{{value1}}图片 {{id}}", { value1: angleLabel(image.view_angle ?? 'FRONT'), id: image.id })} aria-pressed={selected?.id === image.id} onClick={() => setSelectedId(image.id)}>
-      <img src={buildFileDownloadUrl(image.file_id!)!} alt="" /><span>{angleLabel(image.view_angle ?? 'FRONT')}{image.is_view_default ? uiText(" · 默认") : image.is_primary ? uiText(" · 主图") : ''}</span>
+      <img src={buildFileDownloadUrl(image.file_id!)!} alt="" onError={type === 'character' ? () => setUnavailable(previous => new Set(previous).add(image.file_id!)) : undefined} /><span>{angleLabel(image.view_angle ?? 'FRONT')}{image.is_view_default ? uiText(" · 默认") : image.is_primary ? uiText(" · 主图") : ''}</span>
     </button>)}</div>
       {ordered.length > 0 && <Button className="actor-view-all" type="text" icon={<AppstoreOutlined aria-hidden="true" />} onClick={() => setGallery(selected?.view_angle ?? 'FRONT')}>{uiText("查看全部（{{count}}）", { count: ordered.length })}</Button>}
     </div>
@@ -111,7 +122,7 @@ export function CharacterFields({ name, onName, description, onDescription, styl
   return <div className="actor-fields character-fields">
     <label>{uiText("名称")}<Input aria-label={uiText("名称")} value={name} onChange={event => onName(event.target.value)} disabled={disabled} /></label>
     <label className="character-description"><span>{uiText("角色设定")}{!factsReadOnly && <Button type="text" size="small" aria-label={uiText("展开角色设定")} icon={<EditOutlined />} onClick={() => setExpanded(true)} disabled={disabled} />}</span>
-      <Input.TextArea aria-label={uiText("角色设定")} value={description} onChange={event => onDescription(event.target.value)} disabled={disabled || factsReadOnly} placeholder={factsReadOnly ? uiText("未提供") : undefined} rows={12} /></label>
+      <Input.TextArea aria-label={uiText("角色设定")} value={description} onChange={event => onDescription(event.target.value)} disabled={disabled || factsReadOnly} placeholder={factsReadOnly ? uiText("未提供") : uiText("角色介绍、稳定外貌和长期造型要求")} rows={12} /></label>
     <div className="actor-style-fields">{styles}</div>
     <Modal title={uiText("角色设定")} open={expanded} onCancel={() => setExpanded(false)} footer={<Button onClick={() => setExpanded(false)}>{uiText("完成")}</Button>}>
       <Input.TextArea aria-label={uiText("完整角色设定")} rows={12} value={description} onChange={event => onDescription(event.target.value)} disabled={disabled} />

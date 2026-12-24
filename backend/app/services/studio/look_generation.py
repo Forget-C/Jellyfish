@@ -1,0 +1,184 @@
+"""定妆照首图和追加。准备状态不创建可选图片，任务只发布到受理时绑定的套别。"""
+from hashlib import sha256
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from app.core.contracts.asset_prompts import AssetPromptAudit, AssetPromptOptions
+from app.core.contracts.generation import (
+    GenerationCommand, GenerationSubmitRequest, GenerationTarget, ImageGenerationOperationInput,
+)
+from app.models.character_looks import CharacterLook, CharacterLookImage
+from app.models.studio import FileUsage
+from app.models.task import Task, TaskOutput
+from app.schemas.studio.character_looks import CharacterLookRead, LookGenerationRead, LookTaskRead
+from app.schemas.task import TaskCreatedRead
+from app.services.generation.gate import GenerationEntityGate
+from app.services.generation.submission import GenerationSubmitter
+from app.services.studio.asset_access import require_asset_scope
+from app.services.studio.character_looks import list_looks, look_actor_snapshot, require_character
+from app.services.studio.entity_specs import entity_spec
+from app.services.studio.files import require_available_file
+from app.services.studio.generation.asset_image.draft_preview import render_draft_preview
+from app.services.studio.resource_references import validate_resource_references
+from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
+from app.services.task_service import require_task_access, require_task_initiator
+
+
+def _generation_inputs(row, access):
+    """共享进度不能泄露原任务的提示词或私人参考。"""
+    if access != TaskRead.PRIVATE:
+        return None
+    snapshot = row.input_snapshot
+    audit = snapshot.get("asset_prompt_audit") or {}
+    return LookGenerationRead(
+        look_image_id=audit.get("look_image_id"), actual_actor=audit.get("actual_actor"), references=snapshot.get("asset_references") or [],
+        reference_names=(snapshot.get("asset_image_request") or {}).get("reference_names", {}),
+        execution_prompt=snapshot["execution_prompt"], model_name=snapshot["model_name"],
+        file_id=row.file_id if row.delivery_status == "published" else None,
+    )
+
+
+async def generation_looks(db, character_id):
+    """管理列表额外返回准备中的套和任务回执。默认查询仍只返回可用图片。"""
+    role = await require_character(db, character_id, write=False)
+    looks = {item.id: item for item in await list_looks(db, character_id)}
+    pending = await db.scalars(select(CharacterLook).where(
+        CharacterLook.character_id == character_id, CharacterLook.awaiting_first_image.is_(True)))
+    for look in pending:
+        looks[look.id] = CharacterLookRead(id=look.id, name=look.name, character_id=character_id, images=[])
+    if looks:
+        rows = await db.execute(select(
+            *TARGET_COLUMNS, Task.status, Task.input_snapshot["look_angle"].as_string().label("angle"),
+            TaskOutput.delivery_status, TaskOutput.file_id, Task.error_message, Task.input_snapshot,
+        ).outerjoin(TaskOutput, (TaskOutput.task_id == Task.id) & (TaskOutput.ordinal == 0)).where(
+            Task.target_type == "character_look_image_slot", Task.target_id.in_(looks),
+            Task.input_snapshot["target_parent_id"].as_string() == role.id,
+            Task.project_id == role.project_id, Task.target_removed.is_(False),
+        ).order_by(Task.created_at.desc(), Task.id.desc()))
+        history = rows.all()
+        reads = await task_reads(db, history)
+        for row in history:
+            if row.id not in reads:
+                continue
+            status, delivery = row.status, row.delivery_status
+            error = row.error_message if reads[row.id] == TaskRead.PRIVATE else None
+            if status == "succeeded" and delivery != "published":
+                status, error = "failed", "目标已变化，结果未写入"
+            looks[row.target_id].tasks.append(LookTaskRead(
+                task_id=row.id, view_angle=row.angle, status=status, error=error,
+                generation=_generation_inputs(row, reads[row.id])))
+    return list(looks.values())
+
+
+async def prepare_look(db, character_id, body):
+    """使用独立建套回执，模型不可用或提交失败时仍能继续。"""
+    role = await require_character(db, character_id, write=True)
+    digest = sha256(("prepare:" + body.name).encode()).hexdigest()
+    look = await db.scalar(select(CharacterLook).where(
+        CharacterLook.character_id == role.id, CharacterLook.request_id == str(body.request_id)).with_for_update())
+    if not look:
+        look = CharacterLook(id=str(uuid4()), character_id=role.id, name=body.name,
+                             request_id=str(body.request_id), fingerprint=digest, awaiting_first_image=True)
+        db.add(look)
+        await db.flush()
+    if look.fingerprint == digest:
+        for current in await generation_looks(db, role.id):
+            if current.id == look.id:
+                return current
+    raise HTTPException(409, "建套请求内容已变更或原套已不可用，请重新核对")
+
+
+async def require_generation_look(db, character_id, look_id):
+    """锁定真实归属；已移除最后一张图片的旧套不能恢复。"""
+    role = await require_character(db, character_id, write=True)
+    await require_asset_scope(db, role.project_id, "execute")
+    look = await db.get(CharacterLook, look_id, with_for_update=True, populate_existing=True)
+    if not look or look.id != look_id or look.character_id != role.id:
+        raise HTTPException(404, "当前角色下找不到该定妆照")
+    if not look.awaiting_first_image and not any(item.id == look_id for item in await list_looks(db, role.id)):
+        raise HTTPException(409, "定妆照已不可用")
+    return role, look
+
+
+async def submit_look(db, character_id, look_id, body):
+    """重试先找回原任务；新请求只从已保存角色和套别重新渲染。"""
+    role, look = await require_generation_look(db, character_id, look_id)
+    digest = sha256(body.model_dump_json().encode()).hexdigest()
+    existing = await db.scalar(select(Task).where(
+        Task.target_type == "character_look_image_slot", Task.project_id == role.project_id,
+        Task.input_snapshot["target_parent_id"].as_string() == role.id,
+        Task.input_snapshot["asset_image_request"]["id"].as_string() == str(body.request_id),
+    ).with_for_update())
+    if existing:
+        require_task_initiator(db, existing)
+        await require_task_access(db, role.project_id, task_id=existing.id)
+        if existing.target_id != look.id or existing.input_snapshot["asset_image_request"]["digest"] != digest:
+            raise HTTPException(409, "任务请求已变化，请重新核对")
+        return TaskCreatedRead(task_id=existing.id, status=existing.status, reused=True)
+    resource = {key: getattr(role, key) for key in ("id", "name", "description", "style", "visual_style", "project_id")
+                if getattr(role, key) is not None}
+    options = AssetPromptOptions.model_validate(body.model_dump(include=set(AssetPromptOptions.model_fields)))
+    preview = await render_draft_preview(db, entity_type="character", resource=resource, view_angle=body.view_angle,
+                                         look_id=look.id, look_image_id=body.look_image_id, model_id=body.model_id, options=options)
+    media = preview.recommended_media
+    actor = await look_actor_snapshot(db, role, body.actual_actor_id) if body.actual_actor_id else None
+    audit = AssetPromptAudit(look_image_id=body.look_image_id, actual_actor=actor, render_id=preview.render_id, template_id=preview.template_id,
+        template_version=preview.template_version, variables=preview.variables_snapshot,
+        execution_prompt=preview.execution_prompt, reference_file_ids=[ref.file_id for ref in media.references])
+    command = GenerationCommand(modality="image", operation="image_generation", delivery="async_polling",
+        target=GenerationTarget(kind="asset_image_slot", asset_type="character", entity_id=role.id,
+                                slot_id=look.id, look_angle=body.view_angle),
+        request=GenerationSubmitRequest(model_id=body.model_id, execution_prompt=preview.execution_prompt,
+            media=media, operation_input=ImageGenerationOperationInput(), asset_prompt_audit=audit,
+            asset_references=options.references))
+    # 名称只供任务私有历史展示，不接受客户端填写，不参与去重和来源授权。
+    names = {}
+    for kind, source_id in sorted({(ref.source_kind, ref.source_id) for ref in options.references or [] if ref.source_kind}):
+        source = await db.get(entity_spec(kind).model, source_id, with_for_update=True, populate_existing=True)
+        if source is None:
+            raise HTTPException(409, "参考来源对象不存在")
+        names[f"{kind}:{source_id}"] = source.name
+    accepted = await GenerationSubmitter(entity_gate=GenerationEntityGate()).submit_async(
+        db, command, receipt={"id": str(body.request_id), "digest": digest, "reference_names": names})
+    return TaskCreatedRead(task_id=accepted.task_id, status=accepted.status)
+
+
+async def _validate_look_inputs(db, role, snapshot):
+    """只核对受理时的依据，不读取后来保存的长期参考和当前选角。"""
+    audit = snapshot.asset_prompt_audit
+    target = snapshot.canonical_target
+    refs = [ref.model_dump(exclude_none=True) for ref in snapshot.asset_references or []]
+    if audit and audit.look_image_id:
+        source = await db.get(CharacterLookImage, audit.look_image_id, with_for_update=True, populate_existing=True)
+        if (not source or source.look_id != target.slot_id or source.view_angle != target.look_angle
+                or refs != [{"file_id": source.file_id, "role": "design"}]):
+            raise HTTPException(409, "局部修改原图已变化")
+    if audit and audit.actual_actor:
+        await look_actor_snapshot(db, role, audit.actual_actor.id)
+    await validate_resource_references(db, "character", role.project_id, refs, saving=True)
+
+
+async def publish_look_image(db, snapshot, file_id):
+    """验证实际文件后新增成员，锁内只补空缺选择。"""
+    target = snapshot.canonical_target
+    actor = snapshot.asset_prompt_audit.actual_actor if snapshot.asset_prompt_audit else None
+    role, look = await require_generation_look(db, target.entity_id, target.slot_id)
+    try:
+        await _validate_look_inputs(db, role, snapshot)
+    except HTTPException as exc:
+        if exc.status_code not in (400, 404, 409, 410, 422):
+            raise
+        return False
+    file = await require_available_file(db, file_id=file_id, expected_type="image")
+    images = (await db.scalars(select(CharacterLookImage).where(
+        CharacterLookImage.look_id == look.id).with_for_update())).all()
+    member = CharacterLookImage(id=str(uuid4()), look_id=look.id, file_id=file.id, view_angle=target.look_angle,
+        actual_actor=actor.model_dump() if actor else None, source="generation", is_primary=not any(row.is_primary for row in images),
+        is_view_default=not any(row.is_view_default and row.view_angle == target.look_angle for row in images))
+    look.awaiting_first_image = False
+    db.add(member)
+    db.add(FileUsage(file_id=file.id, project_id=role.project_id, usage_kind="character_look", source_ref=member.id))
+    await db.flush()
+    return True

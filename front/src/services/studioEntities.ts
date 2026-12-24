@@ -34,8 +34,9 @@ export const StudioEntitiesApi = {
       requestBody: payload,
     })
   },
-  remove(entityType: EntityType, entityId: string) {
+  remove(entityType: EntityType, entityId: string, review?: string) {
     return StudioEntitiesService.deleteEntityApiV1StudioEntitiesEntityTypeEntityIdDelete({
+      review,
       entityType,
       entityId,
     })

@@ -1,0 +1,202 @@
+"""角色定妆照公开读取结构。"""
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.core.contracts.asset_prompts import AssetPromptOptions, AssetPromptReference, LookActorRead
+from app.models.types import AssetViewAngle
+
+
+class LookActorChoice(BaseModel):
+    """仅接受项目演员身份，名称及来源由服务端核实。"""
+
+    model_config = ConfigDict(extra="forbid")
+    actor_id: str = Field(min_length=1, max_length=64)
+
+
+class LookImageRead(BaseModel):
+    """实际图片及其当前选择。"""
+
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    look_id: str
+    file_id: str
+    source: str
+    view_angle: AssetViewAngle
+    is_primary: bool
+    is_view_default: bool
+    actual_actor: LookActorRead | None = None
+
+
+class LookNotes(BaseModel):
+    """各项可单独清空，文字不代表建立了资源引用。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+    references: list[AssetPromptReference] = Field(default_factory=list)
+    description: str | None = Field(default=None, max_length=16000)
+    hair_makeup: str | None = Field(default=None, max_length=16000)
+    costume: str | None = Field(default=None, max_length=16000)
+    props: str | None = Field(default=None, max_length=16000)
+    requirements: str | None = Field(default=None, max_length=16000)
+
+
+class LookEditValues(LookNotes):
+    """只更新请求中出现的字段，套名不能清空。"""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("请输入套名")
+        return value
+
+
+class CharacterLookPatch(LookEditValues):
+    """按字段核对修改前的值。"""
+
+    expected: LookEditValues
+
+
+class PrepareLook(BaseModel):
+    """首次生成前保存独立套别。"""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    request_id: UUID
+    name: str = Field(min_length=1, max_length=255)
+
+
+class GenerateLook(AssetPromptOptions):
+    """从已保存套别重新渲染并提交一个视角。"""
+
+    request_id: UUID
+    look_image_id: str | None = Field(None, min_length=1, max_length=64, description="局部修改所选的定妆照成员")
+    actual_actor_id: str | None = Field(None, min_length=1, max_length=64)
+    model_id: str = Field(min_length=1)
+    view_angle: str = Field(pattern="^(FRONT|LEFT|TOP|BACK)$")
+
+
+class LookGenerationRead(BaseModel):
+    """仅任务私有读取者可见提交时的实际输入。"""
+
+    actual_actor: LookActorRead | None = None
+    look_image_id: str | None = Field(None, min_length=1, max_length=64, description="局部修改所选的定妆照成员")
+    references: list[AssetPromptReference]
+    reference_names: dict[str, str] = Field(default_factory=dict)
+    execution_prompt: str
+    model_name: str
+    file_id: str | None = None
+
+
+class LookTaskRead(BaseModel):
+    """套别下可恢复的任务进度。"""
+
+    task_id: str
+    view_angle: AssetViewAngle
+    status: str
+    error: str | None = None
+    generation: LookGenerationRead | None = None
+
+
+class LookOrigin(BaseModel):
+    """衍生时的来源，仅供追溯，不作为当前读写凭据。"""
+
+    character_id: str
+    character_name: str
+    look_id: str
+    look_name: str
+    source_images: dict[str, str]  # 新成员到原成员
+
+
+class DeriveImage(BaseModel):
+    """锁定原成员及其文件。"""
+
+    model_config = ConfigDict(extra="forbid")
+    image_id: str = Field(min_length=1, max_length=36)
+    file_id: str = Field(min_length=1, max_length=64)
+    actor_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class DeriveLook(LookNotes, PrepareLook):
+    """按确认顺序衍生独立成员。"""
+
+    target_character_id: str | None = Field(default=None, min_length=1, max_length=64)
+    images: list[DeriveImage] = Field(min_length=1)
+
+
+class LookRemoval(LookNotes):
+    """仅核对确认时的角色、套别、说明、参考和成员，不接收任务详情作为删除依据。"""
+
+    id: str
+    character_id: str
+    name: str
+    images: list[LookImageRead]
+
+
+class CharacterLookRead(LookRemoval):
+    """管理视图可包含准备中的套别，此时 images 为空。"""
+
+    derived_from: LookOrigin | None = None
+    tasks: list[LookTaskRead] = Field(default_factory=list)
+
+
+class LookUploadChoice(BaseModel):
+    """仅接收该角色下的上传回执，保留原列表位置。"""
+
+    model_config = ConfigDict(extra="forbid")
+    upload_id: UUID
+    view_angle: str = Field(pattern="^(FRONT|LEFT|TOP|BACK)$")
+
+
+class LookUploadBatch(BaseModel):
+    """逐张确认的有序图片。"""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    images: list[LookUploadChoice] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def unique_uploads(self):
+        """同一回执不能作为两个成员。"""
+        if len({row.upload_id for row in self.images}) != len(self.images):
+            raise ValueError("请移除重复上传项")
+        return self
+
+
+class ConfirmLookUploads(LookUploadBatch):
+    """新建套别需要名称与幂等标识。"""
+
+    name: str = Field(min_length=1, max_length=255)
+    request_id: UUID
+
+
+class BorrowLookImage(BaseModel):
+    """选择时看到的完整来源，任何一级错配都拒绝保存。"""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    source_character_id: str = Field(min_length=1, max_length=64)
+    look_id: str = Field(min_length=1, max_length=36)
+    image_id: str = Field(min_length=1, max_length=36)
+    file_id: str = Field(min_length=1, max_length=64)
+    purpose: str = Field(min_length=1, max_length=255)
+
+
+class BorrowedLookRead(BorrowLookImage):
+    """仅返回借用图片与来源标识，不复制原套资料。"""
+
+    character_id: str
+    source_name: str
+    look_name: str
+    borrowed_source_name: str | None = None
+    borrowed_look_name: str | None = None
+    view_angle: AssetViewAngle
+
+
+class CastingDifference(BaseModel):
+    """仅在当前选角与成员记录的演员身份均明确且不同时返回。"""
+
+    image_id: str
+    actor_id: str
+    actor_name: str
+    retained: bool

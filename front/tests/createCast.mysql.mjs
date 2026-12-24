@@ -1,0 +1,108 @@
+import { assignActor } from './lookConfirmations.mjs'
+import assert from 'node:assert/strict'
+import { storyRuntime } from './story-runtime.mjs'
+import { storyboardRequests } from './browser-runtime.mjs'
+
+const { studio, origin, device, cleanup } = await storyRuntime({
+  prefix: 'jellyfish-create-cast-', port: 15105, apiPort: 18105,
+})
+try {
+  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const { send } = storyboardRequests(page)
+  const project = async () => (await send(studio + '/projects', {
+    id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
+  })).id
+  const id = await project()
+  const entities = studio + '/entities/'
+  const actor = (name, project_id = id) => send(entities + 'actor', { id: crypto.randomUUID(), name, project_id })
+  const a = await actor('江涛')
+  const roles = entities + 'character'
+  const request = { id: crypto.randomUUID(), name: '林渡', project_id: id, description: '短发', default_actor_id: a.id }
+  const saved = await send(roles, request)
+  assert.equal(saved.default_actor_id, a.id)
+  const list = async () => (await send(roles + '?project_id=' + id)).items
+  for (const invalid of [(await actor('江涛', await project())).id, (await actor('江涛', null)).id, '']) {
+    await assert.rejects(send(roles, { ...request, id: crypto.randomUUID(), name: '林海', default_actor_id: invalid }), /422/)
+  }
+  assert.equal((await list()).length, 1)
+  const b = await actor('吴凡')
+  await assignActor(send, roles + '/' + saved.id, b.id)
+  const current = await send(roles + '/' + saved.id)
+  assert.equal(current.default_actor_id, b.id)
+  assert.deepEqual(await send(roles, request), current)
+  await assert.rejects(send(roles, { ...request, default_actor_id: b.id }), /409/)
+  assert.deepEqual(await send(roles + '/' + saved.id), current)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const field = name => page.getByRole('textbox', { name, exact: true })
+  const open = async () => {
+    await page.goto(origin + '/projects/' + id + '?tab=roles')
+    await button('新建角色').click()
+    await page.getByRole('button', { name: /^填写设定/ }).click()
+  }
+  const choose = async (from, to) => {
+    await button('默认演员 · ' + from).click()
+    await page.getByRole('radio', { name: to, exact: true }).check()
+    await button('随建档保存').click()
+    await button('默认演员 · ' + (to === '解除选角' ? '未选角' : to)).waitFor()
+  }
+  const submit = async status => {
+    const result = page.waitForResponse(r => r.url().endsWith('/entities/character') && r.request().method() === 'POST')
+    await button('保存设定').click()
+    const response = await result
+    assert.equal(response.status(), status, await response.text())
+    return (await response.json()).data
+  }
+  const back = async name => {
+    const panel = page.getByRole('dialog', { name, exact: true })
+    await panel.getByRole('button', { name: '返回', exact: true }).click()
+    if (name === '新建角色') await button('放弃修改并离开').click()
+    await panel.waitFor({ state: 'hidden' })
+  }
+  const writes = []
+  page.on('request', r => {
+    if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(r.method())) writes.push([r.method(), new URL(r.url()).pathname])
+  })
+  await open()
+  await choose('未选角', a.name)
+  await back('新建角色')
+  assert.equal((await list()).length, 1)
+  await open()
+  await field('名称').fill('林海')
+  await choose('未选角', a.name)
+  await choose(a.name, b.name)
+  await choose(b.name, '解除选角')
+  const blank = await submit(201)
+  assert.equal((await send(roles + '/' + blank.id)).default_actor_id, null)
+  await back(blank.name)
+  await open()
+  await field('名称').fill('林星')
+  await field('角色设定').fill('长发')
+  const retiring = await actor('待移除')
+  await choose('未选角', retiring.name)
+  await send(entities + 'actor/' + retiring.id, undefined, 'DELETE')
+  await submit(422)
+  await page.getByText('请选择有效的本项目演员', { exact: true }).waitFor()
+  assert.equal(await field('名称').inputValue(), '林星')
+  assert.equal((await list()).length, 2)
+  await choose(retiring.name, b.name)
+  await field('名称').fill(saved.name)
+  await submit(409)
+  await page.getByText('当前范围内已存在同名对象', { exact: true }).waitFor()
+  assert.equal(await field('角色设定').inputValue(), '长发')
+  assert.equal((await list()).length, 2)
+  await button('默认演员 · ' + b.name).waitFor()
+  await field('名称').fill('林星')
+  const cast = await submit(201)
+  assert.equal((await send(roles + '/' + cast.id)).default_actor_id, b.id)
+  await back(cast.name)
+  await page.reload()
+  await button(cast.name).click()
+  await button('默认演员 · ' + b.name).waitFor()
+  assert.equal(await field('角色设定').inputValue(), '长发')
+  assert.deepEqual(await send(roles + '/' + saved.id), current)
+  assert.equal((await list()).length, 3)
+  assert.deepEqual(writes, Array(4).fill(['POST', new URL(roles).pathname]))
+  console.log({ blank: blank.id, cast: cast.id, actor: b.id })
+} finally {
+  await cleanup()
+}

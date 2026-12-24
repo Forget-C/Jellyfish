@@ -1,0 +1,146 @@
+import { useEffect, useRef, useState } from 'react'
+import { Alert, Button, Input, Modal, Pagination, Radio, Space, Spin } from 'antd'
+import { useUiText } from '../../../../uiText'
+import { ApiError, StudioEntitiesService } from '../../../../services/generated'
+import { StudioEntitiesApi } from '../../../../services/studioEntities'
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { LibraryImportDrawer } from './ResourceCreateButton'
+
+type Actor = { id: string; name: string }
+
+type ActorPickerProps = { projectId: string; disabled: boolean } & (
+  | { actorId: string | null; batch?: boolean; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
+  | { actorId: null; batch?: never; characterId?: never; characterName?: never; onSaved?: never; onRecord: (id: string) => Promise<void> }
+)
+
+/** 复用项目演员检索。补记定妆照时不提供导入、改选或解除默认选角。 */
+export function DefaultActor({ projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
+  const t = useUiText()
+  const [importing, setImporting] = useState(false)
+  const [current, setCurrent] = useState<Actor>()
+  const [open, setOpen] = useState(false)
+  const [choice, setChoice] = useState<Actor | null>(null)
+  const [expected, setExpected] = useState(actorId)
+  const [conflict, setConflict] = useState(false)
+  const choiceRef = useRef(choice)
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const [actors, setActors] = useState<Actor[]>([])
+  const [total, setTotal] = useState(0)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    if (!actorId) return
+    const request = StudioEntitiesApi.get('actor', actorId)
+    request.then(({ data }) => setCurrent(data as Actor)).catch(() => {
+      if (!request.isCancelled) setCurrent({ id: actorId, name: t('加载失败') })
+    })
+    return () => request.cancel()
+  }, [actorId, t])
+  useEffect(() => {
+    if (!open) return
+    setLoading(true)
+    setError('')
+    const request = StudioEntitiesApi.list('actor', { projectId, q: query, page, pageSize: 8, order: 'created_at', isDesc: true })
+    request.then(({ data }) => {
+      setActors(data?.items as Actor[] ?? [])
+      setTotal(data?.pagination.total ?? 0)
+    }).catch(reason => {
+      if (!request.isCancelled) {
+        setActors([])
+        setError(apiErrorMessage(reason))
+      }
+    }).finally(() => { if (!request.isCancelled) setLoading(false) })
+    return () => request.cancel()
+  }, [projectId, open, query, page])
+  const save = async () => {
+    setSaving(true)
+    try {
+      const id = choice?.id ?? null
+      if (onRecord) {
+        if (!id) return
+        await onRecord(id)
+        setOpen(false)
+        return
+      }
+      if (characterId) await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id, expected_actor_id: expected } })
+      onSaved(id)
+      setExpected(id)
+      setConflict(false)
+      if (!characterId || choiceRef.current === choice) setOpen(false)
+    } catch (reason) {
+      if (characterId && reason instanceof ApiError && reason.status === 409) {
+        try {
+          const { data } = await StudioEntitiesApi.get('character', characterId)
+          if (data?.id === characterId) {
+            const latest = data.default_actor_id ?? null
+            onSaved(latest)
+            setExpected(latest)
+            setConflict(true)
+            return
+          }
+        } catch (refreshError) {
+          setError(apiErrorMessage(refreshError))
+          return
+        }
+      }
+      setError(t(apiErrorMessage(reason)))
+    } finally {
+      setSaving(false)
+    }
+  }
+  const name = actorId ? current?.id === actorId ? current.name : '…' : t('未选角')
+  return <>
+    <Button block className="mb-2" disabled={disabled || !!actorId && current?.id !== actorId} onClick={() => {
+      setPage(1)
+      setQuery('')
+      setExpected(actorId)
+      setConflict(false)
+      choiceRef.current = actorId ? current ?? null : null
+      setChoice(choiceRef.current)
+      setOpen(true)
+    }}><span className="truncate" title={onRecord ? undefined : name}>{onRecord ? t('记录实际演员') : batch ? t('本次演员 · {{name}}', { name }) : t('默认演员 · {{name}}', { name })}</span></Button>
+    <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}
+      styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
+      okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? conflict ? t('核对后保存') : t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
+      okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading }}>
+      <Space direction="vertical" className="w-full">
+        {onRecord && <div>{t('记录后保留当时的演员信息，不会更改默认选角。')}</div>}
+        {characterId && <Button disabled={saving} onClick={() => { setOpen(false); setImporting(true) }}>{t('从资产库导入演员')}</Button>}
+        <Input allowClear placeholder={t('搜索名称或描述')} disabled={saving} value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} />
+        {conflict && <Alert type="warning" message={t('当前选角已变化，请核对后重试。')} description={t('默认演员 · {{name}}', { name })} />}
+        {error && <Alert type="error" message={error} />}
+        {loading ? <Spin /> : <Radio.Group value={choice?.id ?? null} disabled={saving && !characterId}
+          onChange={e => {
+            choiceRef.current = actors.find(item => item.id === e.target.value) ?? null
+            setChoice(choiceRef.current)
+          }}>
+          <Space direction="vertical">
+            {actors.map(item => <Radio key={item.id} value={item.id} className="break-all">{item.name}</Radio>)}
+            {!actors.length && !error && <span>{t('暂无数据')}</span>}
+            {actorId && <Radio value={null}>{batch ? t('未选角') : t('解除选角')}</Radio>}
+          </Space>
+        </Radio.Group>}
+        <Pagination simple hideOnSinglePage current={page} pageSize={8} total={total} onChange={setPage} disabled={saving} />
+        {choice && <div className="break-all">{onRecord || batch ? <>{choice.name} · {choice.id}</> : t('默认演员 · {{name}}', { name: choice.name })}</div>}
+      </Space>
+    </Modal>
+    {importing && characterId && <LibraryImportDrawer projectId={projectId} kind="actor"
+      casting={{ character: characterName ?? characterId, current: name }}
+      onClose={() => setImporting(false)} onCreated={async id => {
+        // 导入和指定独立提交。每次指定前重读角色，已生效的回执不再重复写入。
+        const { data } = await StudioEntitiesApi.get('character', characterId)
+        if (!data || data.project_id !== projectId) throw new Error(t('加载失败'))
+        const latest = data.default_actor_id ?? null
+        if (latest !== id && latest !== actorId) {
+          onSaved(latest)
+          throw new Error(t('当前选角已变化，请核对后重试。'))
+        }
+        if (latest !== id) {
+          await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id, expected_actor_id: latest } })
+        }
+        onSaved(id)
+      }} />}
+  </>
+}

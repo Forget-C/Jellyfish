@@ -76,7 +76,7 @@ from app.schemas.generation_canvas import CanvasDocument
 from app.schemas.interaction import ChatToolCall
 from app.services.directing.store import DirectingStore, ContinuityNotReady, RevisionConflict
 from app.services.generation.media_execution import (
-    MediaPreparationFailed, MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, restore_media_config, store_media_output,
+    MediaPreparationFailed, MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, prepare_look_delivery, restore_media_config, store_media_output,
 )
 from app.services.generation_canvas.approved_edits import advance_approved_canvas_edits
 from app.services.generation_canvas.approved_generation import (
@@ -667,9 +667,13 @@ class TaskWorker:
                 access = await verify_execution(self, task)
                 await store_media_output(access.sessions(), self.client, task_id=task.id, ordinal=ordinal,
                                          kind=task.kind, output=output, authorize=authorize)
+            deliver = deliver_media
+            if task.target_type == "character_look_image_slot":
+                access = await verify_execution(self, task, current_inputs)
+                deliver = await prepare_look_delivery(access, task.id)
         access = await verify_execution(self, task, current_inputs)
         async with access.session() as db:
-            await TaskService(db).finish(task.id, deliver=deliver_media)
+            await TaskService(db).finish(task.id, deliver=deliver)
             await db.commit()
 
     async def _text(self, task: Task, budget=None) -> None:

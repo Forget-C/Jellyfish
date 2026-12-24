@@ -8,7 +8,8 @@ from app.services.studio.entity_specs import entity_spec
 from app.services.studio.files import require_available_file
 
 
-async def validate_resource_references(db, kind, project_id, references, *, saving=False):
+async def validate_resource_references(db, kind, project_id, references, *, saving=False,
+                                       missing_image="参考图片不属于所选对象"):
     """校验明确图片来源；选择参考不创建资产或项目关联。"""
     subjects, costumes = set(), set()
     allowed_roles = {
@@ -71,7 +72,7 @@ async def validate_resource_references(db, kind, project_id, references, *, savi
             query = query.where(spec.image_model.view_angle == reference["view_angle"])
         image = await db.scalar(query.limit(1))
         if image is None:
-            raise HTTPException(400, "参考图片不属于所选对象")
+            raise HTTPException(400, missing_image)
     if len(subjects) > 1 or len(costumes) > 1:
         raise HTTPException(400, "最多选择一个参考主体和一项参考服装")
 
@@ -80,11 +81,13 @@ async def require_no_saved_references(db, match, *, label, within_project=None):
     """Find current owners of the exact saved reference, once per asset even for multiple roles."""
     import json
     from sqlalchemy import exists, func, literal
-    from app.models.studio import Project
+    from app.models.character_looks import CharacterLook
+    from app.models.studio import Character, Project
 
     owners = {}
-    for kind, title in (("actor", "演员"), ("character", "角色"), ("scene", "场所"), ("prop", "道具"), ("costume", "服装")):
-        model = entity_spec(kind).model
+    for kind, title in (("actor", "演员"), ("character", "角色"), ("scene", "场所"), ("prop", "道具"), ("costume", "服装"),
+                        ("look", "定妆照")):
+        model = CharacterLook if kind == "look" else entity_spec(kind).model
         if db.get_bind().dialect.name == "sqlite":
             entries = func.json_each(model.references).table_valued("value")
             contains = exists(select(literal(1)).select_from(entries).where(*(
@@ -92,10 +95,14 @@ async def require_no_saved_references(db, match, *, label, within_project=None):
             )).correlate(model))
         else:
             contains = func.json_contains(model.references, json.dumps(match))
-        query = select(Project.name, model.name, model.project_id, model.id).select_from(model).outerjoin(
-            Project, Project.id == model.project_id).where(contains).order_by(model.project_id, model.id)
+        # 定妆照跟随所属角色的项目，隐藏项目仍阻止删除，但不披露套名。
+        owner = Character if model is CharacterLook else model
+        query = select(Project.name, model.name, owner.project_id, model.id).select_from(model)
+        if model is CharacterLook:
+            query = query.join(Character, Character.id == CharacterLook.character_id)
+        query = query.outerjoin(Project, Project.id == owner.project_id).where(contains).order_by(owner.project_id, model.id)
         if within_project is not None:
-            query = query.where(model.project_id == within_project)
+            query = query.where(owner.project_id == within_project)
         for project, name, project_id, owner_id in (await db.execute(query)).all():
             scope = f"项目《{project}》" if project is not None else "共享库"
             owners.setdefault(f"{scope} › {title}「{name}」", []).append((project_id, owner_id))

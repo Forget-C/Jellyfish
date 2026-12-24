@@ -1,0 +1,48 @@
+import { Alert, Spin } from 'antd'
+import { useEffect, useState } from 'react'
+import { apiErrorMessage } from '../../../services/apiErrorMessage'
+import { StudioEntitiesService, type CastRemoval } from '../../../services/generated'
+import { useUiText } from '../../../uiText'
+
+/** 删除确认仅使用本次打开且与当前对象匹配的核对结果。 */
+export function useCastRemoval(kind: string, target?: { id: string; name: string }) {
+  const uiText = useUiText()
+  const [state, setState] = useState<{ kind: string; target: typeof target; data?: CastRemoval; error?: string }>()
+  useEffect(() => {
+    setState(undefined)
+    if (!target || (kind !== 'character' && kind !== 'actor')) return
+    let active = true
+    StudioEntitiesService.inspectCastRemoval({ entityType: kind, entityId: target.id })
+      .then(({ data }) => {
+        if (active) setState({ kind, target, data: data ?? undefined })
+      })
+      .catch(reason => {
+        if (active) setState({ kind, target, error: apiErrorMessage(reason) })
+      })
+    return () => { active = false }
+  }, [kind, target])
+
+  if (!target || (kind !== 'character' && kind !== 'actor')) return { blocked: false }
+  if (!state || state.kind !== kind || state.target !== target) return { blocked: true, details: <Spin /> }
+  const { data, error } = state
+  if (!data || data.name !== target.name) return {
+    blocked: true, details: <Alert type="error" message={error || uiText("无法核对删除范围，请刷新后重试")} />,
+  }
+  const { roles, looks, blockers, default_actor: actor } = data
+  const details = <div style={{ overflowWrap: 'anywhere', maxHeight: '40dvh', overflowY: 'auto' }}>
+    <p>{uiText("将移除 {{count}} 项图片关联，保留原文件。", { count: data.image_count })}</p>
+    {actor && <p>{uiText("将解除与 {{actor}} 的选角，演员资料保留。", { actor })}</p>}
+    {!!roles.length && <>
+      <strong>{uiText("请先为以下角色换选或解除默认演员")}</strong>
+      <ul>{roles.map(name => <li key={name}>{name}</li>)}</ul>
+    </>}
+    {!!looks.length && <>
+      <strong>{uiText("请先处理以下定妆照")}</strong>
+      <ul>{looks.map(look => <li key={look.id}>{look.name}
+        {!!look.borrowers.length && uiText("（借用角色 {{names}}）", { names: look.borrowers.join(', ') })}
+      </li>)}</ul>
+    </>}
+    {blockers.map(reason => <Alert key={reason} type="warning" message={uiText(reason)} />)}
+  </div>
+  return { blocked: Boolean(roles.length || looks.length || blockers.length), review: data.review, details }
+}

@@ -1,0 +1,536 @@
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { Alert, message, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
+import { useUiText } from '../../../../uiText'
+import { ApiError, StudioCharacterLooksService, type CastingDifference, type DeriveLook, type AssetViewAngle, type LookEditValues, type CharacterLookRead, type LookTaskRead } from '../../../../services/generated'
+import { ResourceComparison } from '../../../../components/ResourceComparison'
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
+import { DefaultActor } from './DefaultActor'
+import { buildFileDownloadUrl } from '../utils'
+
+import type { ProfileSelection } from './ProfileImageDialog'
+import { LookReferences } from './LookReferences'
+import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
+import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
+import { LookUploadForm } from './LookUploadForm'
+import { DeriveLookForm, notes } from './DeriveLookForm'
+
+/** 定妆照单独提交，上传中的文件不进入正式套别。 */
+export function CharacterLooks({ onProfile, projectId, characterId, characterName, views, selectionDisabled, generationDisabled, onGenerate, open, onClose, onState, saveRef }: {
+  onProfile: (image: ProfileSelection) => void
+  open: boolean
+  onClose: () => void
+  onState: (state: { dirty: boolean; busy: boolean }) => void
+  saveRef: Ref<() => Promise<boolean>>
+  generationDisabled: boolean
+  onGenerate: (look: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number]) => void
+  projectId?: string
+  characterId: string
+  characterName?: string
+  selectionDisabled: boolean
+  views: ReadonlyArray<readonly [AssetViewAngle, string]>
+}) {
+  const t = useUiText()
+  const [uploadDirty, setUploadDirty] = useState(false)
+  const submitUpload = useRef<() => Promise<boolean>>(null)
+  const [differences, setDifferences] = useState<CastingDifference[]>([])
+  const [looks, setLooks] = useState<CharacterLookRead[]>()
+  const [error, setError] = useState('')
+  const [selectedId, setSelectedId] = useState('')
+  const selected = looks?.find(item => item.id === selectedId) ?? looks?.[0]
+  const [recordId, setRecordId] = useState<string>()
+  const record = selected?.tasks?.find(task => task.task_id === recordId)
+  const generation = record?.generation
+  const [editor, setEditor] = useState<
+    | { kind: 'derive'; value: DeriveLook }
+    | { kind: 'borrow'; value: BorrowDraft }
+    | { kind: 'edit'; value: LookEditValues }
+    | { kind: 'upload'; value: { id: string; target?: CharacterLookRead } }
+    | { kind: 'prepare'; value: { name: string; request_id: string } }
+  >()
+  const derivation = editor?.kind === 'derive' ? editor.value : undefined
+  const borrow = editor?.kind === 'borrow' ? editor.value : undefined
+  const draft = editor?.kind === 'edit' ? editor.value : undefined
+  const upload = editor?.kind === 'upload' ? editor.value : undefined
+  const preparation = editor?.kind === 'prepare' ? editor.value : undefined
+  const setDerivation = (value: DeriveLook) => setEditor({ kind: 'derive', value })
+  const setBorrow = (value: BorrowDraft) => setEditor({ kind: 'borrow', value })
+  const setDraft = (value: LookEditValues) => setEditor({ kind: 'edit', value })
+  const setUpload = (value: { id: string; target?: CharacterLookRead }) => setEditor({ kind: 'upload', value })
+  const setPreparation = (value: { name: string; request_id: string }) => setEditor({ kind: 'prepare', value })
+  const [conflict, setConflict] = useState<CharacterLookRead>()
+  const latestDraft = useRef(draft)
+  useLayoutEffect(() => { latestDraft.current = draft }, [draft])
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    if (!open) setRecordId(undefined)
+    if (!open || saving || editor) return
+    let active = true
+    let timer: number | undefined
+    const refresh = () => {
+      StudioCharacterLooksService.listCharacterLooks({ characterId, includePending: true }).then(({ data }) => {
+        if (!active) return
+        setLooks(data ?? [])
+        if (data?.some(item => item.tasks?.some(task => ['queued', 'running'].includes(task.status)))) {
+          timer = window.setTimeout(refresh, 1500)
+        }
+      }).catch(e => { if (active) setError(apiErrorMessage(e)) })
+    }
+    refresh()
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [open, characterId, saving, editor])
+  // 差异读取失败时仍可查看原图和任务，补记演员的成功回执也不受影响。
+  useEffect(() => {
+    if (!open || !looks?.some(look => look.images.some(image => image.actual_actor))) {
+      setDifferences([])
+      return
+    }
+    if (saving) return
+    const request = StudioCharacterLooksService.listCastingDifferences({ characterId })
+    request.then(({ data }) => {
+      if (!request.isCancelled) setDifferences(data ?? [])
+    }).catch(e => {
+      if (request.isCancelled) return
+      setDifferences([])
+      setError(apiErrorMessage(e))
+    })
+    return () => request.cancel()
+  }, [open, characterId, looks, saving])
+  const [pending, setPending] = useState<{ id?: string; trigger: Element | null }>()
+  const requestBody: LookEditValues = {}
+  if (selected && draft) {
+    const name = draft.name?.trim() ?? ''
+    if (name !== selected.name) requestBody.name = name
+    for (const [field] of notes) {
+      const value = draft[field]?.trim() || null
+      if (value !== selected[field]) requestBody[field] = value
+    }
+    if (draft.references && draft.references !== selected.references) requestBody.references = draft.references
+  }
+  const canDerive = !!derivation?.name.trim() && !!derivation.images.length && !selectionDisabled
+  const dirty = derivation ? !!(derivation.target_character_id || derivation.name || derivation.images.length || derivation.references?.length || notes.some(([key]) => derivation[key]))
+    : borrow ? !!(borrow.choice || borrow.purpose.trim() !== (borrow.replacing?.purpose ?? '')) : preparation ? !!preparation.name.trim() : upload ? uploadDirty : Object.keys(requestBody).length > 0
+  useLayoutEffect(() => {
+    onState({ dirty, busy: saving })
+  }, [onState, dirty, saving])
+  const leave = (id?: string) => {
+    setPending(undefined)
+    setError('')
+    if (id) setSelectedId(id)
+    setConflict(undefined)
+    setUploadDirty(false)
+    setEditor(undefined)
+  }
+  const requestLeave = (id?: string) => {
+    if (saving || id && id === selected?.id) return
+    if (dirty) setPending({ id, trigger: document.activeElement })
+    else if (editor || id) leave(id)
+    else {
+      onClose()
+      setLooks(undefined)
+      setError('')
+    }
+  }
+  const update = async (reviewed = false) => {
+    if (conflict && !reviewed) return false
+    if (!selected || !draft) return false
+    if (!draft.name?.trim()) { setError(t('请输入套名')); return false }
+    if (!dirty) { leave(); return true }
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await StudioCharacterLooksService.updateCharacterLook({
+        characterId, lookId: selected.id, requestBody: {
+          ...requestBody,
+          expected: Object.fromEntries(Object.keys(requestBody).map(key =>
+            [key, (conflict ?? selected)[key as keyof CharacterLookRead]])),
+        },
+      })
+      if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      setLooks(previous => previous?.map(item => item.id === data.id ? data : item))
+      setConflict(undefined)
+      // 保存期间可继续打字。只把提交后改过的文字叠到回执上，避免带回未编辑的旧字段。
+      const latest = latestDraft.current
+      if (latest && latest !== draft) {
+        const next: LookEditValues = {
+          name: latest.name === draft.name ? data.name : latest.name,
+          references: data.references,
+        }
+        for (const [key] of notes) next[key] = latest[key] === draft[key] ? data[key] : latest[key]
+        setDraft(next)
+        return false
+      }
+      setEditor(undefined)
+      return true
+    } catch (e) {
+      const message = apiErrorMessage(e)
+      if (e instanceof ApiError && e.status === 409) {
+        try {
+          const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId })
+          const latest = data?.find(row => row.id === selected.id)
+          if (latest && Object.keys(requestBody).some(key => {
+            const field = key as keyof LookEditValues
+            return JSON.stringify(latest[field]) !== JSON.stringify((conflict ?? selected)[field])
+          })) {
+            setPending(undefined)
+            setConflict(latest)
+            return false
+          }
+        } catch (refreshError) {
+          setError(apiErrorMessage(refreshError))
+          return false
+        }
+      }
+      setError(t(message))
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+  const prepare = async (generate = false) => {
+    if (!preparation?.name.trim() || saving) return false
+    setSaving(true)
+    try {
+      const { data } = await StudioCharacterLooksService.prepareCharacterLook({ characterId, requestBody: preparation })
+      if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      setSelectedId(data.id)
+      setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
+      leave()
+      if (generate) { onClose(); onGenerate(data) }
+      return true
+    } catch (e) {
+      setError(apiErrorMessage(e))
+      return false
+    } finally { setSaving(false) }
+  }
+  const saveBorrow = async () => {
+    if (!borrow?.choice || !borrow.purpose.trim() || saving || selectionDisabled) return false
+    setSaving(true)
+    setError('')
+    try {
+      const requestBody = { ...borrow.choice, purpose: borrow.purpose.trim() }
+      if (borrow.replacing) {
+        await StudioCharacterLooksService.replaceBorrowedLookImage({ characterId, imageId: borrow.replacing.image_id, requestBody })
+      } else {
+        await StudioCharacterLooksService.borrowLookImage({ characterId, requestBody })
+      }
+      leave()
+      return true
+    } catch (e) {
+      setError(apiErrorMessage(e))
+      return false
+    } finally { setSaving(false) }
+  }
+  const saveDerivation = async () => {
+    if (!selected || !derivation || saving || !canDerive) return false
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await StudioCharacterLooksService.deriveCharacterLook({
+        characterId, lookId: selected.id, requestBody: derivation,
+      })
+      if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      if (data.character_id !== characterId) {
+        leave(selected.id)
+        void message.success(t('新套已保存到目标角色'))
+        return true
+      }
+      setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
+      leave(data.id)
+      return true
+    } catch (e) {
+      setError(t(apiErrorMessage(e)))
+      return false
+    } finally { setSaving(false) }
+  }
+  const save = async () => derivation ? saveDerivation() : borrow ? saveBorrow() : preparation ? prepare() : upload ? await submitUpload.current?.() ?? false : update()
+  useImperativeHandle(saveRef, () => save)
+  useWorkspaceDraft({ name: t('定妆照'), dirty, busy: saving, save, discard: () => leave() })
+  const retain = async (difference: CastingDifference) => {
+    if (!selected || saving || selectionDisabled) return
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await StudioCharacterLooksService.retainCharacterLookImage({
+        characterId, lookId: selected.id, imageId: difference.image_id, requestBody: { actor_id: difference.actor_id },
+      })
+      if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      setDifferences(previous => previous.map(row => row.image_id === data.image_id ? data : row))
+    } catch (e) {
+      setError(apiErrorMessage(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+  const [removal, setRemoval] = useState<CharacterLookRead>()
+  const [imageRemoval, setImageRemoval] = useState<CharacterLookRead>()
+  const removeLook = async () => {
+    if (!removal || removal.id !== selected?.id || saving || selectionDisabled) return
+    setSaving(true)
+    setError('')
+    try {
+      const { tasks: _tasks, derived_from: _origin, ...requestBody } = removal
+      await StudioCharacterLooksService.removeCharacterLook({ characterId, lookId: removal.id, requestBody })
+      setLooks(previous => previous?.filter(item => item.id !== removal.id))
+      setSelectedId('')
+    } catch (e) {
+      setError(apiErrorMessage(e))
+    } finally {
+      setSaving(false)
+      setRemoval(undefined)
+    }
+  }
+  const changeImage = async (imageId: string, choice: 'primary' | 'view-default' | 'remove') => {
+    if (!selected || saving || selectionDisabled) return
+    setSaving(true)
+    setError('')
+    try {
+      if (choice === 'remove') {
+        if (imageRemoval?.id !== selected.id) return
+        const { tasks: _tasks, derived_from: _origin, ...confirmed } = imageRemoval
+        const { data } = await StudioCharacterLooksService.removeCharacterLookImage({
+          characterId, lookId: selected.id, imageId, requestBody: confirmed.images.length === 1 ? confirmed : undefined,
+        })
+        if (!data) throw new Error(t('结果不明，请用原请求重试'))
+        setLooks(data)
+        return
+      }
+      const { data } = await StudioCharacterLooksService.selectCharacterLookImage({
+        characterId, lookId: selected.id, imageId, choice,
+      })
+      if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      setLooks(previous => previous?.map(item => item.id === data.id ? data : item))
+    } catch (e) {
+      setError(apiErrorMessage(e))
+      try {
+        const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId, includePending: true })
+        setLooks(data ?? [])
+      } catch {
+        // 回执与重读都失败时，不再展示未经核实的旧选择。
+        setLooks(undefined)
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+  return <>
+    <Modal centered title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={() => requestLeave()}
+      modalRender={node => <div onKeyDown={event => {
+        // 取消浏览器刷新后，焦点仍在编辑区时由本层处理退出，避免被其他浮层截走。
+        if (!draft || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing
+          || !event.currentTarget.contains(event.target as Node) || pending) return
+        event.stopPropagation()
+        requestLeave()
+      }}>{node}</div>}
+      maskClosable={!derivation && !borrow && !upload && !draft && !preparation} closable={!saving} keyboard={!saving}
+      styles={{
+        container: { display: 'flex', flexDirection: 'column', maxHeight: 'calc(100dvh - 32px)' },
+        header: { flex: 'none', marginInlineEnd: 32, maxHeight: '20dvh', overflowY: 'auto' },
+        body: { overflowY: 'auto', overscrollBehavior: 'contain' },
+      }}
+      footer={derivation ? <Space wrap>
+        <Button disabled={saving} onClick={() => requestLeave()}>{t('取消衍生')}</Button>
+        <Button type="primary" loading={saving} disabled={!canDerive} onClick={saveDerivation}>{t('保存新套')}</Button>
+      </Space> : borrow ? <Space wrap>
+        <Button autoInsertSpace={false} disabled={saving} onClick={() => requestLeave()}>{t('取消')}</Button>
+        <Button type="primary" loading={saving} disabled={selectionDisabled || !borrow.choice || !borrow.purpose.trim()}
+          onClick={saveBorrow}>{t(borrow.replacing ? '确认替换' : '确认借用')}</Button>
+      </Space> : preparation ? <Space wrap>
+        <Button disabled={saving} onClick={() => requestLeave()}>{t('取消新建')}</Button>
+        <Button type="primary" disabled={!dirty} loading={saving} onClick={() => void prepare(true)}>{t('保存并配置生成')}</Button>
+      </Space> : draft ? <Space key="edit" wrap>
+        <Button disabled={saving} onClick={() => requestLeave()}>{t('取消编辑')}</Button>
+        <Button type="primary" loading={saving} aria-label={conflict ? t('核对后保存') : t('保存定妆照')} onClick={() => void update(true)}>{conflict ? t('核对后保存') : t('保存定妆照')}</Button>
+      </Space> : upload ? <Space key="create" wrap>
+        <Button disabled={saving} onClick={() => requestLeave()}>{t(upload.target ? '取消追加' : '取消新建')}</Button>
+        <Button type="primary" loading={saving} form={upload.id} htmlType="submit">{t('保存定妆照')}</Button>
+      </Space> : <Space key="browse" wrap>
+        <Button disabled={saving} onClick={() => requestLeave()}>{t("返回档案照")}</Button>
+        {!!selected?.images.length && <Button disabled={saving} onClick={() => setDraft({ name: selected.name, references: selected.references,
+          ...Object.fromEntries(notes.map(([key]) => [key, selected[key]])),
+        })}>{t('编辑定妆照')}</Button>}
+        {!!selected?.images.length && <Button disabled={saving || selectionDisabled} onClick={() => {
+          setError('')
+          setDerivation({ request_id: crypto.randomUUID(), name: '', images: [] })
+        }}>{t('衍生新套')}</Button>}
+        {projectId && <Button disabled={saving || selectionDisabled} onClick={() => {
+          setError('')
+          setBorrow({ purpose: '' })
+        }}>{t('借用定妆图片')}</Button>}
+        {selected && <Button disabled={saving || generationDisabled ||
+          selected.tasks?.some(task => ['queued', 'running'].includes(task.status))} onClick={() => {
+          onClose()
+          onGenerate(selected)
+        }}>{t('生成定妆照')}</Button>}
+        {!!selected?.images.length && <Button disabled={saving} onClick={() => setUpload({ id: crypto.randomUUID(), target: selected })}>{t('追加图片')}</Button>}
+        <Button disabled={saving || generationDisabled || !looks} onClick={() => setPreparation({
+          name: '', request_id: crypto.randomUUID(),
+        })}>{t('生成新套')}</Button>
+        <Button type="primary" disabled={saving || !looks} onClick={() => {
+          setUpload({ id: crypto.randomUUID() })
+        }}>{t('新建定妆照')}</Button>
+      </Space>}>
+      {selected && looks && !derivation && !borrow && !upload && !preparation && (
+        <div className="mb-3 flex flex-wrap gap-2">
+          {looks.map(look => <Button key={look.id} autoInsertSpace={false} aria-pressed={look.id === selected.id}
+            className="h-auto max-w-full whitespace-normal break-all"
+            type={look.id === selected.id ? 'primary' : 'default'}
+            disabled={saving} onClick={() => requestLeave(look.id)}>{look.name}</Button>)}
+        </div>
+      )}
+      {conflict && <Alert type="warning" message={t('定妆照已变化，请核对后重试。')} description={<div className="break-all">
+        <div>{t('套名')} · {conflict.name}</div>
+        {notes.map(([key, title]) => <div key={key}>{t(title)} · {conflict[key] || '—'}</div>)}
+        <LookReferences projectId={projectId} value={conflict.references} />
+      </div>} />}
+      {error && <Alert type="error" message={error} />}
+      {open && projectId && !editor &&
+        <BorrowedImages key={characterId} characterId={characterId} disabled={saving || selectionDisabled} setSaving={setSaving}
+          onReplace={replacing => { setError(''); setBorrow({ replacing, purpose: replacing.purpose }) }} />}
+      {derivation && selected ? <DeriveLookForm projectId={projectId} characterName={characterName} source={selected} value={derivation} onChange={setDerivation} disabled={saving} />
+        : borrow && projectId ? <BorrowPicker projectId={projectId} characterId={characterId}
+        draft={borrow} onChange={setBorrow} disabled={saving} /> : preparation ? <label>{t('新套名称')}<Input autoFocus disabled={saving} maxLength={255}
+        value={preparation.name} onChange={e => setPreparation({ ...preparation, name: e.target.value })} /></label>
+        : draft ? <Space direction="vertical" className="w-full">
+        <label>{t('套名')}<Input value={draft.name ?? ''} maxLength={255}
+          onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
+        <LookReferences projectId={projectId} value={draft.references} disabled={saving}
+          onChange={references => setDraft({ ...draft, references })} />
+        {notes.map(([field, label]) => <label key={field}>{t(label)}
+          <Input.TextArea autoSize={{ minRows: 2, maxRows: 6 }} value={draft[field] ?? ''} maxLength={16000}
+            onChange={e => setDraft({ ...draft, [field]: e.target.value })} />
+        </label>)}
+      </Space> : upload ? <LookUploadForm characterId={characterId} views={views} target={upload.target}
+        key={upload.id} formId={upload.id} saveRef={submitUpload} onDirty={setUploadDirty} saving={saving} setSaving={setSaving} onSaved={data => {
+          setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
+          setSelectedId(data.id)
+          setUploadDirty(false)
+          setEditor(undefined)
+        }} /> : !looks ? !error && <Spin /> : !selected ? t('暂无定妆照') :
+        <section className="mb-3">
+          <Popconfirm key={'remove-' + selected.id} disabled={saving || selectionDisabled}
+            title={<span className="break-all">{characterName} · {removal?.name ?? selected.name}</span>}
+            description={t('移除全套 {{count}} 张图片及套内参考，原件保留在项目文件中。', { count: (removal ?? selected).images.length })}
+            onOpenChange={visible => setRemoval(visible ? selected : undefined)}
+            okText={t('确认移除整套')} cancelText={t('取消')} cancelButtonProps={{ autoInsertSpace: false }}
+            okButtonProps={{ danger: true }} overlayStyle={{ maxWidth: 'min(320px, 90vw)' }} onConfirm={removeLook}>
+            <Button danger disabled={saving || selectionDisabled}>{t('移除整套')}</Button>
+          </Popconfirm>
+          {selected.derived_from && <p className="break-all">
+            {t('衍生自')} · {selected.derived_from.character_name} · {selected.derived_from.look_name} <small>{selected.derived_from.look_id}</small>
+          </p>}
+          {selectionDisabled && <p>{t('对象设定尚未保存，请先保存再调整图片选择。')}</p>}
+          {!selected.images.length && <p>{t('尚无可用图片')}</p>}
+          {selected.tasks?.map(task => <div key={task.task_id} className="mb-2 break-all" role="status">
+            {t(views.find(([value]) => value === task.view_angle)?.[1] ?? task.view_angle)} · <Tag>{t(({
+              queued: '排队中', running: '生成中', succeeded: '生成成功', failed: '生成失败', cancelled: '已取消',
+            } as Record<string, string>)[task.status] ?? task.status)}</Tag>{task.error} {task.task_id}
+            {task.status === 'failed' && task.generation && selected.tasks?.find(item => item.view_angle === task.view_angle) === task &&
+              <Button size="small" disabled={saving || generationDisabled} onClick={() => {
+                const sourceId = task.generation?.look_image_id
+                const source = selected.images.find(image => image.id === sourceId)
+                if (sourceId && (!source || source.file_id !== task.generation?.references[0]?.file_id)) {
+                  setError(t('图片不可用'))
+                  return
+                }
+                onClose()
+                onGenerate(selected, task, source)
+              }}>{t('重试此角度')}</Button>}
+            {task.generation && <Button type="link" onClick={() => setRecordId(task.task_id)}>{t('生成记录')}</Button>}
+          </div>)}
+          <Image.PreviewGroup key={selected.id}>
+            {selected.images.map((image, index) => {
+              const difference = differences.find(row => row.image_id === image.id)
+              const batch = image.source === 'generation' && selected.tasks?.find(task => task.generation?.file_id === image.file_id)
+              const label = t(views.find(([value]) => value === image.view_angle)?.[1] ?? image.view_angle)
+              return <div key={image.id} role="group" aria-label={t('{{label}}图片 {{value2}}', { label, value2: index + 1 })}
+                className="mb-3 flex flex-wrap items-center gap-2">
+                <Image width={90} alt={selected.name} src={buildFileDownloadUrl(image.file_id)} />
+                {label}
+                <Button disabled={saving || generationDisabled ||
+                  selected.tasks?.some(task => ['queued', 'running'].includes(task.status))} onClick={() => {
+                  onClose()
+                  onGenerate(selected, undefined, image)
+                }}>{t('局部修改')}</Button>
+                {batch && <Button onClick={() => setRecordId(batch.task_id)}>{t('本图生成记录')}</Button>}
+                {image.source === 'derived' && <Tag>{t('衍生')}</Tag>}
+                {image.source === 'upload' && <Tag>{t('上传')}</Tag>}
+                {image.is_primary ? <Tag>{t('主图')}</Tag> :
+                  <Button disabled={saving || selectionDisabled} onClick={() => changeImage(image.id, 'primary')}>
+                    {t('设为主图')}
+                  </Button>}
+                {image.is_view_default ? <Tag>{t('视角默认')}</Tag> :
+                  <Button disabled={saving || selectionDisabled} onClick={() => changeImage(image.id, 'view-default')}>
+                    {t('设为{{label}}默认图', { label })}
+                  </Button>}
+                <Button disabled={saving || selectionDisabled} onClick={() => onProfile({
+                  source: { look_id: selected.id, image_id: image.id, file_id: image.file_id },
+                  name: selected.name, angle: image.view_angle,
+                })}>{t('补入档案照')}</Button>
+                <Popconfirm
+                  title={<span className="break-all">{selected.name} · {t('{{label}}图片 {{value2}}', { label, value2: index + 1 })}</span>}
+                  onOpenChange={visible => setImageRemoval(visible ? selected : undefined)}
+                  description={t((imageRemoval ?? selected).images.length === 1
+                    ? '移除最后一张图片后，这套造型将不可用，套内参考将解除。原件保留在项目文件中。'
+                    : '仅从本套移除，缺失的默认图在同一视角内补选。原件保留在项目文件中。')}
+                  okText={t('确认移除')} cancelText={t('取消')} cancelButtonProps={{ autoInsertSpace: false }}
+                  okButtonProps={{ danger: true }} overlayStyle={{ maxWidth: 'min(320px, 90vw)' }}
+                  disabled={saving || selectionDisabled} onConfirm={() => changeImage(image.id, 'remove')}>
+                  <Button danger disabled={saving || selectionDisabled}>{t('移除图片')}</Button>
+                </Popconfirm>
+                {image.actual_actor ? <div className="break-all">
+                  <div>{t('实际演员 · {{name}}', { name: image.actual_actor.name })}</div>
+                  <Tag>{t(({ created: '设定创建', upload: '上传', library: '资产库导入', project: '项目转化' } as Record<string, string>)[image.actual_actor.origin] ?? '来源未提供')}</Tag>
+                  <small>{image.actual_actor.id}</small>
+                </div> : projectId && <DefaultActor projectId={projectId} actorId={null} disabled={saving}
+                  onRecord={async actorId => {
+                    const { data } = await StudioCharacterLooksService.recordCharacterLookActor({
+                      characterId, lookId: selected.id, imageId: image.id, requestBody: { actor_id: actorId },
+                    })
+                    if (!data) throw new Error(t('结果不明，请用原请求重试'))
+                    setLooks(previous => previous?.map(item => item.id !== selected.id ? item : {
+                      ...item, images: item.images.map(member => member.id === data.id ? data : member),
+                    }))
+                  }} />}
+                {image.actual_actor && difference && <div className="w-full">
+                  {difference.retained
+                    ? <div className="break-all">
+                      <Tag role="status">{t('已保留此图')}</Tag>
+                      {t('当前默认演员')} · {difference.actor_name} · {difference.actor_id}
+                    </div>
+                    : <ResourceComparison location={t('选角差异')} beforeLabel={t('定妆时')} afterLabel={t('当前默认演员')}
+                      before={{ ...image.actual_actor, preview: <span>{t('原图与实际演员记录不变')}</span> }}
+                      after={{ id: difference.actor_id, name: difference.actor_name, preview:
+                        <Button disabled={saving || selectionDisabled} onClick={() => retain(difference)}>
+                          {t('保留此图用于当前选角')}
+                        </Button> }} />}
+                </div>}
+              </div>
+            })}
+          </Image.PreviewGroup>
+          <LookReferences value={selected.references} />
+          <dl>{notes.map(([field, label]) => selected[field] && <div key={field} className="mt-2">
+            <dt className="font-medium">{t(label)}</dt>
+            <dd className="whitespace-pre-wrap break-all">{selected[field]}</dd>
+          </div>)}</dl>
+        </section>}
+    </Modal>
+    {open && record && generation && <Modal open title={t('生成记录')} footer={null} onCancel={() => setRecordId(undefined)}
+      styles={{ body: { maxHeight: '65dvh', overflowY: 'auto' } }}>
+      <div className="break-all">
+        {generation.model_name} · {t(views.find(([value]) => value === record.view_angle)?.[1] ?? record.view_angle)}
+        <small className="block">{record.task_id}</small>
+        {generation.actual_actor && <p>{t('实际演员 · {{name}}', { name: generation.actual_actor.name })} · {generation.actual_actor.id}</p>}
+        <LookReferences value={generation.references} historicalNames={generation.reference_names ?? {}} />
+        <p className="mt-3 whitespace-pre-wrap">{generation.execution_prompt}</p>
+      </div>
+    </Modal>}
+    {/* 退出确认按次挂载，避免快速重试沿用上一轮正在关闭的弹窗。 */}
+    {pending && <AssetDetailLeaveGuard navigationManaged dirty={dirty} busy={saving} detecting={false}
+      canCancelDetection={false} cancellingDetection={false} partialSave={false} cancelDetection={async () => false}
+      closeRequested onContinue={() => {
+        setPending(undefined)
+        if (pending.trigger instanceof HTMLElement) pending.trigger.focus({ preventScroll: true })
+      }} onClose={() => leave(pending.id)} save={save} />}
+  </>
+}

@@ -129,7 +129,7 @@ def _resolve_edit_options(options: AssetPromptOptions, image_row: Any) -> AssetP
 async def resolve_source_options(db, entity_type, asset, options):
     """图片来源必须有主体参考，风格属于单次生成而非不可编辑的档案。"""
     if (asset.origin or "created") == "created" or asset.details_editable:
-        if options.style is not None or options.visual_style is not None:
+        if entity_type != "character" and (options.style is not None or options.visual_style is not None):
             raise HTTPException(422, "设定创建对象的风格由档案维护")
         return options
     from app.services.studio.entity_specs import entity_spec  # pylint: disable=import-outside-toplevel

@@ -33,7 +33,7 @@ class AssetPromptReference(BaseModel):
 
 
 class AssetPromptOptions(BaseModel):
-    """单次生图设置；临时风格仅用于图片来源对象，不覆盖档案或槽位视角。"""
+    """单次生图设置；角色和图片来源对象可设临时风格，不覆盖档案或槽位视角。"""
 
     model_config = ConfigDict(extra="forbid")
     style: ProjectStyle | None = None
@@ -62,6 +62,14 @@ def validate_display_overrides(value: dict[str, str] | None) -> dict[str, str] |
     return value
 
 
+class LookActorRead(BaseModel):
+    """定妆图片采用演员时的项目档案快照。"""
+
+    id: str
+    name: str
+    origin: str
+
+
 class AssetPromptAudit(BaseModel):
     """提交时冻结的渲染元数据；用于重现输入，不作为授权或模板真实性证明。"""
 
@@ -72,3 +80,6 @@ class AssetPromptAudit(BaseModel):
     variables: dict[str, str]
     execution_prompt: str
     reference_file_ids: list[str]
+    # 仅省略未提供的定妆照扩展，保留旧审计中可为空的模板编号和版本。
+    look_image_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    actual_actor: LookActorRead | None = Field(default=None, exclude_if=lambda value: value is None)

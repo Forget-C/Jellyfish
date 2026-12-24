@@ -1,0 +1,193 @@
+"""项目角色定妆照。"""
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Form, UploadFile
+
+from app.api.tenant import get_tenant_db
+from app.core.tenant_access import TenantAsyncSession
+from app.models.types import AssetViewAngle
+from app.schemas.task import TaskCreatedRead
+from app.schemas.studio.character_looks import CastingDifference, DeriveLook, GenerateLook, LookRemoval, PrepareLook
+from app.services.studio.look_generation import generation_looks, prepare_look, submit_look
+from app.schemas.common import ApiResponse, success_response
+from app.schemas.studio.character_looks import (
+    BorrowedLookRead, BorrowLookImage, CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookActorChoice, LookImageRead, LookUploadBatch,
+)
+from app.services.studio.character_looks import (
+    casting_differences, create_look, list_looks, record_look_actor, retain_look_image, select_look_image, update_look,
+)
+from app.services.studio.look_borrowing import borrow_image, borrowed_images, release_image
+from app.services.studio.look_derivation import derive_look
+from app.services.studio.look_removal import remove_look, remove_look_image
+from app.services.studio.look_uploads import append_uploads, confirm_uploads, stage_upload
+
+router = APIRouter(prefix="/character/{character_id}/looks")
+
+
+@router.get("", operation_id="list_character_looks")
+async def read_looks(
+    character_id: str, include_pending: bool = False, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[CharacterLookRead]]:
+    """列出当前角色的定妆照和有效图片。"""
+    if include_pending:
+        return success_response(await generation_looks(db, character_id))
+    return success_response(await list_looks(db, character_id))
+
+
+@router.get("/borrowed", operation_id="list_borrowed_look_images")
+async def read_borrowed(
+    character_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[BorrowedLookRead]]:
+    """查看本角色借用的定妆图片。"""
+    return success_response(await borrowed_images(db, character_id))
+
+
+@router.post("/borrowed", operation_id="borrow_look_image")
+async def borrow(
+    character_id: str, body: BorrowLookImage, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[bool]:
+    """为目标角色保存同项目图片引用。"""
+    await borrow_image(db, character_id, body)
+    return success_response(True)
+
+
+@router.put("/borrowed/{image_id}", operation_id="replace_borrowed_look_image")
+async def replace_borrowed(
+    character_id: str, image_id: str, body: BorrowLookImage,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[bool]:
+    """用另一张明确图片替换当前角色的指定借用，失败时保留原引用。"""
+    await borrow_image(db, character_id, body, replace_id=image_id)
+    return success_response(True)
+
+
+@router.delete("/borrowed/{image_id}", operation_id="release_look_image")
+async def release(
+    character_id: str, image_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[bool]:
+    """仅解除该角色借用的指定图片。"""
+    await release_image(db, character_id, image_id)
+    return success_response(True)
+
+
+@router.post("/prepare", operation_id="prepare_character_look")
+async def prepare(
+    character_id: str, body: PrepareLook, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """保存待生成的套名，空套不进入选图列表。"""
+    return success_response(await prepare_look(db, character_id, body))
+
+
+@router.post("/{look_id}/tasks", operation_id="generate_character_look")
+async def generate(
+    character_id: str, look_id: str, body: GenerateLook,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """按当前角色、套别及角度发起生成。"""
+    return success_response(await submit_look(db, character_id, look_id, body))
+
+
+@router.post("", operation_id="create_character_look")
+async def upload_look(
+    character_id: str, file: UploadFile, request_id: UUID = Form(),
+    name: str = Form(min_length=1, max_length=255), view_angle: AssetViewAngle = Form(),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """以一张上传图建立定妆照，同次重试须保持原内容。"""
+    return success_response(await create_look(db, character_id, str(request_id), name, view_angle, file))
+
+
+@router.post("/uploads", operation_id="stage_character_look_upload")
+async def upload_image(
+    character_id: str, file: UploadFile, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[UUID]:
+    """上传一张待确认的造型图，返回与用户和角色绑定的回执。"""
+    return success_response(await stage_upload(db, character_id, file))
+
+
+@router.post("/confirm-uploads", operation_id="confirm_character_look_uploads")
+async def confirm_images(
+    character_id: str, body: ConfirmLookUploads, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """按用户确认的列表顺序发布已上传的造型图。"""
+    return success_response(await confirm_uploads(db, character_id, body))
+
+
+@router.post("/{look_id}/uploads", operation_id="append_character_look_uploads")
+async def append_images(
+    character_id: str, look_id: str, body: LookUploadBatch,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """向明确选定的已有套别补图，保留原有选择。"""
+    return success_response(await append_uploads(db, character_id, look_id, body))
+
+@router.patch("/{look_id}", operation_id="update_character_look")
+async def edit_look(
+    character_id: str, look_id: str, patch: CharacterLookPatch,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """局部更新当前角色指定套别的名称、造型说明或参考图片。"""
+    return success_response(await update_look(db, character_id, look_id, patch))
+
+
+@router.put("/{look_id}/images/{image_id}/selection/{choice}", operation_id="select_character_look_image")
+async def choose_image(
+    character_id: str, look_id: str, image_id: str, choice: Literal["primary", "view-default"],
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """设置套内主图或该成员实际视角的默认图。"""
+    return success_response(await select_look_image(db, character_id, look_id, image_id, choice))
+
+
+@router.put("/{look_id}/images/{image_id}/actor", operation_id="record_character_look_actor")
+async def record_actor(
+    character_id: str, look_id: str, image_id: str, choice: LookActorChoice,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[LookImageRead]:
+    """为指定定妆照成员补记实际使用的项目演员。"""
+    return success_response(await record_look_actor(db, character_id, look_id, image_id, choice.actor_id))
+
+
+@router.delete("/{look_id}/images/{image_id}", operation_id="remove_character_look_image")
+async def remove_image(
+    character_id: str, look_id: str, image_id: str, confirmed: LookRemoval | None = None,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[CharacterLookRead]]:
+    """移除一个定妆照成员，保留原件，返回当前可用套别。"""
+    return success_response(await remove_look_image(db, character_id, look_id, image_id, confirmed))
+
+
+@router.post("/{look_id}/derive", operation_id="derive_character_look")
+async def derive(
+    character_id: str, look_id: str, body: DeriveLook, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """将本角色造型中勾选的内容保存为独立套别。"""
+    return success_response(await derive_look(db, character_id, look_id, body))
+
+
+@router.get("/casting-differences", operation_id="list_casting_differences")
+async def read_casting_differences(
+    character_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[CastingDifference]]:
+    """按定妆图片列出当前选角差异与保留状态。"""
+    return success_response(await casting_differences(db, character_id))
+
+
+@router.put("/{look_id}/images/{image_id}/retain", operation_id="retain_character_look_image")
+async def retain_image(
+    character_id: str, look_id: str, image_id: str, choice: LookActorChoice,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CastingDifference]:
+    """保留与当前选角不同的定妆照，不改变实际演员或原图。"""
+    return success_response(await retain_look_image(db, character_id, look_id, image_id, choice.actor_id))
+
+
+@router.post("/{look_id}/remove", operation_id="remove_character_look")
+async def remove_set(
+    character_id: str, look_id: str, confirmed: LookRemoval,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[bool]:
+    """核对确认时的范围，移除整套并保留原件。"""
+    await remove_look(db, character_id, look_id, confirmed)
+    return success_response(True)

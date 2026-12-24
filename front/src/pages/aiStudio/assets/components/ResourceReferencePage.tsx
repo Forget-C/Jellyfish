@@ -14,10 +14,25 @@ import type { LibraryAsset } from './AssetImageCard'
 import type { ResourceKind } from './ResourceEditorDrawer'
 import './resourceCreate.css'
 
-const angleLabels: Record<string, string> = { FRONT: '正面', LEFT: '侧面', RIGHT: '右侧', TOP: '俯视', BACK: '背面', THREE_QUARTER: '3/4 侧面', DETAIL: '细节' }
+export const angleLabels: Record<string, string> = { FRONT: '正面', LEFT: '侧面', RIGHT: '右侧', TOP: '俯视', BACK: '背面', THREE_QUARTER: '3/4 侧面', DETAIL: '细节' }
+
+/** 根据已选对象读取当前展示名称，不用名称或当前默认图替换选择。 */
+export function useReferenceNames(value: AssetPromptReference[], initial?: Record<string, string>) {
+  const [names, setNames] = useState<Record<string, string>>(initial ?? {})
+  useEffect(() => {
+    let active = true
+    const sources = new Map(value.filter(item => item.source_kind && item.source_id).map(item => [`${item.source_kind}:${item.source_id}`, item]))
+    for (const [key, item] of sources) void StudioEntitiesApi.get(item.source_kind!, item.source_id!).then(response => {
+      if (active && response.data) setNames(current => ({ ...current, [key]: response.data!.name }))
+    }).catch(() => { /* Deleted sources retain their unnamed label. */ })
+    return () => { active = false }
+  }, [value])
+  return [names, setNames] as const
+}
 
 /** 一次会话只编辑当前用途，应用前保留独立选择；其他用途原样带回。 */
-export function ResourceReferencePage({ kind, projectId, purpose, value, onApply, onCancel, toolbarTarget, onNames, onUploading, onPreview, returnLabel, referenceNames, generationAngles }: {
+export function ResourceReferencePage({ kind, projectId, purpose, value, onApply, onCancel, toolbarTarget, onNames, onUploading, onPreview, returnLabel, referenceNames, generationAngles, explicitPictures }: {
+  explicitPictures?: boolean
   generationAngles: readonly string[]
   referenceNames?: Record<string, string>
   returnLabel?: string
@@ -34,8 +49,10 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
   const [total, setTotal] = useState(0), [sources, setSources] = useState<LibraryAsset[]>([])
   const [failedSource, setFailedSource] = useState<LibraryAsset>()
   const [pictureCache, setPictureCache] = useState<Record<string, ResourcePicture[]>>({})
-  const [view, setView] = useState<'resources' | 'selected'>('resources')
-  const [selected, setSelected] = useState(value), [names, setNames] = useState<Record<string, string>>(referenceNames ?? {})
+  const [source, setSource] = useState<LibraryAsset>()
+  const [view, setView] = useState<'resources' | 'selected' | 'pictures'>('resources')
+  const [selected, setSelected] = useState(value)
+  const [names, setNames] = useReferenceNames(value, referenceNames)
   const [busy, setBusy] = useState(false), [uploading, setUploading] = useState(false), [error, setError] = useState('')
   const [uploadError, setUploadError] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -48,14 +65,6 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => {
     let active = true
-    const sources = new Map(value.filter(item => item.source_kind && item.source_id).map(item => [`${item.source_kind}:${item.source_id}`, item]))
-    for (const [key, item] of sources) void StudioEntitiesApi.get(item.source_kind!, item.source_id!).then(response => {
-      if (active && response.data) setNames(current => ({ ...current, [key]: response.data!.name }))
-    }).catch(() => { /* Deleted sources retain their unnamed label. */ })
-    return () => { active = false }
-  }, [value])
-  useEffect(() => {
-    let active = true
     setBusy(true); setError(''); setUploadError(false)
     void StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({ entityType: sourceKind, projectId: scope === 'project' ? projectId : undefined, q: query, page, pageSize: 12 })
       .then(response => { if (active) { setSources((response.data?.items ?? []) as LibraryAsset[]); setTotal(response.data?.pagination.total ?? 0) } })
@@ -65,7 +74,7 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
   const rememberNames = (next: Record<string, string>) => { setNames(current => ({ ...current, ...next })); onNames?.(next) }
   const referenceFrom = (picture: ResourcePicture, sourceKind: ResourceKind, sourceId: string): AssetPromptReference => ({ file_id: picture.file_id!, role, source_kind: sourceKind, source_id: sourceId, source_image_id: picture.id, view_angle: picture.view_angle })
   const chooseSource = async (next: LibraryAsset) => {
-    if (chosen.some(item => item.source_kind === sourceKind && item.source_id === next.id)) return
+    if (!explicitPictures && chosen.some(item => item.source_kind === sourceKind && item.source_id === next.id)) return
     const token = ++request.current
     setBusy(true); setError(''); setUploadError(false); setFailedSource(next)
     rememberNames({ [`${sourceKind}:${next.id}`]: next.name })
@@ -73,6 +82,14 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
       const rows = await readResourceImages(sourceKind, next.id)
       if (!mounted.current || token !== request.current) return
       setPictureCache(current => ({ ...current, [`${sourceKind}:${next.id}`]: rows }))
+      if (explicitPictures) {
+        if (!rows.some(row => row.file_id)) { setError(uiText('尚未选择图片')); return }
+        scroll.current = content.current?.scrollTop ?? 0
+        setSource(next)
+        setFailedSource(undefined)
+        setView('pictures')
+        return
+      }
       const pictures = resolveReferencePictures(rows, generationAngles)
       if (!pictures.length) { setError(uiText("此资源没有对应角度的默认图或可回退的主图，请先在资源详情中设置。")); return }
       setSelected(current => {
@@ -84,7 +101,7 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
     finally { if (mounted.current && token === request.current) setBusy(false) }
   }
   const back = () => { request.current++; setBusy(false); setError(''); setView('resources'); requestAnimationFrame(() => { if (content.current) content.current.scrollTop = scroll.current }) }
-  const remove = (reference: AssetPromptReference) => setSelected(current => current.filter(item => !(item.file_id === reference.file_id && belongs(item))))
+  const remove = (reference: AssetPromptReference) => setSelected(current => current.filter(item => explicitPictures ? item !== reference : !(item.file_id === reference.file_id && belongs(item))))
   const loadAngles = async (reference: AssetPromptReference) => {
     if (!reference.source_kind || !reference.source_id) return
     const key = `${reference.source_kind}:${reference.source_id}`
@@ -108,18 +125,18 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
   const actions = <div className="reference-picker-footer"><Space><span>{uiText("已选")} {chosen.length} {uiText("张")}</span><Button disabled={uploading || busy} onClick={() => { if (view === 'resources') scroll.current = content.current?.scrollTop ?? 0; request.current++; setBusy(false); setError(''); setView('selected') }}>{uiText("查看已选")}</Button></Space><Space><Button disabled={uploading} onClick={onCancel}>{returnLabel ?? uiText("返回生成")}</Button><Button type="primary" disabled={uploading || busy || (!chosen.length && !value.some(belongs))} onClick={() => onApply(selected)}>{uiText("应用参考")}</Button></Space></div>
   return <div className="resource-editor-fields resource-reference-page" ref={root} tabIndex={-1}>
     <div className="resource-reference-toolbar">
-      {view === 'resources' ? <><Space wrap><Segmented aria-label={uiText("参考来源范围")} value={scope} disabled={uploading} options={[...(projectId ? [{ value: 'project', label: uiText("项目资源") }] : []), { value: 'library', label: uiText("资产库") }]} onChange={next => { setScope(next as typeof scope); setSearch(''); setQuery(''); setPage(1); if (purpose === 'subject' && kind === 'character') setSourceKind(next === 'project' ? 'character' : 'actor'); else if (next === 'library' && sourceKind === 'character') setSourceKind('actor') }} />
-        {purpose === 'subject' && (kind === 'actor' || kind === 'character') && <Select aria-label={uiText("参考主体类别")} value={sourceKind} disabled={uploading} options={[{ value: 'actor', label: uiText("演员") }, ...(projectId && scope === 'project' ? [{ value: 'character', label: uiText("角色") }] : [])]} onChange={next => { setSourceKind(next); setPage(1) }} />}
-        <Upload accept="image/*" showUploadList={false} disabled={uploading} beforeUpload={file => {
+      {view === 'resources' ? <><Space wrap><Segmented aria-label={uiText("参考来源范围")} value={scope} disabled={uploading || (explicitPictures && busy)} options={[...(projectId ? [{ value: 'project', label: uiText("项目资源") }] : []), { value: 'library', label: uiText("资产库") }]} onChange={next => { setScope(next as typeof scope); setSearch(''); setQuery(''); setPage(1); if (purpose === 'subject' && kind === 'character') setSourceKind(next === 'project' ? 'character' : 'actor'); else if (next === 'library' && sourceKind === 'character') setSourceKind('actor') }} />
+        {purpose === 'subject' && (kind === 'actor' || kind === 'character') && <Select aria-label={uiText("参考主体类别")} value={sourceKind} disabled={uploading || (explicitPictures && busy)} options={[{ value: 'actor', label: uiText("演员") }, ...(projectId && scope === 'project' ? [{ value: 'character', label: uiText("角色") }] : [])]} onChange={next => { setSourceKind(next); setPage(1) }} />}
+        {!explicitPictures && <Upload accept="image/*" showUploadList={false} disabled={uploading} beforeUpload={file => {
           setUploading(true); onUploading?.(true); setError(''); setUploadError(false)
           void StudioFilesService.uploadFileApiApiV1StudioFilesUploadPost({ formData: { file: file as unknown as string } })
             .then(response => { if (mounted.current && response.data) { rememberNames({ [response.data.id]: file.name }); setSelected(current => [...current, { file_id: response.data!.id, role }]) } })
             .catch(() => { if (mounted.current) { setError(uiText("上传参考图失败，请重新上传")); setUploadError(true) } }).finally(() => { if (mounted.current) { setUploading(false); onUploading?.(false) } })
           return false
-        }}><Button loading={uploading}>{uiText("上传参考图")}</Button></Upload></Space>
+        }}><Button loading={uploading}>{uiText("上传参考图")}</Button></Upload>}</Space>
         <Input.Search value={search} disabled={uploading} allowClear aria-label={uiText("搜索参考对象")} placeholder={uiText("搜索名称或描述")} onChange={event => { setSearch(event.target.value); if (!event.target.value) { setQuery(''); setPage(1) } }} onSearch={text => { setQuery(text.trim()); setPage(1) }} /></>
-        : <Space wrap><Button disabled={uploading} onClick={back}>{uiText("返回资源列表")}</Button><strong>{uiText("已选参考图片")}</strong></Space>}
-      {view === 'resources' && <p>{uiText("点击资源，按本次生成角度选用默认图；缺失视角时使用主图。")}</p>}
+        : <Space wrap><Button disabled={uploading} onClick={back}>{uiText("返回资源列表")}</Button><strong>{view === 'pictures' ? source?.name : uiText("已选参考图片")}</strong>{view === 'pictures' && sourceKind === 'character' && <Tag>{uiText('档案照')}</Tag>}</Space>}
+      {view === 'resources' && <p>{explicitPictures ? uiText("选择资源后，逐张勾选参考图片。") : uiText("点击资源，按本次生成角度选用默认图；缺失视角时使用主图。")}</p>}
     </div>
     <div className="resource-reference-content" ref={content}>
       {error && <Alert type="error" message={error} action={!uploading && !uploadError && <Button onClick={() => failedSource ? void chooseSource(failedSource) : setRetry(value => value + 1)}>{uiText("重试")}</Button>} />}
@@ -128,11 +145,31 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
           selection={{ label: uiText("选择参考资源 {{name}}", { name: item.name }), selected: chosen.some(reference => reference.source_kind === sourceKind && reference.source_id === item.id), disabled: uploading || busy, onSelect: () => void chooseSource(item) }}
           extra={<><Tag>{scope === 'project' ? uiText("项目资源") : uiText("资产库")}</Tag>{chosen.some(reference => reference.source_kind === sourceKind && reference.source_id === item.id) && <CheckCircleFilled aria-label={uiText("包含已选参考")} />}</>} meta={<><ResourceCardMetadata asset={item} /><div className="project-resource-description" title={item.description ?? undefined}>{item.description?.trim() || uiText("未填写简介")}</div></>} />)}</div>
           {!busy && !sources.length && !error && <Empty description={uiText("未找到匹配的资源")} />}{total > 12 && <Pagination size="small" current={page} pageSize={12} total={total} disabled={uploading} onChange={setPage} showSizeChanger={false} />}</>
-          : <div className="reference-picture-grid">{chosen.map((reference, index) => {
+          : view === 'pictures' && source ? <div className="reference-picture-grid">
+            {pictureCache[`${sourceKind}:${source.id}`].filter(row => row.file_id).map(row => {
+              const previous = chosen.find(item => item.source_kind === sourceKind && item.source_id === source.id && item.source_image_id === row.id)
+              // 同一成员可替换文件，只有重新点选才能更新草稿中的旧参考。
+              const checked = previous?.file_id === row.file_id
+              const toggle = () => {
+                if (previous && checked) return remove(previous)
+                const next = referenceFrom(row, sourceKind, source.id)
+                setSelected(previous ? selected.map(item => item === previous ? next : item) : [...selected, next])
+              }
+              const label = uiText(angleLabels[row.view_angle ?? ''] ?? '图片') + ' #' + row.id
+              return <div className="reference-picture" key={row.id}>
+                <Image src={buildFileDownloadUrl(row.file_id!)} alt={source.name} />
+                <Button aria-pressed={checked} type={checked ? 'primary' : 'default'} onClick={toggle}>{label}</Button>
+                {(row.is_primary || row.is_view_default) && <Space size={0} wrap>
+                  {row.is_primary && <Tag>{uiText('主图')}</Tag>}
+                  {row.is_view_default && <Tag>{uiText('视角默认')}</Tag>}
+                </Space>}
+              </div>
+            })}
+          </div> : <div className="reference-picture-grid">{chosen.map((reference, index) => {
             const title = names[`${reference.source_kind}:${reference.source_id}`] ?? names[reference.file_id] ?? '未命名参考'
             return <div className="reference-picture" key={`${reference.file_id}:${index}`}><Image preview={{ onVisibleChange: open => onPreview?.(open) }} src={buildFileDownloadUrl(reference.file_id)} alt={title} /><span title={title}>{title}</span><span>{angleLabels[reference.view_angle ?? ''] ?? reference.view_angle ?? uiText("图片")}</span>
               <div className="reference-picture-actions"><Button type="text" icon={<DeleteOutlined />} aria-label={uiText("移除")} disabled={uploading || busy} onClick={() => remove(reference)}>{uiText("移除")}</Button>
-              <Dropdown trigger={['click']} disabled={uploading || !reference.source_kind || !reference.source_id} onOpenChange={open => { if (open) void loadAngles(reference) }} menu={{ items: Object.entries(angleLabels).map(([key, label]) => ({ key, label, disabled: busy || !pictureCache[`${reference.source_kind}:${reference.source_id}`] })), onClick: ({ key }) => changeAngle(reference, key) }}><Button type="text" icon={<SwapOutlined />} aria-label={uiText("选择视角")} disabled={uploading || !reference.source_kind || !reference.source_id}>{uiText("选择视角")}</Button></Dropdown></div>
+              {!explicitPictures && <Dropdown trigger={['click']} disabled={uploading || !reference.source_kind || !reference.source_id} onOpenChange={open => { if (open) void loadAngles(reference) }} menu={{ items: Object.entries(angleLabels).map(([key, label]) => ({ key, label, disabled: busy || !pictureCache[`${reference.source_kind}:${reference.source_id}`] })), onClick: ({ key }) => changeAngle(reference, key) }}><Button type="text" icon={<SwapOutlined />} aria-label={uiText("选择视角")} disabled={uploading || !reference.source_kind || !reference.source_id}>{uiText("选择视角")}</Button></Dropdown>}</div>
             </div>
           })}{!busy && !chosen.length && !error && <Empty description={uiText("当前用途尚未选择图片")} />}</div>}
       </Spin>

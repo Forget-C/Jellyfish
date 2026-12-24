@@ -14,7 +14,9 @@ from app.schemas.studio.entity_existence import (
     EntityNameExistenceCheckRequest,
     EntityNameExistenceCheckResponse,
 )
-from app.schemas.studio.cast import ActorCreate, ActorUpdate, CharacterCreate, CharacterUpdate
+from app.schemas.studio.cast import ActorCreate, ActorUpdate, CastRemoval, CharacterCreate, CharacterUpdate
+from app.schemas.studio.profile_images import ProfileImageChoice, ReviewedProfileImage
+from app.schemas.studio.assets import CharacterImageRead
 from app.schemas.studio.image_sources import ImageSourceRequest
 from app.schemas.studio.assets import SceneCreate, SceneUpdate, PropCreate, PropUpdate, CostumeCreate, CostumeUpdate
 from app.schemas.task import TaskCreatedRead
@@ -23,6 +25,32 @@ from app.services.studio.entities import StudioEntitiesService
 from app.core.contracts.asset_prompts import AssetPromptReference
 
 router = APIRouter()
+
+
+@router.post("/character/{entity_id}/profile-images", operation_id="choose_character_profile_image")
+async def add_profile_image(
+    entity_id: str, body: ProfileImageChoice, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterImageRead]:
+    """将明确选定的图片补入档案，已有主图和视角默认图保持不变。"""
+    from app.services.studio.profile_images import choose_profile_image
+    return success_response(await choose_profile_image(db, entity_id, body))
+
+
+class DefaultActorRequest(BaseModel):
+    """明确传 null 解除选角，省略字段不生效。"""
+
+    actor_id: str | None = Field(..., min_length=1, max_length=64)
+    expected_actor_id: str | None = Field(..., min_length=1, max_length=64, description="编辑前的选角，null 表示未选角")
+
+
+@router.put("/character/{entity_id}/default-actor", operation_id="set_character_default_actor")
+async def set_character_default_actor(
+    entity_id: str, body: DefaultActorRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[None]:
+    """指定或解除本项目演员，不修改角色设定、照片或来源。"""
+    from app.services.studio.entity_crud import set_default_actor
+    await set_default_actor(db, entity_id, **body.model_dump(exclude_unset=True))
+    return empty_response()
 
 
 @router.post(
@@ -50,7 +78,9 @@ async def create_image_source_entity(
 
 
 class LibraryCopyRequest(BaseModel):
-    """独立入库时允许单独指定副本名称。"""
+    """独立入库时可指定副本名称，角色预览后提交已核对的档案照。"""
+
+    expected_profile_images: list[ReviewedProfileImage] | None = None
 
     name: str | None = Field(None, min_length=1, max_length=255)
 
@@ -79,7 +109,10 @@ async def publish_entity_to_library(
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[dict[str, Any]]:
     from app.services.studio.library_copies import publish_to_library
-    payload = await publish_to_library(db, entity_type=entity_type, entity_id=entity_id, name=body.name)
+    payload = await publish_to_library(
+        db, entity_type=entity_type, entity_id=entity_id, name=body.name,
+        expected_profile_images=body.expected_profile_images,
+    )
     return created_response(payload)
 
 
@@ -172,10 +205,22 @@ async def update_entity(
     return success_response(payload)
 
 
+@router.get("/{entity_type}/{entity_id}/removal", operation_id="inspect_cast_removal")
+async def inspect_cast_removal(
+    entity_type: Literal["actor", "character"], entity_id: str,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CastRemoval]:
+    """确认前核对演员或角色的删除范围。"""
+    from app.services.studio.cast_removal import inspect_removal
+    return success_response(await inspect_removal(db, entity_type, entity_id))
+
+
 @router.delete("/{entity_type}/{entity_id}", response_model=ApiResponse[None], responses={409: {"model": ApiResponse[None], "description": "来源仍被长期参考使用，请先更换或解除参考"}}, summary="统一删除实体")
-async def delete_entity(entity_type: str, entity_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[None]:
+async def delete_entity(
+    entity_type: str, entity_id: str, review: str | None = Query(None, pattern="^[a-f0-9]{64}$"),
+    db: AsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[None]:
     service = StudioEntitiesService(db)
-    await service.delete_entity(entity_type=entity_type, entity_id=entity_id)
+    await service.delete_entity(entity_type=entity_type, entity_id=entity_id, review=review)
     return empty_response()
 
 

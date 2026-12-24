@@ -1,0 +1,147 @@
+import { assignActor } from './lookConfirmations.mjs'
+import assert from 'node:assert/strict'
+import { storyRuntime } from './story-runtime.mjs'
+import { storyboardRequests } from './browser-runtime.mjs'
+
+const { studio, origin, device, cleanup } = await storyRuntime({
+  prefix: 'jellyfish-s05a29-', port: 15129, apiPort: 18129,
+})
+try {
+  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const { send } = storyboardRequests(page)
+  const project = () => send(studio + '/projects', {
+    id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
+  })
+  const { id } = await project()
+  const entities = studio + '/entities/'
+  const create = (kind, name, project_id = id) => send(entities + kind, {
+    id: crypto.randomUUID(), name, project_id, ...(kind === 'character' ? { description: '人物设定' } : {}),
+  })
+  const character = await create('character', '林渡')
+  const role = entities + 'character/' + character.id
+  const looks = role + '/looks'
+  const picture = async (name, color) => {
+    await page.setContent(`<body style="background:${color};font-size:40px">${name}</body>`)
+    return { name: name + '.png', mimeType: 'image/png', buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 300, height: 200 } }) }
+  }
+  const response = await page.request.post(looks, { multipart: {
+    request_id: crypto.randomUUID(), name: '工装', view_angle: 'FRONT', file: await picture('工装', 'gray'),
+  } })
+  assert.ok(response.ok(), await response.text())
+  const look = (await response.json()).data
+  const button = name => page.getByRole('button', { name, exact: true })
+  const originals = new Map()
+  for (const [view_angle, color] of [['FRONT', 'red'], ['FRONT', 'orange'], ['LEFT', 'blue']]) {
+    const file = await picture(color, color)
+    const upload = await page.request.post(studio + '/files/upload', { multipart: { file } })
+    const file_id = (await upload.json()).data.id
+    originals.set(file_id, file.buffer)
+    await send(role + '/images', { file_id, view_angle })
+  }
+  const cast = await create('actor', '项目演员')
+  await assignActor(send, role, cast.id)
+  const images = async path => (await send(path + '/images')).items
+  const publish = name => send(role + '/publish-to-library', { name })
+  const shared = await publish('林渡副本')
+  const actor = entities + 'actor/' + shared.id
+  assert.equal(shared.source_character_id, character.id)
+  const patch = (path, data) => send(path, data, 'PATCH')
+  const remove = path => send(path, undefined, 'DELETE')
+  const original = await images(role)
+  const initial = await images(actor)
+  const alternate = initial.find(row => !row.is_view_default)
+  await patch(actor + '/images/' + alternate.id, { is_primary: true, is_view_default: true })
+  assert.equal((await page.request.patch(actor, { data: { name: '未开放' } })).status(), 403)
+  await page.goto(origin + '/projects/' + id + '?tab=roles')
+  await button('林渡').click()
+  const link = page.getByRole('link', { name: '查看库中资产' }).first()
+  await page.goto(new URL(await link.getAttribute('href'), origin).href)
+  const locked = page.getByText('从角色转化 · 详情只读').first()
+  const edit = async () => {
+    await locked.waitFor()
+    await button('添加详情').click()
+    await button('继续编辑').click()
+  }
+  await edit()
+  assert.equal((await send(actor)).details_editable, false)
+  await page.reload()
+  await edit()
+  await page.getByRole('textbox', { name: '名称', exact: true }).fill('独立演员')
+  await button('保存设定').click()
+  await page.getByText('从角色转化', { exact: true }).waitFor()
+  assert.equal((await send(actor)).details_editable, true)
+  assert.equal((await send(actor)).name, '独立演员')
+  await patch(actor, { supplementary_info: '仅库中维护' })
+  console.log('详情通过')
+  const other = await project()
+  const imported = await send(entities + 'actor/image-source', {
+    id: crypto.randomUUID(), project_id: other.id, source_id: shared.id, name: '异地演员',
+  })
+  assert.equal(imported.project_id, other.id)
+  assert.equal(imported.origin, 'library')
+  assert.equal(imported.source_id, shared.id)
+  assert.ok(!imported.source_character_id && !imported.supplementary_info && !imported.references?.length)
+  assert.deepEqual((await send(entities + 'character?project_id=' + other.id)).items, [])
+  const local = entities + 'actor/' + imported.id
+  const library = await images(actor)
+  assert.ok(library.some(row => row.id === alternate.id && row.is_primary && row.is_view_default))
+  const received = await images(local)
+  const all = [...original, ...library, ...received]
+  assert.equal(new Set(all.map(row => row.file_id)).size, 9)
+  // 角色与演员的图片成员使用各自的编号空间。
+  assert.equal(new Set(original.map(row => row.id)).size, 3)
+  assert.equal(new Set([...library, ...received].map(row => row.id)).size, 6)
+  const bytes = async row => {
+    const download = await page.request.get(studio + '/files/' + row.file_id + '/download')
+    assert.ok(download.ok())
+    return download.body()
+  }
+  const verify = async (rows, source) => {
+    assert.equal(rows.length, source.length)
+    for (const row of rows) {
+      const match = source.find(item => item.view_angle === row.view_angle && item.is_view_default === row.is_view_default)
+      assert.equal(row.is_primary, match.is_primary)
+      assert.deepEqual(await bytes(row), await bytes(match))
+    }
+  }
+  await verify(received, library)
+  await verify(original, initial)
+  const snapshots = new Map()
+  for (const row of all) snapshots.set(row.file_id, await bytes(row))
+  for (const row of original) assert.deepEqual(snapshots.get(row.file_id), originals.get(row.file_id))
+  const change = async (path, rows, name, angle) => {
+    await patch(path, { name })
+    const chosen = rows.find(row => row.view_angle === angle && !row.is_primary)
+    await patch(path + '/images/' + chosen.id, { is_primary: true, is_view_default: true })
+    await remove(path + '/images/' + rows.find(row => row.is_primary).id)
+    const current = await images(path)
+    assert.equal(current.length, 2)
+    assert.ok(current.some(row => row.id === chosen.id && row.is_primary && row.is_view_default))
+    assert.equal((await send(path)).name, name)
+    return current
+  }
+  const current = await change(role, original, '新角色', 'LEFT')
+  assert.equal((await publish('不要同步')).id, shared.id)
+  assert.deepEqual(await images(actor), library)
+  assert.equal((await send(actor)).name, '独立演员')
+  assert.deepEqual(await images(local), received)
+  const remaining = await change(local, received, '独立项目演员', 'FRONT')
+  assert.deepEqual(await images(actor), library)
+  await remove(actor + '/images/' + alternate.id)
+  assert.equal((await images(actor)).length, 2)
+  for (const row of await images(actor)) assert.deepEqual(await bytes(row), snapshots.get(row.file_id))
+  await remove(actor)
+  assert.equal((await page.request.get(actor)).status(), 404)
+  assert.equal((await send(role)).library_copy_id, null)
+  const replacement = await publish('再入库')
+  assert.notEqual(replacement.id, shared.id)
+  const fresh = await images(entities + 'actor/' + replacement.id)
+  await verify(fresh, current)
+  assert.ok(fresh.every(row => !all.some(old => old.file_id === row.file_id)))
+  assert.deepEqual(await images(local), remaining)
+  assert.deepEqual(await images(role), current)
+  assert.deepEqual(await send(looks), [look])
+  assert.equal((await send(role)).default_actor_id, cast.id)
+  for (const row of [...current, ...remaining]) assert.deepEqual(await bytes(row), snapshots.get(row.file_id))
+  console.log({ role, actor, local, replacement: replacement.id, files: fresh.map(row => row.file_id) })
+} finally { await cleanup() }

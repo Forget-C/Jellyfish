@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
+import json
 from typing import Any
 
 from fastapi import HTTPException
 
 from app.services.studio.asset_access import require_asset_scope
+from app.services.studio.project_access import require_project
 from sqlalchemy import case, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
-from app.models.studio import Chapter, Project, PromptTemplate
+from app.models.studio import Actor, Character, Chapter, Project, PromptTemplate
 from app.services.common import entity_already_exists, entity_not_found
 from app.services.studio.entity_specs import DEFAULT_VIEW_ANGLES, LINK_MODEL_BY_ENTITY, entity_spec, normalize_entity_type
 from app.services.studio.entity_thumbnails import resolve_thumbnails
@@ -149,7 +152,18 @@ async def create_entity(
 
     if link_project_id is not None and await db.get(Project, link_project_id) is None:
         raise HTTPException(status_code=400, detail=entity_not_found("Project"))
-    await require_asset_scope(db, link_project_id, "create")
+    if entity_type_norm == "character":
+        # 建档身份由客户端分配。在项目锁内核对原始请求，重试只读当前资料，绝不重设选角。
+        await require_project(db, data["project_id"], "create", lock=True)
+        fingerprint = sha256(json.dumps(parsed.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+        existing = await db.get(Character, data["id"], with_for_update=True, populate_existing=True)
+        if existing is not None:
+            if existing.source_request_hash != fingerprint or existing.project_id != data["project_id"]:
+                raise HTTPException(409, "该创建请求已用于其他内容")
+            return await get_entity(db, entity_type="character", entity_id=existing.id)
+        data["source_request_hash"] = fingerprint
+    else:
+        await require_asset_scope(db, link_project_id, "create")
     duplicate = await db.scalar(select(spec.model.id).where(
         spec.model.name == data["name"], spec.model.project_id == link_project_id,
     ))
@@ -160,8 +174,7 @@ async def create_entity(
         raise HTTPException(status_code=400, detail=entity_already_exists(spec.model.__name__))
 
     if entity_type_norm == "character":
-        if await db.get(Project, data["project_id"]) is None:
-            raise HTTPException(status_code=400, detail=entity_not_found("Project"))
+        await _require_project_actor(db, data["project_id"], data["default_actor_id"])
         chapter: Chapter | None = None
         if link_chapter_id is not None:
             chapter = await db.get(Chapter, link_chapter_id)
@@ -291,15 +304,22 @@ async def delete_entity(
     *,
     entity_type: str,
     entity_id: str,
+    review: str | None = None,
 ) -> None:
     entity_type = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type)
     obj = await db.get(spec.model, entity_id, with_for_update=True, populate_existing=True)
     if obj is None:
         return
+    if obj.id != entity_id:
+        raise HTTPException(404, "对象不存在")
     await require_asset_scope(db, obj.project_id, "delete")
-    from app.services.studio.resource_references import require_no_saved_references
-    await require_no_saved_references(db, {"source_kind": entity_type, "source_id": obj.id}, label=f"来源对象「{obj.name}」")
+    if entity_type in {"character", "actor"}:
+        from app.services.studio.cast_removal import check_removal
+        await check_removal(db, entity_type, obj, review)
+    else:
+        from app.services.studio.resource_references import require_no_saved_references
+        await require_no_saved_references(db, {"source_kind": entity_type, "source_id": obj.id}, label=f"来源对象「{obj.name}」")
     if obj.project_id is None:
         # 删除独立副本后，原项目对象可再次明确入库。
         for kind in (("actor", "character") if entity_type == "actor" else (entity_type,)):
@@ -321,3 +341,26 @@ async def flush_resource(db: AsyncSession) -> None:
         if code in {1555, 2067} or args and args[0] == 1062:
             raise HTTPException(409, "当前范围内已存在同名对象或重复身份") from error
         raise
+
+
+async def _require_project_actor(db: AsyncSession, project_id: str, actor_id: str | None) -> None:
+    """在建档和后续选角事务中锁定同一项目的演员。"""
+    if actor_id is not None:
+        actor = await db.get(Actor, actor_id, with_for_update=True, populate_existing=True)
+        if actor is None or actor.project_id != project_id or actor.id != actor_id:
+            raise HTTPException(422, "请选择有效的本项目演员")
+
+
+async def set_default_actor(db: AsyncSession, character_id: str, actor_id: str | None,
+                            expected_actor_id: str | None) -> None:
+    """锁定角色与明确指定的项目演员，选角独立于图片来源的详情编辑权限。"""
+    character = await db.get(Character, character_id, with_for_update=True, populate_existing=True)
+    if character is None or character.id != character_id:
+        raise HTTPException(404, "角色不存在")
+    await require_asset_scope(db, character.project_id, "update")
+    await _require_project_actor(db, character.project_id, actor_id)
+    await require_asset_scope(db, character.project_id, "update")
+    if character.default_actor_id != expected_actor_id:
+        raise HTTPException(409, "当前选角已变化，请核对后重试。")
+    character.default_actor_id = actor_id
+    await db.flush()

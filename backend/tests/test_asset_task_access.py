@@ -228,3 +228,46 @@ async def test_project_removal_retires_legacy_slot_without_navigation(asset_api)
     client._transport.app.dependency_overrides[current_principal] = lambda: member
     client._transport.app.dependency_overrides[get_permission_policy] = ProjectGrant
     assert (await client.get(f"/api/v1/film/tasks/{task_id}/status")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_look_generation_needs_original_character_and_execution_access(asset_api):
+    from uuid import uuid4
+
+    client, policy, _ = asset_api
+    path = "/api/v1/studio/entities/character"
+    for role in ("one", "two"):
+        created = await client.post(path, json={"project_id": "home", "name": role, "id": role})
+        assert created.status_code == 201, created.text
+    looks = path + "/one/looks"
+    body = {"request_id": str(uuid4()), "name": "雨夜"}
+    prepared = await client.post(looks + "/prepare", json=body)
+    assert prepared.status_code == 200, prepared.text
+    target = prepared.json()["data"]["id"]
+    assert (await client.post(looks + "/prepare", json=body)).json()["data"]["id"] == target
+    route = f"{looks}/{target}/tasks"
+    request = {"request_id": str(uuid4()), "view_angle": "LEFT", "model_id": "model"}
+    assert (await client.post(route.replace("/one/", "/two/"), json=request)).status_code == 404
+    assert (await client.post(route, json={**request, "view_angle": "bad"})).status_code == 422
+    actor_path = "/api/v1/studio/entities/actor"
+    for actor_id, project_id in (("performer", "home"), ("library", None)):
+        created = await client.post(actor_path, json={"project_id": project_id, "id": actor_id, "name": actor_id})
+        assert created.status_code == 201, created.text
+    for invalid in ("library", "missing"):
+        assert (await client.post(route, json={**request, "actual_actor_id": invalid})).status_code == 422
+    request["actual_actor_id"] = "performer"
+    accepted = await client.post(route, json=request)
+    assert accepted.status_code == 200, accepted.text
+    task_id = accepted.json()["data"]["task_id"]
+    assert (await client.post(route, json=request)).json()["data"]["task_id"] == task_id
+    assert (await client.post(route, json={**request, "view_angle": "TOP"})).status_code == 409
+    assert (await client.get(looks)).json()["data"] == []
+    current = (await client.get(looks + "?include_pending=true")).json()["data"]
+    assert len(current) == 1 and current[0]["tasks"][0]["task_id"] == task_id
+    assert current[0]["tasks"][0]["generation"]["actual_actor"]["id"] == "performer"
+    status = f"/api/v1/film/tasks/{task_id}/status"
+    policy.level = ProjectAccess.READ
+    assert (await client.get(status)).status_code == 200
+    assert (await client.post(route, json=request)).status_code == 403
+    policy.level = ProjectAccess.NONE
+    assert (await client.get(status)).status_code == 404
