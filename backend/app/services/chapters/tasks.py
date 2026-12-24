@@ -368,7 +368,8 @@ def require_fact_sources(inputs, target, project_id, clue_project):
             raise HTTPException(422, '请先核对本章全文身份')
         if any(gaps(inputs.raw_text, inputs.classifications, inputs.authorized)):
             raise HTTPException(422, '仅有片段分类，请先补齐本章内容分类')
-        if not any(valid(row) and row.get('is_fact') for row in inputs.prior.get('events', [])):
+        from app.services.chapters.outline import outline_facts
+        if not any(outline_facts(inputs)):
             raise HTTPException(422, '请先核对本章剧情事实')
     identities = [*inputs.identities, *inputs.prior.get('identity_reading', [])]
     if target and target.identity_id and not any(valid(row) and row['id'] == target.identity_id for row in identities):

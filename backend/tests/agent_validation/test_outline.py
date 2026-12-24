@@ -53,7 +53,16 @@ def test_outline():
         failed = analyze('outline')
         assert failed['status'] == 'failed'
         assert feedback(receipts[-1]['request'], 'search_source')['matches']
+        # 再次生成时只读取专项事实，前一版概述不能成为新证据。
+        assert '灯亮了。' not in json.dumps(receipts[-2]['request']['messages'], ensure_ascii=False)
         assert read() == after
+        for item in [dict(kind='未决线索', text='有疑问', relations=[1]),
+                     dict(kind='剧情推进', text='缺少引用'),
+                     dict(kind='工具截断', text='待继续', events=[1])]:
+            replies.append((json.dumps(dict(summary='灯亮了。', events=[1], assessments=[assessment],
+                                            items=[item])), 'stop'))
+            assert analyze('outline')['status'] == 'failed'
+            assert read() == after
         replies.append((json.dumps(dict(summary='未完', events=[1], assessments=[assessment])), 'length'))
         assert analyze('outline')['status'] == 'failed'
         assert read() == after

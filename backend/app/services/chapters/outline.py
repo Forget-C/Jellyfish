@@ -1,4 +1,4 @@
-"""按本次提供的事件序号回填原始依据，模型无权提交或修改事实。"""
+"""按本次提供的事实序号回填原始依据，模型无权提交或修改事实。"""
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
@@ -19,42 +19,87 @@ class Assessment(BaseModel):
     reason: str = Field(pattern=r'\S')
 
 
-class Overview(BaseModel):
-    """一句概述必须引用至少一个有效事件。"""
+class Citations(BaseModel):
+    """序号只在本次任务中有效，交付时解析成原始事实。"""
     model_config = ConfigDict(extra='forbid', strict=True)
+    events: list[PositiveInt] = []
+    relations: list[PositiveInt] = []
+
+    def resolve(self, events, relations):
+        if not self.events and not self.relations:
+            raise DirectingOutputError('请为概述及各项补充剧情事实依据')
+        result = dict(events=[events[index - 1] for index in dict.fromkeys(self.events)])
+        if self.relations:
+            result['relations'] = [relations[index - 1] for index in dict.fromkeys(self.relations)]
+        return result
+
+
+class OutlineItem(Citations):
+    """剧情补充只接受本次事实序号，不接受任务状态或任意附件。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    kind: Literal['关键行动', '剧情推进', '重要变化', '新信息', '未决线索']
+    text: str = Field(pattern=r'\S')
+
+
+class Overview(Citations):
+    """一句概述必须引用至少一个有效事实。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    items: list[OutlineItem] = []
     assessments: list[Assessment] = []
     summary: str = Field(pattern=r'\S')
-    events: list[PositiveInt] = Field(min_length=1)
 
 
-def outline_questions(inputs, events):
-    """核对正文未获事件覆盖的位置，以及与已知事件出现在同句的待辨项。"""
+def relation_sources(row):
+    """合读摘录没有结束位置，以字符而非字节计算。"""
+    yield row
+    for source in [*row.get('joint_sources', []), *row.get('event_links', [])]:
+        yield dict(source, end=source['start'] + len(source['excerpt']))
+
+
+def outline_facts(inputs):
+    """接单与执行均排除待复核或合读证据失效的关系。"""
+    def valid(row):
+        return (not row.get('needs_review') and not row.get('pending_review')
+                and not row.get('reference_issue') and not row.get('support_issue')
+                and fact_source(inputs, row) and inputs.raw_text[row['start']:row['end']] == row['excerpt'])
+
+    events = [row for row in inputs.prior.get('events', []) if row.get('is_fact') and valid(row)
+              and not any(item.get('pending_review') for item in row.get('judgments', {}).values())]
+    relations = [row for row in inputs.prior.get('relations', []) if all(map(valid, relation_sources(row)))]
+    return events, relations
+
+
+def outline_questions(inputs, events, relations):
+    """核对正文未获事实覆盖的位置，以及与已知事件出现在同句的待辨项。"""
+    sources = [*events, *(span for row in relations for span in relation_sources(row))]
     questions = []
     for unit in source_units(inputs):
         start = unit['start']
         end = start + len(unit['excerpt'])
         waits = [row for row in inputs.prior.get('fact_waits', [])
                  if row['start'] < end and row['end'] > start and fact_source(inputs, row)]
-        if waits or not any(row['start'] < end and row['end'] > start for row in events):
+        if waits or not any(row['start'] < end and row['end'] > start for row in sources):
             questions.append(dict(unit, waits=waits))
     return questions
 
 
 def read_outline(llm, inputs):
     """共用分析预算和本章查证工具，仅在有有效事实时发起概括。"""
-    events = [row for row in inputs.prior['events'] if fact_source(inputs, row) and row.get('is_fact') and not row.get('needs_review')
-              and inputs.raw_text[row['start']:row['end']] == row['excerpt']]
+    events, relations = outline_facts(inputs)
     identities = reading_identities(inputs)
-    if not events or not identities:
+    if not (events or relations) or not identities:
         raise DirectingOutputError('请先核对本章身份与剧情事实')
     _, _, ask = reading_agent(llm, inputs, 'chapter-outline')
-    questions = outline_questions(inputs, events)
-    reply = ask(dict(questions=questions, identities=identities, events=events, suggestion=inputs.suggestion))
+    questions = outline_questions(inputs, events, relations)
+    reply = ask(dict(questions=questions, identities=identities, events=events, relations=relations, suggestion=inputs.suggestion))
     try:
         overview = Overview.model_validate_json(reply)
-        cited = [events[index - 1] for index in dict.fromkeys(overview.events)]
+        outline = dict(summary=overview.summary.strip(), **overview.resolve(events, relations))
+        if overview.items:
+            outline['items'] = [dict(kind=item.kind, text=item.text.strip(), **item.resolve(events, relations))
+                                for item in overview.items]
     except (ValidationError, IndexError) as error:
-        raise DirectingOutputError('请核对概述与所引事件') from error
+        raise DirectingOutputError('请核对概述与所引事实') from error
     decisions = {item.start: item for item in overview.assessments}
     for unit in questions:
         item = decisions.get(unit['start'])
@@ -62,4 +107,4 @@ def read_outline(llm, inputs):
             raise DirectingOutputError(f"请先核对「{unit['excerpt'][:80]}」的剧情事实与所指")
     if len(decisions) != len(overview.assessments) or len(decisions) != len(questions):
         raise DirectingOutputError('请逐处核对影响大纲的前提')
-    return AnalysisResult(classifications=[], outline=dict(summary=overview.summary.strip(), events=cited))
+    return AnalysisResult(classifications=[], outline=outline)
