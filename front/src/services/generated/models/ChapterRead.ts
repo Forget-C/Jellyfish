@@ -45,6 +45,10 @@ export type ChapterRead = {
     draft_instance_id?: (string | null);
     understanding?: (Record<string, any> | null);
     understanding_unsaved?: boolean;
+    /**
+     * 摘要来自正式保存的章节大纲
+     */
+    summary_from_outline?: boolean;
     manual_decisions?: Array<Record<string, any>>;
     /**
      * 当前预计的下一个画布名称
