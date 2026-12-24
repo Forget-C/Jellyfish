@@ -119,7 +119,7 @@ export function CharacterFields({ name, onName, description, onDescription, styl
   return <div className="actor-fields character-fields">
     <label>{uiText("名称")}<Input aria-label={uiText("名称")} value={name} onChange={event => onName(event.target.value)} disabled={disabled} /></label>
     <label className="character-description"><span>{uiText("角色设定")}{!factsReadOnly && <Button type="text" size="small" aria-label={uiText("展开角色设定")} icon={<EditOutlined />} onClick={() => setExpanded(true)} disabled={disabled} />}</span>
-      <Input.TextArea aria-label={uiText("角色设定")} value={description} onChange={event => onDescription(event.target.value)} disabled={disabled || factsReadOnly} placeholder={factsReadOnly ? uiText("未提供") : undefined} rows={12} /></label>
+      <Input.TextArea aria-label={uiText("角色设定")} value={description} onChange={event => onDescription(event.target.value)} disabled={disabled || factsReadOnly} placeholder={factsReadOnly ? uiText("未提供") : uiText("角色介绍、稳定外貌和长期造型要求")} rows={12} /></label>
     <div className="actor-style-fields">{styles}</div>
     <Modal title={uiText("角色设定")} open={expanded} onCancel={() => setExpanded(false)} footer={<Button onClick={() => setExpanded(false)}>{uiText("完成")}</Button>}>
       <Input.TextArea aria-label={uiText("完整角色设定")} rows={12} value={description} onChange={event => onDescription(event.target.value)} disabled={disabled} />
