@@ -5,9 +5,9 @@ import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright'
 
 const { S12A_FRONT, S12A_API, SYNTH_GRANTS } = process.env
-assert.match(S12A_FRONT, /^http:\/\/127\.0\.0\.1:4\d{4}$/)
-assert.match(S12A_API, /^http:\/\/127\.0\.0\.1:5\d{4}$/)
-assert.match(SYNTH_GRANTS, /\/grants\.json$/)
+assert.match(S12A_FRONT, /^http:\/\/127\.0\.0\.1:412\d{2}$/)
+assert.match(S12A_API, /^http:\/\/127\.0\.0\.1:512\d{2}$/)
+assert.match(SYNTH_GRANTS, /^(?:\/private)?\/tmp\/s12a-env\/(?:t\d{2}\.\w+|04-check)\/grants\.json$/)
 const grants = JSON.parse(await readFile(SYNTH_GRANTS, 'utf8'))
 async function access(level) {
   const initial = grants.default ?? {}
