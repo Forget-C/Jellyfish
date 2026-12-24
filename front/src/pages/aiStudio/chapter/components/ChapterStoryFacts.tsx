@@ -268,7 +268,10 @@ export function ChapterStoryFacts({ participants: conflicts, notes, factActions,
         </p>
       }) ?? [])}
       {holding && row.outcome && <Button type="link" onClick={() => locate(row.outcome!)}
-        style={evidenceButtonStyle}>{holding}</Button>}
+        style={evidenceButtonStyle}>
+        {(row.judgments?.transfer?.pending_review || row.judgments?.event?.pending_review) && uiText('暂缓') + ' · '}
+        {holding}
+      </Button>}
       {row.features?.map((item, k) => feature(item, row, k, uiText('待核对')))}
       {participants.map(({ person, active, stage, reference, sources }, j) => {
         const owner = person.identity_id
