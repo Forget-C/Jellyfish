@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
-const { studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-local-drafts-', port: 16109, apiPort: 17109, env: {},
 })
 try {
@@ -9,6 +9,11 @@ try {
   await context.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
   const page = await context.newPage()
   context.setDefaultTimeout(15000)
+  const offline = process.argv.includes('--no-model')
+  if (offline) {
+    const disabled = await page.request.put(api + '/api/v1/llm/model-settings', { data: { default_text_model_id: null } })
+    assert.ok(disabled.ok(), await disabled.text())
+  }
   const chapters = studio + '/chapters'
   const project = 'canvas-project'
   const id = crypto.randomUUID()
@@ -266,6 +271,13 @@ try {
   await next.reload()
   assert.equal(await latest.inputValue(), '接管后继续写')
   assert.equal((await read(chapter)).raw_text, '中断前输入')
+  if (offline) {
+    const result = await page.request.get(api + '/test/runtime-controls')
+    assert.ok(result.ok())
+    const state = await result.json()
+    assert.deepEqual(state.analysis_calls ?? [], [])
+    assert.deepEqual(state.calls, [])
+  }
 } finally {
   await cleanup()
 }

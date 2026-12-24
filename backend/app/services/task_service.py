@@ -195,8 +195,13 @@ class TaskService:
             retry_of_task_id=retry_of_task_id,
         )
         prior = previous.input_snapshot if previous else {}
+        # 仅剧情事实专项扩展补查空间。重试继承原快照，旧任务不追增额度。
+        if kind == 'chapter_analysis' and not previous and frozen_snapshot.get('agent_input', {}).get('facts_only'):
+            frozen_snapshot['source_limits'] = task_budget.source_limits(
+                os.getenv('JELLYFISH_SOURCE_LIMITS', '{}'), facts_only=True)
         if kind == 'chapter_analysis' and (prior.get('source_agent') or os.getenv('JELLYFISH_SOURCE_AGENT') == '1'):
-            limits = prior.get('source_limits') or task_budget.source_limits(os.getenv('JELLYFISH_SOURCE_LIMITS', '{}'))
+            limits = (prior.get('source_limits') or frozen_snapshot.get('source_limits')
+                      or task_budget.source_limits(os.getenv('JELLYFISH_SOURCE_LIMITS', '{}')))
             variant = prior.get('source_variant', '') if previous else task_budget.SOURCE_VARIANT
             if variant:
                 frozen_snapshot['source_variant'] = variant

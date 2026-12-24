@@ -36,6 +36,7 @@ def save_usage(task, budget=None):
 OPERATION_LIMITS = {'requests': 144, 'tools': 32, 'seconds': 1800, 'corrections': 12,
                     'input': 8_388_608, 'output': 1_048_576}
 SOURCE_VARIANT = ''  # 仅隔离验证进程选择增强策略。
+FACT_REQUEST_LIMIT = 8
 TOOL_LIMIT = 16
 CORRECTION_LIMIT = 2
 INPUT_LIMIT = 1_048_576
@@ -55,9 +56,10 @@ LIMITS = {
 }
 
 
-def source_limits(raw):
+def source_limits(raw, *, facts_only=False):
     """只受理能收紧现行硬上限的服务端约束，固定在任务快照中。"""
-    defaults = dict(requests=LIMITS['chapter_analysis'][0], seconds=LIMITS['chapter_analysis'][1],
+    requests = FACT_REQUEST_LIMIT if facts_only else LIMITS['chapter_analysis'][0]
+    defaults = dict(requests=requests, seconds=LIMITS['chapter_analysis'][1],
                     tools=TOOL_LIMIT, corrections=CORRECTION_LIMIT, input=INPUT_LIMIT, output=OUTPUT_LIMIT)
     result = {'task': defaults, 'operation': OPERATION_LIMITS.copy()}
     for scope, entries in json.loads(raw).items():
@@ -205,6 +207,8 @@ class ChapterBudget(ExecutionBudget):
         budget.project_id = task.project_id
         snapshot = task.input_snapshot
         budget.source_agent = snapshot.get('source_agent', False)
+        if not budget.source_agent and kind == 'chapter_analysis' and 'source_limits' in snapshot:
+            budget.requests = snapshot['source_limits']['task']['requests']
         if budget.source_agent:
             budget.interactive = (task.target_type == 'chapter_analysis'
                                   and snapshot.get('agent_request', {}).get('interactive', False))

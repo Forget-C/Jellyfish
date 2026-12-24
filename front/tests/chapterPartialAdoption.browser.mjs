@@ -131,6 +131,8 @@ try {
   await page.getByText('章节已保存').waitFor()
   await open()
   const controls = api + '/test/runtime-controls'
+  const received = async () => (await (await page.request.get(controls)).json()).analysis_calls.length
+  assert.equal(await received(), 5)
   await send(controls, { pause_worker: true })
   if (!await button('分析剧情事实').isVisible()) await button('分析设置').click()
   const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
@@ -141,9 +143,11 @@ try {
   assert.equal((await send(api + '/api/v1/film/tasks/' + task + '/result')).status, 'cancelled')
   assert.deepEqual((await send(chapter)).understanding.events, first.events)
   await send(controls, { pause_worker: false })
+  assert.equal(await received(), 5)
   const beforeRetry = await send(chapter)
   const history = await send(chapter + '/history')
   const retry = await analyze('分析剧情事实')
+  assert.equal(await received(), 7)
   assert.deepEqual(retry.goal.adopted_events, [])
   assert.equal(retry.applied, false)
   assert.equal(retry.unchanged, true)
@@ -255,6 +259,7 @@ try {
   await button('待核对 · 关系 · 他').click()
   assert.match(await detail.innerText(), /仍可使用.*递给/)
   assert.doesNotMatch(await detail.innerText(), /开始持有/)
+  assert.equal(await received(), 7)
 } finally {
   await cleanup()
 }

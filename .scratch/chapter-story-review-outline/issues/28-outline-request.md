@@ -20,3 +20,5 @@
 - Chrome 次要场景首次缺范围提示。修后 chapterOutline.browser.mjs 四组通过，实际观察范围提示及建议受理后清空。沿用既有共享建议输入框，在分析任务受理后只清空仍为本次输入的内容，拒绝受理不清空。既有 Vite 嵌套 CSS、动态导入等提示。清理本票 5 个浏览器临时目录及隔离库。
 - 片段授权 422 和无新增请求由 test_outline 验证。已补大纲 403 范围和下一步文案，未独立模拟撤权 403、核查项目和剧本全量写入记录，第三项留待后续权限与集成联验。浏览器验收在同步 24 之前，未将其计为集成回归。
 - 前端 typecheck 两次通过。全量 uv run --no-sync pylint app 未过，既有 app/schemas/studio/projects.py:255 E1101 与 app/services/chapters/tasks.py:442 R0916。同步后定向检查三个变更 Python 模块通过。
+
+- [合并后预算调整与补验](../evidence/budget-followup.md)　本章单独生成、拒绝与恢复已验。正式剧本不被写入交 S07-56，第三项继续留空。

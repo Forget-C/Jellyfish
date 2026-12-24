@@ -7,7 +7,7 @@ import pytest
 from .test_fact_batches import facts_task
 
 
-@pytest.mark.parametrize('plan', ['C', 'A', 'B', 'split'])
+@pytest.mark.parametrize('plan', ['C', 'A', 'B', 'split', 'limited'])
 def test_fact_combinations(plan):
     lines = ['林渡举手，他把左镜递给阿旧。', '林渡点头，他把右镜递给小白。']
     proof = '工程师拥有铜表。'
@@ -15,7 +15,10 @@ def test_fact_combinations(plan):
     names = ['林渡', '林渡', '左镜', '右镜', '阿旧', '小白', '工程师', '铜表']
     identities = [dict(unit=1, name=name, excerpt=lines[i][:4] if i < 2 else name, attributes=dict(
         kind='object' if name in ('左镜', '右镜', '铜表') else 'person'), reason='直接出现') for i, name in enumerate(names)]
-    with facts_task(raw, identities) as (read, analyze, event, batch, replies, receipts):
+    limited = plan == 'limited'
+    if limited:
+        plan = 'split'
+    with facts_task(raw, identities, request_cap=3 if limited else None) as (read, analyze, event, batch, replies, receipts):
         ids = [row['id'] for row in read()['understanding']['identity_reading']['identities']]
         assert len(set(ids)) == 8
         refs = [dict(excerpt='他', occurrence=i+1, targets=[ids[i]], role='主体', reason='承接前句',
@@ -25,7 +28,9 @@ def test_fact_combinations(plan):
         assert result['status'] == 'succeeded', result
         start = len(receipts)
         before = monotonic()
-        task = compare(plan, lines, proof, ids, event, batch, replies, analyze)
+        task = compare(plan, lines, proof, ids, event, batch, replies, analyze, limited)
+        assert result['result']['budget']['task']['limits']['requests'] == 3
+        assert task['result']['budget']['task']['limits']['requests'] == (3 if limited else 8)
         assert task['status'] == 'succeeded', task
         saved = read()['understanding']
         assert saved['references'] == result['result']['references']
@@ -39,7 +44,7 @@ def test_fact_combinations(plan):
         assert all(raw in str(r['messages']) for r in requests)
         if plan in ('split', 'C'):
             assert proof in requests[-1]['messages'][-1]['content']
-        if plan == 'split':
+        if limited:
             assert saved['relations'][0]['pending_review']
             assert task['result']['stages'][0]['review_stop']
             assert not task['result']['goal']['complete']
@@ -47,13 +52,13 @@ def test_fact_combinations(plan):
             assert not saved['relations'][0].get('pending_review')
             assert task['result']['goal']['complete']
         used = task['result']['budget']['operation']['used']
-        assert used['requests'] == len(requests) == {'C': 3, 'A': 2, 'B': 3, 'split': 3}[plan]
+        assert used['requests'] == len(requests) == {'C': 3, 'A': 2, 'B': 3, 'split': 3 if limited else 4}[plan]
         limits = task['result']['budget']['operation']['limits']
         assert (limits['requests'], limits['tools'], limits['corrections']) == (144, 32, 12)
         print('实收', plan, monotonic() - before, used, task['result']['goal'], limits)
 
 
-def compare(plan, lines, proof, ids, event, batch, replies, analyze):
+def compare(plan, lines, proof, ids, event, batch, replies, analyze, limited):
     deliveries = []
     for i, line in enumerate(lines):
         row = dict(event(line), action='递给')
@@ -83,7 +88,7 @@ def compare(plan, lines, proof, ids, event, batch, replies, analyze):
         replies.append((lookup, 'tool_calls'))
     if plan == 'split':
         replies.append((json.dumps(body), 'stop'))
-    else:
+    if not limited:
         finding = dict(claim=link, kind='客观归属', reason='原文直接写明', counter=[])
         replies.append((json.dumps(dict(findings=[finding])), 'stop'))
     return analyze('story_facts')

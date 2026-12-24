@@ -405,6 +405,12 @@ async function checkConcurrentOutline({ browser, device, url, path, send, curren
   assert.equal(latest.summary, '本机概述')
   assert.equal(latest.understanding.outline.items[0].text, '另一设备改过的行动')
   assert.equal(latest.understanding.outline.items[1].text, '本机疑问')
+  // 另一份新建稿与本章使用同一浏览器存储，回执不得一起清除。
+  const other = await context.newPage()
+  await other.goto(url)
+  await action(other, /新建章节/).click()
+  await other.getByLabel('章节名称', { exact: true }).fill('独立未交稿')
+  await other.getByRole('textbox', { name: '章节原文' }).fill('另一份原文')
   // 仅延迟发送，接管时查不到回执，接管后由真实服务完成旧请求。
   const next = await local.context().newPage()
   next.setDefaultTimeout(12000)
@@ -440,5 +446,10 @@ async function checkConcurrentOutline({ browser, device, url, path, send, curren
   assert.equal((await send(path)).summary, current.summary)
   await save(next, 200)
   assert.equal((await send(path)).title, '接管后继续写')
+  await other.goto(url)
+  await action(other, /新建章节/).click()
+  await action(other, '续写 · 独立未交稿').click()
+  assert.equal(await other.getByRole('textbox', { name: '章节原文' }).inputValue(), '另一份原文')
+  await other.close()
   await send(path, { title: '匿名来访' }, 'PATCH')
 }

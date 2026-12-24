@@ -13,7 +13,7 @@ from .test_story_staged import CARE, OWNER, PREFIX, complete, finish, initial, l
 @pytest.mark.parametrize('tail,name,kind', [(OWNER, '工程师', 'owns'), (CARE, '林渡', 'keeps')],
                          ids=['owner', 'care'])
 @pytest.mark.parametrize('missing', [True, False], ids=['repair', 'gap'])
-@pytest.mark.parametrize('cap', [3, 4, 5])
+@pytest.mark.parametrize('cap', [3, 4, 5, 8])
 def test_threshold(tail, name, kind, missing, cap):
     with paired(tail, missing=missing, cap=cap) as run:
         result = run.result['result']

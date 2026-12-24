@@ -9,6 +9,11 @@ try {
   await context.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
   const page = await context.newPage()
   context.setDefaultTimeout(15000)
+  const offline = process.argv.includes('--no-model')
+  if (offline) {
+    const disabled = await page.request.put(api + '/api/v1/llm/model-settings', { data: { default_text_model_id: null } })
+    assert.ok(disabled.ok(), await disabled.text())
+  }
   const chapters = studio + '/chapters'
   const project = 'canvas-project'
   const id = crypto.randomUUID()
@@ -97,4 +102,11 @@ try {
   assert.equal((await read(chapter)).raw_text, '先保留这一稿')
   assert.equal(await raw.inputValue(), '原始章节')
   assert.deepEqual(writes, Array(2).fill('PATCH ' + new URL(chapter).pathname))
+  if (offline) {
+    const result = await page.request.get(api + '/test/runtime-controls')
+    assert.ok(result.ok())
+    const state = await result.json()
+    assert.deepEqual(state.analysis_calls ?? [], [])
+    assert.deepEqual(state.calls, [])
+  }
 } finally { await cleanup() }

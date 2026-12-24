@@ -2,13 +2,17 @@ import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-for (const entry of [0, 1]) await verify('误认', true, entry)
+const fourEntries = process.argv.includes('--four-entries')
+if (fourEntries) await verify('误认')
+else {
+  for (const entry of [0, 1]) await verify('误认', true, entry)
 
-for (const stance of ['误认', '相信']) {
-  await verify(stance)
+  for (const stance of ['误认', '相信']) {
+    await verify(stance)
+  }
+
+  await verify('误认', true)
 }
-
-await verify('误认', true)
 
 async function verify(stance, later = false, entry = 2) {
   const draft = entry !== 2
@@ -42,6 +46,10 @@ async function verify(stance, later = false, entry = 2) {
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
       CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify(later ? { relations } : { events }),
       CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify(later ? { events, relations } : { relations }),
+      ...(fourEntries && { CANVAS_BROWSER_OUTLINE: JSON.stringify({
+        summary: '阿旧误认林渡拥有眼镜。', events: [1],
+        views: [{ event: 1, field: 'cognition', value: '误认', when, wording: '阿旧误认' }],
+      }) }),
       CANVAS_BROWSER_OWNER_REVIEW: JSON.stringify({ findings: [
         { claim: relations[0], kind: '客观归属', reason: '叙述者明确确认同日归属', counter: [] },
       ] }),
@@ -49,7 +57,8 @@ async function verify(stance, later = false, entry = 2) {
   })
   try {
     const page = await device()
-    const { send } = storyboardRequests(page)
+    const controls = api + '/test/runtime-controls'
+    const { send } = storyboardRequests(page, controls)
     const button = name => page.getByRole('button', { name, exact: true })
     const field = name => page.getByRole('textbox', { name, exact: true })
     const url = origin + '/projects/canvas-project?tab=chapters'
@@ -182,6 +191,7 @@ async function verify(stance, later = false, entry = 2) {
       await page.getByText(/客观归属.*叙述者明确确认同日归属/).waitFor()
       assert.equal(await button('核对关系').count(), 0)
     }
+    if (fourEntries) await analyze('生成大纲')
     await button('保存').and(page.locator(':enabled')).click()
     await page.getByText('章节已保存').waitFor()
     if (!believed) await send(api + '/api/v1/llm/model-settings', { default_text_model_id: null }, 'PUT')
@@ -343,6 +353,15 @@ async function verify(stance, later = false, entry = 2) {
       assert.ok(await control(other, '保存').isDisabled())
       return
     }
+    const offlineCount = (await send(controls)).analysis_calls.length
+    if (fourEntries) {
+      const section = page.locator('section').filter({ has: button('编辑大纲') }).last()
+      await section.getByRole('button', { name: '误认', exact: true }).click()
+      await button(/核对选段.*拥有/).click()
+      const same = page.getByRole('region', { name: '当前疑问' }).locator(':scope > details').filter({ hasText: '林渡 · 拥有 · 眼镜' })
+      assert.equal(await same.count(), 1)
+      await button('故事身份').click()
+    }
     assert.equal(understanding.events[0].cognition.truth, false)
     assert.equal(understanding.relations.length, 1)
     assert.equal(record.pending_review, true)
@@ -467,6 +486,7 @@ async function verify(stance, later = false, entry = 2) {
     assert.equal(explained.source_explanations[0].text, '此处只写阿旧的误认')
     assert.equal(explained.source_explanations[0].excerpt, raw)
     assert.deepEqual(explained.manual_decisions, updated.manual_decisions)
+    assert.equal((await send(controls)).analysis_calls.length, offlineCount)
   } finally {
     await cleanup()
   }

@@ -70,7 +70,11 @@ def relocate(data, before, after):
             item['passage_start'] = pos
         return item
 
-    def reference(row):
+    # 先迁移注解，再按改稿前的精确位置与身份检查事件。保留同一所指的独立支持。
+    broken = set()
+    supported = set()
+
+    def reference(row, owner=None):
         from app.services.chapters.reference_support import retain_support
         item = move(row)
         if row.get('evidence'):
@@ -81,6 +85,9 @@ def relocate(data, before, after):
                     new['needs_review'] = True
             if not retain_support(item, lambda c: c.get('needs_review')):
                 item['needs_review'] = True
+        target = broken if item.get('needs_review') else supported
+        for key in [owner] if owner else row.get('targets', []):
+            target.add((row['start'], row['end'], key))
         return item
 
     def local_fact(row, field='excerpt'):
@@ -140,7 +147,7 @@ def relocate(data, before, after):
         if row.get('aliases'):
             item['aliases'] = [local_fact(alias) for alias in row['aliases']]
         if row.get('references'):
-            item['references'] = [reference(ref) for ref in row['references']]
+            item['references'] = [reference(ref, row.get('id')) for ref in row['references']]
         return item
 
     def comparison(row):
@@ -168,6 +175,9 @@ def relocate(data, before, after):
         for key in ('steps', 'participants'):
             if row.get(key):
                 item[key] = [within(quote) for quote in row[key]]
+        for old, moved in zip(row.get('participants', []), item.get('participants', []), strict=True):
+            if (old.get('start'), old.get('end'), old.get('identity_id')) in broken:
+                moved.update(needs_review=True, reference_issue='归属待核对')
         if row.get('causes'):
             item['causes'] = []
             for cause in row['causes']:
@@ -253,10 +263,14 @@ def relocate(data, before, after):
             result['identity_reading']['comparisons'] = [comparison(row) for row in reading['comparisons']]
     if before.strip() != after.strip() and data.get('analyzed'):
         result['needs_update'] = True
-    for key, locate in [('source_mentions', source_mention), ('mentions', mention), ('references', reference), ('events', event), ('relations', relation), ('features', local_fact),
-                        ('identities', identity), ('classifications', classification)]:
+    for key, locate in [('source_mentions', source_mention), ('mentions', mention), ('references', reference),
+                        ('identities', identity), ('classifications', classification), ('relations', relation),
+                        ('features', local_fact)]:
         if data.get(key):
             result[key] = [locate(row) for row in data[key]]
+    broken.difference_update(supported)
+    if data.get('events'):
+        result['events'] = [event(row) for row in data['events']]
     if data.get("outline"):
         result["outline"] = check_outline(result, event=event, relation=relation)
     return result

@@ -197,3 +197,31 @@ def test_explicit_exclusion_invalidates_only_dependent_outline_items():
     updated = check_outline(dict(events=[event, other], classifications=inputs.classifications, outline=outline))
     assert not updated.get("needs_review")
     assert updated["items"][0]["needs_review"]
+
+
+def test_outline_depends_on_remaining_reference_support():
+    """同一指代两组独立依据。保留一组可用，撤销最后一组时原措辞不得继续正式使用。"""
+    from app.services.chapters.revision import relocate
+
+    raw = '有人说工程师来了。无关一。无关二。工程师撑地。无关三。无关四。他滑倒。灯亮。'
+
+    def quote(word):
+        start = raw.index(word)
+        return dict(start=start, end=start + len(word), excerpt=word)
+
+    evidence = [quote('有人说工程师来了'), dict(quote('工程师撑地'), group=2)]
+    reference = dict(quote('他'), targets=['eng'], certainty='已确定', evidence=evidence)
+    actor = dict(quote('他'), identity_id='eng', name='工程师', role='主体')
+    fall = dict(quote('他滑倒'), participants=[actor], action='滑倒', story_time='待定')
+    light = dict(quote('灯亮'), participants=[], action='亮', story_time='待定')
+    data = dict(references=[reference], events=[fall, light], outline=dict(
+        summary='工程师滑倒。', events=[fall], manual=True, items=[dict(text='灯亮了', events=[light])]))
+    after = raw.replace('有人说工程师来了', '众人沉默')
+    first = relocate(data, raw, after)
+    assert not first['outline'].get('needs_review')
+    assert len(first['references'][0]['evidence']) == 1
+    last = relocate(first, after, after.replace('工程师撑地', '众人停步'))
+    assert last['references'][0]['needs_review']
+    assert last['outline']['needs_review']
+    assert last['outline']['manual'] and last['outline']['summary'] == '工程师滑倒。'
+    assert not last['outline']['items'][0].get('needs_review')

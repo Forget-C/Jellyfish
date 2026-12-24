@@ -1,5 +1,6 @@
 """公开剧情事实任务在真实 Worker 进程中断后的回执与恢复。"""
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 from threading import Event
 from uuid import uuid4
@@ -13,7 +14,7 @@ from .test_owner_correction import call, feedback
 
 
 @pytest.mark.parametrize('interrupt', [None, 'call-1', 'return-1', 'call-2', 'return-2', 'call-3', 'return-3', 'adopted',
-                                       'unknown', 'cancel', 'withdrawn', 'changed', 'manual'])
+                                       'unknown', 'cancel', 'withdrawn', 'changed', 'manual', 'counter'])
 def test_resume_facts(interrupt):
     check_resume_facts(interrupt)
 
@@ -100,7 +101,7 @@ def check_resume_facts(interrupt, *, mysql=False, request_limit=3):
                     assert view['unknown']['output'] > 0
             assert len(receipts) == 5 and read() == before
             return
-        if interrupt in ('withdrawn', 'manual', 'changed'):
+        if interrupt in ('withdrawn', 'manual', 'changed', 'counter'):
             assert launch(interrupt='call-3').wait(timeout=45) == 81
             if interrupt == 'withdrawn':
                 task = execute(client, launch(interrupt='withdrawn'), accepted)
@@ -108,6 +109,10 @@ def check_resume_facts(interrupt, *, mysql=False, request_limit=3):
             else:
                 manual = dict(id='old', name='阿旧', excerpt='阿旧', start=0, end=2, mentioned_only=False, source='manual')
                 change = dict(raw_text='灯未亮。') if interrupt == 'changed' else dict(source_identities=[manual])
+                if interrupt == 'counter':
+                    change = dict(source_explanations=[dict(
+                        id='correction', policy_version=2, excerpt='', text='门开是阿旧想象中的情景，实际未开门。',
+                        source_version=sha256(text.encode()).hexdigest())])
                 client.patch(CHAPTER, json=dict(expected_basis_version=before['basis_version'], **change)).raise_for_status()
                 before = read()
                 task = execute(client, launch(), accepted)

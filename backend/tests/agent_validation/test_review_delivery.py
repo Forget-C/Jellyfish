@@ -8,7 +8,7 @@ from .test_fact_batches import facts_task
 from .test_owner_correction import call, feedback
 
 
-@pytest.mark.parametrize('mode', ['whole', 'split', 'missing', 'resume'])
+@pytest.mark.parametrize('mode', ['whole', 'split', 'missing', 'resume', 'lookup'])
 def test_review_delivery(mode):
     first = '灯亮。'
     last = '阿旧拥有怀表。'
@@ -24,7 +24,7 @@ def test_review_delivery(mode):
         def propose(request):
             assert json.loads(request['messages'][-1]['content'])['raw_text'] == raw
             body = dict(events=[event(first)])
-            if mode in ('split', 'resume'):
+            if mode in ('split', 'resume', 'lookup'):
                 return call('submit_facts', body=json.dumps(body))
             return json.dumps(dict(body, relations=[claim]))
 
@@ -37,16 +37,21 @@ def test_review_delivery(mode):
             payload = json.loads(request['messages'][-1]['content'])
             assert payload['review_objects'] == [ids['怀表']]
             assert payload['raw_text'][len(first):] == last
-            if mode == 'missing':
+            if mode in ('missing', 'lookup'):
                 return call('search_source', query='怀表')
             return json.dumps(dict(findings=[dict(claim=claim, kind='客观归属', reason='后段明示', counter=[])]))
 
         start = len(receipts)
-        if mode in ('split', 'resume'):
+        if mode in ('split', 'resume', 'lookup'):
             replies.extend([(propose, 'tool_calls'), (supplement, 'stop')])
         else:
             replies.append((propose, 'stop'))
-        replies.append((review, 'tool_calls' if mode == 'missing' else 'stop'))
+        replies.append((review, 'tool_calls' if mode in ('missing', 'lookup') else 'stop'))
+        if mode == 'lookup':
+            def resolve(request):
+                assert feedback(request, 'search_source')['matches'][0]['context'] == raw
+                return json.dumps(dict(findings=[dict(claim=claim, kind='客观归属', reason='后段明示', counter=[])]))
+            replies.append((resolve, 'stop'))
         if mode == 'missing':
             def fail(request):
                 assert feedback(request, 'search_source')['matches'][0]['context'] == raw
@@ -56,7 +61,7 @@ def test_review_delivery(mode):
         task = analyze('story_facts')
         measure(task, receipts[start:], mode, now, raw)
         assert task['status'] == 'succeeded', task
-        assert len(receipts) - start == (2 if mode == 'whole' else 3)
+        assert len(receipts) - start == {'whole': 2, 'lookup': 4}.get(mode, 3)
         assert task['result']['goal']['complete'] == (mode != 'missing')
         saved = read()
         facts = saved['understanding']
@@ -85,7 +90,7 @@ def test_review_delivery(mode):
 def measure(task, deliveries, mode, start, raw):
     budget = task['result']['budget']
     assert budget['accepted']['ranges'] == [[0, 10]]
-    assert budget['task']['limits']['requests'] == 3
+    assert budget['task']['limits']['requests'] == (3 if mode == 'outline' else 8)
     # 各次在途上限分别由提供方实收，逐次释放后可复用。
     limits = [row['request'].get('max_completion_tokens', row['request'].get('max_tokens')) for row in deliveries]
     assert limits[0] == 65536 and all(0 < value <= limits[0] for value in limits)

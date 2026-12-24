@@ -45,6 +45,7 @@ if __name__ == '__main__':
             if task.target_type == 'chapter_draft_analysis':
                 task.input_snapshot['operation_root'] = roots.setdefault(task.project_id, task.id)
 
+    task_budget.FACT_REQUEST_LIMIT = args.requests
     task_budget.SOURCE_VARIANT = args.variant or ''
     task_budget.LIMITS['chapter_analysis'] = (args.requests, 180)
     uvicorn.run('app.main:app', fd=args.fd, log_level=args.log_level)
