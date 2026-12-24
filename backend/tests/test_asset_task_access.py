@@ -249,6 +249,13 @@ async def test_look_generation_needs_original_character_and_execution_access(ass
     request = {"request_id": str(uuid4()), "view_angle": "LEFT", "model_id": "model"}
     assert (await client.post(route.replace("/one/", "/two/"), json=request)).status_code == 404
     assert (await client.post(route, json={**request, "view_angle": "bad"})).status_code == 422
+    actor_path = "/api/v1/studio/entities/actor"
+    for actor_id, project_id in (("performer", "home"), ("library", None)):
+        created = await client.post(actor_path, json={"project_id": project_id, "id": actor_id, "name": actor_id})
+        assert created.status_code == 201, created.text
+    for invalid in ("library", "missing"):
+        assert (await client.post(route, json={**request, "actual_actor_id": invalid})).status_code == 422
+    request["actual_actor_id"] = "performer"
     accepted = await client.post(route, json=request)
     assert accepted.status_code == 200, accepted.text
     task_id = accepted.json()["data"]["task_id"]
@@ -257,6 +264,7 @@ async def test_look_generation_needs_original_character_and_execution_access(ass
     assert (await client.get(looks)).json()["data"] == []
     current = (await client.get(looks + "?include_pending=true")).json()["data"]
     assert len(current) == 1 and current[0]["tasks"][0]["task_id"] == task_id
+    assert current[0]["tasks"][0]["generation"]["actual_actor"]["id"] == "performer"
     status = f"/api/v1/film/tasks/{task_id}/status"
     policy.level = ProjectAccess.READ
     assert (await client.get(status)).status_code == 200

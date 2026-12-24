@@ -35,7 +35,7 @@ class AssetImagePublisher(GenerationResultPublisher):
         """按目标类别更新指定槽位；不匹配表示版本或所属资产已变化。"""
         if snapshot.canonical_target.look_angle:
             from app.services.studio.look_generation import publish_look_image
-            return await publish_look_image(db, snapshot.canonical_target, file_id)
+            return await publish_look_image(db, snapshot, file_id)
         slot_id = snapshot.canonical_target.slot_id
         if slot_id is None:
             raise ValueError("asset image target requires slot_id")

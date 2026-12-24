@@ -9,12 +9,12 @@ import { LibraryImportDrawer } from './ResourceCreateButton'
 type Actor = { id: string; name: string }
 
 type ActorPickerProps = { projectId: string; disabled: boolean } & (
-  | { actorId: string | null; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
-  | { actorId: null; characterId?: never; characterName?: never; onSaved?: never; onRecord: (id: string) => Promise<void> }
+  | { actorId: string | null; batch?: boolean; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
+  | { actorId: null; batch?: never; characterId?: never; characterName?: never; onSaved?: never; onRecord: (id: string) => Promise<void> }
 )
 
 /** 复用项目演员检索。补记定妆照时不提供导入、改选或解除默认选角。 */
-export function DefaultActor({ projectId, onRecord, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
+export function DefaultActor({ projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
   const [importing, setImporting] = useState(false)
   const [current, setCurrent] = useState<Actor>()
@@ -77,10 +77,10 @@ export function DefaultActor({ projectId, onRecord, characterId, characterName, 
       setQuery('')
       setChoice(actorId ? current ?? null : null)
       setOpen(true)
-    }}><span className="truncate" title={onRecord ? undefined : name}>{onRecord ? t('记录实际演员') : t('默认演员 · {{name}}', { name })}</span></Button>
+    }}><span className="truncate" title={onRecord ? undefined : name}>{onRecord ? t('记录实际演员') : batch ? t('本次演员 · {{name}}', { name }) : t('默认演员 · {{name}}', { name })}</span></Button>
     <Modal title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
-      okText={onRecord ? t('确认记录') : characterId ? t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
+      okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
       okButtonProps={{ disabled: (choice?.id ?? null) === actorId || loading }}>
       <Space direction="vertical" className="w-full">
         {onRecord && <div>{t('记录后保留当时的演员信息，不会更改默认选角。')}</div>}
@@ -92,11 +92,11 @@ export function DefaultActor({ projectId, onRecord, characterId, characterName, 
           <Space direction="vertical">
             {actors.map(item => <Radio key={item.id} value={item.id} className="break-all">{item.name}</Radio>)}
             {!actors.length && !error && <span>{t('暂无数据')}</span>}
-            {actorId && <Radio value={null}>{t('解除选角')}</Radio>}
+            {actorId && <Radio value={null}>{batch ? t('未选角') : t('解除选角')}</Radio>}
           </Space>
         </Radio.Group>}
         <Pagination simple hideOnSinglePage current={page} pageSize={8} total={total} onChange={setPage} disabled={saving} />
-        {choice && <div className="break-all">{onRecord ? <>{choice.name} · {choice.id}</> : t('默认演员 · {{name}}', { name: choice.name })}</div>}
+        {choice && <div className="break-all">{onRecord || batch ? <>{choice.name} · {choice.id}</> : t('默认演员 · {{name}}', { name: choice.name })}</div>}
       </Space>
     </Modal>
     {importing && characterId && <LibraryImportDrawer projectId={projectId} kind="actor"

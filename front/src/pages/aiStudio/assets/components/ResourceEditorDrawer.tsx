@@ -106,6 +106,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   }, [fullDetail, open, drawerId, assetId, kind, page, isDrawer, drawerBody])
   const [imageModels, setImageModels] = useState<{id:string;name:string}[]>([])
   const lookReceipt = useRef<{ key: string; requestId: string }>()
+  const [batchActor, setBatchActor] = useState<string | null>(null)
   const [generationLook, setGenerationLook] = useState<CharacterLookRead>()
   const defaultModel = useRef<string>()
   const [selectedModel, setSelectedModel] = useState<string>()
@@ -415,7 +416,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       if (generationLook) {
         const view_angle = selected[0]
         if (!selectedModel || !view_angle) return
-        const input = { ...config, model_id: selectedModel, view_angle }
+        const input = { ...config, model_id: selectedModel, view_angle, actual_actor_id: batchActor }
         const key = JSON.stringify([target.id, generationLook.id, input])
         if (lookReceipt.current?.key !== key) lookReceipt.current = { key, requestId: crypto.randomUUID() }
         try {
@@ -675,6 +676,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         }} />
   const generationPanel = <div className="resource-editor-fields asset-generation-fields">
         {fullDetail && kind === 'character' && <strong className="break-all">{name} · {generationLook ? uiText("定妆照") + ' · ' + generationLook.name : uiText("档案照")}</strong>}
+        {generationLook && resource?.project_id && <DefaultActor projectId={resource.project_id} batch
+          actorId={batchActor} disabled={busy || generating} onSaved={setBatchActor} />}
         <div className="asset-generation-basics">
           {fullDetail && <label>{uiText("图片模型")}<Select className="w-full" aria-label={uiText("图片模型")} value={selectedModel} options={imageModels.map(model => ({ value: model.id, label: model.name }))} onChange={setSelectedModel} />{modelsFailed && <Alert type="error" message={uiText("读取图片模型失败")} action={<Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型列表")}</Button>} />}</label>}
           {editingGeneration.mode !== 'edit' && <div className="asset-generation-angles" role="group" aria-label={uiText("本次生成角度")}><span>{uiText("本次生成角度")}</span><Checkbox.Group options={angles.map(angle => ({ ...angle, disabled: editingAngles.length === 1 && editingAngles[0] === angle.value }))} value={editingAngles} onChange={values => { if (values.length) setEditingAngles((generationLook ? values.slice(-1) : values) as Angle[]) }} /></div>}
@@ -705,6 +708,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const openGeneration = (look?: CharacterLookRead) => {
     const changed = look?.id !== generationLook?.id
     setError('')
+    setBatchActor(null)
     setGenerationLook(look)
     setShowPreview(false)
     setPreviews({})

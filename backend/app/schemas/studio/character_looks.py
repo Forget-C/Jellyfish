@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.contracts.asset_prompts import AssetPromptOptions, AssetPromptReference
+from app.core.contracts.asset_prompts import AssetPromptOptions, AssetPromptReference, LookActorRead
 from app.models.types import AssetViewAngle
 
 
@@ -12,14 +12,6 @@ class LookActorChoice(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     actor_id: str = Field(min_length=1, max_length=64)
-
-
-class LookActorRead(BaseModel):
-    """定妆图片采用演员时的项目档案快照。"""
-
-    id: str
-    name: str
-    origin: str
 
 
 class LookImageRead(BaseModel):
@@ -74,8 +66,19 @@ class GenerateLook(AssetPromptOptions):
     """从已保存套别重新渲染并提交一个视角。"""
 
     request_id: UUID
+    actual_actor_id: str | None = Field(None, min_length=1, max_length=64)
     model_id: str = Field(min_length=1)
     view_angle: str = Field(pattern="^(FRONT|LEFT|TOP|BACK)$")
+
+
+class LookGenerationRead(BaseModel):
+    """仅任务私有读取者可见提交时的实际输入。"""
+
+    actual_actor: LookActorRead | None = None
+    references: list[AssetPromptReference]
+    execution_prompt: str
+    model_name: str
+    file_id: str | None = None
 
 
 class LookTaskRead(BaseModel):
@@ -85,6 +88,7 @@ class LookTaskRead(BaseModel):
     view_angle: AssetViewAngle
     status: str
     error: str | None = None
+    generation: LookGenerationRead | None = None
 
 
 class CharacterLookRead(LookNotes):

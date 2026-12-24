@@ -163,13 +163,19 @@ async def record_look_actor(db: TenantAsyncSession, character_id: str, look_id: 
         .with_for_update())
     if image is None or image.id != image_id or image.look_id != look_id:
         raise HTTPException(404, "定妆照图片不存在")
+    snapshot = await look_actor_snapshot(db, character, actor_id)
+    await require_asset_scope(db, character.project_id, "update")
+    if image.actual_actor is None:
+        image.actual_actor = snapshot
+        await db.flush()
+    elif image.actual_actor["id"] != actor_id:
+        raise HTTPException(409, "此图片已记录实际演员，请重新核对")
+    return LookImageRead.model_validate(image)
+
+
+async def look_actor_snapshot(db, character, actor_id):
+    """仅快照明确选择的本项目演员，不从参考图或当前选角推断。"""
     actor = await db.get(Actor, actor_id, with_for_update=True, populate_existing=True)
     if actor is None or actor.project_id != character.project_id or actor.id != actor_id:
         raise HTTPException(422, "请选择有效的本项目演员")
-    await require_asset_scope(db, character.project_id, "update")
-    if image.actual_actor is None:
-        image.actual_actor = {"id": actor.id, "name": actor.name, "origin": actor.origin}
-        await db.flush()
-    elif image.actual_actor["id"] != actor.id:
-        raise HTTPException(409, "此图片已记录实际演员，请重新核对")
-    return LookImageRead.model_validate(image)
+    return {"id": actor.id, "name": actor.name, "origin": actor.origin}

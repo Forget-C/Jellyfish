@@ -13,17 +13,30 @@ from app.core.contracts.generation import (
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import FileUsage
 from app.models.task import Task, TaskOutput
-from app.schemas.studio.character_looks import CharacterLookRead, LookTaskRead
+from app.schemas.studio.character_looks import CharacterLookRead, LookGenerationRead, LookTaskRead
 from app.schemas.task import TaskCreatedRead
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
 from app.services.studio.asset_access import require_asset_scope
-from app.services.studio.character_looks import list_looks, require_character
+from app.services.studio.character_looks import list_looks, look_actor_snapshot, require_character
 from app.services.studio.files import require_available_file
 from app.services.studio.generation.asset_image.draft_preview import render_draft_preview
 from app.services.studio.image_upload import image_format
 from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.services.task_service import require_task_access, require_task_initiator
+
+
+def _generation_inputs(row, access):
+    """共享进度不能泄露原任务的提示词或私人参考。"""
+    if access != TaskRead.PRIVATE:
+        return None
+    snapshot = row.input_snapshot
+    audit = snapshot.get("asset_prompt_audit") or {}
+    return LookGenerationRead(
+        actual_actor=audit.get("actual_actor"), references=snapshot.get("asset_references") or [],
+        execution_prompt=snapshot["execution_prompt"], model_name=snapshot["model_name"],
+        file_id=row.file_id if row.delivery_status == "published" else None,
+    )
 
 
 async def generation_looks(db, character_id):
@@ -37,7 +50,7 @@ async def generation_looks(db, character_id):
     if looks:
         rows = await db.execute(select(
             *TARGET_COLUMNS, Task.status, Task.input_snapshot["look_angle"].as_string().label("angle"),
-            TaskOutput.delivery_status, Task.error_message,
+            TaskOutput.delivery_status, TaskOutput.file_id, Task.error_message, Task.input_snapshot,
         ).outerjoin(TaskOutput, (TaskOutput.task_id == Task.id) & (TaskOutput.ordinal == 0)).where(
             Task.target_type == "character_look_image_slot", Task.target_id.in_(looks),
             Task.input_snapshot["target_parent_id"].as_string() == role.id,
@@ -53,7 +66,8 @@ async def generation_looks(db, character_id):
             if status == "succeeded" and delivery != "published":
                 status, error = "failed", "目标已变化，结果未写入"
             looks[row.target_id].tasks.append(LookTaskRead(
-                task_id=row.id, view_angle=row.angle, status=status, error=error))
+                task_id=row.id, view_angle=row.angle, status=status, error=error,
+                generation=_generation_inputs(row, reads[row.id])))
     return list(looks.values())
 
 
@@ -107,7 +121,8 @@ async def submit_look(db, character_id, look_id, body):
     preview = await render_draft_preview(db, entity_type="character", resource=resource, view_angle=body.view_angle,
                                          look_id=look.id, model_id=body.model_id, options=options)
     media = preview.recommended_media
-    audit = AssetPromptAudit(render_id=preview.render_id, template_id=preview.template_id,
+    actor = await look_actor_snapshot(db, role, body.actual_actor_id) if body.actual_actor_id else None
+    audit = AssetPromptAudit(actual_actor=actor, render_id=preview.render_id, template_id=preview.template_id,
         template_version=preview.template_version, variables=preview.variables_snapshot,
         execution_prompt=preview.execution_prompt, reference_file_ids=[ref.file_id for ref in media.references])
     command = GenerationCommand(modality="image", operation="image_generation", delivery="async_polling",
@@ -121,8 +136,10 @@ async def submit_look(db, character_id, look_id, body):
     return TaskCreatedRead(task_id=accepted.task_id, status=accepted.status)
 
 
-async def publish_look_image(db, target, file_id):
+async def publish_look_image(db, snapshot, file_id):
     """验证实际文件后新增成员，锁内只补空缺选择。"""
+    target = snapshot.canonical_target
+    actor = snapshot.asset_prompt_audit.actual_actor if snapshot.asset_prompt_audit else None
     role, look = await require_generation_look(db, target.entity_id, target.slot_id)
     file = await require_available_file(db, file_id=file_id, expected_type="image")
     data = await db.access.storage.download_file(key=file.storage_key)
@@ -130,7 +147,7 @@ async def publish_look_image(db, target, file_id):
     images = (await db.scalars(select(CharacterLookImage).where(
         CharacterLookImage.look_id == look.id).with_for_update())).all()
     member = CharacterLookImage(id=str(uuid4()), look_id=look.id, file_id=file.id, view_angle=target.look_angle,
-        source="generation", is_primary=not any(row.is_primary for row in images),
+        actual_actor=actor.model_dump() if actor else None, source="generation", is_primary=not any(row.is_primary for row in images),
         is_view_default=not any(row.is_view_default and row.view_angle == target.look_angle for row in images))
     look.awaiting_first_image = False
     db.add(member)
