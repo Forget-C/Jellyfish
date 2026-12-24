@@ -8,10 +8,10 @@
 
 **验收边界**　从项目资源或资产库的实际入口走真实浏览器、公开接口、隔离后端、MySQL 及文件存储。用合成资料，核对操作前后的公开读取结果。用两个项目及资产库的同名演员对照。对照规格样本 B。
 
-- [ ] 在已有制作角色上从未选角开始，指定本项目演员甲，保存并重开。另一角色可同时选择甲，两者保持不同的名称与制作要求。
-- [ ] 把首个角色换为乙，再明确解除。每次读取至多有一名当前默认演员，另一个角色、两位演员档案、原有图片和故事资料均保持原样。
-- [ ] 核对同名的库中演员与不同项目演员。直接指定共享对象、其他项目演员、已失效演员或非演员对象时拒绝写入，保留原人选，不按姓名代选。
-- [ ] 选择后取消或保存失败不改变已生效的演员。已有默认选角受到直接引用保护，改选和解除均不删除演员。
+- [x] 在已有制作角色上从未选角开始，指定本项目演员甲，保存并重开。另一角色可同时选择甲，两者保持不同的名称与制作要求。
+- [x] 把首个角色换为乙，再明确解除。每次读取至多有一名当前默认演员，另一个角色、两位演员档案、原有图片和故事资料均保持原样。
+- [x] 核对同名的库中演员与不同项目演员。直接指定共享对象、其他项目演员、已失效演员或非演员对象时拒绝写入，保留原人选，不按姓名代选。
+- [x] 选择后取消或保存失败不改变已生效的演员。已有默认选角受到直接引用保护，改选和解除均不删除演员。
 
 ## Comments
 
@@ -27,3 +27,5 @@
 
 - Python 3.12.7、Alembic 1.18.5、SQLite 3.45.3 下运行 `uv run --frozen pytest -q tests/test_access_migration.py tests/test_database_baseline.py`，首次 8 失败、6 通过，SQLite 直接 ALTER 外键触发 NotImplementedError。修复后同环境 `.venv/bin/python -m pytest -q tests/test_access_migration.py tests/test_database_baseline.py` 全部 14 通过，仍有两条 Alembic path_separator 弃用警告。合成 SQLite 副本从 head 降至 69ad3f92bc11 再升到 head，foreign_key_check 无异常。
 - 隔离 MySQL 8.0.39（33143，jellyfish_check_s05a43_aa73）空库依次执行 alembic upgrade 69ad3f92bc11、upgrade 730de3ac51fa、downgrade 69ad3f92bc11、upgrade head。降级后列消失，重升后两端均保留默认演员索引、演员 RESTRICT 和项目 CASCADE 外键。alembic heads 唯一头 a18ef24b1670。仅验证本次迁移，未重复浏览器或第 41 票整体验收。
+
+业务版本 `271173cc8d`，验收脚本 `3b80069a6`。按[逐项矩阵](../evidence/matrix.tsv) 03.1～03.4 复核，3 项已验证、1 项修复复验。

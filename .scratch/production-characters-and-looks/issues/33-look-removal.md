@@ -8,10 +8,10 @@
 
 **验收边界**　从项目资源或资产库的实际入口走真实浏览器、公开接口、隔离后端、MySQL 及文件存储。用合成资料，核对操作前后的公开读取结果。在来源与使用方两端核实解除和替换的后果。对照规格样本 E、I。
 
-- [ ] 让第二个角色引用工装中的一张指定图片。分别尝试移除该成员、替换其文件或删除整套，显示实际使用位置和可处理项。更改默认图不能解除原引用。
-- [ ] 取消或替换失败时借图位置和原件继续可用。明确替换后重读新选择，旧文件的其他使用仍受保护。解除单处使用不会把其他角色一起清空。
-- [ ] 在允许安全移除后核对余下成员、默认图与可用性。解除最后一个引用或删除套别后原文件不被自动永久删除，其他套别内容不变。
-- [ ] 区分仍依赖具体原图和只记录形成来源的情形。不能仅凭来源名称认定仍在使用，也不能按同名对象自动接续已经失效的引用。
+- [x] 让第二个角色引用工装中的一张指定图片。分别尝试移除该成员、替换其文件或删除整套，显示实际使用位置和可处理项。更改默认图不能解除原引用。
+- [x] 取消或替换失败时借图位置和原件继续可用。明确替换后重读新选择，旧文件的其他使用仍受保护。解除单处使用不会把其他角色一起清空。
+- [x] 在允许安全移除后核对余下成员、默认图与可用性。解除最后一个引用或删除套别后原文件不被自动永久删除，其他套别内容不变。
+- [x] 区分仍依赖具体原图和只记录形成来源的情形。不能仅凭来源名称认定仍在使用，也不能按同名对象自动接续已经失效的引用。
 
 ## Comments
 
@@ -23,3 +23,5 @@
 - 从本树 FastAPI TestClient 获取 /openapi.json，运行 pnpm --dir front run openapi:gen，排除无关尾空行。结构差异仅为两项操作和 LookRemoval。pnpm --dir front run typecheck 通过。Python 3.12.7，在 backend 运行 uv run --frozen pytest -q -rs --basetemp=/private/tmp/s05a33-pytest tests/test_{tenant_models_api,tenant_access,asset_access_api,image_source_assets_api,file_access_api,file_deletion_api,file_usages,asset_task_access}.py，69 通过，11 项缺隔离测试桶，1 项未设置 JELLYFISH_TEST_MYSQL_URL。uv run --frozen pylint app 仍报既有 schemas/studio/projects.py:244 E1101 和 services/chapters/tasks.py:431 R0916。uv run --frozen alembic heads 唯一头 cf3748a06216。
 - 未计入删除并发、在途生成、跨租户、全布局或 41 同版验收。未永久删除文件。
 - 换用本票端口与新空库复跑 node tests/lookRemoval.mysql.mjs 通过，套别 294462a5-77f0-449f-9d47-baf88a1f0e86。覆盖最后一图长期参考、取消、合成存储暂不可用、补选和恢复后移除。git diff --check 通过。
+
+业务版本 `271173cc8d`，验收脚本 `3b80069a6`。按[逐项矩阵](../evidence/matrix.tsv) 33.1～33.4 复核，3 项已验证、1 项修复复验。

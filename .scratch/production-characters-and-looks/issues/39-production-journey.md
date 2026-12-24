@@ -19,3 +19,5 @@
 - Node 24.22.1、Python 3.12.7、MySQL 8.0.39，15339、18339、33139。每轮隔离空库 jellyfish_check_s05a39_ 加时间戳、独立存储与实际 Worker。设置 CANVAS_BROWSER_DATABASE_URL、CANVAS_TEST_PYTHON、JELLYFISH_BROWSER_OUTPUT 后运行 `node front/tests/productionJourney.mysql.mjs` 通过。项目资源进入林渡，套 e162defb，核对身份、服装、道具三张图片字节、顺序与提示词。首批二次实收发布侧面 af935eb2，重试一次发布正面 8d690aec。指定侧面局改，在途换角切至林青，再开原角色核对 6720b57b 仅收指定源图，新增一张，原有成员和选择不变。三份发布文件下载 PNG 宽 82、83、84。
 - 从仅有造型的角色补选局改图为档案正面，网页入库，另一项目经公开接口导入。三方文件 a7a7f9a0、a854b353、cbda64e3 逐张下载一致，各仅一张且兼主图和正面默认，未见其他造型、选角、参考及任务。上传和转化演员未开放改名均为 403，确认后可存详情。既有演员改名、项目副本换图、库副本移除后原套不变。场所、道具、服装侧面按原视角独立入库。各步受控文本调用为空，媒体仅四次图片编辑请求，取消、预览、保存、补选、入库和导入未增加调用。
 - `node --check front/tests/productionJourney.mysql.mjs`、`pnpm --dir front run typecheck`、`git diff --cached --check` 通过。类型检查使用默认 Node 18.20.8 有引擎版本警告，浏览器保留既有 Vite CSS 和动态导入警告。backend 下 `.venv/bin/alembic heads` 唯一头 cf3748a06216。权限仅核对详情开放，未重跑跨租户和全量同版验收。
+
+业务版本 `271173cc8d`，验收脚本 `3b80069a6`。按[逐项矩阵](../evidence/matrix.tsv) 39.1～39.4 复核，4 项已验证。
