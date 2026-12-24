@@ -47,6 +47,7 @@ for (const [line, wording, listener, change, stance] of [
     return event
   })
   const views = [...valid.views, { event: 2, field: 'statement', value: '对话', when: '午间', wording: '林渡澄清' }]
+  if (line && !listener) views.push({ event: 3, field: 'nature', value: '实际发生', when: '午间', wording: '阿旧离开' })
   if (listener) views.push({ event: 3, field: 'reception', value: '直接', when: '午间', wording })
   if (change) views.push({ event: 4, field: 'cognition', value: stance, when: '傍晚', wording })
   await check({ raw: text, events: rows, identities: people, refs, valid: {
@@ -55,33 +56,36 @@ for (const [line, wording, listener, change, stance] of [
   } })
 }
 
-const proof = '次日林渡买下眼镜'
-const account = '早晨阿旧相信林渡拥有眼镜。午间小周转述林渡自称拥有眼镜。' + proof + '。'
-const people = ['阿旧', '林渡', '眼镜', '小周'].map((name, index) => ({
-  name, unit: 1, excerpt: ['早晨阿旧', '林渡拥有', '买下眼镜', '小周转述'][index],
-  attributes: { kind: index === 2 ? 'object' : 'person' }, reason: '具名',
-}))
-const anchor = excerpt => ({ start: account.indexOf(excerpt), excerpt })
-const participant = (identity_id, role) => {
-  const excerpt = people[identity_id].name
-  return { identity_id, role, excerpt, start: account.indexOf(excerpt, account.indexOf('午间')) }
+for (const stance of ['相信', '误认']) {
+  const proof = '次日林渡买下眼镜'
+  const first = '早晨阿旧' + stance + '林渡拥有眼镜'
+  const account = first + '。午间小周转述林渡自称拥有眼镜。' + proof + '。'
+  const people = ['阿旧', '林渡', '眼镜', '小周'].map((name, index) => ({
+    name, unit: 1, excerpt: ['早晨阿旧', '林渡拥有', '买下眼镜', '小周转述'][index],
+    attributes: { kind: index === 2 ? 'object' : 'person' }, reason: '具名',
+  }))
+  const anchor = excerpt => ({ start: account.indexOf(excerpt), excerpt })
+  const participant = (identity_id, role) => {
+    const excerpt = people[identity_id].name
+    return { identity_id, role, excerpt, start: account.indexOf(excerpt, account.indexOf('午间')) }
+  }
+  await check({ raw: account, identities: people,
+    refs: people.flatMap(({ name, excerpt }, index) => Array.from({ length: account.split(name).length - 1 }, (_, i) => ({
+      excerpt: name, occurrence: i + 1, role: '行动者', targets: [index], certainty: '已确定', reason: '具名', evidence: [excerpt],
+    }))),
+    events: [
+      { ...events[0], excerpt: first, action: stance,
+        cognition: { ...events[0].cognition, stance, basis: anchor(stance) } },
+      { ...anchor('午间小周转述林渡自称拥有眼镜'), action: '转述', nature: '实际发生', layer: '现实', story_time: '午间', audience: '可见',
+        participants: [participant(1, '原说话者'), participant(3, '转述者')],
+        statement: { ...anchor('自称拥有眼镜'), scope: '午间', channel: '转述', stance: '肯定' } },
+    ],
+    relations: [{ ...anchor(proof), source: 1, target: 2, code: 'owns', scope: '现实', period: { change: 'started', when: '次日' } }],
+    valid: { summary: '早晨阿旧' + stance + '林渡是物主，午间小周转述林渡的自称。次日林渡买下眼镜。', events: [1, 2], relations: [1],
+      views: [{ event: 1, field: 'cognition', value: stance, when: '早晨', wording: '阿旧' + stance },
+        { event: 2, field: 'statement', value: '转述', when: '午间', wording: '小周转述林渡的自称' }] },
+  })
 }
-await check({ raw: account, identities: people,
-  refs: people.flatMap(({ name, excerpt }, index) => Array.from({ length: account.split(name).length - 1 }, (_, i) => ({
-    excerpt: name, occurrence: i + 1, role: '行动者', targets: [index], certainty: '已确定', reason: '具名', evidence: [excerpt],
-  }))),
-  events: [
-    { ...events[0], excerpt: '早晨阿旧相信林渡拥有眼镜', action: '相信',
-      cognition: { ...events[0].cognition, stance: '相信', basis: anchor('相信') } },
-    { ...anchor('午间小周转述林渡自称拥有眼镜'), action: '转述', nature: '实际发生', layer: '现实', story_time: '午间', audience: '可见',
-      participants: [participant(1, '原说话者'), participant(3, '转述者')],
-      statement: { ...anchor('自称拥有眼镜'), scope: '午间', channel: '转述', stance: '肯定' } },
-  ],
-  relations: [{ ...anchor(proof), source: 1, target: 2, code: 'owns', scope: '现实', period: { change: 'started', when: '次日' } }],
-  valid: { summary: '早晨阿旧相信林渡是物主，午间小周转述林渡的自称。次日林渡买下眼镜。', events: [1, 2], relations: [1],
-    views: [{ event: 1, field: 'cognition', value: '相信', when: '早晨', wording: '阿旧相信' },
-      { event: 2, field: 'statement', value: '转述', when: '午间', wording: '小周转述林渡的自称' }] },
-})
 
 async function check({ raw, events, identities, valid, refs, relations }) {
   if (process.argv[2] && !valid.summary.includes(process.argv[2])) return
@@ -132,7 +136,7 @@ async function check({ raw, events, identities, valid, refs, relations }) {
       assert.equal(facts.relations?.length, 1, JSON.stringify(facts))
       assert.ok(!facts.relations[0].pending_review, JSON.stringify(facts.relations))
     }
-    assert.equal(facts.events[0].cognition.stance, relations ? '相信' : '误认')
+    assert.equal(facts.events[0].cognition.stance, events[0].cognition.stance)
     const generated = await analyze('生成大纲')
     assert.equal(generated.outline.summary, valid.summary)
     assert.deepEqual(JSON.parse((await send(controls)).analysis_calls.at(-1)).events, facts.events)
