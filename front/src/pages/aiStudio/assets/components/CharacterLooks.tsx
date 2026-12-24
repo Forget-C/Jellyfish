@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
-import { Alert, Button, Image, Input, Modal, Space, Spin, Tag } from 'antd'
+import { Alert, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { StudioCharacterLooksService, type AssetViewAngle, type CharacterLookPatch, type CharacterLookRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -103,11 +103,19 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
   const save = async () => upload ? await submitUpload.current?.() ?? false : update()
   useImperativeHandle(saveRef, () => save)
   useWorkspaceDraft({ name: t('定妆照'), dirty, busy: saving, save, discard: () => leave() })
-  const selectImage = async (imageId: string, choice: 'primary' | 'view-default') => {
+  const changeImage = async (imageId: string, choice: 'primary' | 'view-default' | 'remove') => {
     if (!selected || saving || selectionDisabled) return
     setSaving(true)
     setError('')
     try {
+      if (choice === 'remove') {
+        const { data } = await StudioCharacterLooksService.removeCharacterLookImage({
+          characterId, lookId: selected.id, imageId,
+        })
+        if (!data) throw new Error(t('结果不明，请用原请求重试'))
+        setLooks(data)
+        return
+      }
       const { data } = await StudioCharacterLooksService.selectCharacterLookImage({
         characterId, lookId: selected.id, imageId, choice,
       })
@@ -182,13 +190,23 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
                 {label}
                 {image.source === 'upload' && <Tag>{t('上传')}</Tag>}
                 {image.is_primary ? <Tag>{t('主图')}</Tag> :
-                  <Button disabled={saving || selectionDisabled} onClick={() => selectImage(image.id, 'primary')}>
+                  <Button disabled={saving || selectionDisabled} onClick={() => changeImage(image.id, 'primary')}>
                     {t('设为主图')}
                   </Button>}
                 {image.is_view_default ? <Tag>{t('视角默认')}</Tag> :
-                  <Button disabled={saving || selectionDisabled} onClick={() => selectImage(image.id, 'view-default')}>
+                  <Button disabled={saving || selectionDisabled} onClick={() => changeImage(image.id, 'view-default')}>
                     {t('设为{{label}}默认图', { label })}
                   </Button>}
+                <Popconfirm
+                  title={<span className="break-all">{selected.name} · {t('{{label}}图片 {{value2}}', { label, value2: index + 1 })}</span>}
+                  description={t(selected.images.length === 1
+                    ? '移除最后一张图片后，这套造型将不可用。原件保留在项目文件中。'
+                    : '仅从本套移除，缺失的默认图在同一视角内补选。原件保留在项目文件中。')}
+                  okText={t('确认移除')} cancelText={t('取消')} cancelButtonProps={{ autoInsertSpace: false }}
+                  okButtonProps={{ danger: true }} overlayStyle={{ maxWidth: 'min(320px, 90vw)' }}
+                  disabled={saving || selectionDisabled} onConfirm={() => changeImage(image.id, 'remove')}>
+                  <Button danger disabled={saving || selectionDisabled}>{t('移除图片')}</Button>
+                </Popconfirm>
                 {image.actual_actor ? <div className="break-all">
                   <div>{t('实际演员 · {{name}}', { name: image.actual_actor.name })}</div>
                   <Tag>{t(({ created: '设定创建', upload: '上传', library: '资产库导入', project: '项目转化' } as Record<string, string>)[image.actual_actor.origin] ?? '来源未提供')}</Tag>

@@ -237,4 +237,32 @@ export class StudioCharacterLooksService {
             },
         });
     }
+    /**
+     * Remove Image
+     * 移除一个定妆照成员，保留原件，返回当前可用套别。
+     * @returns ApiResponse_list_CharacterLookRead__ Successful Response
+     * @throws ApiError
+     */
+    public static removeCharacterLookImage({
+        characterId,
+        lookId,
+        imageId,
+    }: {
+        characterId: string,
+        lookId: string,
+        imageId: string,
+    }): CancelablePromise<ApiResponse_list_CharacterLookRead__> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/images/{image_id}',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+                'image_id': imageId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
 }

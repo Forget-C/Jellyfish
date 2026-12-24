@@ -115,6 +115,17 @@ async def update_look(db: TenantAsyncSession, character_id: str, look_id: str,
     raise HTTPException(409, "定妆照已不可用")
 
 
+async def require_look_file(db: TenantAsyncSession, file_id: str) -> None:
+    """在文件行锁内核对实际存储，避免改选或移除不可核实的成员。"""
+    item = await require_available_file(db, file_id=file_id, expected_type="image")
+    try:
+        info = await db.access.storage.get_file_info(key=item.storage_key)
+    except StorageFailure as exc:
+        raise HTTPException(409, "图片不可用，请重新核对") from exc
+    if not info.size or info.size != item.size_bytes:
+        raise HTTPException(409, "图片不完整，请重新核对")
+
+
 async def select_look_image(db: TenantAsyncSession, character_id: str, look_id: str,
                             image_id: str, choice: str) -> CharacterLookRead:
     """与追加共用角色写锁，按成员实际归属及视角仅修改一组选择。"""
@@ -126,13 +137,7 @@ async def select_look_image(db: TenantAsyncSession, character_id: str, look_id: 
     target = next((img for img in images if img.id == image_id and img.look_id == look_id), None)
     if not target:
         raise HTTPException(404, "定妆照图片不存在")
-    item = await require_available_file(db, file_id=target.file_id, expected_type="image")
-    try:
-        info = await db.access.storage.get_file_info(key=item.storage_key)
-    except StorageFailure as exc:
-        raise HTTPException(409, "图片不可用，请重新核对") from exc
-    if not info.size or info.size != item.size_bytes:
-        raise HTTPException(409, "图片不完整，请重新核对")
+    await require_look_file(db, target.file_id)
     for image in images:
         if choice == "primary":
             image.is_primary = image.id == image_id
