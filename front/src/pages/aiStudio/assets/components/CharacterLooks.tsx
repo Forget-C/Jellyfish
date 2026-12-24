@@ -102,13 +102,13 @@ export function CharacterLooks({ characterId, characterName, views }: {
     <Modal title={<span className="break-all">{characterName} · {t(creating ? '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={cancel}
       maskClosable={!creating && !draft} closable={!saving} keyboard={!saving}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
-      footer={draft ? <Space>
+      footer={draft ? <Space key="edit">
         <Button disabled={saving} onClick={cancel}>{t('取消编辑')}</Button>
         <Button type="primary" loading={saving} onClick={update}>{t('保存定妆照')}</Button>
-      </Space> : creating ? <Space>
+      </Space> : creating ? <Space key="create">
         <Button disabled={saving} onClick={cancel}>{t('取消新建')}</Button>
         <Button type="primary" loading={saving} onClick={save}>{t('保存定妆照')}</Button>
-      </Space> : <Space wrap>
+      </Space> : <Space key="browse" wrap>
         <Button onClick={cancel}>{t('返回档案照')}</Button>
         {selected && <Button onClick={() => setDraft({ name: selected.name,
           ...Object.fromEntries(notes.map(([key]) => [key, selected[key]])),

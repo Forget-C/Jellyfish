@@ -66,10 +66,12 @@ try {
   await input('道具与配饰').fill('腕表')
   await input('其他要求').fill('淋湿')
   await click('保存定妆照')
-  await show('雨天工装', work.images[0].file_id)
+  await page.getByRole('button', { name: '雨天工装', pressed: true }).waitFor()
+  await page.locator('img[alt="雨天工装"][src*="' + work.images[0].file_id + '"]').waitFor()
   const updated = { ...work, name: '雨天工装', hair_makeup: '短发', costume: '蓝色工服', props: '腕表', requirements: '淋湿' }
   const read = async id => (await send(first)).find(item => item.id === id)
   assert.deepEqual(await read(work.id), updated)
+  await page.getByRole('dialog', { name: '林渡 · 定妆照' }).waitFor()
   await click('编辑定妆照')
   await input('其他要求').fill('淋湿、微笑、临时伤妆')
   await input('道具与配饰').clear()
