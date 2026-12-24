@@ -18,6 +18,7 @@ export type Judgment = {
   reason?: string
   suggestion?: string
   evidence?: Citation[]
+  factAnchor?: ReferenceEvidence
   identityAnchor?: ReferenceEvidence
   people?: string[]
   notes?: string[]
@@ -221,6 +222,22 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
         identityAnchor: reference })
     }
   }
+  // 有明确位置的姓名只是核对线索，不证明本人在场。已有参与者和专项疑问不重复提示。
+  const known = [...new Map([...roster?.identities ?? [], ...identities].map(person => [person.id, person])).values()]
+  for (const subject of actual) {
+    if (subject.statement || subject.cognition || !subject.participants.length) continue
+    for (const person of known) {
+      if (!valid(person) || person.attributes?.kind !== 'person' || person.excerpt !== person.name
+        || person.start < subject.start || person.end > subject.end
+        || subject.participants.some(p => !p.identity_id || p.identity_id === person.id
+          || (p.start < person.end && p.end > person.start))
+        || effective.some(row => sameSpan(row.reference, person))
+        || reading.fact_waits?.some(wait => sameSpan(wait.anchor, person))
+        || known.some(other => other !== person && sameSpan(other, person))) continue
+      rows.push({ subject, pending: true, label: uiText('行动是否漏列参与者？'),
+        reason: [subject.action, name(person.id)].join(' · '), evidence: [person], factAnchor: person })
+    }
+  }
   // 同一处的确定指向与事件参与者独立保存。只提示差异，不改写事件或重复专项待核对项。
   for (const event of reading.events ?? []) {
     if (!valid(event) || event.reference_issue || event.judgments?.event?.pending_review) continue
@@ -322,12 +339,12 @@ export function touchesSelection(row: Judgment, span?: SourceSpan) {
     !c.needs_review && c.start < span.end && c.end > span.start)
 }
 
-export function ReviewNavigation({ editSource, actions, target, clearTarget, rows, span, locate, visible, reviewIdentity }: {
+export function ReviewNavigation({ editSource, actions, target, clearTarget, rows, span, locate, visible, reviewSource }: {
   editSource: (issue: Judgment, explain: boolean) => void
   actions?: RelationActions
   target?: Judgment
   clearTarget: () => void
-  reviewIdentity: (anchor: SourceSpan) => void
+  reviewSource: (anchor: SourceSpan, issue: Judgment, tab: string) => void
   visible: boolean; rows: Judgment[]; span?: SourceSpan; locate: (span: SourceSpan) => void
 }) {
   const t = useUiText()
@@ -398,8 +415,10 @@ export function ReviewNavigation({ editSource, actions, target, clearTarget, row
           {row.notes?.map((note, i) => <p key={i}>{t('补充解释')} · {note}</p>)}
           {row.suggestion && <p>{row.suggestion}</p>}
           {link(row.subject)}
+          {row.factAnchor && <Button type="link" onClick={() => row.factAnchor && reviewSource(row.factAnchor, row, '剧情事实')}>
+            {t('核对剧情事实')}</Button>}
           {row.identityAnchor && !row.subject.needs_review &&
-            <Button type="link" onClick={() => row.identityAnchor && reviewIdentity(row.identityAnchor)}>
+            <Button type="link" onClick={() => row.identityAnchor && reviewSource(row.identityAnchor, row, '故事身份')}>
               {t('返回故事身份')}</Button>}
           {row.evidence?.map((quote, i) => <span key={i}>{link(quote)}</span>)}
           {actions && state !== '不再适用' && <Space wrap>

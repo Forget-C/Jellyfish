@@ -43,7 +43,7 @@ export function SourceClassifications({ returnIssue, editSource, readOnly, relat
   raw: string
   span?: SourceSpan
   onChange: (items: SourceClassification[], batch?: boolean) => void
-  locate: (span: SourceSpan) => void
+  locate: (span: SourceSpan, reopen?: () => void) => void
   disabled: boolean
 }) {
   const uiText = useUiText()
@@ -174,7 +174,7 @@ export function SourceClassifications({ returnIssue, editSource, readOnly, relat
         </Button>
       }) ?? [])}
     <ReviewNavigation editSource={editSource} actions={readOnly ? undefined : relationActions} target={target} clearTarget={() => setTarget(undefined)} visible={tab === '待核对'} rows={checks} span={span} locate={locate}
-      reviewIdentity={anchor => { setTab('故事身份'); locate(anchor) }} />
+      reviewSource={(anchor, issue, destination) => { setTab(destination); locate(anchor, () => openIssue(issue)) }} />
     <ReviewReferences readOnly={readOnly} visible={tab === '待核对'} key={JSON.stringify([raw, readOnly, !!identityActions.draft])} empty={!pending} {...{ span, raw, identities, reading, locate, onIdentities }}
       disabled={disabled || identityActions.disabled || !!identityActions.draft} />
     {tab === '故事身份' && <IdentityChanges locate={locate} identities={identities} reading={reading} actions={identityActions} />}

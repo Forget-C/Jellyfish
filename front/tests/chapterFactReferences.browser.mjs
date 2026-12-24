@@ -147,6 +147,18 @@ try {
   assert.equal(await button('故事身份').getAttribute('aria-pressed'), 'true')
   assert.equal(await page.getByRole('textbox', { name: '章节原文', exact: true }).evaluate(node =>
     node.value.slice(node.selectionStart, node.selectionEnd)), '另一位林先生')
+  await button('返回判断').click()
+  await problem.locator('summary').waitFor()
+  assert.equal(await problem.getAttribute('open'), '')
+  assert.equal((await calls()).length, count + 1)
+  const missing = questions.locator('details').filter({ hasText: '行动是否漏列参与者？' })
+  await missing.locator('summary').click({ timeout: 3000 })
+  assert.match(await missing.innerText(), /扶着.*周宁/)
+  assert.equal(await missing.getByRole('button', { name: '返回故事身份' }).count(), 0)
+  await missing.getByRole('button', { name: '核对剧情事实' }).click()
+  assert.equal(await button('剧情事实').getAttribute('aria-pressed'), 'true')
+  await button('返回判断').click()
+  await missing.locator('summary').waitFor()
   const updated = (await analyze('逐处指代')).references
   assert.equal(updated.find(row => row.start === events[2].start).certainty, '已确定')
   const revised = (await send(chapter)).understanding
