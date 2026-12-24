@@ -1,0 +1,127 @@
+"""S06e V1 从冻结输入对照正文进度和实际采用。"""
+import pytest
+
+from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, FactTarget
+from app.services.chapters.review_coverage import Reading, review_coverage
+
+LINE = '她把镜子交给他，又把钥匙递给我。'
+END = '夜幕降临。'
+
+
+def source():
+    text = LINE + END
+    return AnalysisInput(raw_text=text, authorized=[[0, len(text)]], identities=[], explanations=[], decisions=[],
+                         classifications=[dict(start=0, end=len(text), excerpt=text, category='剧情正文')])
+
+
+def test_first_read_does_not_cover_omitted_actions():
+    result = review_coverage(source(), [Reading(start=0, excerpt=LINE + END, state='checked')])
+    assert result['body'].checked == [(0, 21)]
+    assert not result['body'].body_errors
+    assert result['questions'] == [dict(start=4, excerpt='交给', need='交接行动'),
+                                   dict(start=12, excerpt='递给', need='交接行动'),
+                                   dict(start=16, excerpt=END, need='核实有无新增')]
+    assert not result['complete']
+
+
+def test_reused_action_does_not_hide_second_action_or_unread_text():
+    inputs = source()
+    inputs.prior['events'] = [dict(start=0, end=16, excerpt=LINE, action='交给', nature='实际发生',
+                                   story_time='待定', layer='现实', audience='可见', is_fact=True,
+                                   participants=[dict(start=2, end=4, excerpt='镜子', name='镜子',
+                                                      identity_id='mirror', role='被递交物')])]
+    result = review_coverage(inputs, [Reading(start=0, excerpt=LINE, state='reused')])
+    assert result['body'].body_errors == [('gap', (16, 21))]
+    assert result['body'].outcomes == {'reused': [(0, 16)]}
+    assert result['questions'] == [dict(start=12, excerpt='递给', need='交接行动'),
+                                   dict(start=16, excerpt=END, need='核实有无新增')]
+    assert result['usable']['events'] == inputs.prior['events']
+
+
+@pytest.mark.parametrize('mode', ['selection', 'authorization'])
+def test_only_authorized_scope_counts(mode):
+    inputs = source()
+    if mode == 'selection':
+        inputs.fact_target = FactTarget(mode='selection', span=dict(start=16, end=21))
+    else:
+        inputs.authorized = [[16, 21]]
+    inputs.prior['relations'] = [dict(start=0, end=16, excerpt=LINE, code='holds')]
+    result = review_coverage(inputs, [Reading(start=16, excerpt=END, state='no_additions')])
+    assert result['scope'] == [(16, 21)]
+    assert result['body'].checked == [(16, 21)]
+    assert not result['questions'] and not result['usable']['relations']
+    assert result['complete'] and not result['chapter_complete']
+    with pytest.raises(ValueError):
+        review_coverage(inputs, [Reading(start=0, excerpt=LINE + END, state='checked')])
+
+
+@pytest.mark.parametrize('reason, complete', [('有意留白', True), ('原文未交代', True), ('无此事实', True),
+                                              ('缺证', False)])
+def test_distinguish_verified_absence_from_missing_evidence(reason, complete):
+    inputs = source()
+    inputs.authorized = [[16, 21]]
+    result = review_coverage(inputs, [Reading(start=16, excerpt=END, state='checked', reason=reason)])
+    assert result['findings'] == [dict(start=16, excerpt=END, reason=reason)]
+    assert result['complete'] is complete
+    assert bool(result['questions']) is not complete
+
+
+@pytest.mark.parametrize('stop', ['truncated', 'failed', 'budget_exhausted'])
+def test_interruption_preserves_independent_deliveries_and_separates_progress(stop):
+    inputs = source()
+    kept = dict(start=0, end=7, excerpt=LINE[:7], code='holds')
+    waiting = dict(start=9, end=15, excerpt=LINE[9:15], code='owns', pending_review=True)
+    expired = dict(start=0, end=7, excerpt='旧稿', code='keeps')
+    inputs.prior['relations'] = [kept, waiting, expired]
+    progress = AnalysisResult(classifications=[], relations=[dict(waiting, code='holds', pending_review=False)])
+    result = review_coverage(inputs, [Reading(start=0, excerpt=LINE + END, state='checked')],
+                             progress=progress, stop=stop)
+    assert result['stop'] == stop and not result['complete']
+    assert result['usable']['relations'] == [kept]
+    assert result['waiting'] == [waiting]
+    assert result['expired'] == [expired]
+    assert result['progress']['relations'] == progress.relations
+
+
+def test_specialist_unresolved_ownership_survives_independent_handover():
+    inputs = source()
+    inputs.raw_text = '记者的背包由助手送给客人。'
+    text = inputs.raw_text
+    inputs.authorized = [[0, len(text)]]
+    inputs.classifications = [dict(start=0, end=len(text), excerpt=text, category='剧情正文')]
+    transfer = dict(start=0, end=len(text), excerpt=text, action='送给', nature='实际发生',
+                    story_time='待定', layer='现实', audience='可见', is_fact=True)
+    inputs.prior['events'] = [transfer]
+    question = dict(start=0, excerpt='记者的背包', need='核实真实归属')
+    progress = AnalysisResult(classifications=[], stages=[dict(questions=[question], complete=False)])
+    result = review_coverage(inputs, [Reading(start=0, excerpt=text, state='checked')], progress=progress)
+    assert result['questions'] == [question] and not result['complete']
+    assert result['usable'] == dict(events=[transfer], relations=[])
+
+
+def test_unclassified_text_and_failed_checks_do_not_count_as_verified_empty():
+    inputs = source()
+    inputs.classifications = []
+    result = review_coverage(inputs, [Reading(start=0, excerpt=LINE + END, state='checked')])
+    assert not result['complete']
+    assert result['questions'] == [dict(start=0, excerpt=LINE + END, need='核实原文分类')]
+    with pytest.raises(ValueError):
+        review_coverage(inputs, [Reading(start=0, excerpt=LINE + END, state='failed', reason='有意留白')])
+
+
+@pytest.mark.parametrize('state', ['truncated', 'failed', 'unprocessed', 'review'])
+def test_unfinished_range_reports_exact_reason(state):
+    result = review_coverage(source(), [Reading(start=0, excerpt=LINE + END, state=state)])
+    assert result['body'].outcomes == {state: [(0, 21)]}
+    assert result['body'].checked == []
+    assert result['body'].body_errors == [('gap', (0, 21))]
+    assert not result['complete']
+
+
+def test_unadopted_only_does_not_imply_completion():
+    inputs = source()
+    inputs.authorized = [[16, 21]]
+    progress = AnalysisResult(classifications=[], relations=[dict(start=16, end=21, excerpt=END, code='holds')])
+    result = review_coverage(inputs, [Reading(start=16, excerpt=END, state='no_additions')], progress=progress)
+    assert not result['complete']
+    assert not result['usable']['relations']

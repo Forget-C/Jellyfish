@@ -1,0 +1,104 @@
+"""综合核对分别报告原文范围和必要判断，沿用专项查漏契约。"""
+from typing import Literal
+
+from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, FactTarget, LocatedEvent
+from app.services.story_facts.coverage import Selection, check_coverage
+
+from .analysis_scope import covered, gaps
+from .fact_coverage import fact_stage, source_units
+from .fact_references import Anchor, fact_source
+
+
+class Reading(Anchor):
+    """原文处理记录，独立于判断引用。"""
+    state: str
+    reason: Literal['有意留白', '原文未交代', '无此事实', '缺证'] | None = None
+
+
+def _findings(readings, units):
+    findings, empty = [], []
+    for row in readings:
+        if row.reason and row.state not in ('checked', 'reused'):
+            raise ValueError('仅已查证的原文可附判断理由')
+        reason = row.reason or ('无新增' if row.state == 'no_additions' else None)
+        if not reason:
+            continue
+        findings.append(dict(start=row.start, excerpt=row.excerpt, reason=reason))
+        if reason != '缺证':
+            for unit in units:
+                if row.start <= unit['start'] and unit['start'] + len(unit['excerpt']) <= row.start + len(row.excerpt):
+                    empty.append(dict(unit, reason='有意留白' if reason == '有意留白' else '无新增'))
+    return findings, empty
+
+
+def _scope(inputs):
+    target = inputs.fact_target
+    if target and target.identity_id:
+        raise ValueError('对象专项不能作为正文范围')
+    size = len(inputs.raw_text)
+    left, right = (target.span.start, target.span.end) if target and target.span else (0, size)
+    if not 0 <= left < right <= size or not all(0 <= a < b <= size for a, b in inputs.authorized):
+        raise ValueError('原文范围无效')
+    spans = [(max(left, a), min(right, b)) for a, b in inputs.authorized if left < b and a < right]
+    if not spans:
+        raise ValueError('没有获准正文')
+    return sorted(spans)
+
+
+def _deliveries(inputs, scope, progress):
+    usable, pending = {}, {}
+    waiting = [row for row in inputs.prior.get('fact_waits', []) if covered(row, scope)]
+    expired = []
+    for key in ('events', 'relations'):
+        usable[key] = []
+        pending[key] = [row for row in progress.get(key, []) if covered(row, scope)
+                        and row not in inputs.prior.get(key, [])]
+        for row in inputs.prior.get(key, []):
+            if not covered(row, scope):
+                continue
+            if (row.get('needs_review') or inputs.raw_text[row['start']:row['end']] != row['excerpt']
+                    or not fact_source(inputs, row, action=row.get('action'))):
+                expired.append(row)
+            elif row.get('pending_review') or row.get('review_reason'):
+                waiting.append(row)
+            else:
+                usable[key].append(row)
+    return usable, pending, waiting, expired
+
+
+def review_coverage(inputs: AnalysisInput, readings: list[Reading], *,
+                    progress: AnalysisResult | None = None, stop: str | None = None):
+    """从冻结的章节和实读记录查漏，不从候选数推算完成率。"""
+    text = inputs.raw_text
+    scope = _scope(inputs)
+    # 空白遮蔽保留全章坐标，但不把选段外的文字记为未读。
+    masked = [' '] * len(text)
+    units = []
+    for start, end in scope:
+        masked[start:end] = text[start:end]
+        target = FactTarget(mode='selection', span=dict(start=start, end=end))
+        units.extend(source_units(inputs.model_copy(update=dict(fact_target=target))))
+    for row in readings:
+        if not covered(row.locate(text), scope):
+            raise ValueError('越出本次原文范围')
+    body = check_coverage(''.join(masked), {'source': (0, len(text))},
+                          [Selection('source', row.excerpt, row.start) for row in readings], {},
+                          outcomes=[row.state for row in readings])
+    usable, pending, waiting, expired = _deliveries(inputs, scope, progress.model_dump() if progress else {})
+    events = [LocatedEvent.model_validate(row) for row in usable['events']]
+    findings, empty = _findings(readings, units)
+    stage = fact_stage(inputs, units, events, usable['relations'], [], empty)
+    questions = [dict(start=a, excerpt=text[a:b], need='核实原文分类')
+                 for a, b in gaps(text, inputs.classifications, scope)]
+    questions.extend(stage['questions'])
+    if progress:
+        for batch in progress.stages:
+            for item in batch.get('questions', []):
+                anchor = Anchor(start=item['start'], excerpt=item['excerpt'])
+                if covered(anchor.locate(text), scope) and item not in questions:
+                    questions.append(item)
+    complete = (not questions and not body.body_errors and all(row.reason != '缺证' for row in readings)
+                and not any(pending.values()) and stop is None and not waiting and not expired)
+    return dict(stop=stop, waiting=waiting, expired=expired, progress=pending,
+                questions=questions, findings=findings, body=body, usable=usable, scope=scope,
+                complete=complete, chapter_complete=complete and scope == [(0, len(text))])
