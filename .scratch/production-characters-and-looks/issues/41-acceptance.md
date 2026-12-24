@@ -43,3 +43,7 @@ e43c6fb80 额外完成 07 并通过。08 开始前版本保护识别调度提交
 
 - `node front/tests/s05a.mjs lookLate actorRoleRemoval lookBorrow lookEdit` 全过。角色任务在途移除 409，完成后移除并同名新建，向旧角色重投返回 404，新角色无套别或任务。只读成员可查借用但修改原套 403，失权时移除核对与执行均 403。
 - `node front/tests/s05a.mjs lookManagement lookUploads importDefaultActor` 中 08 误读关系集合返回 405，09 仅选一图时尚未触发分批上传而等候重试超时，06 通过。按身份读取关系，先选两图让存储失败，再上传第三图、逆序重试第二和第一。复跑 `node front/tests/s05a.mjs lookManagement lookUploads publishProfile` 三项通过，08 旧图和旧列表均实得迟到 200，当前套别和故事关系未漂移。
+
+业务版 271173cc8d，脚本版 3b80069a6。根目录 Node 24.22.1 执行 `node front/tests/s05a.mjs` 退出 0，独立 MySQL 8.0.39 每脚本新空库，真实 Worker、隔离存储、受控提供方、Chrome。39 个脚本完整运行且各自通过。31 个非生成脚本均读到文本和媒体零实收。08 旧图与旧列表均迟到 200。26 终态并发重投同一回执仍仅一次发布，角色同名重建后旧请求 404；未模拟内部 Worker 回调。40 个不同布局及 6 组代表性交互逐一核对，包含双语移除和入库提示全文、可读范围及溢出。存量三张图片升级前后同版资料来自独立回归树的 271173cc8d 公开接口和隔离 MySQL。
+
+[最终逐项结论](../evidence/matrix.tsv)与[重建样本](../evidence/README.md)覆盖 85 故事与 165 条条件。144 项已验证，13 项修复复验，5 项交接已核对。27.1、28.4、30.2 保留审查失败。故事 83 条已验证，US64 仍受缺省快照风险影响，US80 待真实下游联验。未开展真实模型调用或实际资料清理。完整本地日志 /private/tmp/s05a41-evidence/supplement，已释放本轮临时库、媒体和 Vite 缓存。头 b5d0ae4c2391 唯一，git diff --check 通过。
