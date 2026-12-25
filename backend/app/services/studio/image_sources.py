@@ -1,4 +1,5 @@
 """图片来源对象的创建与独立复制，演员可单独导入核对过的外貌文字。"""
+from contextlib import AsyncExitStack
 from hashlib import sha256
 import json
 
@@ -75,18 +76,19 @@ async def derive_actor_images(db, spec, source, target, expected):
     await db.flush()
 
 
-async def copy_images(db, *, source_rows, target_spec, target_id, project_id=None, actor_source=None, append_cleanup=None):
+async def copy_images(db, *, source_rows, target_spec, target_id, project_id=None, actor_source=None,
+                      cleanup=None, append=False):
     """每次新建独立文件，重试由已提交的目标对象判重，避免同号重建继承旧图。"""
     appended = {}
     for index, image in enumerate(source_rows):
         if actor_source:
             await checked_asset_file_id(db, "actor", actor_source.project_id, image.file_id)
-        file = await copy_image_file(db, file_id=image.file_id, project_id=project_id, cleanup=append_cleanup)
+        file = await copy_image_file(db, file_id=image.file_id, project_id=project_id, cleanup=cleanup)
         if actor_source:
             # 项目文件名和标签可能包含库成员不可见的项目或任务信息。
             file.name = f"portrait-{file.id}"
             file.tags = []
-        if append_cleanup is not None:
+        if append:
             member = target_spec.image_model(actor_id=target_id, file_id=file.id, view_angle=image.view_angle,
                                              is_primary=False, is_view_default=False)
             db.add(member)
@@ -231,26 +233,30 @@ async def create_image_source(db, *, entity_type, request):
         target.supplementary_info = request.supplementary_info.strip()
     db.add(target)
     await flush_resource(db)
-    if request.source_id:
-        try:
-            await copy_images(db, source_rows=rows, target_spec=spec, target_id=target.id,
-                              project_id=target.project_id, actor_source=source if entity_type == "actor" else None)
-        except StorageFailure as exc:
-            raise HTTPException(503, "图片复制中断，请核对原图后重试导入") from exc
-    else:
-        seen = set()
-        for index, image in enumerate(request.images):
-            db.add(spec.image_model(**{spec.id_field: target.id, "file_id": image.file_id,
-                "view_angle": image.view_angle, "is_primary": image.file_id == request.primary_file_id if request.primary_file_id else index == 0,
-                "is_view_default": image.view_angle != "UNKNOWN" and image.view_angle not in seen}))
-            seen.add(image.view_angle)
-        await db.flush()
-    if request.project_id and entity_type in LINK_MODEL_BY_ENTITY:
-        model, field = LINK_MODEL_BY_ENTITY[entity_type]
-        await upsert_project_link(db, model=model, asset_field=field, asset_id=target.id,
-                                  project_id=request.project_id, chapter_id=None)
-    if request.source_id:
-        # 复制和关联可能等待存储或行锁，提交前重新核实写入资格。
-        await require_asset_scope(db, target.project_id, "create")
-    await db.refresh(target)
-    return await get_entity(db, entity_type=entity_type, entity_id=target.id)
+    async with AsyncExitStack() as cleanup:
+        if request.source_id:
+            try:
+                await copy_images(db, source_rows=rows, target_spec=spec, target_id=target.id,
+                                  project_id=target.project_id, actor_source=source if entity_type == "actor" else None,
+                                  cleanup=cleanup if entity_type == "actor" else None)
+            except StorageFailure as exc:
+                raise HTTPException(503, "图片复制中断，请核对原图后重试导入") from exc
+        else:
+            seen = set()
+            for index, image in enumerate(request.images):
+                db.add(spec.image_model(**{spec.id_field: target.id, "file_id": image.file_id,
+                    "view_angle": image.view_angle, "is_primary": image.file_id == request.primary_file_id if request.primary_file_id else index == 0,
+                    "is_view_default": image.view_angle != "UNKNOWN" and image.view_angle not in seen}))
+                seen.add(image.view_angle)
+            await db.flush()
+        if request.project_id and entity_type in LINK_MODEL_BY_ENTITY:
+            model, field = LINK_MODEL_BY_ENTITY[entity_type]
+            await upsert_project_link(db, model=model, asset_field=field, asset_id=target.id,
+                                      project_id=request.project_id, chapter_id=None)
+        if request.source_id:
+            # 复制和关联可能等待存储或行锁，提交前重新核实写入资格。
+            await require_asset_scope(db, target.project_id, "create")
+        await db.refresh(target)
+        result = await get_entity(db, entity_type=entity_type, entity_id=target.id)
+        cleanup.pop_all()
+        return result

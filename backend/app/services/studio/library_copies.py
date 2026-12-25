@@ -63,18 +63,23 @@ async def publish_to_library(
                                details_editable=expected_actor_fields is not None or expected_profile_images is not None, **fields)
     db.add(target)
     await flush_resource(db)
-    try:
-        if images:
-            await copy_images(db, source_rows=images, target_spec=spec, target_id=target.id, actor_source=source if entity_type == "actor" else None)
-    except StorageFailure as exc:
-        raise HTTPException(503, "图片复制中断，请核对原图后重试入库") from exc
-    # 复制期间可能失去项目操作资格，最后再回写原对象。
-    await require_asset_scope(db, source.project_id, "update")
-    await require_asset_scope(db, None, "create")
-    source.library_copy_id = target.id
-    await db.flush()
-    await db.refresh(target)
-    return await get_entity(db, entity_type=entity_type, entity_id=target.id)
+    async with AsyncExitStack() as cleanup:
+        try:
+            if images:
+                await copy_images(db, source_rows=images, target_spec=spec, target_id=target.id,
+                                  actor_source=source if entity_type == "actor" else None,
+                                  cleanup=cleanup if entity_type == "actor" else None)
+        except StorageFailure as exc:
+            raise HTTPException(503, "图片复制中断，请核对原图后重试入库") from exc
+        # 复制期间可能失去项目操作资格，最后再回写原对象。
+        await require_asset_scope(db, source.project_id, "update")
+        await require_asset_scope(db, None, "create")
+        source.library_copy_id = target.id
+        await db.flush()
+        await db.refresh(target)
+        result = await get_entity(db, entity_type=entity_type, entity_id=target.id)
+        cleanup.pop_all()
+        return result
 
 
 async def update_actor_library_copy(db: AsyncSession, entity_id: str, body: ActorLibraryUpdate) -> dict:
@@ -144,7 +149,7 @@ async def _append_photos(db, source, target, body, cleanup):
     selected = check_reviewed_images(await source_images(db, spec, source.id), body.append_images, partial=True)
     try:
         appended = await copy_images(db, source_rows=selected, target_spec=spec, target_id=target.id,
-                                     project_id=target.project_id, actor_source=source, append_cleanup=cleanup)
+                                     project_id=target.project_id, actor_source=source, cleanup=cleanup, append=True)
     except StorageFailure as exc:
         raise HTTPException(503, "图片复制中断，请重新核对原图") from exc
 
