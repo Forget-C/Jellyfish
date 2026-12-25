@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.contracts.asset_prompts import validate_display_overrides
 
 from app.models.studio import AssetQualityLevel, AssetViewAngle
+
+
+ActorViewAngle = AssetViewAngle | Literal["UNKNOWN"]
 
 
 class ActorImageRead(BaseModel):
@@ -15,7 +20,7 @@ class ActorImageRead(BaseModel):
     id: int
     actor_id: str
     quality_level: AssetQualityLevel = AssetQualityLevel.low
-    view_angle: AssetViewAngle = AssetViewAngle.front
+    view_angle: ActorViewAngle = AssetViewAngle.front
     is_view_default: bool = False
     is_primary: bool = False
     file_id: str | None = None
@@ -29,7 +34,7 @@ class ActorImageCreate(BaseModel):
     """创建演员图片槽位，并允许预设该视图的展示变量覆盖。"""
 
     quality_level: AssetQualityLevel = AssetQualityLevel.low
-    view_angle: AssetViewAngle = AssetViewAngle.front
+    view_angle: ActorViewAngle = AssetViewAngle.front
     is_view_default: bool = False
     is_primary: bool = False
     file_id: str | None = None
@@ -52,7 +57,7 @@ class ActorImageUpdate(BaseModel):
     is_view_default: bool = False
     is_primary: bool = False
     quality_level: AssetQualityLevel | None = None
-    view_angle: AssetViewAngle | None = None
+    view_angle: ActorViewAngle | None = None
     file_id: str | None = None
     width: int | None = None
     height: int | None = None

@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from anyio import to_thread
 from fastapi import HTTPException
+
+from app.core.contracts.storage import StorageFailure
+from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
 
 from app.services.studio.asset_access import require_asset_image, require_asset_scope
 from pydantic import ValidationError
@@ -53,6 +57,22 @@ async def list_entity_images_paginated(
     return payload, total
 
 
+async def _checked_file_id(db, kind, project_id, file_id):
+    """归档类型来自扩展名。演员入档还须核对实际文件和可读图片内容。"""
+    item = await require_asset_image(db, project_id, file_id)
+    if kind == "actor":
+        try:
+            data = await db.access.storage.download_file(key=item.storage_key, max_bytes=MAX_IMAGE_BYTES + 1)
+        except StorageFailure as exc:
+            raise HTTPException(409, "档案照不可用，请重新核对") from exc
+        if len(data) > MAX_IMAGE_BYTES:
+            raise HTTPException(413, "档案照不能超过 20 MB")
+        if item.size_bytes is not None and len(data) != item.size_bytes:
+            raise HTTPException(409, "档案照不完整，请重新核对")
+        await to_thread.run_sync(image_format, data, "档案照")
+    return item.id
+
+
 async def create_entity_image(
     db: AsyncSession,
     *,
@@ -69,8 +89,10 @@ async def create_entity_image(
 
     await require_asset_scope(db, parent.project_id, "update")
     parsed = _parse_image_body(spec.image_create_model, body).model_dump()
+    if parsed.get("view_angle") == "UNKNOWN" and parsed.get("is_view_default"):
+        raise HTTPException(422, "角度未定的档案照不能设为视角默认图")
     if parsed.get("file_id") is not None:
-        parsed["file_id"] = (await require_asset_image(db, parent.project_id, parsed["file_id"])).id
+        parsed["file_id"] = await _checked_file_id(db, entity_type_norm, parent.project_id, parsed["file_id"])
     obj = spec.image_model(**{spec.id_field: entity_id, **parsed})
     db.add(obj)
     await db.flush()
@@ -107,11 +129,13 @@ async def update_entity_image(
         raise HTTPException(422, "请选择另一张图片作为视角默认图")
     if body.get("is_view_default") and not body.get("file_id", obj.file_id):
         raise HTTPException(422, "空图片不能设为视角默认图")
+    if body.get("is_view_default") and obj.view_angle == "UNKNOWN":
+        raise HTTPException(422, "角度未定的档案照不能设为视角默认图")
     if body.get("is_view_default"):
         await require_available_file(db, file_id=body.get("file_id", obj.file_id), expected_type="image")
     update_data = _parse_image_body(spec.image_update_model, body).model_dump(exclude_unset=True)
     if update_data.get("file_id") is not None:
-        update_data["file_id"] = (await require_asset_image(db, parent.project_id, update_data["file_id"])).id
+        update_data["file_id"] = await _checked_file_id(db, entity_type_norm, parent.project_id, update_data["file_id"])
     if obj.file_id and "file_id" in update_data and update_data["file_id"] != obj.file_id:
         await require_no_saved_references(db, {"source_kind": normalize_entity_type(entity_type), "source_id": getattr(obj, spec.id_field), "source_image_id": image_id},
                                           label="来源图片")
@@ -213,6 +237,8 @@ async def maintain_view_defaults(db, spec, entity_id, image=None):
     for row in rows:
         if row.file_id in available:
             defaults.setdefault(row.view_angle, row)
+    # 未定档案照可以是主图，但没有可供取用的默认视角。
+    defaults.pop("UNKNOWN", None)
     for row in rows:
         row.is_view_default = defaults.get(row.view_angle) is row
     await db.flush()

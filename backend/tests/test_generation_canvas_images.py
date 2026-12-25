@@ -21,8 +21,8 @@ def image_storage(monkeypatch):
         return storage.StoredFileInfo(key=key, url='unused', size=len(content), content_type=mime, extra=extra)
     async def upload(*, key, data, content_type, extra_args=None):
         objects[key] = (data if isinstance(data, bytes) else data.read(), content_type, extra_args)
-    async def download(*, key):
-        return objects[key][0]
+    async def download(*, key, max_bytes=None):
+        return objects[key][0][:max_bytes]
     async def copy(*, key, target):
         target.write(objects[key][0])
     monkeypatch.setattr(storage, 'copy_file_to', copy)

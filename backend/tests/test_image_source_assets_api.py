@@ -1,5 +1,6 @@
 """通过 HTTP 验证图片来源对象的权限与复制隔离。"""
 import pytest
+from tests.test_project_cover_api import PNG
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -17,8 +18,8 @@ async def client(monkeypatch):
     files = {}
     async def upload(*, key, data, **_):
         files[key] = data if isinstance(data, bytes) else data.read()
-    async def download(*, key):
-        return files[key]
+    async def download(*, key, max_bytes=None):
+        return files[key][:max_bytes]
     async def info(*, key):
         return storage.StoredFileInfo(key=key, url=f"http://test/{key}", size=len(files[key]))
     monkeypatch.setattr(storage, "upload_file", upload)
@@ -149,7 +150,7 @@ async def test_manually_created_asset_keeps_required_style(client, field):
 async def test_import_and_publish_copy_only_images(client, kind, monkeypatch):
     source_kind = "actor" if kind == "character" else kind
     assert (await client.post("/api/v1/studio/projects", json={"id": "p", "name": "项目", "style": "真人都市"})).status_code == 201
-    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", b"source pixels", "image/png")})
+    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", PNG, "image/png")})
     file_id = uploaded.json()["data"]["id"]
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}", json={"id": "source", "name": "来源", "supplementary_info": "不复制的设定"})).status_code == 201
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}/source/images", json={"file_id": file_id, "view_angle": "LEFT"})).status_code == 201
@@ -175,7 +176,7 @@ async def test_import_and_publish_copy_only_images(client, kind, monkeypatch):
             {k: image[k] for k in ("id", "file_id", "view_angle", "is_primary", "is_view_default")}
             for image in images
         ]}
-        for damaged in (b"short", b"broken pixels"):
+        for damaged in (b"short", bytes(len(PNG))):
             async def corrupt(*, key):
                 return damaged
             with monkeypatch.context() as patch:
@@ -193,7 +194,7 @@ async def test_import_and_publish_copy_only_images(client, kind, monkeypatch):
     assert replay.status_code == 201 and replay.json()["data"]["id"] == library["id"]
     library_images = (await client.get(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images")).json()["data"]["items"]
     assert library_images[0]["file_id"] not in {file_id, images[0]["file_id"]}
-    assert (await client.get(f"/api/v1/studio/files/{library_images[0]['file_id']}/download")).content == b"source pixels"
+    assert (await client.get(f"/api/v1/studio/files/{library_images[0]['file_id']}/download")).content == PNG
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images", json={"file_id": images[0]["file_id"], "view_angle": "BACK"})).status_code == 403
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images", json={"file_id": library_images[0]["file_id"], "view_angle": "BACK"})).status_code == 201
     assert (await client.patch(f"/api/v1/studio/entities/{kind}/target", json={"description": "禁止"} if kind == "character" else {"supplementary_info": "禁止"})).status_code == 403
@@ -209,7 +210,7 @@ async def test_import_and_publish_copy_only_images(client, kind, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_image_source_generation_requires_reference_and_keeps_style_temporary(client):
-    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", b"pixels", "image/png")})
+    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", PNG, "image/png")})
     file_id = uploaded.json()["data"]["id"]
     assert (await client.post("/api/v1/studio/entities/actor/image-source", json={"id": "uploaded", "name": "图片演员", "images": [{"file_id": file_id, "view_angle": "FRONT"}]})).status_code == 201
     slot = (await client.post("/api/v1/studio/entities/actor/uploaded/images", json={"view_angle": "LEFT"})).json()["data"]["id"]
@@ -244,7 +245,7 @@ async def test_role_conversion_permissions_and_generation(client):
     assert listed[0]["source_character_id"] == "role"
     assert (await client.patch("/api/v1/studio/entities/actor/converted", json={"name": "不能改"})).status_code == 403
     assert (await client.post("/api/v1/studio/entities/actor/converted/images", json={"view_angle": "FRONT"})).status_code == 201
-    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("actor.png", b"pixels", "image/png")})
+    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("actor.png", PNG, "image/png")})
     file_id = uploaded.json()["data"]["id"]
     image = await client.post("/api/v1/studio/entities/actor/converted/images", json={"file_id": file_id, "view_angle": "FRONT", "is_primary": True})
     path = f"/api/v1/studio/generation-prompts/assets/actor/converted/slots/{image.json()['data']['id']}/render"
@@ -269,7 +270,7 @@ async def test_role_conversion_permissions_and_generation(client):
 @pytest.mark.asyncio
 async def test_copy_failure_rolls_back_and_retry_keeps_identity(client, monkeypatch):
     assert (await client.post("/api/v1/studio/projects", json={"id": "copy-project", "name": "复制项目", "style": "真人都市"})).status_code == 201
-    file_id = (await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", b"pixels", "image/png")})).json()["data"]["id"]
+    file_id = (await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", PNG, "image/png")})).json()["data"]["id"]
     await client.post("/api/v1/studio/entities/actor", json={"id": "source", "name": "来源"})
     await client.post("/api/v1/studio/entities/actor/source/images", json={"file_id": file_id})
     original = storage.upload_file
