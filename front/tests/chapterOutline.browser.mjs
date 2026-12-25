@@ -3,18 +3,19 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding } from './chapter-entry.mjs'
 
 // 接管专项使用独立空库，避免下一场景重复初始化同一个 MySQL 库。
-const scenarios = process.argv.includes('--takeover-only') ? ['有意留白'] : ['有意留白', '关键缺失', '次要', '中断']
+const scenarios = process.argv.includes('--takeover-only') ? ['有意留白'] : ['物主决定胜负', '有意留白', '关键缺失', '次要', '中断']
 for (const scenario of scenarios) await checkOutline(scenario)
 
 async function checkOutline(scenario) {
-  const critical = scenario === '关键缺失'
+  const owner = scenario === '物主决定胜负'
+  const critical = owner || scenario === '关键缺失'
   const interrupted = scenario === '中断'
   const detailed = scenario === '有意留白'
-  const first = detailed ? '陌生人戴着眼镜推门' : critical ? '阿旧遇到林渡' : '陌生人推门'
-  const second = critical ? '他拿走手机，胜负已分' : scenario === '有意留白' ? '来者身份暂不揭晓' : '那把椅子的颜色待查'
+  const first = owner ? '阿旧递出眼镜，林渡接住' : detailed ? '陌生人戴着眼镜推门' : critical ? '阿旧遇到林渡' : '陌生人推门'
+  const second = owner ? '谁是眼镜物主谁获胜' : critical ? '他拿走手机，胜负已分' : scenario === '有意留白' ? '来者身份暂不揭晓' : '那把椅子的颜色待查'
   const raw = first + '。' + second + '。'
   const start = first.length + 1
-  const event = { start: 0, excerpt: first, action: critical ? '遇到' : '推门', nature: '实际发生',
+  const event = { start: 0, excerpt: first, action: owner ? '递出' : critical ? '遇到' : '推门', nature: '实际发生',
     layer: '现实', story_time: '待定', audience: '可见', participants: [] }
   const identities = (critical ? ['阿旧', '林渡'] : ['陌生人']).map(name => ({
     unit: 1, name, excerpt: name, reason: '原文出现', attributes: { kind: 'person' },
@@ -25,14 +26,14 @@ async function checkOutline(scenario) {
     event.participants.push({ identity_id: 0, role: '主体', start: 0, excerpt: '陌生人',
       states: [{ value: '佩戴眼镜', change: 'observed', excerpt: '戴着眼镜', start: 3 }] })
   }
-  const waits = [{ start, excerpt: second, need: critical ? '行动' : '状态',
+  const waits = [{ start, excerpt: second, need: owner ? '关系' : critical ? '行动' : '状态',
     anchor: { start, excerpt: second[0] },
-    ...(critical && { clue: { candidates: [0, 1], reason: '行动者不明', impact: '换人改变结局' } }) }]
+    ...(critical && { clue: { candidates: [0, 1], reason: owner ? '物主不明' : '行动者不明', impact: '换人改变结局' } }) }]
   const items = scenario === '有意留白' ? [{ kind: '关键行动', text: '来者开门', events: [1] },
     { kind: '未决线索', text: '来者是谁？', events: [1] }] : []
   const summary = first + '。'
   const { api, studio, origin, device, browser, cleanup } = await chapterDeliveryRuntime({
-    prefix: 'chapter-outline-', port: 25632, apiPort: 28632,
+    prefix: 'chapter-outline-', port: 25616, apiPort: 28616,
     env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
       CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
@@ -62,7 +63,7 @@ async function checkOutline(scenario) {
       const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
       if (name === '生成大纲' && (critical || interrupted)) {
         assert.equal(result.status, 'failed', JSON.stringify(result))
-        if (critical) assert.match(result.error, /他拿走手机/)
+        if (critical) assert.ok(result.error.includes(second), result.error)
         return
       }
       assert.equal(result.status, 'succeeded', JSON.stringify(result))
