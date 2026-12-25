@@ -20,6 +20,8 @@ export const itemFields = (kind: ScriptItem['kind']): Record<string, string> =>
 
 export function validLocalItem(item: ScriptItem) {
   return typeof item?.id === 'string' && typeof item.text === 'string' && Object.prototype.hasOwnProperty.call(scriptKinds, item.kind)
+    && (item.participant_ids === undefined || (Array.isArray(item.participant_ids)
+      && item.participant_ids.every(id => typeof id === 'string')))
     && (item.attributes === undefined || (!!item.attributes && typeof item.attributes === 'object'
       && !Array.isArray(item.attributes) && Object.entries(item.attributes).every(([key, value]) =>
         Object.prototype.hasOwnProperty.call(itemFields(item.kind), key) && typeof value === 'string')))

@@ -15,12 +15,32 @@ _FIELDS = {
 }
 
 
+class ScriptObject(BaseModel):
+    """剧本内创作的对象不进入故事身份或制作档案。"""
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(pattern=r'\S')
+    name: str = Field(pattern=r'\S')
+    origin: Literal['manual']
+
+
+class ScriptParticipant(BaseModel):
+    """同一身份可在一场内多次独立出现，场内引用只按参与者编号匹配。"""
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(pattern=r'\S')
+    name: str = Field(pattern=r'\S')
+    position: str = ''
+    identity_id: str | None = None
+    object_id: str | None = None
+    role_id: str | None = None
+
+
 class ScriptItem(BaseModel):
     """保留用户输入的空白和换行，只拒绝全空内容。"""
     model_config = ConfigDict(extra='forbid')
     id: str = Field(pattern=r'\S')
     kind: Literal['action', 'dialogue', 'description', 'sound', 'screen_text', 'transition', 'note']
     text: str = Field(pattern=r'\S')
+    participant_ids: Annotated[list[str], Field(default_factory=list)]
     attributes: Annotated[dict[str, str], Field(default_factory=dict)]
 
     @model_validator(mode='after')
@@ -45,6 +65,7 @@ class ScriptScene(BaseModel):
     narrative_form: str = ''
     notes: str = ''
     requirements: str = ''
+    participants: Annotated[list[ScriptParticipant], Field(default_factory=list)]
     items: list[ScriptItem] = Field(min_length=1)
 
 
@@ -53,12 +74,28 @@ class ScriptDraft(BaseModel):
     model_config = ConfigDict(extra='forbid')
     notes: str = ''
     requirements: str = ''
+    objects: Annotated[list[ScriptObject], Field(default_factory=list)]
     scenes: list[ScriptScene] = Field(min_length=1)
 
     @model_validator(mode='after')
     def distinct_ids(self):
         """同一剧本内场次与内容都须可唯一定位。"""
-        ids = [row.id for scene in self.scenes for row in (scene, *scene.items)]
+        ids = [row.id for scene in self.scenes for row in (scene, *scene.items, *scene.participants)]
+        objects = {obj.id for obj in self.objects}
+        if len(objects) != len(self.objects):
+            raise ValueError('剧本对象编号重复')
+        for scene in self.scenes:
+            for member in scene.participants:
+                if member.object_id is not None and (
+                        member.object_id not in objects or member.identity_id is not None or member.role_id is not None):
+                    raise ValueError('剧本新增对象不能关联故事身份或角色')
+                if member.object_id is None and not member.identity_id:
+                    raise ValueError('请关联章节故事身份或剧本新增对象')
+            participants = {person.id for person in scene.participants}
+            for item in scene.items:
+                used = set(item.participant_ids)
+                if not used <= participants or len(used) != len(item.participant_ids):
+                    raise ValueError('内容只能引用本场参与者且不可重复')
         if len(ids) != len(set(ids)):
             raise ValueError('剧本场次或内容编号重复')
         return self

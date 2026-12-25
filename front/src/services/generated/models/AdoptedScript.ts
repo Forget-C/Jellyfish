@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ScriptObject } from './ScriptObject';
 import type { ScriptScene } from './ScriptScene';
 /**
  * 来源与正式原文快照由服务端填入，后续改稿不覆盖。
@@ -9,6 +10,7 @@ import type { ScriptScene } from './ScriptScene';
 export type AdoptedScript = {
     notes?: string;
     requirements?: string;
+    objects?: Array<ScriptObject>;
     scenes: Array<ScriptScene>;
     origin: string;
     source_text: string;

@@ -748,6 +748,8 @@ export type { SceneTaskEvidence } from './models/SceneTaskEvidence';
 export type { SceneUpdate } from './models/SceneUpdate';
 export type { ScriptDraft } from './models/ScriptDraft';
 export type { ScriptItem } from './models/ScriptItem';
+export type { ScriptObject } from './models/ScriptObject';
+export type { ScriptParticipant } from './models/ScriptParticipant';
 export type { ScriptScene } from './models/ScriptScene';
 export type { SelectedRepairIssue } from './models/SelectedRepairIssue';
 export type { SequenceCreate } from './models/SequenceCreate';

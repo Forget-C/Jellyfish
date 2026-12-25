@@ -9,5 +9,6 @@ export type ScriptItem = {
     id: string;
     kind: 'action' | 'dialogue' | 'description' | 'sound' | 'screen_text' | 'transition' | 'note';
     text: string;
+    participant_ids?: Array<string>;
     attributes?: Record<string, string>;
 };

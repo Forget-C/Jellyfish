@@ -2162,6 +2162,11 @@ function ChapterEditor({
         setSaveError(uiText('请至少添加一场，再保存剧本。'))
         return false
       }
+      if (script.objects?.some(row => !row.name.trim()) || script.scenes.some(scene =>
+        scene.participants?.some(row => !row.name.trim() || !(row.identity_id || row.object_id)))) {
+        setSaveError(uiText('请补齐对象名称和参与者的称呼与关联。'))
+        return false
+      }
       if (script.scenes.some(scene => !scene.items.length || scene.items.some(item => !item.text.trim()))) {
         setSaveError(uiText('请补齐或移除空场。每场需要有效内容。'))
         return false
@@ -2597,9 +2602,10 @@ function ChapterEditor({
               try {
                 await navigator.clipboard.writeText([chapterTitle, idea, ideaWork.suggestion, rawText, condensedText,
                   ...explanations.map(note => note.text), ...Object.values(intent),
-                  script?.notes, script?.requirements,
+                  script?.notes, script?.requirements, ...script?.objects?.map(row => row.name) ?? [],
                   ...script?.scenes.flatMap(scene => [scene.heading, scene.source_number, scene.title, scene.location,
                     scene.interior_exterior, scene.time_of_day, scene.story_time, scene.narrative_form, scene.notes, scene.requirements,
+                    ...scene.participants?.flatMap(person => [person.name, person.position]) ?? [],
                     ...scene.items.flatMap(item => [item.text, ...Object.values(item.attributes ?? {})])]) ?? [],
                   outlineDraft?.summary, ...(outlineDraft?.items ?? []).map(item => item.text),
                   ...[...unsubmitted.values(), ...relationDrafts].map(note => note.reason),
@@ -2824,12 +2830,13 @@ function ChapterEditor({
               {uiText("显示分类标记")}
             </Checkbox>}
           </Space>
-          {area === 'script' ? <ChapterScriptEditor draft={script ?? base?.structured_script ?? undefined}
+          {area === 'script' ? <ChapterScriptEditor chapter={base} draft={script ?? base?.structured_script ?? undefined}
             adopted={base?.structured_script} editing={!!script} disabled={!ownership.editable || actionsLoading || !!conflict}
             change={next => { if (canWrite()) {
               setSaveError('')
               const saved = base?.structured_script
               setScript(saved && saved.notes === next.notes && saved.requirements === next.requirements &&
+                JSON.stringify(next.objects ?? []) === JSON.stringify(saved.objects ?? []) &&
                 JSON.stringify(next.scenes) === JSON.stringify(saved.scenes) ? undefined : next)
             } }} hasSource={!!rawText.trim()}
             prepare={() => { setPreparing(!!rawText.trim()); setUnderstanding(!!rawText.trim()); switchPane(rawText.trim() ? 'explanations' : 'body') }} /> : <>

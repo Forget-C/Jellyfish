@@ -610,6 +610,26 @@ def apply_outline_edit(values, chapter=None):
     values['understanding'] = dict(state, outline=result)
 
 
+def check_script_participants(script: dict, understanding: dict):
+    """正式采用前核实本章身份与角色归属，优先使用已调整的阶段。"""
+    reading = understanding.get('identity_reading') or {}
+    people = [*understanding.get('identities', []), *reading.get('identities', [])]
+    groups = understanding.get('story_roles') or {}
+    roles = {
+        person['id']: {role['id'] for role in groups.get(person['id'], person).get('roles', [])
+                       if not role.get('needs_review')}
+        for person in people if not person.get('needs_review')
+    }
+    for scene in script['scenes']:
+        for member in scene.get('participants', []):
+            if member.get('object_id') is not None:
+                continue
+            options = roles.get(member['identity_id'])
+            role = member.get('role_id')
+            if options is None or (role is not None and role not in options):
+                raise HTTPException(422, '参与者身份或适用角色已变化，请重新核对。')
+
+
 async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_project=None):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
     if update.pop('project_id', chapter.project_id) != chapter.project_id:
@@ -730,6 +750,8 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
         return impact
     apply_relation_decisions(update, chapter)
     apply_outline_edit(update, chapter)
+    if script:
+        check_script_participants(script, update.get('understanding', chapter.understanding) or {})
     patch_model(chapter, update)
     # 旧章可能尚无查证摘要。仅重建派生信息不能构成首次改稿。
     if chapter.raw_text != previous.raw_text or chapter.understanding != previous.understanding:

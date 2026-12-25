@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ScriptObject } from './ScriptObject';
 import type { ScriptScene } from './ScriptScene';
 /**
  * 手写稿提交时禁止空场和重复定位标识。
@@ -9,5 +10,6 @@ import type { ScriptScene } from './ScriptScene';
 export type ScriptDraft = {
     notes?: string;
     requirements?: string;
+    objects?: Array<ScriptObject>;
     scenes: Array<ScriptScene>;
 };

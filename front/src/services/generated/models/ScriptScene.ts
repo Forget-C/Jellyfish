@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ScriptItem } from './ScriptItem';
+import type { ScriptParticipant } from './ScriptParticipant';
 /**
  * 稳定场次标识独立于场序。
  */
@@ -18,5 +19,6 @@ export type ScriptScene = {
     narrative_form?: string;
     notes?: string;
     requirements?: string;
+    participants?: Array<ScriptParticipant>;
     items: Array<ScriptItem>;
 };
