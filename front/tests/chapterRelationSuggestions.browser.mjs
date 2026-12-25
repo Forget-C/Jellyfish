@@ -46,6 +46,16 @@ export async function checkRelations({ device, origin, studio, read, chapter }) 
   }
   const [owner, item] = Object.values(project_matches)
   const rows = await suggestions()
+  if (process.argv.includes('--collab-layouts')) {
+    const { reviewLayouts } = await import('./chapterCollaborationLayouts.mjs')
+    const other = counter && await read(studio + project + '/story-identities', {
+      request_id: crypto.randomUUID(), expected_revision: 0,
+      attributes: { display_name: '工程师', identification: '同名外部顾问', kind: 'person' },
+    })
+    await reviewLayouts(device, origin + project, owner, chapter.raw_text, other)
+    assert.deepEqual(await suggestions(), rows)
+    return
+  }
   if (counter) {
     assert.deepEqual((await read(edges + item)).items.map(edge => edge.id), [earlier.id])
     const source = studio + project + '/story-evidence/relation/' + contested.id
