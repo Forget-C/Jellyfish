@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.structured_script.guidance import GuidanceDecision, conversion_guidance, decisions_for
 from app.schemas.structured_script import ContinuityKind
-from app.services.directing.errors import DirectingOutputError
+from app.services.directing.errors import AnalysisBasisChanged, DirectingOutputError
 from app.services.directing.task_budget import BudgetExceeded
 from app.services.structured_script.declared import TableRule, ReuseRule, has_repeated_table
 from app.services.structured_script.mixed import apply_tables
@@ -112,6 +112,7 @@ def _arrange(llm, inputs, rows, *, batched=False, feedback=None):
                          for row in [*events, *relations] if start <= row['start'] < row['end'] <= end]
         if feedback:
             data['feedback'] = feedback
+            llm.budget.analysis['script_correction'] = [start, end]
         from app.services.chapters.identity_reading import reading_agent
         _, _, ask = reading_agent(llm, inputs, 'script-batch', instructions_suffix='\n' + instruction)
         content = ask(data)
@@ -300,25 +301,39 @@ def novel_rows(llm, inputs, rows, progress):
     batches = list(_batches(inputs, rows))
     if len(batches) == 1:
         return _convert(inputs, rows, _arrange(llm, inputs, rows))
+    remaining = [[b[0].line.span[0], b[-1].line.span[1]] for b in batches]
+    verified = []
+    llm.budget.begin_script_batches(remaining, verified)
     result = []
     for batch in batches:
         start, end = batch[0].line.span[0], batch[-1].line.span[1]
         record = dict(start=start, end=end, state='verified')
         progress.append(record)
-        if not any(row.issue == 'unrecognized' for row in batch):
-            result.extend(batch)
-            continue
-        scope = [[start, end]]
-        local = inputs.model_copy(update={'authorized': scope})
-        try:
-            result.extend(_checked_batch(llm, local, batch, record))
-        except BudgetExceeded:
-            raise
-        except DirectingOutputError as error:
-            state = 'no_progress' if '无进展' in str(error) else 'blocked'
-            record.update(state=state, remaining=str(error))
-            result.extend(replace(row, issue=state) if row.issue == 'unrecognized' else row for row in batch)
+        checked = _read_batch(llm, inputs, batch, record)
+        llm.budget.analysis.pop('script_correction', None)
+        result.extend(checked)
+        remaining.remove([start, end])
+        remaining.extend(list(r.line.span) for r in checked if r.issue)
+        parts = [dict(kind=r.kind, excerpt=r.line.evidence.quote, span=list(r.line.span))
+                 for r in checked if not r.issue]
+        verified.append(dict(start=start, end=end, state=record['state'], parts=parts))
     return result
+
+
+def _read_batch(llm, inputs, batch, record):
+    """只隔离本批内容问题，整章依据变化及累计触限必须终止。"""
+    if not any(row.issue == 'unrecognized' for row in batch):
+        return batch
+    scope = [[record['start'], record['end']]]
+    local = inputs.model_copy(update={'authorized': scope})
+    try:
+        return _checked_batch(llm, local, batch, record)
+    except (BudgetExceeded, AnalysisBasisChanged):
+        raise
+    except DirectingOutputError as error:
+        state = 'no_progress' if '无进展' in str(error) else 'blocked'
+        record.update(state=state, remaining=str(error))
+        return [replace(row, issue=state) if row.issue == 'unrecognized' else row for row in batch]
 
 
 def _retry_table(llm, inputs, rows, plan, record, issue):
@@ -382,7 +397,7 @@ def _checked_batch(llm, inputs, rows, record):
         if any(part.boundary or part.event or part.continuity for part in patch.parts) or patch.tables:
             raise DirectingOutputError('不能通过补缺改变场界、引用其他内容或引入新格式')
         result = _convert(inputs, rows, Arrangement(parts=[*prefix, *patch.parts, *suffix]))
-    except BudgetExceeded:
+    except (BudgetExceeded, AnalysisBasisChanged):
         raise
     except DirectingOutputError as error:
         record.update(state='no_progress' if str(error) == issue else 'repair_rejected', remaining=str(error))

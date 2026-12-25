@@ -11,3 +11,7 @@ class DirectingOutputError(ValueError):
         super().__init__(message)
         self.diagnostics = diagnostics
         self.storyboard_structure: dict | None = None
+
+
+class AnalysisBasisChanged(DirectingOutputError):
+    """正式依据失效需终止整次分析，不能按局部输出缺口继续。"""

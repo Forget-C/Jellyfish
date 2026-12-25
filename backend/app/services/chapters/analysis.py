@@ -19,7 +19,7 @@ from app.services.chapters.analysis_scope import automatic_classification, cover
 from app.services.chapters.analysis_segments import read_source
 from app.services.story_facts.source_structure import source_structure
 from app.services.story_facts.source_units import source_units
-from app.services.directing.errors import DirectingOutputError
+from app.services.directing.errors import AnalysisBasisChanged, DirectingOutputError
 
 
 def basis(chapter, previous=None):
@@ -476,7 +476,7 @@ async def verify_analysis_basis(db, task):
     if task.target_type != 'chapter_draft_analysis':
         chapter = await db.get(Chapter, task.target_id)
         if not matches_analysis_basis(chapter, task):
-            raise DirectingOutputError('原文分析依据已变化，请核对后重新提交')
+            raise AnalysisBasisChanged('原文分析依据已变化，请核对后重新提交')
 
 
 def _record_goal(inputs, result):
