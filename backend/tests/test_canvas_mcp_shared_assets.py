@@ -1,6 +1,7 @@
 """Find, preview and select shared asset images through Streamable HTTP."""
 import httpx
 import pytest
+from tests.test_project_cover_api import PNG
 
 from app import dependencies
 from app.models.llm import Model
@@ -85,7 +86,7 @@ async def test_mcp_can_select_published_copy_but_cannot_use_project_original(run
             'file_id': original_ids[0], 'view_angle': 'BACK',
         })
         assert legacy.status_code == 403, legacy.text
-        original = await web.post('/api/v1/studio/files/upload', files={'file': ('back.png', b'back', 'image/png')})
+        original = await web.post('/api/v1/studio/files/upload', files={'file': ('back.png', PNG, 'image/png')})
         back = original.json()['data']['id']
         for parent in (f'{entities}/actor/{shared_id}', role_path):
             response = await web.post(parent + '/images', json={'file_id': back, 'view_angle': 'BACK'})

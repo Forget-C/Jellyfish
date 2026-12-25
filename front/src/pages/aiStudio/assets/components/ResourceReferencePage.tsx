@@ -72,7 +72,7 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
     return () => { active = false }
   }, [uiText, sourceKind, scope, projectId, query, page, retry])
   const rememberNames = (next: Record<string, string>) => { setNames(current => ({ ...current, ...next })); onNames?.(next) }
-  const referenceFrom = (picture: ResourcePicture, sourceKind: ResourceKind, sourceId: string): AssetPromptReference => ({ file_id: picture.file_id!, role, source_kind: sourceKind, source_id: sourceId, source_image_id: picture.id, view_angle: picture.view_angle })
+  const referenceFrom = (picture: ResourcePicture, sourceKind: ResourceKind, sourceId: string): AssetPromptReference => ({ file_id: picture.file_id!, role, source_kind: sourceKind, source_id: sourceId, source_image_id: picture.id, view_angle: picture.view_angle === 'UNKNOWN' ? undefined : picture.view_angle })
   const chooseSource = async (next: LibraryAsset) => {
     if (!explicitPictures && chosen.some(item => item.source_kind === sourceKind && item.source_id === next.id)) return
     const token = ++request.current
@@ -155,7 +155,7 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
                 const next = referenceFrom(row, sourceKind, source.id)
                 setSelected(previous ? selected.map(item => item === previous ? next : item) : [...selected, next])
               }
-              const label = uiText(angleLabels[row.view_angle ?? ''] ?? '图片') + ' #' + row.id
+              const label = uiText(row.view_angle === 'UNKNOWN' ? '角度未定' : angleLabels[row.view_angle ?? ''] ?? '图片') + ' #' + row.id
               return <div className="reference-picture" key={row.id}>
                 <Image src={buildFileDownloadUrl(row.file_id!)} alt={source.name} />
                 <Button aria-pressed={checked} type={checked ? 'primary' : 'default'} onClick={toggle}>{label}</Button>
