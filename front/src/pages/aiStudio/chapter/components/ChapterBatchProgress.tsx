@@ -27,7 +27,7 @@ function Meter({ usage, title }: { usage: BatchUsage; title: string }) {
   </details>
 }
 
-export function ChapterBatchProgress({ projectId }: { projectId: string }) {
+export function ChapterBatchProgress({ projectId, readOnly }: { projectId: string; readOnly?: boolean }) {
   const t = useUiText()
   const [rows, setRows] = useState<BatchChapter[]>([])
   const [error, setError] = useState('')
@@ -48,6 +48,7 @@ export function ChapterBatchProgress({ projectId }: { projectId: string }) {
   }
 
   function controls(group: BatchChapter[], single = false) {
+    if (readOnly) return null
     const pause = group.filter(row => !row.stop && ['queued', 'running'].includes(row.status))
     const resume = group.filter(row => row.stop === 'paused')
     async function act(selected: BatchChapter[], stop: boolean) {
@@ -107,7 +108,7 @@ export function ChapterBatchProgress({ projectId }: { projectId: string }) {
       <strong>{row.questions[0].title} · {row.stop === 'paused' ? t('已暂停') : t(states[row.status])} · {t('正式版本')} #{row.questions[0].history_id}</strong>
       {row.status === 'running' && row.progress !== null && <span> {row.progress}%</span>}
       {row.failure && <p>{t('失败原因')} · {row.failure}</p>}
-      {row.retryable && <Button size="small" disabled={busy} onClick={() => void retry(row.task_id)}>
+      {!readOnly && row.retryable && <Button size="small" disabled={busy} onClick={() => void retry(row.task_id)}>
         {t('只重试失败部分')}
       </Button>}
       {controls([row], true)}
