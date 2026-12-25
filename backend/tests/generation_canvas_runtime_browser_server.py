@@ -157,6 +157,11 @@ class ControlledModel:
                 if 'raw_text' in payload:
                     if payload['raw_text'] != expected:
                         raise ValueError('Unexpected chapter text')
+                elif 'questions' in payload and 'events' in payload:
+                    # 大纲仅收到已采用的判断，以实收的事实原处核对同一章。
+                    sources = [*payload['events'], *payload['relations']]
+                    if not sources or any(not expected.startswith(row['excerpt'], row['start']) for row in sources):
+                        raise ValueError('Unexpected outline sources')
                 elif [row['text'] for row in payload.get('units', [])] != list(filter(None, expected.splitlines())):
                     raise ValueError('Unexpected chapter units')
             if os.getenv('CANVAS_BROWSER_ANALYSIS_TIMEOUT') and len(control['analysis_calls']) == 1:
