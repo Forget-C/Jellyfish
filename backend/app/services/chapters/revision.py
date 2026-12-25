@@ -74,15 +74,28 @@ def relocate(data, before, after):
     broken = set()
     supported = set()
 
+    trimmed = before.startswith(after) and after.endswith(('。', '！', '？', '!', '?'))
+    names = {}
+    for person in (data.get('identity_reading') or {}).get('identities', []):
+        names.setdefault(person['name'], []).append(person['id'])
+
     def reference(row, owner=None):
         from app.services.chapters.reference_support import retain_support
-        item = move(row)
+        # 仅同句直接支持、没有同名歧义的具名提及可在删去后文时只核对前文和本句。
+        # 代词、跨句支持和反证仍核对相邻语境。
+        ids = names.get(row['excerpt'], [])
+        direct = (trimmed and len(ids) == 1 and ids == ([owner] if owner else row.get('targets'))
+                  and after.startswith(row['excerpt'], row['start']) and row.get('evidence') and all(
+                      not c.get('purpose') and c['start'] <= row['start'] and row['end'] <= c['end']
+                      and after.startswith(c['excerpt'], c['start'])
+                      and not re.search(r'[。！？!?；;\r\n]', c['excerpt'][:-1]) for c in row['evidence']))
+        item = dict(row) if direct else move(row)
         # 删除重复提及后，唯一剩下的同名词可能已有独立指代，不能把失效注解移到它上面。
         if (item.get('needs_review') and item['start'] != row['start']
                 and before.count(row['excerpt']) > 1):
             item = dict(row, needs_review=True)
         if row.get('evidence'):
-            item['evidence'] = [move(c) for c in row['evidence']]
+            item['evidence'] = [dict(c) if direct else move(c) for c in row['evidence']]
             # 即使两段内部没变，依据从指代之前移到之后仍需核对。
             for old, new in zip(row['evidence'], item['evidence'], strict=True):
                 if (old['start'] < row['start']) != (new['start'] < item['start']):
