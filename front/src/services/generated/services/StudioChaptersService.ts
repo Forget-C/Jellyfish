@@ -10,14 +10,17 @@ import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead
 import type { ApiResponse_ChapterRecord_ } from '../models/ApiResponse_ChapterRecord_';
 import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_CrossSceneOverview_';
 import type { ApiResponse_dict_ } from '../models/ApiResponse_dict_';
+import type { ApiResponse_dict_str__str__ } from '../models/ApiResponse_dict_str__str__';
 import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAccess_';
 import type { ApiResponse_ExtractionPreview_ } from '../models/ApiResponse_ExtractionPreview_';
 import type { ApiResponse_FactUse_ } from '../models/ApiResponse_FactUse_';
 import type { ApiResponse_IdentityImpact_ } from '../models/ApiResponse_IdentityImpact_';
+import type { ApiResponse_list_BatchChapter__ } from '../models/ApiResponse_list_BatchChapter__';
 import type { ApiResponse_list_ChapterImpact__ } from '../models/ApiResponse_list_ChapterImpact__';
 import type { ApiResponse_list_ChapterRecord__ } from '../models/ApiResponse_list_ChapterRecord__';
+import type { ApiResponse_list_DependentProposal__ } from '../models/ApiResponse_list_DependentProposal__';
 import type { ApiResponse_list_IdentityProposal__ } from '../models/ApiResponse_list_IdentityProposal__';
 import type { ApiResponse_list_ProjectDifference__ } from '../models/ApiResponse_list_ProjectDifference__';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
@@ -35,6 +38,7 @@ import type { ApiResponse_Union_CanvasSaved__NoneType__ } from '../models/ApiRes
 import type { ApiResponse_Union_ChapterRead__NoneType__ } from '../models/ApiResponse_Union_ChapterRead__NoneType__';
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 import type { ApiResponse_Union_str__NoneType__ } from '../models/ApiResponse_Union_str__NoneType__';
+import type { BatchRequest } from '../models/BatchRequest';
 import type { BatchVideoModel } from '../models/BatchVideoModel';
 import type { CandidateRevision } from '../models/CandidateRevision';
 import type { CandidateSave } from '../models/CandidateSave';
@@ -52,6 +56,7 @@ import type { EditorCommand } from '../models/EditorCommand';
 import type { ExplanationSync } from '../models/ExplanationSync';
 import type { ExtractionSelection } from '../models/ExtractionSelection';
 import type { GenerationRequest } from '../models/GenerationRequest';
+import type { IdentityGroup } from '../models/IdentityGroup';
 import type { ObjectBatch } from '../models/ObjectBatch';
 import type { OrganizationRequest } from '../models/OrganizationRequest';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
@@ -352,6 +357,59 @@ export class StudioChaptersService {
         });
     }
     /**
+     * Identity Dependencies
+     * 读取新身份可一并确认的角色与关系。
+     * @returns ApiResponse_list_DependentProposal__ Successful Response
+     * @throws ApiError
+     */
+    public static identityDependencies({
+        chapterId,
+    }: {
+        chapterId: string,
+    }): CancelablePromise<ApiResponse_list_DependentProposal__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/identity-group',
+            path: {
+                'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Create Identity Group
+     * 同一事务中确认所选身份、角色与关系。
+     * @returns ApiResponse_dict_str__str__ Successful Response
+     * @throws ApiError
+     */
+    public static createIdentityGroup({
+        chapterId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        projectId: string,
+        requestBody: IdentityGroup,
+    }): CancelablePromise<ApiResponse_dict_str__str__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/identity-group',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Chapter Project Differences
      * 查阅已保存章节与当前项目资料的差异。
      * @returns ApiResponse_list_ProjectDifference__ Successful Response
@@ -387,6 +445,54 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/api/v1/studio/chapters/project-impacts',
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Start Chapter Batch
+     * 核对范围后一次受理本批任务。
+     * @returns ApiResponse_list_BatchChapter__ Successful Response
+     * @throws ApiError
+     */
+    public static startChapterBatch({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: BatchRequest,
+    }): CancelablePromise<ApiResponse_list_BatchChapter__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/analysis-batches',
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Read Chapter Batches
+     * 重开本人的多章核对进度。
+     * @returns ApiResponse_list_BatchChapter__ Successful Response
+     * @throws ApiError
+     */
+    public static readChapterBatches({
+        projectId,
+    }: {
+        projectId: string,
+    }): CancelablePromise<ApiResponse_list_BatchChapter__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/analysis-batches',
             query: {
                 'project_id': projectId,
             },

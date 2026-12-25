@@ -162,6 +162,18 @@ class ControlledModel:
             if control.get('organization_sources') and 'script_text' in json.loads(messages[1].content):
                 return AIMessage(content=self._respond(messages, **options).content)
             control.setdefault('analysis_calls', []).append(messages[1].content)
+            if os.getenv('CANVAS_BROWSER_BATCH_REVIEW') and json.loads(messages[1].content).get('review_questions'):
+                tools = [msg.content for msg in messages if msg.type == 'tool']
+                if not tools:
+                    return AIMessage(content='', tool_calls=[
+                        dict(id='read-batch', name='identity_clues', args={'queries': [
+                            dict(name='林渡', project=True), dict(name='林渡', project=True, chapter_indices=[97, 98])
+                        ]})
+                    ], response_metadata={'finish_reason': 'tool_calls'})
+                control.setdefault('batch_tools', []).append(tools)
+                reply = json.loads(os.environ['CANVAS_BROWSER_ANALYSIS'])
+                reply['identities'][0]['reason'] = '同名章新判断' if '散场' in messages[1].content else '见面章新判断'
+                return AIMessage(content=json.dumps(reply), response_metadata={'finish_reason': 'stop'})
             revised = {}
             if expected := os.getenv('CANVAS_BROWSER_EXPECT_SOURCE'):
                 # 只对实际收到约定正文或相同顺序的原文单元提供受控判断。
