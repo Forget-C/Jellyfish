@@ -57,7 +57,7 @@ async def submit_actor_image_generation_task(
     "/characters/{character_id}/slots/{slot_id}/tasks",
     response_model=ApiResponse[TaskCreatedRead],
     status_code=status.HTTP_201_CREATED,
-    summary="提交角色图片任务",
+    summary="查回旧角色档案照任务",
 )
 async def submit_character_image_generation_task(
     character_id: str,
@@ -66,7 +66,7 @@ async def submit_character_image_generation_task(
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
     idempotency_key: RequestIdentity = None,
 ) -> ApiResponse[TaskCreatedRead]:
-    """绑定角色图片槽位，统一交由提交器冻结模型与媒体快照。"""
+    """停写后仅允许原发起人凭相同提交标识及参数查回已有任务。有效槽位的新请求返回 409。"""
     return await _submit_asset_slot(
         db,
         target=GenerationTarget(kind=GenerationTargetKind.asset_image_slot, entity_id=character_id, slot_id=str(slot_id), asset_type="character"),
