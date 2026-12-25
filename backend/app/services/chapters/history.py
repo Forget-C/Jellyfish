@@ -75,8 +75,12 @@ async def archive(db, chapter: Chapter, previous: ChapterContent | None = None, 
     snapshot = current.model_dump(mode='json')
     snapshot.update(saved_by=saver, restored_from=restored_from, decided_by=saver if decision else None,
                     initiated_by=list(dict.fromkeys(user for user in initiators if user)))
-    db.add(ChapterHistory(chapter_id=chapter.id, content=snapshot))
+    record = ChapterHistory(chapter_id=chapter.id, content=snapshot)
+    db.add(record)
     await db.flush()
+    if previous is not None:
+        from app.services.chapters.story_citations import maintain_sources
+        await maintain_sources(db, record, chapter.project_id)
 
 
 def _recover_record(row):

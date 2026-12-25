@@ -7,6 +7,7 @@ from uuid import UUID, uuid5
 from fastapi import HTTPException
 from sqlalchemy import or_, select
 
+from app.models.studio_projects import ChapterHistory
 from app.models.story_evidence import StoryChapterSource, StoryPending, StorySourceChange
 from app.models import StoryEvidence, StoryReview, StoryDecision, StoryRelationDecision
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceFact, EvidenceGroup, EvidenceReport, EvidenceWrite, Subject, ReviewReceipt, ReviewWrite, SourceReceipt, SourceWrite
@@ -258,6 +259,11 @@ async def change_source(graph, kind, subject_id, change: SourceWrite) -> SourceR
         raise HTTPException(422, "本项事实未引用该出处")
     if (change.source in fact.withdrawn) == change.withdrawn:
         raise HTTPException(409, "出处状态已变化，请重新查证")
+    if not change.withdrawn:
+        source = await graph.db.get(StoryChapterSource, (graph.project_id, str(change.source.request_id)))
+        if source and source.history_id != await graph.db.scalar(select(ChapterHistory.id).where(
+                ChapterHistory.chapter_id == source.chapter_id).order_by(ChapterHistory.id.desc()).limit(1)):
+            raise HTTPException(409, "原章依据已变化，请从当前章稿重新核实")
     apply_source(fact, change)
     assess_groups(fact)
     receipt = SourceReceipt(**change.model_dump(), kind=kind, subject_id=subject_id,
