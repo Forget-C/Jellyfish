@@ -276,11 +276,28 @@ def _item_evidence(state, name):
         yield dict(name=people[row['source']]['name'], **{k: row[k] for k in fields if k in row})
 
 
+def _outline_hit(state, name):
+    """大纲只提供线索，按当前事件序号追查。不得从未采用的提议中摘取内容。"""
+    outline = check_outline(state)
+    if outline.get('needs_review') or name not in outline['summary']:
+        return None
+    events = []
+    for index, row in enumerate(state.get('events', [])):
+        if row not in outline.get('events', []):
+            continue
+        fact = project_event(state, index, 'action')
+        if fact.status == '可用' and (name in row['excerpt'] or any(name in p.name for p in fact.participants)):
+            events.append(index + 1)
+    return dict(summary=outline['summary'], events=events)
+
+
 async def search_saved(db, project_id, query, *, lock=False):
     """限定章序及本章可读原词，按需查物件依据或候选位置。直达时也须匹配同一线索。"""
     if query.full_text:
         return dict(status='读取受限', reason='超出正式出处的正文需另获授权')
-    if not query.chapter_indices or (query.event and (len(query.chapter_indices) != 1 or query.item_evidence)):
+    single_target = bool(query.chapter_indices and len(query.chapter_indices) == 1)
+    if not query.chapter_indices or (query.event and not single_target) or sum((
+            query.outline, query.item_evidence, bool(query.event))) > 1:
         return dict(status='查询失败')
     stmt = select(Chapter).where(
         Chapter.project_id == project_id, Chapter.index.in_(query.chapter_indices)).order_by(Chapter.index)
@@ -295,6 +312,12 @@ async def search_saved(db, project_id, query, *, lock=False):
             return dict(status='读取受限')
         revision, state = await _saved(db, chapter, lock)
         if state is None:
+            continue
+        if query.outline:
+            if state.get('outline'):
+                available = True
+                if hit := _outline_hit(state, query.name):
+                    items.append(dict(chapter_id=chapter.id, chapter_index=chapter.index, revision=revision, **hit))
             continue
         if query.item_evidence:
             available |= bool(state.get('events') or state.get('relations'))
