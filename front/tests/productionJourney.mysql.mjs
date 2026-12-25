@@ -218,10 +218,10 @@ try {
   const uploadPath = entities + 'actor/' + uploaded.id
   assert.equal((await page.request.patch(uploadPath, { data: { name: '未开放' } })).status(), 403)
   for (const path of [uploadPath, library]) {
-    await send(path, { details_editable: true, supplementary_info: '新资料' }, 'PATCH')
+    await send(path, { details_editable: true, supplementary_info: '新资料', expected_settings: { supplementary_info: (await send(path)).supplementary_info } }, 'PATCH')
     assert.equal((await send(path)).supplementary_info, '新资料')
   }
-  await send(entities + 'actor/' + other.id, { name: '吴凡新名' }, 'PATCH')
+  await send(entities + 'actor/' + other.id, { name: '吴凡新名', expected_settings: { name: other.name } }, 'PATCH')
   assert.equal((await send(entities + 'actor/' + other.id)).name, '吴凡新名')
   const [localImage] = await images(local)
   await send(local + '/images/' + localImage.id, { file_id: replacement }, 'PATCH')

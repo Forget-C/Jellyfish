@@ -70,3 +70,18 @@ def test_create_entity_invalid_entity_type_returns_api_response(client: TestClie
         "data": None,
         "meta": None,
     }
+
+
+def test_actor_updates_compare_only_changed_settings(client: TestClient) -> None:
+    """编辑者基于同一份演员资料独立修改，旧稿不得覆盖已提交的同字段。"""
+    root = "/api/v1/studio/entities/actor"
+    assert client.post(root, json={"id": "draft", "name": "江涛"}).status_code == 201
+    url = root + "/draft"
+    for body in ({"hair": "长发"}, {"hair": "长发", "expected_settings": {"gender": None}}):
+        assert client.patch(url, json=body).status_code == 422
+    change = {"hair": "短发", "expected_settings": {"hair": None}}
+    assert client.patch(url, json=change).status_code == 200
+    assert client.patch(url, json={"name": "张晨", "expected_settings": {"name": "江涛"}}).status_code == 200
+    assert client.patch(url, json={**change, "hair": "长发"}).status_code == 409
+    saved = client.get(url).json()["data"]
+    assert (saved["name"], saved["hair"]) == ("张晨", "短发")

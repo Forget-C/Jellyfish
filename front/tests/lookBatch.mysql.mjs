@@ -144,7 +144,7 @@ try {
   await assignActor(send, role, actor.id)
   await send(role + '/images/' + alternate.source_image_id, { is_primary: true, is_view_default: true }, 'PATCH')
   await editLook(send, target, { requirements: '雾天' })
-  await send(entities + 'actor/' + other.id, { name: '吴凡新名' }, 'PATCH')
+  await send(entities + 'actor/' + other.id, { name: '吴凡新名', expected_settings: { name: other.name } }, 'PATCH')
   await send(entities + 'prop/' + glasses.source_id, { name: '已改名眼镜' }, 'PATCH')
   await send(controls, { media_hold: false })
   await page.reload()

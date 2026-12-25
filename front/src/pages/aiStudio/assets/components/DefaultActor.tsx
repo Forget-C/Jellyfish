@@ -120,7 +120,7 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
     {onManage && actorId && current?.id === actorId && <div>
       {photos === null ? t('档案照不可用，请重新选择图片') : photos && <>
         <Space wrap>
-          {missing && <small>{t('部分档案照不可用')}</small>}
+          {missing && <small>{t('部分档案照不可用，请重新选择图片')}</small>}
           {!missing && !photos.length && <small>{t('暂无档案照，请补充图片')}</small>}
           <Image.PreviewGroup>
             {photos.map(id => <Image key={id} src={buildFileDownloadUrl(id)} alt={name}
