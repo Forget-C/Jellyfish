@@ -47,7 +47,7 @@ async def test_mcp_discovers_available_models_before_creating_a_canvas(runtime, 
 
 
 @pytest_asyncio.fixture
-async def generated_mcp_video(runtime, image_storage, monkeypatch, tmp_path):
+async def generated_mcp_video(runtime, image_storage, monkeypatch, tmp_path, request):
     """Create a video through the same generation tools used by an external client."""
     monkeypatch.setattr(dependencies, 'async_session_maker', runtime.sessions)
 
@@ -72,7 +72,7 @@ async def generated_mcp_video(runtime, image_storage, monkeypatch, tmp_path):
     )
     mp4_bytes = mp4.read_bytes()
     text = 'A red boat on a quiet lake'
-    reference_image = base64.b64encode(b'boat-image').decode()
+    reference_image = base64.b64encode(getattr(request, 'param', b'boat-image')).decode()
     requests = []
 
     def supplier(request):
