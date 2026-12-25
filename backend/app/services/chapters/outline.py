@@ -297,16 +297,26 @@ def check_updated_reception(previous, events, cited):
         return {p['identity_id'] for p in event.get('participants', []) if p.get('identity_id')
                 and role in (p['role'], *p.get('additional_roles', []))}
 
-    mistaken = {person for event in previous.get('events', [])
-                if (event.get('cognition') or {}).get('stance') == '误认'
-                for person in subjects(event, '认知者')}
+    mistaken = {}
+    for old in previous.get('events', []):
+        cognition = old.get('cognition') or {}
+        if cognition.get('stance') != '误认':
+            continue
+        people = subjects(old, '认知者')
+        # 只沿原误认的内容和被谈论对象核对，不能因听者相同强制收录另一件事。
+        topics = {p['excerpt'] for p in old['participants'] if p.get('identity_id') not in people
+                  and p['excerpt'] in cognition['excerpt']}
+        for person in people:
+            mistaken.setdefault((person, old['layer']), set()).update(topics or {cognition['excerpt']})
     if not mistaken:
         return
-    heard = [(event, subjects(event, '听者') & mistaken) for event in events if event.get('reception')]
+    heard = [(event, subjects(event, '听者')) for event in events if event.get('reception')]
     for event in events:
         if not event.get('cognition'):
             continue
-        people = subjects(event, '认知者') & mistaken
+        content = event['cognition']['excerpt']
+        people = {person for person in subjects(event, '认知者')
+                  if any(topic in content for topic in mistaken.get((person, event['layer']), ()))}
         for reception, listeners in heard:
             if people & listeners and related_reception(reception, event, events):
                 if reception not in cited or event not in cited:
