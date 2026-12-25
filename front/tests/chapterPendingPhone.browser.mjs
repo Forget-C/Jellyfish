@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
-import { createChapter } from './chapter-entry.mjs'
+import { createChapter, analyzeChapter } from './chapter-entry.mjs'
 
 import { raw as original, classifications as base, identities, mentions, references as known, events as actions } from './chapter-reference-manuscript.mjs'
 const challenge = process.argv.includes('--challenge')
@@ -62,18 +62,7 @@ try {
   assert.equal((await send(path)).raw_text, raw)
   assert.deepEqual(await calls(), [])
   await button('故事理解').click()
-  const analyze = async name => {
-    if (!await button(name).isVisible()) await button('分析设置').click()
-    const receipt = page.waitForResponse(r => r.url().endsWith('/' + id + '/analysis/tasks'))
-    await button(name).click()
-    const response = await receipt
-    assert.ok(response.ok(), await response.text())
-    const task = (await response.json()).data.task_id
-    await button('取消分析').waitFor({ state: 'hidden' })
-    const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
-    assert.equal(result.status, 'succeeded', JSON.stringify(result))
-    return result.result
-  }
+  const analyze = name => analyzeChapter(page, { id, api, send }, name)
   await analyze('仅内容分类')
   const [first] = await calls()
   assert.equal(first.raw_text, raw)

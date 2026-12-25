@@ -43,3 +43,17 @@ export async function createChapter(page, idea) {
   if (idea) await button('确认创建').click()
   return (await (await created).json()).data.id
 }
+
+export async function analyzeChapter(page, { id, api, send }, name) {
+  const button = name => page.getByRole('button', { name, exact: true })
+  if (!await button(name).isVisible()) await button('分析设置').click()
+  const receipt = page.waitForResponse(r => r.url().endsWith('/' + id + '/analysis/tasks'))
+  await button(name).click()
+  const response = await receipt
+  assert.ok(response.ok(), await response.text())
+  const task = (await response.json()).data.task_id
+  await button('取消分析').waitFor({ state: 'hidden' })
+  const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
+  assert.equal(result.status, 'succeeded', JSON.stringify(result))
+  return result.result
+}
