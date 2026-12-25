@@ -64,13 +64,17 @@ async def test_crud_description_search_and_patch(kind, model, facts, expected):
             assert total == 1 and rows[0]["description"] == payload["description"]
             assert (await db.execute(select(model.description))).scalar_one() == payload["description"]
             first = next(iter(facts))
-            updated = await update_entity(db, entity_type=kind, entity_id="asset", body={first: None})
+            change = {first: None}
+            if kind == "actor":
+                change["expected_settings"] = {first: payload[first]}
+            updated = await update_entity(db, entity_type=kind, entity_id="asset", body=change)
             assert updated[first] is None
             assert updated["supplementary_info"] == "不要文字"
             remaining = next(key for key in facts if key != first)
-            updated = await update_entity(db, entity_type=kind, entity_id="asset", body={
-                remaining: "不适用", "supplementary_info": "",
-            })
+            change = {remaining: "不适用", "supplementary_info": ""}
+            if kind == "actor":
+                change["expected_settings"] = {key: updated[key] for key in change}
+            updated = await update_entity(db, entity_type=kind, entity_id="asset", body=change)
             assert updated["description"] == ""
             assert "description" not in model.__table__.columns
     finally:

@@ -130,6 +130,29 @@ try {
   assert.equal((await send(a)).description, '五十岁')
   assert.equal((await send(file)).usage_count, 1)
   assert.deepEqual(await (await page.request.get(file + '/download')).body(), original)
+  const library = await create('actor', '库江涛', null)
+  const libraryPath = studio + '/entities/actor/' + library.id
+  const openLibrary = async client => {
+    await client.goto(origin + '/assets?tab=actor')
+    await client.getByRole('link', { name: library.name, exact: true }).click()
+    await client.locator('input[value="库江涛"]').waitFor()
+  }
+  const editAge = client => client.getByRole('textbox', { name: '外观年龄' })
+  const saveActor = async (client, expected) => {
+    const reply = client.waitForResponse(r => r.url().endsWith(library.id) && r.request().method() === 'PATCH')
+    await button('保存设定', client).click()
+    assert.equal((await reply).status(), expected)
+  }
+  await openLibrary(page)
+  await openLibrary(peer)
+  await editAge(page).fill('二十五岁')
+  await editAge(peer).fill('三十岁')
+  await saveActor(peer, 200)
+  await saveActor(page, 409)
+  await page.getByRole('alert').filter({ hasText: '三十岁' }).filter({ hasText: '二十五岁' }).waitFor()
+  await button('保留我的修改').click()
+  await saveActor(page, 200)
+  assert.equal((await send(libraryPath)).age_appearance, '二十五岁')
   assert.deepEqual(await Promise.all([send(tasks), send(identities)]), before)
   console.log({ project: id, role: a, file: photo.file_id, actor: second.id })
 } finally {

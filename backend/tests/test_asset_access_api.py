@@ -72,11 +72,14 @@ async def test_asset_and_image_permissions_follow_parent(assets, kind):
         assert (await client.get(url)).status_code == 403
     members.read.add(project)
     assert (await client.get(path + "/" + original)).status_code == 200
-    assert (await client.patch(path + "/" + original, json={"name": "修改"})).status_code == 403
+    change = {"name": "修改"}
+    if kind in {"actor", "character"}:
+        change["expected_settings"] = {"name": body["name"]}
+    assert (await client.patch(path + "/" + original, json=change)).status_code == 403
     assert (await client.post(path + "/" + original + "/images", json={})).status_code == 403
     assert (await client.delete(path + "/" + original)).status_code == 403
     members.operate.add(project)
-    assert (await client.patch(path + "/" + original, json={"name": "修改"})).status_code == 200
+    assert (await client.patch(path + "/" + original, json=change)).status_code == 200
     members.tenant = uuid4().hex
     assert (await client.get(path + "/" + original)).status_code == 404
 

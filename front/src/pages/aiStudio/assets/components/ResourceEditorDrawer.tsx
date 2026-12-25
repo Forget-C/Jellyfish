@@ -292,12 +292,12 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
     setConflicts(previous => Object.fromEntries(Object.entries(previous).filter(([field]) => field !== key)))
   }
   const activeDraft = useRef('')
-  const clearDraft = () => {
+  const clearDraft = useCallback(() => {
     if (!activeDraft.current) return
     try { removeWorkDraft(activeDraft.current) }
     catch { void message.warning(uiText('无法清理本机草稿')) }
     activeDraft.current = ''
-  }
+  }, [uiText])
   useEffect(() => {
     if (!open || !baseline || !draftScope || loadFailed) return
     if (!dirty) { clearDraft(); return }
@@ -308,7 +308,7 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
     try {
       writeWorkDraft(activeDraft.current, { ...diff, actorId: creatingWithActor ? draftActor : null, opening: openingUnsaved, updated: Date.now() })
     } catch { void message.warning(uiText('无法暂存到本机，请及时保存')) }
-  }, [open, baseline, comparison, conflicts, serialized, draftScope, loadFailed, dirty, creatingWithActor, draftActor, openingUnsaved, uiText])
+  }, [open, baseline, comparison, conflicts, clearDraft, serialized, draftScope, loadFailed, dirty, creatingWithActor, draftActor, openingUnsaved, uiText])
 
   const recover = async (entry: PersonDraft) => {
     if (busy || lock.current || dirty) return
@@ -1048,7 +1048,8 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
       const { data } = await StudioEntitiesApi.get('character', resource.id)
       if (epoch !== loadEpoch.current) return
       if (!data || data.project_id !== resource.project_id || savedResource.current?.id !== resource.id) throw new Error()
-      if (dirty && !draftScope || draftScope && await personDraftScope(kind, resource.project_id ?? undefined, resource.id) !== draftScope) throw new Error()
+      if (dirty && !draftScope) throw new Error()
+      if (draftScope && await personDraftScope(kind, resource.project_id ?? undefined, resource.id) !== draftScope) throw new Error()
       if (epoch !== loadEpoch.current) return
       reconcile(data as Resource, pending())
       setCastUnavailable(false)
@@ -1159,8 +1160,8 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
         const current = personSettings(resource)[key as keyof Fields]
         const mine = (payload as Fields)[key as keyof Fields]
         return <Alert key={key} type="warning" showIcon message={uiText(label)}
-          description={<><div>{uiText('最新资料')}　{String(current ?? '') || uiText('空')}</div>
-            <div>{uiText('我的修改')}　{String(mine ?? '') || uiText('空')}</div></>}
+          description={<><div>{uiText('最新资料')} {String(current ?? '') || uiText('空')}</div>
+            <div>{uiText('我的修改')} {String(mine ?? '') || uiText('空')}</div></>}
           action={<Space wrap>
             <Button onClick={() => decide(key, true)}>{uiText('采用最新资料')}</Button>
             <Button onClick={() => decide(key, false)}>{uiText('保留我的修改')}</Button>
