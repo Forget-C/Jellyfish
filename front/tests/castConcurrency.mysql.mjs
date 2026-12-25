@@ -40,7 +40,7 @@ try {
   await button(page, '保存设定').click()
   assert.equal((await saved).status(), 201)
   const b = (await (await saved).json()).data
-  await page.goto(url + "?tab=actors")
+  await page.goto(url + '?tab=actors')
   await button(page, b.name).click()
   const chooser = page.waitForEvent('filechooser')
   await button(page, '上传档案照').click()
@@ -99,6 +99,8 @@ try {
     await button(tab, '保存设定').click()
     assert.equal((await result).status(), 200)
   }
+  assert.deepEqual((await read(actor(b) + '/removal')).roles, ['林渡'])
+  assert.deepEqual((await read(actor(a) + '/removal')).roles, [])
   await save(page, role)
   await open(page, b.name)
   await choose(page, b.name, '解除选角')

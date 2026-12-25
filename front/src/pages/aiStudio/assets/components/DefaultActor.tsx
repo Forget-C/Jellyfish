@@ -21,7 +21,7 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
   const [importing, setImporting] = useState(false)
   const [missing, setMissing] = useState(false)
   const [photos, setPhotos] = useState<string[] | null>()
-  const [current, setCurrent] = useState<Actor>()
+  const [current, setCurrent] = useState<Actor & { failed?: boolean }>()
   const [open, setOpen] = useState(false)
   const [choice, setChoice] = useState<Actor | null>(null)
   const [expected, setExpected] = useState(actorId)
@@ -49,7 +49,7 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
         if (active) setPhotos(rows.flatMap(row => row.file_id ? [row.file_id] : []))
       }).catch(() => { if (active) setPhotos(null) })
     }).catch(() => {
-      if (active) setCurrent({ id: actorId, name: t('加载失败') })
+      if (active) setCurrent({ id: actorId, name: t('加载失败'), failed: true })
     })
     return () => { active = false; request.cancel() }
   }, [actorId, projectId, onManage, t])
@@ -69,7 +69,10 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
     }).finally(() => { if (!request.isCancelled) setLoading(false) })
     return () => request.cancel()
   }, [projectId, open, query, page])
+  // 冲突后先拿到当前人选的姓名，才能让用户确认覆盖。
+  const awaitingReview = conflict && expected !== null && (current?.id !== expected || current.failed)
   const save = async () => {
+    if (awaitingReview) return
     setSaving(true)
     try {
       const id = choice?.id ?? null
@@ -136,7 +139,7 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
     <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
       okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? conflict ? t('核对后保存') : t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
-      okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading }}>
+      okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading || awaitingReview }}>
       <Space direction="vertical" className="w-full">
         {onRecord && <div>{t('记录后保留当时的演员信息，不会更改默认选角。')}</div>}
         {characterId && <Button disabled={saving} onClick={() => { setOpen(false); setImporting(true) }}>{t('从资产库导入演员')}</Button>}
