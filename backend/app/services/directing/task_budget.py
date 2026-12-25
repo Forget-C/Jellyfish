@@ -608,7 +608,7 @@ class BudgetedModel:
                 self._verify()
             else:
                 self.tool()
-            result = dict(results=[lookup(query) for query in queries])
+            result = dict(results=lookup(queries))
             digest = sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
             if saved:
                 self.budget.replay_searches.remove(saved)

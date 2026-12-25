@@ -5,7 +5,8 @@ const last = process.argv.includes('--last-slot')
 const race = last || process.argv.includes('--race')
 const restricted = process.argv.includes('--restricted-batch')
 const publishBatch = restricted || process.argv.includes('--publish-batch')
-const takeover = process.argv.includes('--takeover-batch')
+const replay = process.argv.includes('--replay')
+const takeover = replay || process.argv.includes('--takeover-batch')
 const retryBatch = process.argv.includes('--retry-batch')
 const pauseBatch = process.argv.includes('--pause-batch')
 const recheck = process.argv.includes('--recheck')
@@ -22,7 +23,7 @@ const identities = names.map((name, i) => ({
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
 const layouts = process.argv.includes('--collab-layouts')
-const port = restricted ? 35857 : layouts ? 36261 : race ? 35856 : publishBatch ? 35849 : takeover ? 35848 : retryBatch ? 35847
+const port = restricted ? 35857 : replay ? 35854 : layouts ? 36261 : race ? 35856 : publishBatch ? 35849 : takeover ? 35848 : retryBatch ? 35847
   : pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815
 const { api, studio, origin, browser, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-recommend-', port, apiPort: port + 3000,
@@ -124,6 +125,10 @@ async function verifyBatchTakeover({
   await previewChoice(next)
   assert.equal(await doubt(next).inputValue(), '新决定')
 
+  if (replay) {
+    const { replayBatch } = await import('./chapterReceiptReplay.mjs')
+    await replayBatch({ device, endpoint, first, held, controls, adjust })
+  }
   // 另一批的结果在旧章删除后才返回，同名、同章序的新稿不能继承旧关联。
   await adjust({ report_mode: 'hold-batch-result' })
   const [late] = await read(endpoint, { request_id: crypto.randomUUID(), questions: held.questions })
