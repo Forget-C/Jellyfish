@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.dependencies import get_db
 from app.main import app
+from app.models.studio_asset_images import CharacterImage
 from tests.chapter_save import save_chapter
 from tests.services.test_task_mysql import isolated_database_url
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
@@ -1363,8 +1364,23 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                 upload = await client.post('files/upload', files={'file': (name, name.encode(), 'image/png')},
                                            data={'project_id': project, 'usage_kind': 'generation_upload'})
                 files.append(upload.raise_for_status().json()['data']['id'])
-            slot = await client.post(images, json={'file_id': files[0], 'view_angle': 'FRONT', 'is_primary': True})
-            image = images + '/' + str(slot.raise_for_status().json()['data']['id'])
+            # 历史相册只读。用夹具模拟旧数据及外部变更，画布仍走公开接口。
+            async def legacy_portrait(character_id, file_id):
+                async with sessions.begin() as db:
+                    member = CharacterImage(character_id=character_id, file_id=file_id, view_angle='FRONT',
+                                            is_primary=True, is_view_default=True)
+                    db.add(member)
+                return member.id
+
+            member_id = await legacy_portrait(role, files[0])
+
+            async def replace_legacy(file_id):
+                async with sessions.begin() as db:
+                    member = await db.get(CharacterImage, member_id, with_for_update=True)
+                    member.file_id = file_id
+
+            assert (await client.post(images, json={'file_id': files[1]})).status_code == 409
+            assert (await client.patch(f'{images}/{member_id}', json={'file_id': files[1]})).status_code == 409
             target = next(row['candidate']['id'] for row in review['items']
                           if row['scene_id'] == 'b' and row['candidate']['kind'] == 'character')
             # 未采用成员与新组一起保存造型，另一窗口读取不到只包含身份的中间结果。
@@ -1413,8 +1429,7 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             removed = uuid4().hex
             (await client.post('entities/character', json={
                 'id': removed, 'project_id': project, 'name': '待删除参考'})).raise_for_status()
-            (await client.post(f'entities/character/{removed}/images', json={
-                'file_id': files[0], 'view_angle': 'FRONT', 'is_primary': True})).raise_for_status()
+            await legacy_portrait(removed, files[0])
             joint['decisions'][target]['asset_id'] = removed
             deletion_review = (await client.get(f'entities/character/{removed}/removal')).json()['data']['review']
             (await client.delete(f'entities/character/{removed}', params={'review': deletion_review})).raise_for_status()
@@ -1422,12 +1437,11 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert await read() == result
             joint['decisions'][target]['asset_id'] = role
 
-            (await client.patch(image, json={'file_id': files[1]})).raise_for_status()
+            await replace_legacy(files[1])
             assert (await submit()).status_code == 409
             assert await read() == result
             joint['decisions'][target]['image_file_id'] = files[1]
-            replaced, concurrent = await asyncio.gather(client.patch(image, json={'file_id': files[0]}), submit())
-            replaced.raise_for_status()
+            _, concurrent = await asyncio.gather(replace_legacy(files[0]), submit())
             assert concurrent.status_code in (200, 409)
             if concurrent.status_code == 409:
                 assert await read() == result
@@ -1566,8 +1580,7 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             costume = uuid4().hex
             (await client.post('entities/character', json={
                 'id': costume, 'project_id': project, 'name': '待删造型'})).raise_for_status()
-            (await client.post(f'entities/character/{costume}/images', json={
-                'file_id': files[1], 'view_angle': 'FRONT', 'is_primary': True})).raise_for_status()
+            await legacy_portrait(costume, files[1])
             changes = {first: {**reference, 'asset_id': costume, 'image_file_id': files[1], 'name': '新造型'}}
             deletion_review = (await client.get(f'entities/character/{costume}/removal')).json()['data']['review']
             saved, deleted, during = await asyncio.gather(resolve(confirmed['revision'], changes),
@@ -1597,7 +1610,7 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             key = young['candidate']['id']
             older_id = older['candidate']['id']
             assert key != older_id and young['story_id'] == older['story_id']
-            (await client.patch(image, json={'file_id': files[0]})).raise_for_status()
+            await replace_legacy(files[0])
             (await stage(new, start['revision'], initial_task, description='少年的衣着', reference_changed=True,
                          asset_id=role, image_file_id=files[0])).raise_for_status()
             start = await read()
@@ -1613,10 +1626,9 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             task_id = accepted.raise_for_status().json()['data']['task_id']
             await worker.tick()
             assert await asyncio.to_thread(started.wait, 5)
-            changed, rejected = await asyncio.gather(
-                client.patch(image, json={'file_id': files[1]}),
+            _, rejected = await asyncio.gather(
+                replace_legacy(files[1]),
                 stage(new, start['revision'], initial_task, description='重提期间的旧输入'))
-            changed.raise_for_status()
             assert rejected.status_code == 409
             release.set()
             for _ in range(100):

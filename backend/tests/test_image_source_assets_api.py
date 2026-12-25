@@ -196,6 +196,15 @@ async def test_import_and_publish_copy_only_images(client_db, kind, monkeypatch)
         images = (await client.get(f"/api/v1/studio/entities/{kind}/target/images")).json()["data"]["items"]
         assert len(images) == 1 and images[0]["file_id"] != file_id
     assert images[0]["view_angle"] == "LEFT" and images[0]["is_view_default"] and images[0]["is_primary"]
+    if kind in {"actor", "character"}:
+        target = f"/api/v1/studio/entities/{kind}/target"
+        old_name = (await client.get(target)).json()["data"]["name"]
+        rename = {"name": "新项目名", "expected_settings": {"name": old_name}}
+        assert (await client.patch(target, json={"name": "缺少原值"})).status_code == 422
+        assert (await client.patch(target, json=rename)).status_code == 200
+        assert (await client.patch(target, json=rename)).status_code == 409
+        assert (await client.patch(target, json={"style": "国漫", "expected_settings": {"style": None}})).status_code == 403
+        assert (await client.get(target)).json()["data"]["name"] == "新项目名"
     publish = f"/api/v1/studio/entities/{kind}/target/publish-to-library"
     reviewed = {}
     if kind == "character":

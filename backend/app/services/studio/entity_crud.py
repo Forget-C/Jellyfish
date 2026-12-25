@@ -329,6 +329,8 @@ async def update_entity(
 
     await require_asset_scope(db, obj.project_id, "update")
     update_data = spec.update_model.model_validate(body).model_dump(exclude_unset=True)
+    # 原值只用于并发核对，不计入图片来源对象的可编辑字段。
+    expected = update_data.pop("expected_settings", {}) if person else {}
     opening = update_data.pop("details_editable", None)
     can_open = bool(getattr(obj, "source_character_id", None)) or obj.origin == "upload"
     if opening is not None and (opening is not True or not can_open):
@@ -345,7 +347,6 @@ async def update_entity(
         raise HTTPException(422, "设定创建对象需要保留风格")
     if person:
         # 与写入共用行锁。参考和开放详情各有独立确认，不纳入文字比较。
-        expected = update_data.pop("expected_settings", {})
         keys = update_data.keys() - {"references", "view_count", "prompt_template_id"}
         if expected.keys() != keys:
             raise HTTPException(422, "请逐项提供本次修改设定的原值")
