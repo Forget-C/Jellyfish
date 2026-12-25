@@ -3,12 +3,14 @@ import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await storyRuntime({
-  prefix: 'jellyfish-default-actor-', port: 15103, apiPort: 18103,
+process.env.S05A_NO_GENERATION = '1'
+const { api, studio, origin, device, cleanup } = await storyRuntime({
+  prefix: 's05a1_t10-', port: 28110, apiPort: 29110, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
-  const { send } = storyboardRequests(page)
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
   const project = async () => (await send(studio + '/projects', {
     id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
   })).id
@@ -16,10 +18,10 @@ try {
   const entities = studio + '/entities/'
   const create = (kind, name, project_id = id) => send(entities + kind, {
     id: crypto.randomUUID(), name, project_id,
-    ...(kind === 'character' ? { description: name + '短发' } : {}),
+    ...(kind === 'character' ? { description: '二十二岁' } : { age_appearance: '二十八岁' }),
   })
   const a = await create('actor', '江涛')
-  const first = await create('character', '林渡')
+  const first = await create('character', '青年林渡')
   const second = await create('character', '林海')
   const role = r => entities + 'character/' + r.id
   const cast = (r, actor_id) => assignActor(send, role(r), actor_id)
@@ -28,7 +30,7 @@ try {
     await cast(r, a.id)
     const saved = await send(role(r))
     assert.equal(saved.default_actor_id, a.id)
-    assert.equal(saved.description, r.name + '短发')
+    assert.equal(saved.description, '二十二岁')
   }
   const actor = r => entities + 'actor/' + r.id
   const other = await create('actor', '江涛', await project())
@@ -40,17 +42,35 @@ try {
     assert.equal((await send(role(first))).default_actor_id, a.id)
   }
   await assert.rejects(send(actor(a), undefined, 'DELETE'), /^AssertionError.*409/)
-  const b = await create('actor', '吴凡')
+  const b = await create('actor', '张晨')
   const chapter = await send(studio + '/chapters', {
     id: crypto.randomUUID(), project_id: id, index: 0, title: '归航', raw_text: '林渡回来了。',
   })
+  const endpoint = role(first) + '/default-actor'
+  const reject = async (data, statuses) => {
+    const response = await page.request.put(endpoint, { data })
+    assert.ok(statuses.includes(response.status()), await response.text())
+  }
+  await reject({ actor_id: b.id }, [422])
+  await reject({ actor_id: b.id, expected_actor_id: null }, [409])
+  await send(controls, { subject: ['default', 'member'], denied_projects: [id] })
+  await reject({ actor_id: b.id, expected_actor_id: a.id }, [403, 404])
+  await send(controls, { subject: ['default', 'admin'] })
+  assert.equal((await send(role(first))).default_actor_id, a.id)
+  await page.setContent('<body style="background:coral">Jiang 28</body>')
+  const buffer = await page.screenshot({ clip: { x: 0, y: 0, width: 150, height: 100 } })
   const upload = await page.request.post(studio + '/files/upload', {
-    multipart: { file: { name: 'portrait.png', mimeType: 'image/png', buffer: await page.screenshot() } },
+    multipart: { project_id: id, file: { name: 'portrait.png', mimeType: 'image/png', buffer } },
   })
   assert.ok(upload.ok())
-  await send(role(first) + '/images', { file_id: (await upload.json()).data.id, view_angle: 'FRONT' })
-  const unaffected = () => Promise.all([actor(a), actor(b), role(second), role(first) + '/images',
-    studio + '/chapters/' + chapter.id].map(url => send(url)))
+  const file_id = (await upload.json()).data.id
+  const file = studio + '/files/' + file_id
+  await send(actor(a) + '/images', { file_id, view_angle: 'FRONT' })
+  const usages = (await send(file)).usages
+  assert.ok(usages.length)
+  const unaffected = () => Promise.all([actor(a), actor(b), role(second), actor(a) + '/images',
+    studio + '/chapters/' + chapter.id, studio + '/projects/' + id + '/story-identities',
+    api + '/api/v1/film/tasks', role(first) + '/looks'].map(url => send(url)))
   const before = await unaffected()
   const button = name => page.getByRole('button', { name, exact: true })
   const open = async current => {
@@ -63,10 +83,15 @@ try {
     await page.getByRole('radio', { name: next, exact: true }).check()
   }
   const save = async expected => {
+    await page.getByText('请选择有效的本项目演员', { exact: true }).waitFor({ state: 'hidden', timeout: 3000 })
     const response = page.waitForResponse(r => r.url().endsWith('/default-actor') && r.request().method() === 'PUT')
-    await button('保存选角').click()
+    await button('保存选角').click({ timeout: 4000 })
     assert.ok((await response).ok())
-    assert.equal((await send(role(first))).default_actor_id, expected)
+    const saved = await send(role(first))
+    assert.equal(saved.default_actor_id, expected)
+    assert.equal(saved.description, '二十二岁')
+    assert.deepEqual(saved.references, [])
+    assert.equal((await send(actor(a))).age_appearance, '二十八岁')
     await page.goto('about:blank')
   }
   const writes = []
@@ -90,14 +115,81 @@ try {
   await save(b.id)
   await open(b.name)
   await choose(b.name, '解除选角')
+  await page.getByText('保存后将解除选角，演员和照片仍会保留。', { exact: true }).waitFor({ timeout: 3000 })
   await save(null)
   await open('未选角')
   assert.deepEqual(await unaffected(), before)
+  await reject({ actor_id: a.id }, [422])
+  assert.equal((await send(role(first))).default_actor_id, null)
   await choose('未选角', a.name)
   await save(a.id)
   await open(a.name)
+  assert.deepEqual(await unaffected(), before)
+  assert.deepEqual((await send(file)).usages, usages)
+  assert.deepEqual(await (await page.request.get(file + '/download')).body(), buffer)
   assert.deepEqual(writes, Array(4).fill(new URL(role(first) + '/default-actor').pathname))
-  await send(studio + '/projects/' + id, undefined, 'DELETE')
+  // 未选角的第三个角色可临时借图、独立试妆。单独导入演员也不建立出演关系。
+  const third = await create('character', '林舟')
+  const checkUncast = async () => {
+    const saved = await send(role(third))
+    assert.equal(saved.default_actor_id, null)
+    assert.deepEqual(saved.references, [])
+    assert.equal((await send(role(first))).default_actor_id, a.id)
+    assert.equal((await send(role(second))).default_actor_id, a.id)
+  }
+  await page.goto('about:blank')
+  await page.setContent('<body style="background:cyan">Library</body>')
+  const portrait = {
+    name: 'library.png', mimeType: 'image/png',
+    buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 180, height: 100 } }),
+  }
+  const uploaded = await page.request.post(studio + '/files/upload', { multipart: { file: portrait } })
+  assert.ok(uploaded.ok(), await uploaded.text())
+  const photo = await send(actor(library) + '/images', { file_id: (await uploaded.json()).data.id, view_angle: 'FRONT' })
+  const original = studio + '/files/' + photo.file_id
+  const uses = (await send(original)).usages
+  const openThird = async () => {
+    await page.goto(origin + '/projects/' + id + '?tab=roles')
+    await button(third.name).click()
+    await button('默认演员 · 未选角').waitFor()
+  }
+  await openThird()
+  await button('生成图片').click()
+  await button('添加参考图片').click()
+  await page.getByRole('menuitem', { name: '选择参考主体' }).click()
+  await button('选择参考资源 江涛').click()
+  await button('查看已选').click()
+  await button('应用参考').click()
+  await page.locator('.asset-reference-item img[src*="' + photo.file_id + '"]').waitFor()
+  await button('取消').click()
+  await checkUncast()
+  assert.deepEqual((await send(original)).usages, uses)
+  await openThird()
+  await button('定妆照').click()
+  await button('新建定妆照').click()
+  await page.getByRole('textbox', { name: '套名' }).fill('晚宴')
+  await page.getByLabel('上传图片', { exact: true }).setInputFiles(portrait)
+  await page.getByText('待上传', { exact: true }).waitFor()
+  const confirmed = page.waitForResponse(r => r.url().endsWith('/looks') && r.request().method() === 'POST')
+  await button('保存定妆照').click()
+  assert.ok((await confirmed).ok())
+  await checkUncast()
+  await page.goto(origin + '/projects/' + id + '?tab=actors')
+  await button('新建').first().click()
+  await page.getByRole('button', { name: /^从资产库导入/ }).click()
+  const form = page.getByRole('dialog', { name: '从资产库导入', exact: true })
+  await form.getByRole('button', { name: '选择江涛', exact: true }).click()
+  await form.getByRole('textbox', { name: '名称', exact: true }).fill('江涛副本')
+  await form.getByRole('button', { name: '导入', exact: true }).click()
+  await form.waitFor({ state: 'hidden' })
+  await button('江涛副本').waitFor()
+  await openThird()
+  await checkUncast()
+  assert.deepEqual((await send(role(third) + '/looks')).map(look => look.name), ['晚宴'])
+  assert.deepEqual(await (await page.request.get(original + '/download')).body(), portrait.buffer)
+  assert.equal(writes.filter(path => path.endsWith('/default-actor')).length, 4)
+  assert.deepEqual(await unaffected(), before)
+  await assert.rejects(send(studio + '/projects/' + id, undefined, 'DELETE'), /409 .*请先处理项目角色的定妆照/)
   console.log({ first: first.id, second: second.id, actor: a.id })
 } finally {
   await cleanup()

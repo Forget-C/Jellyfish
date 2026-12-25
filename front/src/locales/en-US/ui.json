@@ -92,6 +92,7 @@
   "当前范围内已存在同名对象": "This name is already in use here",
   "保存选角": "Save casting",
   "解除选角": "Remove casting",
+  "保存后将解除选角，演员和照片仍会保留。": "Saving removes the casting. The actor and photos will remain.",
   "从资产库导入演员": "Import an actor from the library",
   "导入并指定": "Import and assign",
   "重试指定": "Retry assignment",
