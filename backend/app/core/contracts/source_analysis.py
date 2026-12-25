@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from app.core.contracts.directing.workspace import SourceSpan
-from app.schemas.structured_script import ScriptScene, ScriptGuidance
+from app.schemas.structured_script import ScriptLink, ScriptScene, ScriptGuidance
 from app.schemas.source_explanations import SourceClassification, SourceMarker, SourceUse
 
 
@@ -65,15 +65,32 @@ class RewriteScene(BaseModel, extra='forbid'):
     scene: ScriptScene
 
 
+class ScriptInsertion(BaseModel, extra='forbid'):
+    """补入是新项。场内位置由前一项的稳定标识确定，空值表示场首。"""
+    target: str = Field(pattern=r'\S')
+    scene_id: str = Field(pattern=r'\S')
+    position: int = Field(ge=1, strict=True)
+    after: str | None = Field(None, pattern=r'\S')
+    kind: Literal['action', 'dialogue', 'description', 'sound', 'screen_text', 'transition', 'note']
+
+
 class ScriptRewrite(BaseModel, extra='forbid'):
     """仅发送可重做的项和另行批准的相邻场。"""
-    targets: list[RewriteScene] = Field(min_length=1)
+    selection: SourceSpan | None = None
+    sources: list[ScriptLink] = Field(default_factory=list)
+    insertion: ScriptInsertion | None = None
+    targets: list[RewriteScene]
     neighbors: list[RewriteScene] = Field(default_factory=list)
     guidance: list[ScriptGuidance] = Field(default_factory=list)
 
     @model_validator(mode='after')
     def check_selection(self):
         """拒绝歧义标识、越区语境及不属于本次范围的建议。"""
+        if self.insertion:
+            self.check_insertion()
+            return self
+        if not self.targets:
+            raise ValueError('请选择剧本重做目标')
         scenes = [*self.targets, *self.neighbors]
         item_ids = [item.id for row in scenes for item in row.scene.items]
         positions = {row.position for row in self.targets}
@@ -83,9 +100,30 @@ class ScriptRewrite(BaseModel, extra='forbid'):
             raise ValueError('请核对剧本重做范围与相邻场次')
         allowed = {'chapter': {None}, 'scene': {row.scene.id for row in self.targets},
                    'item': {item.id for row in self.targets for item in row.scene.items}}
+        if self.selection or self.sources:
+            self.check_sources(allowed['item'])
         if any(note.target not in allowed.get(note.scope, set()) for note in self.guidance):
             raise ValueError('建议不属于重做范围')
         return self
+
+    def check_insertion(self):
+        """未映射选段只能新建一项，不可附带重写其他内容。"""
+        span, insert = self.selection, self.insertion
+        if (self.targets or self.neighbors or not span or len(self.sources) != 1
+                or any(note.scope != 'chapter' for note in self.guidance)):
+            raise ValueError('请单独指定补入位置')
+        link = self.sources[0]
+        if (insert.target in (insert.after, insert.scene_id) or link.target != insert.target
+                or link.field != insert.kind or link.start != span.start or link.end != span.end):
+            raise ValueError('请核对补入出处与位置')
+
+    def check_sources(self, targets: set[str]):
+        """每个授权目标必须至少有一处选段内的引用，其余出处只随对应目标送核。"""
+        span = self.selection
+        if not span or not self.sources or any(link.target not in targets for link in self.sources):
+            raise ValueError('请核对原文重转范围')
+        if {link.target for link in self.sources if link.start < span.end and span.start < link.end} != targets:
+            raise ValueError('所选剧本内容未引用该选段')
 
 
 class AnalysisInput(BaseModel):

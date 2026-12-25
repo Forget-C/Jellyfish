@@ -349,6 +349,9 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
         if body.basis_version != ChapterRead.model_validate(chapter).basis_version:
             raise HTTPException(409, '请重新核对章节与剧本范围')
         inputs.script_basis = body.basis_version
+        if body.rewrite.selection:
+            from app.services.structured_script.rewrite import verify_sources
+            verify_sources(body.rewrite, chapter.raw_text)
         inputs.rewrite = body.rewrite
     else:
         inputs.authorized = authorize(chapter, body)

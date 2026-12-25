@@ -2909,7 +2909,7 @@ function ChapterEditor({
             draft={script ?? base?.structured_script ?? undefined} raw={rawText} selection={selectedRaw?.span} />}
           {area === 'script' && base && (script ?? base.structured_script) && <ScriptRewritePanel
             draft={(script ?? base.structured_script)!} guidance={guidanceRows} once={once}
-            report={rewriteReport} update={setRewriteReport}
+            raw={rawText} selection={selectedRaw?.span} report={rewriteReport} update={setRewriteReport}
             disabled={!ownership.editable || actionsLoading || analysisBusy || !!conflict || rawText !== base.raw_text}
             submit={rewrite => void startAnalysis({ scope: 'script', rewrite })} />}
           {area === 'script' ? <ChapterScriptEditor semantic={semantic} chapter={base} draft={script ?? base?.structured_script ?? undefined}
