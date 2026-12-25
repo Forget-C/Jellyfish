@@ -6,6 +6,8 @@ import httpx
 import pytest
 
 from tests.test_canvas_mcp import AUTHORIZATION
+from tests.test_project_cover_api import PNG
+from tests.test_generation_canvas_check_reference_media import solid_png
 
 from app.models.studio import FileItem
 from tests.test_canvas_mcp_generation_runs import invoke, mcp_connection
@@ -13,7 +15,7 @@ from tests.test_canvas_mcp_model_discovery import generated_mcp_video, image_sto
 
 
 async def upload_image(mcp, web, ref):
-    pixels = b'asset reference pixels'
+    pixels = solid_png((90, 20, 150))
     pending = (await invoke(mcp, 'canvas_prepare_upload', canvas_ref=ref, upload={
         'request_id': 'asset-reference', 'filename': 'asset.png', 'media_type': 'image',
         'size_bytes': len(pixels), 'sha256': sha256(pixels).hexdigest(),
@@ -26,6 +28,7 @@ async def upload_image(mcp, web, ref):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent'], indirect=True)
+@pytest.mark.parametrize('generated_mcp_video', [pytest.param(PNG, id='png')], indirect=True)
 async def test_mcp_creates_and_reuses_shared_assets_from_free_canvas_images(generated_mcp_video):
     app, ref, _, _ = generated_mcp_video
     async with mcp_connection(app) as mcp, httpx.AsyncClient(
@@ -40,6 +43,11 @@ async def test_mcp_creates_and_reuses_shared_assets_from_free_canvas_images(gene
                 'images': [{'file_id': file_id, 'canvas_ref': ref, 'view_angle': angle}
                            for file_id, angle in ((uploaded, 'LEFT'), (generated, 'FRONT'), (generated, 'LEFT'))],
             }
+            if kind == 'actor':
+                rejected = await mcp.call_tool('shared_asset_create_from_images', {
+                    'command': {**command, 'kind': 'character'},
+                })
+                assert rejected.isError and 'kind' in rejected.content[0].text
             asset = await invoke(mcp, 'shared_asset_create_from_images', command=command)
             assert asset['id'] == command['id']
             assert await invoke(mcp, 'shared_asset_create_from_images', command=command) == asset
@@ -49,7 +57,7 @@ async def test_mcp_creates_and_reuses_shared_assets_from_free_canvas_images(gene
             assert [(row['file_id'], row['view_angle'], row['is_primary'], row['is_view_default']) for row in rows] == [
                 (uploaded, 'LEFT', True, True), (generated, 'FRONT', False, True), (generated, 'LEFT', False, False),
             ]
-        assert (await web.get(rows[2]['preview_path'], headers=AUTHORIZATION)).content == b'boat-image'
+        assert (await web.get(rows[2]['preview_path'], headers=AUTHORIZATION)).content == PNG
 
         selected = rows[2]['file_id']
         target = await invoke(mcp, 'canvas_create_free', command={'name': 'Shared references'})

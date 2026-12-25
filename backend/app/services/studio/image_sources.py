@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.models.studio import FileItem, FileUsage
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.file_scope import project_private_file_ids
-from app.services.studio.entity_images import checked_asset_file_id
+from app.services.studio.entity_images import checked_asset_file_id, require_image_writable
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type, LINK_MODEL_BY_ENTITY
 from app.services.studio.entity_crud import flush_resource, get_entity
 from app.services.studio.files import require_available_file
@@ -54,6 +54,9 @@ async def create_image_source(db, *, entity_type, request):
         for image in request.images:
             await require_available_file(db, file_id=image.file_id, expected_type="image")
         raise HTTPException(403, "仅租户管理员可创建库资源")
+    if entity_type == "character" and not request.project_id:
+        raise HTTPException(422, "角色上传需要项目")
+    require_image_writable(entity_type)
     payload = request.model_dump(mode="json")
     # 保持已有创建请求的指纹不变。
     for field in ("primary_file_id", "supplementary_info"):
@@ -72,9 +75,7 @@ async def create_image_source(db, *, entity_type, request):
     if request.source_id:
         if not request.project_id:
             raise HTTPException(422, "从资产库导入需要项目")
-        source_kind = "actor" if entity_type == "character" else entity_type
-        source_spec = entity_spec(source_kind)
-        source = await db.scalar(select(source_spec.model).where(source_spec.model.id == request.source_id).with_for_update())
+        source = await db.scalar(select(spec.model).where(spec.model.id == request.source_id).with_for_update())
         previous = await read_retry(db, spec, entity_type, request.id, fingerprint)
         if previous is not None:
             return previous
@@ -82,11 +83,9 @@ async def create_image_source(db, *, entity_type, request):
             raise HTTPException(404, "请选择资产库中的对应资源")
         await require_asset_scope(db, source.project_id, "read")
     elif request.project_id:
-        if entity_type not in {"actor", "character", "scene", "prop"}:
-            raise HTTPException(422, "项目上传仅支持演员、角色、场景和道具")
-    elif entity_type == "character":
-        raise HTTPException(422, "角色上传需要项目")
-    rows = await source_images(db, source_spec, source.id) if request.source_id else []
+        if entity_type not in {"actor", "scene", "prop"}:
+            raise HTTPException(422, "项目上传仅支持演员、场景和道具")
+    rows = await source_images(db, spec, source.id) if request.source_id else []
     if request.source_id and not rows:
         raise HTTPException(422, "来源没有有效图片")
     if not request.source_id:
@@ -111,7 +110,7 @@ async def create_image_source(db, *, entity_type, request):
     if previous is not None:
         return previous
     target = spec.model(id=request.id, name=request.name, project_id=request.project_id,
-        origin="library" if request.source_id else "upload", source_kind=source_kind if request.source_id else None,
+        origin="library" if request.source_id else "upload", source_kind=entity_type if request.source_id else None,
         source_id=request.source_id, source_request_hash=fingerprint)
     if request.supplementary_info is not None:
         target.supplementary_info = request.supplementary_info.strip()

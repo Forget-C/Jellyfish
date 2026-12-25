@@ -1,6 +1,5 @@
 """对象选用的公开接口验证项目独立对象与人物身份。"""
 import pytest
-from tests.test_project_cover_api import PNG
 
 from app.models.directing import Sequence
 from tests.directing.test_api import client_for
@@ -50,14 +49,14 @@ async def test_extraction_does_not_create_resources_and_only_project_objects_can
 
 
 @pytest.mark.asyncio
-async def test_character_is_explicitly_created_and_reference_main_is_independent(tmp_path, monkeypatch):
+async def test_character_creation_rejects_reference_adoption_but_keeps_explicit_reference(tmp_path, monkeypatch):
     from app.core import storage
+    from tests.test_project_cover_api import PNG
+
     async def download(**kwargs):
         return PNG
-    async def upload(**kwargs):
-        return None
+
     monkeypatch.setattr(storage, 'download_file', download)
-    monkeypatch.setattr(storage, 'upload_file', upload)
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         endpoint = await prepared_scene(client, sessions, 'character')
         assert (await client.get('/api/v1/studio/entities/character?project_id=p1')).json()['data']['items'] == []
@@ -69,20 +68,17 @@ async def test_character_is_explicitly_created_and_reference_main_is_independent
         role = await client.post('/api/v1/studio/entities/character', json={
             'id': 'role', 'project_id': 'p1', 'name': '张三', 'description': '角色自己的设定',
             'references': [reference], 'adopt_reference': reference})
+        assert role.status_code == 409, role.text
+        assert (await client.get('/api/v1/studio/entities/character?project_id=p1')).json()['data']['items'] == []
+        role = await client.post('/api/v1/studio/entities/character', json={
+            'id': 'role', 'project_id': 'p1', 'name': '张三', 'references': [reference]})
         assert role.status_code == 201, role.text
-        images = (await client.get('/api/v1/studio/entities/character/role/images')).json()['data']['items']
-        main = next(image for image in images if image['is_primary'])
-        assert main['file_id'] != 'image1' and main['view_angle'] == 'LEFT'
+        assert (await client.get('/api/v1/studio/entities/character/role/images')).json()['data']['items'] == []
         chosen = await client.put(endpoint + '/object1', json={'expected_revision': 1, 'asset_id': 'role'})
         assert chosen.status_code == 200, chosen.text
         current = chosen.json()['data']['objects'][0]
-        assert current['asset_id'] == 'role' and current['image_file_id'] == main['file_id']
-        assert 'reference_source' not in current
-        assert current['reference_state'] == 'ready'
-        actor_image_id = picture.json()['data']['id']
-        await client.patch(f'/api/v1/studio/entities/actor/actor/images/{actor_image_id}', json={'file_id': None})
-        retained = (await client.get(endpoint)).json()['data']['objects'][0]
-        assert retained['image_file_id'] == main['file_id'] and retained['reference_state'] == 'ready'
+        assert current['asset_id'] == 'role' and not current.get('image_file_id')
+        assert current['reference_state'] != 'ready'
 
 
 @pytest.mark.asyncio

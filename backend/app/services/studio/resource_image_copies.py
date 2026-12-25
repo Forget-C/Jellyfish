@@ -14,7 +14,7 @@ from app.core.contracts.storage import StorageFailure
 from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import FileItem, FileUsage
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type
-from app.services.studio.entity_images import maintain_primary_image, maintain_view_defaults
+from app.services.studio.entity_images import maintain_primary_image, maintain_view_defaults, require_image_writable
 from app.services.studio.files import require_available_file
 from app.services.studio.resource_references import validate_resource_references
 
@@ -48,13 +48,12 @@ async def copy_image_file(db: TenantAsyncSession, *, file_id, copy_id=None, proj
 async def adopt_reference_main(db, *, entity_type, entity_id, reference):
     """在对象锁内采用独立文件主图；重复采用相同来源不增加图片。"""
     entity_type = normalize_entity_type(entity_type)
-    if entity_type == "character" and reference["role"] in {"costume", "prop"}:
-        raise HTTPException(400, "请选择参考主体图片作为主图")
     spec = entity_spec(entity_type)
     target = await db.scalar(select(spec.model).where(spec.model.id == entity_id).with_for_update())
     if target is None:
         raise HTTPException(404, "对象不存在")
     await require_asset_scope(db, target.project_id, "update")
+    require_image_writable(entity_type)
     await validate_resource_references(db, entity_type, target.project_id, [reference])
     copy_id = uuid5(NAMESPACE_URL, f"object-main:{entity_type}:{entity_id}:{reference['file_id']}").hex
     file = await copy_image_file(db, file_id=reference["file_id"], copy_id=copy_id, project_id=target.project_id)

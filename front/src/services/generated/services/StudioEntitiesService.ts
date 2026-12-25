@@ -160,6 +160,7 @@ export class StudioEntitiesService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                409: `角色档案照已停写或请求与已有记录冲突`,
                 422: `Validation Error`,
             },
         });
@@ -188,6 +189,7 @@ export class StudioEntitiesService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                409: `角色档案照已停写或请求与已有记录冲突`,
                 422: `Validation Error`,
             },
         });
@@ -339,6 +341,7 @@ export class StudioEntitiesService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                409: `角色档案照已停写或请求与已有记录冲突`,
                 422: `Validation Error`,
             },
         });

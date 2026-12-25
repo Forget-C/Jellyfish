@@ -38,6 +38,7 @@
   "生成成功，结果未写入": "Generated successfully, result not applied",
   "图片复制失败，请重试": "Could not copy the image. Please try again.",
   "将独立复制所选图片，来源后续换图不会影响档案。": "An independent copy keeps your profile photo unchanged if the original is replaced.",
+  "将解除以下长期参考，保留原文件。": "The following saved references will be removed. Original files will be kept.",
   "长期参考": "Saved reference",
   "请只选择一张参考图": "Choose a single reference image.",
   "档案照视角": "Profile photo angle",
