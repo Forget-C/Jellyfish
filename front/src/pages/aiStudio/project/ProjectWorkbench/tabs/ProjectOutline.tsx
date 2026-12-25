@@ -4,6 +4,7 @@ import { useUiText } from '../../../../../uiText'
 import { useNavigate } from 'react-router-dom'
 import { chapterLocation } from '../../../directing/chapterNavigation'
 import { useWorkspaceDraftStatus } from '../../../directing/WorkspaceDrafts'
+import { OutlineChanges } from './OutlineChanges'
 import { useChapters } from '../hooks/useProjectData'
 
 export function ProjectOutline({ projectId }: { projectId: string }) {
@@ -40,6 +41,8 @@ function OutlineReader({ projectId }: { projectId: string }) {
             <strong>{t(chapter.summaryFromOutline ? '大纲概述' : '历史摘要')}</strong>
             <p>{chapter.summary}</p>
           </>}
+          {(chapter.summaryFromOutline || chapter.outlineNeedsReview) &&
+            <OutlineChanges projectId={projectId} chapterId={chapter.id} />}
           <small>{t('原文预览')} · {chapter.rawText?.slice(0, 120) || t('未填写原文')}</small>
         </article>)}
     <Pagination hideOnSinglePage showSizeChanger={false} current={page} pageSize={pageSize} total={total} onChange={setPage} />
