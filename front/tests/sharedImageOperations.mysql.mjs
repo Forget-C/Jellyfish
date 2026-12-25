@@ -4,7 +4,7 @@ import { storyboardRequests } from './browser-runtime.mjs'
 
 process.env.S05A_NO_GENERATION = '1'
 const { api, studio, origin, device, cleanup } = await storyRuntime({
-  prefix: 's05a1_t39-', port: 28139, apiPort: 29139,
+  prefix: 's05a2_t43-', port: 38443, apiPort: 39443,
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -38,6 +38,8 @@ try {
     }
     return files
   }
+  const project = await send(studio + '/projects', { id: crypto.randomUUID(), name: '归航', style: '真人都市' })
+  const field = name => page.getByRole('textbox', { name, exact: true })
   for (const [kind, label, name] of [['scene', '场景', '码头'], ['prop', '道具', '渔网'], ['costume', '服装', '雨衣']]) {
     const inputs = await pictures(name)
     await page.goto(origin + '/assets?tab=' + kind)
@@ -79,6 +81,75 @@ try {
     const current = await send(url)
     assert.equal(current.name, name)
     assert.equal(current.origin, 'upload')
+    assert.equal(current.details_editable, false)
+    await click('添加详情')
+    await click('继续编辑')
+    await field('补充信息').fill('仅资产库保留')
+    await save('保存设定', '/' + created.id, 'PATCH')
+    assert.equal((await send(url)).supplementary_info, '仅资产库保留')
+    const projectPage = origin + '/projects/' + project.id + '?tab=' + kind + 's'
+    const choose = async () => {
+      await page.goto(projectPage)
+      await click('新建')
+      assert.equal(await page.getByRole('button', { name: /^从演员选角/ }).count(), 0)
+      await page.getByRole('button', { name: /^从资产库导入/ }).click()
+      await click('选择' + name)
+      await page.locator('.resource-import-pictures figure').nth(1).waitFor()
+    }
+    await choose()
+    await click('返回')
+    await click('放弃修改并离开')
+    await button('导入').waitFor({ state: 'hidden' })
+    assert.deepEqual((await send(path + '?project_id=' + project.id)).items, [])
+    await choose()
+    const imported = await save('导入', '/' + kind + '/image-source', 'POST')
+    const local = path + '/' + imported.id
+    const copy = await send(local)
+    assert.equal(copy.origin, 'library')
+    assert.equal(copy.source_id, created.id)
+    assert.equal(copy.name, name)
+    assert.ok(!copy.supplementary_info)
+    await page.goto(projectPage)
+    await click(name)
+    await field('名称').fill(name + '项目')
+    assert.ok(await field('补充信息').isDisabled())
+    await save('保存设定', '/' + imported.id, 'PATCH')
+    await page.goto(projectPage)
+    await click(name + '项目')
+    await button('进入资产库').waitFor()
+    assert.equal(await button('更多操作').count(), 0)
+    assert.equal(await button('用此演员新建制作角色').count(), 0)
+    await click('进入资产库')
+    await field('副本名称').fill(name + '再入库')
+    const published = await save('确认入库', '/publish-to-library', 'POST')
+    const library = path + '/' + published.id
+    assert.equal((await send(local + '/publish-to-library', { name: name + '再入库' })).id, published.id)
+    await page.goto(origin + '/assets/' + kind + 's/' + published.id + '/edit')
+    await page.locator('input[value="' + name + '再入库"]').waitFor()
+    const result = await send(library)
+    assert.equal(result.origin, 'project')
+    assert.equal(result.source_id, imported.id)
+    assert.ok(!result.supplementary_info)
+    assert.equal((await send(local)).name, name + '项目')
+    const verifyCopies = async () => {
+      const ids = new Set([first.file_id, second.file_id])
+      for (const endpoint of [local, library]) {
+        const copies = (await send(endpoint + '/images')).items.filter(row => row.file_id)
+        assert.equal(copies.length, 2)
+        assert.equal(copies.filter(row => row.is_primary).length, 1)
+        for (const row of copies) {
+          assert.equal(row.is_view_default, row.is_primary)
+          assert.equal(row.view_angle, 'FRONT')
+          await originals(row, inputs[Number(row.is_primary)], 1)
+          ids.add(row.file_id)
+        }
+      }
+      assert.equal(ids.size, 6)
+    }
+    await verifyCopies()
+    console.log(kind, created.id, imported.id, published.id)
+    assert.ok(await field('补充信息').isDisabled())
+    await page.goto(details)
     assert.equal((await page.request.patch(url + target, { data: { view_angle: 'LEFT' } })).status(), 422)
     const invalid = { id: crypto.randomUUID(), name: '错误角度', images: [{ file_id: first.file_id, view_angle: 'UNKNOWN' }] }
     assert.equal((await page.request.post(path + '/image-source', { data: invalid })).status(), 422)
@@ -97,14 +168,24 @@ try {
     await check()
     assert.deepEqual(await images(), [selected[1]])
     assert.deepEqual((await send(path + '/' + owner.id)).references, owner.references)
+    await verifyCopies()
+    assert.equal((await send(url)).supplementary_info, '仅资产库保留')
     await originals(first, inputs[0], 0)
     await originals(second, inputs[1], 2)
     assert.equal((await page.request.delete(file(second))).status(), 409)
-    console.log(kind, created.id, second.file_id)
+    // 仅文字的非人物对象在两个方向都仍须先补图。
+    const text = { id: crypto.randomUUID(), name: name + '无图', supplementary_info: '合成设定' }
+    await send(path, text)
+    const request = { id: crypto.randomUUID(), name: text.name, source_id: text.id, project_id: project.id }
+    assert.equal((await page.request.post(path + '/image-source', { data: request })).status(), 422)
+    const empty = path + '/' + request.id
+    assert.equal((await page.request.get(empty)).status(), 404)
+    await send(path, { ...text, id: request.id, project_id: project.id })
+    assert.equal((await page.request.post(empty + '/publish-to-library', { data: { name: name + '无图入库' } })).status(), 422)
+    assert.ok(!(await send(empty)).library_copy_id)
   }
   assert.deepEqual((await send(entities + 'actor')).items, actors)
   const inputs = await pictures('工装')
-  const project = await send(studio + '/projects', { id: crypto.randomUUID(), name: '归航', style: '真人都市' })
   const role = await send(entities + 'character', { id: crypto.randomUUID(), project_id: project.id, name: '林渡' })
   const path = entities + 'character/' + role.id
   const openLooks = async () => {
