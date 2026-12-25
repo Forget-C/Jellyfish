@@ -1321,6 +1321,11 @@ async def set_control(body: dict = Body(...)):
         # 暂停应答前等待当前领取轮次结束，避免随后提交的任务被这轮取走。不等待已启动的执行任务。
         async with worker_tick:
             control['pause_worker'] = body['pause_worker']
+    if portrait_fixture and 'hold_execution' in body:
+        if control.get('hold_execution') != body['hold_execution']:
+            control['execution_checks'] = 0
+        control['hold_execution'] = body['hold_execution']
+        control['allow_checks'] = body.get('allow_checks', 0)
     if os.getenv('CHAPTER_IDENTITY_TEST') and 'subject' in body:
         control['subject'] = body['subject']
         control['denied_projects'] = body.get('denied_projects', [])
@@ -1866,6 +1871,12 @@ if __name__ == '__main__':
 
         class BrowserPolicy(ProjectPermissionPolicy):
             async def allows(self, principal, action, resource):
+                # 仅阻塞指定任务的执行授权，允许浏览器独立查看和取消，再返回迟到的授权结果。
+                if action == "execute" and resource.kind == "task" and resource.resource_id == control.get("hold_execution"):
+                    control["execution_checks"] = control.get("execution_checks", 0) + 1
+                    async with asyncio.timeout(60):
+                        while resource.resource_id == control.get("hold_execution") and control["execution_checks"] > control["allow_checks"]:
+                            await asyncio.sleep(.05)
                 if action in control.get("denied_actions", []):
                     return False
                 return await super().allows(principal, action, resource)

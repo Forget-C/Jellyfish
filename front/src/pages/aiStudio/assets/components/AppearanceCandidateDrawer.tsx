@@ -368,6 +368,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
         return <div key={id} role="status" className="grid min-w-0 gap-3">
           <section aria-label={t('任务执行记录')} className="min-w-0 space-y-1">
             <strong>{t('任务执行记录')}</strong>
+            {item?.status === 'cancelled' && <span>{t('已取消')}</span>}
             <p>{t('任务编号')} · {id}</p>
             {submission && <>
               <CandidateProgress result={item} output={output} onRetry={child => {

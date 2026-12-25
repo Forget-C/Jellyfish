@@ -19,15 +19,18 @@ export function CandidateProgress({ result, output, onRetry }: {
   const generated = output || result.stage === 'saving' || basis.external_status === 'succeeded'
   const unknown = t('无法核实')
   const pending = t('未进入')
+  // 领取时会登记开始时间。只有明确未启动的取消才可按排队阶段展示，已外发的任务仍需核实。
+  const notStarted = result.status === 'queued' || (result.status === 'cancelled' && result.started_at_ts === null &&
+    !basis.external_status && !result.remote_cancellation && !result.generation_delivery?.provider_task_id)
   const external = generated ? t('已受理并生成')
     : rejected ? t('提供方已拒绝')
-    : result.status === 'queued' ? pending
+    : notStarted ? pending
     : basis.external_status === 'failed' ? t('已受理，生成失败')
     : basis.external_status === 'accepted' ? t('已受理，生成结果待核实')
     : t('受理与产出无法核实')
   const archive = output ? (output.deleted ? t('已归档，原件不可用') : t('已归档'))
     : generated ? (result.status === 'failed' ? t('失败') : result.status === 'running' ? t('归档中') : unknown)
-    : rejected || result.status === 'queued' || result.status === 'running' || basis.external_status === 'failed' ? pending : unknown
+    : rejected || notStarted || result.status === 'running' || basis.external_status === 'failed' ? pending : unknown
   const delivery = !basis.portrait_actor_id ? t('无需写入')
     : !output ? pending
     : output.delivery_status === 'published' ? t('已补入原演员档案')
