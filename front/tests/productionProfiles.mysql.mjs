@@ -130,7 +130,7 @@ try {
   for (const scope of [{ project_id: existing }, {}]) {
     const other = await send(entities + 'actor', { id: crypto.randomUUID(), name: '江涛', ...scope })
     assert.notEqual(other.id, actor.id)
-    await send(entities + 'actor/' + other.id, { facial_features: '圆脸' }, 'PATCH')
+    await send(entities + 'actor/' + other.id, { facial_features: '圆脸', expected_settings: { facial_features: other.facial_features } }, 'PATCH')
     assert.equal((await send(actorUrl)).facial_features, '深眼窝，直鼻梁')
   }
   console.log({ first, second, actorUrl, current: current.file_id, writes })

@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict'
+import { storyRuntime } from './story-runtime.mjs'
+import { storyboardRequests } from './browser-runtime.mjs'
+import { assignActor } from './lookConfirmations.mjs'
+
+process.env.S05A_NO_GENERATION = '1'
+const { api, studio, origin, device, cleanup } = await storyRuntime({
+  prefix: 's05a1_t23-', port: 28123, apiPort: 29123, env: { CHAPTER_IDENTITY_TEST: '1' },
+})
+try {
+  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const { send } = storyboardRequests(page, api + '/test/runtime-controls')
+  const project = async () => (await send(studio + '/projects', {
+    id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
+  })).id
+  const id = await project()
+  const create = (kind, name, project_id = id) => send(studio + '/entities/' + kind, {
+    id: crypto.randomUUID(), name, project_id,
+  })
+  const role = async (name, scope) => studio + '/entities/character/' + (await create('character', name, scope)).id
+  const actor = await create('actor', '江涛')
+  const second = await create('actor', '张晨')
+  const a = await role('青年林渡')
+  await assignActor(send, a, actor.id)
+  const peer = await device({ viewport: { width: 1440, height: 900 } })
+  const button = (name, client = page) => client.getByRole('button', { name, exact: true })
+  const open = async (client, name = '青年林渡') => {
+    await client.goto(origin + '/projects/' + id + '?tab=roles')
+    await button(name, client).click()
+  }
+  const text = client => client.getByRole('textbox', { name: '角色设定', exact: true })
+  const save = async client => {
+    const response = client.waitForResponse(r => r.url().endsWith(new URL(a).pathname) && r.request().method() === 'PATCH')
+    await button('保存设定', client).click()
+    assert.ok((await response).ok())
+  }
+  const tasks = api + '/api/v1/film/tasks'
+  const identities = studio + '/projects/' + id + '/story-identities'
+  const before = await Promise.all([send(tasks), send(identities)])
+  await page.setContent('<body style="background:orange">张晨</body>')
+  const original = await page.screenshot()
+  await page.goto(origin + '/projects/' + id + '?tab=actors')
+  await button('张晨').click()
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('上传档案照').click()])
+  await chooser.setFiles({ name: 'orange.png', mimeType: 'image/png', buffer: original })
+  const attached = page.waitForResponse(r => r.url().endsWith('/images') && r.request().method() === 'POST')
+  await button('确认加入档案').click()
+  const { data: photo } = await (await attached).json()
+  assert.equal(photo.actor_id, second.id)
+  const file = studio + '/files/' + photo.file_id
+  await open(page)
+  await text(page).fill('二十岁')
+  await button('管理江涛的档案照').click()
+  await open(peer)
+  await text(peer).fill('四十岁')
+  await save(peer)
+  await button('默认演员 · 江涛', peer).click()
+  await peer.getByRole('radio', { name: second.name, exact: true }).check()
+  await button('保存选角', peer).click()
+  await button('默认演员 · 张晨', peer).waitFor()
+  await page.getByRole('dialog', { name: '江涛', exact: true }).getByRole('button', { name: '返回', exact: true }).click()
+  await button('默认演员 · 张晨').waitFor()
+  const conflict = page.getByRole('alert').filter({ hasText: '四十岁' })
+  await conflict.waitFor({ timeout: 5000 })
+  assert.match(await conflict.innerText(), /二十岁/)
+  const image = page.locator('img[src*="' + photo.file_id + '"]:visible').first()
+  await image.waitFor()
+  await image.evaluate(node => node.decode())
+  const snapshot = () => Promise.all([a, studio + '/entities/actor?project_id=' + id,
+    studio + '/entities/actor/' + second.id + '/images', file].map(url => send(url)))
+  const latest = await snapshot()
+  const controls = api + '/test/runtime-controls'
+  await send(controls, { unavailable_media_key: 'files/' + photo.file_id + '.png' })
+  await open(page)
+  await button('恢复本机草稿').waitFor()
+  await peer.getByRole('textbox', { name: '名称', exact: true }).fill('青年林渡改名')
+  await save(peer)
+  await button('恢复本机草稿').click()
+  await page.getByText('部分档案照不可用', { exact: false }).waitFor()
+  assert.equal(await image.count(), 0)
+  await send(controls, { unavailable_media_key: null })
+  await page.locator('input[value="青年林渡改名"]').waitFor()
+  assert.deepEqual((await snapshot()).slice(1), latest.slice(1))
+  await conflict.waitFor({ timeout: 5000 })
+  assert.equal((await send(a)).description, '四十岁')
+  await button('保存设定').click()
+  await page.getByText('请先核对冲突的设定').waitFor()
+  assert.equal((await send(a)).description, '四十岁')
+  await button('保留我的修改').click()
+  await save(page)
+  assert.equal((await send(a)).description, '二十岁')
+  assert.equal((await send(a)).default_actor_id, second.id)
+  await open(page, '青年林渡改名')
+  await image.waitFor()
+  assert.equal(await text(page).inputValue(), '二十岁')
+  await text(page).fill('本机草稿')
+  await open(page, '青年林渡改名')
+  await button('恢复本机草稿').waitFor()
+  await open(peer, '青年林渡改名')
+  await text(peer).fill('五十岁')
+  await save(peer)
+  await button('恢复本机草稿').click()
+  await button('采用最新资料').click()
+  assert.equal(await text(page).inputValue(), '五十岁')
+  assert.equal((await send(a)).description, '五十岁')
+  const firstActor = studio + '/entities/actor/' + actor.id
+  const change = (client, hair) => client.request.patch(firstActor, { data: { hair, expected_settings: { hair: null } } })
+  const result = await Promise.all([change(page, '短发'), change(peer, '长发')])
+  assert.deepEqual(result.map(r => r.status()).sort(), [200, 409])
+  assert.equal((await send(firstActor)).hair, result[0].ok() ? '短发' : '长发')
+  console.log('同字段并发', result.map(r => r.status()))
+  await text(page).fill('撤权前的角色稿')
+  await button('管理张晨的档案照').click()
+  const back = page.getByRole('dialog', { name: '张晨', exact: true }).getByRole('button', { name: '返回', exact: true })
+  await back.waitFor()
+  await send(controls, { subject: ['other', 'admin'] })
+  try {
+    await back.click()
+    await page.getByText('暂时无法核对资料，请重新打开').waitFor({ timeout: 5000 })
+    assert.equal(await text(page).count(), 0)
+    assert.doesNotMatch(await page.locator('body').innerText(), /撤权前的角色稿/)
+    assert.equal((await page.request.get(file + '/download')).status(), 404)
+  } finally {
+    await send(controls, { subject: ['default', 'admin'] })
+  }
+  await open(page, '青年林渡改名')
+  await button('恢复本机草稿').click()
+  await page.getByText('撤权前的角色稿', { exact: true }).waitFor()
+  assert.equal(await text(page).inputValue(), '撤权前的角色稿')
+  assert.equal((await send(a)).description, '五十岁')
+  assert.equal((await send(file)).usage_count, 1)
+  assert.deepEqual(await (await page.request.get(file + '/download')).body(), original)
+  assert.deepEqual(await Promise.all([send(tasks), send(identities)]), before)
+  console.log({ project: id, role: a, file: photo.file_id, actor: second.id })
+} finally {
+  await cleanup()
+}
