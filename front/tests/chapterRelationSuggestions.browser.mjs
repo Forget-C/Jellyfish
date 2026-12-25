@@ -101,6 +101,10 @@ export async function checkRelations({ device, origin, studio, read, chapter }) 
       const final = await read(source)
       assert.equal(final.items.find(item => item.id === fact.id).pending, false)
       assert.deepEqual(final.citations, {})
+      if (resolve) {
+        assert.equal(final.items.find(item => item.id === fact.id).blocked, true)
+        assert.deepEqual((await read(edges + item)).items.map(edge => edge.id), [earlier.id])
+      }
     }
     return
   }
