@@ -35,7 +35,7 @@ try {
   const tasks = api + '/api/v1/film/tasks'
   const resultUrl = tasks + '/' + task_id + '/result'
   // Each visit starts from a fresh browser context, without the creation page or its cache.
-  async function visit(status) {
+  const visit = async status => {
     await page.close()
     page = await device({ viewport: { width: 1440, height: 900 } })
     track(page)
@@ -96,9 +96,36 @@ try {
       assert.ok([403, 404].includes(denied.status()), url + ' ' + denied.status())
     }
   }
-  await send(controls, { subject: ['default', 'reader'] })
-  assert.equal((await page.request.get(resultUrl)).status(), 404)
+  // A project file remains readable without access to the creator's private task.
+  const generation = studio + '/generation-tasks'
+  const rounds = generation + '/appearance-candidates/' + creation_id + '/rounds'
+  const scoped = rounds + '?project_id=' + project.id
+  const submit = generation + '/projects/' + project.id + '/appearance-candidates'
+  const data = response.request().postDataJSON()
+  const headers = { 'Idempotency-Key': response.request().headers()['idempotency-key'] }
+  assert.ok(headers['Idempotency-Key'])
+  for (const user of ['reader', 'editor', 'library-manager']) {
+    await send(controls, { subject: ['default', user] })
+    assert.deepEqual((await send(tasks)).items, [])
+    assert.deepEqual((await send(tasks + '?project_id=' + project.id)).items, [])
+    const detail = await send(file)
+    assert.deepEqual(await (await page.request.get(file + '/download')).body(), bytes)
+    assert.equal(detail.id, result.outputs[0].file_id)
+    for (const view of [detail, (await send(studio + '/files')).items]) {
+      for (const hidden of [appearance, creation_id, batch_id]) assert.ok(!JSON.stringify(view).includes(hidden))
+    }
+    for (const url of [resultUrl, scoped, rounds]) assert.equal((await page.request.get(url)).status(), 404)
+    const replay = await page.request.post(submit, { data, headers })
+    assert.equal(replay.status(), user === 'reader' ? 403 : 409)
+    const more = await page.request.post(submit, { data: { appearance: '另一次', creation_id } })
+    assert.ok([403, 404].includes(more.status()), await more.text())
+    const retry = await page.request.post(generation + '/appearance-tasks/' + task_id + '/retry')
+    assert.equal(retry.status(), 404)
+    process.stdout.write(JSON.stringify({ user, file: detail.id, replay: replay.status(), more: more.status(), retry: retry.status() }) + '\n')
+  }
   await send(controls, { subject })
+  assert.deepEqual((await send(scoped)).map(row => row.task_ids), [[task_id]])
+  assert.equal((await page.request.get(rounds)).status(), 404)
   const restored = await visit('已完成')
   await restored.locator('li img').waitFor()
   await checkEmpty()
@@ -106,7 +133,7 @@ try {
   assert.deepEqual(calls, [])
   assert.equal(media_calls.length, 1)
   assert.equal(media_calls[0].body.prompt, defaultPrompt(appearance))
-  console.log({ project: project.id, task_id, file, digest, media: media_calls[0].body, calls, metadata: result.metadata })
+  process.stdout.write(JSON.stringify({ project: project.id, task_id, file, digest, media: media_calls[0].body, calls, metadata: result.metadata }) + '\n')
 } finally {
   await cleanup()
 }

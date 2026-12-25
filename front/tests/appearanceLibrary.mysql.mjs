@@ -134,7 +134,7 @@ try {
   assert.deepEqual(calls, [])
   assert.equal(media_calls.length, 1)
   assert.equal(media_calls[0].body.prompt, defaultPrompt(appearance))
-  console.log({ task_id, fileId, project: project.id, media: media_calls[0].body, calls })
+  process.stdout.write(JSON.stringify({ task_id, fileId, project: project.id, media: media_calls[0].body, calls }) + '\n')
   await openLibrary()
   await button('找回已提交的候选').click()
   await page.getByRole('button', { name: new RegExp(task_id) }).click()
@@ -153,7 +153,7 @@ try {
   assert.equal(secondResult.metadata.appearance_candidate.creation_id, creation)
   const rounds = studio + '/generation-tasks/appearance-candidates/' + creation + '/rounds'
   assert.deepEqual((await send(rounds)).map(row => row.task_ids), [[second], [task_id]])
-  console.log({ creation, first: task_id, second })
+  process.stdout.write(JSON.stringify({ creation, first: task_id, second }) + '\n')
   const secondFile = studio + '/files/' + secondId
   const secondBytes = await (await page.request.get(secondFile + '/download')).body()
   assert.notDeepEqual(bytes, secondBytes)
@@ -190,7 +190,7 @@ try {
   await page.goto(origin + '/assets?tab=actor')
   await page.getByText('江涛', { exact: true }).first().waitFor({ timeout: 5000 })
   const asset = actors + '/' + actor.id
-  const checkLibrary = async () => {
+  const checkLibrary = async (initiator = false) => {
     assert.deepEqual((await send(actors)).items.map(item => item.id), [actor.id])
     const profile = await send(asset)
     assert.equal(profile.project_id, null)
@@ -201,25 +201,40 @@ try {
     const members = (await send(asset + '/images')).items
     assert.deepEqual(members.map(m => [m.file_id, m.view_angle, m.is_primary, m.is_view_default]),
       [[secondId, 'FRONT', true, true]])
+    const source = tasks + '/asset-images/actor/' + actor.id + '/' + members[0].id + '/parameters'
+    if (initiator) assert.equal((await send(source))?.task_id, second)
+    else {
+      const hidden = await page.request.get(source)
+      assert.ok(hidden.status() === 404 || (hidden.status() === 200 && (await hidden.json()).data === null))
+    }
     const adopted = await send(secondFile)
     assert.equal(adopted.usage_status, 'in_use')
     assert.equal(adopted.visible_usage_count, 1)
     assert.deepEqual(adopted.asset_locations.map(m => [m.asset_id, m.image_id]), [[actor.id, members[0].id]])
     assert.deepEqual(await (await page.request.get(secondFile + '/download')).body(), secondBytes)
     for (const row of [profile, members, adopted, (await send(studio + '/files')).items]) {
-      assert.ok(!JSON.stringify(row).includes(secondPrompt))
+      for (const hidden of [appearance, secondPrompt, creation]) assert.ok(!JSON.stringify(row).includes(hidden))
     }
   }
-  await checkLibrary()
+  await checkLibrary(true)
   assert.equal((await send(secondFile)).usage_count, 1)
   assert.equal((await page.request.delete(secondFile)).status(), 409)
   assert.deepEqual((await send(actors + '?project_id=' + project.id)).items, [])
   assert.deepEqual((await send(studio + '/entities/character?project_id=' + project.id)).items, [])
   for (const subject of [artist, ['default', 'library-manager'], ['another', 'admin']]) {
     await send(controls, { subject })
+    await deniedRead(rounds)
+    await deniedRead(rounds + '?project_id=' + project.id)
     await deniedRead(resultUrl)
     await deniedRead(secondUrl)
     assert.deepEqual((await send(tasks)).items, [])
+    for (const id of [task_id, second]) {
+      const retry = await page.request.post(studio + '/generation-tasks/appearance-tasks/' + id + '/retry')
+      assert.equal(retry.status(), 404)
+    }
+    const more = await page.request.post(endpoint, { data: { appearance: '另一批', creation_id: creation } })
+    assert.equal(more.status(), 404)
+    process.stdout.write(JSON.stringify({ subject, more: more.status(), tasks: 'private' }) + '\n')
     if (subject[0] === 'another') {
       for (const url of [asset, asset + '/images', file, secondFile, secondFile + '/download']) await deniedRead(url)
       assert.deepEqual((await send(actors)).items, [])
@@ -232,7 +247,13 @@ try {
       assert.equal(await visible(), false)
       assert.equal((await page.request.post(create, { data: payload })).status(), 403)
       assert.equal((await page.request.post(endpoint, { data: { appearance: secondPrompt } })).status(), 403)
-    } else await checkOriginal()
+    } else {
+      await checkOriginal()
+      await openLibrary()
+      await button('找回已提交的候选').click()
+      await page.getByText('资产库暂无候选任务').waitFor({ timeout: 5000 })
+      assert.equal(await page.getByRole('textbox', { name: '外貌要求' }).inputValue(), '')
+    }
   }
   await send(controls, { subject: owner })
   await checkOriginal()
@@ -242,7 +263,7 @@ try {
   const recorded = await send(controls)
   assert.deepEqual(recorded.calls, [])
   assert.deepEqual(recorded.media_calls.map(c => [c.body.prompt, c.body.n]), [[defaultPrompt(appearance), 1], [defaultPrompt(secondPrompt), 1]])
-  console.log({ second, secondId, actor: actor.id, media: recorded.media_calls.length })
+  process.stdout.write(JSON.stringify({ second, secondId, actor: actor.id, media: recorded.media_calls.length }) + '\n')
 } finally {
   await cleanup()
 }
