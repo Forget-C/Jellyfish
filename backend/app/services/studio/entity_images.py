@@ -57,7 +57,7 @@ async def list_entity_images_paginated(
     return payload, total
 
 
-async def _checked_file_id(db, kind, project_id, file_id):
+async def checked_asset_file_id(db, kind, project_id, file_id):
     """归档类型来自扩展名。演员入档还须核对实际文件和可读图片内容。"""
     item = await require_asset_image(db, project_id, file_id)
     if kind == "actor":
@@ -92,7 +92,7 @@ async def create_entity_image(
     if parsed.get("view_angle") == "UNKNOWN" and parsed.get("is_view_default"):
         raise HTTPException(422, "角度未定的档案照不能设为视角默认图")
     if parsed.get("file_id") is not None:
-        parsed["file_id"] = await _checked_file_id(db, entity_type_norm, parent.project_id, parsed["file_id"])
+        parsed["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, parsed["file_id"])
     obj = spec.image_model(**{spec.id_field: entity_id, **parsed})
     db.add(obj)
     await db.flush()
@@ -135,7 +135,7 @@ async def update_entity_image(
         await require_available_file(db, file_id=body.get("file_id", obj.file_id), expected_type="image")
     update_data = _parse_image_body(spec.image_update_model, body).model_dump(exclude_unset=True)
     if update_data.get("file_id") is not None:
-        update_data["file_id"] = await _checked_file_id(db, entity_type_norm, parent.project_id, update_data["file_id"])
+        update_data["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, update_data["file_id"])
     if obj.file_id and "file_id" in update_data and update_data["file_id"] != obj.file_id:
         await require_no_saved_references(db, {"source_kind": normalize_entity_type(entity_type), "source_id": getattr(obj, spec.id_field), "source_image_id": image_id},
                                           label="来源图片")

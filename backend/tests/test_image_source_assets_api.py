@@ -59,7 +59,7 @@ async def client(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["actor", "scene", "prop", "costume"])
 async def test_upload_locked_details_and_default_order(client, kind):
-    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", b"image", "image/png")})
+    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", PNG, "image/png")})
     file_id = uploaded.json()["data"]["id"]
     body = {"id": "upload", "name": "上传对象", "images": [{"file_id": file_id, "view_angle": angle} for angle in ["LEFT", "FRONT", "LEFT"]]}
     response = await client.post(f"/api/v1/studio/entities/{kind}/image-source", json=body)
@@ -82,7 +82,7 @@ async def test_upload_locked_details_and_default_order(client, kind):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["actor", "scene", "prop", "costume"])
 async def test_uploaded_details_open_once_and_participate_in_generation(client, kind):
-    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", b"image", "image/png")})
+    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", PNG, "image/png")})
     file_id = uploaded.json()["data"]["id"]
     path = f"/api/v1/studio/entities/{kind}"
     created = await client.post(path + "/image-source", json={"id": "editable-upload", "name": "图片对象", "images": [{"file_id": file_id, "view_angle": "FRONT"}]})
@@ -111,7 +111,7 @@ async def test_uploaded_details_open_once_and_participate_in_generation(client, 
 
 @pytest.mark.asyncio
 async def test_opening_uploaded_details_retains_unspecified_style(client):
-    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", b"image", "image/png")})
+    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", PNG, "image/png")})
     file_id = uploaded.json()["data"]["id"]
     path = "/api/v1/studio/entities/actor"
     created = await client.post(path + "/image-source", json={
@@ -420,8 +420,8 @@ async def test_project_upload_rejects_foreign_files_types_and_invalid_scope(clie
         assert (await client.post(f'/api/v1/studio/entities/{kind}/image-source', json=body)).status_code == 422
         assert (await client.post(f'/api/v1/studio/entities/{kind}/image-source', json={**body, 'project_id': 'missing'})).status_code == 404
         assert (await client.post(f'/api/v1/studio/entities/{kind}/image-source', json={**body, 'images': [{'file_id': file_id, 'view_angle': 'RIGHT'}]})).status_code == 422
-    for kind in ['actor', 'costume']:
-        assert (await client.post(f'/api/v1/studio/entities/{kind}/image-source', json=body)).status_code == 422
+    assert (await client.post('/api/v1/studio/entities/actor/image-source', json=body)).status_code == 403
+    assert (await client.post('/api/v1/studio/entities/costume/image-source', json=body)).status_code == 422
     assert (await client.post('/api/v1/studio/entities/character/image-source', json={**body, 'project_id': None})).status_code == 422
 
 
@@ -461,3 +461,23 @@ async def test_uploaded_reference_to_profile(client):
     result = await client.post(path + "/r/profile-images", json=payload)
     assert result.is_success, result.text
     assert result.json()["data"]["file_id"] != ref["file_id"]
+
+
+@pytest.mark.asyncio
+async def test_portrait_creation_preserves_first_default_and_checks_files(client):
+    base = "/api/v1/studio"
+    path = base + "/entities/actor/image-source"
+    async def upload(data):
+        response = await client.post(base + "/files/upload", files={"file": ("actor.png", data, "image/png")})
+        return response.json()["data"]["id"]
+
+    first, second, fake = await upload(PNG), await upload(PNG), await upload(b"broken")
+    body = {"id": "new", "name": "江涛", "supplementary_info": "半身", "primary_file_id": second,
+            "images": [{"file_id": item, "view_angle": "FRONT"} for item in (first, second)]}
+    assert (await client.post(base + "/entities/scene/image-source", json=body)).status_code == 422
+    assert (await client.post(path, json={**body, "primary_file_id": fake})).status_code == 422
+    assert (await client.post(path, json={**body, "images": [*body["images"], {"file_id": fake, "view_angle": "UNKNOWN"}]})).status_code == 422
+    assert (await client.post(path, json=body)).status_code == 201
+    rows = (await client.get(base + "/entities/actor/new/images")).json()["data"]["items"]
+    assert [row["file_id"] for row in rows if row["is_primary"]] == [second]
+    assert [row["file_id"] for row in rows if row["is_view_default"]] == [first]
