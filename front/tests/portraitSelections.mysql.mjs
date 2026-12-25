@@ -193,7 +193,9 @@ try {
   await gallery(b)
   await button('校正视角 ' + b.id).click()
   const other = await device({ viewport: { width: 1440, height: 900 } })
-  const changed = await other.request.patch(images(local) + '/' + front.id, { data: { is_view_default: true } })
+  const changed = await other.request.patch(images(local) + '/' + front.id, { data: {
+    is_view_default: true, expected_choice: { file_id: front.file_id, view_angle: 'BACK', view_default: unknown.id },
+  } })
   assert.equal(changed.status(), 200, await changed.text())
   const conflict = page.waitForResponse(r => r.url().endsWith('/images/' + b.id) && r.request().method() === 'PATCH')
   await page.getByRole('menuitem', { name: '背面', exact: true }).click()

@@ -107,9 +107,12 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
             )
             assert another.status_code == 201, another.text
             assert another.json()["data"]["is_primary"] is False
+            choice = {"is_primary": True}
+            if kind == "actor":
+                choice["expected_choice"] = {"file_id": file_id, "view_angle": "FRONT", "primary": slot_id}
             selected_main = await client.patch(
                 f"/api/v1/studio/entities/{kind}/private-actor/images/{another.json()['data']['id']}",
-                json={"is_primary": True},
+                json=choice,
             )
             assert selected_main.json()["data"]["is_primary"] is True
             path = f"/api/v1/studio/entities/{kind}/private-actor/images/{another.json()['data']['id']}"

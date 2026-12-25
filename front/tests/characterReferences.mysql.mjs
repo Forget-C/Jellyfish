@@ -86,7 +86,10 @@ try {
       await page.locator('.asset-reference-item img[src*="' + photo.file_id + '"]').waitFor()
       await check([])
     }
-    await send(library + '/images/' + photo.id, { is_primary: true }, 'PATCH')
+    await send(library + '/images/' + photo.id, {
+      is_primary: true, expected_choice: { file_id: photo.file_id, view_angle: photo.view_angle,
+        primary: (await send(library + '/images')).items.find(m => m.is_primary).id },
+    }, 'PATCH')
     await open()
     await choose()
     await button('取消').click()
@@ -107,7 +110,10 @@ try {
     await button('取消').click()
     assert.equal(await draft.inputValue(), '尚未保存的设定')
     await draft.fill('青年')
-    await send(library + '/images/' + side.id, { is_primary: true }, 'PATCH')
+    await send(library + '/images/' + side.id, {
+      is_primary: true, expected_choice: { file_id: side.file_id, view_angle: side.view_angle,
+        primary: (await send(library + '/images')).items.find(m => m.is_primary).id },
+    }, 'PATCH')
     await open()
     await page.locator('.asset-reference-item img[src*="' + photo.file_id + '"]').waitFor()
     await check([reference])

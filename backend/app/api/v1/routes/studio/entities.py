@@ -278,6 +278,7 @@ async def list_entity_images(
     response_model=ApiResponse[dict[str, Any]],
     status_code=status.HTTP_201_CREATED,
     summary="统一创建实体图片",
+    description="追加演员档案照仅补空缺主图和视角默认图，传入选择标记不覆盖已有选择。",
     responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写"}},
 )
 async def create_entity_image(
@@ -296,7 +297,9 @@ async def create_entity_image(
     response_model=ApiResponse[dict[str, Any]],
     responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写或来源仍被长期参考使用，请先更换或解除参考"}},
     summary="统一更新实体图片",
-    description=("仅演员档案照可单独校正 view_angle 为 FRONT、LEFT、TOP 或 BACK。"
+    description=("演员档案照设置 is_primary 或 is_view_default 须单独提交，附 expected_choice 对象，"
+                 "含目标原 file_id、view_angle 和对应原选择 primary 或 view_default 的成员 ID，缺选择用 null。"
+                 "仅演员档案照可单独校正 view_angle 为 FRONT、LEFT、TOP 或 BACK。"
                  "同时提交 expected 对象，含原 file_id、原 view_angle、原视角默认成员 ID source_default "
                  "和目标视角默认成员 ID target_default，缺默认用 null。原件或选择变化返回 409。"),
 )
