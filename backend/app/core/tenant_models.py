@@ -10,6 +10,7 @@ ROOTS = frozenset({
     "costumes",
     "directing_actions",
     "experiment_sessions",
+    "file_project_receipts",
     "files",
     "generation_canvases",
     "model_settings",

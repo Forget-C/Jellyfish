@@ -9,6 +9,7 @@ import { StudioGenerationCanvasesService as Canvases } from '../../../services/g
 import type { CanvasFilePage, CanvasFileRead, CanvasFileSource, FileType } from '../../../services/generated'
 import { buildFileDownloadUrl, resolveAssetUrl } from '../assets/utils'
 import { CanvasFileExportActions, CanvasFileSelection, useCanvasFileExport } from './CanvasFileExport'
+import { FileOwnership } from '../files/components/FileOwnership'
 import { CanvasFileUsages } from './CanvasFileUsages'
 import { ImageCardPreview } from './ImageContentCardSummary'
 import { PlaybackContent } from './MediaContentEditor'
@@ -18,9 +19,10 @@ type UsageStatus = 'in_use' | 'unused'
 const mediaLabels = { image: '图片', video: '视频', audio: '音频' } as const
 const mediaIcons = { image: FileImageOutlined, video: PlayCircleOutlined, audio: SoundOutlined }
 
-export function CanvasFiles({ canvasId, projectId, menuTrigger, savedRevision, publication, onLocate }: {
+export function CanvasFiles({ canvasId, projectId, chapterId, menuTrigger, savedRevision, publication, onLocate }: {
   canvasId: string
   projectId: string
+  chapterId?: string
   menuTrigger: HTMLButtonElement | null
   savedRevision: number | undefined
   publication: string
@@ -73,6 +75,13 @@ export function CanvasFiles({ canvasId, projectId, menuTrigger, savedRevision, p
     return () => { current = false; request.cancel() }
   }, [open, canvasId, projectId, mediaType, sourceCardId, usageStatus, page, queryKey, attempt, savedRevision, publication])
 
+  const scope = new URLSearchParams({ canvas: canvasId })
+  if (projectId) {
+    scope.set('project', projectId)
+    if (chapterId) scope.set('chapter', chapterId)
+  }
+  if (preview) scope.set('file', preview.file_id)
+
   const sourceName = (source: CanvasFileSource) => source.deleted
     ? uiText('{{name}} · 来源卡已删除', { name: source.name })
     : source.name
@@ -93,6 +102,12 @@ export function CanvasFiles({ canvasId, projectId, menuTrigger, savedRevision, p
             ? <ImageCardPreview key={preview.file_id} fileId={preview.file_id} alt={preview.name} />
             : <PlaybackContent key={preview.file_id} fileId={preview.file_id} type={preview.media_type}
               label={preview.name} poster={resolveAssetUrl(preview.thumbnail)} />}
+          <div className="generation-file-detail">
+            <strong>{uiText('当前画布')}</strong>
+            <CanvasFileUsages usage={preview.used_by} onLocate={locate} />
+            <strong>{uiText('可见文件用途')}</strong>
+            <FileOwnership fileId={preview.file_id} key={preview.file_id} canvasFilesHref={'/files?' + scope} />
+          </div>
         </section>}
         <section ref={listArea} tabIndex={-1} className="generation-files" hidden={!!preview} aria-label={uiText('画布文件列表')}>
           <div className="generation-files-filters">

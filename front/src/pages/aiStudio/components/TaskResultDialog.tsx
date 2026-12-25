@@ -1,3 +1,4 @@
+import { FileDeletionProgress } from '../files/components/FileDeletionProgress'
 import { Alert, Descriptions, Empty, Modal, Spin, Typography } from 'antd'
 import { useEffect, useState } from 'react'
 import { FilmService, type TaskDisplayField, type TaskDisplaySection, type StageUsage, type TaskUsage, type TaskResultRead } from '../../../services/generated'
@@ -36,7 +37,7 @@ function renderResultSection(section: TaskDisplaySection, result: TaskResultRead
       {description}
       <ol className="space-y-2 pl-5">
         {[...result.outputs].sort((left, right) => left.ordinal - right.ordinal).map((output) => <li key={output.ordinal}>
-          {output.deleted ? uiText("文件已删除") : <MediaPreview fileId={output.file_id} type={output.media_type} />}
+          {output.deleted ? <FileDeletionProgress key={output.file_id} fileId={output.file_id} /> : <MediaPreview fileId={output.file_id} type={output.media_type} />}
         </li>)}
       </ol>
     </section>
@@ -105,8 +106,9 @@ function UsageReceipt({ usage }: { usage: TaskUsage }) {
 }
 
 /** 查看任务的历史结果，按受理时冻结的声明读取用户可见字段。 */
-export function TaskResultDialog({ taskId, onClose, simplification }: {
+export function TaskResultDialog({ taskId, open = true, onClose, simplification }: {
   taskId: string
+  open?: boolean
   onClose: () => void
   simplification?: { current: string; basis: string | null }
 }) {
@@ -126,10 +128,13 @@ export function TaskResultDialog({ taskId, onClose, simplification }: {
     return () => { active = false; request.cancel() }
   }, [taskId])
   const sections = result?.presentation?.sections.map((section) => renderResultSection(section, result)).filter(Boolean) ?? []
-  return <Modal title={uiText("任务结果")} open onCancel={onClose} footer={null} centered width={660} zIndex={1400}>
+  return <Modal title={uiText("任务结果")} open={open} onCancel={onClose} footer={null} centered width={660} zIndex={1400}>
     {failed ? <Alert type="error" showIcon message={uiText("任务结果加载失败")} /> : null}
     {!failed && !result ? <Spin /> : null}
     {result ? <div className="max-h-[65vh] overflow-y-auto">
+      <p style={{ overflowWrap: 'anywhere' }}>#{result.task_id} · <strong>{uiText({
+        queued: '排队中', running: '运行中', succeeded: '已完成', failed: '失败', cancelled: '已取消',
+      }[result.status])}</strong>{result.progress != null && ` · ${result.progress}%`}</p>
       {result.initiator_user_id || result.operation_source || result.decision_user_id ? <Descriptions size="small" column={1}>
         {result.initiator_user_id ? <Descriptions.Item label={uiText('发起人')}>{result.initiator_user_id}</Descriptions.Item> : null}
         {result.decision_user_id ? <Descriptions.Item label={uiText('决定人')}>{result.decision_user_id}</Descriptions.Item> : null}

@@ -77,10 +77,22 @@ async def validate_resource_references(db, kind, project_id, references, *, savi
         raise HTTPException(400, "最多选择一个参考主体和一项参考服装")
 
 
-async def require_no_saved_references(db, match, *, label, within_project=None):
-    """Find current owners of the exact saved reference, once per asset even for multiple roles."""
+def saved_reference_matches(db, model, match):
+    """在同一参考条目内匹配所有字段，供保护检查和位置查询共用。"""
     import json
     from sqlalchemy import exists, func, literal
+    if db.get_bind().dialect.name == "sqlite":
+        entries = func.json_each(model.references).table_valued("value")
+        contains = exists(select(literal(1)).select_from(entries).where(*(
+            func.json_extract(entries.c.value, "$." + key) == value for key, value in match.items()
+        )).correlate(model))
+    else:
+        contains = func.json_contains(model.references, json.dumps(match))
+    return contains
+
+
+async def require_no_saved_references(db, match, *, label, within_project=None):
+    """Find current owners of the exact saved reference, once per asset even for multiple roles."""
     from app.models.character_looks import CharacterLook
     from app.models.studio import Character, Project
 
@@ -88,13 +100,7 @@ async def require_no_saved_references(db, match, *, label, within_project=None):
     for kind, title in (("actor", "演员"), ("character", "角色"), ("scene", "场所"), ("prop", "道具"), ("costume", "服装"),
                         ("look", "定妆照")):
         model = CharacterLook if kind == "look" else entity_spec(kind).model
-        if db.get_bind().dialect.name == "sqlite":
-            entries = func.json_each(model.references).table_valued("value")
-            contains = exists(select(literal(1)).select_from(entries).where(*(
-                func.json_extract(entries.c.value, "$." + key) == value for key, value in match.items()
-            )).correlate(model))
-        else:
-            contains = func.json_contains(model.references, json.dumps(match))
+        contains = saved_reference_matches(db, model, match)
         # 定妆照跟随所属角色的项目，隐藏项目仍阻止删除，但不披露套名。
         owner = Character if model is CharacterLook else model
         query = select(Project.name, model.name, owner.project_id, model.id).select_from(model)

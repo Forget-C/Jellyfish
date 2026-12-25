@@ -1,4 +1,5 @@
 import { useUiText } from '../../../../uiText'
+import { useSearchParams } from 'react-router-dom'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Button, Image, Input, Modal, Tag, Tooltip, Tabs } from 'antd'
 import { AppstoreOutlined, CheckCircleOutlined, EditOutlined, EyeOutlined, PictureOutlined, StarOutlined } from '@ant-design/icons'
@@ -60,10 +61,16 @@ export function AssetPictures({ onProfile, onLooks, type, assetId, images: membe
   const primaryId = images.find(image => image.is_primary)?.id
   const rank = (angle?: string) => { const index = views.findIndex(([value]) => value === angle); return index < 0 ? views.length : index }
   const ordered = useMemo(() => [...images].sort((a, b) => Number(!!b.is_view_default) - Number(!!a.is_view_default) || (a.is_view_default && b.is_view_default ? rank(a.view_angle) - rank(b.view_angle) : 0) || b.id - a.id), [images])
+  const [params] = useSearchParams()
+  const requested = params.has('image') && params.has('file')
+  const target = ordered.find(image => String(image.id) === params.get('image') && image.file_id === params.get('file'))
   useEffect(() => {
-    if (selectedId === undefined || !ordered.some(image => image.id === selectedId)) setSelectedId(primaryId ?? [...ordered].sort((a, b) => b.id - a.id)[0]?.id)
-  }, [ordered, selectedId, primaryId])
-  const selected = ordered.find(image => image.id === selectedId) ?? ordered.find(image => image.id === primaryId) ?? ordered[0]
+    if (selectedId === undefined || !ordered.some(image => image.id === selectedId)) {
+      setSelectedId(requested ? undefined : primaryId ?? [...ordered].sort((a, b) => b.id - a.id)[0]?.id)
+    }
+  }, [ordered, selectedId, requested, primaryId])
+  const selected = ordered.find(image => image.id === selectedId)
+    ?? (requested ? target : ordered.find(image => image.id === primaryId) ?? ordered[0])
   const angleLabel = (angle: string) => uiText(({ FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面', RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[angle] ?? angle)
   const sorted = (angle: string) => images.filter(image => (image.view_angle ?? 'FRONT') === angle).sort((a, b) => Number(!!b.is_view_default) - Number(!!a.is_view_default) || b.id - a.id)
   const card = (image: Picture, index: number, label: string) => <div key={image.id} className="actor-picture-card">
@@ -86,7 +93,7 @@ export function AssetPictures({ onProfile, onLooks, type, assetId, images: membe
     <div className="actor-feature-image">
       {selected ? <button className="actor-feature-trigger" aria-label={uiText("查看多角度图片")} onClick={() => setGallery(selected.view_angle ?? 'FRONT')}>
         <Image key={selected.file_id} preview={false} src={buildFileDownloadUrl(selected.file_id!)} alt={uiText("{{value1}}图片 {{value2}}", { value1: angleLabel(selected.view_angle ?? 'FRONT'), value2: sorted(selected.view_angle ?? 'FRONT').findIndex(image => image.id === selected.id) + 1 })} />
-      </button> : <div className="actor-empty"><PictureOutlined aria-hidden="true" /><span>{hasUnavailable ? uiText("档案照不可用，请重新选择图片") : emptyMessage ?? uiText("暂无图片，生成后在这里预览")}</span>{retry}</div>}
+      </button> : <div className="actor-empty"><PictureOutlined aria-hidden="true" /><span>{requested ? uiText("未找到指定图片，请重新核对用途") : hasUnavailable ? uiText("档案照不可用，请重新选择图片") : emptyMessage ?? uiText("暂无图片，生成后在这里预览")}</span>{retry}</div>}
     </div>
     {selected && <div className="actor-preview-caption"><span>{angleLabel(selected.view_angle ?? 'FRONT')} {uiText("· 当前预览")}</span>{selected.is_primary && <Tag>{uiText("主图")}</Tag>}{selected.is_view_default && <Tag>{uiText("视角默认")}</Tag>}</div>}
     <div className="actor-thumbnail-row"><div className="actor-thumbnails" role="group" aria-label={uiText("多视角缩略图")}>{ordered.map(image => <button key={image.id} aria-label={uiText("预览{{value1}}图片 {{id}}", { value1: angleLabel(image.view_angle ?? 'FRONT'), id: image.id })} aria-pressed={selected?.id === image.id} onClick={() => setSelectedId(image.id)}>
@@ -109,7 +116,8 @@ export function AssetPictures({ onProfile, onLooks, type, assetId, images: membe
 /** 四类资产共用布局；小屏与矮屏允许在独立页签中滚动。 */
 export function AssetDetailLayout({ compact, fields, pictures }: { compact: boolean; fields: ReactNode; pictures: ReactNode }) {
   const uiText = useUiText()
-  return compact ? <Tabs className="actor-detail-tabs" items={[{ key: 'settings', label: uiText("设定"), children: fields }, { key: 'images', label: uiText("图片"), children: pictures }]} />
+  const [params] = useSearchParams()
+  return compact ? <Tabs defaultActiveKey={params.has('image') && params.has('file') ? 'images' : 'settings'} className="actor-detail-tabs" items={[{ key: 'settings', label: uiText("设定"), children: fields }, { key: 'images', label: uiText("图片"), children: pictures }]} />
     : <div className="actor-detail-layout"><section>{fields}</section><section>{pictures}</section></div>
 }
 

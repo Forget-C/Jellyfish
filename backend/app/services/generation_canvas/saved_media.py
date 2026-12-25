@@ -10,6 +10,15 @@ from app.services.studio.file_usages import upsert_file_usage
 from app.services.studio.files import require_available_file
 
 
+async def register_processed_media(db, *, file_id, project_id, canvas_id, card_id):
+    """保留画布来源，项目内独立保存的处理成果在删除来源画布后仍可重选。"""
+    await upsert_file_usage(db, file_id=file_id, project_id=project_id, chapter_id=None,
+                            usage_kind='generation_upload', source_ref=f'{canvas_id}:media:{card_id}')
+    if project_id:
+        await upsert_file_usage(db, file_id=file_id, project_id=project_id, chapter_id=None,
+                                usage_kind='generated')
+
+
 @dataclass(frozen=True)
 class SavedMediaReference:
     """每个持久引用位置独立保留文件、保护位置和原有文件诊断信息。"""
@@ -71,3 +80,44 @@ async def replace_canvas_content_usages(db, project_id: str | None, canvas_id: s
         for reference in refs:
             await upsert_file_usage(db, file_id=reference.file_id, project_id=project_id,
                                     chapter_id=None, usage_kind='canvas_content', source_ref=reference.source_ref)
+
+
+async def release_processed_media(db, canvas):
+    """仅解除可核实的项目处理来源。旧版没有独立归属，未知登记仍按原范围保护。"""
+    from app.models.task import Task
+    from app.services.task_service import CANVAS_MEDIA_PROCESSING
+
+    prefix = f'{canvas.id}:'
+    rows = (await db.scalars(select(FileUsage).where(
+        FileUsage.project_id == canvas.project_id, FileUsage.usage_kind == 'generation_upload',
+        FileUsage.source_ref.startswith(prefix, autoescape=True)).order_by(FileUsage.file_id))).all()
+    if not rows:
+        return
+    files = {row.file_id for row in rows}
+    registered = set(await db.scalars(select(FileUsage.file_id).where(
+        FileUsage.file_id.in_(files), FileUsage.project_id == canvas.project_id,
+        FileUsage.usage_kind == 'generated', FileUsage.source_ref == '')))
+    sources = {(selection['file_id'], card_id) for card_id, selection in (canvas.frame_selections or {}).items()}
+    sources.update((card['file_id'], card['frame_origin']['source_card_id'])
+                   for card in canvas.document.get('cards', []) if card.get('file_id') and card.get('frame_origin'))
+    tasks = await db.execute(select(Task.id, Task.input_snapshot, Task.result).where(
+        Task.id.in_(files), Task.kind == CANVAS_MEDIA_PROCESSING, Task.project_id == canvas.project_id))
+    sources.update((file_id, snapshot.get('card_id')) for file_id, snapshot, result in tasks
+                   if snapshot.get('canvas_id') == canvas.id and (result or {}).get('file_id') == file_id)
+    for row in rows:
+        if not row.source_ref.startswith(prefix):
+            continue
+        kind, _, source = row.source_ref[len(prefix):].partition(':')
+        if kind == 'media' and source:
+            verified = (row.file_id, source) in sources
+        elif kind in {'processor', 'frame'} and source == row.file_id:
+            verified = any(file_id == row.file_id for file_id, _ in sources)
+        else:
+            continue
+        if row.file_id not in registered:
+            if not verified:
+                continue
+            await upsert_file_usage(db, file_id=row.file_id, project_id=canvas.project_id,
+                                    chapter_id=None, usage_kind='generated')
+            registered.add(row.file_id)
+        await db.delete(row)

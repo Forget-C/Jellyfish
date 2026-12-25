@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.canvas_files import CanvasFileUsageReason
 
 
 class FileTypeEnum(str, Enum):
@@ -66,6 +70,60 @@ class FileRead(FileBase):
 
     model_config = ConfigDict(from_attributes=True)
     deleted: bool = False
+    size_bytes: int | None = Field(None, exclude_if=lambda value: value is None, description="原件字节数，缺失表示未知")
+    generated_at: datetime | None = Field(
+        None, exclude_if=lambda value: value is None, description="可核实的完整生成输出登记时间，缺失表示未知",
+    )
+    usage_status: Literal["unused", "history", "in_use", "unknown"] | None = Field(
+        None, exclude_if=lambda value: value is None, description="目录使用状态，未核清时为 unknown",
+    )
+
+
+class FileAssetLocation(BaseModel):
+    """可见的资产使用位置。项目为空时属于共享库。"""
+
+    kind: str
+    project_id: str | None
+    project_name: str | None
+    asset_id: str
+    asset_name: str
+    image_id: int | None = None
+    reference_role: str | None = None
+    source_image_id: int | None = None
+
+
+class FileCanvasLocation(BaseModel):
+    """一张可读画布上一张卡的一个实际用途。"""
+
+    project_id: str | None
+    chapter_id: str | None
+    chapter_title: str | None
+    canvas_id: str
+    canvas_name: str
+    card_id: str
+    card_name: str
+    kind: CanvasFileUsageReason
+
+
+class FileFixedLocation(BaseModel):
+    """仍依赖原件的制作记录。项目风格独立于章节和场次。"""
+
+    kind: str
+    record_id: str
+    project_id: str
+    project_name: str
+    chapter_id: str | None = None
+    chapter_title: str | None = None
+    sequence_id: str | None = None
+    sequence_title: str | None = None
+
+
+class FileTaskLocation(BaseModel):
+    """同一文件在一项获准查看的任务中的输入或输出，仅反映任务依赖。"""
+
+    task_id: str
+    role: Literal["input", "output"]
+    state: Literal["queued", "running", "pending", "unknown", "history"]
 
 
 class FileDetailRead(FileRead):
@@ -73,6 +131,44 @@ class FileDetailRead(FileRead):
 
     model_config = ConfigDict(from_attributes=True)
 
+    deletion_status: Literal["pending", "deleted"] | None = Field(
+        None, description="deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件",
+    )
+    canvas_locations: list[FileCanvasLocation] | None = None
+    task_locations: list[FileTaskLocation] = Field(default_factory=list)
+    generation_task_id: str | None = Field(None, description="可回看的项目生成任务 ID")
+    projects: dict[str, str] = Field(default_factory=dict, description="可见项目归属，按项目 ID 映射名称")
+    deletion_project_id: str | None = Field(None, description="可直接核对删除的唯一归属项目，申请时重新校验")
+    can_request_deletion: bool = Field(False, description="可在全局核对无项目原件，申请时重新校验")
+    removal_project_ids: list[str] = Field(default_factory=list, description="可申请移除归属的项目，提交时另核使用与保护")
+    fixed_locations: list[FileFixedLocation] = Field(default_factory=list)
+    unverified_directing_usages: list[int] = Field(default_factory=list, description="未核实的制作登记 ID，保留既有保护")
+    asset_locations: list[FileAssetLocation] = Field(default_factory=list)
+    visible_usage_count: int = Field(0, description="仅计有权查看的实际位置和用途，不含归属及历史")
+    usage_count: int | None = Field(None, description="已核清的实际使用处数，未知或受限时为空")
     usages: list[FileUsageRead] = Field(default_factory=list)
     width: int | None = None
     height: int | None = None
+
+
+class FilePosition(BaseModel):
+    """位置候选携带稳定身份及其所属范围，同名目标可区分。"""
+
+    id: str
+    name: str
+    project_id: str | None = None
+    chapter_id: str | None = None
+    index: int | None = None
+
+
+class FilePositions(BaseModel):
+    projects: list[FilePosition]
+    chapters: list[FilePosition]
+    canvases: list[FilePosition]
+
+
+class FileProjectResult(BaseModel):
+    """已提交的原始操作结果与核实时的当前归属。"""
+
+    changed: bool
+    present: bool

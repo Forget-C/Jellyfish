@@ -28,5 +28,16 @@ export type FileRead = {
      */
     tags?: Array<string>;
     deleted?: boolean;
+    /**
+     * 原件字节数，缺失表示未知
+     */
+    size_bytes?: (number | null);
+    /**
+     * 可核实的完整生成输出登记时间，缺失表示未知
+     */
+    generated_at?: (string | null);
+    /**
+     * 目录使用状态，未核清时为 unknown
+     */
+    usage_status?: ('unused' | 'history' | 'in_use' | 'unknown' | null);
 };
-

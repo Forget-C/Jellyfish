@@ -1,9 +1,13 @@
+import { useSearchParams } from 'react-router-dom'
+import { useFileReturn } from './components/useFileReturn'
+import { FileOwnership } from './components/FileOwnership'
+import { FileFilters, FileUsageLabel, type FileFiltersValue } from './components/FileFilters'
 import { useUiText } from '../../../uiText'
 import { useEffect, useId, useRef, useState } from 'react'
-import { Alert, Button, Checkbox, Empty, Input, Modal, Select, Skeleton, Tag } from 'antd'
+import { Alert, Button, Checkbox, Empty, Modal, Skeleton, Tag } from 'antd'
 import { FileImageOutlined, FileOutlined, ReloadOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components'
-import type { FileRead } from '../../../services/generated'
+import { StudioFilesService, type FileRead } from '../../../services/generated'
 import { buildFileDownloadUrl, resolveAssetUrl } from '../assets/utils'
 import { useManagedFiles, DEMO_MODE, type FileEntry } from './useManagedFiles'
 import { useFileViewport } from './components/useFileViewport'
@@ -25,8 +29,9 @@ function FileThumbnail({ src, name, type }: { src?: string; name: string; type: 
   )
 }
 
-function FileCard({ file, selected, onSelect, onPreview }: {
+function FileCard({ file, inView, selected, onSelect, onPreview }: {
   file: FileEntry
+  inView: boolean
   selected: boolean
   onSelect?: (checked: boolean) => void
   onPreview?: () => void
@@ -36,7 +41,7 @@ function FileCard({ file, selected, onSelect, onPreview }: {
   const name = typeof file.name === 'string' && file.name.trim() ? file.name : uiText("未命名文件")
   const type = file.type === 'image' ? '图片' : file.type === 'video' ? '视频' : file.type === 'audio' ? '音频' : '类型未知'
   const createdAt = typeof file.createdAt === 'string' && file.createdAt.trim() ? file.createdAt : uiText("时间未知")
-  const thumbnail = DEMO_MODE ? file.thumbnail : resolveAssetUrl(file.thumbnail)
+  const thumbnail = !inView && file.thumbnail?.endsWith('/download') ? undefined : DEMO_MODE ? file.thumbnail : resolveAssetUrl(file.thumbnail)
   const tags = file.tags
 
   return (
@@ -54,12 +59,14 @@ function FileCard({ file, selected, onSelect, onPreview }: {
         <h2 id={titleId} title={name}>{name}</h2>
         <div className="file-card-meta">
           <span>{uiText(type)}</span>
+          <span title={file.id}>#{file.id.slice(0, 8)}</span>
           <span title={createdAt}>{createdAt}</span>
         </div>
         <div className="file-card-tags" title={tags.length ? tags.join('、') : undefined}>
+          <FileUsageLabel status={file.usage_status} />
           {tags.slice(0, 2).map(tag => <Tag key={tag}>{tag}</Tag>)}
           {tags.length > 2 && <span>+{tags.length - 2}</span>}
-          {tags.length === 0 && <span>—</span>}
+          {tags.length === 0 && !file.usage_status && <span>—</span>}
         </div>
       </div>
     </article>
@@ -68,9 +75,16 @@ function FileCard({ file, selected, onSelect, onPreview }: {
 
 export default function FileManager() {
   const uiText = useUiText()
-  const [query, setQuery] = useState('')
-  const [search, setSearch] = useState('')
-  const [tagFilter, setTagFilter] = useState<string>()
+  const [params, setParams] = useSearchParams()
+  const [filters, setFilters] = useState<FileFiltersValue>(() => params.get('canvas') ? {
+    canvasId: params.get('canvas')!,
+    chapterId: params.get('chapter') || undefined,
+    projectId: params.get('project') || undefined,
+  } : {})
+  const [target, setTarget] = useState(filters.canvasId && params.get('file'))
+  const uploadInput = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(false)
+  const [uploadFailed, setUploadFailed] = useState(false)
   const [batchMode, setBatchMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [preview, setPreview] = useState<FileEntry | null>(null)
@@ -79,13 +93,22 @@ export default function FileManager() {
   const [hintUsed, setHintUsed] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const sentinel = useRef<HTMLDivElement>(null)
-  const trigger = useRef<HTMLElement | null>(null)
-  const previewScroll = useRef(0)
-  const data = useManagedFiles(query, tagFilter, () => {
+  const data = useManagedFiles(filters, restore => {
     setSelectedIds([]); setBatchMode(false); setFocusedId(undefined); setHintUsed(false)
-    if (root.current) root.current.scrollTop = 0
+    if (!restore && root.current) root.current.scrollTop = 0
   })
   const { files: visible, tags: allTags, busy, filtered, error, more, load } = data
+  const fileReturn = useFileReturn(root, () => void data.load(true, true))
+  // Only open a file returned by the scoped directory, never an unverified URL ID.
+  useEffect(() => {
+    if (!target || error || busy || DEMO_MODE) return
+    const file = visible.find(item => item.id === target && !item.deleted)
+    if (file) {
+      fileReturn.remember(file.id)
+      setTarget(null)
+      setPreview(file)
+    }
+  }, [visible, busy, error, target])
   const loadStatus = busy ? 'loading' : error ? 'error' : 'loaded'
   const viewport = useFileViewport(root, visible.length)
   useEffect(() => { if (viewport.scrolling) setHintUsed(true) }, [viewport.scrolling])
@@ -99,11 +122,22 @@ export default function FileManager() {
   }, [filtered, busy, error, more, load])
   const selected = new Set(selectedIds)
   const refresh = () => { void data.load(true) }
-  const searchFiles = (value: string) => setQuery(value.trim())
+  const uploadPersonalFile = async (file: File) => {
+    setUploading(true)
+    setUploadFailed(false)
+    try {
+      const result = await StudioFilesService.uploadFileApiApiV1StudioFilesUploadPost({
+        formData: { file: file as unknown as string },
+      })
+      if (!result.data?.id) throw new Error(uiText("上传失败"))
+      refresh()
+    } catch {
+      setUploadFailed(true)
+    } finally {
+      setUploading(false)
+    }
+  }
   const previewUrl = preview ? buildFileDownloadUrl(preview.id) : undefined
-  const countLabel = filtered ? data.more ? uiText("已找到 {{length}} 项 · 已检查 {{scanned}} 项", { length: visible.length, scanned: data.scanned }) : uiText("共 {{length}} 个文件", { length: visible.length })
-    : uiText("已加载 {{length}}{{value2}} 个文件", { length: visible.length, value2: data.total === undefined ? '' : uiText(" / 共 {{total}}", { total: data.total }) })
-
   const toggleBatchMode = () => {
     if (batchMode) setSelectedIds([])
     setBatchMode(!batchMode)
@@ -113,47 +147,44 @@ export default function FileManager() {
     <WorkspaceLayout className="management-page file-manager-page" style={{ position: 'relative' }}>
       <PageToolbar title={uiText("文件管理")} className="management-toolbar">
         <div className="management-tools">
-          <Input.Search
-            aria-label={uiText("搜索文件名或标签")}
-            className="file-search"
-            placeholder={uiText("搜索文件名或标签")}
-            allowClear
-            value={search}
-            onSearch={searchFiles}
-            onChange={event => {
-              setSearch(event.target.value)
-              if (!event.target.value) searchFiles('')
-            }}
-          />
-          <Select<string>
-            aria-label={uiText("按标签筛选")}
-            className="file-tag-filter"
-            placeholder={uiText("按标签筛选")}
-            allowClear
-            value={tagFilter}
-            onChange={value => { setTagFilter(value) }}
-            options={allTags.map(tag => ({ label: tag, value: tag }))}
-          />
-          <span className="management-count">{countLabel}</span>
+          <FileFilters value={filters} tags={allTags} onChange={next => {
+            setTarget(null)
+            setFilters(next)
+            if (params.has('canvas')) setParams({}, { replace: true })
+          }} />
+          <span className="management-count">{data.countLabel}</span>
           <span className="management-count">{uiText("已发现标签")}</span>
           {DEMO_MODE && <Tag>{uiText("示例数据")}</Tag>}
         </div>
         <div className="file-toolbar-actions management-primary">
+          {!DEMO_MODE && <>
+            <input hidden type="file" ref={uploadInput} accept="image/*,video/*,audio/*" onChange={event => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (file) void uploadPersonalFile(file)
+            }} />
+            <Button type="primary" aria-label={uiText("上传文件")} disabled={busy} loading={uploading} onClick={() => uploadInput.current?.click()}>{uiText("上传文件")}</Button>
+          </>}
           <Button type="text" icon={<ReloadOutlined />} loading={loadStatus === 'loading'} onClick={refresh}>{uiText("刷新")}</Button>
           <Button aria-expanded={batchMode} onClick={toggleBatchMode}>
             {batchMode ? uiText("退出批量管理") : uiText("批量管理")}
           </Button>
         </div>
       </PageToolbar>
+      {uploadFailed && <Alert type="error" showIcon message={uiText("上传失败")} />}
       {batchMode && (
         <div className="file-batch-actions management-surface">
           <span role="status">{uiText("已选")} {selected.size} {uiText("项")}</span>
-          <Button size="small" disabled={busy} onClick={() => setSelectedIds(visible.map(file => file.id))}>{uiText("选择已加载文件")}</Button>
+          <Button size="small" disabled={busy || !!error} onClick={() => setSelectedIds(visible.map(file => file.id))}>{uiText("选择已加载文件")}</Button>
           <Button size="small" disabled>{uiText("批量标记（暂未接入）")}</Button>
           <Button size="small" disabled>{uiText("批量导出（暂未接入）")}</Button>
         </div>
       )}
       <WorkspaceScrollPanel ref={root} className="management-panel">
+        {target && !busy && !visible.some(file => file.id === target && !file.deleted) &&
+          <Alert type="info" showIcon message={uiText(!error && more
+            ? '已加载的画布文件中未找到原件，可加载更多或清除筛选。'
+            : '当前画布范围内无法定位原件，请返回画布或清除筛选。')} />}
         {loadStatus === 'error' && (
           <Alert
             showIcon
@@ -169,17 +200,17 @@ export default function FileManager() {
         )}
         {visible.length > 0 && (
           <FileVirtualGrid files={visible} viewport={viewport} root={root} pinnedIds={[focusedId, preview?.id]} onFocus={setFocusedId} className="file-card-grid file-virtual-grid">
-            {file => <FileCard
+            {(file, inView) => <FileCard
+              inView={inView}
               key={file.id}
               file={file}
               selected={selected.has(file.id)}
-              onPreview={!DEMO_MODE && !file.deleted && ['image', 'video', 'audio'].includes(file.type) ? () => {
-                trigger.current = document.activeElement as HTMLElement
-                previewScroll.current = root.current?.scrollTop || 0
+              onPreview={!error && !DEMO_MODE && !file.deleted && ['image', 'video', 'audio'].includes(file.type) ? () => {
+                fileReturn.remember()
                 setPreviewFailed(false)
                 setPreview(file)
               } : undefined}
-              onSelect={batchMode ? checked => setSelectedIds(ids => checked
+              onSelect={!error && batchMode ? checked => setSelectedIds(ids => checked
                 ? [...new Set([...ids, file.id])]
                 : ids.filter(id => id !== file.id)) : undefined}
             />}
@@ -187,13 +218,7 @@ export default function FileManager() {
         )}
         {loadStatus === 'loaded' && visible.length === 0 && (
           <div className="management-surface">
-            <Empty description={filtered ? data.more ? uiText("当前已检查范围内暂无匹配") : uiText("无匹配文件") : uiText("暂无文件")}>
-              {filtered && <Button onClick={() => {
-                setSearch('')
-                searchFiles('')
-                setTagFilter(undefined)
-              }}>{uiText("清除筛选")}</Button>}
-            </Empty>
+            <Empty description={data.emptyLabel} />
           </div>
         )}
         <div ref={sentinel} className="file-load-status" role="status">
@@ -203,10 +228,14 @@ export default function FileManager() {
       </WorkspaceScrollPanel>
       <FileScrollHint root={root} used={hintUsed} onUsed={() => setHintUsed(true)} visible={visible.length > 0 && !preview && !busy && !error && !viewport.scrolling && !viewport.blocked && viewport.remaining > 80} />
       <Modal title={preview ? uiText("{{value1}} · 预览", { value1: preview.name || '未命名文件' }) : uiText("文件预览")}
-        focusTriggerAfterClose={false} afterClose={() => { if (root.current) root.current.scrollTop = previewScroll.current; trigger.current?.focus({ preventScroll: true }) }}
+        focusTriggerAfterClose={false} afterClose={fileReturn.restore}
         open={Boolean(preview)} onCancel={() => { setFocusedId(preview?.id); setPreview(null) }} footer={null} destroyOnHidden
         width="min(720px, calc(100vw - 24px))">
-        {previewFailed ? <Alert type="error" showIcon message={uiText("无法预览此文件")} /> : preview && previewUrl && (
+        {preview && <FileOwnership onUsage={data.updateUsage} onUnavailable={fileReturn.removed} allowJoin key={preview.id} fileId={preview.id} onRemoved={() => {
+          setPreview(current => current?.id === preview.id ? null : current)
+          refresh()
+        }} />}
+        {fileReturn.unavailable ? null : previewFailed ? <Alert type="error" showIcon message={uiText("无法预览此文件")} /> : preview && previewUrl && (
           <div className="file-preview-media">
             {preview.type === 'image' ? <img src={previewUrl} alt={preview.name || uiText("未命名文件")} onError={() => setPreviewFailed(true)} />
               : preview.type === 'audio' ? <audio src={previewUrl} controls preload="metadata" aria-label={uiText("音频预览")} onError={() => setPreviewFailed(true)} />

@@ -190,3 +190,17 @@
 @media (max-width: 1023px) { .file-manager-page .file-card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 767px) { .file-manager-page .file-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 479px) { .file-manager-page .file-card-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.file-join {
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+
+.file-join select {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--ant-color-border, #bbc8d6);
+  border-radius: 6px;
+  background: var(--ant-color-bg-container, white);
+  color: inherit;
+}

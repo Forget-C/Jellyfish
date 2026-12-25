@@ -23,15 +23,16 @@ from app.services.studio.project_access import readable_projects
 from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_PREFIX, mcp_upload_origin
 from app.services.studio.file_usages import list_files_by_scope_paginated, remove_upload_retention, upsert_file_usage
 from app.services.task_service import TaskService
+from app.services.task_queries import task_file_state
 
 
-FILE_ORDER_FIELDS = {"name", "created_at", "updated_at"}
+FILE_ORDER_FIELDS = {"display_name", "created_at", "updated_at"}
 
 
 def _file_record(item: FileItem) -> FileRecord:
     """将持久化行投影为业务文件记录。"""
     return FileRecord(
-        id=item.id, type=item.type, name=item.name, storage_key=item.storage_key,
+        id=item.id, type=item.type, name=item.display_name, storage_key=item.storage_key,
         content_type=item.content_type, size_bytes=item.size_bytes, tags=item.tags,
         thumbnail_key=item.thumbnail_key, is_project_cover=item.is_project_cover,
         content_hash=item.content_hash, duration_ms=item.duration_ms, width=item.width, height=item.height,
@@ -73,18 +74,20 @@ class SqlAlchemyFileMetadataRepository:
             items, total = await list_files_by_scope_paginated(
                 self._db, project_id=query.project_id, chapter_title=query.chapter_title,
                 q=query.q, order=query.order, is_desc=query.is_desc, page=query.page,
-                page_size=query.page_size, file_type=query.file_type,
+                page_size=query.page_size, file_type=query.file_type, position_ids=query.position_ids,
             )
         else:
             stmt = select(FileItem).where(
                 FileItem.delete_requested_at.is_(None), FileItem.deleted_at.is_(None),
                 FileItem.is_project_cover.is_(False), await file_condition(self._db),
             )
+            if query.position_ids is not None:
+                stmt = stmt.where(FileItem.id.in_(query.position_ids))
             if query.file_type is not None:
                 stmt = stmt.where(FileItem.type == query.file_type)
-            stmt = apply_keyword_filter(stmt, q=query.q, fields=[FileItem.name])
+            stmt = apply_keyword_filter(stmt, q=query.q, fields=[FileItem.display_name])
             stmt = apply_order(
-                stmt, model=FileItem, order=query.order, is_desc=query.is_desc,
+                stmt, model=FileItem, order="display_name" if query.order == "name" else query.order, is_desc=query.is_desc,
                 allow_fields=FILE_ORDER_FIELDS, default="created_at",
             )
             items, total = await paginate(
@@ -168,8 +171,10 @@ class SqlAlchemyFileMetadataRepository:
                 raise
             raise FileConflict(error.detail) from error
         usage = select(FileUsage.id).where(FileUsage.file_id == record.id)
+        if ignored_usage_ids:
+            usage = usage.where(FileUsage.id.not_in(ignored_usage_ids))
         if project_id is not None:
-            usage = usage.where(FileUsage.project_id == project_id, FileUsage.id.not_in(ignored_usage_ids))
+            usage = usage.where(FileUsage.project_id == project_id)
         if record.storage_key.startswith(CANVAS_MCP_UPLOAD_PREFIX):
             upload_origin = select(FileItem.id).where(
                 FileItem.id == FileUsage.file_id, mcp_upload_origin(FileUsage.source_ref),
@@ -205,7 +210,7 @@ class SqlAlchemyFileMetadataRepository:
                 raise FileConflict("素材仍被固定记录使用")
         for relation in (TaskInput, TaskOutput):
             active = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
-                relation.file_id == record.id, Task.status.in_(["queued", "running"]),
+                relation.file_id == record.id, task_file_state() != "history",
             ).limit(1)
             if project_id is not None:
                 active = active.where(Task.project_id == project_id)
@@ -248,7 +253,7 @@ class SqlAlchemyFileMetadataRepository:
         )).exists())))
 
     async def has_active_task(self, task_id: str) -> bool:
-        """保护仍处于排队或运行状态的生成任务。"""
+        """保护尚未确认结束的生成任务。"""
         return bool(await self._db.scalar(select(select(Task.id).where(
-            Task.id == task_id, Task.status.in_(["queued", "running"]),
+            Task.id == task_id, task_file_state() != "history",
         ).exists())))

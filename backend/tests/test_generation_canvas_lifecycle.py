@@ -12,7 +12,7 @@ from tests.test_generation_canvas_images import image_storage, image_card, accep
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', [None, 'mysql'], indirect=True)
 @pytest.mark.parametrize('incomplete', [False, True])
-async def test_deleted_cards_keep_history_and_canvas_deletion_releases_only_its_files(runtime, image_storage, incomplete):
+async def test_deleted_cards_keep_history_and_canvas_deletion_retains_project_outputs(runtime, image_storage, incomplete):
     from app.api.v1.routes.studio.files import router
     runtime.app.include_router(router, prefix='/files')
     await image_card(runtime, count=3 if incomplete else 2)
@@ -47,12 +47,16 @@ async def test_deleted_cards_keep_history_and_canvas_deletion_releases_only_its_
     assert (await runtime.client.delete('/files/' + second)).status_code == 409
     assert (await runtime.client.delete(runtime.url, params={**canvas_params(runtime.url), **({'expected_revision': 3})})).status_code == 200
     assert (await runtime.client.get(runtime.url + '/runtime')).status_code == 404
-    assert (await runtime.client.delete('/files/' + second)).status_code == 200
+    detail = (await runtime.client.get('/files/' + second)).json()['data']
+    assert [(usage['project_id'], usage['usage_kind']) for usage in detail['usages']] == [(runtime.project_id, 'generated')]
+    assert (await runtime.client.delete('/files/' + second)).status_code == 409
     assert (await runtime.client.delete('/files/' + first)).status_code == 409
     assert (await runtime.client.get('/files/' + first + '/download')).content == b'first'
     assert (await runtime.client.get(other_url)).json()['data']['document']['cards'][0]['file_id'] == first
     assert (await runtime.client.delete(other_url, params={**canvas_params(other_url), **({'expected_revision': 1})})).status_code == 200
-    assert (await runtime.client.delete('/files/' + first)).status_code == 200
+    detail = (await runtime.client.get('/files/' + first)).json()['data']
+    assert [(usage['project_id'], usage['usage_kind']) for usage in detail['usages']] == [(runtime.project_id, 'generated')]
+    assert (await runtime.client.delete('/files/' + first)).status_code == 409
 
 
 @pytest.mark.asyncio
@@ -83,7 +87,10 @@ async def test_project_deletion_cleans_canvas_history_but_keeps_other_project_co
     assert (await runtime.client.delete('/files/' + file_id)).status_code == 409
     assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'project-image'
     assert (await runtime.client.delete('/projects/' + other_project)).status_code == 200
-    assert (await runtime.client.delete('/files/' + file_id)).status_code == 200
+    # 两个来源项目均已删除，残留生成任务的依赖范围不再可核清。
+    assert (await runtime.client.get('/files/' + file_id)).json()['data']['usage_status'] == 'unknown'
+    assert (await runtime.client.delete('/files/' + file_id)).status_code == 409
+    assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'project-image'
 
 
 @pytest.mark.asyncio
@@ -147,7 +154,9 @@ async def test_single_consumer_retains_uploaded_input_until_canvas_history_remov
         assert (await runtime.client.delete('/files/' + file_id)).status_code == 409
         assert (await runtime.client.delete(release)).status_code == 200
         assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'known'
-        assert (await runtime.client.delete('/files/' + file_id)).status_code == 200
+        assert (await runtime.client.get('/files/' + file_id)).json()['data']['usage_status'] == 'unknown'
+        assert (await runtime.client.delete('/files/' + file_id)).status_code == 409
+        assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'known'
         worker.text_pool.shutdown(wait=False)
 
 

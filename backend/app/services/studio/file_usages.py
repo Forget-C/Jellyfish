@@ -6,6 +6,9 @@ from sqlalchemy import Select, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.utils import normalize_q
+from app.core.contracts.file_service import FileUsageRecord
+from app.models.generation_canvas import CanvasRunNode, GenerationCanvas
+from app.models.task import TaskInput, TaskOutput
 from app.models.studio import (
     Chapter,
     FileItem,
@@ -16,6 +19,36 @@ from app.models.studio import (
     Scene,
 )
 from app.models.types import FileUsageKind
+
+
+def ordinary_ownership(row: FileUsage | FileUsageRecord) -> bool:
+    """共用授权和可见登记的普通归属。删除仍须另行核实上传来源。"""
+    return row.usage_kind == "upload" or (
+        row.usage_kind in {"generation_upload", "generated"} and not row.source_ref
+    )
+
+
+async def verified_canvas_usage(db, row: FileUsage | FileUsageRecord) -> bool:
+    """核对项目画布的实际引用或任务输入输出。单独登记来源不能赋予共享资格。"""
+    canvas_id, _, source = row.source_ref.partition(":")
+    if not row.project_id or not source:
+        return False
+    canvas = await db.get(GenerationCanvas, canvas_id)
+    if not canvas or canvas.id != canvas_id or canvas.project_id != row.project_id or canvas.kind != "scene":
+        return False
+    if row.usage_kind == "canvas_content":
+        return any(card["id"] == source and card["type"] in {"content.image", "content.audio", "content.video"}
+                   and card.get("file_id") == row.file_id for card in canvas.document.get("cards", []))
+    node_id, _, ordinal = source.partition(":")
+    node = await db.get(CanvasRunNode, node_id)
+    if not node or node.id != node_id or node.canvas_id != canvas_id or not node.task_id:
+        return False
+    if row.usage_kind == "canvas_history":
+        positions = await db.scalars(select(TaskOutput.ordinal).where(
+            TaskOutput.task_id == node.task_id, TaskOutput.file_id == row.file_id))
+        return any(str(position) == ordinal for position in positions)
+    return source == node_id and await db.scalar(select(TaskInput.task_id).where(
+        TaskInput.task_id == node.task_id, TaskInput.file_id == row.file_id).limit(1)) is not None
 
 
 async def upsert_file_usage(
@@ -131,11 +164,12 @@ async def list_files_by_scope_paginated(
     allow_order_fields: set[str] | None = None,
     default_order: str = "created_at",
     file_type: str | None = None,
+    position_ids: set[str] | None = None,
 ) -> tuple[list[FileItem], int]:
     """按项目及可选章节标题过滤文件（标题多命中时并集），去重后分页。"""
     allow_fields = allow_order_fields or {"name", "created_at", "updated_at"}
     order_col = order if order and order in allow_fields else default_order
-    ord_attr = getattr(FileItem, order_col)
+    ord_attr = FileItem.display_name if order_col == "name" else getattr(FileItem, order_col)
 
     def _apply_scope_filters(stmt: Select) -> Select:
         stmt = stmt.where(FileUsage.project_id == project_id)
@@ -155,10 +189,12 @@ async def list_files_by_scope_paginated(
         .where(FileItem.delete_requested_at.is_(None), FileItem.deleted_at.is_(None), FileItem.is_project_cover.is_(False))
     )
     grouped = _apply_scope_filters(grouped)
+    if position_ids is not None:
+        grouped = grouped.where(FileItem.id.in_(position_ids))
     if file_type is not None:
         grouped = grouped.where(FileItem.type == file_type)
     if qn:
-        grouped = grouped.where(FileItem.name.ilike(f"%{qn}%"))
+        grouped = grouped.where(FileItem.display_name.ilike(f"%{qn}%"))
     grouped = grouped.group_by(FileItem.id)
     grouped_sub = grouped.subquery()
 
@@ -171,6 +207,7 @@ async def list_files_by_scope_paginated(
         .select_from(grouped_sub)
         .order_by(
             grouped_sub.c._ord_key.desc() if is_desc else grouped_sub.c._ord_key.asc(),
+            grouped_sub.c.id,  # 同一时间更新的文件跨页仍须保持稳定顺序。
         )
         .offset((page - 1) * page_size)
         .limit(page_size)

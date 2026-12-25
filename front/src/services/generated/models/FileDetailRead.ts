@@ -2,6 +2,10 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { FileAssetLocation } from './FileAssetLocation';
+import type { FileCanvasLocation } from './FileCanvasLocation';
+import type { FileFixedLocation } from './FileFixedLocation';
+import type { FileTaskLocation } from './FileTaskLocation';
 import type { FileTypeEnum } from './FileTypeEnum';
 import type { FileUsageRead } from './FileUsageRead';
 /**
@@ -29,8 +33,59 @@ export type FileDetailRead = {
      */
     tags?: Array<string>;
     deleted?: boolean;
+    /**
+     * 原件字节数，缺失表示未知
+     */
+    size_bytes?: (number | null);
+    /**
+     * 可核实的完整生成输出登记时间，缺失表示未知
+     */
+    generated_at?: (string | null);
+    /**
+     * 目录使用状态，未核清时为 unknown
+     */
+    usage_status?: ('unused' | 'history' | 'in_use' | 'unknown' | null);
+    /**
+     * deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件
+     */
+    deletion_status?: ('pending' | 'deleted' | null);
+    canvas_locations?: (Array<FileCanvasLocation> | null);
+    task_locations?: Array<FileTaskLocation>;
+    /**
+     * 可回看的项目生成任务 ID
+     */
+    generation_task_id?: (string | null);
+    /**
+     * 可见项目归属，按项目 ID 映射名称
+     */
+    projects?: Record<string, string>;
+    /**
+     * 可直接核对删除的唯一归属项目，申请时重新校验
+     */
+    deletion_project_id?: (string | null);
+    /**
+     * 可在全局核对无项目原件，申请时重新校验
+     */
+    can_request_deletion?: boolean;
+    /**
+     * 可申请移除归属的项目，提交时另核使用与保护
+     */
+    removal_project_ids?: Array<string>;
+    fixed_locations?: Array<FileFixedLocation>;
+    /**
+     * 未核实的制作登记 ID，保留既有保护
+     */
+    unverified_directing_usages?: Array<number>;
+    asset_locations?: Array<FileAssetLocation>;
+    /**
+     * 仅计有权查看的实际位置和用途，不含归属及历史
+     */
+    visible_usage_count?: number;
+    /**
+     * 已核清的实际使用处数，未知或受限时为空
+     */
+    usage_count?: (number | null);
     usages?: Array<FileUsageRead>;
     width?: (number | null);
     height?: (number | null);
 };
-

@@ -30,7 +30,7 @@ def _adopted_input_reasons(compiled):
 
 async def current_file_usage(db, canvas, file_ids):
     """Observe one saved document and the same effective media as run precheck."""
-    if not file_ids:
+    if file_ids is not None and not file_ids:
         return {}
     document = CanvasDocument.model_validate(canvas.document)
     context = CanvasOutputContext(document)
@@ -40,7 +40,7 @@ async def current_file_usage(db, canvas, file_ids):
     usage = defaultdict(lambda: defaultdict(set))
 
     def add(file_id, card_id, reason):
-        if file_id in file_ids:
+        if file_ids is None or file_id in file_ids:
             usage[file_id][card_id].add(reason)
 
     for card in document.cards:
@@ -59,6 +59,11 @@ async def current_file_usage(db, canvas, file_ids):
 
     if any(card.type.startswith('processor.') for card in document.cards):
         for card, _, snapshot in processing_sources(document, await published_videos(db, document)):
-            if snapshot:
-                add(snapshot['source_file_id'], card.id, 'adopted_input')
+            # 手动选帧只在确认时读取视频，已保存的图片独立可用。
+            if not snapshot or card.type == 'processor.pick_frame':
+                continue
+            # 音轨发布后可独立播放。动态首尾帧和未完成的处理仍依赖当前视频。
+            if card.type == 'processor.audio_track' and any(item.available for item in outputs.get(card.id, ())):
+                continue
+            add(snapshot['source_file_id'], card.id, 'adopted_input')
     return usage

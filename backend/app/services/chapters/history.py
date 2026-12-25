@@ -738,7 +738,9 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
 
 async def remove_chapter(db, chapter):
     """在父行仍能核定归属时清除从属记录，避免未启用外键级联的库留下孤儿。"""
+    from app.services.chapters.canvases import delete_delivered_canvases
     from app.services.studio.task_retirement import retire_chapter_tasks
+    await delete_delivered_canvases(db, chapter)
     await retire_chapter_tasks(db, chapter)
     for child in (ChapterSaveReceipt, ChapterHistory):
         await db.execute(delete(child).where(child.chapter_id == chapter.id)

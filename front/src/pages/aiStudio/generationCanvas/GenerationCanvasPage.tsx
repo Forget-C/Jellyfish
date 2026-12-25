@@ -42,7 +42,7 @@ function CanvasEditor({ canvasId }: { canvasId?: string }) {
     back={{ label: chapterId ? uiText("返回章节画布") : uiText("返回画布列表"), onClick: () => navigate(listLocation) }} hostError={error}
     chapterId={chapterId}
     renderFeedback={current => chapterId && current?.source_changed && <Alert type="warning" message={uiText("章节原文已变化，画布仍使用创建时的原文。")} />}
-    targetRun={search.get('run')} targetNode={search.get('node')} targetCheck={null} targetReport={null}
+    targetCard={search.get('card')} targetRun={search.get('run')} targetNode={search.get('node')} targetCheck={null} targetReport={null}
     onCloseRunHistory={() => setSearch(withoutRunTarget, { replace: true, state: window.history.state?.usr ?? state })}
     renderCanvasManagement={({ current, document, running, editable, saving, settingsBlocked, settingsPending, settingsDraft, clearSettingsDraft, settingsError, saveSettings, requestLeave, canEdit }, focusMenu, records) => <>
       <Button variant="quiet" icon={<SettingOutlined />} data-menu-close disabled={!document || !editable || saving || settingsBlocked || settingsPending}

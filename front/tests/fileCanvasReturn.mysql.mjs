@@ -1,0 +1,130 @@
+// 复用 file_media_access.py 的隔离环境，另在相同环境的 backend 运行 python -m app.task_worker。
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { writeFile, rename } from 'node:fs/promises'
+import { createImageProvider, generateImages } from './fileGeneration.helpers.mjs'
+import { chromium, request } from 'playwright'
+import { closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
+
+const { SYNTH_GRANTS: grants, S12A_FRONT: web, S12A_API: backend } = process.env
+assert.match(web, /^http:\/\/127\.0\.0\.1:412\d{2}$/)
+assert.match(backend, /^http:\/\/127\.0\.0\.1:512\d{2}$/)
+assert.match(grants ?? '', /^(?:\/private)?\/tmp\/(?:s12a-env\/)?t\d{2}\.\w+\/grants\.json$/)
+const studio = '/api/v1/studio'
+const files = studio + '/files'
+const id = randomUUID().slice(0, 8)
+const chapter = id + '-chapter'
+const client = await request.newContext({ baseURL: backend })
+async function data(res) {
+  assert.ok(res.ok(), await res.text())
+  return (await res.json()).data
+}
+const post = (path, body) => client.post(path, { data: body }).then(data)
+const get = path => client.get(path).then(data)
+const browser = await chromium.launch()
+const page = await browser.newPage({ locale: 'zh-CN' })
+page.setDefaultTimeout(15000)
+await page.addInitScript(url => { window.__ENV = { BACKEND_URL: url } }, backend)
+let provider
+try {
+  provider = await createImageProvider(client)
+  await post(studio + '/projects', { id, name: id, style: '真人都市' })
+  await post(studio + '/chapters', { id: chapter, project_id: id, index: 1, title: chapter, raw_text: '开场。' })
+  const query = '?project_id=' + id
+  const options = { client, web, page, id, chapter, modelId: provider.id }
+  const { canvas, path, url } = await generateImages(options)
+  const runtime = async () => (await get(path + '/runtime' + query)).current_outputs
+  const original = await runtime()
+  const file = original.m[0].file_id
+  const detail = await get(files + '/' + file)
+  console.log(id, canvas.id, file)
+  const actor = studio + '/entities/actor'
+  await post(actor, { id, name: id, project_id: id })
+  await post(actor + '/' + id + '/images', { file_id: file })
+  const twin = await post(studio + '/chapters/' + chapter + '/canvases' + query + '&request_id=' + randomUUID())
+  await data(await client.put(studio + '/generation-canvases/' + twin.id + query, { data: {
+    request_id: randomUUID(), expected_revision: twin.revision, document: { ...twin.document, name: canvas.document.name },
+  } }))
+  await closeCanvasDetails(page)
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('更多操作').click()
+  await button('画布文件').click()
+  const chosen = page.getByRole('checkbox', { name: '选择 ' + detail.name })
+  await chosen.check()
+  await button('预览 ' + detail.name).click()
+  const preview = page.getByRole('region', { name: '媒体预览' })
+  await preview.getByText('#' + file).waitFor()
+  await preview.getByRole('link', { name: /演员/ }).waitFor()
+  await preview.getByText('1 张卡片在用').waitFor()
+  const link = preview.getByRole('link', { name: '在文件管理中查看当前画布' })
+  await link.waitFor({ timeout: 4000 })
+  const [target] = await Promise.all([page.waitForEvent('popup'), link.press('Enter')])
+  const params = new URL(target.url()).searchParams
+  assert.deepEqual(['project', 'chapter', 'canvas', 'file'].map(key => params.get(key)), [id, chapter, canvas.id, file])
+  await target.getByRole('dialog').getByText('#' + file).waitFor({ timeout: 8000 })
+  await target.keyboard.press('Escape')
+  await target.getByText('已显示全部 2 个文件').waitFor()
+  await target.locator('[data-file-id="' + file + '"] button:focus').waitFor({ timeout: 2500 })
+  const headers = { 'X-Synth-User': 'reader' }
+  const reader = await request.newContext({ baseURL: backend, extraHTTPHeaders: headers })
+  const grant = async rights => {
+    await writeFile(grants + '.new', JSON.stringify({ default: { reader: rights } }))
+    await rename(grants + '.new', grants)
+  }
+  await grant({ [id]: 'read' })
+  assert.equal((await reader.get(files + '/' + file)).status(), 200)
+  await grant({})
+  assert.equal((await reader.get(files + '/' + file)).status(), 404)
+  await reader.dispose()
+  await target.setExtraHTTPHeaders(headers)
+  await target.reload()
+  await target.getByText('当前画布范围内无法定位原件，请返回画布或清除筛选。').waitFor({ timeout: 4000 })
+  assert.equal(await target.getByRole('dialog').count(), 0)
+  await target.getByRole('button', { name: '清除筛选' }).click()
+  assert.equal(new URL(target.url()).search, '')
+  await target.close()
+  await page.bringToFront()
+  assert.equal(page.url(), url)
+  await preview.getByText('#' + file).waitFor()
+  await button('返回画布文件').click()
+  assert.ok(await button('预览 ' + detail.name).evaluate(el => document.activeElement === el))
+  assert.ok(await chosen.isChecked())
+  assert.deepEqual(await runtime(), original)
+  await page.close()
+
+  const sizes = [[1920,1080], [1440,900], [1366,768], [1024,768], [1024,440], [390,844],
+    [375,768], [767,800], [768,800], [683,384]]
+  for (const locale of ['zh-CN', 'en-US']) for (const theme of ['mist', 'solid']) {
+    const layout = await browser.newPage({ locale, hasTouch: true })
+    layout.setDefaultTimeout(8000)
+    await layout.addInitScript(({ locale, theme }) => {
+      localStorage.setItem('jellyfish_language', locale)
+      localStorage.setItem('jellyfish_appearance', theme)
+    }, { locale, theme })
+    await layout.goto(url)
+    const zh = locale === 'zh-CN'
+    const action = name => layout.getByRole('button', { name, exact: true })
+    await action(zh ? '更多操作' : 'More actions').click()
+    await action(zh ? '画布文件' : 'Canvas files').click()
+    await action((zh ? '预览 ' : 'Preview ') + detail.name).click()
+    const jump = layout.getByRole('link', { name: zh ? '在文件管理中查看当前画布' : 'View this canvas in File Manager' })
+    for (const [width, height] of sizes) {
+      await layout.setViewportSize({ width, height })
+      if (width < 768) await jump.tap({ trial: true })
+      else await jump.click({ trial: true })
+      assert.ok(await jump.evaluate(el => {
+        const box = el.closest('section')
+        return box.scrollWidth <= box.clientWidth + 1
+      }), [locale, theme, width, height].join('/'))
+    }
+    const [opened] = await Promise.all([layout.waitForEvent('popup'), jump.tap()])
+    await opened.getByRole('dialog').getByText('#' + file).waitFor()
+    await opened.close()
+    console.log(locale, theme, sizes.length)
+    await layout.close()
+  }
+} finally {
+  provider?.close()
+  await browser.close()
+  await client.dispose()
+}

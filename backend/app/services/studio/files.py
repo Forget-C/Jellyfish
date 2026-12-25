@@ -143,7 +143,7 @@ class StudioFileService:
         async with self._transaction():
             if await self._metadata.get(file_id) is None:
                 await self._metadata.add(FileRecord(
-                    id=file_id, type=file_type, name=f"{task_id}-{ordinal}", storage_key=key,
+                    id=file_id, type=file_type, name=f"generated-{file_id[:12]}", storage_key=key,
                     content_type=content_type, size_bytes=size, content_hash=content_hash,
                     duration_ms=duration_ms,
                 ))
@@ -178,7 +178,10 @@ class StudioFileService:
                 thumbnail = thumbnail_url(record.id)
             elif record.type == FileType.image:
                 thumbnail = f"/api/v1/studio/files/{record.id}/download"
-        return FileView(record.id, record.type, record.name, thumbnail, record.tags, deleted, record.width, record.height)
+        return FileView(
+            record.id, record.type, record.name, thumbnail, record.tags, deleted, record.width, record.height,
+            deletion_status="deleted" if record.deleted_at else "pending" if deleted else None,
+        )
 
     async def request_delete(self, file_id: str) -> None:
         """在文件行锁下核对引用，并由 Worker 在事务提交后清理字节。"""

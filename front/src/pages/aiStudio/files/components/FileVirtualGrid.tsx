@@ -4,7 +4,7 @@ import type { useFileViewport } from './useFileViewport'
 type Props<T extends { id: string }> = {
   files: T[]; viewport: ReturnType<typeof useFileViewport>; root: RefObject<HTMLDivElement>
   pinnedIds: (string | undefined)[]; onFocus: (id: string | undefined) => void
-  className: string; children: (file: T) => ReactNode
+  className: string; children: (file: T, visible: boolean) => ReactNode
 }
 
 /** Shared row window, stable focus pins and keyboard traversal for both file collections. */
@@ -34,6 +34,6 @@ export function FileVirtualGrid<T extends { id: string }>({ files, viewport, roo
           targets?.[backwards ? targets.length - 1 : 0]?.focus({ preventScroll: true })
         })
       }}
-      style={{ position: 'absolute', top: Math.floor(index / viewport.columns) * viewport.stride, left: `calc(${index % viewport.columns} * (100% + 16px) / ${viewport.columns})`, width: `calc((100% - ${(viewport.columns - 1) * 16}px) / ${viewport.columns})` }}>{children(file)}</div>)}
+      style={{ position: 'absolute', top: Math.floor(index / viewport.columns) * viewport.stride, left: `calc(${index % viewport.columns} * (100% + 16px) / ${viewport.columns})`, width: `calc((100% - ${(viewport.columns - 1) * 16}px) / ${viewport.columns})` }}>{children(file, index >= viewport.visibleStart * viewport.columns && index < viewport.visibleEnd * viewport.columns)}</div>)}
   </div>
 }

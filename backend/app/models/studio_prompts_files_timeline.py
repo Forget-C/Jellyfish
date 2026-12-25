@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, JSON, Index, Integer, String, Text, false
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import BigInteger, Boolean, DateTime, JSON, Index, Integer, String, Text, case, false, func, literal
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from app.core.db import Base
 from app.models.base import TimestampMixin
@@ -59,6 +59,12 @@ class FileItem(Base, TimestampMixin):
         nullable=False, unique=True,
         comment="不可变对象的唯一存储 key",
     )
+    # 旧默认名含来源任务号。只在不可变存储键与默认名完全吻合时投影，保留用户命名与原记录。
+    display_name: Mapped[str] = column_property(case(
+        (storage_key == literal("generated/") + func.replace(name, "-", "/"),
+         literal("generated-") + func.substr(id, 1, 12)),
+        else_=name,
+    ))
     content_type: Mapped[str] = mapped_column(String(255), nullable=False, default="application/octet-stream")
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     width: Mapped[int | None] = mapped_column(Integer)

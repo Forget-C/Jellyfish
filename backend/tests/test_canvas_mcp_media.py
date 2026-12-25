@@ -54,6 +54,18 @@ async def test_mcp_reuses_generated_first_frame_across_free_canvases(runtime, ge
             files={'file': ('private.png', b'private', 'image/png')})
         assert private_upload.is_success, private_upload.text
         private_id = private_upload.json()['data']['id']
+        # 用户可在自由画布引用自己能读取的项目原件，MCP 仍不能沿用此授权。
+        canvases = '/api/v1/studio/generation-canvases'
+        created = await http.post(canvases, json={'name': '项目素材引用'})
+        assert created.is_success, created.text
+        canvas = created.json()['data']
+        canvas['document']['cards'].append({'id': 'source', 'type': 'content.image', 'file_id': private_id})
+        saved = await http.put(f"{canvases}/{canvas['id']}", json={
+            'request_id': 'private-user', 'expected_revision': canvas['revision'], 'document': canvas['document'],
+        })
+        assert saved.is_success, saved.text
+        denied = await mcp.call_tool('canvas_read', {'canvas_ref': {'canvas_id': canvas['id']}})
+        assert denied.isError and 'INVALID_MEDIA_FILE' in denied.content[0].text
         frame = await invoke(mcp, 'canvas_prepare_video_frame', canvas_ref=source, command={
             'request_id': 'processed-frame', 'source_card_id': 'video', 'source_file_id': video_id,
             'at_ms': 0, 'result': (await video_result_identity(mcp, source)),

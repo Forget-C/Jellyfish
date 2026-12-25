@@ -1,0 +1,334 @@
+"""文件详情中的业务位置只取自实际使用方，目录登记不参与累加。"""
+
+from dataclasses import asdict
+from datetime import UTC
+
+from sqlalchemy import or_, select
+
+from app.core.tenant_access import TenantAsyncSession
+from app.core.contracts.file_service import FileConflict, FileUsageRecord, FileView
+from app.models.directing import CutFrame, CutTakeReference, DirectingRevision, ProjectStyleRecord, Sequence, Take
+from app.models.studio_file_usages import FileProjectReceipt
+from app.models.task import TaskInput, TaskOutput
+from app.models.studio import Chapter, FileItem, FileUsage, Project
+
+from app.schemas.studio.files import FileAssetLocation, FileDetailRead, FileFixedLocation, FileUsageRead
+from app.services.generation_canvas.files import canvas_locations
+from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
+from app.services.studio.file_receipts import known_upload_ids
+from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_USAGE, mcp_upload_origin
+from app.services.studio.file_usages import ordinary_ownership, verified_canvas_usage
+from app.services.task_queries import TaskQueries
+from app.services.studio.entity_specs import entity_spec
+from app.services.studio.project_access import allows_project, readable_projects, require_project
+from app.services.studio.resource_references import saved_reference_matches
+
+
+async def asset_locations(db: TenantAsyncSession, file_id: str) -> list[FileAssetLocation]:
+    """按图片成员定位，使用方所属项目与文件本身的归属分别授权。"""
+    projects = await readable_projects(db)
+    covers = select(Project.id, Project.name).where(
+        Project.id.in_(projects), Project.cover_file_id == file_id,
+    ).order_by(Project.id)
+    result = [
+        FileAssetLocation(kind="cover", project_id=pid, project_name=name, asset_id=pid, asset_name=name)
+        for pid, name in await db.execute(covers)
+    ]
+    for kind in ("actor", "character", "scene", "prop", "costume"):
+        spec = entity_spec(kind)
+        model, image = spec.model, spec.image_model
+        owners = select(model.id, model.name, model.project_id, Project.name).select_from(model).outerjoin(
+            Project, Project.id == model.project_id,
+        ).where(or_(model.project_id.is_(None), model.project_id.in_(projects))).order_by(model.id)
+        query = owners.add_columns(image.id).join(
+            image, getattr(image, spec.id_field) == model.id,
+        ).where(image.file_id == file_id).order_by(image.id)
+        for owner, name, pid, project, member in await db.execute(query):
+            result.append(FileAssetLocation(
+                kind=kind, project_id=pid, project_name=project, asset_id=owner, asset_name=name, image_id=member,
+            ))
+        references = owners.add_columns(model.references).where(
+            saved_reference_matches(db, model, {"file_id": file_id}),
+        )
+        for owner, name, pid, project, entries in await db.execute(references):
+            seen = set()
+            for entry in entries:
+                if not isinstance(entry, dict) or entry.get("file_id") != file_id:
+                    continue
+                role, source = entry.get("role"), entry.get("source_image_id")
+                if (role, source) in seen:
+                    continue
+                seen.add((role, source))
+                result.append(FileAssetLocation(
+                    kind=kind, project_id=pid, project_name=project, asset_id=owner, asset_name=name,
+                    reference_role=role, source_image_id=source,
+                ))
+    return result
+
+
+def _mentions_file(value, file_id: str) -> bool:
+    """只核对固定正文中结构化的原件字段，不匹配备注文本或相似编号。"""
+    if isinstance(value, dict):
+        return (value.get("file_id") == file_id or value.get("preview_file_id") == file_id
+                or any(_mentions_file(child, file_id) for child in value.values()))
+    return isinstance(value, list) and any(_mentions_file(child, file_id) for child in value)
+
+
+async def _revision_uses_file(db, row, file_id):
+    """剪辑使用选中的 Take，提示词沿用指定计划单元，二者未必在正文重复存文件 ID。"""
+    if _mentions_file(row.body, file_id):
+        return True
+    if await db.scalar(select(CutTakeReference.take_id).join(
+        Take, Take.id == CutTakeReference.take_id,
+    ).where(CutTakeReference.revision_id == row.record_id, Take.sequence_id == row.sequence_id,
+            Take.file_id == file_id).limit(1)):
+        return True
+    if row.revision_kind != "prompt" or not isinstance(row.body, dict):
+        return False
+    plan = await db.scalar(select(DirectingRevision.payload).where(
+        DirectingRevision.id == row.body.get("plan_revision_id"),
+        DirectingRevision.sequence_id == row.sequence_id, DirectingRevision.kind == "plan",
+    ))
+    return isinstance(plan, dict) and any(
+        isinstance(unit, dict) and unit.get("id") == row.body.get("unit_id")
+        and _mentions_file(unit.get("references"), file_id) for unit in plan.get("units") or []
+    )
+
+
+async def fixed_locations(
+    db: TenantAsyncSession, file_id: str, usages: list[FileUsageRecord],
+) -> tuple[list[FileFixedLocation], list[int]]:
+    """Take 和剪辑帧独立于目录保留。可由调用方填写的来源须与真实记录相符。"""
+    projects = await readable_projects(db)
+    pending = {
+        (row.project_id, row.chapter_id, row.usage_kind, row.source_ref): row.id
+        for row in usages if row.usage_kind in ("directing_take", "directing_reference")
+    }
+    result = []
+    scene = select(
+        Project.id.label("project_id"), Project.name.label("project_name"),
+        Chapter.id.label("chapter_id"), Chapter.title.label("chapter_title"),
+        Sequence.id.label("sequence_id"), Sequence.title.label("sequence_title"),
+    ).select_from(Sequence).join(Chapter, Chapter.id == Sequence.chapter_id).join(
+        Project, Project.id == Chapter.project_id,
+    ).where(Project.id.in_(projects))
+    for model, kind in ((Take, "take"), (CutFrame, "frame")):
+        query = scene.join(model, model.sequence_id == Sequence.id).add_columns(model.id.label("record_id"))
+        if model is CutFrame:
+            query = query.add_columns(CutFrame.take_id, CutFrame.at_ms)
+        for row in (await db.execute(query.where(model.file_id == file_id).order_by(model.id))).mappings():
+            result.append(FileFixedLocation(kind=kind, **row))
+            key = ("directing_take", row.record_id) if model is Take else (
+                "directing_reference", f"frame:{row.take_id}:{row.at_ms}",
+            )
+            pending.pop((row.project_id, row.chapter_id, *key), None)
+
+    for model, kind, usage_kind in (
+        (Take, "annotation", "directing_take"), (DirectingRevision, "revision", "directing_reference"),
+    ):
+        refs = [ref for _, _, usage, ref in pending if usage == usage_kind]
+        if not refs:
+            continue
+        body = Take.annotation if model is Take else DirectingRevision.payload
+        query = scene.join(model, model.sequence_id == Sequence.id).add_columns(
+            model.id.label("record_id"), body.label("body"),
+        ).where(model.id.in_(refs)).order_by(model.id)
+        if model is DirectingRevision:
+            query = query.add_columns(DirectingRevision.kind.label("revision_kind"))
+        for row in (await db.execute(query)).mappings():
+            key = (row.project_id, row.chapter_id, usage_kind, row.record_id)
+            if key not in pending:
+                continue
+            if (_mentions_file(row.body, file_id) if model is Take else await _revision_uses_file(db, row, file_id)):
+                pending.pop(key)
+                result.append(FileFixedLocation(kind=kind, **row))
+
+    styles = [ref[6:] for _, _, usage, ref in pending if usage == "directing_reference" and ref.startswith("style:")]
+    if styles:
+        query = select(ProjectStyleRecord, Project.name).join(
+            Project, Project.id == ProjectStyleRecord.project_id,
+        ).where(Project.id.in_(projects), ProjectStyleRecord.id.in_(styles)).order_by(ProjectStyleRecord.id)
+        for style, name in await db.execute(query):
+            key = (style.project_id, None, "directing_reference", "style:" + style.id)
+            if key in pending and _mentions_file(style.payload, file_id):
+                pending.pop(key)
+                result.append(FileFixedLocation(
+                    kind="style", record_id=style.id, project_id=style.project_id, project_name=name,
+                ))
+    return result, sorted(pending.values())
+
+
+def _visible_registrations(usages, admin, unverified):
+    """受限用户的业务位置只由各领域授权返回，避免从原始登记反查私人任务和卡片。"""
+    result = []
+    for row in usages:
+        if admin or ordinary_ownership(row):
+            result.append(FileUsageRead.model_validate(row))
+        elif row.id in unverified:
+            result.append(FileUsageRead.model_validate(row).model_copy(update={"source_ref": ""}))
+    return result
+
+
+async def file_measurements(db, sources):
+    """只认授权可见的唯一媒体输出。完整原件与输出在同一事务登记，上传或副本不推算。"""
+    if not sources:
+        return {}
+    rows = select(FileItem.id, FileItem.size_bytes, FileItem.storage_key, FileItem.created_at).where(
+        FileItem.id.in_(sources),
+    )
+    result = {}
+    for key, size, storage_key, created in await db.execute(rows):
+        task = sources[key]
+        generated = task and storage_key.startswith(f"generated/{task}/")
+        result[key] = {
+            "size_bytes": size,
+            "generated_at": created.replace(tzinfo=UTC) if generated else None,
+        }
+    return result
+
+
+async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list[FileUsageRecord]) -> FileDetailRead:
+    """各使用方按业务位置和用途去重。归属与历史另列，不参与实际依赖计数。"""
+    tasks, generation_task_id = await TaskQueries(db).file_locations(view.id)
+    ids = {row.project_id for row in usages if row.project_id}
+    projects = dict((await db.execute(
+        select(Project.id, Project.name).where(Project.id.in_(ids)).order_by(Project.id),
+    )).all()) if ids else {}
+    locations, incomplete = await canvas_locations(db, {view.id: set(projects)})
+    canvases = locations[view.id]
+    assets = await asset_locations(db, view.id)
+    fixed, unverified = await fixed_locations(db, view.id, usages)
+    count = len(assets) + len(fixed) + len(canvases) + sum(task.state != "history" for task in tasks)
+    admin = db.access.principal.membership.is_tenant_admin
+    measurements = await file_measurements(db, {view.id: generation_task_id})
+    detail = FileDetailRead(
+        **measurements.get(view.id, {}),
+        **asdict(view), usages=_visible_registrations(usages, admin, unverified),
+        fixed_locations=fixed, unverified_directing_usages=unverified, projects=projects,
+        removal_project_ids=[pid for pid in projects if not view.deleted and await allows_project(db, pid, "delete")],
+        canvas_locations=canvases if canvases or view.id not in incomplete else None,
+        task_locations=tasks, generation_task_id=generation_task_id,
+        asset_locations=assets, visible_usage_count=count,
+    )
+    complete = admin and ids == projects.keys() and view.id not in incomplete and not unverified and not view.deleted
+    if complete and await _verified_dependencies(db, detail, usages):
+        detail.usage_count = count
+    detail.usage_status = usage_status(bool(count), detail.usage_count is not None, tasks)
+    detail.can_request_deletion = (
+        admin and detail.usage_status == "unused"
+        and all(row.usage_kind == CANVAS_MCP_UPLOAD_USAGE for row in usages)
+    )
+    if admin and detail.usage_status == "unused" and len(projects) == 1:
+        project_id = next(iter(projects))
+        if project_id in detail.removal_project_ids and await _ordinary_upload(db, view.id, project_id, usages):
+            detail.deletion_project_id = project_id
+    return detail
+
+
+async def _ordinary_upload(db, file_id, project_id, usages):
+    """仅允许解除普通上传归属。后补加入的项目不能单独证明原件来源。"""
+    if not all(row.project_id == project_id and row.usage_kind in {"upload", "generation_upload"}
+               and not row.source_ref for row in usages):
+        return False
+    joined = await db.scalar(select(FileProjectReceipt.id).where(
+        FileProjectReceipt.file_id == file_id, FileProjectReceipt.project_id == project_id,
+        FileProjectReceipt.action == "join", FileProjectReceipt.changed.is_(True),
+    ).limit(1))
+    return not joined or bool(await db.scalar(known_upload_ids([file_id])))
+
+
+def usage_status(active, complete, tasks):
+    """可见依赖足以说明在用，只有完整核实后才能区分仅历史和未使用。"""
+    if active:
+        return "in_use"
+    if not complete:
+        return "unknown"
+    return "history" if tasks else "unused"
+
+
+async def _verified_dependencies(db, detail: FileDetailRead, usages: list[FileUsageRecord]) -> bool:
+    """不能凭没有可见位置认定无依赖。零处结论须另核实原有保护条件。"""
+    file_id = detail.id
+    tasks = detail.task_locations
+    if any(task.state == "unknown" for task in tasks) or not await verified_registrations(
+            db, detail.canvas_locations, detail.fixed_locations, usages,
+    ):
+        return False
+    metadata = SqlAlchemyFileMetadataRepository(db)
+    record = await metadata.get(file_id)
+    needs_owner = not detail.visible_usage_count and not detail.projects and not tasks
+    if (not record or record.deleted_at or record.delete_requested_at
+            or (needs_owner and not await db.scalar(known_upload_ids([file_id])))):
+        return False
+    for relation, role in ((TaskInput, "input"), (TaskOutput, "output")):
+        actual = await db.scalars(select(relation.task_id).where(relation.file_id == file_id))
+        if set(actual) != {task.task_id for task in tasks if task.role == role}:
+            return False
+    if detail.visible_usage_count:
+        return True
+    try:
+        await metadata.require_unreferenced(record, ignored_usage_ids=tuple(row.id for row in usages))
+    except FileConflict:
+        return False
+    return True
+
+
+async def verified_registrations(db, canvases, fixed, usages):
+    """核实已登记来源。制作记录在 fixed_locations 已逐项对照，未匹配时不会进入此处。"""
+    card_refs = {
+        (location.project_id, "canvas_content", f"{location.canvas_id}:{location.card_id}")
+        for location in canvases if location.kind in {"card_content", "reference_image"}
+    }
+    card_refs.update(
+        (location.project_id, "generation_upload", f"{location.canvas_id}:media:{location.card_id}")
+        for location in canvases if location.kind == "current_output"
+    )
+    for row in usages:
+        if row.usage_kind == CANVAS_MCP_UPLOAD_USAGE:
+            origin = select(FileUsage.id).join(FileItem, FileItem.id == FileUsage.file_id).where(
+                FileUsage.id == row.id, FileUsage.file_id == row.file_id, mcp_upload_origin(FileUsage.source_ref),
+            )
+            if await db.scalar(origin) is None:
+                return False
+            continue
+        if row.project_id and not row.source_ref and row.usage_kind in {"upload", "generated", "generation_upload"}:
+            continue
+        if row.usage_kind in {"directing_take", "directing_reference"} and fixed:
+            continue
+        if (row.project_id, row.usage_kind, row.source_ref) in card_refs:
+            continue
+        if row.usage_kind not in {"canvas_run", "canvas_history"} or not await verified_canvas_usage(db, row):
+            return False
+    return True
+
+
+async def request_file_deletion(db: TenantAsyncSession, file_id: str, project_id: str | None) -> None:
+    """锁内核实来源与实际画布。仅有历史时仍须经过原删除保护，不新增释放入口。"""
+    from app.services.studio.files import build_file_service
+
+    if project_id is not None:
+        await require_project(db, project_id, "delete", lock=True)
+    metadata = SqlAlchemyFileMetadataRepository(db)
+    record = await metadata.get(file_id, for_update=True)
+    if not record or record.delete_requested_at or record.deleted_at:
+        return
+    if record.id != file_id or record.is_project_cover:
+        raise FileConflict("请核对原件或在项目设置中管理封面")
+    service = build_file_service(db)
+    view, usages = await service.get_file(file_id)
+    detail = await file_usage_detail(db, view, usages)
+    if project_id is not None:
+        if detail.deletion_project_id != project_id:
+            raise FileConflict("请重新核对文件归属和使用")
+        # 同一事务内仅解除核实过的上传归属。最终全局保护拒绝时一起回滚。
+        await metadata.remove_upload_retention(tuple(row.id for row in usages))
+        await service.request_delete(file_id)
+        return
+    historical_output = detail.usage_status == "history" and all(
+        task.role == "output" for task in detail.task_locations
+    )
+    if not detail.can_request_deletion and not historical_output:
+        # 保留可见长期参考的解除说明，未知或隐藏依赖不附带位置。
+        await metadata.require_unreferenced(record)
+        raise FileConflict("原件来源或依赖未核清，请保留文件")
+    await service.request_delete(file_id)

@@ -1,5 +1,6 @@
+import type { FileFiltersValue } from './components/FileFilters'
 import { uiText, useUiText } from '../../../uiText'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { StudioFilesService, type FileRead } from '../../../services/generated'
 import api from '../../../services/aiStudioApi'
 
@@ -11,7 +12,9 @@ const normalize = (items: FileRead[]): FileEntry[] => {
 }
 
 /** Reads bounded search rounds. Refresh commits atomically so failures preserve the old list. */
-export function useManagedFiles(query: string, tag: string | undefined, onReset: () => void) {
+export function useManagedFiles({ query, tag, fileType, projectId: chosenProject, chapterId, chapterTitle, usageStatus, ranges, canvasId }: FileFiltersValue, onReset: (restore?: boolean) => void,
+  fixedProject?: string, refreshKey = 0) {
+  const projectId = fixedProject ?? chosenProject
   useUiText()
   const [files, setFiles] = useState<FileEntry[]>([])
   const [tags, setTags] = useState<string[]>([])
@@ -27,20 +30,27 @@ export function useManagedFiles(query: string, tag: string | undefined, onReset:
   const reset = useRef(onReset)
   reset.current = onReset
   const filtered = Boolean(query || tag)
-  const load = useCallback(async (refresh = false) => {
+  // A completed upload or queued observer may invoke a previous filter's callback.
+  const activeLoad = useRef<(refresh?: boolean, restore?: boolean) => Promise<void>>()
+  const load = useCallback(async (refresh = false, restore = false): Promise<void> => {
+    if (activeLoad.current !== load) return
     if (working.current || (!refresh && !cursor.current.more)) return
     working.current = true
     setBusy(true)
-    setError('')
     const generation = epoch.current
     let next = refresh ? { page: 0, scanned: 0, more: true } : { ...cursor.current }
     let collected: FileEntry[] = []
     let matched = 0
     let latestTotal: number | undefined
     try {
-      const demo = DEMO_MODE ? normalize(await api.files.list()) : undefined
-      for (let round = 0; round < (filtered ? 4 : 1) && next.more; round++) {
-        const pending = demo ? undefined : StudioFilesService.listFilesApiApiV1StudioFilesGet({ page: next.page + 1, pageSize: 24, order: 'updated_at', isDesc: true })
+      const demo = DEMO_MODE && !projectId ? normalize(await api.files.list()).filter(item => !fileType || item.type === fileType) : undefined
+      const usage = usageStatus === 'unselected' || usageStatus === 'deleted_card'
+        ? { shortcut: usageStatus } as const
+        : { usageStatus }
+      // On return replay only the pages already requested, including explicit search rounds.
+      const limit = restore ? cursor.current.page : filtered ? 4 : 1
+      for (let round = 0; round < limit && next.more; round++) {
+        const pending = demo ? undefined : StudioFilesService.listFilesApiApiV1StudioFilesGet({ projectId, chapterTitle, chapterId, ...usage, ...ranges, canvasId, fileType, page: next.page + 1, pageSize: 24, order: 'updated_at', isDesc: true })
         request.current = pending
         const data = demo ? { items: demo.slice(next.page * 24, (next.page + 1) * 24), pagination: { total: demo.length } } : (await pending)?.data
         if (generation !== epoch.current) return
@@ -61,31 +71,43 @@ export function useManagedFiles(query: string, tag: string | undefined, onReset:
           setMore(next.more)
           setTotal(latestTotal)
         }
-        if (matched >= 24 || (!refresh && !filtered)) break
+        if ((!restore && matched >= 24) || (!refresh && !filtered)) break
       }
       if (refresh) {
-        setFiles(collected)
+        setFiles([...new Map(collected.map(file => [file.id, file])).values()])
         cursor.current = next
         setScanned(next.scanned)
         setMore(next.more)
         setTotal(latestTotal)
-        reset.current()
+        reset.current(restore)
       }
+      setError('')
     } catch {
       if (generation === epoch.current) setError(refresh ? 'refresh' : 'load')
     } finally {
       if (generation === epoch.current) { working.current = false; setBusy(false) }
     }
-  }, [query, tag, filtered])
-  useEffect(() => {
+  }, [query, tag, filtered, projectId, chapterTitle, chapterId, usageStatus, ranges, canvasId, fileType])
+  useEffect(() => { setTags([]) }, [projectId])
+  useLayoutEffect(() => {
+    activeLoad.current = load
     const generation = ++epoch.current
     request.current?.cancel()
     working.current = false
     cursor.current = { page: 0, scanned: 0, more: true }
+    setError('')
     setFiles([]); setScanned(0); setTotal(undefined); setMore(true)
     reset.current()
     void load()
-    return () => { epoch.current = generation + 1; request.current?.cancel() }
-  }, [load])
-  return { files, tags, total, scanned, more, busy, error, filtered, load }
+    return () => { activeLoad.current = undefined; epoch.current = generation + 1; request.current?.cancel() }
+  }, [load, refreshKey])
+  const countLabel = filtered
+    ? more ? uiText("已找到 {{length}} 项 · 已检查 {{scanned}} 项", { length: files.length, scanned }) : uiText("共 {{length}} 个文件", { length: files.length })
+    : uiText("已加载 {{length}}{{value2}} 个文件", { length: files.length, value2: total === undefined ? '' : uiText(" / 共 {{total}}", { total }) })
+
+  const emptyLabel = filtered || ranges || usageStatus || fileType || chosenProject || chapterId || chapterTitle || canvasId ? more ? uiText("当前已检查范围内暂无匹配") : uiText("无匹配文件") : uiText("暂无文件")
+  const updateUsage = useCallback((id: string, status: FileRead['usage_status']) => {
+    setFiles(previous => previous.map(file => file.id === id ? { ...file, usage_status: status } : file))
+  }, [])
+  return { files, updateUsage, tags, countLabel, emptyLabel, more, busy, error, filtered, load }
 }

@@ -91,6 +91,7 @@ interface GenerationCanvasWorkspaceProps {
   onCanvasRead?: (canvas: CanvasRead) => void
   hostError?: string
   hostErrorAction?: ReactNode
+  targetCard?: string | null
   targetRun?: string | null
   targetNode?: string | null
   targetCheck?: string | null
@@ -108,7 +109,7 @@ export function GenerationCanvasWorkspace(props: GenerationCanvasWorkspaceProps)
 
 function OwnedCanvasWorkspace({
   freeDraft, sceneSave, renderFeedback, chapterId, projectId, canvasId, back, renderCanvasManagement, renderSceneActions, renderModelCardAction, renderModelCardMenu, modelCardSources, onCanvasRead, hostError, hostErrorAction,
-  targetRun, targetNode, targetCheck: checkCardId, targetReport: checkReportId, onCloseRunHistory, layoutPolicy,
+  targetCard, targetRun, targetNode, targetCheck: checkCardId, targetReport: checkReportId, onCloseRunHistory, layoutPolicy,
 }: GenerationCanvasWorkspaceProps) {
   const uiText = useUiText()
   const [assistantHistoryTarget, setAssistantHistoryTarget] = useState<{ canvasId: string, runId: string }>()
@@ -171,6 +172,9 @@ function OwnedCanvasWorkspace({
   }, [configureEditorCatalog])
   const canPublishRead = !freeDraft || (!dirty && !saving && !editor.needsLeaveProtection() && !promptEditors.size && blocker.state === 'unblocked')
   useEffect(() => { if (current && canPublishRead) onCanvasRead?.(current) }, [current, onCanvasRead, canPublishRead])
+  useEffect(() => {
+    if (targetCard && current?.id === canvasId) setInspectTarget({ cardId: targetCard, serial: Date.now() })
+  }, [targetCard, current?.id, canvasId])
   const liveCheck = !!checkCardId && !!current?.document.cards?.some(card => card.id === checkCardId && card.type === 'review.check')
   useEffect(() => {
     if (current?.id === canvasId && checkCardId && checkReportId && liveCheck) {
@@ -293,7 +297,7 @@ function OwnedCanvasWorkspace({
               currentOutputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
               disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />
               {!uncreated && <CanvasFiles key={'files:' + document.id} canvasId={document.id} projectId={projectId} menuTrigger={menuTrigger}
-                savedRevision={current?.revision} publication={publication}
+                chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
                 onLocate={cardId => setCardLocation({ scope, cardId, serial: Date.now() })} />}
             </>
             return <>

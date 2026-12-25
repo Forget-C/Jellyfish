@@ -19,7 +19,7 @@ from app.models.types import FileType
 from app.schemas.generation_canvas import CanvasDocument, CanvasResolvedOutput, OutputIdentity
 from app.services.directing.media import extract_boundary_frame
 from app.services.generation_canvas.catalog import CARD_TITLES
-from app.services.studio.file_usages import upsert_file_usage
+from app.services.generation_canvas.saved_media import register_processed_media
 from app.services.studio.files import require_available_file
 from app.services.task_service import CANVAS_MEDIA_PROCESSING, TaskService
 
@@ -209,8 +209,8 @@ async def execute_processing(worker, task):
         db.add(FileItem(id=file_id, owner_user_id=owner, type=media_type, name=name, content_type=content_type,
                         size_bytes=len(content), tags=[], storage_key=storage_key))
         await db.flush()
-        await upsert_file_usage(db, file_id=file_id, project_id=task.project_id, chapter_id=None,
-                                usage_kind='generation_upload', source_ref=f"{snapshot['canvas_id']}:media:{snapshot['card_id']}")
+        await register_processed_media(db, file_id=file_id, project_id=task.project_id,
+                                       canvas_id=snapshot['canvas_id'], card_id=snapshot['card_id'])
 
     access = await verify_execution(worker, task)
     async with access.sessions().begin() as db:

@@ -2,26 +2,28 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import UTC, datetime, timedelta
 import json
 
 from fastapi import HTTPException
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, case, or_, select
 
 from app.core.permissions import PermissionUnavailable
 from app.core.tenant_access import TenantAsyncSession
-from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_STATUS_EVENT, TASK_TEXT_DELTA_EVENT, TERMINAL_TASK_STATUSES
+from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_STATUS_EVENT, TASK_TEXT_DELTA_EVENT, TASK_TRACKING_INTERRUPTED, TERMINAL_TASK_STATUSES
 from app.core.contracts.task_presentation import default_task_presentation
 from app.core.contracts.generation_delivery import DeliveredArtifact, GenerationDeliveryResult
-from app.models.task import Task, TaskEvent, TaskOutput
+from app.models.task import Task, TaskEvent, TaskInput, TaskOutput
+from app.schemas.studio.files import FileTaskLocation
 from app.services.chapters.analysis_order import analysis_order
 from app.services.studio.asset_access import require_asset_scope
 from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.models.approval import ApprovalDecision
 from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.services.task_sources import resolve_task_sources
-from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS
+from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS, SUBMISSION_UNKNOWN
 from app.models.studio_prompts_files_timeline import FileItem
 from app.schemas.task import StageUsage, RemoteCancellationStatus, TaskListItemRead, TaskOutputRead, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputHistoryRead, TaskOutputPageRead, ActorImageParametersRead, TaskPartialResultRead
 
@@ -94,6 +96,23 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
         raise HTTPException(status_code=422, detail="invalid_task_cursor") from error
 
 
+def task_file_state():
+    """查询和释放保护共用的文件依赖状态。执行中断不证明外部调用已结束。"""
+    uncertain = or_(
+        Task.stage == SUBMISSION_UNKNOWN,
+        Task.error_code.in_([TASK_TRACKING_INTERRUPTED, SUBMISSION_UNKNOWN, "execution_interrupted",
+                             "execution_timeout", "submission_interrupted", "chapter_request_unknown"]),
+        and_(Task.status == "cancelled", Task.provider_task_id.is_not(None),
+             or_(Task.remote_status.is_(None), Task.remote_status.not_in(["cancelled", "failed", "succeeded"]))),
+    )
+    return case(
+        (uncertain, "unknown"),
+        (Task.status.in_(TERMINAL_TASK_STATUSES), "history"),
+        (Task.stage == "saving", "pending"),
+        else_=Task.status,
+    )
+
+
 class TaskQueries:
     """统一的只读投影；调用方不能通过此对象改变任务状态。"""
 
@@ -102,6 +121,43 @@ class TaskQueries:
         if not isinstance(db, TenantAsyncSession):
             raise PermissionUnavailable
         self.db = db
+
+    async def file_locations(self, file_id: str) -> tuple[list[FileTaskLocation], str | None]:
+        """按实际任务目标授权。共享进度不授予查看输入或未发布成果的资格。"""
+        locations, generated, _ = await self.files_locations({file_id})
+        ids = generated[file_id]
+        return locations[file_id], ids[0] if len(ids) == 1 else None
+
+    async def files_locations(self, file_ids):
+        """批量按任务授权，未能完整读取的关联只能用于阻止错误的闲置判断。"""
+        links = defaultdict(dict)
+        for relation, role in ((TaskInput, "input"), (TaskOutput, "output")):
+            query = select(relation.task_id, relation.file_id).where(relation.file_id.in_(file_ids))
+            if role == "output":
+                query = query.add_columns(TaskOutput.delivery_status)
+            for row in await self.db.execute(query):
+                key = (row.file_id, role)
+                links[row.task_id][key] = links[row.task_id].get(key) or (
+                    role == "output" and row.delivery_status == "published"
+                )
+        locations, generated = defaultdict(list), defaultdict(list)
+        incomplete = set()
+        if links:
+            rows = (await self.db.execute(select(
+                *TARGET_COLUMNS, task_file_state().label("state"), Task.kind,
+            ).where(Task.id.in_(links.keys())).order_by(Task.created_at.desc(), Task.id))).all()
+            reads = await task_reads(self.db, rows)
+            for row in rows:
+                access = reads.get(row.id)
+                for (file_id, role), published in links.pop(row.id).items():
+                    if access != TaskRead.PRIVATE and not (access == TaskRead.SHARED and published):
+                        incomplete.add(file_id)
+                        continue
+                    locations[file_id].append(FileTaskLocation(task_id=row.id, role=role, state=row.state))
+                    if role == "output" and row.project_id and row.kind in MEDIA_KINDS:
+                        generated[file_id].append(row.id)
+            incomplete.update(key for missing in links.values() for key, _ in missing)
+        return locations, generated, incomplete
 
     async def list(
         self, *, statuses: list[str] | None = None, task_kind: str | None = None,

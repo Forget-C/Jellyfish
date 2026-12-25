@@ -15,7 +15,7 @@ from app.services.directing.media import extract_boundary_frame, probe_duration
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.historical_content import CanvasHistoricalContent
 from app.services.generation_canvas.store import CanvasStore
-from app.services.studio.file_usages import upsert_file_usage
+from app.services.generation_canvas.saved_media import register_processed_media
 from app.services.studio.files import require_available_file
 
 
@@ -107,8 +107,8 @@ class CanvasVideoFrames:
         await create_and_refresh(self.db, FileItem(id=file_id, owner_user_id=self.db.access.principal.user.user_id if self.project_id is None else None,
                         type=FileType.image, name=f'frame-{at_ms}',
             content_type='image/png', size_bytes=len(frame), tags=[], storage_key=frame_key))
-        await upsert_file_usage(self.db, file_id=file_id, project_id=self.project_id, chapter_id=None,
-                               usage_kind='generation_upload', source_ref=f'{canvas_id}:media:{body.source_card_id}')
+        await register_processed_media(self.db, file_id=file_id, project_id=self.project_id,
+                                       canvas_id=canvas_id, card_id=body.source_card_id)
         return card
 
     async def _source(self, canvas, body: CanvasVideoFrameRequest) -> str | None:

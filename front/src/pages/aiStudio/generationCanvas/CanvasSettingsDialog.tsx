@@ -1,3 +1,4 @@
+import { useFileDraft } from '../files/fileDraft'
 import { useUiText } from '../../../uiText'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Input } from 'antd'
@@ -25,6 +26,7 @@ export function CanvasSettingsDialog({ document, recoveredDraft, blocked, pendin
   const [initial] = useState({ name: document.name, cover: document.cover_file_id ?? null })
   const [name, setName] = useState(recoveredDraft?.name ?? initial.name)
   const [cover, setCover] = useState<File | string | null | undefined>(recoveredDraft?.cover_file_id)
+  useFileDraft(cover)
   const [localPreview, setLocalPreview] = useState<string>()
   const [failedSource, setFailedSource] = useState<string>()
   const [library, setLibrary] = useState(false)
