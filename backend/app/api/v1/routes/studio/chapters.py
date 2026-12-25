@@ -147,6 +147,31 @@ async def chapter_save_receipt(chapter_id: str, request_id: str,
     return success_response(result)
 
 
+@router.get("/project-suggestions", operation_id="project_suggestions")
+async def project_suggestions(
+    project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[project_differences.ProjectDifference]]:
+    """集中核对各章的正式项目建议。"""
+    await require_project(db, project_id, "read")
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await project_differences.project_suggestions(db, project_id))
+
+
+@router.post("/{chapter_id}/suggestion-decisions", operation_id="decide_suggestion")
+async def decide_suggestion(
+    chapter_id: str, project_id: str, choice: project_differences.SuggestionChoice,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[None]:
+    """对当前正式建议记录人工决定，不修改项目事实。"""
+    await require_project(db, project_id, "read", lock=True)
+    chapter = await require_chapter(db, chapter_id, "read", lock=True)
+    if chapter.project_id != project_id or not await allows_story(db, project_id, "read") or not await allows_story(db, project_id, "update"):
+        raise HTTPException(403, "无权处理此建议")
+    await project_differences.decide(db, chapter, choice)
+    return success_response(None)
+
+
 @router.get("/{chapter_id}/project-differences", operation_id="chapter_project_differences")
 async def chapter_project_differences(
     chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),

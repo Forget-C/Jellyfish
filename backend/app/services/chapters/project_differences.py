@@ -1,23 +1,41 @@
 """只比较最新正式章内判断和同项目的现行资料，不写图或启动分析。"""
+from hashlib import sha256
+from json import dumps
 from typing import Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.core.story_attributes import attributes
 from app.core.story_relations import relations
-from app.models.studio_projects import ChapterHistory
+from app.models.story_evidence import SuggestionDecision
+from app.models.studio_projects import Chapter, ChapterHistory
 from app.schemas.studio.story_identities import StoryDetails
 from app.schemas.studio.story_relations import DirectQuery
 from app.services.chapters.legacy_facts import recover_facts
 from app.services.chapters.identity_clues import current_clues
 from app.services.chapters.role_changes import assignment_options
+from app.services.studio.project_access import allows_chapter
 from app.services.studio.story_identities import ProjectStoryGraph
+
+
+class SuggestionChoice(BaseModel):
+    """只能处理刚核对过的具体建议。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    token: str = Field(pattern='^[0-9a-f]{64}$')
+    action: Literal['暂缓', '拒绝本次', '明确排除', '修订决定']
+    reason: str = Field(min_length=1, max_length=255)
 
 
 class ProjectDifference(BaseModel):
     """一项核对只针对一个具体值及其出处和使用范围。"""
+    token: str = ''
+    decision: str = ''
+    decision_reason: str = ''
+    project_id: str = ""
+    chapter_id: str = ""
+    chapter_index: int = 0
     kind: Literal['新增', '补充', '修正', '关联', '追加出处', '冲突', '一致']
     owner: str
     target: str
@@ -152,4 +170,68 @@ async def differences(db, chapter):
                 and text[row['start']:row['end']] == row['excerpt']):
             if kept := await _kinship(graph, row, linked):
                 rows.append(kept)
+    for row in rows:
+        row.project_id = chapter.project_id
+        row.chapter_id = chapter.id
+        row.chapter_index = chapter.index
+    await _decisions(db, chapter.project_id, rows)
     return rows
+
+
+async def project_suggestions(db, project_id):
+    """只集中显示可读章节的正式建议，一致项留在章内。"""
+    chapters = await db.scalars(select(Chapter).where(Chapter.project_id == project_id).order_by(Chapter.index))
+    items = []
+    for chapter in chapters:
+        if await allows_chapter(db, chapter, "read"):
+            items.extend(row for row in await differences(db, chapter) if row.kind != '一致')
+    return items
+
+
+def _key(*parts):
+    return sha256(dumps(parts, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def _scope(item):
+    return _key(item.target, item.field, item.value, item.conditions)
+
+
+def _suggestion_basis(item):
+    return _key(_scope(item), item.chapter_id, item.owner, item.excerpt)
+
+
+async def _decisions(db, project_id, items):
+    if not items:
+        return
+    records = await db.scalars(select(SuggestionDecision).where(
+        SuggestionDecision.project_id == project_id, SuggestionDecision.scope.in_({_scope(item) for item in items})
+    ).order_by(SuggestionDecision.id))
+    # 项目排除跨章生效，撤销后仍尊重各章原有的暂缓或拒绝。
+    local, shared = {}, {}
+    for record in records:
+        if record.action in ('明确排除', '修订决定'):
+            shared[record.scope] = record
+        else:
+            local[record.basis] = record
+    for item in items:
+        prior = local.get(_suggestion_basis(item))
+        guard = shared.get(_scope(item))
+        item.token = _key(item.model_dump(), prior.id if prior else None, guard.id if guard else None)
+        if guard and guard.action == '明确排除':
+            prior = guard
+        if prior:
+            item.decision = prior.action
+            item.decision_reason = prior.reason
+
+
+async def decide(db, chapter, choice):
+    """在项目锁下重读正式建议，防止旧核对页替换他人决定。"""
+    items = await differences(db, chapter)
+    item = next((row for row in items if row.token == choice.token and row.kind != '一致'), None)
+    if not item:
+        raise HTTPException(409, '建议已变化，请重新核对')
+    if (choice.action == '修订决定') != (item.decision == '明确排除') or item.decision == '拒绝本次':
+        raise HTTPException(409, '此项已处理，请先核对已有决定')
+    db.add(SuggestionDecision(project_id=chapter.project_id, scope=_scope(item), basis=_suggestion_basis(item),
+                              action=choice.action, reason=choice.reason))
+    await db.flush()

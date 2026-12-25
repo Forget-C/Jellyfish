@@ -1,43 +1,88 @@
-import { Button, Modal, Space } from 'antd'
+import { Alert, Button, Input, Modal, Space } from 'antd'
 import { useEffect, useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
-import { StudioChaptersService, type ProjectDifference } from '../../../../services/generated'
+import { StudioChaptersService, type ProjectDifference, type SuggestionChoice } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
 import catalog from '../../storyFields.json'
 
-const changed = (item: ProjectDifference) => !['一致', '追加出处'].includes(item.kind)
+const resolved = (item: ProjectDifference) => ['拒绝本次', '明确排除'].includes(item.decision ?? '')
+const changed = (item: ProjectDifference) => !resolved(item) && !['一致', '追加出处'].includes(item.kind)
+const consequences = {
+  暂缓: '保留本章待办，稍后继续核对',
+  拒绝本次: '结束本章本轮建议，有新依据时可重新核对',
+  明确排除: '对项目内各章相同目标、具体值与条件持续生效，直到显式修订',
+  修订决定: '撤销项目排除，按各章当前依据和原有决定重新核对',
+}
+function actions(item: ProjectDifference): SuggestionChoice['action'][] {
+  if (item.kind === '一致' || item.decision === '拒绝本次') return []
+  return item.decision === '明确排除' ? ['修订决定'] : ['暂缓', '拒绝本次', '明确排除']
+}
 
 /** 两处可复用同一批已保存的具体值。收起一致项，不把查看当作提交。 */
-export function ProjectDifferenceReview({ items }: { items: ProjectDifference[] }) {
+export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDifference[]; refresh: () => Promise<void> }) {
   const t = useUiText()
+  const [choice, choose] = useState<{ item: ProjectDifference; action: SuggestionChoice['action'] }>()
+  const [reason, setReason] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState(false)
+  const submit = async () => {
+    if (!choice || saving) return
+    const { item, action } = choice
+    setSaving(true)
+    try {
+      await StudioChaptersService.decideSuggestion({
+        projectId: item.project_id!, chapterId: item.chapter_id!, requestBody: { token: item.token!, action, reason },
+      })
+      await refresh()
+      choose(undefined)
+    } catch { setError(true) }
+    finally { setSaving(false) }
+  }
   const changes = items.filter(changed)
-  const same = items.filter(item => !changed(item))
+  const same = items.filter(item => !changed(item) && !resolved(item))
+  const done = items.filter(resolved)
   const labels: Record<string, string> = { aliases: '称谓', kind: '主类型', identity: '身份', relation: '关系' }
   const title = (item: ProjectDifference) => [item.name, t(item.kind),
     t(catalog.fields[item.field as keyof typeof catalog.fields]?.label ?? labels[item.field] ?? item.field)].join(' · ')
   const render = (item: ProjectDifference) => <article key={JSON.stringify(item)} style={{ overflowWrap: 'anywhere' }}>
     <TextComparison title={title(item)} subject={t(item.reason)} beforeLabel={t('已有值')} afterLabel={t('本章发现')}
       state={{ before: item.before.join('、'), after: item.value }} />
-    <p>{t('本章出处')} · #{item.start + 1}「{item.excerpt}」</p>
+    <p>{t('第')} {item.chapter_index} {t('章')} · {t('本章出处')} · #{item.start + 1}「{item.excerpt}」</p>
     <p>{t('适用条件')} · {Object.values(item.conditions ?? {}).join('、') || t('未注明')}</p>
     <p>{t('项目依据')} · {item.support?.join('、') || t('暂无')}</p>
     <p>{t('反证')} · {item.against?.join('、') || t('暂无')}</p>
     <p>{t('影响')} · {t(item.impact)}</p>
+    {item.decision && <p>{t(item.decision)} · {item.decision_reason} · {t(item.decision === '明确排除' ? '整个项目' : '本章本轮')}</p>}
+    <Space wrap>{actions(item).map(action => <Button key={action} onClick={() => {
+      choose({ item, action }); setReason(''); setError(false)
+    }}>{t(action)}</Button>)}</Space>
   </article>
   return <Space direction="vertical" style={{ width: '100%' }}>
     <p>{t('仅核对正式保存的章稿。需要新的语义判断时，请主动发起分析。')}</p>
-    <StoryReviewItems items={changes} title={title} summary={changes.map(title).join('、')}>{render}</StoryReviewItems>
+    <strong>{t('待处理')} · {changes.length}</strong>
+    <StoryReviewItems key={changes.length} items={changes} title={title} summary={changes.map(title).join('、')}>{render}</StoryReviewItems>
     {same.length > 0 && <details open={!changes.length}><summary>{t('一致项')}</summary>{same.map(render)}</details>}
+    {done.length > 0 && <details open={!changes.length}><summary>{t('已处理')} · {done.length}</summary>{done.map(render)}</details>}
+    <Modal open={!!choice} title={choice && t(choice.action)} onCancel={() => !saving && choose(undefined)}
+      onOk={() => void submit()} confirmLoading={saving} okButtonProps={{ disabled: !reason.trim() }} okText={t('确认决定')}>
+      <p>{choice?.item.name} · {choice?.item.value} · {choice && t(consequences[choice.action])}</p>
+      <Input.TextArea aria-label={t('决定理由')} placeholder={t('决定理由')} maxLength={255} value={reason}
+        disabled={saving} onChange={event => setReason(event.target.value)} />
+      {error && <Alert type="error" message={t('未能确认结果，请重新核对当前建议与权限')} />}
+    </Modal>
   </Space>
 }
 
-export function ChapterProjectDifferences({ chapterId }: { chapterId: string }) {
+type ReviewScope = { chapterId: string; projectId?: never } | { chapterId?: never; projectId: string }
+
+export function ChapterProjectDifferences({ chapterId, projectId }: ReviewScope) {
   const t = useUiText()
   const [items, setItems] = useState<ProjectDifference[]>([])
   const [open, setOpen] = useState(false)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
+    if (!chapterId) return
     let active = true
     const request = StudioChaptersService.chapterProjectDifferences({ chapterId })
     request.then(({ data }) => { if (active) setItems(data ?? []) })
@@ -48,19 +93,23 @@ export function ChapterProjectDifferences({ chapterId }: { chapterId: string }) 
   const review = async () => {
     setBusy(true)
     try {
-      const { data } = await StudioChaptersService.chapterProjectDifferences({ chapterId })
+      const { data } = await (chapterId !== undefined
+        ? StudioChaptersService.chapterProjectDifferences({ chapterId })
+        : StudioChaptersService.projectSuggestions({ projectId }))
       setItems(data ?? [])
       setOpen(true)
     } catch { setFailed(true) }
     finally { setBusy(false) }
   }
-  if (failed) return <span>{t('暂时无法核对项目资料')}</span>
-  if (!items.length) return null
+  if (failed) return <Button loading={busy} onClick={() => { setFailed(false); void review() }}>{t('重试核对项目资料')}</Button>
+  if (chapterId && !items.length) return null
   const count = items.filter(changed).length
+  const chapterLabel = count ? t('查看差异') + ' · ' + count
+    : items.some(resolved) ? t('查看已处理') : t('查看一致项')
   return <>
-    <Button loading={busy} onClick={() => void review()}>{count ? t('查看差异') + ' · ' + count : t('查看一致项')}</Button>
+    <Button loading={busy} onClick={() => void review()}>{projectId ? t('章节建议') : chapterLabel}</Button>
     <Modal destroyOnHidden title={t('项目资料核对')} open={open} width={760} footer={null} onCancel={() => setOpen(false)}>
-      {open && <ProjectDifferenceReview items={items} />}
+      {open && (items.length ? <ProjectDifferenceReview items={items} refresh={review} /> : t('暂无章节建议'))}
     </Modal>
   </>
 }
