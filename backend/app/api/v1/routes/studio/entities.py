@@ -44,13 +44,14 @@ async def check_person_draft_access(
     return success_response(project.draft_instance_id)
 
 
-@router.post("/character/{entity_id}/profile-images", operation_id="choose_character_profile_image")
+@router.post("/character/{entity_id}/profile-images", operation_id="choose_character_profile_image",
+             responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写"}})
 async def add_profile_image(
     entity_id: str, body: ProfileImageChoice, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[CharacterImageRead]:
-    """将明确选定的图片补入档案，已有主图和视角默认图保持不变。"""
+    """旧补选入口已停写。请维护演员档案照、保存长期参考或管理定妆照。"""
     from app.services.studio.profile_images import choose_profile_image
-    return success_response(await choose_profile_image(db, entity_id, body))
+    return success_response(await choose_profile_image(db, entity_id))
 
 
 class DefaultActorRequest(BaseModel):
@@ -274,6 +275,7 @@ async def list_entity_images(
     response_model=ApiResponse[dict[str, Any]],
     status_code=status.HTTP_201_CREATED,
     summary="统一创建实体图片",
+    responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写"}},
 )
 async def create_entity_image(
     entity_type: str,
@@ -289,7 +291,7 @@ async def create_entity_image(
 @router.patch(
     "/{entity_type}/{entity_id}/images/{image_id}",
     response_model=ApiResponse[dict[str, Any]],
-    responses={409: {"model": ApiResponse[None], "description": "来源仍被长期参考使用，请先更换或解除参考"}},
+    responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写或来源仍被长期参考使用，请先更换或解除参考"}},
     summary="统一更新实体图片",
     description=("仅演员档案照可单独校正 view_angle 为 FRONT、LEFT、TOP 或 BACK。"
                  "同时提交 expected 对象，含原 file_id、原 view_angle、原视角默认成员 ID source_default "
@@ -324,7 +326,7 @@ async def inspect_actor_photo_removal(
 @router.delete(
     "/{entity_type}/{entity_id}/images/{image_id}",
     response_model=ApiResponse[None],
-    responses={409: {"model": ApiResponse[None], "description": "存在依赖或档案照移除范围未经核对"}},
+    responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写、存在依赖或档案照移除范围未经核对"}},
     summary="统一删除实体图片",
 )
 async def delete_entity_image(

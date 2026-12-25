@@ -43,11 +43,10 @@ export function AssetFields({ type, name, onName, facts, onFacts, description, o
 }
 
 /** 默认主图、手动预览与主图身份分离；全部图片操作集中在多视角集合中。 */
-export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onProfile, onLooks, type, assetId, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onCorrectAngle, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
+export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onLooks, type, assetId, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onCorrectAngle, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
   actorName?: string
   onPhotoRemoved?: () => void
   portraitUpload?: ReactNode
-  onProfile: () => void
   onLooks: () => void; type: StructuredAssetType | 'character'; assetId: string; images: Picture[]; disabled: boolean; primaryDisabled: boolean
   emptyMessage?: string
   savingViewDefault?: number
@@ -88,9 +87,9 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onPro
   const card = (image: Picture, index: number, label: string) => <div key={image.id} className="actor-picture-card">
     <ResourceImage caption={actorName && [actorName, label, image.is_primary && uiText("主图"), image.is_view_default && uiText("视角默认")].filter(Boolean).join(' · ')} src={buildFileDownloadUrl(image.file_id!)!} alt={uiText("{{label}}图片 {{value2}}", { label, value2: index + 1 })} />
     <div className="actor-picture-actions">{image.is_primary && <Tag>{uiText("主图")}</Tag>}{image.is_view_default && <Tag>{uiText("视角默认")}</Tag>}
-      {image.view_angle !== 'UNKNOWN' && !image.is_view_default && <Tooltip title={uiText("设为{{label}}默认图", { label })}><Button type="text" size="small" aria-label={uiText("设为{{label}}默认图 {{id}}", { label, id: image.id })} icon={<CheckCircleOutlined />} loading={savingViewDefault === image.id} disabled={primaryDisabled} onClick={() => void onViewDefault(image)} /></Tooltip>}
-      {!image.is_primary && <Tooltip title={uiText("设为主图")}><Button type="text" size="small" aria-label={uiText("设为主图{{label}}图片 {{value2}}", { label, value2: index + 1 })} icon={<StarOutlined />} disabled={primaryDisabled} onClick={async () => { if (await onPrimary(image)) setSelectedId(image.id) }} /></Tooltip>}
-      {image.view_angle !== 'UNKNOWN' && <Tooltip title={uiText("局部修改")}><Button type="text" size="small" aria-label={uiText("局部修改{{label}}图片 {{value2}}", { label, value2: index + 1 })} icon={<EditOutlined />} disabled={disabled} onClick={() => { setGallery(undefined); onEdit(image) }} /></Tooltip>}
+      {type !== 'character' && image.view_angle !== 'UNKNOWN' && !image.is_view_default && <Tooltip title={uiText("设为{{label}}默认图", { label })}><Button type="text" size="small" aria-label={uiText("设为{{label}}默认图 {{id}}", { label, id: image.id })} icon={<CheckCircleOutlined />} loading={savingViewDefault === image.id} disabled={primaryDisabled} onClick={() => void onViewDefault(image)} /></Tooltip>}
+      {type !== 'character' && !image.is_primary && <Tooltip title={uiText("设为主图")}><Button type="text" size="small" aria-label={uiText("设为主图{{label}}图片 {{value2}}", { label, value2: index + 1 })} icon={<StarOutlined />} disabled={primaryDisabled} onClick={async () => { if (await onPrimary(image)) setSelectedId(image.id) }} /></Tooltip>}
+      {type !== 'character' && image.view_angle !== 'UNKNOWN' && <Tooltip title={uiText("局部修改")}><Button type="text" size="small" aria-label={uiText("局部修改{{label}}图片 {{value2}}", { label, value2: index + 1 })} icon={<EditOutlined />} disabled={disabled} onClick={() => { setGallery(undefined); onEdit(image) }} /></Tooltip>}
     </div>
     {type === 'actor' && <Dropdown disabled={primaryDisabled} trigger={['click']} menu={{
       items: views.filter(([value]) => value !== image.view_angle).map(([key, text]) => ({ key, label: uiText(text) })),
@@ -104,9 +103,8 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onPro
   const other = [...new Set(images.map(image => image.view_angle ?? 'FRONT'))].filter(angle => !views.some(([value]) => value === angle))
   const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: ({ UNKNOWN: '角度未定', RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[value] ?? value }))]
   return <div className="actor-pictures">
-    <div className="actor-picture-heading"><h2>{type === 'character' ? uiText("档案照") : uiText("图片")}</h2>
+    <div className="actor-picture-heading"><h2>{type === 'character' ? uiText("角色图片") : uiText("图片")}</h2>
       {portraitUpload}
-      {type === 'character' && assetId && <Button size="small" disabled={primaryDisabled} onClick={onProfile}>{uiText("从参考图补选")}</Button>}
       {type === 'character' && assetId && <Button onClick={onLooks}>{uiText("定妆照")}</Button>}
       {hasUnavailable && selected && <span>{uiText("部分档案照不可用")} {retry}</span>}
     </div>
@@ -124,7 +122,7 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onPro
     </div>
     {selected && <AssetImageParameters type={type} key={`${assetId}:${selected.id}:${selected.file_id}`} assetId={assetId} imageId={selected.id} />}
     <div className="actor-task-summary">{views.map(([angle, label]) => <div key={angle} role="status">{status(angle) && <><span>{uiText(label)}：</span>{status(angle)}</>}</div>)}</div>
-    {<div className="actor-generate-action"><Button type="primary" disabled={disabled} onClick={onGenerate}>{uiText("生成图片")}</Button></div>}
+    {type !== 'character' && <div className="actor-generate-action"><Button type="primary" disabled={disabled} onClick={onGenerate}>{uiText("生成图片")}</Button></div>}
     <Modal title={<span className="break-all">{actorName && actorName + ' · '}{uiText("图片集合")}</span>} open={!!gallery} width={900} closable={!processing} onCancel={closeGallery} footer={<Button disabled={processing} aria-label={uiText("关闭")} onClick={closeGallery}>{uiText("关闭")}</Button>}>
       {type === 'actor' && (batch ? <ActorPhotoBatch entityId={assetId} images={ordered} views={views}
         angleLabel={angleLabel} disabled={primaryDisabled} busy={processing} setBusy={setProcessing}
