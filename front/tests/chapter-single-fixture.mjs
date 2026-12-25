@@ -45,4 +45,4 @@ export const singleEnv = { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_EMPTY_PROJECT
         kind: '误认', reason: '原文明示误认', counter: [quote(1)] },
       { claim, kind: '客观归属', reason: '工程师的眼镜', counter: [], owner_anchor: quote(1, '工程师') },
     ] }), CANVAS_BROWSER_OUTLINE: JSON.stringify(outline) }
-export { lines, raw, events, outline, identities, claim }
+export { lines, raw, events, outline, identities, claim, quote }
