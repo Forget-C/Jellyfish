@@ -2216,6 +2216,7 @@
   "外貌要求有未提交的修改，不影响原任务。": "The edited appearance description has not been submitted. The original task is unchanged.",
   "外貌要求": "Appearance description",
   "仅生成候选，选图确认后才创建演员。": "Generate candidates first. Only confirming a photo creates an actor.",
+  "另行采用": "Use for another actor",
   "选用这张图片": "Select this image",
   "确认创建演员": "Confirm actor creation",
   "演员姓名": "Actor name",

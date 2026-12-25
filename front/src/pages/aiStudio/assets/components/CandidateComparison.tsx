@@ -56,8 +56,8 @@ export function CandidateComparison({ photos, pair, onChange, selected, onSelect
             <CandidateCaption photo={photo} />
             <Button aria-label={t('放大')} onClick={() => setPreview(side)}>{t('放大')}</Button>
             <CandidateDestinations fileId={photo.fileId}>
-              <Button className="!px-1" type={selected.includes(photo.key) ? 'primary' : 'default'} aria-pressed={selected.includes(photo.key)}
-                onClick={() => onSelect(photo.key)}>{selected.includes(photo.key) ? t('取消选用') : t('选用此图')}</Button>
+              {adopted => <Button className="!px-1" type={selected.includes(photo.key) ? 'primary' : 'default'} aria-pressed={selected.includes(photo.key)}
+                onClick={() => onSelect(photo.key)}>{selected.includes(photo.key) ? t('取消选用') : adopted ? t('另行采用') : t('选用此图')}</Button>}
             </CandidateDestinations>
             <Button type="text" onClick={() => onChange({ ...pair, [side]: undefined })}>{t('移出对比')}</Button>
           </div> : <p>{t('从任一批次放入候选')}</p>}

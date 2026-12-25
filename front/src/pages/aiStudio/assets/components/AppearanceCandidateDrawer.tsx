@@ -305,8 +305,8 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
             </Space>}
             {confirming && adoption.photoFields(photo.fileId)}
             {adoption.created ? <p>{t('已加入演员档案')}</p> : <CandidateDestinations key={output.file_id} fileId={output.file_id}>
-              {!selected.includes(photo.key) && <Button disabled={adoption.busy} onClick={() => selectPhoto(photo.key)}>
-                {t('选用这张图片')}
+              {adopted => !selected.includes(photo.key) && <Button disabled={adoption.busy} onClick={() => selectPhoto(photo.key)}>
+                {adopted ? t('另行采用') : t('选用这张图片')}
               </Button>}
             </CandidateDestinations>}
             {/* 撤选只改变本地确认范围，原件失效或无权读取去处时仍可操作。 */}
