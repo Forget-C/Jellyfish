@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { ProjectStyle } from './ProjectStyle';
 import type { ProjectVisualStyle } from './ProjectVisualStyle';
+import type { ReviewedProfileImage } from './ReviewedProfileImage';
 /**
  * 只接受新演员的独立资料和核对过的归属，不接受选角、参考或任务。
  */
@@ -39,6 +40,10 @@ export type ActorDerive = {
     id: string;
     name: string;
     project_id: (string | null);
+    /**
+     * 衍生时确认的同范围档案照及显示选择
+     */
+    expected_profile_images?: Array<ReviewedProfileImage>;
     tags?: Array<string>;
     style?: ProjectStyle;
     visual_style?: ProjectVisualStyle;

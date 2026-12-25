@@ -65,6 +65,16 @@ def check_reviewed_images(images, expected, *, partial=False):
                                    "is_view_default": choices[row.id].copy_view_default}) for row in current]
 
 
+async def derive_actor_images(db, spec, source, target, expected):
+    """在来源锁内重核选图和原件归属。同范围衍生仅新建成员，由文件使用登记保护每个位置。"""
+    require_image_writable("actor")
+    rows = check_reviewed_images(await source_images(db, spec, source.id), expected, partial=True)
+    for index, image in enumerate(rows):
+        file_id = await checked_asset_file_id(db, "actor", target.project_id, image.file_id, attaching=True)
+        _add_member(db, spec, target.id, file_id, rows, index)
+    await db.flush()
+
+
 async def copy_images(db, *, source_rows, target_spec, target_id, project_id=None, actor_source=None):
     """每次新建独立文件，重试由已提交的目标对象判重，避免同号重建继承旧图。"""
     for index, image in enumerate(source_rows):
@@ -75,10 +85,20 @@ async def copy_images(db, *, source_rows, target_spec, target_id, project_id=Non
             # 项目文件名和标签可能包含库成员不可见的项目或任务信息。
             file.name = f"portrait-{file.id}"
             file.tags = []
-        db.add(target_spec.image_model(**{target_spec.id_field: target_id, "file_id": file.id,
-            "view_angle": image.view_angle, "is_primary": image.is_primary or (not any(row.is_primary for row in source_rows) and index == 0),
-            "is_view_default": image.view_angle != "UNKNOWN" and (image.is_view_default or (not any(row.is_view_default and row.view_angle == image.view_angle for row in source_rows) and not any(row.view_angle == image.view_angle for row in source_rows[:index])))}))
+        _add_member(db, target_spec, target_id, file.id, source_rows, index)
     await db.flush()
+
+
+def _add_member(db, spec, target_id, file_id, rows, index):
+    """未指定副本选择时保留原有默认项，缺失的选择使用首个适用成员。"""
+    image = rows[index]
+    peers = [row for row in rows if row.view_angle == image.view_angle]
+    primary = image.is_primary or (index == 0 and not any(row.is_primary for row in rows))
+    default = image.is_view_default or (image is peers[0] and not any(row.is_view_default for row in peers))
+    db.add(spec.image_model(**{
+        spec.id_field: target_id, "file_id": file_id, "view_angle": image.view_angle,
+        "is_primary": primary, "is_view_default": image.view_angle != "UNKNOWN" and default,
+    }))
 
 
 async def read_retry(db, spec, kind, request_id, fingerprint):

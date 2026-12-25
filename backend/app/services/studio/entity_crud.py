@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.contracts.asset_prompts import AssetPromptReference
 from app.api.utils import apply_keyword_filter, apply_order, paginate
+from app.schemas.studio.profile_images import ReviewedProfileImage
 from app.models.studio import Actor, Character, Chapter, Project, PromptTemplate
 from app.services.common import entity_already_exists, entity_not_found
 from app.services.studio.entity_images import require_image_writable
@@ -179,6 +180,7 @@ async def create_entity(
     entity_type: str,
     body: dict[str, Any],
     derived_from: str | None = None,
+    derived_images: list[ReviewedProfileImage] | None = None,
 ) -> dict[str, Any]:
     entity_type_norm = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type_norm)
@@ -212,6 +214,8 @@ async def create_entity(
         if derived_from is not None:
             await require_asset_scope(db, link_project_id, "read")
             request["derived_from_id"] = derived_from
+            if derived_images:
+                request["expected_profile_images"] = [row.model_dump(mode="json") for row in derived_images]
         _, replay = await claim_person_request(
             db, f"{entity_type_norm}:{data['id']}", "create", request,
         )
@@ -265,7 +269,10 @@ async def create_entity(
     await flush_resource(db)
     await db.refresh(obj)
 
-    if entity_type_norm in {"actor", "scene", "prop", "costume"}:
+    if derived_from and derived_images:
+        from app.services.studio.image_sources import derive_actor_images
+        await derive_actor_images(db, spec, source, obj, derived_images)
+    elif entity_type_norm in {"actor", "scene", "prop", "costume"}:
         count = int(getattr(obj, "view_count", 1) or 1)
         angles = list(DEFAULT_VIEW_ANGLES[: min(max(count, 0), len(DEFAULT_VIEW_ANGLES))])
         for angle in angles:

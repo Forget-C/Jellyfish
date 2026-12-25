@@ -7,10 +7,12 @@ import { ProjectVisualStyleAndStyleFields } from '../../project/ProjectVisualSty
 import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
 import { AssetFactsFields, pickAssetFacts } from './AssetFactsFields'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
+import { ActorCopyPhotos, useActorCopyReview } from './ActorCopyReview'
+import type { ResourcePicture } from '../resourceImages'
 import type { Resource } from './ResourceEditorDrawer'
 
 /** 只预填已生效的档案字段。抽屉内的更改不进入原演员的草稿。 */
-export function ActorDerivation({ source, onClose }: { source: Resource; onClose: () => void }) {
+export function ActorDerivation({ source, pictures, onClose }: { source: Resource; pictures: ResourcePicture[]; onClose: () => void }) {
   const t = useUiText()
   const id = useId()
   const { options } = useProjectStyleOptions()
@@ -24,6 +26,8 @@ export function ActorDerivation({ source, onClose }: { source: Resource; onClose
   const [style, setStyle] = useState<string>(source.style ?? '真人都市')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const review = useActorCopyReview(undefined, pictures)
+  const [preview, setPreview] = useState(false)
   const lock = useRef(false)
   const submit = async () => {
     if (lock.current) return
@@ -32,7 +36,7 @@ export function ActorDerivation({ source, onClose }: { source: Resource; onClose
     setError('')
     try {
       await StudioEntitiesService.deriveActor({ entityId: source.id, requestBody: {
-        id: requestId, project_id: source.project_id ?? null, name: name.trim(), ...facts,
+        id: requestId, expected_profile_images: review.photos, project_id: source.project_id ?? null, name: name.trim(), ...facts,
         supplementary_info: extra, tags, visual_style: visual as ActorDerive['visual_style'], style: style as ActorDerive['style'],
       } })
       void message.success(t('已衍生演员「{{name}}」', { name: name.trim() }))
@@ -45,7 +49,7 @@ export function ActorDerivation({ source, onClose }: { source: Resource; onClose
     }
   }
   return <ResourceEditorFrame open drawer drawerWidth={880} id={id} title={t('衍生演员')} backLabel={t('返回')}
-    onClose={() => { if (!busy) onClose() }} actions={<Button type="primary" loading={busy}
+    onClose={() => { if (!busy && !preview) onClose() }} actions={<Button type="primary" loading={busy}
       disabled={!name.trim() || name.trim() === source.name} onClick={() => void submit()}>{t('确认衍生')}</Button>}>
     <div className="resource-editor-fields">
       <Alert type="info" message={t('从「{{name}}」在{{scope}}另建演员。请改名并清除不需要的资料，不继承选角、参考和任务。', {
@@ -59,6 +63,7 @@ export function ActorDerivation({ source, onClose }: { source: Resource; onClose
         onChange={values => setTags([...new Set(values.map(value => value.trim()).filter(Boolean))])} /></label>
       <ProjectVisualStyleAndStyleFields layout="horizontal" options={options} disabled={busy} visual_style={visual} style={style}
         onChange={next => { setVisual(next.visual_style); setStyle(next.style) }} />
+      <ActorCopyPhotos review={review} disabled={busy} previewOpen={preview} onPreview={setPreview} />
     </div>
   </ResourceEditorFrame>
 }

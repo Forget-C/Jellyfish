@@ -8,6 +8,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.studio.asset_fields import ActorFields
+from app.schemas.studio.profile_images import ReviewedProfileImage
 
 from app.core.contracts.asset_prompts import AssetPromptReference
 
@@ -64,6 +65,7 @@ class ActorDerive(ActorFields):
     id: str = Field(min_length=1, max_length=64)
     name: str
     project_id: str | None
+    expected_profile_images: list[ReviewedProfileImage] = Field(default_factory=list, description="衍生时确认的同范围档案照及显示选择")
     tags: list[str] = Field(default_factory=list)
     style: ProjectStyle = ProjectStyle.real_people_city
     visual_style: ProjectVisualStyle = ProjectVisualStyle.live_action

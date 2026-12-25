@@ -1254,7 +1254,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       key={assetId} characterId={assetId}
       projectId={resource?.project_id ?? undefined} characterName={resource?.name} views={views}
       selectionDisabled={dirty || controlsBusy} open={looksOpen} onClose={() => setLooksOpen(false)} onState={setLookState} saveRef={saveLook} />}
-    {open && deriving && resource && resource.id === assetId && <ActorDerivation source={resource} onClose={() => setDeriving(false)} />}
+    {open && deriving && resource && resource.id === assetId && <ActorDerivation pictures={images} source={resource} onClose={() => setDeriving(false)} />}
     {open && managedActor && kind === 'character' && resource?.project_id && <ResourceEditorDrawer
       key={managedActor} open drawer forCasting kind="actor" projectId={resource.project_id} assetId={managedActor}
       onMainImageSaved={() => recordSave(uiText('演员档案照'))}
