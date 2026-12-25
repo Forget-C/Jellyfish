@@ -12,6 +12,7 @@ import type { ApiResponse_EntityNameExistenceCheckResponse_ } from '../models/Ap
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_dict_str__Any___ } from '../models/ApiResponse_PaginatedData_dict_str__Any___';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
+import type { ApiResponse_Union_str__NoneType__ } from '../models/ApiResponse_Union_str__NoneType__';
 import type { AssetAnalysisRequest } from '../models/AssetAnalysisRequest';
 import type { CharacterCreate } from '../models/CharacterCreate';
 import type { CharacterUpdate } from '../models/CharacterUpdate';
@@ -30,6 +31,31 @@ import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioEntitiesService {
+    /**
+     * Check Person Draft Access
+     * 核实人物草稿目标范围的读写资格，返回项目实例标识。已有档案仍需单独重读。
+     * @returns ApiResponse_Union_str__NoneType__ Successful Response
+     * @throws ApiError
+     */
+    public static checkPersonDraftAccess({
+        action,
+        projectId,
+    }: {
+        action: 'create' | 'update',
+        projectId?: (string | null),
+    }): CancelablePromise<ApiResponse_Union_str__NoneType__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/entities/drafts/access',
+            query: {
+                'action': action,
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
     /**
      * Add Profile Image
      * 将明确选定的图片补入档案，已有主图和视角默认图保持不变。
