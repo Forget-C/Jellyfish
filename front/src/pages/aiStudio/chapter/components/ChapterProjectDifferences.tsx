@@ -1,3 +1,4 @@
+import { ChapterSourceLink } from './ChapterSourceLink'
 import { Alert, Button, Input, Modal, Space } from 'antd'
 import { useEffect, useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
@@ -52,7 +53,9 @@ function sameAliases(items: ProjectDifference[]) {
 }
 
 /** 两处可复用同一批已保存的具体值。收起一致项，不把查看当作提交。 */
-export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDifference[]; refresh: () => Promise<void> }) {
+export function ProjectDifferenceReview({ items, refresh, onUnavailable }: {
+  items: ProjectDifference[]; refresh: () => Promise<void>; onUnavailable: () => void
+}) {
   const t = useUiText()
   const [choice, choose] = useState<{ item: ProjectDifference; action: SuggestionChoice['action']; group?: ProjectDifference[]; grouping?: SuggestionChoice['grouping'] }>()
   const [reason, setReason] = useState('')
@@ -93,6 +96,13 @@ export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDiff
     <TextComparison title={title(item)} subject={t(item.reason)} beforeLabel={t('已有值')} afterLabel={t('本章发现')}
       state={{ before: item.before.join('、'), after: item.value }} />
     <p>{t('第')} {item.chapter_index} {t('章')} · {t('本章出处')} · #{item.start + 1}「{item.excerpt}」</p>
+    {item.chapter_id && item.project_id && item.excerpt && <ChapterSourceLink
+      chapterId={item.chapter_id} projectId={item.project_id} onUnavailable={onUnavailable} start={item.start} excerpt={item.excerpt}
+      judgment={[item.name, item.value, ...Object.values(item.conditions ?? {})].join(' · ')}
+      verify={async () => {
+        const { data } = await StudioChaptersService.chapterProjectDifferences({ chapterId: item.chapter_id! })
+        return !!data?.some(row => row.token === item.token && row.owner === item.owner && row.start === item.start)
+      }} />}
     <p>{t('适用条件')} · {Object.values(item.conditions ?? {}).join('、') || t('未注明')}</p>
     {item.role && <p>{t('阶段特征')} · {item.role.traits.join('、') || t('暂无')}</p>}
     <p>{t('项目依据')} · {item.support?.join('、') || t('暂无')}</p>
@@ -183,7 +193,7 @@ export function ChapterProjectDifferences({ chapterId, projectId, confirmChapter
     {confirmChapter && <Button title={t('保存本章，保留未处理的项目建议')} onClick={confirmChapter}>{t('仅确认本章')}</Button>}
     <Button loading={busy} onClick={() => void review()}>{projectId ? t('章节建议') : chapterLabel}</Button>
     <Modal destroyOnHidden title={t('项目资料核对')} open={open} width={760} footer={null} onCancel={() => setOpen(false)}>
-      {open && (items.length ? <ProjectDifferenceReview items={items} refresh={review} /> : t('暂无章节建议'))}
+      {open && (items.length ? <ProjectDifferenceReview items={items} refresh={review} onUnavailable={() => { setItems([]); void review() }} /> : t('暂无章节建议'))}
     </Modal>
   </>
 }

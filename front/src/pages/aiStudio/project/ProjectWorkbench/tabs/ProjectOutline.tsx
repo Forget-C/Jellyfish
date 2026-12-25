@@ -73,7 +73,7 @@ function ChapterList({ projectId, page, pageSize, query, firstIndex, lastIndex, 
             <p>{chapter.summary}</p>
           </>}
           {(chapter.summaryFromOutline || chapter.outlineNeedsReview) &&
-            <OutlineChanges projectId={projectId} chapterId={chapter.id} />}
+            <OutlineChanges projectId={projectId} chapterId={chapter.id} onUnavailable={refresh} />}
           <small>{t('原文预览')} · {chapter.rawText?.slice(0, 120) || t('未填写原文')}</small>
         </article>)}
     <Pagination hideOnSinglePage showSizeChanger={false} current={page} pageSize={pageSize} total={total} onChange={setPage} />
@@ -85,6 +85,7 @@ function IdentityPlot({ projectId, identityId, firstIndex, lastIndex, query, pag
 }) {
   const t = useUiText()
   const navigate = useNavigate()
+  const [generation, refresh] = useState(0)
   const [data, setData] = useState<PaginatedData_OutlineMatch_>()
   const [error, setError] = useState('')
   useEffect(() => {
@@ -96,7 +97,7 @@ function IdentityPlot({ projectId, identityId, firstIndex, lastIndex, query, pag
       else setError(t('读取失败'))
     }).catch(reason => { if (!request.isCancelled) setError(apiErrorMessage(reason)) })
     return () => request.cancel()
-  }, [projectId, identityId, firstIndex, lastIndex, query, page, pageSize, t])
+  }, [projectId, identityId, firstIndex, lastIndex, query, page, pageSize, t, generation])
   if (error) return <Alert type="error" message={error} />
   if (!data) return <Spin />
   return <>
@@ -107,7 +108,8 @@ function IdentityPlot({ projectId, identityId, firstIndex, lastIndex, query, pag
         {t('编辑章节')}
       </Button>
       <p>{row.name} · {t('正式记录')} #{row.revision}</p>
-      <Evidence {...row.sources as Sources} />
+      <Evidence {...row.sources as Sources} projectId={projectId} chapterId={row.id} revision={row.revision}
+        onUnavailable={() => { setData(undefined); refresh(n => n + 1) }} />
     </article>)}
     <Pagination hideOnSinglePage showSizeChanger={false} current={page} pageSize={pageSize}
       total={data.pagination.total} onChange={setPage} />
