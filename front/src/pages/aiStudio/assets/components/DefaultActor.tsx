@@ -5,7 +5,9 @@ import { ApiError, StudioEntitiesService } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { LibraryImportDrawer } from './ResourceCreateButton'
-import { readResourceImages } from '../resourceImages'
+import { ActorDerivation } from './ActorDerivation'
+import type { Resource } from './ResourceEditorDrawer'
+import { readResourceImages, type ResourcePicture } from '../resourceImages'
 import { buildFileDownloadUrl } from '../utils'
 
 type Actor = { id: string; name: string }
@@ -19,6 +21,8 @@ type ActorPickerProps = { onManage?: (id: string) => void; onConfirmed?: () => v
 export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
   const [importing, setImporting] = useState(false)
+  const [derivation, setDerivation] = useState<{ source: Resource; pictures: ResourcePicture[] }>()
+  const [created, setCreated] = useState<Actor>()
   const [missing, setMissing] = useState(false)
   const [photos, setPhotos] = useState<string[] | null>()
   const [current, setCurrent] = useState<Actor & { failed?: boolean }>()
@@ -89,6 +93,23 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
     pending.current = null
     return actor_id
   }
+  // 读取已保存的项目档案。衍生完成后仅预选，仍以打开选角时的人选为核对依据。
+  const derive = async () => {
+    if (!choice || saving) return
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await StudioEntitiesApi.get('actor', choice.id)
+      if (!data?.can_derive_actor || data.project_id !== projectId) throw new Error(t('无法衍生此演员'))
+      const pictures = await readResourceImages('actor', choice.id)
+      setDerivation({ source: data as Resource, pictures })
+      setOpen(false)
+    } catch (cause) {
+      setError(apiErrorMessage(cause))
+    } finally {
+      setSaving(false)
+    }
+  }
   const save = async () => {
     if (awaitingReview) return
     setSaving(true)
@@ -131,6 +152,7 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
   return <>
     <Button block className="mb-2" disabled={disabled || !!actorId && current?.id !== actorId} onClick={() => {
       pending.current = null
+      setCreated(undefined)
       setPage(1)
       setQuery('')
       setExpected(actorId)
@@ -160,6 +182,10 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
       okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? conflict ? t('核对后保存') : t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
       okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading || awaitingReview }}>
       <Space direction="vertical" className="w-full">
+        {characterId && <div className="break-all">{t('为「{{character}}」选角，当前默认演员为「{{current}}」。', { character: characterName ?? characterId, current: name })}</div>}
+        {created && <Alert type="success" message={t('已建档「{{name}}」，尚未保存选角。取消选角仍保留演员。', { name: created.name })} />}
+        {!characterId && !batch && !onRecord && <Alert type="info" message={t('演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。')} />}
+        {characterId && <Button disabled={saving || !choice} onClick={derive}>{t('衍生所选演员')}</Button>}
         {onRecord && <div>{t('记录后保留当时的演员信息，不会更改默认选角。')}</div>}
         {characterId && <Button disabled={saving} onClick={() => { setOpen(false); setImporting(true) }}>{t('从资产库导入演员')}</Button>}
         <Input allowClear placeholder={t('搜索名称或描述')} disabled={saving} value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} />
@@ -186,6 +212,13 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
         {choice && <div className="break-all">{onRecord || batch ? <>{choice.name} · {choice.id}</> : t('默认演员 · {{name}}', { name: choice.name })}</div>}
       </Space>
     </Modal>
+    {derivation && <ActorDerivation {...derivation} onCreated={actor => {
+      choiceRef.current = actor
+      setCreated(actor)
+      setChoice(actor)
+      setQuery('')
+      setPage(1)
+    }} onClose={() => { setDerivation(undefined); setOpen(true) }} />}
     {importing && characterId && <LibraryImportDrawer projectId={projectId} kind="actor"
       casting={{ character: characterName ?? characterId, current: name }}
       onClose={() => setImporting(false)} onCreated={async id => {

@@ -36,7 +36,7 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, projectName,
   const uiText = useUiText()
   const id = useId()
   const importing = mode === 'import'
-  const actorImport = importing && kind === 'actor' && !casting
+  const actorImport = importing && kind === 'actor'
   const [sameName, setSameName] = useState(mode === 'same-name')
   const [source, setSource] = useState<'project' | 'library'>(importing ? 'library' : 'project')
   const requestId = useRef(crypto.randomUUID()), lock = useRef(false), accepted = useRef(false)
@@ -107,7 +107,7 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, projectName,
   const checkCopies = actorImport && (!copies || (!!copies.length && !repeat))
   const reviewActor = actorImport && selected && !picturesLoading && !pictureError
   const review = useActorCopyReview(reviewActor && (selected.origin === 'created' || selected.details_editable) ? selected : undefined, reviewActor ? pictures : [])
-  const blocked = checkCopies || disabled || !selected || loading || selected.source === 'library' && !created && (!copyName.trim() || picturesLoading || !!pictureError || (actorImport ? !review.valid || !projectName : !pictures.length))
+  const blocked = checkCopies || disabled || !selected || loading || selected.source === 'library' && !created && (!copyName.trim() || picturesLoading || !!pictureError || (actorImport ? !review.valid || (!projectName && !casting) : !pictures.length))
   const content = useRef<HTMLDivElement>(null)
   const submit = async () => {
     if (lock.current || blocked || !selected) return false
@@ -144,6 +144,7 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, projectName,
       </div>
       <div ref={content} className="object-resource-picker-content resource-import-content">
       {casting && <p className="break-all">{uiText('为「{{character}}」指定项目副本，当前默认演员为「{{current}}」。', casting)}</p>}
+      {casting && created && <p>{uiText("取消选角仍保留已导入的项目演员。")}</p>}
       {error && <Alert type="error" message={error} action={casting && created ? null : <Button disabled={pending} onClick={() => setRetry(value => value + 1)}>{importing ? uiText("重试来源") : uiText("重试资源")}</Button>} />}
       {casting && created ? null : loading ? <Skeleton active title={false} paragraph={{ rows: 3 }} /> : rows.length ? <>
         <div className="object-resource-grid" role="group" aria-label={sameName ? uiText("同名资源图片选择") : source === 'library' ? uiText("资产库图片选择") : uiText("项目资源图片选择")}>{rows.map(row => <DisplayImageCard key={`${row.source}:${row.id}`} variant="project"
@@ -160,7 +161,7 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, projectName,
         {checkCopies ? copyError ? <Alert type="error" message={copyError} action={<Button onClick={() => setRetry(value => value + 1)}>{uiText("重试来源")}</Button>} />
           : copies ? <ExistingImports copies={copies} onRepeat={() => setRepeat(true)} /> : <Skeleton active />
           : selected.source === 'library' && <>{reviewActor ? <>
-          <p>{uiText("导入到「{{name}}」，外貌资料独立保存。", { name: projectName })}</p>
+          <p>{uiText("导入到「{{name}}」，外貌资料独立保存。", { name: projectName ?? uiText("当前项目") })}</p>
           <ActorCopyPhotos review={review} disabled={pending || created} previewOpen={previewOpen} onPreview={setPreviewOpen} />
           <ActorCopyReview review={review} name={copyName} projectId={projectId} disabled={pending || created} />
         </> : <p>{uiText("将复制全部有效图片创建独立项目副本，后续修改与资产库独立保存。若项目已有同名对象，请修改副本名称或返回选用已有项目资源。")}</p>}<label>{importing && !casting ? uiText("名称") : uiText("副本名称")}<Input aria-label={importing && !casting ? uiText("名称") : uiText("副本名称")} maxLength={255} value={copyName} disabled={pending || created} onChange={event => setCopyName(event.target.value)} /></label></>}

@@ -12,7 +12,7 @@ import type { ResourcePicture } from '../resourceImages'
 import type { Resource } from './ResourceEditorDrawer'
 
 /** 只预填已生效的档案字段。抽屉内的更改不进入原演员的草稿。 */
-export function ActorDerivation({ source, pictures, onClose }: { source: Resource; pictures: ResourcePicture[]; onClose: () => void }) {
+export function ActorDerivation({ source, pictures, onCreated, onClose }: { onCreated?: (actor: { id: string; name: string }) => void; source: Resource; pictures: ResourcePicture[]; onClose: () => void }) {
   const t = useUiText()
   const id = useId()
   const { options } = useProjectStyleOptions()
@@ -40,6 +40,7 @@ export function ActorDerivation({ source, pictures, onClose }: { source: Resourc
         supplementary_info: extra, tags, visual_style: visual as ActorDerive['visual_style'], style: style as ActorDerive['style'],
       } })
       void message.success(t('已衍生演员「{{name}}」', { name: name.trim() }))
+      onCreated?.({ id: requestId, name: name.trim() })
       onClose()
     } catch (cause) {
       setError(apiErrorMessage(cause))

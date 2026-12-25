@@ -3,12 +3,13 @@ import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await storyRuntime({
-  prefix: 'jellyfish-s05a06-', port: 15106, apiPort: 18106,
+process.env.S05A_NO_GENERATION = '1'
+const { api, studio, origin, device, cleanup } = await storyRuntime({
+  prefix: 's05a2_t14-', port: 38414, apiPort: 39414, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
-  const { send } = storyboardRequests(page)
+  const { send } = storyboardRequests(page, api + '/test/runtime-controls')
   const project = async () => (await send(studio + '/projects', {
     id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
   })).id
@@ -25,7 +26,7 @@ try {
   const actor = entities + 'actor/'
   const cast = actor_id => assignActor(send, role, actor_id)
   await cast(a.id)
-  await create('actor', a.name, await project())
+  const foreign = await create('actor', a.name, await project())
   for (let i = 0; i < 12; i++) await create('actor', '备选' + i, null)
   const images = []
   for (const view_angle of ['FRONT', 'LEFT']) {
@@ -48,6 +49,55 @@ try {
   page.on('request', r => {
     if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(r.method())) writes.push(new URL(r.url()).pathname)
   })
+  await open(a.name)
+  const second = await create('character', '青年林渡')
+  const other = entities + 'character/' + second.id
+  await assignActor(send, other, a.id)
+  const looks = role + '/looks'
+  const upload = await page.request.post(looks + '/uploads', { multipart: {
+    file: { name: 'look.png', mimeType: 'image/png', buffer: images[0].bytes },
+  } })
+  const look = await send(looks + '/confirm-uploads', { name: '工装', request_id: crypto.randomUUID(),
+    images: [{ upload_id: (await upload.json()).data, view_angle: 'FRONT' }] })
+  await send(looks + '/' + look.id + '/images/' + look.images[0].id + '/actor', { actor_id: a.id }, 'PUT')
+  const before = await send(looks)
+  await button('默认演员 · 江涛').click()
+  await button('衍生所选演员').click({ timeout: 5000 })
+  const form = page.getByRole('dialog', { name: '衍生演员', exact: true })
+  await form.getByRole('textbox', { name: '名称', exact: true }).fill('江川')
+  const derived = page.waitForResponse(r => r.url().endsWith('/derive'))
+  await form.getByRole('button', { name: '确认衍生' }).click()
+  const child = (await (await derived).json()).data
+  await page.getByText(/已建档.*江川.*取消/).waitFor()
+  assert.equal((await send(role)).default_actor_id, a.id)
+  await page.keyboard.press('Escape')
+  await open(a.name)
+  await button('默认演员 · 江涛').click()
+  await page.getByRole('radio', { name: '江川' }).check()
+  await cast(null)
+  await button('保存选角').click()
+  await button('核对后保存').waitFor()
+  assert.equal((await send(role)).default_actor_id, null)
+  const receiptRequest = page.waitForRequest(r => r.url().endsWith('/default-actor'))
+  await button('核对后保存').click()
+  const original = (await receiptRequest).postDataJSON()
+  await button('默认演员 · 江川').waitFor()
+  assert.equal((await send(role)).default_actor_id, child.id)
+  assert.equal((await send(other)).default_actor_id, a.id)
+  assert.deepEqual(await send(looks), before)
+  await cast(null)
+  await send(role + '/default-actor', original, 'PUT')
+  assert.equal((await send(role)).default_actor_id, null)
+  await cast(a.id)
+  await send(role + '/default-actor', original, 'PUT')
+  assert.equal((await send(role)).default_actor_id, a.id)
+  await assert.rejects(cast(foreign.id), /422/)
+  await send(api + '/test/runtime-controls', { subject: ['default', 'member'], denied_actions: ['update'] })
+  await assert.rejects(cast(child.id), /403/)
+  await send(api + '/test/runtime-controls', { subject: ['default', 'admin'] })
+  assert.equal((await send(role)).default_actor_id, a.id)
+  assert.equal(writes.filter(url => url.endsWith('/derive')).length, 1)
+  writes.length = 0
   await open(a.name)
   const choose = async current => {
     await button('默认演员 · ' + current).click()
@@ -100,7 +150,7 @@ try {
   assert.equal(copy.name, '江涛副本')
   await button('重试指定').waitFor({ timeout: 5000 })
   assert.equal((await send(role)).default_actor_id, b.id)
-  assert.equal((await actors()).length, 3)
+  assert.equal((await actors()).length, 4)
   await page.getByText(/林渡.*新演员/).first().waitFor()
   await page.getByText(/已导入.*江涛副本/).first().waitFor()
   await button('重试指定').click()
@@ -108,7 +158,7 @@ try {
   await open(copy.name)
   assert.equal((await send(role)).default_actor_id, copy.id)
   assert.equal((await send(actor + 'image-source', payload)).id, copy.id)
-  assert.equal((await actors()).length, 3)
+  assert.equal((await actors()).length, 4)
   assert.deepEqual(writes, [actor + 'image-source', role + '/default-actor'].map(url => new URL(url).pathname))
   const members = async () => (await send(actor + copy.id + '/images')).items.filter(item => item.file_id)
   const saved = await members()
@@ -123,6 +173,7 @@ try {
   }
   await assert.rejects(send(actor + 'image-source', { ...payload, id: crypto.randomUUID() }), /^AssertionError.*409/)
   await choose(copy.name)
+  await button('再次导入').click()
   await name.fill('另一份项目演员')
   await button('导入并指定').click()
   await button('默认演员 · 另一份项目演员').waitFor()
@@ -136,7 +187,24 @@ try {
   await send(actor + library.id, { name: '更名后', expected_settings: { name: library.name } }, 'PATCH')
   assert.equal((await send(actor + copy.id)).name, copy.name)
   assert.deepEqual(await members(), saved)
-  assert.equal((await actors()).length, 4)
+  assert.equal((await actors()).length, 5)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(origin + '/projects/' + id + '?tab=roles')
+  await button('新建制作角色').click()
+  await page.getByRole('button', { name: /^填写设定/ }).click()
+  await button('默认演员 · 未选角').click()
+  const picker = page.getByRole('dialog', { name: '选择本项目演员', exact: true })
+  await picker.getByText(/放弃角色会保留演员/).waitFor()
+  assert.ok(await picker.evaluate(node => node.scrollWidth <= node.clientWidth))
+  await picker.getByRole('radio', { name: '江川' }).check()
+  await button('随建档保存').click()
+  await button('默认演员 · 江川').waitFor()
+  await page.getByRole('dialog', { name: '新建制作角色', exact: true }).getByRole('button', { name: '返回', exact: true }).click()
+  await button('放弃修改并离开').click()
+  assert.equal((await send(entities + 'character?project_id=' + id)).pagination.total, 2)
+  assert.equal((await send(actor + child.id)).name, child.name)
+  assert.equal((await send(other)).default_actor_id, a.id)
+  assert.deepEqual(await send(looks), before)
   console.log({ character: first.id, actor: copy.id, source: library.id, writes })
 } finally {
   await cleanup()
