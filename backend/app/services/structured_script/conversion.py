@@ -4,7 +4,7 @@ from dataclasses import replace
 from itertools import groupby
 from uuid import uuid4
 
-from app.services.structured_script.guidance import conversion_guidance
+from app.services.structured_script.guidance import guidance_record
 from app.schemas.structured_script import SCRIPT_CONTEXT, ScriptDraft
 from app.services.directing.errors import DirectingOutputError
 from app.services.structured_script.mixed import shot_content
@@ -211,7 +211,7 @@ def _candidate(inputs, rows, refs, start, end):
     continuity = [dict(rule, source=targets[rule['source']], target=targets[row.line.span[0]])
                   for row in rows for rule in row.continuity if rule['source'] in targets]
     return ScriptDraft(scenes=scenes, conversion=dict(task_id='', basis_version=inputs.script_basis,
-                       guidance=list(conversion_guidance(inputs)),
+                       guidance=list(guidance_record(inputs, links, rows)),
                        start=start, end=end, explanations=notes, references=refs, links=links, continuity=continuity, **facts)).model_dump()
 
 

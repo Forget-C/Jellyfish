@@ -1,4 +1,12 @@
 {
+  "影视化表达": "Screen adaptation",
+  "专业设计": "Production design",
+  "保留原话": "Keep original wording",
+  "建议冲突": "Conflicting suggestions",
+  "局部例外": "Local exception",
+  "此建议会改变剧情或原话，已保留原文。": "This suggestion would change the story or original wording. The source was preserved.",
+  "要调整故事，请先修改原文、核对故事理解，再更新剧本。也可在本机稿中仅手改本剧本。": "To change the story, edit the source, review the story analysis and update the script. You can also edit only the script in your local draft.",
+  "核对建议对应原文": "Check the source for this suggestion",
   "有暂停的建议，请展开核对": "Some guidance is paused. Expand to review.",
   "建议已暂停，原选段已改写或删除": "Guidance paused because the passage changed or was removed.",
   "建议已暂停，原文有多处匹配": "Guidance paused because multiple passages match.",

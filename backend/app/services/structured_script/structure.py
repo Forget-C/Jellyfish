@@ -26,6 +26,7 @@ class ScriptRow:
     break_before: bool = False
     boundary_question: str = ''
     continuity: tuple[dict, ...] = ()
+    decisions: tuple[tuple[dict, dict], ...] = ()
 
 
 def _heading_fields(heading, item):

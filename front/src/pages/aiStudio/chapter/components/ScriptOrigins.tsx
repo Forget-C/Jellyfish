@@ -61,6 +61,13 @@ export function ScriptOrigins({ draft, ...source }: { draft: ScriptDraft } & Che
       && values.get(link.target)?.fields.event === link.excerpt).length : 0
   const change = (next: number) => { choose(next); show(false) }
   return <section className="chapter-source-card chapter-script-origins" aria-label={t('逐处出处')}>
+    {conversion.guidance?.map((row, index) => row.decisions?.map((decision: { kind: string; against?: string; start: number; end: number; excerpt: string }, n: number) =>
+      <article key={index + '-' + n}>
+        <strong>{decision.kind === '剧情变更' ? t('此建议会改变剧情或原话，已保留原文。') : t(decision.kind)}</strong>
+        <p>{row.text}{decision.against && <> · {decision.against}</>} · [{decision.start},{decision.end}) · {decision.excerpt}</p>
+        {decision.kind === '剧情变更' && <p>{t('要调整故事，请先修改原文、核对故事理解，再更新剧本。也可在本机稿中仅手改本剧本。')}</p>}
+        {source.locateSource && <Button onClick={() => source.locateSource?.(decision)}>{t('核对建议对应原文')}</Button>}
+      </article>))}
     <ScriptChecklist draft={draft} {...source} />
     <strong>{t('原稿范围')} [{start},{end})</strong>
     {explanations.map((note, i) => <p key={i}>{t('有效解释')} · {note.text}</p>)}
