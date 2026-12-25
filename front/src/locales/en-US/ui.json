@@ -7590,5 +7590,14 @@
   "选择后只保留所选暂存，不会修改正式章节。取消会保留两份。": "Only the selected draft will be kept. The saved chapter will stay unchanged. Cancel to keep both.",
   "当前暂存": "Current draft",
   "旧稿": "Older draft",
+  "试算项目建议": "Preview project suggestions",
+  "重试核对项目资料": "Retry project review",
+  "取消本次项目更新": "Cancel project updates",
+  "仅暂存本机，单独保存章节不会提交这些选择。": "Saved on this device only. Saving just the chapter will not apply these choices.",
+  "部分原文出处已变，请重新核对身份和称谓": "Some passages have changed. Check identities and names again.",
+  "未关联项目身份": "No linked project identity",
+  "依据已变，请重新核对此项": "Evidence changed. Review this item again.",
+  "建议更新": "Suggest update",
+  "疑点": "Question",
   "查看完整暂存": "View full draft data"
 }
