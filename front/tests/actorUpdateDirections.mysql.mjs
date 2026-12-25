@@ -15,6 +15,7 @@ try {
   const actors = studio + '/entities/actor'
   const tasks = api + '/api/v1/film/tasks'
   const before = await send(tasks)
+  const face = name => page.getByRole('region', { name: '五官特征', exact: true }).getByRole('button', { name, exact: true })
   const button = name => page.getByRole('button', { name, exact: true })
   const url = id => actors + '/' + id
   const fields = { facial_features: '左眉有痣' }
@@ -51,7 +52,7 @@ try {
         await action.click()
         await page.getByText((reverse ? '资产库' : '项目资源') + ' · ' + source.name + ' → ' +
           (reverse ? '项目资源' : '资产库') + ' · ' + target.name, { exact: true }).waitFor()
-        await button(reverse ? '采用库端值' : '采用项目值').click()
+        await face(reverse ? '采用库端值' : '采用项目值').click()
         await button('预览更新').click()
       }
       await review()
@@ -62,7 +63,7 @@ try {
       const check = async (subject, read_only) => {
         await send(controls, { subject: ['default', subject], read_only })
         const res = await page.request.post(endpoint, { data: { request_id: crypto.randomUUID(), target_id: target.id,
-          expected_source: value, expected_target: old } })
+          expected_source: { facial_features: value }, expected_target: { facial_features: old }, values: { facial_features: value } } })
         assert.equal(res.status(), 403, await res.text())
       }
       await check('admin', true)

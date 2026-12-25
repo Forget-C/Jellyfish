@@ -1,11 +1,17 @@
 import { Alert, Button, Space } from 'antd'
-import { useEffect, useState } from 'react'
+import { type ComponentProps, useEffect, useState } from 'react'
 import { LinkedComparison } from '../../../../components/LinkedComparison'
 import { TextComparison } from '../../../../components/TextComparison'
-import { StudioEntitiesService } from '../../../../services/generated'
+import { ASSET_FIELDS } from './AssetFactsFields'
+import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
+import { StudioEntitiesService, type ActorLibraryUpdate } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { useUiText } from '../../../../uiText'
 import type { Resource } from './ResourceEditorDrawer'
+
+type Group = ComponentProps<typeof LinkedComparison>['groups'][number]
+type Change = { key: keyof Resource; label: string; before: string; value: string | string[] | null }
+const display = (value: unknown) => Array.isArray(value) ? value.join('\n') : String(value ?? '')
 
 /** 每轮从正式档案重读两端，编辑器里的未保存输入不参与核对。 */
 export function ActorLibraryReview({ projectActorId, libraryId, reverse, onProjectUpdated, busy, setBusy }: {
@@ -15,7 +21,8 @@ export function ActorLibraryReview({ projectActorId, libraryId, reverse, onProje
   const t = useUiText()
   const [pair, setPair] = useState<[Resource, Resource]>()
   const [failed, setFailed] = useState(false)
-  const [preview, setPreview] = useState(false)
+  const { options } = useProjectStyleOptions()
+  const [preview, setPreview] = useState<Change[]>()
   const [feedback, setFeedback] = useState('')
   const [done, setDone] = useState(false)
   const [requestId] = useState(() => crypto.randomUUID())
@@ -28,34 +35,73 @@ export function ActorLibraryReview({ projectActorId, libraryId, reverse, onProje
           library.source_kind === 'actor' && library.origin === 'project'
         const imported = project?.source_id === libraryId && project.source_kind === 'actor' && project.origin === 'library'
         if (project?.id !== projectActorId || !project.project_id || library?.id !== libraryId || library.project_id ||
-          !(published || imported) || !('facial_features' in project) || !('facial_features' in library)) setFailed(true)
+          !(published || imported)) setFailed(true)
         else setPair([project as Resource, library as Resource])
       }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
   }, [projectActorId, libraryId])
-  const title = t('五官特征')
+  const title = t('资料对照')
   if (!pair) return <TextComparison title={title} beforeLabel="" afterLabel="" state={failed ? 'error' : 'loading'} />
   const [project, library] = pair
   const [source, target] = reverse ? [library, project] : pair
   const sourceId = source.id
   const targetId = target.id
-  const before = target.facial_features ?? ''
-  const after = source.facial_features ?? ''
   const beforeLabel = (reverse ? t('项目资源') : t('资产库')) + ' · ' + target.name
   const afterLabel = (reverse ? t('资产库') : t('项目资源')) + ' · ' + source.name
   const success = reverse ? t('已更新项目演员') : project.library_copy_id === libraryId ? t('已更新入库副本') : t('已更新导入来源')
   if (!(reverse ? project.can_update_actor : project.can_publish_actor) ||
     pair.some(actor => actor.origin !== 'created' && !actor.details_editable)) return <Alert message={t('当前无法更新演员资料')} />
-  async function submit() {
+  const fields: { key: keyof Resource; label: string; maxLength?: number; choices?: string[] }[] = [
+    ...ASSET_FIELDS.actor, { key: 'supplementary_info', label: '补充信息', maxLength: 8000 },
+    { key: 'tags', label: '标签' },
+    { key: 'visual_style', label: '画面表现形式', choices: options.visualStyles.map(item => item.value) },
+    { key: 'style', label: '题材风格', choices: Object.values(options.stylesByVisual).flat().map(item => item.value) },
+  ]
+  const groups: Group[] = []
+  const same: string[] = []
+  const unreadable: string[] = []
+  for (const { key, label, choices } of fields) {
+    const subject = t(label)
+    if ([source[key], target[key]].some(value => key === 'tags'
+      ? !Array.isArray(value) || value.some(tag => typeof tag !== 'string')
+      : typeof value !== 'string' && !(value === null && key !== 'supplementary_info'))) {
+      unreadable.push(subject)
+      continue
+    }
+    const before = display(target[key])
+    const after = display(source[key])
+    if (JSON.stringify(target[key]) === JSON.stringify(source[key]) || (!before.trim() && !after.trim())) {
+      same.push(subject)
+      continue
+    }
+    const allowed: Group['allowed'][number][] = ['before']
+    if (after.trim()) allowed.push('after')
+    allowed.push('custom')
+    if (before.trim() && !(choices && target.origin === 'created')) allowed.push('clear')
+    groups.push({ id: key, items: [{ id: key, subject, before, after }], allowed, initial: 'before',
+      note: [!after.trim() && t('来源为空，保留目标值'), key === 'tags' && t('手改标签时每行一个'),
+        choices?.join(' / ')].filter(Boolean).join(' · ') })
+  }
+  async function submit(changes: Change[]) {
+    const selected = (actor: Resource) => Object.fromEntries(changes.map(({ key }) => [key, actor[key]]))
+    const clear = changes.filter(change => !display(change.value)).map(change => change.key)
+    const requestBody: ActorLibraryUpdate = {
+      request_id: requestId, target_id: targetId, expected_source: selected(source), expected_target: selected(target),
+      values: Object.fromEntries(changes.filter(change => !clear.includes(change.key)).map(item => [item.key, item.value])),
+      clear,
+    }
     setBusy(true)
     try {
-      await StudioEntitiesService.updateActorLibraryCopy({ entityId: sourceId, requestBody: {
-        request_id: requestId, target_id: targetId, expected_source: after, expected_target: target.facial_features ?? null,
-      } })
+      await StudioEntitiesService.updateActorLibraryCopy({ entityId: sourceId, requestBody })
       setDone(true)
-      const { data } = await StudioEntitiesApi.get('actor', targetId)
+      const [{ data }, { data: other }] = await Promise.all([
+        StudioEntitiesApi.get('actor', targetId), StudioEntitiesApi.get('actor', sourceId),
+      ])
       if (reverse && data?.id === projectActorId) onProjectUpdated(data as Resource)
-      setFeedback(data?.facial_features === after ? success : t('更新已提交，请重新核对当前资料'))
+      const current = data as Resource
+      setFeedback(current?.id === targetId && other?.id === sourceId &&
+        changes.every(({ key, value }) => JSON.stringify(current[key]) === JSON.stringify(value))
+        ? success : t('更新已提交，请重新核对当前资料'))
     } catch {
       setFailed(true)
     } finally {
@@ -69,25 +115,41 @@ export function ActorLibraryReview({ projectActorId, libraryId, reverse, onProje
     <p>{project.library_copy_id === libraryId
       ? t('此库演员由项目演员入库。本次只更新箭头指向的演员。')
       : t('项目演员由此库演员导入。本次只更新箭头指向的演员。')}</p>
-    <p>{t('仅核对已保存的五官特征，名称及其他资料保持不变。')}</p>
-    {before === after || !after.trim() ? <>
-      <TextComparison {...{ title, beforeLabel, afterLabel }} state={{ before, after }} />
-      {before !== after && <p>{t('来源为空，保留目标值')}</p>}
-    </> : preview ? <>
-      <TextComparison title={t('确认五官特征')} beforeLabel={beforeLabel} afterLabel={t('更新后') + ' · ' + target.name}
-        state={{ before, after }} />
+    <p>{t('仅核对已保存的资料，改名请返回编辑。')}</p>
+    {!!unreadable.length && <Alert type="warning" message={t('资料不可读') + ' · ' + unreadable.join('、')} />}
+    {!!same.length && <p>{t('两侧内容相同')} · {same.join('、')}</p>}
+    {preview && <>
+      {preview.map(({ key, label, before, value }) => <TextComparison key={key} title={label} compact
+        beforeLabel={beforeLabel} afterLabel={t('更新后') + ' · ' + target.name}
+        state={{ before, after: display(value) }} />)}
       <Space wrap>
-        <Button disabled={busy} onClick={() => setPreview(false)}>{t('取消预览')}</Button>
-        <Button type="primary" loading={busy} onClick={() => void submit()}>{t('确认更新')}</Button>
+        <Button disabled={busy} onClick={() => setPreview(undefined)}>{t('取消预览')}</Button>
+        <Button type="primary" loading={busy} onClick={() => void submit(preview)}>{t('确认更新')}</Button>
       </Space>
-    </> : <LinkedComparison
-      groups={[{ id: 'facial_features', items: [{ id: 'facial_features', subject: title, before, after }],
-        allowed: ['before', 'after'], initial: 'before' }]}
-      labels={{ before: beforeLabel, after: afterLabel, custom: t('手改'), filter: t('筛选字段'), pending: t('待核对'),
+    </>}
+    {!!groups.length && <div hidden={!!preview}><LinkedComparison groups={groups}
+      labels={{ before: beforeLabel, after: afterLabel, custom: t('手改'), clear: t('明确清空'), filter: t('筛选字段'), pending: t('待核对'),
         submit: t('预览更新'), change: t('资料对照'), keep: reverse ? t('保留项目值') : t('保留库端'), accept: reverse ? t('采用库端值') : t('采用项目值') }}
       feedback={feedback} onSubmit={({ decisions }) => {
-        if (decisions[0]?.choice === 'after') { setFeedback(''); setPreview(true) }
-        else setFeedback(t('没有选中变化'))
-      }} />}
+        const changes: Change[] = []
+        const errors: string[] = []
+        for (const { id, choice, values } of decisions) {
+          if (choice === 'before') continue
+          const field = fields.find(item => item.key === id)!
+          const { key, maxLength, choices } = field
+          const label = t(field.label)
+          const input = values[0].value
+          let value: Change['value'] = input
+          if (choice === 'clear') value = key === 'tags' ? [] : key === 'supplementary_info' ? '' : null
+          else if (!input.trim()) errors.push(label + ' · ' + t('请填写内容或选择允许的清空操作'))
+          else if (maxLength && [...input].length > maxLength) errors.push(label + ' · ' + t('最多') + ' ' + maxLength)
+          else if (choices && !choices.includes(input)) errors.push(label + ' · ' + choices.join(' / '))
+          else if (key === 'tags') value = choice === 'after' ? source.tags! :
+            [...new Set(input.split('\n').map(tag => tag.trim()).filter(Boolean))]
+          if (JSON.stringify(value) !== JSON.stringify(target[key])) changes.push({ key, label, before: display(target[key]), value })
+        }
+        if (errors.length || !changes.length) setFeedback(errors.join(' / ') || t('没有选中变化'))
+        else { setFeedback(''); setPreview(changes) }
+      }} /></div>}
   </div>
 }

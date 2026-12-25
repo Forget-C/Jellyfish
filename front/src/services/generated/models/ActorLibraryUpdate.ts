@@ -2,12 +2,15 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ActorCopyFields } from './ActorCopyFields';
 /**
- * 从直接关联演员采用已保存的五官特征，按双方原值核对。
+ * 逐项核对双方已保存的演员资料。最终非空值与明确清空的字段分开提交。
  */
 export type ActorLibraryUpdate = {
     request_id: string;
     target_id: string;
-    expected_source: string;
-    expected_target: (string | null);
+    expected_source: ActorCopyFields;
+    expected_target: ActorCopyFields;
+    values: ActorCopyFields;
+    clear?: Array<string>;
 };

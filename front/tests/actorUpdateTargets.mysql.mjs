@@ -16,6 +16,7 @@ try {
   const actors = studio + '/entities/actor'
   const tasks = api + '/api/v1/film/tasks'
   const before = await send(tasks)
+  const face = name => page.getByRole('region', { name: '五官特征', exact: true }).getByRole('button', { name, exact: true })
   const button = name => page.getByRole('button', { name, exact: true })
   const url = id => actors + '/' + id
   const fields = { facial_features: '左眉有痣' }
@@ -64,7 +65,7 @@ try {
   await open(one, false)
   const preview = async reverse => {
     assert.equal(await button('确认更新').count(), 0)
-    await button(reverse ? '采用库端值' : '采用项目值').click()
+    await face(reverse ? '采用库端值' : '采用项目值').click()
     await button('预览更新').click()
     await button('确认更新').waitFor()
   }
@@ -106,8 +107,8 @@ try {
   for (const [source, target] of [[one, two], [one, local], [derived, library], [one, other], [local, other],
     [two, namesake], [one, samePhoto]]) {
     const res = await page.request.post(url(source.id) + '/update-library-copy', { data: {
-      request_id: crypto.randomUUID(), target_id: target.id, expected_source: (await send(url(source.id))).facial_features,
-      expected_target: (await send(url(target.id))).facial_features,
+      request_id: crypto.randomUUID(), target_id: target.id, expected_source: { facial_features: (await send(url(source.id))).facial_features },
+      expected_target: { facial_features: (await send(url(target.id))).facial_features }, values: fields,
     } })
     assert.equal(res.status(), 409, await res.text())
     assert.match(await res.text(), /直接关联/)

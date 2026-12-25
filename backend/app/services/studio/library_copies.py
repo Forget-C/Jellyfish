@@ -98,15 +98,22 @@ async def update_actor_library_copy(db: AsyncSession, entity_id: str, body: Acto
             actor.origin != "created" and not actor.details_editable for actor in (source, target)):
         raise HTTPException(409, "请重新核对直接关联及演员资料")
     _, replay = await claim_person_request(
-        db, str(body.request_id), "actor-library-update", source.id, body.model_dump(mode="json"),
+        db, str(body.request_id), "actor-library-update", source.id, body.model_dump(mode="json", exclude_unset=True),
     )
     if not replay:
-        if (source.facial_features, target.facial_features) != (body.expected_source, body.expected_target):
-            raise HTTPException(409, "五官特征已变化，请重新核对")
-        if source.facial_features == target.facial_features:
-            raise HTTPException(409, "没有可提交的变化")
+        for actor, expected in ((source, body.expected_source), (target, body.expected_target)):
+            if any(getattr(actor, key) != value for key, value in expected.model_dump(exclude_unset=True).items()):
+                raise HTTPException(409, "演员资料已变化，请重新核对")
+        if target.origin == "created" and {"style", "visual_style"}.intersection(body.clear):
+            raise HTTPException(422, "设定创建对象需要保留风格")
+        changes = body.values.model_dump(exclude_unset=True)
+        empty = {"tags": [], "supplementary_info": ""}
+        changes.update({key: empty.get(key) for key in body.clear})
+        if any(getattr(target, key) == value for key, value in changes.items()):
+            raise HTTPException(409, "请仅提交有变化的字段")
         await require_asset_scope(db, project.project_id, "update")
         await require_asset_scope(db, None, library_action)
-        target.facial_features = source.facial_features
+        for key, value in changes.items():
+            setattr(target, key, value)
         await flush_resource(db)
     return {"request_id": str(body.request_id), "target_id": target.id}

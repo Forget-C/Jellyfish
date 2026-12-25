@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button, Input, Space } from 'antd'
 import { ListComparison } from './ListComparison'
 
-type Choice = 'before' | 'after' | 'custom'
+type Choice = 'before' | 'after' | 'custom' | 'clear'
 type Group = {
   id: string
   items: readonly { id: string; subject: string; before: string; after: string }[]
@@ -11,13 +11,14 @@ type Group = {
   batch?: boolean
   separate?: string
   blocked?: string
+  note?: string
   manual?: { label: string; open: () => void }
 }
 type Decision = { id: string; choice: Choice; values: { id: string; value: string }[] }
 type Props = {
   batch?: Record<'scope' | 'excluded' | 'preview' | 'cancel' | 'submit', string>
   groups: readonly Group[]
-  labels: Record<Choice | 'filter' | 'pending' | 'submit' | 'change' | 'keep' | 'accept', string>
+  labels: { clear?: string } & Record<Exclude<Choice, 'clear'> | 'filter' | 'pending' | 'submit' | 'change' | 'keep' | 'accept', string>
   deferLabel?: string
   processing?: boolean
   feedback?: string
@@ -33,7 +34,7 @@ export function LinkedComparison({ groups, labels, batch, deferLabel, processing
   const [filter, setFilter] = useState('')
   const [choices, setChoices] = useState(new Map<string, Choice>())
   const [drafts, setDrafts] = useState(new Map<string, Map<string, string>>())
-  const actionLabel = (action: Choice) => labels[action === 'before' ? 'keep' : action === 'after' ? 'accept' : 'custom']
+  const actionLabel = (action: Choice) => labels[action === 'before' ? 'keep' : action === 'after' ? 'accept' : action]
   const [trial, setTrial] = useState<string[]>()
   const matches = (item: Group['items'][number]) => item.subject.includes(filter.trim())
   const name = (group: Group) => group.items.map(item => item.subject).join('、')
@@ -48,7 +49,7 @@ export function LinkedComparison({ groups, labels, batch, deferLabel, processing
       : group.blocked ? undefined : choices.get(group.id) ?? (group.separate ? undefined : group.initial)
     const decision = choice && group.allowed.includes(choice) ? {
       id: group.id, choice,
-      values: group.items.map(item => ({ id: item.id, value: choice === 'custom'
+      values: group.items.map(item => ({ id: item.id, value: choice === 'clear' ? '' : choice === 'custom'
         ? drafts.get(group.id)?.get(item.id) ?? item.after : item[choice] })),
     } : undefined
     if (decision) decisions.push(decision)
@@ -56,6 +57,7 @@ export function LinkedComparison({ groups, labels, batch, deferLabel, processing
     return <section key={group.id} aria-label={scope}>
       <p>{scope} · {decision ? actionLabel(decision.choice) : group.blocked || group.separate || labels.pending}</p>
       {visible.length > 0 && <>
+        {group.note && <p>{group.note}</p>}
         <ListComparison scope={scope} beforeLabel={labels.before} afterLabel={labels.after}
           groups={visible.map(item => ({
             ...item, change: labels.change,

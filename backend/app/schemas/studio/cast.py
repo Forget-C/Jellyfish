@@ -225,10 +225,27 @@ class CastRemoval(BaseModel):
 
 
 class ActorLibraryUpdate(BaseModel):
-    """从直接关联演员采用已保存的五官特征，按双方原值核对。"""
+    """逐项核对双方已保存的演员资料。最终非空值与明确清空的字段分开提交。"""
 
     model_config = ConfigDict(extra="forbid")
     request_id: UUID
     target_id: str = Field(min_length=1, max_length=64)
-    expected_source: str = Field(max_length=2000, pattern=r"\S")
-    expected_target: str | None = Field(max_length=2000)
+    expected_source: ActorCopyFields
+    expected_target: ActorCopyFields
+    values: ActorCopyFields
+    clear: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _reviewed_fields(self) -> Self:
+        values = self.values.model_dump(exclude_unset=True)
+        keys = set(self.clear) | values.keys()
+        if not keys or len(keys) != len(self.clear) + len(values):
+            raise ValueError("请选择变化，清空项不能重复或同时赋值")
+        if keys != self.expected_source.model_fields_set or keys != self.expected_target.model_fields_set:
+            raise ValueError("请逐项核对双方原值")
+        for value in values.values():
+            if not value or isinstance(value, str) and not value.strip():
+                raise ValueError("请明确选择清空")
+            if isinstance(value, list) and any(not tag.strip() for tag in value):
+                raise ValueError("标签不能为空")
+        return self
