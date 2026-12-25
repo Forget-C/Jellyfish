@@ -15,7 +15,7 @@ from app.schemas.studio.entity_existence import (
     EntityNameExistenceCheckRequest,
     EntityNameExistenceCheckResponse,
 )
-from app.schemas.studio.cast import ActorCopyFields
+from app.schemas.studio.cast import ActorCopyFields, ActorLibraryUpdate
 from app.schemas.studio.cast_images import ActorPhotoRemoval
 from app.schemas.studio.cast import ActorCreate, ActorDerive, ActorUpdate, CastRemoval, CharacterCreate, CharacterUpdate
 from app.schemas.studio.profile_images import ProfileImageChoice, ReviewedProfileImage
@@ -366,3 +366,12 @@ async def delete_entity_image(
     service = StudioEntitiesService(db)
     await service.delete_entity_image(entity_type=entity_type, entity_id=entity_id, image_id=image_id, review=review)
     return empty_response()
+
+
+@router.post("/actor/{entity_id}/update-library-copy", operation_id="update_actor_library_copy")
+async def update_actor_library_copy(
+    entity_id: str, body: ActorLibraryUpdate, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[dict[str, str]]:
+    """以项目演员已保存的五官特征更新直接入库副本，返回提交及目标标识。"""
+    from app.services.studio import library_copies
+    return success_response(await library_copies.update_actor_library_copy(db, entity_id, body))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Self
+from uuid import UUID
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -221,3 +222,13 @@ class CastRemoval(BaseModel):
     default_actor: str | None
     blockers: list[str]
     review: str
+
+
+class ActorLibraryUpdate(BaseModel):
+    """从项目演员采用已保存的五官特征，按双方原值核对。"""
+
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+    target_id: str = Field(min_length=1, max_length=64)
+    expected_source: str = Field(max_length=2000, pattern=r"\S")
+    expected_target: str | None = Field(max_length=2000)

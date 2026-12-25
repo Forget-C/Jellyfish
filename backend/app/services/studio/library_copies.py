@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.storage import StorageFailure
-from app.schemas.studio.cast import ActorCopyFields
+from app.schemas.studio.cast import ActorCopyFields, ActorLibraryUpdate
 from app.schemas.studio.profile_images import ReviewedProfileImage
 from app.services.studio.entity_crud import flush_resource, get_entity
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type
@@ -74,3 +74,34 @@ async def publish_to_library(
     await db.flush()
     await db.refresh(target)
     return await get_entity(db, entity_type=entity_type, entity_id=target.id)
+
+
+async def update_actor_library_copy(db: AsyncSession, entity_id: str, body: ActorLibraryUpdate) -> dict:
+    """仅允许直接入库关系。锁内核对双方原值，重放仅返回原决定。"""
+    from app.models.studio import Actor
+    from app.services.studio.person_receipts import claim_person_request
+
+    source = await db.get(Actor, entity_id, with_for_update=True, populate_existing=True)
+    if not source or source.id != entity_id or not source.project_id:
+        raise HTTPException(404, "项目演员不存在")
+    await require_asset_scope(db, source.project_id, "update")
+    await require_asset_scope(db, None, "update")
+    if source.library_copy_id != body.target_id:
+        raise HTTPException(409, "请重新核对直接入库副本")
+    target = await db.get(Actor, body.target_id, with_for_update=True, populate_existing=True)
+    if not target or (target.id, target.project_id, target.origin, target.source_kind, target.source_id) != (
+            body.target_id, None, "project", "actor", source.id):
+        raise HTTPException(409, "直接入库关系已变化")
+    _, replay = await claim_person_request(
+        db, str(body.request_id), "actor-library-update", source.id, body.model_dump(mode="json"),
+    )
+    if not replay:
+        if (source.facial_features, target.facial_features) != (body.expected_source, body.expected_target):
+            raise HTTPException(409, "五官特征已变化，请重新核对")
+        if not target.details_editable or source.facial_features == target.facial_features:
+            raise HTTPException(409, "没有可提交的变化")
+        await require_asset_scope(db, source.project_id, "update")
+        await require_asset_scope(db, None, "update")
+        target.facial_features = source.facial_features
+        await flush_resource(db)
+    return {"request_id": str(body.request_id), "target_id": target.id}

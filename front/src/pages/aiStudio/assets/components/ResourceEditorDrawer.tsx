@@ -1,3 +1,4 @@
+import { ActorLibraryReview } from './ActorLibraryReview'
 import { ActorCopyPhotos, ActorCopyReview, useActorCopyReview } from './ActorCopyReview'
 import { ActorRelation } from './ActorRelation'
 import { ActorDerivation } from './ActorDerivation'
@@ -766,12 +767,16 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setPublishName(resource.name)
     setPage('publish')
   }
+  const [updatingCopy, setUpdatingCopy] = useState(false)
   const [relation, setRelation] = useState<{ id: string; title: string }>()
   const viewActor = (key: string, id: string, label: string) => ({
     key, label, onClick: () => setRelation({ id, title: label }),
   })
   const importedActor = actorCopy && resource?.origin === 'library' && resource.source_kind === 'actor' && !!resource.source_id
   const actorActions = [
+    ...(actorCopy && !forCasting && resource?.can_publish_actor && resource.library_copy_id ? [{
+      key: 'update-copy', label: uiText('更新入库副本'), onClick: () => setUpdatingCopy(true),
+    }] : []),
     ...(resource?.library_copy_id ? [viewActor('copy', resource.library_copy_id, uiText('查看直接入库副本'))] : []),
     ...(resource?.source_kind === 'actor' && resource.source_id && ['library', 'project'].includes(resource.origin ?? '')
       ? [viewActor('source', resource.source_id, resource.origin === 'library' ? uiText('查看导入来源') : uiText('查看入库来源'))] : []),
@@ -1164,6 +1169,13 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     actions={null} renderToolbar={renderToolbar}>
     <Alert type="info" message={busy ? uiText('正在核对资料') : error}
       action={!busy && <Button onClick={refreshCast}>{uiText('重新读取选角')}</Button>} />
+  </ResourceEditorFrame>
+  if (open && updatingCopy && resource?.library_copy_id) return <ResourceEditorFrame
+    id={drawerId} open drawer={isDrawer} inline={inline} renderToolbar={renderToolbar}
+    title={uiText('资料更新 · 项目到资产库')} backLabel={uiText('返回编辑')} actions={null}
+    onClose={() => { if (!busy) setUpdatingCopy(false) }}>
+    <ActorLibraryReview key={resource.id} sourceId={resource.id} targetId={resource.library_copy_id}
+      busy={busy} setBusy={setBusy} />
   </ResourceEditorFrame>
   return <>
     <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={open} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}</>}

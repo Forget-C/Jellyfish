@@ -14,6 +14,7 @@ export type { ActorCopyFields } from './models/ActorCopyFields';
 export type { ActorCreate } from './models/ActorCreate';
 export type { ActorDerive } from './models/ActorDerive';
 export type { ActorImageParametersRead } from './models/ActorImageParametersRead';
+export type { ActorLibraryUpdate } from './models/ActorLibraryUpdate';
 export type { ActorPhotoRemoval } from './models/ActorPhotoRemoval';
 export type { ActorUpdate } from './models/ActorUpdate';
 export type { AddCanvasCardTarget } from './models/AddCanvasCardTarget';

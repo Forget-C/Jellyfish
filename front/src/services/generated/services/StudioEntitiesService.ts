@@ -4,12 +4,14 @@
 /* eslint-disable */
 import type { ActorCreate } from '../models/ActorCreate';
 import type { ActorDerive } from '../models/ActorDerive';
+import type { ActorLibraryUpdate } from '../models/ActorLibraryUpdate';
 import type { ActorUpdate } from '../models/ActorUpdate';
 import type { AdoptReferenceMainRequest } from '../models/AdoptReferenceMainRequest';
 import type { ApiResponse_ActorPhotoRemoval_ } from '../models/ApiResponse_ActorPhotoRemoval_';
 import type { ApiResponse_CastRemoval_ } from '../models/ApiResponse_CastRemoval_';
 import type { ApiResponse_CharacterImageRead_ } from '../models/ApiResponse_CharacterImageRead_';
 import type { ApiResponse_dict_str__Any__ } from '../models/ApiResponse_dict_str__Any__';
+import type { ApiResponse_dict_str__str__ } from '../models/ApiResponse_dict_str__str__';
 import type { ApiResponse_EntityNameExistenceCheckResponse_ } from '../models/ApiResponse_EntityNameExistenceCheckResponse_';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_dict_str__Any___ } from '../models/ApiResponse_PaginatedData_dict_str__Any___';
@@ -645,6 +647,32 @@ export class StudioEntitiesService {
                 'entity_id': entityId,
                 'image_id': imageId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Update Actor Library Copy
+     * 以项目演员已保存的五官特征更新直接入库副本，返回提交及目标标识。
+     * @returns ApiResponse_dict_str__str__ Successful Response
+     * @throws ApiError
+     */
+    public static updateActorLibraryCopy({
+        entityId,
+        requestBody,
+    }: {
+        entityId: string,
+        requestBody: ActorLibraryUpdate,
+    }): CancelablePromise<ApiResponse_dict_str__str__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/actor/{entity_id}/update-library-copy',
+            path: {
+                'entity_id': entityId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
