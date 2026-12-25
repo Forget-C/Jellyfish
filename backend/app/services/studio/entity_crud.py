@@ -334,7 +334,10 @@ async def update_entity(
             raise HTTPException(409, "设定已变更，请核对最新资料")
     if "references" in update_data:
         from app.services.studio.resource_references import validate_resource_references
-        await validate_resource_references(db, entity_type_norm, obj.project_id, update_data["references"], saving=True)
+        await validate_resource_references(
+            db, entity_type_norm, obj.project_id, update_data["references"], saving=True,
+            saved_references=obj.references or (),
+        )
 
     await _check_template(db, entity_type_norm, update_data.get("prompt_template_id"))
     for key, value in update_data.items():
