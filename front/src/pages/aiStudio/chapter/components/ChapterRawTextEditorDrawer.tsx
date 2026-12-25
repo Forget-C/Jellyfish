@@ -1,3 +1,4 @@
+import { scriptKinds } from './scriptItems'
 import { ScriptOrigins } from './ScriptOrigins'
 import { ScriptPreparation } from './ScriptPreparation'
 import { ChapterScriptEditor } from './ChapterScriptEditor'
@@ -2865,9 +2866,11 @@ function ChapterEditor({
                   <p>{uiText(reference.certainty ?? '待核对')} · {reference.reason}</p>
                   <ReferenceReader raw={rawText} identities={identities} reading={base?.understanding} focus={reference} />
                 </article>)}
-              {scriptCandidate?.scenes.map(scene => <article key={scene.id}>
-                <h3>{scene.source_number} · {scene.heading}</h3>
+              {scriptCandidate?.scenes.map((scene, index) => <article key={scene.id}>
+                <h3>{uiText('第 {{count}} 场', { count: index + 1 })}
+                  {scene.source_number && ' · ' + scene.source_number}{scene.heading && ' · ' + scene.heading}</h3>
                 {scene.items.map(item => <p key={item.id}>
+                  <small>{uiText(scriptKinds[item.kind])} · </small>
                   <strong>{item.attributes?.speaker}{item.attributes?.performance}</strong>
                   <span>{item.text}</span>
                   {scene.participants?.filter(person => item.participant_ids?.includes(person.id))

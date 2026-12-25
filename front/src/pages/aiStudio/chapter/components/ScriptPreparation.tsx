@@ -85,10 +85,12 @@ export function ScriptPreparation({ raw, version, suggestion, selection, notes, 
             {needIdentity ? t('授权补查全文身份') : t('授权补查指代')}
           </Button>
         </>}
-      {!setting && !outside && !needIdentity && !needRefs && !pending &&
+      {!setting && !outside && !needIdentity && !needRefs && !pending && <>
+        <p>{t('小说分场可能向模型发送所选原文和适用解释，预计费用未知。已有明确结构可直接提取。')}</p>
         <Button type="primary" disabled={disabled} onClick={() => analyze({ scope: 'script', spans: [range] })}>
           {t('按原稿生成候选')}
-        </Button>}
+        </Button>
+      </>}
     </>}
     <Space wrap>
       <Button onClick={() => locate(range)}>{t('返回原文核对')}</Button>

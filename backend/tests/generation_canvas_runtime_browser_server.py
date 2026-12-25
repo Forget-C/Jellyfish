@@ -193,6 +193,9 @@ class ControlledModel:
                         raise ValueError('Unexpected outline sources')
                 elif [row['text'] for row in payload.get('units', [])] != list(filter(None, expected.splitlines())):
                     raise ValueError('Unexpected chapter units')
+            if (novel := os.getenv('CANVAS_BROWSER_NOVEL')) and 'novel' in json.loads(messages[1].content):
+                arrangement = json.loads(novel)[json.loads(messages[1].content)['raw_text']]
+                return AIMessage(content=json.dumps(arrangement), response_metadata={'finish_reason': 'stop'})
             if conflicts := os.getenv('CANVAS_BROWSER_EXPLANATION_CONFLICTS'):
                 payload = json.loads(messages[1].content)
                 questions = [json.loads(conflicts)[note['text']] for note in payload['explanations']]

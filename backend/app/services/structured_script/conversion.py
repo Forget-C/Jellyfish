@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from app.schemas.structured_script import ScriptDraft
 from app.services.directing.errors import DirectingOutputError
+from app.services.structured_script.novel import novel_rows
 from app.services.structured_script.mapping import map_script
 from app.services.structured_script.structure import script_structure
 from app.services.structured_script.verbatim import check_verbatim
@@ -67,7 +68,7 @@ def _content(row, refs, members):
                 attributes=attrs, participant_ids=[], participation={})
     if kind == 'screen_text':
         return item
-    start, end = row.fields['speaker' if kind == 'dialogue' else 'action'].span
+    start, end = row.fields['speaker' if kind == 'dialogue' else kind].span
     for ref in refs:
         if start <= ref['start'] and ref['end'] <= end:
             for identity in ref['targets']:
@@ -84,7 +85,7 @@ def _content(row, refs, members):
     return item
 
 
-def convert_script(inputs):
+def convert_script(inputs, llm):
     """按获准范围转换完整场次，拒绝把未识别行当作已转换。"""
     start, end = inputs.authorized[0]
     text = inputs.raw_text
@@ -94,6 +95,9 @@ def convert_script(inputs):
                 or row['category'] in ('文档信息', '背景设定', '待定事项') and '场次划分' not in row.get('keep', [])):
             raise DirectingOutputError('请核对原文用途并仅选择可转换的完整场次')
     rows = script_structure(text, allowed=inputs.authorized)
+    if any(row.issue == 'unrecognized' for row in rows) and all(
+            row.issue in (None, 'unrecognized') for row in rows):
+        rows = novel_rows(llm, inputs, rows)
     rows, refs, waits = _available_rows(inputs, rows, start, end)
     if waits and not rows:
         return None, waits
@@ -104,16 +108,19 @@ def _candidate(inputs, rows, refs, start, end):
     text = inputs.raw_text
     scenes, targets, fields = [], {}, {}
     members = {}
+    scene_id = None
     for row in rows:
-        if (row.issue or not row.scene_id or row.kind not in ('scene', 'action', 'dialogue', 'screen_text')
+        if (row.issue or not row.scene_id or row.kind not in ('scene', 'action', 'dialogue', 'screen_text', 'description', 'note')
                 or row.kind == 'scene' and row.fields.keys() - {'scene_number', 'heading'}
                 or row.fields.keys() - {'scene_number', 'heading', 'action', 'dialogue',
-                                        'speaker', 'performance', 'screen_text'}):
+                                        'speaker', 'performance', 'screen_text', 'description', 'note'}):
             raise DirectingOutputError('请核对原稿结构：' + row.line.evidence.quote)
-        if row.kind == 'scene':
+        if row.scene_id != scene_id:
+            scene_id = row.scene_id
             members = {}
             target = dict(id=str(uuid4()), heading='', source_number='', participants=[], items=[])
             scenes.append(target)
+        if row.kind == 'scene':
             for field, value in row.fields.items():
                 target['source_number' if field == 'scene_number' else field] = value.evidence.quote
         else:

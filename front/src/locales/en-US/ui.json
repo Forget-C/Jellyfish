@@ -3,6 +3,7 @@
   "场界与后续叙事层次待核对": "Check scene boundaries and the subsequent narrative layer",
   "参与者未定，暂停此项": "Item paused until the participant is clear",
   "核对指代": "Review reference",
+  "小说分场可能向模型发送所选原文和适用解释，预计费用未知。已有明确结构可直接提取。": "Scene division for prose may send the selected source and applicable explanations to the model. Cost unknown. Explicit structures can be extracted directly.",
   "按原稿生成候选": "Generate a draft from source structure",
   "剧本候选": "Script candidate",
   "查看剧本候选": "Preview script candidate",
