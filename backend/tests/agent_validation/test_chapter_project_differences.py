@@ -54,12 +54,17 @@ def test_unspecified_kin_preserves_supported_siblings():
         kin, = [row for row in rows if row['field'] == 'relation']
         assert kin['kind'] == '一致' and '兄弟' in kin['support'][0]
         assert kin['excerpt'] == raw and '保留' in kin['impact']
+        attempt = dict(token=kin['token'], action='追加出处', reason='不能将笼统亲属当成兄弟的证据')
+        assert api.post(CHAPTER + '/suggestion-decisions?project_id=project', json=attempt).status_code == 409
         assert api.get(path+'/'+first).json()['data']['items'] == [existing]
         assert len(receipts) == count
 
 
-def test_one_review_per_relation_and_period():
+@pytest.mark.parametrize('append_source', [False, True])
+def test_one_review_per_relation_and_period(append_source):
     raw = '林渡和江涛是亲属，2001年1月1日起二人成为合伙人，2003年1月1日再合伙。林渡长期保管铜表，偶尔佩戴。'
+    if append_source:
+        raw += '林渡是江涛的师父。'
     api = None
 
     def prepare(client, before):
@@ -76,7 +81,7 @@ def test_one_review_per_relation_and_period():
         partner = dict(kin, code='partner', period=dict(change='started', when='2001年1月1日'))
         claims = [kin, dict(kin, source='1', target='0'), partner,
                   dict(partner, period=dict(change='started', when='2003年1月1日')),
-                  dict(kin, code='mentor', basis='uncertain'),
+                  dict(kin, code='mentor', basis='story' if append_source else 'uncertain'),
                   dict(kin, code='keeps', target='2', restriction='长期'),
                   dict(kin, code='wears', target='2')]
         replies.append((json.dumps(dict(relations=claims)), 'stop'))
@@ -96,6 +101,12 @@ def test_one_review_per_relation_and_period():
             attributes = dict(kind='object' if option['name'] == '铜表' else 'person', display_name=option['name'])
             targets[option['key']] = post(root+'story-identities', request_id=str(uuid4()), expected_revision=0,
                                           attributes=attributes)['id']
+        if append_source:
+            left, right, watch = targets.values()
+            url = root + 'story-relations'
+            post(url, request_id=str(uuid4()), expected_revision=0, source_id=right, target_id=left,
+                 semantic='mentor', scope='现实', evidence='项目设定中的反向师徒关系', confirmed_setting=True)
+            assert not api.get(CHAPTER + '/project-differences').raise_for_status().json()['data']
         changes = dict(project_matches=targets)
         confirmation = preview(**changes)['confirmation']
         save_chapter_sync(api, CHAPTER, json=dict(role_changes=dict(edits={}, confirmation=confirmation,
@@ -103,7 +114,31 @@ def test_one_review_per_relation_and_period():
         path = CHAPTER + '/suggestion-decisions?project_id=project'
         rows = api.get(CHAPTER + '/project-differences').raise_for_status().json()['data']
         proposals = [row for row in rows if row['field'] == 'relation']
-        assert sorted(row['semantic'] for row in proposals) == ['keeps', 'partner', 'partner', 'unspecified_kin']
+        expected = ['keeps', 'partner', 'partner', 'unspecified_kin']
+        if append_source:
+            expected.append('mentor')
+        assert sorted(row['semantic'] for row in proposals) == sorted(expected)
+        if append_source:
+            existing = post(url, request_id=str(uuid4()), expected_revision=0, source_id=left, target_id=right,
+                            semantic='partner', scope='现实', evidence='项目设定中的合伙协议', confirmed_setting=True,
+                            start_year=2001, condition='开始：2001年1月1日')
+            rows = api.get(CHAPTER + '/project-differences').raise_for_status().json()['data']
+            current, = [row for row in rows if row['kind'] == '追加出处']
+            assert current['conditions']['start_year'] == '2001'
+            for row in rows:
+                if row['field'] == 'relation' and row != current:
+                    attempted = dict(token=row['token'], action='追加出处', reason='不能为异期或其他关系补证')
+                    assert api.post(path, json=attempted).status_code == 409
+            post(path, token=current['token'], action='追加出处', reason='与项目约定一致的独立正式来源')
+            edge, = [r for r in api.get(url + '/' + left).json()['data']['items'] if r['semantic'] == 'partner']
+            assert edge['id'] == existing['id'] and edge['start_year'] == 2001
+            evidence = root + 'story-evidence/relation/' + edge['id']
+            report = api.get(evidence).json()['data']
+            assert all(len(f['groups']) == 2 for f in report['items'])
+            save_chapter_sync(api, CHAPTER, json=dict(raw_text='林渡和江涛一起散步。')).raise_for_status()
+            updated = api.get(evidence).json()['data']
+            assert all(len(f['withdrawn']) == 1 and not f['pending'] for f in updated['items'])
+            return
         for row in proposals:
             post(path, token=row['token'], action='采用关系', reason='核对两端与适用范围')
             assert api.post(path, json=dict(token=row['token'], action='采用关系', reason='旧页')).status_code == 409

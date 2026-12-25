@@ -2,14 +2,15 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const append = process.argv.includes('--append')
 const undo = process.argv.includes('--undo')
 const reorganize = undo || process.argv.includes('--reorganize')
 const restore = process.argv.includes('--restore')
 const correct = restore || process.argv.includes('--correct')
 const deleting = process.argv.includes('--delete')
 const repeat = process.argv.includes('--repeat')
-const revision = deleting || repeat || reorganize || correct || process.argv.includes('--revision')
-const offset = restore ? 34 : undo ? 39 : deleting ? 33 : repeat ? 62 : reorganize ? 38 : correct ? 37 : revision ? 31 : 23
+const revision = append || deleting || repeat || reorganize || correct || process.argv.includes('--revision')
+const offset = append ? 24 : restore ? 34 : undo ? 39 : deleting ? 33 : repeat ? 62 : reorganize ? 38 : correct ? 37 : revision ? 31 : 23
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   env: { STORY_ACCESS_TEST: '1' },
   prefix: 'chapter-groups-', port: 35800 + offset, apiPort: 38800 + offset,
@@ -111,7 +112,63 @@ try {
     await page.getByText(/已更新出处/).waitFor()
     assert.equal((await send(evidence)).items.find(row => row.id === fact.id).pending, !!index)
   }
-  if (deleting) {
+  if (append) {
+    const extra = await send(rows[1].path)
+    const raw_text = extra.raw_text.replaceAll('晚班', '交班')
+    const id = crypto.randomUUID()
+    await send(chapters, { id, project_id, index: 5, title: '交班', raw_text, source_identities: extra.source_identities })
+    const path = chapters + '/' + id
+    const preview = changes => send(path + '/identity-preview', { role_changes: { edits: {}, ...changes } })
+    const [local] = (await preview({ selections: [] })).evidence
+    const changes = { edits: {}, project_matches: { [local.key]: engineer.id } }
+    const { confirmation } = await preview(changes)
+    await send(path, { role_changes: { ...changes, confirmation } }, 'PATCH')
+    const before = await send(people)
+    const aliases = await send(inbox)
+    const alias = aliases.find(row => row.chapter_id === id && row.value === '老林')
+    assert.equal(alias.kind, '追加出处')
+    await page.goto(origin + story + '?tab=chapters')
+    await button(/交班 · 编辑章节/).click()
+    await page.getByLabel('章节名称', { exact: true }).fill('交班核对')
+    await button('故事理解').click()
+    const beforeConfirm = await send(evidence)
+    await button('仅确认本章').click()
+    await page.getByText('章节已保存').waitFor()
+    assert.deepEqual(await send(evidence), beforeConfirm)
+    await button('查看一致项').click()
+    const article = page.locator('article').filter({ hasText: '「老林」' })
+    await article.getByRole('button', { name: '追加出处' }).click()
+    const modal = page.getByRole('dialog', { name: '追加出处' })
+    await modal.getByRole('textbox').fill('交班时工友独立称呼')
+    await modal.getByRole('button', { name: '确认决定' }).click()
+    await modal.waitFor({ state: 'hidden' })
+    const report = await send(evidence)
+    const fact = report.items.find(row => row.value === '老林')
+    assert.equal(fact.groups.length, 3)
+    assert.ok(Object.values(report.citations).some(row => row.chapter_index === 5 && row.sentence.includes('交班工友')))
+    assert.deepEqual(await send(people), before)
+    const post = (item, action = '追加出处') => page.request.post(
+      chapters + '/' + item.chapter_id + '/suggestion-decisions?project_id=' + project_id,
+      { data: { token: item.token, action, reason: '重复或过时提交' } })
+    assert.equal((await post(alias)).status(), 409)
+    for (const chapter_index of [3, 4]) {
+      const other = aliases.find(row => row.chapter_index === chapter_index && row.value === '老林')
+      assert.equal((await post(other)).status(), 409)
+    }
+    const onlyHere = aliases.find(row => row.chapter_id === id && row.value === '小林')
+    assert.ok((await post(onlyHere, '仅保留本章')).ok())
+    assert.equal((await post(onlyHere)).status(), 409)
+    const retained = (await send(inbox)).find(row => row.chapter_id === id && row.value === '小林')
+    assert.equal((await post(retained)).status(), 409)
+    const excluded = aliases.find(row => row.chapter_index === 4 && row.value === '小林')
+    assert.ok((await post(excluded, '明确排除')).ok())
+    assert.equal((await post(excluded)).status(), 409)
+    assert.deepEqual(await send(evidence), report)
+    await page.goto(origin + story + '?tab=story')
+    await button('章节建议').click()
+    await page.getByText(/已处理 ·/).click()
+    await page.getByText(/交班时工友独立称呼/).first().waitFor()
+  } else if (deleting) {
     const first = rows[0].path
     const before = await send(evidence)
     assert.equal((await page.request.delete(first)).status(), 409)
