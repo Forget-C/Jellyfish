@@ -298,10 +298,10 @@ export function ObjectResourceControls({ pickerForm, emptyReference, projectId, 
   const [unpictured, setUnpictured] = useState<AssetSummary>()
   const [failure, setFailure] = useState('')
   useEffect(() => {
-    if (!item.name.trim()) { setSame(false); return }
+    if (item.kind === 'character' || !item.name.trim()) { setSame(false); return }
     setSame(undefined)
     const lookup = StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
-      entityType: item.kind === 'character' ? 'actor' : item.kind, exactName: item.name, pageSize: 1,
+      entityType: item.kind, exactName: item.name, pageSize: 1,
     })
     void lookup.then(({ data }) => setSame(!!data?.pagination.total))
       .catch(() => { if (!lookup.isCancelled) setSame('failed') })
