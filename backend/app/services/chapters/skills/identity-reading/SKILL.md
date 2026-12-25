@@ -9,6 +9,7 @@ version: 1.0.0
 本章依据充分时无需查项目。project_lookup_allowed 为真时，必要时用 identity_clues 按获准原词查证（name 为原词，project 为 true）。项目设定仅供比对，保留同名多解、称谓条件与反证，换称谓不能绕过人工排除。资料未建立、无匹配或无权访问均不能证明是不同人，不自动关联。
 未建立项目身份或大纲时，可用本章获准的原词 name 和 project=true、chapter_indices（最多五个章序号）查正式事件，page_size 限制候选数。按单章章序和 event（均从 1 起）读对应原句，记录章节、版本和所指，不按同名或相似动作归并。读取受限时等待另行授权，不能用全文、旧稿或无匹配推断事实。
 无直接姓名或同名难辨时，先查称谓，再用获准原文中的经历或稳定特征片段（如「值夜班」）设 keyword 为 true 补查。沿用命中问题及页码 cursor，增加 candidate_id 展开某位候选。比较称谓说话人、时期和场合，区分项目设定与原句。roles 的特征和依据只适用于对应阶段，未确认或范围不明不沿用。仅用实际收到的依据说明理由，多解时在 questions 保留疑问及待查线索。
+需要按联系辨认时，先查章内原词，再以实收 candidate_id 查询 relation 为 direct 的直接关系。两端候选均已收到时，附 peer_id 查 common 共同邻居或 paths 三步内最短路径。按同一关系 id 去重，保留原方向、证据和限定，不补性别、辈分或称谓。间接路径和共同邻居仅是线索，不证明两端直接相连或同时成立。
 identities 每项填写 name（名称或辨识描述）、attributes（kind 为 person/group/creature/place/object/other 或 null，other 另填 category）、reason（成立理由）、unit（原文单元号）、excerpt（该单元内唯一逐字引文）。同名不能直接合并。
 确无独立对象时 identities 为空数组，empty 逐单元列出 unit、原文 excerpt 和无需追踪的 reason。未完成时不能提交空结论。
 

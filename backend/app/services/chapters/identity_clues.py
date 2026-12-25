@@ -3,6 +3,7 @@ import asyncio
 from hashlib import sha256
 from typing import Annotated
 import json
+from typing import Literal
 
 from fastapi import HTTPException
 from langchain_core.messages import ToolMessage
@@ -17,6 +18,7 @@ from app.schemas.studio.story_evidence import EvidenceQuery
 from app.schemas.studio.story_search import CandidateQuery, StorySearchBatch
 from app.schemas.studio.story_identities import StoryIdentity
 from app.services.chapters.analysis_scope import covered
+from app.services.chapters.relation_clues import relation_clues
 from app.services.studio.project_access import allows_story
 from app.services.studio.story_evidence import active_exclusion
 from app.services.studio.story_identities import ProjectStoryGraph
@@ -29,6 +31,8 @@ class Question(BaseModel):
     project: bool = False
     keyword: bool = False
     candidate_id: str | None = Field(None, min_length=1, max_length=64)
+    relation: Literal["direct", "common", "paths"] | None = None
+    peer_id: str | None = Field(None, min_length=1, max_length=64)
     offset: int = Field(0, ge=0)
     source_id: str | None = Field(None, min_length=1, max_length=64)
     chapter_indices: list[Annotated[int, Field(ge=1, le=2147483647)]] | None = Field(None, min_length=1, max_length=5)
@@ -98,7 +102,9 @@ async def project_matches(budget, project_id, query):
 
 async def lookup_project(db, project_id, query, *, lock=False):
     """查证和采用共用同一资料投影，采用时在写事务中重读。"""
-    candidate_options = query.source_id or query.cursor or query.keyword or query.candidate_id
+    if query.peer_id and not query.relation:
+        return dict(status="查询失败")
+    candidate_options = query.relation or query.source_id or query.cursor or query.keyword or query.candidate_id
     if query.chapter_indices or query.event or query.page_size or query.full_text:
         if candidate_options or query.summary_index or query.summary_line:
             return dict(status='查询失败')
@@ -116,6 +122,13 @@ async def graph_clue(db, project_id, query, *, lock=False):
     graph = ProjectStoryGraph(db, project_id)
     if lock:
         await graph.project(lock=True)
+    if query.relation:
+        return await relation_clues(graph, query)
+    return await candidate_clues(graph, query)
+
+
+async def candidate_clues(graph, query):
+    """按原词或片段查找候选，展开时只返回同一页可见的依据。"""
     search = (CandidateQuery(keyword=query.name, cursor=query.cursor) if query.keyword
               else CandidateQuery(name=query.name, exact=True, cursor=query.cursor))
     results = await graph.search(StorySearchBatch(queries=[search]))
@@ -257,6 +270,12 @@ class IdentityClues:
         if not self.inputs.clue_project or not (positions or local or prior):
             result['project'] = dict(status='无权访问')
             return result
+        if question.relation:
+            seen = {item['id'] for page in self.visible if not page.get('relation')
+                    for item in page.get('items', [])}
+            if question.candidate_id not in seen or (question.peer_id and question.peer_id not in seen):
+                result['project'] = dict(status='无权访问')
+                return result
         try:
             matches = asyncio.run_coroutine_threadsafe(
                 project_matches(self.llm.budget, self.inputs.clue_project, question), self.llm.loop).result()
@@ -264,7 +283,7 @@ class IdentityClues:
             matches = dict(status={403: '无权访问', 404: '引用失效', 409: '引用失效'}.get(exc.status_code, '查询失败'))
         except (SQLAlchemyError, ValidationError, TimeoutError, PermissionUnavailable):
             matches = dict(status='查询失败')
-        if matches.get('items') or matches.get('summary') or matches.get('source'):
+        if any(matches.get(key) for key in ('items', 'summary', 'source', 'paths', 'uncertain_paths')):
             check = dict(query=question.model_dump(exclude_defaults=True), digest=fingerprint(matches))
             if check not in self.checks:
                 self.checks.append(check)
@@ -274,7 +293,7 @@ class IdentityClues:
             result['project'] = dict(status='已提供', reference=question.source_id)
         elif matches.get('summary') and matches in self.visible:
             result['project'] = dict(status='已提供', index=matches['index'], line=matches['line'])
-        elif matches.get('items') and matches in self.visible:
+        elif not question.relation and matches.get('items') and matches in self.visible:
             result['project'] = dict(status='已提供', references=[item['id'] for item in matches['items']])
         else:
             self.visible.append(matches)
@@ -285,7 +304,7 @@ class IdentityClues:
         """仅允许查证，不接受项目标识或修改范围。"""
         @tool(args_schema=Batch)
         def identity_clues(queries: list[Question]) -> dict:
-            """先查章内原词 name 的位置和候选。必要时 project=true 查候选条件及反证，keyword=true 按原词片段查经历或特征，candidate_id 展开同一查询页的指定候选，cursor 续查，source_id 查所列出处，summary_index 查指定章摘要，summary_line 按 next_line 补取。chapter_indices 指定最多五章查正式事件，page_size 限制候选数，单章加 event 直达原句，序号从 1 开始。未查到不撤销依据，项目候选不自动关联。"""
+            """先查章内原词 name 的位置和候选。必要时 project=true 查候选条件及反证，keyword=true 按原词片段查经历或特征，candidate_id 展开同一查询页的指定候选，relation 查已见候选的 direct 直接关系、common 共同邻居、paths 有界路径，peer_id 指另一候选，cursor 续查，source_id 查所列出处，summary_index 查指定章摘要，summary_line 按 next_line 补取。chapter_indices 指定最多五章查正式事件，page_size 限制候选数，单章加 event 直达原句，序号从 1 开始。未查到不撤销依据，项目候选不自动关联。"""
             return self.llm.identity_clues(queries, self._lookup)
 
         identity_clues.handle_validation_error = lambda _: json.dumps(dict(status="查询失败"), ensure_ascii=False)
