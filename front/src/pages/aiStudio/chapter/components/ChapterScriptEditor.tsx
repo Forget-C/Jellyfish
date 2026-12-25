@@ -175,7 +175,7 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
     <p>{t('推荐先完善并分析原文，再生成剧本并局部调整。')}</p>
     {manual && <p>{t('手写需要逐场维护参与者、动作、对白和原文关联。缺少依据会限制剧情核对和后续拍摄设计。')}</p>}
     <Space wrap>
-      <Button type="primary" onClick={prepare}>{!manual ? t('生成剧本') : hasSource ? t('从原文生成') : t('前往原文')}</Button>
+      <Button type="primary" disabled={disabled} onClick={prepare}>{!manual ? t('生成剧本') : hasSource ? t('从原文生成') : t('前往原文')}</Button>
       {manual
         ? <Button disabled={disabled} onClick={() => change({ scenes: [] })}>{t('继续手写')}</Button>
         : <Button disabled={disabled} onClick={() => setManual(true)}>{t('手动编写')}</Button>}

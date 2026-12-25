@@ -1127,6 +1127,11 @@ function ChapterEditor({
               script_repairs?: ScriptRepair[]; script_waits?: ScriptWait[]; script_candidate?: ScriptDraft; script_deferred?: ScriptDraft
               applied: boolean; classifications: SourceClassification[]
             }
+            if (currentReading.current.restore && (reading.rewrite_report || reading.semantic_report ||
+              reading.script_candidate || reading.script_waits?.length)) {
+              setAnalysisId(undefined)
+              return
+            }
             if (reading.rewrite_report) {
               const start = rewriteStart.current
               setRewriteReport({ ...reading.rewrite_report, taskId, start: start?.taskId === taskId ? start : undefined })
@@ -2177,8 +2182,10 @@ function ChapterEditor({
   const latestStory = useMemo(() => scriptStart && base ? scriptBasis(base) : undefined, [scriptStart, base])
   const storyChanged = useMemo(() => scriptStart && latestStory && JSON.stringify(scriptStart) !== JSON.stringify(latestStory),
     [scriptStart, latestStory])
+  // 无剧本的记录也要完整呈现，不可回退到当前正式稿。恢复只提交记录编号。
+  const adoptedScript = (restore ?? base)?.structured_script
   const scriptChapter = base && {
-    ...base, source_identities: comparedIdentities,
+    ...base, source_identities: comparedIdentities, source_classifications: restore ? classifications : base.source_classifications,
     understanding: receipt ? reading : comparedReading,
   }
   const guidanceRows = guidance ?? (restore ?? base)?.script_guidance ?? []
@@ -2187,7 +2194,7 @@ function ChapterEditor({
   const hasUnsavedChanges = hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
   const semantic: SemanticControl = {
     report: semanticReport,
-    submit: !base || !ownership.editable || actionsLoading || analysisBusy || conflict || rawText !== base.raw_text ||
+    submit: restore || !base || !ownership.editable || actionsLoading || analysisBusy || conflict || rawText !== base.raw_text ||
       (base.structured_script && base.structured_script.source_text !== rawText) ? undefined
       : review => void startAnalysis({ scope: 'script', semantic: review, spans: review.mode === 'full'
         ? [{ start: 0, end: Array.from(rawText).length }] : review.items.flatMap(row => row.spans) }),
@@ -2240,7 +2247,7 @@ function ChapterEditor({
     setClassifications(rows => keepInput ? reconcileClassifications(rows, data) : data.source_classifications ?? [])
   }
 
-  const localScope = chapterId && [...remaining, (sourceChanged || restore) && uiText('原文与理解')]
+  const localScope = chapterId && [restore ? uiText('历史记录') + ' #' + restore.id : undefined, ...remaining, sourceChanged && uiText('原文与理解')]
     .filter(Boolean).join(currentLanguage() === 'en-US' ? ', ' : '、')
   const saveStatus = saving ? uiText(creating ? '创建中' : '保存中')
     : pending && !pending.rejected ? uiText('提交结果待核实')
@@ -2578,6 +2585,17 @@ function ChapterEditor({
     setUndoChange(undefined)
     setOutlineDraft(undefined)
     setGuidance(undefined)
+    setScript(undefined)
+    setOnce('')
+    setPreviousOnce('')
+    setRewriteReport(undefined)
+    rewriteStart.current = undefined
+    setSemanticReport(undefined)
+    setPreparing(false)
+    setScriptCandidate(undefined)
+    setDeferredScript(undefined)
+    setScriptWaits([])
+    setScriptRepairs([])
     setRestore(record)
     setChapterTitle(record.title)
     setRawText(record.raw_text)
@@ -2706,7 +2724,7 @@ function ChapterEditor({
             {([
               [uiText("章节名称"), chapterTitle, conflict.title, base?.title],
               [uiText("章节原文"), rawText, conflict.raw_text, base?.raw_text],
-              [uiText('剧本'), script ?? base?.structured_script, conflict.structured_script, base?.structured_script],
+              [uiText('剧本'), script ?? adoptedScript, conflict.structured_script, base?.structured_script],
               [uiText("精简内容"), condensedText, conflict.condensed_text, base?.condensed_text],
               [uiText("补充解释"), explanations, conflict.source_explanations ?? [], base?.source_explanations ?? []],
               [uiText("故事身份"), comparedIdentities, conflict.source_identities ?? [], base?.source_identities ?? []],
@@ -3047,26 +3065,27 @@ function ChapterEditor({
               beforeLabel={uiText('本机剧本起稿依据')} afterLabel={uiText('最新')}
               state={{ before: scriptStart[key], after: latestStory[key] }} />)}
           </details>}
+          {area === 'script' && restore && <Alert type="info" message={uiText('历史剧本随整章恢复到本机，保存后可编辑。')} />}
           {area === 'script' && <ScriptGuidanceEditor rows={guidanceRows} current={once} setCurrent={setOnce}
-            previous={previousOnce || base?.structured_script?.conversion?.guidance?.find(row => row.scope === 'once')?.text}
+            previous={previousOnce || adoptedScript?.conversion?.guidance?.find(row => row.scope === 'once')?.text}
             disabled={!ownership.editable || actionsLoading || !!conflict}
             change={rows => { if (canWrite()) setGuidance(JSON.stringify(rows) === JSON.stringify((restore ?? base)?.script_guidance ?? []) ? undefined : rows) }}
-            draft={script ?? base?.structured_script ?? undefined} raw={rawText} selection={selectedRaw?.span} />}
-          {area === 'script' && base?.structured_script && <ScriptUpstream original={base.structured_script.source_text}
-            raw={rawText} version={rawVersion} draft={script ?? base.structured_script} identities={identities} reading={reading} locate={span => { setArea('source'); selectInRaw(span) }} />}
-          {area === 'script' && base && (script ?? base.structured_script) && <ScriptRewritePanel
-            original={base.structured_script?.source_text ?? rawText} version={rawVersion}
-            draft={(script ?? base.structured_script)!} guidance={guidanceRows} once={once}
+            draft={script ?? adoptedScript ?? undefined} raw={rawText} selection={selectedRaw?.span} />}
+          {area === 'script' && adoptedScript && <ScriptUpstream original={adoptedScript.source_text}
+            raw={rawText} version={rawVersion} draft={script ?? adoptedScript} identities={identities} reading={reading} locate={span => { setArea('source'); selectInRaw(span) }} />}
+          {area === 'script' && !restore && base && (script ?? adoptedScript) && <ScriptRewritePanel
+            original={adoptedScript?.source_text ?? rawText} version={rawVersion}
+            draft={(script ?? adoptedScript)!} guidance={guidanceRows} once={once}
             raw={rawText} selection={selectedRaw?.span} report={rewriteReport} update={setRewriteReport}
             disabled={!ownership.editable || actionsLoading || analysisBusy || !!conflict || rawText !== base.raw_text}
             basis={rewriteBasis} locate={selectInRaw}
             apply={next => { if (canWrite()) { setScript(next); setRewriteReport(undefined); setSaveError('') } }}
             submit={rewrite => void startAnalysis({ scope: 'script', rewrite })} />}
-          {area === 'script' ? <ChapterScriptEditor semantic={semantic} chapter={scriptChapter} draft={script ?? base?.structured_script ?? undefined}
-            adopted={base?.structured_script} editing={!!script} disabled={editingLocked || !!conflict}
-            change={next => { if (canWrite()) {
+          {area === 'script' ? <ChapterScriptEditor semantic={semantic} chapter={scriptChapter} draft={script ?? adoptedScript ?? undefined}
+            adopted={adoptedScript} editing={!!script || !!restore} disabled={!!restore || editingLocked || !!conflict}
+            change={next => { if (!restore && canWrite()) {
               setSaveError('')
-              const saved = base?.structured_script
+              const saved = adoptedScript
               setScript(!pending && saved && saved.notes === next.notes && saved.requirements === next.requirements &&
                 JSON.stringify(next.objects ?? []) === JSON.stringify(saved.objects ?? []) &&
                 JSON.stringify(next.recipient_edits ?? []) === JSON.stringify(saved.recipient_edits ?? []) &&
@@ -3615,7 +3634,7 @@ function ChapterEditor({
             {!!selected.initiated_by?.length && <span>{uiText('发起人')} · {selected.initiated_by.join(', ')}</span>}
             {selected.restored_from !== null && selected.restored_from !== undefined && <span>{uiText('恢复来源')} #{selected.restored_from}</span>}
           </Space>
-          <Alert type="info" message={uiText("可选中文字复制。整条恢复将替换本机的标题、原文、精简稿、补充解释、原文理解和人工决定。再次保存才更新章节，不会回滚项目资料、画布或文件。")} />
+          <Alert type="info" message={uiText("可选中文字复制。整条恢复将替换本机的标题、原文、精简稿、补充解释、原文理解、人工决定、建议、剧本与映射。再次保存才更新章节，不会回滚项目资料、画布或文件。")} />
           {rawText !== selected.raw_text && <Button aria-pressed={locateHistory}
             onClick={() => setLocateHistory(value => !value)}>
             {uiText(locateHistory ? "返回全文" : "定位原文变化")}
@@ -3632,6 +3651,7 @@ function ChapterEditor({
             [uiText("选段分类"), classifications, selected.understanding?.classifications ?? []],
             [uiText("原文理解"), outlineDraft ? { ...historyReading, outline: outlineDraft } : historyReading, selected.understanding],
             [uiText("剧本生成建议"), guidanceRows, selected.script_guidance],
+            [uiText("剧本"), script ?? adoptedScript, selected.structured_script],
             [uiText("人工决定"), comparedDecisions, selected.manual_decisions],
           ] as const).map(([name, mine, theirs]) => (
             <section key={name}>
