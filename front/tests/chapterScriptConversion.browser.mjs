@@ -261,7 +261,7 @@ try {
   console.log('拆项通过', first.id, last.id)
 
   const wrong = structuredClone(divided)
-  for (const key of ['source_text', 'origin']) delete wrong[key]
+  for (const key of ['source_text', 'origin', 'identity_basis']) delete wrong[key]
   wrong.scenes[1].items[2].piece.end++
   assert.equal((await reader.request.patch(studio + '/chapters/' + id, { data: {
     expected_basis_version: (await read()).basis_version, structured_script: wrong,

@@ -1,5 +1,5 @@
 import { Button, Input } from 'antd'
-import type { ChapterRead, ScriptObject, ScriptParticipant, ScriptDraft, SourceIdentity, RoleEdit } from '../../../../services/generated'
+import type { ScriptIdentityBasis, ChapterRead, ScriptObject, ScriptParticipant, ScriptDraft, SourceIdentity, RoleEdit } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 type Person = SourceIdentity & { roles?: RoleEdit[] }
@@ -9,8 +9,9 @@ export function participantLabel(member: ScriptParticipant, index: number) {
 }
 
 /** 不按姓名或角色去重，内容仅引用场内编号。 */
-export function ScriptParticipants({ chapter, objects = [], scene, update, disabled, reading }: {
+export function ScriptParticipants({ chapter, retained, objects = [], scene, update, disabled, reading }: {
   chapter?: Pick<ChapterRead, 'raw_text' | 'source_identities' | 'source_classifications' | 'understanding'>
+  retained?: ScriptIdentityBasis | null
   objects?: ScriptObject[]
   scene: ScriptDraft['scenes'][number]
   update: (value: ScriptDraft['scenes'][number]) => void
@@ -19,7 +20,9 @@ export function ScriptParticipants({ chapter, objects = [], scene, update, disab
 }) {
   const t = useUiText()
   const state = chapter?.understanding
-  const people: Person[] = [...chapter?.source_identities ?? [], ...state?.identity_reading?.identities ?? []]
+  const people: Pick<Person, 'name' | 'id' | 'excerpt' | 'roles'>[] = retained
+    ? retained.assignments.map(row => ({ id: row.owner, name: row.name, excerpt: row.excerpt, roles: row.roles }))
+    : [...chapter?.source_identities ?? [], ...state?.identity_reading?.identities ?? []]
     .filter(person => !person.needs_review)
   const members = scene.participants ?? []
   const set = (participants: ScriptParticipant[]) => update({ ...scene, participants })
@@ -27,7 +30,8 @@ export function ScriptParticipants({ chapter, objects = [], scene, update, disab
     {members.map((member, index) => {
       const person = people.find(row => row.id === member.identity_id)
       const object = objects.find(row => row.id === member.object_id)
-      const roles: RoleEdit[] = person ? state?.story_roles?.[person.id]?.roles ?? person.roles ?? [] : []
+      const roles: RoleEdit[] = person
+        ? (retained ? person.roles : state?.story_roles?.[person.id]?.roles ?? person.roles) ?? [] : []
       const target = object ? 'object:' + object.id : person ? 'person:' + person.id : ''
       const change = (patch: Partial<ScriptParticipant>) =>
         set(members.map(row => row.id === member.id ? { ...row, ...patch } : row))

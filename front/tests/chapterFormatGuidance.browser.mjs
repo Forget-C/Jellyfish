@@ -149,7 +149,7 @@ try {
   await button('放弃重做候选').click()
   assert.equal(await tree.nth(treeIndex).inputValue(), '树缓慢倒下')
   assert.deepEqual(await read(), formal)
-  const { source_text, origin: scriptOrigin, ...draft } = structuredClone(formal.structured_script)
+  const { source_text, origin: scriptOrigin, identity_basis, ...draft } = structuredClone(formal.structured_script)
   assert.equal(source_text, mixed)
   assert.equal(scriptOrigin, 'converted')
   const changed = draft.scenes.at(-1).items[0]

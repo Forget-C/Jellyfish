@@ -184,6 +184,8 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
 
   // 正式稿带有服务端记录的来源和依据，只提交可编辑字段。
   const { notes, requirements, scenes, objects = [] } = draft
+  const retained = adopted?.conversion && adopted.conversion.task_id === draft.conversion?.task_id
+    ? adopted.identity_basis : null
   const edit = (patch: Partial<ScriptDraft>) => change({ notes, requirements, scenes, objects, recipient_edits: draft.recipient_edits, removals: draft.removals, conversion: draft.conversion, ...patch })
   const needsReview = (scene: Scene) => scene.items.some(item => item.text.trim()) ||
     draft.conversion?.links.some(link => link.target === scene.id || scene.items.some(item => item.id === link.target))
@@ -233,7 +235,7 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
         <h3>{t('第 {{count}} 场', { count: index + 1 })} · {scene.heading || t('待定')}</h3>
         {(Object.keys(sceneFields) as Array<keyof typeof sceneFields>).map(key =>
           scene[key] && <div key={key}>{t(sceneFields[key])} · {scene[key]}</div>)}
-        <ScriptParticipants chapter={chapter} objects={objects} scene={scene} disabled reading update={update} />
+        <ScriptParticipants chapter={chapter} retained={retained} objects={objects} scene={scene} disabled reading update={update} />
         <SceneItems scene={scene} objects={objects} focus={focus} disabled={disabled} reading update={update} />
       </section>)}
     </div> : <>
@@ -281,7 +283,7 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
               </label>)}
           </div>
         </details>
-        <ScriptParticipants chapter={chapter} objects={objects} scene={scene} update={update} disabled={disabled} reading={false} />
+        <ScriptParticipants chapter={chapter} retained={retained} objects={objects} scene={scene} update={update} disabled={disabled} reading={false} />
         <SceneItems proof={draft.conversion} scenes={scenes} reorder={next => edit({ scenes: next })} scene={scene} objects={objects} update={update} disabled={disabled} reading={false} />
         {!needsReview(scene) &&
           <Button disabled={disabled} onClick={() => edit({ scenes: draft.scenes.filter(row => row.id !== scene.id) })}>{t('移除空场')}</Button>}

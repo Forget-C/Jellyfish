@@ -129,7 +129,7 @@ try {
   assert.deepEqual(synced.understanding, before.understanding)
   assert.deepEqual(synced.raw_text, before.raw_text)
   assert.equal(synced.summary, before.summary)
-  const { source_text, origin: basis, ...draft } = script
+  const { source_text, origin: basis, identity_basis, ...draft } = script
   for (const edit of [[], [{ event_index: 0, started: replacement, pending: [original.scenes[1].items[0].id] }]]) {
     const reject = await page.request.patch(path, { data: {
       expected_basis_version: synced.basis_version, structured_script: { ...draft, recipient_edits: edit },

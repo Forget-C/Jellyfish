@@ -1,3 +1,4 @@
+import { ScriptBasis } from './ScriptBasis'
 import { ScriptUpstream } from './ScriptUpstream'
 import { ScriptRewritePanel, type RewriteReport } from './ScriptRewritePanel'
 import type { SemanticReport, SemanticControl } from './ScriptSemantic'
@@ -72,7 +73,7 @@ import '../../assets/components/resourceEditor.css'
 import './chapter-editor.css'
 
 type CreationReceipt = { requestId: string; data?: ChapterRead }
-type PendingSave = { requestId: string; input: string; index?: number; sourceOnly?: boolean; scriptOnly?: boolean; rejected?: boolean }
+type PendingSave = { requestId: string; input: string; index?: number; sourceOnly?: boolean; scriptOnly?: boolean; confirmingIdentities?: boolean; rejected?: boolean }
 // 手工补充身份或逐处指向时保留独立注解。草稿回执还须保留任务输入中的原决定。
 function retainsReferenceBasis(before: SourceIdentity[], after: SourceIdentity[], keepReferences = true) {
   return before.every(({ references, ...person }) => {
@@ -2333,12 +2334,13 @@ function ChapterEditor({
     script.scenes.some(scene => !scene.items.length || scene.items.some(item => !item.text.trim())))
   const saveLabel = uiText(pending && !saving ? "核实保存结果" : "保存")
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
-  const handleSave = async (confirmed = false, scope?: 'story' | 'script' | 'joint'): Promise<boolean> => {
+  const handleSave = async (confirmed = false, scope?: 'story' | 'script' | 'joint' | 'identities'): Promise<boolean> => {
     const sourceOnly = scope === 'story'
-    const scriptOnly = scope === 'script'
+    const scriptOnly = scope === 'script' || scope === 'identities'
     if (!canWrite() || !chapterId || actionsLoading || canvasCount === undefined) return false
     if (analysisBusy || (conflict && !pending) || !base) return false
-    if (!hasUnsavedChanges && !base.understanding_unsaved) return true
+    if (scope === 'identities' && (hasUnsavedChanges || base.understanding_unsaved || pending)) return false
+    if (!pending && scope !== 'identities' && !hasUnsavedChanges && !base.understanding_unsaved) return true
     if (!pending && !scriptOnly && !sourceOnly && !chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
     if (!sourceOnly && !pending && script && !(scriptOnly ? savedRawText : rawText).trim()) {
       setSaveError(uiText('请先正式保存章节原文或故事设定，再保存剧本。'))
@@ -2388,7 +2390,7 @@ function ChapterEditor({
           if (pending.scriptOnly) {
             setBase(data)
             if (latest.basis_version !== data.basis_version) setConflict(latest)
-            message.success(uiText('剧本已保存，其他修改仍留在本机。'))
+            message.success(uiText(pending.confirmingIdentities ? '剧本身份已确认' : '剧本已保存，其他修改仍留在本机。'))
             return false
           }
           setRestore(undefined)
@@ -2417,12 +2419,13 @@ function ChapterEditor({
         setSaveError(uiText("未查到保存回执，请重新保存。"))
         return false
       }
-      const request = { input, sourceOnly, scriptOnly, requestId: crypto.randomUUID() }
+      const request = { input, sourceOnly, scriptOnly, confirmingIdentities: scope === 'identities', requestId: crypto.randomUUID() }
       flushSync(() => setPending(request))
       const saved = await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({ chapterId, requestBody: {
         request_id: request.requestId,
         expected_basis_version: base.basis_version,
         structured_script: sourceOnly ? undefined : script,
+        confirm_script_identities: scope === 'identities' ? base.structured_script?.identity_basis?.assignments.map(row => row.key) : undefined,
         confirm_script_basis: scope === 'joint' || undefined,
         ...(!scriptOnly && {
           ...identityBasis,
@@ -2444,7 +2447,7 @@ function ChapterEditor({
         setBase(result)
         setPending(undefined)
         clearSubmittedScript(request)
-        message.success(uiText('剧本已保存，其他修改仍留在本机。'))
+        message.success(uiText(scope === 'identities' ? '剧本身份已确认' : '剧本已保存，其他修改仍留在本机。'))
         return false
       }
       flushSync(() => {
@@ -2741,7 +2744,7 @@ function ChapterEditor({
             <Button disabled={analysisBusy || actionsLoading || !!conflict}
               onClick={() => void handleSave(false, 'story')}>{uiText("只保存原文与理解")}</Button>}
           <Button aria-label={saveLabel} type="primary" icon={<SaveOutlined aria-hidden />} loading={saving}
-            disabled={analysisBusy || actionsLoading || (!!conflict && !pending) || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{saveLabel}</Button>
+            disabled={analysisBusy || actionsLoading || (!!conflict && !pending) || (!pending && !hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{saveLabel}</Button>
         </Space>}
       >
         {warning && !needsDraft && <Alert type="warning" showIcon message={warning === 'unavailable'
@@ -3098,6 +3101,9 @@ function ChapterEditor({
             </Checkbox>}
           </Space>
           {changedDraftBasis && <Alert type="warning" message={uiText('原文或理解已变化，剧本保留原有内容。请核对起稿依据或先创建章节。')} />}
+          {area === 'script' && base && !restore && <ScriptBasis chapter={base}
+            disabled={editingLocked || !!conflict || actionsLoading || hasUnsavedChanges || !!base.understanding_unsaved || analysisBusy}
+            confirm={() => void handleSave(false, 'identities')} />}
           {area === 'script' && script && <details>
             <summary>{uiText('保存剧本所用依据')}</summary>
             <p>{script.conversion ? uiText('保留转换时的原文、解释、指代和剧情事实。')

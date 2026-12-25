@@ -112,7 +112,7 @@ try {
   assert.deepEqual(items[2].upstream.links, report.request.sources)
   await button('核对上游变化').click()
   await differences.getByText(/本项采用的新出处/).first().waitFor()
-  const { origin: _, source_text: __, ...altered } = structuredClone(updated.structured_script)
+  const { origin: _, source_text: __, identity_basis, ...altered } = structuredClone(updated.structured_script)
   altered.scenes[0].items[2].upstream.links[0].excerpt = '门开了。'
   const denied = await page.request.patch(studio + '/chapters/' + id, { headers: headers(), data: {
     expected_basis_version: updated.basis_version, structured_script: altered,

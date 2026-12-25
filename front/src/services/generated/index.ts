@@ -760,6 +760,7 @@ export type { ScriptDraft } from './models/ScriptDraft';
 export type { ScriptFact } from './models/ScriptFact';
 export type { ScriptGuidance } from './models/ScriptGuidance';
 export type { ScriptHeader } from './models/ScriptHeader';
+export type { ScriptIdentityBasis } from './models/ScriptIdentityBasis';
 export type { ScriptInsertion } from './models/ScriptInsertion';
 export type { ScriptItem_Input } from './models/ScriptItem_Input';
 export type { ScriptItem_Output } from './models/ScriptItem_Output';

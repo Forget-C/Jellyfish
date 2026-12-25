@@ -293,7 +293,14 @@ class ScriptDraft(BaseModel):
                 raise ValueError('拆项位置不能重复')
 
 
+class ScriptIdentityBasis(BaseModel):
+    """随采用稿保存的身份清单。留存确认只影响这份剧本的拍摄资格。"""
+    status: Literal['missing', 'pending', 'confirmed']
+    assignments: list[dict]
+
+
 class AdoptedScript(ScriptDraft):
     """来源与正式原文快照由服务端填入，后续改稿不覆盖。"""
     origin: Literal['manual', 'converted']
     source_text: str
+    identity_basis: ScriptIdentityBasis | None = None

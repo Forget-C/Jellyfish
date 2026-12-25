@@ -57,7 +57,7 @@ export async function verifyJointWrites({ device, api, studio, url, id, raw }) {
   for (const jointFirst of [false, true]) {
     const chapter = await read(path)
     const prior = await read(history)
-    const { origin, source_text, ...draft } = chapter.structured_script
+    const { origin, source_text, identity_basis, ...draft } = chapter.structured_script
     const change = name => {
       const script = structuredClone(draft)
       script.scenes[1].participants[0].name = name
@@ -76,7 +76,7 @@ export async function verifyJointWrites({ device, api, studio, url, id, raw }) {
     const [record, ...rest] = await reopen(history)
     assert.deepEqual(rest, prior)
     assert.equal(formal.basis_version, saved.basis_version)
-    assert.deepEqual(formal.structured_script, { ...accepted.structured_script, origin, source_text })
+    assert.deepEqual(formal.structured_script, { ...accepted.structured_script, origin, source_text, identity_basis })
     assert.deepEqual(formal.structured_script.conversion.events, before.structured_script.conversion.events)
     assert.equal(source_text, raw)
     for (const link of formal.structured_script.conversion.links) {

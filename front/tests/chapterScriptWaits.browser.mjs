@@ -72,7 +72,7 @@ async function run(structural) {
     assert.deepEqual(saved.understanding, before.understanding)
     await open()
     await page.getByText(/参与者未决.*他开枪/).first().waitFor({ timeout: 3000 })
-    const { origin: kind, source_text, ...draft } = script
+    const { origin: kind, source_text, identity_basis, ...draft } = script
     assert.equal(kind, 'converted')
     assert.equal(source_text, raw)
     for (const invalidate of [

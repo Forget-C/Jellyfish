@@ -656,6 +656,45 @@ def _check_pending_participants(script, original):
         raise HTTPException(422, '请核对未决项缺口及删减决定。')
 
 
+def retain_script_identities(script, state, previous=None):
+    """以采用时可核实的全文清单为准，旧转换回执不得套用另一稿的身份。"""
+    text = script['source_text']
+    if previous and script.get('conversion') and previous.get('conversion') == script['conversion']:
+        script['identity_basis'] = previous.get('identity_basis')
+        return
+    reading = state.get('identity_reading') or {}
+    people = [*state.get('identities', []), *reading.get('identities', [])]
+    rows = [row for row in assignment_options(state, text) if row['kind'] == 'identity']
+    groups = state.get('story_roles') or {}
+    people_by_id = {person['id']: person for person in people}
+    for row in rows:
+        row.pop('fields', None)
+        group = groups.get(row['owner'], people_by_id[row['owner']])
+        row['roles'] = [role for role in group.get('roles', []) if not role.get('needs_review')]
+    complete = (reading.get('complete') and len(rows) == len(people)
+                and (people or not reading.get('questions')))
+    status = 'confirmed' if all(row['confirmed'] for row in rows) else 'pending'
+    prior = (previous or {}).get('identity_basis') or {}
+    if complete and previous and previous['source_text'] == text and prior.get('status') == 'confirmed':
+        if [r['key'] for r in prior['assignments']] == [r['key'] for r in rows]:
+            status = 'confirmed'
+    script['identity_basis'] = dict(status=status if complete else 'missing', assignments=rows)
+
+
+async def _confirm_script_identities(db, chapter, keys, update):
+    """单独确认留存清单，不采纳未提交理解，不重写已有记录。"""
+    script = chapter.structured_script or {}
+    basis = script.get('identity_basis') or {}
+    if update or chapter.understanding_unsaved:
+        raise HTTPException(422, '请先单独保存原文与理解，再确认剧本身份。')
+    if basis.get('status') != 'pending' or keys != [row['key'] for row in basis['assignments']]:
+        raise HTTPException(409, '剧本身份依据不足或已经变化，请重新核对。')
+    previous = content(chapter)
+    chapter.structured_script = dict(script, identity_basis=dict(basis, status='confirmed'))
+    await flush_and_refresh(db, chapter)
+    await archive(db, chapter, previous, decision=True)
+
+
 async def _adopt_script(db, chapter, script, update, *, creation=None):
     """转换依据只允许沿用已采用记录，或使用本章当前版本的真实任务交付。"""
     from app.services.task_service import require_task_initiator
@@ -828,7 +867,12 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     if script:
         from app.services.structured_script.recipients import validate_recipients
         validate_recipients(script)
-        check_script_participants(script, update.get('understanding', chapter.understanding) or {})
+        state = update.get('understanding', chapter.understanding) or {}
+        adopted = update['structured_script']
+        retain_script_identities(adopted, state, chapter.structured_script)
+        if adopted.get('conversion') and (basis := adopted.get('identity_basis')):
+            state = dict(identities=[dict(id=row['owner'], roles=row['roles']) for row in basis['assignments']])
+        check_script_participants(script, state)
     if 'script_guidance' in update or (chapter.script_guidance and text != chapter.raw_text):
         from app.services.structured_script.guidance import validate_guidance
         validate_guidance(chapter, update)
@@ -974,6 +1018,7 @@ async def create(db, body, readable_project=None):
         validate_recipients(script)
         check_script_participants(script, values['understanding'] or {})
         values['structured_script'] = await _adopt_script(db, Chapter(**values), script, {}, creation=body)
+        retain_script_identities(values['structured_script'], values['understanding'] or {})
     try:
         obj = await create_and_refresh(db, Chapter(**values, draft_instance_id=uuid4().hex))
     except IntegrityError as exc:
@@ -1019,6 +1064,9 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
     if active:
         raise HTTPException(409, '请等待原文分析结束或取消生效后再保存')
     update = chapter_update_values(body)
+    if keys := update.pop('confirm_script_identities', None):
+        await _confirm_script_identities(db, obj, keys, update)
+        return await record_result(db, obj, body)
     if task_id := update.pop('undo_fact_task_id', None):
         if update or not body.request_id:
             raise HTTPException(422, '请单独提交分析撤销及请求编号')

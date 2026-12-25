@@ -1,4 +1,13 @@
 {
+  "拍摄身份依据": "Identity evidence for shooting",
+  "剧本身份已确认": "Script identities confirmed",
+  "剧本身份待确认": "Script identities need confirmation",
+  "剧本缺少有效的全文身份依据": "The script lacks a valid full-text identity review",
+  "核对正式剧本与当前原文的身份依据": "Compare identity evidence in the adopted script and current source",
+  "正式剧本依据": "Source used for the adopted script",
+  "只确认此剧本的拍摄身份，不恢复旧原文，不修改当前理解。": "Confirm identities for this script only. The current source and story analysis will stay unchanged.",
+  "按剧本留存依据确认身份": "Confirm identities using the saved script evidence",
+  "请在故事理解中补齐全文身份，再主动更新剧本。": "Complete the full identity review in Story Analysis, then update the script.",
   "剧本任务目标已失效，请返回章节列表": "The script target is no longer available. Return to the chapter list.",
   "已用请求": "Requests used",
   "本机剧本依据与当前新建稿不同": "The script basis differs from this chapter draft",

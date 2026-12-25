@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { RecipientEdit } from './RecipientEdit';
 import type { ScriptConversion } from './ScriptConversion';
+import type { ScriptIdentityBasis } from './ScriptIdentityBasis';
 import type { ScriptObject } from './ScriptObject';
 import type { ScriptRemoval_Output } from './ScriptRemoval_Output';
 import type { ScriptScene_Output } from './ScriptScene_Output';
@@ -20,4 +21,5 @@ export type AdoptedScript = {
     removals?: Array<ScriptRemoval_Output>;
     origin: 'manual' | 'converted';
     source_text: string;
+    identity_basis?: (ScriptIdentityBasis | null);
 };

@@ -41,6 +41,10 @@ export type ChapterSave = {
     script_guidance?: (Array<ScriptGuidance> | null);
     structured_script?: (ScriptDraft | null);
     /**
+     * 仅确认已采用剧本留存的身份依据键。
+     */
+    confirm_script_identities?: (Array<string> | null);
+    /**
      * 明确同意本次故事层修改与剧本一并正式保存。
      */
     confirm_script_basis?: boolean;

@@ -224,6 +224,7 @@ class ChapterSave(ChapterUpdate):
     expected_basis_version: str = Field(..., min_length=1)
     script_guidance: list[ScriptGuidance] | None = None
     structured_script: ScriptDraft | None = None
+    confirm_script_identities: list[str] | None = Field(None, min_length=1, description="仅确认已采用剧本留存的身份依据键。")
     confirm_script_basis: bool = Field(False, strict=True, description="明确同意本次故事层修改与剧本一并正式保存。")
     undo_fact_task_id: str | None = Field(None, min_length=1, max_length=64,
                                           description="单独撤销最近一次未保存的剧情事实分析，仍待正式保存。")
