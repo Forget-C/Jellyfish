@@ -780,7 +780,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     apply_outline_edit(update, chapter)
     if script:
         check_script_participants(script, update.get('understanding', chapter.understanding) or {})
-    if 'script_guidance' in update:
+    if 'script_guidance' in update or (chapter.script_guidance and text != chapter.raw_text):
         from app.services.structured_script.guidance import validate_guidance
         validate_guidance(chapter, update)
     patch_model(chapter, update)

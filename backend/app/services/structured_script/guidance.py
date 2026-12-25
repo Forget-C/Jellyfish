@@ -7,20 +7,34 @@ def validate_guidance(chapter, update):
     text = update.get('raw_text', chapter.raw_text)
     scenes = (update.get('structured_script') or chapter.structured_script or {}).get('scenes', [])
     targets = {'scene': {s['id'] for s in scenes}, 'item': {i['id'] for s in scenes for i in s['items']}}
-    for row in update['script_guidance'] or []:
-        if row in (chapter.script_guidance or []):
-            continue
-        scope = row['scope']
-        if ((scope == 'selection' and not text.startswith(row['excerpt'], row['start']))
-                or (scope in targets and row['target'] not in targets[scope])):
+    existing = chapter.script_guidance or []
+    rows = [dict(item) for item in update.get('script_guidance', existing) or []]
+    for row in rows:
+        if row['scope'] == 'selection':
+            _bind_selection(row, existing, chapter.raw_text, text)
+        elif row not in existing and row['scope'] in targets and row['target'] not in targets[row['scope']]:
             raise HTTPException(422, '请重新指定剧本建议范围')
-    update['script_guidance'] = update['script_guidance'] or None
+    update['script_guidance'] = rows or None
+
+
+def _bind_selection(row, existing, previous, text):
+    """仅移动两稿均唯一的原选段。暂停后即使文字恢复也要主动重选。"""
+    excerpt = row['excerpt']
+    start = row.get('start')
+    if any(item.get('excerpt') == excerpt and item.get('start') == start for item in existing):
+        if previous != text and start is not None:
+            found = text.find(excerpt)
+            unique = previous.find(excerpt) == previous.rfind(excerpt) == start
+            row['start'] = found if unique and found >= 0 and text.rfind(excerpt) == found else None
+        return
+    if start is None or not text.startswith(excerpt, start):
+        raise HTTPException(422, '请重新指定剧本建议范围')
 
 
 def _ranges(chapter, row):
     if row['scope'] == 'selection':
-        start, excerpt = row['start'], row['excerpt']
-        return [[start, start + len(excerpt)]] if chapter.raw_text.startswith(excerpt, start) else []
+        start, excerpt = row.get('start'), row['excerpt']
+        return [[start, start + len(excerpt)]] if start is not None and chapter.raw_text.startswith(excerpt, start) else []
     script = chapter.structured_script or {}
     if script.get('source_text') != chapter.raw_text:
         return []

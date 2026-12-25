@@ -31,7 +31,7 @@ class ScriptGuidance(BaseModel, extra='forbid'):
     def check_scope(self):
         """拒绝范围缺失或混用，避免局部建议扩散到全章。"""
         if ((self.scope in ('scene', 'item')) != bool(self.target)
-                or (self.scope == 'selection') != (self.start is not None)
+                or (self.scope != 'selection' and self.start is not None)
                 or (self.scope == 'selection') != bool(self.excerpt)):
             raise ValueError('请核对剧本建议范围')
         return self

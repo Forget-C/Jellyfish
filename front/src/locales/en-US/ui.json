@@ -1,4 +1,9 @@
 {
+  "有暂停的建议，请展开核对": "Some guidance is paused. Expand to review.",
+  "建议已暂停，原选段已改写或删除": "Guidance paused because the passage changed or was removed.",
+  "建议已暂停，原文有多处匹配": "Guidance paused because multiple passages match.",
+  "建议已暂停，请重新确认选段": "Guidance paused. Confirm the passage again.",
+  "改用当前选段": "Use current selection",
   "剧本生成建议": "Script guidance",
   "建议仅指导剧本表达，不改变剧情事实。长期建议随章节保存，选段请先在原文中选取。": "Guidance affects presentation only, never story facts. Reusable guidance is saved with this chapter. Select a passage in the source first.",
   "长期建议": "Reusable guidance",
