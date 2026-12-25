@@ -1091,7 +1091,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     if (resource) { onMainImageSaved?.(); void reloadImages(resource.id) }
   }} onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onCorrectAngle={correctAngle} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={blockImageChoice || controlsBusy}
     portraitUpload={kind === 'actor' && resource && resource.id === assetId && <>
-      <ActorTrialButton key={resource.id} actor={resource} disabled={busy || generating || analysisBusy || loadFailed} />
+      <ActorTrialButton key={resource.id} actor={resource} onRefresh={() => { onMainImageSaved?.(); void reloadImages(resource.id) }} disabled={busy || generating || analysisBusy || loadFailed} />
       <ActorPortraitUpload
         actorId={resource.id} projectId={resource.project_id} name={resource.name} views={views}
         disabled={busy || generating || analysisBusy || loadFailed}

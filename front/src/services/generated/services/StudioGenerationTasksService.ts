@@ -119,6 +119,37 @@ export class StudioGenerationTasksService {
         });
     }
     /**
+     * Submit Actor Portrait
+     * 明确给当前项目或库的指定演员追加档案照。每个视角归档后独立交付，不预建位置。
+     * @returns ApiResponse_CandidateBatchRead_ Successful Response
+     * @throws ApiError
+     */
+    public static submitActorPortrait({
+        actorId,
+        requestBody,
+        projectId,
+    }: {
+        actorId: string,
+        requestBody: AppearanceCandidateRequest,
+        projectId?: (string | null),
+    }): CancelablePromise<ApiResponse_CandidateBatchRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-tasks/actor-portraits/{actor_id}',
+            path: {
+                'actor_id': actorId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * List Candidate Rounds
      * 按发起次序从新到旧找回本人可读的候选批次。省略项目时仅查库。
      * @returns ApiResponse_list_CandidateRound__ Successful Response

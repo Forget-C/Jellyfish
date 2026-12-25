@@ -86,8 +86,12 @@ async def restore_media_config(
     return ProviderConfig(provider=provider, api_key=config.api_key, base_url=config.base_url, api_secret=config.api_secret)
 
 
-async def load_media_inputs(db: AsyncSession, task: Task) -> tuple[ResolvedGenerationSnapshot, dict[str, FileItem]]:
+async def load_media_inputs(db: AsyncSession, task: Task, *, archiving: bool = False) -> tuple[ResolvedGenerationSnapshot, dict[str, FileItem]]:
     """在首次执行或显式重试前校验输入文件，并重建完整生成输入。"""
+    if task.target_type == "actor_portrait" and not archiving:
+        from app.services.studio.portrait_delivery import original_actor
+        if not await original_actor(db, task):
+            raise ProviderDataError("portrait_target_unavailable")
     relations = list(await db.scalars(select(TaskInput).where(TaskInput.task_id == task.id)))
     file_ids = {item.file_id for item in relations}
     # MCP 受理后的关联可能已改变，实际取材和每次签发前重查。
@@ -101,7 +105,7 @@ async def load_media_inputs(db: AsyncSession, task: Task) -> tuple[ResolvedGener
         raise ProviderDataError("input_file_missing")
     if any(file.deleted_at is not None or file.delete_requested_at is not None for file in files):
         raise ProviderDataError("input_file_deleted")
-    if task.target_type in {"appearance_candidate", "library_appearance_candidate"}:
+    if task.target_type in {"actor_portrait", "appearance_candidate", "library_appearance_candidate"}:
         from app.services.studio.asset_access import require_candidate_reference
         for file_id in sorted(file_ids):
             try:
@@ -209,7 +213,7 @@ async def build_media_input(
             target_ratio=operation.target_ratio, resolution_profile=operation.resolution_profile,
             size=operation.size, seed=operation.seed, watermark=operation.watermark,
             purpose="asset_image" if snapshot.canonical_target.kind in (
-                GenerationTargetKind.asset_image_slot, GenerationTargetKind.appearance_candidate, GenerationTargetKind.library_appearance_candidate,
+                GenerationTargetKind.asset_image_slot, GenerationTargetKind.actor_portrait, GenerationTargetKind.appearance_candidate, GenerationTargetKind.library_appearance_candidate,
             ) else "video_reference",
             images=[ProviderImageReference(image_url=urls[ref.file_id]) for ref in sorted(media.references, key=lambda ref: ref.ordinal)] if media else [],
         )
@@ -312,7 +316,7 @@ async def store_media_output(
         raise ProviderDataError(str(error)) from error
 
 
-async def _look_files(db, task_id, *, lock):
+async def _portrait_files(db, task_id, *, lock):
     """收取和发布分别读取同一任务的不可变文件身份。"""
     from app.services.studio.files import require_available_file
 
@@ -324,7 +328,7 @@ async def _look_files(db, task_id, *, lock):
             for file_id in [result.file_id, *sorted(inputs)]]
 
 
-async def prepare_look_delivery(access: TenantAccess, task_id: str):
+async def prepare_portrait_delivery(access: TenantAccess, task_id: str):
     """归档完成后释放读取事务，再检查存储和解码。交付时仅复核登记与版本。"""
     from app.services.studio.character_looks import verify_image_storage
     from app.services.studio.image_upload import image_format
@@ -333,7 +337,7 @@ async def prepare_look_delivery(access: TenantAccess, task_id: str):
         return [(item.id, item.storage_key, item.size_bytes, item.content_hash) for item in files]
 
     async with access.session() as db:
-        archived = await _look_files(db, task_id, lock=False)
+        archived = await _portrait_files(db, task_id, lock=False)
         expected = versions(archived)
     output, *references = archived
     inputs_available = True
@@ -350,7 +354,7 @@ async def prepare_look_delivery(access: TenantAccess, task_id: str):
     await anyio.to_thread.run_sync(image_format, data)
 
     async def publish(db, task):
-        if task.id != task_id or versions(await _look_files(db, task.id, lock=True)) != expected:
+        if task.id != task_id or versions(await _portrait_files(db, task.id, lock=True)) != expected:
             raise ProviderDataError("stored_output_changed")
         if not inputs_available:
             # 提供方已有结果。与成员失效一样保留归档，只拒绝写入造型。
@@ -359,7 +363,11 @@ async def prepare_look_delivery(access: TenantAccess, task_id: str):
                 artifact.delivery_status = "conflicted"
                 artifact.delivery_reason = "reference_unavailable"
             return
-        await deliver_media(db, task)
+        if task.target_type == "actor_portrait":
+            from app.services.studio.portrait_delivery import publish_portrait
+            await publish_portrait(db, task, await db.get(TaskOutput, (task.id, 0)))
+        else:
+            await deliver_media(db, task)
 
     return publish
 

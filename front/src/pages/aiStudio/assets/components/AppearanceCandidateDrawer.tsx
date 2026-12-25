@@ -21,10 +21,11 @@ import { ResourceEditorFrame } from './ResourceEditorFrame'
 type Step = 'edit' | 'select' | 'confirm'
 
 /** 关闭抽屉只停止查看，已受理的候选由统一任务继续执行。 */
-export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, character, casting, onClose, onCreated, onAppended }: {
+export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, portrait, character, casting, onClose, onCreated, onAppended }: {
   projectId?: string
   initialTaskId?: string
   actor?: TrialActor
+  portrait?: boolean
   character?: CandidateCharacter
   casting?: CandidateCasting
   onClose: () => void
@@ -104,7 +105,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
         const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
         if (!active) return
         const basis = data?.metadata?.appearance_candidate
-        if (!data || basis?.project_id !== (projectId ?? null) || typeof basis.appearance !== 'string') {
+        if (!data || basis?.portrait_actor_id !== (portrait ? actor?.id : undefined) || basis?.project_id !== (projectId ?? null) || typeof basis.appearance !== 'string') {
           unavailable(taskId, projectId ? t('无法在当前项目找回这项候选任务') : t('无法在资产库找回这项候选任务'))
           return
         }
@@ -118,10 +119,10 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
     }
     taskIds.forEach(id => void read(id))
     return () => { active = false; timers.forEach(timer => window.clearTimeout(timer)) }
-  }, [projectId, taskIds, t])
+  }, [projectId, taskIds, t, portrait, actor?.id])
 
   // 从历史中的任一任务重开整批，仍定位到原批次。旧任务缺少分组时保持单项查看。
-  const creationId: string | undefined = basis?.creation_id
+  const creationId: string | undefined = portrait ? undefined : basis?.creation_id
   useEffect(() => {
     if (!creationId) return
     const request = StudioGenerationTasksService.listCandidateRounds({ creationId, projectId })
@@ -157,7 +158,9 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
     try {
       const requestBody = change ? { ...change, creation_id: creationId } : { creation_id: creationId, appearance: appearance.trim(), source_character_id: character?.id, source_actor_id: actor?.id, ...confirmed, references,
         views: plan.views, expected_model_id: plan.model?.model_id, expected_model_name: plan.model?.model_name }
-      const { data } = projectId
+      const { data } = portrait && actor
+        ? await StudioGenerationTasksService.submitActorPortrait({ actorId: actor.id, projectId, requestBody })
+        : projectId
         ? await StudioGenerationTasksService.submitAppearanceCandidate({ projectId, requestBody })
         : await StudioGenerationTasksService.submitLibraryAppearanceCandidate({ requestBody })
       if (!data) throw new Error(t('未收到任务编号'))
@@ -218,27 +221,28 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
   const shownTasks = confirming ? chosen.map(photo => photo.taskId) : taskIds
   const source = results[shownTasks[0]]?.metadata?.appearance_candidate
   const count = editing ? plan.views.length : shownTasks.length
+  const submitLabel = portrait ? t('生成并补入档案') : t('生成候选')
   return <>
   <ResourceEditorFrame id={id} className="resource-upload-drawer" open drawer drawerWidth={720}
-    title={t('智能创建')} backLabel={t('返回')} onClose={leave}
+    title={portrait ? t('演员补图') : t('智能创建')} backLabel={t('返回')} onClose={leave}
     actions={confirming ? adoption.action : editing ?
-      <Button aria-label={t('生成候选')} type="primary" loading={busy} disabled={!!projectId && !project || !appearance.trim() || !plan.valid} onClick={() => submit()}>{t('生成候选')}</Button> :
+      <Button aria-label={submitLabel} type="primary" loading={busy} disabled={!!projectId && !project || !appearance.trim() || !plan.valid} onClick={() => submit()}>{submitLabel}</Button> :
       <Button aria-label={t('关闭')} onClick={leave}>{t('关闭')}</Button>}>
     <DrawerDiscardDialog open={discardOpen} drawerId={id} onContinue={() => setDiscardOpen(false)} onDiscard={onClose} />
     <div className="resource-editor-fields resource-upload-form">
       <Space wrap>
-        {steps.map(([key, label, disabled], index) => <Button key={key} aria-label={label}
+        {!portrait && steps.map(([key, label, disabled], index) => <Button key={key} aria-label={label}
           aria-current={step === key ? 'step' : undefined} type={step === key ? 'primary' : 'default'}
           disabled={disabled || busy || adoption.busy || adoption.created} onClick={() => setStep(key)}>
           {index + 1} · {label}
         </Button>)}
       </Space>
-      <strong>{projectId ? project : t('资产库')} · {count === 1 ? t('外貌候选 · 1 张辨识图') : t('外貌候选 · {{count}} 张', { count })}</strong>
+      <strong>{projectId ? project : t('资产库')} · {portrait ? t('补入演员档案') + ' · ' + actor?.name + ' · ' + actor?.id : count === 1 ? t('外貌候选 · 1 张辨识图') : t('外貌候选 · {{count}} 张', { count })}</strong>
       {!editing && projectId && source?.source_character_id && (source.source_character_name
         ? <a target="_blank" rel="noopener noreferrer" href={`/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(source.source_character_id)}/edit`}>
           {t('来源角色')} · {source.source_character_name}
         </a> : <p>{t('来源角色已不可用')}</p>)}
-      {editing && actor && <CandidateActor actor={actor} references={references} disabled={busy} onChange={setReferences} />}
+      {editing && actor && <CandidateActor actor={actor} portrait={portrait} references={references} disabled={busy} onChange={setReferences} />}
       {!editing && source?.actor && <p>{t('参考演员')} · {source.actor.name} · {source.actor.id}</p>}
       {editing && character && <>
         <p>{character.id ? t('来源角色') + ' · ' + character.name : t('未保存的角色')} · {t('仅发送确认的外貌要求，不保存角色或选角。')}</p>
@@ -261,8 +265,8 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
         onChange={editing ? setReferences : undefined} />}
       {editing && <CandidateViews plan={plan} prompt={prompt} disabled={busy} />}
       {edited && taskId && <p>{t('外貌要求有未提交的修改，不影响原任务。')}</p>}
-      {editing && <p>{t('仅生成候选，选图确认后才创建演员。')}</p>}
-      {!busy && (!taskId || step === 'select' && !selected.length && !edited && !adoption.dirty) &&
+      {editing && <p>{portrait ? t('成功图片直接加入指定演员档案，已有主图和视角默认保持不变。') : t('仅生成候选，选图确认后才创建演员。')}</p>}
+      {!portrait && !busy && (!taskId || step === 'select' && !selected.length && !edited && !adoption.dirty) &&
         <CandidateHistory key={taskId} projectId={projectId} onOpen={id => {
         setError('')
         if (!edited) setDraft(undefined)
@@ -286,7 +290,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
       </Space>}
       {step === 'select' && <p>{t('任务仅保留已提交的内容，无法恢复未提交的输入。')}</p>}
       {!edit && error && <Alert type="error" message={error} />}
-      {step === 'select' && actor && actor.photos.length > 0 && <section aria-label={t('正式相册')}>
+      {!portrait && step === 'select' && actor && actor.photos.length > 0 && <section aria-label={t('正式相册')}>
         <strong>{t('正式相册')} · {actor.name}</strong>
         <div className="resource-import-pictures">
           {actor.photos.map(photo => <figure key={photo.id}>
@@ -295,7 +299,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
           </figure>)}
         </div>
       </section>}
-      {step === 'select' && <CandidateComparison photos={photos} pair={pair} onChange={setPair}
+      {!portrait && step === 'select' && <CandidateComparison photos={photos} pair={pair} onChange={setPair}
         selected={selected} onSelect={selectPhoto} onReference={basis ? addReference : undefined} onEdit={creationId ? editPhoto : undefined} />}
       {confirming && adoption.fields}
       {selected.length > 1 && !editing && !adoption.appending && <p>{t('已选 {{count}} 张照片，共同创建一位演员。', { count: selected.length })}</p>}
@@ -318,7 +322,10 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
               </label>}
             </>}
           </section>
-          {output && photo ? <section aria-label={t('外貌候选')} className="min-w-0 space-y-2">
+          {portrait && output && photo ? <section>
+            <Image width={200} src={buildFileDownloadUrl(output.file_id)} alt={t('补图结果')} />
+            <p>{output.delivery_status === 'published' ? t('已补入原演员档案') : t('已归档，尚未补入原演员档案')}</p>
+          </section> : output && photo ? <section aria-label={t('外貌候选')} className="min-w-0 space-y-2">
             <p><strong>{t('外貌候选')}</strong> · <CandidateCaption photo={photo} /></p>
             <Image width={200} src={buildFileDownloadUrl(output.file_id)} alt={t('外貌候选')}
               preview={{ open: preview === output.file_id, onOpenChange: open => setPreview(open ? output.file_id : '') }} />
@@ -347,7 +354,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
             : !error && <><Spin size="small" /> {t('等待生成和归档')}</>}
         </div>
       })}
-      {step === 'select' && !selected.length && basis && <Button disabled={busy} onClick={() => setStep('edit')}>{t('继续调整')}</Button>}
+      {!portrait && step === 'select' && !selected.length && basis && <Button disabled={busy} onClick={() => setStep('edit')}>{t('继续调整')}</Button>}
     </div>
   </ResourceEditorFrame>
   {/* 独立挂载弹窗，避免抽屉拦截其 Esc 键。 */}

@@ -101,6 +101,15 @@ async def submit_asset_image_generation_task(
     )
 
 
+@router.post("/actor-portraits/{actor_id}", operation_id="submit_actor_portrait", status_code=status.HTTP_201_CREATED)
+async def submit_actor_portrait(
+    actor_id: str, body: AppearanceCandidateRequest, project_id: str | None = None,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CandidateBatchRead]:
+    """明确给当前项目或库的指定演员追加档案照。每个视角归档后独立交付，不预建位置。"""
+    return created_response(await submit_appearance_candidate(db, project_id, body, portrait_actor_id=actor_id))
+
+
 @router.get("/appearance-candidates/{creation_id}/rounds", operation_id="list_candidate_rounds")
 async def list_candidate_rounds(
     creation_id: Annotated[str, Path(pattern="^[a-f0-9]{32}$")], project_id: str | None = None,

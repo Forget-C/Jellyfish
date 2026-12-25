@@ -34,7 +34,9 @@ async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
     grouped: dict[str, dict[str, str]] = {}
     for row in rows:
         kind, identity = row.target_type, row.target_id
-        if kind and kind.endswith("_image_slot"):
+        if kind == "actor_portrait":
+            kind = "actor"
+        elif kind and kind.endswith("_image_slot"):
             kind, identity = kind.removesuffix("_image_slot"), row.target_parent_id
             if kind == "character_look":
                 kind = "character"

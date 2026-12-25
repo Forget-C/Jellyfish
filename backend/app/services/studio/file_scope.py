@@ -60,6 +60,7 @@ async def private_library_candidate(db: AsyncSession, file_id: str) -> bool:
         ActorImage.file_id == file_id, Actor.project_id.is_(None),
     ).exists()
     candidate = select(TaskOutput.task_id).join(Task, Task.id == TaskOutput.task_id).where(
-        TaskOutput.file_id == file_id, Task.target_type == "library_appearance_candidate", ~adopted,
+        TaskOutput.file_id == file_id, Task.project_id.is_(None),
+        Task.target_type.in_(("library_appearance_candidate", "actor_portrait")), ~adopted,
     )
     return await db.scalar(candidate.limit(1)) is not None

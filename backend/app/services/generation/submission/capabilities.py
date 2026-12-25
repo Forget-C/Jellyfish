@@ -93,6 +93,9 @@ _DEFAULT_TARGET_CAPABILITIES: Mapping[
     (GenerationOperation.image_generation, GenerationTargetKind.library_appearance_candidate): frozenset({
         GenerationDelivery.async_polling,
     }),
+    (GenerationOperation.image_generation, GenerationTargetKind.actor_portrait): frozenset({
+        GenerationDelivery.async_polling,
+    }),
     (GenerationOperation.image_generation, GenerationTargetKind.appearance_candidate): frozenset({
         GenerationDelivery.async_polling,
     }),

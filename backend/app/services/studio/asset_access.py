@@ -31,6 +31,13 @@ async def require_library_candidate(db: TenantAsyncSession, tenant_id: str, acti
             raise HTTPException(403, "无权生成资产库候选")
 
 
+async def require_portrait_access(db: TenantAsyncSession, project_id: str | None) -> None:
+    """补图要求原范围更新和执行资格，库内沿用租户管理及资产库策略。"""
+    await require_asset_scope(db, project_id, "update")
+    if project_id is None:
+        await require_library_candidate(db, db.access.principal.membership.tenant_id, "execute")
+
+
 async def require_asset_image(db: TenantAsyncSession, project_id: str | None, file_id: str):
     """裸编号只接受独立图片、库来源或目标项目自身的图片。文件可下载不等于能公开。"""
     from sqlalchemy import or_, select
@@ -72,7 +79,8 @@ async def require_candidate_reference(db: TenantAsyncSession, project_id: str | 
         raise HTTPException(422, "请重新选择参考图")
     if project_id is None and await private_library_candidate(db, file.id):
         owner = await db.scalar(select(Task.initiator_user_id).join(TaskOutput, TaskOutput.task_id == Task.id).where(
-            TaskOutput.file_id == file.id, Task.target_type == "library_appearance_candidate").limit(1))
+            TaskOutput.file_id == file.id, Task.project_id.is_(None),
+            Task.target_type.in_(("library_appearance_candidate", "actor_portrait"))).limit(1))
         if not owner or owner != db.access.principal.user.user_id:
             raise HTTPException(403, "请重新选择参考图")
     return file

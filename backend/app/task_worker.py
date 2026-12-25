@@ -76,7 +76,7 @@ from app.schemas.generation_canvas import CanvasDocument
 from app.schemas.interaction import ChatToolCall
 from app.services.directing.store import DirectingStore, ContinuityNotReady, RevisionConflict
 from app.services.generation.media_execution import (
-    MediaPreparationFailed, MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, prepare_look_delivery, restore_media_config, store_media_output,
+    MediaPreparationFailed, MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, prepare_portrait_delivery, restore_media_config, store_media_output,
 )
 from app.services.generation_canvas.approved_edits import advance_approved_canvas_edits
 from app.services.generation_canvas.approved_generation import (
@@ -652,7 +652,7 @@ class TaskWorker:
             raise ProviderDataError("provider_output_count_mismatch")
         async def current_inputs(db):
             # 远端成功只证明生成完成，仍需核实当前可用的输入依据。
-            await load_media_inputs(db, task)
+            await load_media_inputs(db, task, archiving=True)
             return db.access
 
         async def authorize():
@@ -670,9 +670,9 @@ class TaskWorker:
                 await store_media_output(access.sessions(), self.client, task_id=task.id, ordinal=ordinal,
                                          kind=task.kind, output=output, authorize=authorize)
             deliver = deliver_media
-            if task.target_type == "character_look_image_slot":
+            if task.target_type in {"character_look_image_slot", "actor_portrait"}:
                 access = await verify_execution(self, task, current_inputs)
-                deliver = await prepare_look_delivery(access, task.id)
+                deliver = await prepare_portrait_delivery(access, task.id)
         access = await verify_execution(self, task, current_inputs)
         async with access.session() as db:
             await TaskService(db).finish(task.id, deliver=deliver)

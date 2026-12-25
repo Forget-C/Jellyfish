@@ -1,4 +1,12 @@
 {
+  "直接补图": "Add generated photos",
+  "生成并补入档案": "Generate and add to profile",
+  "演员补图": "Actor photo generation",
+  "补入演员档案": "Add to actor profile",
+  "成功图片直接加入指定演员档案，已有主图和视角默认保持不变。": "Successful images go directly to this actor’s profile. Existing primary and default photos stay unchanged.",
+  "补图结果": "Generated profile photo",
+  "已补入原演员档案": "Added to the original actor’s profile",
+  "已归档，尚未补入原演员档案": "Archived, pending delivery to the original actor",
   "搜索演员": "Search actors",
   "创建新演员": "Create a new actor",
   "没有可选演员": "No actors available",

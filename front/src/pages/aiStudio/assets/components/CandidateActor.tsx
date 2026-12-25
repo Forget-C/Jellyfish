@@ -19,7 +19,8 @@ export function suggestedPortrait(photos: Photo[]) {
   return photo ? [portrait(photo)] : []
 }
 
-export function CandidateActor({ actor, references, disabled, onChange }: {
+export function CandidateActor({ actor, references, disabled, onChange, portrait: direct }: {
+  portrait?: boolean
   actor: TrialActor
   references: CandidateReference[]
   disabled: boolean
@@ -31,7 +32,7 @@ export function CandidateActor({ actor, references, disabled, onChange }: {
     : references.map((item, i) => i === current ? { ...portrait(photo), purpose: item.purpose } : item))
   return <section className="space-y-2">
     <strong>{t('参考演员')} · {actor.name}</strong>
-    <p>{t('试验只生成候选，不修改演员档案或选角。')}</p>
+    {!direct && <p>{t('试验只生成候选，不修改演员档案或选角。')}</p>}
     {actor.photos.length ? <Space wrap>
       {actor.photos.map(photo => <Button key={photo.id} className="!h-auto" disabled={disabled}
         aria-label={t('选用档案照 {{id}}', { id: photo.id })}

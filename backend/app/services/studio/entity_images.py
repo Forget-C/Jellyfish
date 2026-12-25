@@ -106,16 +106,31 @@ async def create_entity_image(
         raise HTTPException(422, "角度未定的档案照不能设为视角默认图")
     if parsed.get("file_id") is not None:
         parsed["file_id"] = await checked_new_asset_file_id(db, entity_type_norm, parent.project_id, parsed["file_id"])
+    return await _insert_image(db, spec, entity_id, parsed)
+
+
+async def append_archived_portrait(db, actor, file_id, angle, request_id):
+    """交付已在存储层核验且锁定原件的任务输出。持有原演员锁，事务内不再读存储。"""
+    spec = entity_spec("actor")
+    await require_asset_scope(db, actor.project_id, "update")
+    item = await require_asset_image(db, actor.project_id, file_id)
+    parsed = spec.image_create_model(file_id=item.id, view_angle=angle, request_id=request_id).model_dump()
+    return await _insert_image(db, spec, actor.id, parsed, preserve_defaults=True)
+
+
+async def _insert_image(db, spec, entity_id, parsed, *, preserve_defaults=False):
+    """普通追加和任务交付共用成员、回执和缺省选择，调用方已核实父对象和原件。"""
+    actor = spec.id_field == "actor_id"
     request_id = parsed.pop("request_id", None)
     receipt = None
-    if entity_type_norm == "actor" and request_id:
+    if actor and request_id:
         receipt, replay = await claim_person_request(db, str(request_id), "portrait", entity_id, parsed)
         if replay:
             member = await db.get(spec.image_model, receipt.member_id)
             if member is None or member.actor_id != entity_id or member.file_id != parsed["file_id"]:
                 raise HTTPException(409, "原档案照已移除或变更，请重新核对")
             return spec.image_read_model.model_validate(member).model_dump()
-    if entity_type_norm == "actor":
+    if actor:
         # 追加只补空缺，改选须单独提交预览时看到的原选择。
         parsed.update(is_primary=False, is_view_default=False)
     obj = spec.image_model(**{spec.id_field: entity_id, **parsed})
@@ -126,7 +141,7 @@ async def create_entity_image(
         receipt.member_id = obj.id
 
     await maintain_primary_image(db, spec, entity_id, obj)
-    await maintain_view_defaults(db, spec, entity_id, obj)
+    await maintain_view_defaults(db, spec, entity_id, obj, preserve_defaults=preserve_defaults)
 
     return spec.image_read_model.model_validate(obj).model_dump()
 
@@ -284,7 +299,7 @@ async def maintain_primary_image(db, spec, entity_id, image=None):
         existing = await db.scalar(select(model.id).where(
             owner == entity_id, model.is_primary.is_(True), model.id != image.id,
             model.file_id.is_not(None),
-        ))
+        ).with_for_update())
         if existing is None:
             image.is_primary = True
     if image.is_primary:
@@ -303,11 +318,19 @@ def _parse_image_body(schema, body):
         raise HTTPException(422, details) from error
 
 
-async def maintain_view_defaults(db, spec, entity_id, image=None, *, angles=None):
+async def maintain_view_defaults(db, spec, entity_id, image=None, *, angles=None, preserve_defaults=False):
     """在父对象锁内维护每个视角的默认图；仅首次入图或明确设置时改变选择。"""
     model = spec.image_model
     owner = getattr(model, spec.id_field)
     query = select(model).where(owner == entity_id)
+    if preserve_defaults:
+        # 补图不重选既有默认。锁定读取以看见并行交付在等待演员锁时提交的选择。
+        if image.view_angle != "UNKNOWN":
+            existing = await db.scalar(query.where(model.view_angle == image.view_angle,
+                                                   model.is_view_default.is_(True)).with_for_update())
+            image.is_view_default = existing is None
+            await db.flush()
+        return
     if angles is None and image is not None and spec.id_field == "actor_id":
         angles = [image.view_angle]
     if angles:

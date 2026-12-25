@@ -64,7 +64,7 @@ async def _execution_target(db, task_id):
             return False
     kind = task.target_type
     if kind in ASSET_TASK_TARGETS or kind in {
-        "experiment_session", "appearance_candidate", "library_appearance_candidate", "appearance_text", "library_appearance_text",
+        "experiment_session", "actor_portrait", "appearance_candidate", "library_appearance_candidate", "appearance_text", "library_appearance_text",
     }:
         # require_task_access 已逐项核实槽位、父资产、实验室或候选的实际项目。
         return True

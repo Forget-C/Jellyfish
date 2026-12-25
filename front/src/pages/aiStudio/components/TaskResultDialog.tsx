@@ -41,6 +41,8 @@ function renderResultSection(section: TaskDisplaySection, result: TaskResultRead
       <ol className="space-y-2 pl-5">
         {[...result.outputs].sort((left, right) => left.ordinal - right.ordinal).map((output) => <li key={output.ordinal}>
           {output.deleted ? <FileDeletionProgress key={output.file_id} fileId={output.file_id} /> : <MediaPreview fileId={output.file_id} type={output.media_type} />}
+          {result.metadata?.appearance_candidate?.portrait_actor_id &&
+            <p>{output.delivery_status === 'published' ? uiText('已补入原演员档案') : uiText('已归档，尚未补入原演员档案')}</p>}
           {result.metadata?.appearance_candidate && !output.deleted && <CandidateDestinations key={output.file_id} fileId={output.file_id} />}
         </li>)}
       </ol>
@@ -146,7 +148,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
         {result.operation_source ? <Descriptions.Item label={uiText('执行来源')}>{uiText(sourceLabels[result.operation_source] ?? result.operation_source)}</Descriptions.Item> : null}
       </Descriptions> : null}
       {candidate ? <Descriptions className="my-3 whitespace-pre-wrap [overflow-wrap:anywhere]" size="small" column={1}>
-        {candidate.actor && <Descriptions.Item label={uiText('参考演员')}>{candidate.actor.name} · {candidate.actor.id}</Descriptions.Item>}
+        {candidate.actor && <Descriptions.Item label={candidate.portrait_actor_id ? uiText('补入演员档案') : uiText('参考演员')}>{candidate.actor.name} · {candidate.actor.id}</Descriptions.Item>}
         {candidate.edit_source && <Descriptions.Item label={uiText('原图任务')}>{candidate.edit_source.task_id}</Descriptions.Item>}
         <Descriptions.Item label={candidate.edit_source ? uiText('修改要求') : uiText("外貌要求")}>{candidate.appearance}</Descriptions.Item>
         <Descriptions.Item label={uiText("最终提示词")}>{candidate.execution_prompt}</Descriptions.Item>

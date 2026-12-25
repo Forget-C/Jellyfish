@@ -33,6 +33,7 @@ class GenerationTargetKind(str, Enum):
 
     canvas_node = "canvas_node"
     experiment_session = "experiment_session"
+    actor_portrait = "actor_portrait"
     appearance_candidate = "appearance_candidate"
     library_appearance_candidate = "library_appearance_candidate"
     asset_image_slot = "asset_image_slot"

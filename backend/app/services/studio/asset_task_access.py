@@ -92,6 +92,13 @@ async def verified_task_project(db: TenantAsyncSession, task_id: str, project_id
         if session.created_at > row.created_at:
             raise HTTPException(404, "Task not found")
         return project_id
+    if row.target_type == "actor_portrait":
+        # 原演员消失后仍按原范围核实取回、归档权限。发送和写入各自检查演员。
+        from app.services.studio.asset_access import require_portrait_access
+        if action == "execute":
+            await require_portrait_access(db, project_id)
+        elif project_id is None:
+            await require_library_candidate(db, db.access.principal.membership.tenant_id, action)
     if row.target_type not in ASSET_TASK_TARGETS:
         return project_id
     asset = await _asset_for_task(db, row)

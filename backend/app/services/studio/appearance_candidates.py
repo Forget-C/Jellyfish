@@ -160,7 +160,7 @@ async def _edit_request(db, body: AppearanceCandidateRequest, rounds: list[Candi
 
 
 async def submit_appearance_candidate(
-    db: TenantAsyncSession, project_id: str | None, body: AppearanceCandidateRequest,
+    db: TenantAsyncSession, project_id: str | None, body: AppearanceCandidateRequest, *, portrait_actor_id: str | None = None,
 ) -> CandidateBatchRead:
     """库目标取自当前可信租户，项目目标独立核实项目资格。"""
     target = (GenerationTarget(kind=GenerationTargetKind.appearance_candidate, entity_id=project_id)
@@ -168,6 +168,10 @@ async def submit_appearance_candidate(
                   kind=GenerationTargetKind.library_appearance_candidate,
                   entity_id=db.access.principal.membership.tenant_id,
               ))
+    if portrait_actor_id is not None:
+        if body.source_actor_id != portrait_actor_id or body.edit_source or body.creation_id:
+            raise HTTPException(422, "请重新核对补图演员和本次要求")
+        target = GenerationTarget(kind=GenerationTargetKind.actor_portrait, entity_id=portrait_actor_id)
     rounds = await candidate_rounds(db, project_id, body.creation_id) if body.creation_id else []
     if body.edit_source:
         body = await _edit_request(db, body, rounds)

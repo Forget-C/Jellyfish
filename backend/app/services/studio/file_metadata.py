@@ -234,7 +234,7 @@ class SqlAlchemyFileMetadataRepository:
         """文件锁内保留仍可找回的候选，历史状态只说明执行已结束。"""
         for relation in (TaskInput, TaskOutput):
             candidate = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
-                relation.file_id == file_id, Task.target_type.in_(("appearance_candidate", "library_appearance_candidate")),
+                relation.file_id == file_id, Task.target_type.in_(("actor_portrait", "appearance_candidate", "library_appearance_candidate")),
             ).limit(1)
             if await self._db.scalar(candidate) is not None:
                 raise FileConflict("外貌候选任务仍需保留原件")

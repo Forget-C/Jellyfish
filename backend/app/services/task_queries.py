@@ -421,7 +421,7 @@ class TaskQueries:
                        for task_id, text in pieces.items()}
         results = {task.id: _result_view(task, grouped.get(task.id, []), partial.get(task.id)) for task in tasks}
         # 只为获准查看原输入的发起人投影业务字段，不返回执行配置或凭据。
-        candidate_ids = [task.id for task in tasks if task.target_type in {"appearance_candidate", "library_appearance_candidate"}]
+        candidate_ids = [task.id for task in tasks if task.target_type in {"actor_portrait", "appearance_candidate", "library_appearance_candidate"}]
         if candidate_ids:
             candidate_inputs: dict[str, list] = {}
             for item in await self.db.execute(select(TaskInput.task_id, TaskInput.ordinal, TaskInput.file_id).where(
@@ -431,7 +431,7 @@ class TaskQueries:
                 Task.input_snapshot["candidate_actor"].label("candidate_actor"),
                 Task.input_snapshot["candidate_view"].label("candidate_view"),
                 Task.input_snapshot["candidate_purposes"].label("purposes"),
-                Task.id, Task.project_id, Task.input_snapshot["execution_prompt"].as_string().label("prompt"),
+                Task.id, Task.project_id, Task.target_type, Task.target_id, Task.input_snapshot["execution_prompt"].as_string().label("prompt"),
                 Task.input_snapshot["model_name"].as_string().label("model_name"),
                 Task.input_snapshot["operation_input"].label("parameters"),
                 Task.input_snapshot["candidate_appearance"].as_string().label("appearance"),
@@ -449,7 +449,15 @@ class TaskQueries:
                 edit_source = view.pop("edit_source", None)
                 creation = view.pop("creation_id", None)
                 view.pop("submitted_ns", None)
+                portrait = {}
+                if row.target_type == "actor_portrait":
+                    from app.services.studio.portrait_delivery import portrait_request_id
+                    portrait["portrait_actor_id"] = row.target_id
+                    for output in results[row.id].outputs:
+                        if output.delivery_status == "published":
+                            portrait["portrait_request_id"] = str(portrait_request_id(row.id, output.ordinal))
                 results[row.id].metadata = {"appearance_candidate": {
+                    **portrait,
                     **({"edit_source": edit_source} if edit_source else {}),
                     **({"creation_id": creation, "batch_id": view["batch_id"]} if creation else {}),
                     **({"actor": row.candidate_actor} if row.candidate_actor else {}),

@@ -85,7 +85,7 @@ class GenerationSubmitter:
                     frozen, snapshot.operation_input, snapshot.media, snapshot.execution_prompt,
                     canvas_submission=snapshot.canonical_target.kind == GenerationTargetKind.canvas_node,
                     image_purpose="asset_image" if snapshot.canonical_target.kind in (
-                        GenerationTargetKind.asset_image_slot, GenerationTargetKind.appearance_candidate, GenerationTargetKind.library_appearance_candidate,
+                        GenerationTargetKind.asset_image_slot, GenerationTargetKind.actor_portrait, GenerationTargetKind.appearance_candidate, GenerationTargetKind.library_appearance_candidate,
                     ) else "video_reference",
                 )
             except ValueError as exc:
@@ -116,10 +116,10 @@ class GenerationSubmitter:
             # 出处只供历史回查，角色后来移除不影响执行和归档。
             if command.source_character_id:
                 data["source_character_id"] = command.source_character_id
-        elif snapshot.canonical_target.kind == GenerationTargetKind.asset_image_slot:
+        elif snapshot.canonical_target.kind in (GenerationTargetKind.asset_image_slot, GenerationTargetKind.actor_portrait):
             # 导航可省略项目。受理依据是已锁定的实际资产。
             from app.services.studio.entity_specs import entity_spec
-            spec = entity_spec(command.target.asset_type)
+            spec = entity_spec("actor" if command.target.kind == GenerationTargetKind.actor_portrait else command.target.asset_type)
             asset = await db.get(spec.model, command.target.entity_id)
             project_id = asset.project_id
         else:
