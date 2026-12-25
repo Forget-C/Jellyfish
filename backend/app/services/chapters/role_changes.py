@@ -13,6 +13,7 @@ from app.schemas.studio.story_identities import StoryDetails
 from app.services.chapters.project_recommendations import local_people, review_match, shared_basis
 from app.services.studio.story_identities import ProjectStoryGraph
 from app.services.studio.project_access import require_project
+from app.services.chapters.story_citations import correction_preview
 from app.services.chapters.fact_migration import migrate_facts
 from app.services.chapters.confirmation_review import digest, field_options, review_options, review_question
 
@@ -386,6 +387,18 @@ async def match_project(db, update, chapter, preview, readable_project):
     graph = ProjectStoryGraph(db, chapter.project_id)
     roles = {row['key']: row for row in options if row['kind'] == 'role'}
     people = local_people(state)
+    correction = None
+    if origin := changes.get('correct_from'):
+        if len(matches) != 1 or not matches.keys() <= available.keys():
+            raise HTTPException(422, '请单独改派一位本章身份')
+        key, target = next(iter(matches.items()))
+        owner = available[key]['owner']
+        old = next((item for item in previous if item['owner'] == owner), None)
+        if not old or old['project_identity_id'] != str(origin) or str(origin) == str(target):
+            raise HTTPException(409, '原项目对应已变化或目标相同，请重新核对')
+        await graph.project(lock=not preview)
+        correction = await correction_preview(graph, chapter, old, state, people[owner], options)
+        previous.remove(old)
     if len(matches) == 1 and matches.keys() <= roles.keys():
         key, target = next(iter(matches.items()))
         if roles[key]['owner'] not in {row['owner'] for row in available.values()}:
@@ -409,9 +422,12 @@ async def match_project(db, update, chapter, preview, readable_project):
                      match_basis=shared_basis(people[available[k]["owner"]], item))
                 for k, item in zip(matches, found.items)]
         state['project_matches'] = previous + rows
-    token = sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+    if correction:
+        rows[0]['corrected_from'] = str(origin)
+        rows = [dict(rows[0], correction=correction)]
+    token = digest(rows)
     if preview:
-        return dict(reason='项目对应', evidence=rows, conflicts=[], confirmation=token, understanding=state)
+        return dict(reason='改派本章身份' if correction else '项目对应', evidence=rows, conflicts=[], confirmation=token, understanding=state)
     if changes.get('confirmation') != token:
         raise HTTPException(409, '项目对应已变化，请重新预览')
     update['understanding'] = state

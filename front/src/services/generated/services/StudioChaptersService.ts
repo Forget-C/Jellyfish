@@ -10,6 +10,7 @@ import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead
 import type { ApiResponse_ChapterRecord_ } from '../models/ApiResponse_ChapterRecord_';
 import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_CrossSceneOverview_';
 import type { ApiResponse_dict_ } from '../models/ApiResponse_dict_';
+import type { ApiResponse_dict_str__str__ } from '../models/ApiResponse_dict_str__str__';
 import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAccess_';
@@ -19,6 +20,7 @@ import type { ApiResponse_IdentityImpact_ } from '../models/ApiResponse_Identity
 import type { ApiResponse_list_BatchChapter__ } from '../models/ApiResponse_list_BatchChapter__';
 import type { ApiResponse_list_ChapterImpact__ } from '../models/ApiResponse_list_ChapterImpact__';
 import type { ApiResponse_list_ChapterRecord__ } from '../models/ApiResponse_list_ChapterRecord__';
+import type { ApiResponse_list_DependentProposal__ } from '../models/ApiResponse_list_DependentProposal__';
 import type { ApiResponse_list_IdentityProposal__ } from '../models/ApiResponse_list_IdentityProposal__';
 import type { ApiResponse_list_ProjectDifference__ } from '../models/ApiResponse_list_ProjectDifference__';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
@@ -54,6 +56,7 @@ import type { EditorCommand } from '../models/EditorCommand';
 import type { ExplanationSync } from '../models/ExplanationSync';
 import type { ExtractionSelection } from '../models/ExtractionSelection';
 import type { GenerationRequest } from '../models/GenerationRequest';
+import type { IdentityGroup } from '../models/IdentityGroup';
 import type { ObjectBatch } from '../models/ObjectBatch';
 import type { OrganizationRequest } from '../models/OrganizationRequest';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
@@ -340,6 +343,59 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/identity-proposals',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Identity Dependencies
+     * 读取新身份可一并确认的角色与关系。
+     * @returns ApiResponse_list_DependentProposal__ Successful Response
+     * @throws ApiError
+     */
+    public static identityDependencies({
+        chapterId,
+    }: {
+        chapterId: string,
+    }): CancelablePromise<ApiResponse_list_DependentProposal__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/identity-group',
+            path: {
+                'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Create Identity Group
+     * 同一事务中确认所选身份、角色与关系。
+     * @returns ApiResponse_dict_str__str__ Successful Response
+     * @throws ApiError
+     */
+    public static createIdentityGroup({
+        chapterId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        projectId: string,
+        requestBody: IdentityGroup,
+    }): CancelablePromise<ApiResponse_dict_str__str__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/identity-group',
             path: {
                 'chapter_id': chapterId,
             },

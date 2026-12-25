@@ -18,6 +18,10 @@ export type RoleChanges = {
      */
     project_matches?: (Record<string, string> | null);
     /**
+     * 单章改派时明确指定原项目身份。保存时重核新旧目标和本章出处。
+     */
+    correct_from?: (string | null);
+    /**
      * 阻止所选判断按相同依据入图或追加出处。
      */
     retain_in_chapter?: boolean;

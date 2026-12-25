@@ -15,6 +15,7 @@ export function ProjectIdentityLink({ projectId, target, stage, hasRoles, disabl
   confirm: (person: StoryIdentity, roleId?: string) => Promise<void>
 }) {
   const t = useUiText()
+  const [correct, setCorrect] = useState(false)
   const [name, setName] = useState('')
   const [page, setPage] = useState<CandidatePage>()
   const [chosen, setChosen] = useState<StoryIdentity>()
@@ -32,7 +33,7 @@ export function ProjectIdentityLink({ projectId, target, stage, hasRoles, disabl
     setChosen(undefined)
     setError('')
     try {
-      if (target) {
+      if (target && !correct) {
         const { data } = await story.getStoryIdentity({ projectId, identityId: target })
         if (!data || data.removed || data.merged_into) throw new Error(t('项目对应需要重新核对'))
         setChosen(data)
@@ -53,7 +54,13 @@ export function ProjectIdentityLink({ projectId, target, stage, hasRoles, disabl
     role.name, role.stage, role.identification, role.plot_scope, role.traits?.join('、'), role.evidence,
   ].filter(Boolean).join(' · ')
   return <Space direction="vertical">
-    {target ? <>
+    {target && !stage && <Button disabled={disabled || busy} onClick={() => {
+      setCorrect(!correct)
+      setChosen(undefined)
+      setPage(undefined)
+      setError('')
+    }}>{t(correct ? '取消改派' : '改派本章身份')}</Button>}
+    {target && !correct ? <>
       <Button disabled={disabled} loading={busy} onClick={() => void search()}>{t('查看关联身份')}</Button>
       {chosen && <>
         <span>{describe(chosen)}</span>
@@ -86,9 +93,9 @@ export function ProjectIdentityLink({ projectId, target, stage, hasRoles, disabl
         <Space wrap>
           {page.previous_cursor && <Button disabled={disabled || busy} onClick={() => void search(page.previous_cursor!)}>{t('上一页')}</Button>}
           {page.next_cursor && <Button disabled={disabled || busy} onClick={() => void search(page.next_cursor!)}>{t('下一页')}</Button>}
-          {chosen && <Button disabled={disabled || busy} onClick={() => void confirm(chosen)}>{t('确认关联到草稿')}</Button>}
+          {chosen && <Button disabled={disabled || busy || chosen.id === target} onClick={() => void confirm(chosen)}>{t(correct ? '预览改派' : '确认关联到草稿')}</Button>}
         </Space>
-        <span>{t('保存章节后关联生效，不同时确认本章或修改项目设定。')}</span>
+        <span>{t(correct ? '保存时会撤回原身份受影响的本章出处。请先核对。' : '保存章节后关联生效，不同时确认本章或修改项目设定。')}</span>
       </>}
     </>}
     {error && <Alert type="warning" message={error} />}

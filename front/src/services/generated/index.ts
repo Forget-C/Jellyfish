@@ -109,6 +109,7 @@ export type { ApiResponse_list_CastingDifference__ } from './models/ApiResponse_
 export type { ApiResponse_list_ChapterImpact__ } from './models/ApiResponse_list_ChapterImpact__';
 export type { ApiResponse_list_ChapterRecord__ } from './models/ApiResponse_list_ChapterRecord__';
 export type { ApiResponse_list_CharacterLookRead__ } from './models/ApiResponse_list_CharacterLookRead__';
+export type { ApiResponse_list_DependentProposal__ } from './models/ApiResponse_list_DependentProposal__';
 export type { ApiResponse_list_ExperimentSessionRead__ } from './models/ApiResponse_list_ExperimentSessionRead__';
 export type { ApiResponse_list_HomeRecentAsset__ } from './models/ApiResponse_list_HomeRecentAsset__';
 export type { ApiResponse_list_HomeRecentCanvas__ } from './models/ApiResponse_list_HomeRecentCanvas__';
@@ -466,6 +467,7 @@ export type { DeliveredArtifactPublishState } from './models/DeliveredArtifactPu
 export type { DeliveredScene } from './models/DeliveredScene';
 export type { DeliveredShot } from './models/DeliveredShot';
 export type { DeliveryRequest } from './models/DeliveryRequest';
+export type { DependentProposal } from './models/DependentProposal';
 export type { DeriveImage } from './models/DeriveImage';
 export type { DeriveLook } from './models/DeriveLook';
 export type { DescriptionTextPayload } from './models/DescriptionTextPayload';
@@ -566,6 +568,7 @@ export type { HomeRecentCanvas } from './models/HomeRecentCanvas';
 export type { HTTPValidationError } from './models/HTTPValidationError';
 export type { IdeaRequest } from './models/IdeaRequest';
 export type { IdentityChange } from './models/IdentityChange';
+export type { IdentityGroup } from './models/IdentityGroup';
 export type { IdentityImpact } from './models/IdentityImpact';
 export type { IdentityProposal } from './models/IdentityProposal';
 export type { IdentityValue } from './models/IdentityValue';
