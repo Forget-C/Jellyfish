@@ -1,3 +1,5 @@
+import { loadCurrentUser } from '../../../../store/useCurrentUser'
+import { readWorkDraft, removeWorkDraft, workDraftPrefix, writeWorkDraft } from '../../../../store/workDraft'
 import { Alert, Button, Space } from 'antd'
 import { type ComponentProps, useEffect, useState } from 'react'
 import { LinkedComparison } from '../../../../components/LinkedComparison'
@@ -9,19 +11,24 @@ import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { useUiText } from '../../../../uiText'
 import type { Resource } from './ResourceEditorDrawer'
 
+type Notes = Map<string, Map<string, string>>
+export type ActorReviewEntry = { id: string; text: string; before: string; after: string }
 type Group = ComponentProps<typeof LinkedComparison>['groups'][number]
 type Change = { key: keyof Resource; label: string; before: string; value: string | string[] | null }
 const display = (value: unknown) => Array.isArray(value) ? value.join('\n') : String(value ?? '')
 
 /** 每轮从正式档案重读两端，编辑器里的未保存输入不参与核对。 */
-export function ActorLibraryReview({ drafts, projectActorId, libraryId, reverse, onProjectUpdated, busy, setBusy }: {
-  drafts: Map<string, Map<string, Map<string, string>>>
+export function ActorLibraryReview({ drafts, onDraft, onUpdated, projectActorId, libraryId, reverse, onProjectUpdated, busy, setBusy }: {
+  drafts: Map<string, ActorReviewEntry[]>
+  onDraft: (key: string, entries: ActorReviewEntry[]) => void
+  onUpdated: () => void
   projectActorId: string; libraryId: string; reverse: boolean; onProjectUpdated: (latest: Resource) => void
   busy: boolean; setBusy: (value: boolean) => void
 }) {
   const t = useUiText()
   // 只复用同一方向的输入。重新进入时所有决定仍从保留目标开始。
-  const scope = JSON.stringify([projectActorId, libraryId, reverse])
+  const [scope, setScope] = useState('')
+  const [restored, setRestored] = useState<ActorReviewEntry[]>([])
   const [pair, setPair] = useState<[Resource, Resource]>()
   const [failed, setFailed] = useState(false)
   const { options } = useProjectStyleOptions()
@@ -32,17 +39,31 @@ export function ActorLibraryReview({ drafts, projectActorId, libraryId, reverse,
   useEffect(() => {
     let active = true
     void Promise.all([StudioEntitiesApi.get('actor', projectActorId), StudioEntitiesApi.get('actor', libraryId)])
-      .then(([{ data: project }, { data: library }]) => {
+      .then(async ([{ data: project }, { data: library }]) => {
         if (!active) return
         const published = project?.library_copy_id === libraryId && library?.source_id === projectActorId &&
           library.source_kind === 'actor' && library.origin === 'project'
         const imported = project?.source_id === libraryId && project.source_kind === 'actor' && project.origin === 'library'
         if (project?.id !== projectActorId || !project.project_id || library?.id !== libraryId || library.project_id ||
           !(published || imported)) setFailed(true)
-        else setPair([project as Resource, library as Resource])
+        else {
+          if (!(reverse ? project.can_update_actor : project.can_publish_actor) ||
+            [project, library].some(actor => actor.origin !== 'created' && !actor.details_editable)) {
+            setPair([project as Resource, library as Resource])
+            return
+          }
+          const owner = await loadCurrentUser(true)
+          if (!active || !owner) { if (active) setFailed(true); return }
+          const key = workDraftPrefix('person', owner, JSON.stringify([project.project_id, 'actor-review', projectActorId, libraryId, reverse])) + 'text'
+          const entries: ActorReviewEntry[] = drafts.get(key) ?? readWorkDraft(key)?.entries ?? []
+          if (entries.length) onDraft(key, entries)
+          setScope(key)
+          setRestored(entries)
+          setPair([project as Resource, library as Resource])
+        }
       }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
-  }, [projectActorId, libraryId])
+  }, [projectActorId, libraryId, drafts, reverse, onDraft])
   const title = t('资料对照')
   if (!pair) return <TextComparison title={title} beforeLabel="" afterLabel="" state={failed ? 'error' : 'loading'} />
   const [project, library] = pair
@@ -52,8 +73,7 @@ export function ActorLibraryReview({ drafts, projectActorId, libraryId, reverse,
   const beforeLabel = (reverse ? t('项目资源') : t('资产库')) + ' · ' + target.name
   const afterLabel = (reverse ? t('资产库') : t('项目资源')) + ' · ' + source.name
   const success = reverse ? t('已更新项目演员') : project.library_copy_id === libraryId ? t('已更新入库副本') : t('已更新导入来源')
-  if (!(reverse ? project.can_update_actor : project.can_publish_actor) ||
-    pair.some(actor => actor.origin !== 'created' && !actor.details_editable)) return <Alert message={t('当前无法更新演员资料')} />
+  if (!scope) return <Alert message={t('当前无法更新演员资料')} />
   const fields: { key: keyof Resource; label: string; maxLength?: number; choices?: string[] }[] = [
     ...ASSET_FIELDS.actor, { key: 'supplementary_info', label: '补充信息', maxLength: 8000 },
     { key: 'tags', label: '标签' },
@@ -85,6 +105,31 @@ export function ActorLibraryReview({ drafts, projectActorId, libraryId, reverse,
       note: [!after.trim() && t('来源为空，保留目标值'), key === 'tags' && t('手改标签时每行一个'),
         choices?.join(' / ')].filter(Boolean).join(' · ') })
   }
+  const notes: Notes = new Map()
+  const changed: string[] = []
+  for (const entry of restored) {
+    const item = groups.find(group => group.id === entry.id)?.items[0]
+    if (!item) continue
+    notes.set(entry.id, new Map([[entry.id, entry.text]]))
+    if (item.before !== entry.before || item.after !== entry.after) changed.push(item.subject)
+  }
+  function persist(entries: ActorReviewEntry[]) {
+    onDraft(scope, entries)
+    try {
+      if (entries.length) writeWorkDraft(scope, { entries })
+      else removeWorkDraft(scope)
+    } catch { setFeedback(t('暂存失败，请勿关闭页面')) }
+  }
+  function edit(value: Notes) {
+    const entries = restored.filter(entry => !value.has(entry.id))
+    for (const [id, values] of value) {
+      const item = groups.find(group => group.id === id)?.items[0]
+      const text = values.get(id)
+      if (item && text?.trim() && text !== item.after && text !== item.before)
+        entries.push({ id, text, before: item.before, after: item.after })
+    }
+    persist(entries)
+  }
   async function submit(changes: Change[]) {
     const selected = (actor: Resource) => Object.fromEntries(changes.map(({ key }) => [key, actor[key]]))
     const clear = changes.filter(change => !display(change.value)).map(change => change.key)
@@ -96,7 +141,9 @@ export function ActorLibraryReview({ drafts, projectActorId, libraryId, reverse,
     setBusy(true)
     try {
       await StudioEntitiesService.updateActorLibraryCopy({ entityId: sourceId, requestBody })
-      drafts.delete(scope)
+      onUpdated()
+      persist((drafts.get(scope) ?? restored).filter(entry => !changes.some(change =>
+        change.key === entry.id && display(change.value) === entry.text)))
       setDone(true)
       const [{ data }, { data: other }] = await Promise.all([
         StudioEntitiesApi.get('actor', targetId), StudioEntitiesApi.get('actor', sourceId),
@@ -120,6 +167,9 @@ export function ActorLibraryReview({ drafts, projectActorId, libraryId, reverse,
       ? t('此库演员由项目演员入库。本次只更新箭头指向的演员。')
       : t('项目演员由此库演员导入。本次只更新箭头指向的演员。')}</p>
     <p>{t('仅核对已保存的资料，改名请返回编辑。')}</p>
+    {!!notes.size && <Alert message={t('有未提交的手改内容，请选择手改核对') + ' · ' +
+      groups.filter(group => notes.has(group.id)).map(group => group.items[0].subject).join('、')} />}
+    {!!changed.length && <Alert type="warning" message={t('资料已变化，请重新核对') + ' · ' + changed.join('、')} />}
     {!!unreadable.length && <Alert type="warning" message={t('资料不可读') + ' · ' + unreadable.join('、')} />}
     {!!same.length && <p>{t('两侧内容相同')} · {same.join('、')}</p>}
     {preview && <>
@@ -132,7 +182,7 @@ export function ActorLibraryReview({ drafts, projectActorId, libraryId, reverse,
       </Space>
     </>}
     {!!groups.length && <div hidden={!!preview}><LinkedComparison groups={groups}
-      bulk={{ saved: drafts.get(scope), onDrafts: value => drafts.set(scope, value),
+      bulk={{ saved: notes, onDrafts: edit,
         scope: t('可批量处理'), excluded: t('未纳入'), filtered: t('筛选外'),
         keep: t('批量保留'), accept: t('批量采用'), reverse: t('字段倒序'), compact: t('紧凑布局'), reset: t('显示全部字段') }}
       labels={{ before: beforeLabel, after: afterLabel, custom: t('手改'), clear: t('明确清空'), filter: t('筛选字段'), pending: t('待核对'),

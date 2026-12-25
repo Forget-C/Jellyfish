@@ -1,4 +1,4 @@
-import { ActorLibraryReview } from './ActorLibraryReview'
+import { ActorLibraryReview, type ActorReviewEntry } from './ActorLibraryReview'
 import { ActorCopyPhotos, ActorCopyReview, useActorCopyReview } from './ActorCopyReview'
 import { ActorRelation } from './ActorRelation'
 import { ActorDerivation } from './ActorDerivation'
@@ -243,6 +243,19 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   }, [fullDetail, open, projectId, kind, assetId, modelRetry])
   const serialized = JSON.stringify(payload)
   const creatingWithActor = kind === 'character' && !resource && !!draftActor
+  const reviewDrafts = useRef(new Map<string, ActorReviewEntry[]>())
+  const [reviewDirty, setReviewDirty] = useState(false)
+  const trackReview = useCallback((key: string, entries: ActorReviewEntry[]) => {
+    if (entries.length) reviewDrafts.current.set(key, entries)
+    else reviewDrafts.current.delete(key)
+    setReviewDirty(reviewDrafts.current.size > 0)
+  }, [])
+  const discardEditing = () => {
+    for (const key of reviewDrafts.current.keys()) removeWorkDraft(key)
+    reviewDrafts.current.clear()
+    setReviewDirty(false)
+    clearDraft()
+  }
   const dirty = creatingWithActor || openingDetails && !resource?.details_editable || !!baseline && serialized !== baseline
 
   const [draftScope, setDraftScope] = useState('')
@@ -391,6 +404,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setReferenceNames({}); setBaseline(''); setName(''); setDescription(''); setFacts({}); setReferences([]);
     setSavedActions([])
     reviewDrafts.current.clear()
+    setReviewDirty(false)
     setUpdatingCopy(undefined)
     setResource(undefined); savedResource.current = undefined; setImages([]); setCandidates([]); setEditingImage(undefined); setTasks({}); setGeneration({}); setEditingGeneration({}); setEditingAngles(['FRONT']); setShowPreview(false); setSelectedAngles(['FRONT']); setPage(initialPage); setError(''); setCloseRequested(false)
     const initialVisual = seed?.visual_style ?? defaultVisualStyle as '现实' | '动漫'
@@ -532,11 +546,11 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     return !dirty || await save()
   }
   const draftHost = useWorkspaceDraftStatus()
-  useWorkspaceDraft({ name: `${labels[kind]}档案`, dirty: (open && dirty),
+  useWorkspaceDraft({ name: `${labels[kind]}档案`, dirty: open && (dirty || reviewDirty),
     busy: open && (busy || generating || analysisBusy), save,
     saveBlockedReason: creatingWithActor ? uiText("请返回角色设定确认创建并选用，或解除待选演员。") : undefined,
     discard: () => {
-      clearDraft()
+      discardEditing()
       if (!baseline) return
       setDraftActor(null)
       setConflicts({})
@@ -763,14 +777,29 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   }
   const actorCopy = kind === 'actor'
   const review = useActorCopyReview(actorCopy ? resource : undefined, actorCopy ? images : [])
+  const [updatingCopy, setUpdatingCopy] = useState<{ libraryId: string; reverse: boolean }>()
+  const previousScroll = useRef<number[]>()
+  const editorPanels = () => document.getElementById(drawerId)?.querySelectorAll<HTMLElement>(
+    '.resource-editor-body, .ant-drawer-body, .actor-detail-layout > section, .actor-detail-tabs .ant-tabs-tabpane-active')
+  const rememberScroll = () => {
+    previousScroll.current = Array.from(editorPanels() ?? [], panel => panel.scrollTop)
+  }
+  useEffect(() => {
+    if (!previousScroll.current || updatingCopy || page !== 'editor') return
+    const frame = requestAnimationFrame(() => {
+      editorPanels()?.forEach((panel, i) => { panel.scrollTop = previousScroll.current?.[i] ?? 0 })
+      previousScroll.current = undefined
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [page, updatingCopy, drawerId])
   const enterLibrary = () => {
     if (!resource) return
+    rememberScroll()
     review.reset()
     setPublishName(resource.name)
     setPage('publish')
   }
-  const reviewDrafts = useRef(new Map<string, Map<string, Map<string, string>>>())
-  const [updatingCopy, setUpdatingCopy] = useState<{ libraryId: string; reverse: boolean }>()
+
   const [relation, setRelation] = useState<{ id: string; title: string }>()
   const viewActor = (key: string, id: string, label: string) => ({
     key, label, onClick: () => setRelation({ id, title: label }),
@@ -781,11 +810,11 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     return [
       ...(resource.can_publish_actor ? [{
         key: 'push-' + libraryId, label: imported ? uiText('更新导入来源') : uiText('更新入库副本'),
-        onClick: () => setUpdatingCopy({ libraryId, reverse: false }),
+        onClick: () => { rememberScroll(); setUpdatingCopy({ libraryId, reverse: false }) },
       }] : []),
       ...(resource.can_update_actor ? [{
         key: 'pull-' + libraryId, label: imported ? uiText('从导入来源更新项目') : uiText('从入库副本更新项目'),
-        onClick: () => setUpdatingCopy({ libraryId, reverse: true }),
+        onClick: () => { rememberScroll(); setUpdatingCopy({ libraryId, reverse: true }) },
       }] : []),
     ]
   }
@@ -819,6 +848,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           expected_actor_fields: actorCopy ? review.selected : undefined },
       })
       if (!response.data?.id) throw new Error(uiText("未能确认入库结果，请重试"))
+      if (actorCopy) recordSave(uiText('演员入库'))
       const next = { ...resource, library_copy_id: String(response.data.id) }
       setResource(next); savedResource.current = next; setPage('editor'); await onSaved?.(next)
     } catch (cause) { setError(apiErrorMessage(cause)) }
@@ -854,7 +884,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     if (page === 'adopt') { setPage('editor'); return }
     if (page === 'references') { setPage(pickerReturn); return }
     if (page === 'generation') { setPage('editor'); return }
-    if (busy || generating || analysisBusy || dirty) setCloseRequested(true)
+    if (busy || generating || analysisBusy || dirty || reviewDirty) setCloseRequested(true)
     else closeEditor()
   }
   const actorTags = kind === 'actor' && <label>{uiText("标签")}
@@ -1189,14 +1219,16 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     id={drawerId} open drawer={isDrawer} inline={inline} renderToolbar={renderToolbar}
     title={updatingCopy.reverse ? uiText('资料更新 · 资产库到项目') : uiText('资料更新 · 项目到资产库')} backLabel={uiText('返回编辑')} actions={null}
     onClose={() => { if (!busy) setUpdatingCopy(undefined) }}>
-    <ActorLibraryReview drafts={reviewDrafts.current} key={resource.id + updatingCopy.libraryId + updatingCopy.reverse} projectActorId={resource.id} {...updatingCopy}
+    {dirty && <Alert message={uiText('未保存的修改仍留在编辑器。本次只核对已保存的资料。')} />}
+    <ActorLibraryReview onUpdated={() => recordSave(uiText('演员资料更新'))}
+      onDraft={trackReview} drafts={reviewDrafts.current} key={resource.id + updatingCopy.libraryId + updatingCopy.reverse} projectActorId={resource.id} {...updatingCopy}
       onProjectUpdated={latest => { reconcile(latest, pending()) }}
       busy={busy} setBusy={setBusy} />
   </ResourceEditorFrame>
   return <>
     <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={open} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}</>}
       escapeToParent={page !== 'editor' && (!fullDetail || page === 'publish')}
-      backLabel={fullDetail && page !== 'publish' || page === 'editor' ? uiText("返回") : uiText("返回对象")} onClose={fullDetail && page !== 'publish' ? () => { if (busy || generating || analysisBusy || dirty) setCloseRequested(true); else void closeEditor() } : close} actionsRef={setReferenceToolbar}
+      backLabel={fullDetail && page !== 'publish' || page === 'editor' ? uiText("返回") : uiText("返回对象")} onClose={fullDetail && page !== 'publish' ? () => { if (busy || generating || analysisBusy || dirty || reviewDirty) setCloseRequested(true); else void closeEditor() } : close} actionsRef={setReferenceToolbar}
       actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
         {kind === 'actor' && !forCasting && resource?.project_id && <Button disabled={dirty || controlsBusy}
           onClick={() => setCreatingRole(true)}>{uiText("用此演员新建制作角色")}</Button>}
@@ -1236,6 +1268,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
             <Button onClick={() => decide(key, false)}>{uiText('保留我的修改')}</Button>
           </Space>} />
       })}
+      {reviewDirty && <Alert message={uiText('有未提交的手改内容，请选择手改核对')} />}
       {!busy && !dirty && page === 'editor' && recoverable.map(entry =>
         <Alert key={entry.draftKey} type="info" showIcon message={uiText('本机未保存的设定')}
           description={[new Date(entry.updated).toLocaleString(), ...Object.values(entry.changes)].filter(Boolean).join(' · ')}
@@ -1323,9 +1356,9 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     {open && creatingRole && kind === 'actor' && resource?.project_id && <ResourceEditorDrawer
       key={resource.id} open kind="character" projectId={resource.project_id}
       seed={{ name: resource.name, actorId: resource.id }} onClose={() => setCreatingRole(false)} />}
-    {open && <AssetDetailLeaveGuard onDiscard={clearDraft} navigationManaged={draftHost.managed} dirty={dirty || lookState.dirty} busy={busy || generating || lookState.busy} detecting={analysisBusy} canCancelDetection={analysisBusy && !analysisCancelling} cancellingDetection={analysisCancelling} partialSave={false}
+    {open && <AssetDetailLeaveGuard onDiscard={discardEditing} reviewDirty={reviewDirty} navigationManaged={draftHost.managed} dirty={dirty || reviewDirty || lookState.dirty} busy={busy || generating || lookState.busy} detecting={analysisBusy} canCancelDetection={analysisBusy && !analysisCancelling} cancellingDetection={analysisCancelling} partialSave={false}
       savedActions={savedActions}
-      saveAction={creatingWithActor ? uiText("创建并选用后离开") : undefined}
+      saveAction={reviewDirty ? uiText("保留手改稿并保存设定后离开") : creatingWithActor ? uiText("创建并选用后离开") : undefined}
       closeRequested={closeRequested} onContinue={() => setCloseRequested(false)} onClose={closeEditor} save={saveBeforeLeaving} cancelDetection={() => analysisCancel.current()} />}
   </>
 }

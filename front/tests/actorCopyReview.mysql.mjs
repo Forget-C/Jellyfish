@@ -36,9 +36,9 @@ try {
   await button(actor.name).click()
   const draft = page.locator('input[value="江涛"]')
   await draft.fill('未存名称')
-  const review = async () => {
+  const review = async (name = '进入资产库') => {
     await button('更多操作').click({ timeout: 4000 })
-    await page.getByRole('menuitem', { name: '进入资产库' }).click()
+    await page.getByRole('menuitem', { name, exact: true }).click()
     await page.getByText(/仅复制已保存内容/).waitFor()
   }
   await review()
@@ -97,7 +97,7 @@ try {
   await page.goto(origin + '/projects/' + project.id + '?tab=actors')
   await button(imported.name).click()
   await page.getByRole('textbox', { name: '发型发色', exact: true }).fill('新存发型')
-  await review()
+  await review('另建库演员')
   await page.getByText(imported.hair, { exact: true }).waitFor()
   await button('先保存再核对').click()
   await page.getByText('新存发型', { exact: true }).waitFor({ timeout: 5000 })
