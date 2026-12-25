@@ -45,9 +45,9 @@ try {
   const field = name => page.getByRole('textbox', { name, exact: true })
   const editor = () => field('章节原文')
   const selection = () => editor().evaluate(el => [el.selectionStart, el.selectionEnd])
-  const open = async () => {
-    await page.goto(url)
-    await button(/江边 · 编辑章节/).click()
+  const open = async (tab = page) => {
+    await tab.goto(url)
+    await tab.getByRole('button', { name: /江边 · 编辑章节/ }).click()
   }
   await page.goto(url)
   await button(/新建章节/).click()
@@ -106,14 +106,28 @@ try {
   assert.deepEqual(saved.events, facts.events)
   assert.deepEqual(saved.fact_waits, facts.fact_waits)
   assert.deepEqual(saved.references, refs.references)
-  await button('故事理解').click()
-  await button('核对疑问').click()
-  const review = page.getByRole('region', { name: '当前疑问' }).locator('details').filter({ hasText: excerpt + ' · 行动' })
-  await review.locator('summary').click()
-  assert.match(await review.innerText(), /林渡或林舟/)
-  assert.match(await review.innerText(), /依据不足，请补充解释或核对所指/)
-  await review.getByRole('button', { name: '核对此处指代' }).click()
-  const result = page.getByRole('complementary', { name: '理解结果' })
+  const inspectReference = async tab => {
+    await tab.getByRole('button', { name: '故事理解', exact: true }).click()
+    await tab.getByRole('button', { name: '核对疑问', exact: true }).click()
+    const review = tab.getByRole('region', { name: '当前疑问' }).locator('details').filter({ hasText: excerpt + ' · 行动' })
+    await review.locator('summary').click()
+    assert.match(await review.innerText(), /林渡或林舟/)
+    assert.match(await review.innerText(), /依据不足，请补充解释或核对所指/)
+    await review.getByRole('button', { name: '核对此处指代' }).click()
+    const result = tab.getByRole('complementary', { name: '理解结果' })
+    return { review, result }
+  }
+  const rival = challenge && process.env.CANVAS_BROWSER_DATABASE_URL ? await device() : null
+  const note = '先核对东侧挥手者'
+  if (rival) {
+    await open(rival)
+    assert.equal(await rival.getByRole('textbox', { name: '章节原文' }).inputValue(), raw)
+    const { result: panel } = await inspectReference(rival)
+    await panel.getByLabel('仅此处指向').selectOption({ label: '林渡' })
+    await panel.getByText(/指向与排除/).click()
+    await panel.getByLabel('补充解释').fill(note)
+  }
+  const { review, result } = await inspectReference(page)
   await result.getByLabel('仅此处指向').selectOption({ label: '林舟' })
   if (challenge) {
     await result.getByText(/指向与排除/).click()
@@ -127,8 +141,32 @@ try {
   assert.match(await result.innerText(), /核对选段 · 173 · 关系/)
   await button('返回判断').click()
   assert.match(await review.innerText(), /原判 · 林舟/)
-  await button('保存').click()
+  const saveDecision = async tab => {
+    const receipt = tab.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/' + id))
+    await tab.getByRole('button', { name: '保存', exact: true }).click()
+    return receipt
+  }
+  const accepted = await saveDecision(page)
+  assert.equal(accepted.status(), 200)
   await page.getByText('章节已保存').waitFor()
+  if (rival) {
+    const rejected = await saveDecision(rival)
+    assert.equal(rejected.status(), 409)
+    await rival.getByText('正式章节已更新', { exact: true }).first().waitFor()
+    assert.equal(await rival.getByLabel('补充解释').inputValue(), note)
+    await rival.getByRole('button', { name: '返回判断', exact: true }).click()
+    assert.match(await rival.getByRole('region', { name: '当前疑问' }).innerText(), /原判 · 林渡/)
+    const fresh = await device()
+    const official = (await (await fresh.request.get(path)).json()).data
+    assert.equal(official.raw_text, raw)
+    const winner = (await accepted.json()).data
+    assert.deepEqual(official.understanding, winner.understanding)
+    assert.deepEqual(official.source_identities, winner.source_identities)
+    const decisions = official.source_identities.flatMap(row => row.references ?? [])
+    assert.deepEqual(decisions.map(row => [row.start, row.reason]), [[172, '挥手和拿手机分别由两人完成']])
+    await fresh.context().close()
+    await rival.context().close()
+  }
   assert.deepEqual((await send(path)).understanding.fact_waits, saved.fact_waits)
   assert.deepEqual(await calls(), received)
   await open()
