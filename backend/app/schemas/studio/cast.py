@@ -148,7 +148,20 @@ class CharacterUpdate(BaseModel):
     visual_style: ProjectVisualStyle | None = None
 
 
+class RoleCover(BaseModel):
+    """角色列表展示专用，不代表选用图片。"""
+
+    actor_name: str | None = None
+    look_count: int = 0
+    url: str = ""
+    look_name: str | None = None
+    preferred: bool = False
+    actual_actor_name: str | None = None
+    different_actor: bool = False
+
+
 class CharacterRead(SourceInfo, CharacterBase):
+    role_cover: RoleCover | None = None
     default_actor_id: str | None = None
     details_editable: bool = False
     created_at: datetime | None = None

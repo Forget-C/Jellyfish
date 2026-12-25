@@ -18,7 +18,7 @@ from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.models.studio import Actor, Character, Chapter, Project, PromptTemplate
 from app.services.common import entity_already_exists, entity_not_found
 from app.services.studio.entity_specs import DEFAULT_VIEW_ANGLES, LINK_MODEL_BY_ENTITY, entity_spec, normalize_entity_type
-from app.services.studio.entity_thumbnails import actor_portrait_summary, resolve_thumbnails
+from app.services.studio.entity_thumbnails import actor_portrait_summary, resolve_thumbnails, role_covers
 from app.services.studio.project_access import allows_project
 from app.utils.project_links import upsert_project_link
 
@@ -97,7 +97,11 @@ async def list_entities_paginated(
         if entity_type_norm == "actor":
             card_source = case((spec.model.source_character_id.is_not(None), "role_conversion"), else_=card_source)
         stmt = stmt.where(card_source.in_(source))
-    if has_cover is not None:
+    covers = {}
+    if has_cover is not None and entity_type_norm == "character":
+        covers = await role_covers(db, (await db.scalars(stmt)).all())
+        stmt = stmt.where(Character.id.in_([key for key, cover in covers.items() if bool(cover.url) == has_cover]))
+    elif has_cover is not None:
         image_parent = getattr(spec.image_model, spec.id_field)
         cover_exists = select(image_parent).where(
             image_parent == spec.model.id, spec.image_model.file_id != "",
@@ -127,6 +131,8 @@ async def list_entities_paginated(
         await _filter_project_sources(db, payload)
         return payload, total
 
+    if entity_type_norm == "character" and not covers:
+        covers = await role_covers(db, items)
     thumbnails = await resolve_thumbnails(
         db,
         image_model=spec.image_model,
@@ -138,7 +144,7 @@ async def list_entities_paginated(
         thumbnail = thumbnails.get(item.id, "")
         if entity_type_norm == "character":
             read_model = spec.read_model
-            payload.append(read_model.model_validate(item).model_copy(update={"thumbnail": thumbnail}).model_dump())
+            payload.append(read_model.model_validate(item).model_copy(update={"thumbnail": thumbnail, "role_cover": covers[item.id]}).model_dump())
         else:
             payload.append(_asset_read_payload(item, thumbnail))
     await _filter_project_sources(db, payload)

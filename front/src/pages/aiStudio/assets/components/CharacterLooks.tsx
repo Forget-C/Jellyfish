@@ -419,6 +419,21 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
           setEditor(undefined)
         }} /> : !looks ? !error && <Spin /> : !selected ? !missing && t('暂无定妆照') :
         <section className="mb-3">
+          {!!selected.images.length && <Button disabled={saving || selectionDisabled} onClick={async () => {
+            setSaving(true)
+            setError('')
+            try {
+              await StudioCharacterLooksService.setPreferredCharacterLook({ characterId, requestBody: {
+                look_id: selected.preferred ? null : selected.id,
+                expected_look_id: looks.find(item => item.preferred)?.id ?? null,
+              } })
+              setLooks(looks.map(item => ({ ...item, preferred: !selected.preferred && item.id === selected.id })))
+            } catch (e) {
+              setError(apiErrorMessage(e))
+            } finally {
+              setSaving(false)
+            }
+          }}>{t(selected.preferred ? '取消常用造型' : '设为常用造型')}</Button>}
           <Popconfirm key={'remove-' + selected.id} disabled={saving || selectionDisabled}
             title={<span className="break-all">{characterName} · {removal?.name ?? selected.name}</span>}
             description={t('移除全套 {{count}} 张图片及套内参考，原件保留在项目文件中。', { count: (removal ?? selected).images.length })}
