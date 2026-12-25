@@ -90,8 +90,10 @@ function check(draft: ScriptDraft, chars: string[], { waits = [], classification
     }
   }
   for (const links of byId.values()) for (const span of links) {
-    add('引用与定位', { reason: '目标已移除', text: span.excerpt, span })
-    add('原文覆盖', { reason: '未转换', text: span.excerpt, span })
+    const removal = draft.removals?.find(({ scene }) => scene.id === span.target ||
+      scene.items.some(item => item.id === span.target || item.joined?.some(header => header.id === span.target)))
+    if (!removal?.intentional) add('引用与定位', { reason: '目标已移除', text: span.excerpt, span })
+    add('原文覆盖', { reason: removal?.intentional ? '主动删减' : '唯一表达缺口', text: span.excerpt, span })
   }
   for (const [wait, span] of waits.entries()) {
     const entry = { span, wait, text: chars.slice(span.start, span.end).join(''),

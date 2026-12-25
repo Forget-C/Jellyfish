@@ -2210,6 +2210,10 @@ function ChapterEditor({
         setSaveError(uiText('请先单独保存原文，再确认剧本依据。'))
         return false
       }
+      if (script.removals?.some(row => !row.intentional)) {
+        setSaveError(uiText('请先核对删场缺口，再保存剧本。'))
+        return false
+      }
       if (!script.scenes.length) {
         setSaveError(uiText('请至少添加一场，再保存剧本。'))
         return false
@@ -2899,6 +2903,7 @@ function ChapterEditor({
               const saved = base?.structured_script
               setScript(saved && saved.notes === next.notes && saved.requirements === next.requirements &&
                 JSON.stringify(next.objects ?? []) === JSON.stringify(saved.objects ?? []) &&
+                JSON.stringify(next.removals ?? []) === JSON.stringify(saved.removals ?? []) &&
                 JSON.stringify(next.scenes) === JSON.stringify(saved.scenes) ? undefined : next)
             } }} hasSource={!!rawText.trim()}
             prepare={() => { setPreparing(!!rawText.trim()); setUnderstanding(!!rawText.trim()); switchPane(rawText.trim() ? 'explanations' : 'body') }} /> : <>

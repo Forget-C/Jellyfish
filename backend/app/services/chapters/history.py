@@ -638,9 +638,11 @@ async def _adopt_script(db, chapter, script):
 
     source = chapter.raw_text
     proof = script.get('conversion')
-    if not proof:
-        return dict(script, origin='manual', source_text=source)
     adopted = chapter.structured_script or {}
+    if not proof:
+        if adopted.get('conversion'):
+            raise HTTPException(409, '请保留原剧本的转换依据与删减决定')
+        return dict(script, origin='manual', source_text=source)
     if adopted.get('conversion') == proof:
         source = adopted['source_text']
     else:

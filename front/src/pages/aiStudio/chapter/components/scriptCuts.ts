@@ -5,7 +5,7 @@ export function withPieces(draft: ScriptDraft): ScriptDraft {
   const proof = draft.conversion
   if (!proof) return draft
   const groups = new Map<string, ScriptItem[]>()
-  for (const scene of draft.scenes) for (const item of scene.items) {
+  for (const scene of [...draft.scenes, ...draft.removals?.map(row => row.scene) ?? []]) for (const item of scene.items) {
     if (!item.piece) continue
     const list = groups.get(item.piece.original) ?? []
     list.push(item)

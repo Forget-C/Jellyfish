@@ -14,7 +14,7 @@ const fieldNames: Record<string, string> = {
 }
 
 /** 只读转换时的依据，不从最新故事资料反推已保存的剧本。 */
-function FactOrigins({ conversion, target }: { conversion: ScriptConversion; target: string }) {
+function FactOrigins({ conversion, target, removed }: { conversion: ScriptConversion; target: string; removed: Map<string, string> }) {
   const t = useUiText()
   const names = new Map<string, string>()
   for (const ref of conversion.references) {
@@ -25,13 +25,14 @@ function FactOrigins({ conversion, target }: { conversion: ScriptConversion; tar
     {conversion.events?.filter(includes).map(({ fact, targets }, i) => {
       const event = fact as NonNullable<AutomaticReading['events']>[number]
       const { transfer, participants } = event
+      const count = targets.filter(id => !removed.has(id)).length
       const name = (id: string) => participants.find(p => p.identity_id === id)?.name ?? names.get(id)
       return <p key={i}>{t('剧情事实')} [{event.start},{event.end}) · {event.action} · {event.excerpt}
         <br />{participants.map(p => p.name + ' · ' + p.role).join(' / ')}
         {transfer && <><br />{name(transfer.item)} · {name(transfer.ended)}{t('结束持有')} · {name(transfer.started)}{t('开始持有')}</>}
         {event.cognition && <> · {event.cognition.stance} · {event.cognition.excerpt}</>}
         {event.reception && <> · {event.reception.basis.excerpt} · {event.reception.excerpt}</>}
-        {targets.length > 1 && <><br />{t('同一事件 · {{count}} 次呈现', { count: targets.length })}</>}
+        {count > 1 && <><br />{t('同一事件 · {{count}} 次呈现', { count })}</>}
       </p>
     })}
     {conversion.relations?.filter(includes).map(({ fact }, i) =>
@@ -60,6 +61,15 @@ export function ScriptOrigins({ draft: current, ...source }: { draft: ScriptDraf
       values.set(item.id, { order: n + 1, fields: { ...item.attributes, [item.kind]: item.text } })
     }
   })
+  const removed = new Map<string, string>()
+  for (const { scene, intentional } of draft.removals ?? []) {
+    const decision = intentional ? t('主动删减') : t('唯一表达缺口')
+    removed.set(scene.id, decision)
+    for (const item of scene.items) {
+      removed.set(item.id, decision)
+      for (const header of item.joined ?? []) removed.set(header.id, decision)
+    }
+  }
   const selected = links[index] ?? links[0]
   const presentations = selected?.field === 'event' && reverse
     ? links.filter(link => link.field === 'event' && link.start === selected.start && link.end === selected.end
@@ -81,7 +91,7 @@ export function ScriptOrigins({ draft: current, ...source }: { draft: ScriptDraf
         const value = values.get(link.target)?.fields[link.field]
         return <Button key={i} size="small" type={link === selected ? 'primary' : 'default'} onClick={() => change(i)}>
           {t('查看{{kind}}出处', { kind: t(fieldNames[link.field]) })}
-          {value !== link.excerpt && t(' · 已手改')}
+          {removed.has(link.target) ? ' · ' + t('已移出') : value !== link.excerpt && t(' · 已手改')}
         </Button>
       })}
     </Space>
@@ -91,13 +101,13 @@ export function ScriptOrigins({ draft: current, ...source }: { draft: ScriptDraf
         const source = values.get(row.source)
         const origin = links.findIndex(link => link.target === row.source && link.start <= row.start && link.end >= row.end)
         return <div key={i}>
-          <Button type="link" disabled={!source || origin < 0} onClick={() => change(origin)}>
-            {source ? t('第 {{count}} 场', { count: source.order }) : t('待核对')} · {t(row.kind)} · {row.subject} · {row.excerpt}
+          <Button type="link" disabled={origin < 0} onClick={() => change(origin)}>
+            {source ? t('第 {{count}} 场', { count: source.order }) : removed.has(row.source) ? t('已移出') : t('待核对')} · {t(row.kind)} · {row.subject} · {row.excerpt}
           </Button>
           [{row.start},{row.end})
         </div>
       })}
-      <FactOrigins conversion={conversion} target={selected.target} />
+      <FactOrigins conversion={conversion} target={selected.target} removed={removed} />
       <label>{t('原文位置')}
         <select value={index} onChange={event => change(Number(event.target.value))}>
           {links.map((link, i) => <option key={i} value={i}>[{link.start},{link.end}) · {link.excerpt}</option>)}
@@ -107,7 +117,9 @@ export function ScriptOrigins({ draft: current, ...source }: { draft: ScriptDraf
       {presentations > 1 && <p>{t('同一事件 · {{count}} 次呈现', { count: presentations })}</p>}
       {reverse && links.map((link, i) => {
         const target = values.get(link.target)
-        if (!target || link.start >= selected.end || link.end <= selected.start) return null
+        if (link.start >= selected.end || link.end <= selected.start) return null
+        if (!target) return removed.has(link.target)
+          ? <p key={i}>{t('已移出')} · {removed.get(link.target)} · {link.excerpt}</p> : null
         return <p key={i}>{t('第 {{count}} 场', { count: target.order })} · {t(fieldNames[link.field])} · {target.fields[link.field]}</p>
       })}
     </>}

@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { ScriptConversion } from './ScriptConversion';
 import type { ScriptObject } from './ScriptObject';
+import type { ScriptRemoval_Output } from './ScriptRemoval_Output';
 import type { ScriptScene_Output } from './ScriptScene_Output';
 /**
  * 来源与正式原文快照由服务端填入，后续改稿不覆盖。
@@ -14,6 +15,7 @@ export type AdoptedScript = {
     conversion?: (ScriptConversion | null);
     objects?: Array<ScriptObject>;
     scenes: Array<ScriptScene_Output>;
+    removals?: Array<ScriptRemoval_Output>;
     origin: 'manual' | 'converted';
     source_text: string;
 };

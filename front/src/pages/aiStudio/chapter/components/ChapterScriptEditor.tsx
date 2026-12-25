@@ -1,3 +1,4 @@
+import { ScriptRemoval } from './ScriptRemoval'
 import { joinScenes, splitItem, splitScene } from './scriptCuts'
 import type { SemanticControl } from './ScriptSemantic'
 import { ScriptOrigins } from './ScriptOrigins'
@@ -179,7 +180,9 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
 
   // 正式稿带有服务端记录的来源和依据，只提交可编辑字段。
   const { notes, requirements, scenes, objects = [] } = draft
-  const edit = (patch: Partial<ScriptDraft>) => change({ notes, requirements, scenes, objects, conversion: draft.conversion, ...patch })
+  const edit = (patch: Partial<ScriptDraft>) => change({ notes, requirements, scenes, objects, removals: draft.removals, conversion: draft.conversion, ...patch })
+  const needsReview = (scene: Scene) => scene.items.some(item => item.text.trim()) ||
+    draft.conversion?.links.some(link => link.target === scene.id || scene.items.some(item => item.id === link.target))
   const insertScene = (at: number) => {
     const next = [...scenes]
     next.splice(at, 0, { id: crypto.randomUUID(), heading: '', items: [] })
@@ -196,6 +199,12 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
     {adopted && <Button onClick={prepare} disabled={disabled}>{t('生成剧本')}</Button>}
     <strong>{editing ? t('仅本机草稿') : t('当前正式剧本')}</strong> · <span>{draft.conversion ? t('原稿转换') : t('人工创作')}</span>
     {editing && draft.conversion && <p>{t('保存即采用本机剧本及所列正式原文、解释与身份依据。')}</p>}
+    {draft.removals?.map(({ scene, intentional }, n) => <div key={scene.id} className="chapter-source-card">
+      <strong>{intentional ? t('主动删减') : t('唯一表达缺口')}</strong> · {scene.heading || scene.items[0]?.text}
+      {!intentional && <Button disabled={disabled} onClick={() => edit({
+        removals: draft.removals?.map((row, i) => i === n ? { ...row, intentional: true } : row),
+      })}>{t('确认主动删减')}</Button>}
+    </div>)}
     <ScriptOrigins semantic={semantic} draft={draft} focus={focus} raw={adopted?.source_text ?? chapter?.raw_text ?? ''}
       classifications={chapter?.source_classifications} />
     {adopted && <details open>
@@ -241,6 +250,8 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
           <Button disabled={disabled} onClick={() => insertScene(index)}>{t('在本场前插入')}</Button>
           <Button disabled={disabled || !index} onClick={() => moveScene(index, index - 1)}>{t('上移本场')}</Button>
           <Button disabled={disabled || index === scenes.length - 1} onClick={() => moveScene(index, index + 1)}>{t('下移本场')}</Button>
+          {needsReview(scene) &&
+            <ScriptRemoval draft={draft} scene={scene} disabled={disabled} edit={edit} />}
           {index + 1 < scenes.length && <Button disabled={disabled || !scenes[index + 1].items.length}
             onClick={() => edit({ scenes: joinScenes(scenes, index) })}>{t('与下一场合并')}</Button>}
         </Space>
@@ -259,7 +270,7 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
         </details>
         <ScriptParticipants chapter={chapter} objects={objects} scene={scene} update={update} disabled={disabled} reading={false} />
         <SceneItems proof={draft.conversion} scenes={scenes} reorder={next => edit({ scenes: next })} scene={scene} objects={objects} update={update} disabled={disabled} reading={false} />
-        {!scene.items.some(item => item.text.trim()) &&
+        {!needsReview(scene) &&
           <Button disabled={disabled} onClick={() => edit({ scenes: draft.scenes.filter(row => row.id !== scene.id) })}>{t('移除空场')}</Button>}
       </section>)}
       <Button disabled={disabled} onClick={() => insertScene(scenes.length)}>{t('插入空场')}</Button>

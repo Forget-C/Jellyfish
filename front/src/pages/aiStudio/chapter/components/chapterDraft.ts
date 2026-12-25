@@ -1,7 +1,7 @@
 import { validLocalItem } from './scriptItems'
 import { readWorkDraft, writeWorkDraft } from '../../../../store/workDraft'
 import { useIdentityStore } from '../../../../store/useCurrentUser'
-import type { ScriptObject, SourceIdentity, SourceClassification, SourceExplanation } from '../../../../services/generated'
+import type { ScriptDraft, ScriptObject, SourceIdentity, SourceClassification, SourceExplanation } from '../../../../services/generated'
 import type { LocalChapter } from './ChapterRawTextEditorDrawer'
 
 export type DraftReadIssue = 'unavailable' | 'damaged'
@@ -25,7 +25,9 @@ export function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) =>
         && (draft.script.objects === undefined || (Array.isArray(draft.script.objects)
           && draft.script.objects.every((row: ScriptObject) => typeof row?.id === 'string'
             && typeof row.name === 'string' && row.origin === 'manual')))
-        && draft.script.scenes.every((scene: NonNullable<LocalChapter['script']>['scenes'][number]) =>
+        && (draft.script.removals === undefined || (Array.isArray(draft.script.removals) &&
+          draft.script.removals.every((row: NonNullable<ScriptDraft['removals']>[number]) => typeof row?.intentional === 'boolean')))
+        && [...draft.script.scenes, ...draft.script.removals?.map((row: NonNullable<ScriptDraft['removals']>[number]) => row.scene) ?? []].every((scene: NonNullable<LocalChapter['script']>['scenes'][number]) =>
           typeof scene?.id === 'string' && Array.isArray(scene.items)
           && [scene.heading, scene.source_number, scene.title, scene.location, scene.interior_exterior, scene.time_of_day,
             scene.story_time, scene.narrative_form, scene.notes, scene.requirements].every(value =>

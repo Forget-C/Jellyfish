@@ -173,6 +173,17 @@ class ScriptConversion(BaseModel):
     fact_waits: Annotated[list[ScriptFact], Field(default_factory=list)]
 
 
+class RemovedScriptScene(ScriptScene):
+    """场内项全部移走后，原场头和局部要求仍可单独删除。"""
+    items: list[ScriptItem]
+
+
+class ScriptRemoval(BaseModel, extra='forbid'):
+    """保留删场时的原项编号与拆分范围，只有创作者明确取舍才能采用。"""
+    scene: RemovedScriptScene
+    intentional: bool
+
+
 class ScriptDraft(BaseModel):
     """手写稿提交时禁止空场和重复定位标识。"""
     model_config = ConfigDict(extra='forbid')
@@ -181,6 +192,7 @@ class ScriptDraft(BaseModel):
     conversion: ScriptConversion | None = None
     objects: Annotated[list[ScriptObject], Field(default_factory=list)]
     scenes: list[ScriptScene] = Field(min_length=1)
+    removals: Annotated[list[ScriptRemoval], Field(default_factory=list)]
 
     @model_validator(mode='after')
     def distinct_ids(self):
@@ -189,6 +201,7 @@ class ScriptDraft(BaseModel):
         objects = {obj.id for obj in self.objects}
         if len(objects) != len(self.objects):
             raise ValueError('剧本对象编号重复')
+        self._validate_removals()
         self._validate_pieces()
         for scene in self.scenes:
             for member in scene.participants:
@@ -211,11 +224,23 @@ class ScriptDraft(BaseModel):
             raise ValueError('剧本场次或内容编号重复')
         return self
 
+    def _validate_removals(self):
+        """检查当前表达与删减记录的并集，删除目标不能抹掉原来的核对责任。"""
+        if any(not removal.intentional for removal in self.removals):
+            raise ValueError('请先核对删场缺口，再保存剧本。')
+        scenes = [*self.scenes, *(removal.scene for removal in self.removals)]
+        ids = [row.id for scene in scenes for row in (scene, *scene.items)]
+        ids.extend(header.id for scene in scenes for item in scene.items for header in item.joined)
+        if len(set(ids)) != len(ids):
+            raise ValueError('剧本场次或内容编号重复')
+        if self.conversion and {link.target for link in self.conversion.links}.difference(ids):
+            raise ValueError('请核对已移出的内容与删减决定')
+
     def _validate_pieces(self):
         """手改保留原处，但不能借拆项增加不存在或重叠的出处。"""
         links = {(link.target, link.field): link for link in self.conversion.links} if self.conversion else {}
         pieces = []
-        for scene in self.scenes:
+        for scene in [*self.scenes, *(removal.scene for removal in self.removals)]:
             for item in scene.items:
                 if piece := item.piece:
                     link = links.get((piece.original, item.kind))
