@@ -1,8 +1,10 @@
 {
+  "已取消，依赖该身份的称谓、属性、角色和关系一并移出": " was deselected. Its names, attributes, roles and relationships were also removed from this selection.",
+  "先选择所需身份。只勾选可跨章使用的资料，整组一起提交。": "Choose the required identities first. Select only details suitable for use across chapters. The group is submitted together.",
   "新建项目身份": "Create project identity",
   "确认新建并关联": "Create and link",
   "已新建并关联": "Created and linked",
-  "只使用正式章稿，姓名和主类型随身份建立，其他内容请逐项选择。同名也会另建。": "Only saved chapter content is used. The name and kind are included. Select other values individually. A matching name still creates a separate identity.",
+  "只使用正式章稿，每组最多十个身份，姓名和主类型随身份建立，其他内容请逐项选择。同名也会另建。": "Only saved chapter content is used. Choose up to ten identities per group. The name and kind are included. Select other values individually. A matching name still creates a separate identity.",
   "暂无可新建的正式身份": "No saved identities available to create",
   "采用属性": "Add attribute",
   "只补充所选属性，保留其他值和正式章稿出处": "Add only this attribute, keeping other values and the saved chapter reference",
