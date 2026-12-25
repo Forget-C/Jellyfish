@@ -1,7 +1,7 @@
 """Synchronize submission and retry of chapter-owned one-shot tasks."""
 
 from hashlib import sha256
-from typing import Literal
+from typing import Literal, get_args
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -262,7 +262,7 @@ class AnalysisFollowup(BaseModel, extra='forbid'):
 
 AnalysisScope = Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references', 'story_facts', 'outline']
 ANALYSIS_TITLES = {
-    'first': '分析原文', 'update': '更新分析', 'classification': '内容分类',
+    'script': '生成剧本候选', 'first': '分析原文', 'update': '更新分析', 'classification': '内容分类',
     'identity_reading': '全文身份初判', 'references': '逐处指代', 'story_facts': '剧情事实', 'outline': '章节大纲',
 }
 
@@ -285,7 +285,7 @@ class SourceAnalysisRequest(TaskRetryRequest):
     interactive: bool = False
     decision: SourceDecision | None = None
     fact_target: FactTarget | None = None
-    scope: AnalysisScope = 'first'
+    scope: Literal[*get_args(AnalysisScope), 'script'] = 'first'
     spans: list[SourceSpan] = []
     basis_version: str | None = None
 
@@ -327,6 +327,15 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     if inputs.identity_only and chapter and (chapter.understanding or {}).get('confirmations'):
         inputs.prior['confirmations'] = (chapter.understanding or {})['confirmations']
     inputs.authorized = authorize(chapter, body)
+    if body.scope == 'script':
+        from app.services.chapters.reference_reading import previous_references
+
+        state = chapter.understanding or {}
+        if (chapter.understanding_unsaved or not state.get('identity_reading', {}).get('complete')
+                or len(inputs.authorized) != 1):
+            raise HTTPException(409, '请先保存全文身份并选择连续的剧本转换范围')
+        inputs.script_basis = body.basis_version
+        inputs.prior = previous_references(state)
     if inputs.facts_only or inputs.outline_only:
         require_fact_sources(inputs, body.fact_target, chapter.project_id, clue_project)
     first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')
@@ -342,7 +351,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
             require_task_initiator(db, parent)
             # 仅复用同范围局部采用前的输入。当前版本和范围仍须通过本次授权校验。
             original = AnalysisInput.model_validate(parent.input_snapshot['agent_input'])
-            keys = ('authorized', 'classification_only', 'references_only', 'outline_only', 'facts_only', 'fact_target', 'identity_only', 'clue_project')
+            keys = ('authorized', 'script_basis', 'classification_only', 'references_only', 'outline_only', 'facts_only', 'fact_target', 'identity_only', 'clue_project')
             if any(getattr(original, key) != getattr(inputs, key) for key in keys):
                 raise HTTPException(409, '分析范围已变化，请重新确认')
             if body.suggestion and body.suggestion != original.suggestion:

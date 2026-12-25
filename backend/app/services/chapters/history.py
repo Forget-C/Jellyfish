@@ -630,6 +630,30 @@ def check_script_participants(script: dict, understanding: dict):
                 raise HTTPException(422, '参与者身份或适用角色已变化，请重新核对。')
 
 
+async def _adopt_script(db, chapter, script):
+    """转换依据只允许沿用已采用记录，或使用本章当前版本的真实任务交付。"""
+    from app.services.task_service import require_task_initiator
+
+    source = chapter.raw_text
+    proof = script.get('conversion')
+    if not proof:
+        return dict(script, origin='manual', source_text=source)
+    adopted = chapter.structured_script or {}
+    if adopted.get('conversion') == proof:
+        source = adopted['source_text']
+    else:
+        task = await db.get(Task, proof['task_id'])
+        if (not task or task.target_removed or task.status != 'succeeded'
+                or task.target_type != 'chapter_analysis'):
+            raise HTTPException(409, '剧本候选不可用')
+        if (task.target_id != chapter.id or task.project_id != chapter.project_id or chapter.understanding_unsaved
+                or proof['basis_version'] != ChapterRead.model_validate(chapter).basis_version
+                or ((task.result or {}).get('script_candidate') or {}).get('conversion') != proof):
+            raise HTTPException(409, '剧本候选或正式依据已变化，请重新核对')
+        require_task_initiator(db, task)
+    return dict(script, origin='converted', source_text=source)
+
+
 async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_project=None):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
     if update.pop('project_id', chapter.project_id) != chapter.project_id:
@@ -641,7 +665,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             raise HTTPException(422, '请先正式保存章节原文或故事设定，再保存剧本。')
         if update.get('raw_text', chapter.raw_text) != chapter.raw_text or update.get('restore_record_id'):
             raise HTTPException(422, '请先单独保存原文，再确认剧本依据。')
-        update['structured_script'] = dict(script, origin='manual', source_text=chapter.raw_text)
+        update['structured_script'] = await _adopt_script(db, chapter, script)
     previous = content(chapter)
     pending_reading = False
     initiators = []

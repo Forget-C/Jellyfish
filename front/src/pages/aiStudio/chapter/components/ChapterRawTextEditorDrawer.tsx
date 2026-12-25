@@ -1,3 +1,4 @@
+import { ScriptOrigins } from './ScriptOrigins'
 import { ScriptPreparation } from './ScriptPreparation'
 import { ChapterScriptEditor } from './ChapterScriptEditor'
 import type { ScriptDraft } from '../../../../services/generated'
@@ -533,6 +534,8 @@ function ChapterEditor({
 
   const preparationTask = useRef<string>()
   const [preparationError, setPreparationError] = useState<string>()
+  const [previewScript, setPreviewScript] = useState(false)
+  const [scriptCandidate, setScriptCandidate] = useState<ScriptDraft>()
   const [preparing, setPreparing] = useState(false)
   const [script, setScript] = useState(local?.script)
   // 区域偏好不产生未保存稿。定向进入原文时跳过上次区域。
@@ -1073,6 +1076,12 @@ function ChapterEditor({
               classification_progress?: ClassificationReceipt; project_id?: string; chapter_id?: string
               applied: boolean; classifications: SourceClassification[]
             }
+            if ('script_candidate' in reading && reading.script_candidate) {
+              setScriptCandidate(reading.script_candidate as ScriptDraft)
+              setPreviewScript(true)
+              setAnalysisId(undefined)
+              return
+            }
             // 后台交付时检查最后一次渲染的输入，避免用发起请求时的闭包覆盖本机改稿。
             const revised = () => reading.outline && outlineStart?.taskId === taskId
               && outlineStart.source !== latestOutlineInput.current
@@ -1183,9 +1192,10 @@ function ChapterEditor({
         ? { task_id: previous, intent: 'reanalyze_with_new_budget' as const } : undefined
       const send = (followup: SourceAnalysisRequest['followup']) => confirmAnalysisModel(xStoryboardModel => chapterId && !hasUnsavedChanges
         ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion: analysisSuggestion, ...options, basis_version: options.scope && base?.basis_version } })
+        : options.scope === 'script' ? Promise.reject(new Error(uiText('请先保存或放弃本机修改，再按正式原文准备剧本。')))
         : StudioChaptersService.analyzeChapterDraft({ xStoryboardModel, requestBody: {
           followup, previous_task_id: options.scope && options.scope !== 'full' ? receipt?.task_id : undefined,
-          request_id, ...options, suggestion: analysisSuggestion, project_id: projectId, chapter_id: chapterId, draft_id: id, raw_text: rawText,
+          request_id, ...options, scope: options.scope, suggestion: analysisSuggestion, project_id: projectId, chapter_id: chapterId, draft_id: id, raw_text: rawText,
           source_classifications: classifications, source_explanations: explanations, source_identities: identities,
         } }))
       const accepted = await send(followup).catch(async error => {
@@ -1215,7 +1225,7 @@ function ChapterEditor({
         ? { ...(receipt ? draftReading : undefined), id, source: analysisSource, latest: data?.task_id }
         : undefined)
       if (!creating && !hasUnsavedChanges) setLastFormalAnalysis(data?.task_id)
-      if (preparing && ['identity_reading', 'references'].includes(options.scope ?? '')) {
+      if (preparing && ['identity_reading', 'references', 'script'].includes(options.scope ?? '')) {
         setPreparationError(undefined)
         preparationTask.current = data?.task_id
       }
@@ -2840,6 +2850,31 @@ function ChapterEditor({
                 JSON.stringify(next.scenes) === JSON.stringify(saved.scenes) ? undefined : next)
             } }} hasSource={!!rawText.trim()}
             prepare={() => { setPreparing(!!rawText.trim()); setUnderstanding(!!rawText.trim()); switchPane(rawText.trim() ? 'explanations' : 'body') }} /> : <>
+          {preparing && understanding && scriptCandidate && (previewScript ?
+            <section className="chapter-source-card" aria-label={uiText('剧本候选')}>
+              <strong>{uiText('剧本候选')}</strong>
+              {scriptCandidate.scenes.map(scene => <article key={scene.id}>
+                <h3>{scene.source_number} · {scene.heading}</h3>
+                {scene.items.map(item => <p key={item.id}>
+                  <strong>{item.attributes?.speaker}{item.attributes?.performance}</strong>
+                  <span>{item.text}</span>
+                  {scene.participants?.filter(person => item.participant_ids?.includes(person.id))
+                    .map(person => <small key={person.id}> · {person.name}</small>)}
+                </p>)}
+              </article>)}
+              <ScriptOrigins draft={scriptCandidate} />
+              <Space wrap>
+                <Button type="primary" disabled={actionsLoading || analysisBusy || !!conflict || hasUnsavedChanges ||
+                  !ownership.editable || !!base?.structured_script || scriptCandidate.conversion?.basis_version !== base?.basis_version}
+                  onClick={() => {
+                    if (!canWrite()) return
+                    setScript(scriptCandidate)
+                    setPreparing(false)
+                    setArea('script')
+                  }}>{uiText('应用到本机稿')}</Button>
+                <Button onClick={() => setPreviewScript(false)}>{uiText('暂不应用')}</Button>
+              </Space>
+            </section> : <Button onClick={() => setPreviewScript(true)}>{uiText('查看剧本候选')}</Button>)}
           {preparing && understanding && <ScriptPreparation error={preparationError} suggestion={analysisSuggestion} raw={rawText} version={rawVersion}
             selection={selectedRaw?.span} notes={explanations} classifications={classifications} identities={identities}
             reading={base?.understanding} changed={hasUnsavedChanges || !rawText.trim()} pending={!!base?.understanding_unsaved}

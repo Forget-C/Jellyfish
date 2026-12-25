@@ -21,7 +21,7 @@ type Props = {
   disabled: boolean
   error?: string
   reason?: string
-  analyze: (options: { scope: 'identity_reading' | 'references'; spans?: SourceSpan[] }) => void
+  analyze: (options: { scope: 'identity_reading' | 'references' | 'script'; spans?: SourceSpan[] }) => void
   cancel: () => void
   locate: (span: SourceSpan) => void
 }
@@ -85,6 +85,10 @@ export function ScriptPreparation({ raw, version, suggestion, selection, notes, 
             {needIdentity ? t('授权补查全文身份') : t('授权补查指代')}
           </Button>
         </>}
+      {!setting && !outside && !needIdentity && !needRefs && !pending &&
+        <Button type="primary" disabled={disabled} onClick={() => analyze({ scope: 'script', spans: [range] })}>
+          {t('按原稿生成候选')}
+        </Button>}
     </>}
     <Space wrap>
       <Button onClick={() => locate(range)}>{t('返回原文核对')}</Button>

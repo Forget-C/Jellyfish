@@ -20,7 +20,7 @@ export type SourceAnalysisRequest = {
     interactive?: boolean;
     decision?: (SourceDecision | null);
     fact_target?: (FactTarget | null);
-    scope?: 'first' | 'update' | 'selection' | 'identity' | 'full' | 'classification' | 'identity_reading' | 'references' | 'story_facts' | 'outline';
+    scope?: 'first' | 'update' | 'selection' | 'identity' | 'full' | 'classification' | 'identity_reading' | 'references' | 'story_facts' | 'outline' | 'script';
     spans?: Array<SourceSpan>;
     basis_version?: (string | null);
 };

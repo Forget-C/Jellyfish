@@ -49,6 +49,7 @@ class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
     clue_project: str | None = Field(None, exclude_if=lambda value: value is None)
     fact_target: FactTarget | None = Field(None, exclude_if=lambda value: value is None)
+    script_basis: str | None = Field(None, exclude_if=lambda value: value is None)
     outline_only: bool = Field(default=False, exclude_if=lambda value: not value)
     facts_only: bool = Field(default=False, exclude_if=lambda value: not value)
     references_only: bool = Field(default=False, exclude_if=lambda value: not value)
@@ -429,6 +430,7 @@ class Reading(BaseModel):
 
 class AnalysisResult(BaseModel):
     """可按原文位置逐处核对的自动分类。"""
+    script_candidate: dict | None = Field(None, exclude_if=lambda value: value is None)
     outline: dict | None = Field(None, exclude_if=lambda value: value is None)
     fact_target: FactTarget | None = Field(None, exclude_if=lambda value: value is None)
     source_mentions: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)

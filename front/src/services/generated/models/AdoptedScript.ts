@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ScriptConversion } from './ScriptConversion';
 import type { ScriptObject } from './ScriptObject';
 import type { ScriptScene_Output } from './ScriptScene_Output';
 /**
@@ -10,8 +11,9 @@ import type { ScriptScene_Output } from './ScriptScene_Output';
 export type AdoptedScript = {
     notes?: string;
     requirements?: string;
+    conversion?: (ScriptConversion | null);
     objects?: Array<ScriptObject>;
     scenes: Array<ScriptScene_Output>;
-    origin: string;
+    origin: 'manual' | 'converted';
     source_text: string;
 };

@@ -89,11 +89,34 @@ class ScriptScene(BaseModel):
     items: list[ScriptItem] = Field(min_length=1)
 
 
+class ScriptLink(BaseModel):
+    """单个场次或场内字段与原处的对应，位置按 Unicode 码点。"""
+    model_config = ConfigDict(extra='forbid')
+    target: str
+    field: str
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    excerpt: str
+
+
+class ScriptConversion(BaseModel):
+    """候选首次生成时的范围、解释和原始映射，采用前对照任务回执。"""
+    model_config = ConfigDict(extra='forbid')
+    task_id: str
+    basis_version: str
+    start: int
+    end: int
+    explanations: list[dict]
+    references: list[dict]
+    links: list[ScriptLink]
+
+
 class ScriptDraft(BaseModel):
     """手写稿提交时禁止空场和重复定位标识。"""
     model_config = ConfigDict(extra='forbid')
     notes: str = ''
     requirements: str = ''
+    conversion: ScriptConversion | None = None
     objects: Annotated[list[ScriptObject], Field(default_factory=list)]
     scenes: list[ScriptScene] = Field(min_length=1)
 
@@ -127,5 +150,5 @@ class ScriptDraft(BaseModel):
 
 class AdoptedScript(ScriptDraft):
     """来源与正式原文快照由服务端填入，后续改稿不覆盖。"""
-    origin: Literal['manual']
+    origin: Literal['manual', 'converted']
     source_text: str

@@ -1,3 +1,4 @@
+import { ScriptOrigins } from './ScriptOrigins'
 import { useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Button, Dropdown, Input, Space } from 'antd'
@@ -101,11 +102,13 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
 
   // 正式稿带有服务端记录的来源和依据，只提交可编辑字段。
   const { notes, requirements, scenes, objects = [] } = draft
-  const edit = (patch: Partial<ScriptDraft>) => change({ notes, requirements, scenes, objects, ...patch })
+  const edit = (patch: Partial<ScriptDraft>) => change({ notes, requirements, scenes, objects, conversion: draft.conversion, ...patch })
   const update = (scene: ScriptDraft['scenes'][number]) =>
     edit({ scenes: draft.scenes.map(row => row.id === scene.id ? scene : row) })
   return <div>
-    <strong>{editing ? t('仅本机草稿') : t('当前正式剧本')}</strong> · <span>{t('人工创作')}</span>
+    <strong>{editing ? t('仅本机草稿') : t('当前正式剧本')}</strong> · <span>{draft.conversion ? t('原稿转换') : t('人工创作')}</span>
+    {editing && draft.conversion && <p>{t('保存即采用本机剧本及所列正式原文、解释与身份依据。')}</p>}
+    <ScriptOrigins draft={draft} />
     {adopted && <details open>
       <summary>{t('正式剧本采用的原文或设定')}</summary>
       <p style={{ whiteSpace: 'pre-wrap', maxHeight: '8em', overflow: 'auto' }}>{adopted.source_text}</p>

@@ -229,6 +229,13 @@ def locate_references(passages, mentions, inputs, base, stop):
 
 def analyze(llm, inputs):
     """一次综合判断整章，拒绝遗漏、改写或打乱顺序的结果。"""
+    if inputs.script_basis:
+        from app.services.structured_script.conversion import convert_script
+        return AnalysisResult(classifications=[], script_candidate=convert_script(inputs))
+    return _analyze_story(llm, inputs)
+
+
+def _analyze_story(llm, inputs):
     if inputs.outline_only or inputs.facts_only:
         from app.services.chapters.outline import read_outline
         from app.services.chapters.story_analysis import read_facts
@@ -425,7 +432,7 @@ def _retain_events(previous, result, spans, text):
 
 def matches_analysis_basis(chapter, task):
     """授权区间来自任务，正文及人工决定必须与受理时一致。"""
-    if version := task.input_snapshot.get('partial_basis_version'):
+    if version := task.input_snapshot.get('partial_basis_version') or task.input_snapshot['agent_input'].get('script_basis'):
         return (chapter is not None and chapter.project_id == task.project_id
                 and ChapterRead.model_validate(chapter).basis_version == version)
     snapshot = dict(task.input_snapshot['agent_input'])
@@ -606,6 +613,11 @@ async def deliver_analysis(db, task, result):
     from app.services.chapters.identity_clues import current_clues
 
     inputs = task.input_snapshot['agent_input']
+    if inputs.get('script_basis'):
+        # 只交付候选。正式保存时再核验任务归属及章节版本。
+        result['script_candidate']['conversion']['task_id'] = task.id
+        result['applied'] = False
+        return
     checks = (result.get('identity_reading') or {}).get('project_checks')
     if inputs.get('facts_only') or inputs.get('outline_only'):
         checks = inputs.get('prior', {}).get('project_checks')

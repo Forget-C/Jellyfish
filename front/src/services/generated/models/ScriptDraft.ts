@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ScriptConversion } from './ScriptConversion';
 import type { ScriptObject } from './ScriptObject';
 import type { ScriptScene_Input } from './ScriptScene_Input';
 /**
@@ -10,6 +11,7 @@ import type { ScriptScene_Input } from './ScriptScene_Input';
 export type ScriptDraft = {
     notes?: string;
     requirements?: string;
+    conversion?: (ScriptConversion | null);
     objects?: Array<ScriptObject>;
     scenes: Array<ScriptScene_Input>;
 };
