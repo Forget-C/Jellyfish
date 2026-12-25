@@ -1,6 +1,6 @@
 import { compareScriptSource } from './ScriptUpstream'
 import { Button } from 'antd'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { RewriteReview } from './RewriteReview'
 import type { ScriptDraft, ScriptGuidance, ScriptLink, ScriptRewrite, ScriptInsertion, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -38,6 +38,7 @@ type Props = {
 export function ScriptRewritePanel({ original, version, apply, locate, basis, raw, selection, draft, disabled, submit, report, update, guidance, once }: Props) {
   const t = useUiText()
   const [open, show] = useState(false)
+  useEffect(() => { if (report?.taskId) show(true) }, [report?.taskId])
   const [fromSource, setFromSource] = useState(false)
   const [replacement, replace] = useState('')
   const [selected, select] = useState<string[]>([])

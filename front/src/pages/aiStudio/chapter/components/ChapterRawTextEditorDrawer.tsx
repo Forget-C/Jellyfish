@@ -159,6 +159,7 @@ export type LocalChapter = {
   identityDraft?: IdentityDraft
   draftReading?: DraftReading
   outlineStart?: { taskId: string; source: string; raw: string; wording: string; opinions: string; suggestion: string }
+  scriptTask?: { taskId: string; basis: string; rewrite: boolean }
   analysisId?: string
   analysisSuggestion?: string
   restore?: ChapterRecord
@@ -558,14 +559,16 @@ function ChapterEditor({
   const preparationTask = useRef<string>()
   const [preparationError, setPreparationError] = useState<string>()
   const [previewScript, setPreviewScript] = useState(false)
-  const rewriteStart = useRef<{ taskId: string; draft: ScriptDraft; basis: string }>()
+  // 本机只记发起依据和任务编号。恢复时按当前权限重读候选，不把任务记录当作稿件。
+  const [scriptTask, setScriptTask] = useState(local?.scriptTask)
+  const [scriptResult, setScriptResult] = useState<{ id: string; requests?: number }>()
   const [rewriteReport, setRewriteReport] = useState<RewriteReport>()
   const [semanticReport, setSemanticReport] = useState<SemanticReport>()
   const [scriptRepairs, setScriptRepairs] = useState<ScriptRepair[]>([])
   const [scriptWaits, setScriptWaits] = useState<ScriptWait[]>([])
   const [deferredScript, setDeferredScript] = useState<ScriptDraft>()
   const [scriptCandidate, setScriptCandidate] = useState<ScriptDraft>()
-  const [preparing, setPreparing] = useState(false)
+  const [preparing, setPreparing] = useState(!!local?.scriptTask && !local.scriptTask.rewrite)
   const [guidance, setGuidance] = useState(local?.guidance)
   const [once, setOnce] = useState('')
   const [previousOnce, setPreviousOnce] = useState('')
@@ -1103,12 +1106,30 @@ function ChapterEditor({
   const [oldAnalysis, setOldAnalysis] = useState<AutomaticReading & { classifications: SourceClassification[] }>()
   const [showOldAnalysis, setShowOldAnalysis] = useState(false)
   const [readingAnalysis, setReadingAnalysis] = useState(false)
+  const showScriptResult = useCallback((taskId: string, result: {
+    rewrite_report?: RewriteReport; script_repairs?: ScriptRepair[]; script_waits?: ScriptWait[]
+    script_candidate?: ScriptDraft; script_deferred?: ScriptDraft; budget?: { search_results?: string[]; task?: { used?: { requests?: number } } }
+  }) => {
+    if (result.rewrite_report) {
+      setRewriteReport({ ...result.rewrite_report, taskId })
+    } else if (result.script_candidate || result.script_waits?.length) {
+      setScriptRepairs(result.script_repairs ?? [])
+      setScriptWaits(result.script_waits ?? [])
+      setDeferredScript(result.script_deferred)
+      setScriptCandidate(result.script_candidate)
+      setPreparing(true)
+      setPreviewScript(true)
+    } else return false
+    setScriptResult({ id: taskId, requests: result.budget?.task?.used?.requests })
+    return true
+  }, [])
   // 打开时与章节一起核实任务，避免列表尚未返回时允许保存。
   const analysis = useCancelableRelationTask({
     enabled: open, relationType: 'chapter_analysis',
     onTaskSettled: async (taskId, task) => {
       if (task?.status === 'cancelled') {
         setAnalysisId(undefined)
+        setScriptTask(previous => previous?.taskId === taskId ? undefined : previous)
         return
       }
       setReadingAnalysis(true)
@@ -1117,6 +1138,7 @@ function ChapterEditor({
           failedFallbackMessage: uiText('原文分析失败'), readErrorMessage: uiText('读取原文分析失败'),
           onFailed: reason => {
             setAnalysisId(undefined)
+            setScriptTask(previous => previous?.taskId === taskId ? undefined : previous)
             if (preparationTask.current === taskId) setPreparationError(reason)
             message.error(reason)
           },
@@ -1134,23 +1156,12 @@ function ChapterEditor({
               setAnalysisId(undefined)
               return
             }
-            if (reading.rewrite_report) {
-              const start = rewriteStart.current
-              setRewriteReport({ ...reading.rewrite_report, taskId, start: start?.taskId === taskId ? start : undefined })
+            if (showScriptResult(taskId, reading)) {
               setAnalysisId(undefined)
               return
             }
             if (reading.semantic_report) {
               setSemanticReport(reading.semantic_report)
-              setAnalysisId(undefined)
-              return
-            }
-            if (reading.script_candidate || reading.script_waits?.length) {
-              setScriptRepairs(reading.script_repairs ?? [])
-              setScriptWaits(reading.script_waits ?? [])
-              setDeferredScript(reading.script_deferred)
-              setScriptCandidate(reading.script_candidate)
-              setPreviewScript(true)
               setAnalysisId(undefined)
               return
             }
@@ -1293,8 +1304,13 @@ function ChapterEditor({
       if (!accepted || !canWrite()) return
       const { data } = accepted
       if (data) {
-        if (options.rewrite && (script ?? base?.structured_script)) {
-          rewriteStart.current = { taskId: data.task_id, draft: (script ?? base?.structured_script)!, basis: rewriteBasis }
+        if (options.scope === 'script' && !options.semantic) {
+          setScriptTask({ taskId: data.task_id, basis: rewriteBasis, rewrite: !!options.rewrite })
+          setScriptResult(undefined)
+          setRewriteReport(undefined)
+          setScriptCandidate(undefined)
+          setScriptWaits([])
+          setDeferredScript(undefined)
         }
         setOldAnalysis(undefined)
         setOutlineStart(options.scope === 'outline' ? {
@@ -1566,6 +1582,13 @@ function ChapterEditor({
       if (!data || (chapterId ? data.metadata?.chapter_id !== chapterId
         : data.metadata?.draft_id !== draftId || data.metadata?.project_id !== projectId)) throw new Error()
       const directed = taskId === sourceTask
+      if (data.operation_key === 'chapter_analysis' && (directed || local?.scriptTask?.taskId === taskId)) {
+        const rewrite = data.result?.rewrite_report || (local?.scriptTask?.taskId === taskId && local.scriptTask.rewrite)
+        if (directed) setArea(rewrite ? 'script' : 'story')
+        if (taskId === local?.analysisId && local?.scriptTask?.taskId === taskId) return
+        if (!local?.restore && data.status === 'succeeded' && data.result && showScriptResult(taskId, data.result)) return
+        if (!directed) return
+      }
       if (directed) { setUnderstanding(false); setPane('body') }
       const terminal = !isActiveTaskStatus(data.status)
       const success = data.status === 'succeeded'
@@ -1610,13 +1633,13 @@ function ChapterEditor({
         setSourceTaskError(failedIdea ? uiText('候选稿生成失败') : data.error || uiText('任务已取消'))
       }
     }
-    const ids = new Set([sourceTask, saved?.check, saved?.pendingRepair?.id ?? saved?.repair?.id, saved?.rejection?.id, saved?.simplify?.id])
+    const ids = new Set([sourceTask ?? local?.scriptTask?.taskId, saved?.check, saved?.pendingRepair?.id ?? saved?.repair?.id, saved?.rejection?.id, saved?.simplify?.id])
     for (const id of ids) if (id) void resume(id).catch(() => {
       if (live) setSourceTaskError(uiText('任务不可用或不属于当前稿，请返回章节列表'))
     })
     return () => { live = false }
   }, [open, loading, loadError, local, sourceTask, issueNumber, chapterId, draftId, projectId, uiText,
-    readRejection, trackConsistencyTaskData, trackOptimizeTaskData, trackSimplifyTaskData])
+    showScriptResult, readRejection, trackConsistencyTaskData, trackOptimizeTaskData, trackSimplifyTaskData])
 
   const trackAnalysis = analysis.setTrackedTask
   useEffect(() => {
@@ -2200,7 +2223,31 @@ function ChapterEditor({
     understanding: receipt ? reading : comparedReading,
   }
   const guidanceRows = guidance ?? (restore ?? base)?.script_guidance ?? []
-  const rewriteBasis = JSON.stringify([base?.basis_version, analysisSource, guidanceRows])
+  const rewriteBasis = JSON.stringify([base?.basis_version, analysisSource, guidanceRows, comparedDecisions,
+    identityDraft, roleDraft, relationDrafts, [...unsubmitted], script ?? adoptedScript])
+  const staleScript = !scriptTask || scriptTask.taskId !== scriptResult?.id || scriptTask.basis !== rewriteBasis
+  // 定向入口只定位一次，避免后续编辑时夺走焦点。目标删除后不按场序或同文寻找替代。
+  const locatedTask = useRef<string>()
+  useEffect(() => {
+    if (!sourceTask || scriptResult?.id !== sourceTask || locatedTask.current === sourceTask || loading || !drawerBody) return
+    const rewrite = rewriteReport?.taskId === sourceTask ? rewriteReport : undefined
+    const target = rewrite ? 'script-' + (rewrite.request.insertion?.scene_id ?? rewrite.request.targets[0]?.scene.items[0]?.id)
+      : scriptWaits.length ? 'wait-0' : 'candidate-' + scriptCandidate?.scenes[0]?.id
+    const frame = requestAnimationFrame(() => {
+      const node = document.getElementById(target)
+      locatedTask.current = sourceTask
+      if (node && drawerBody.contains(node)) node.focus()
+      else setSourceTaskError(uiText('剧本任务目标已失效，请返回章节列表'))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [sourceTask, scriptResult, loading, drawerBody, rewriteReport, scriptWaits, scriptCandidate, uiText])
+  const reviewReport = rewriteReport && { ...rewriteReport,
+    start: scriptTask?.taskId === rewriteReport.taskId && (script ?? adoptedScript)
+      ? { draft: (script ?? adoptedScript)!, basis: scriptTask.basis } : undefined }
+  const closeRewrite = (next?: RewriteReport) => {
+    setRewriteReport(next)
+    if (!next) { setScriptTask(undefined); setScriptResult(undefined) }
+  }
   const remaining = [guidance && uiText('剧本生成建议'), script && uiText('剧本'), chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
   const hasUnsavedChanges = hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
   const semantic: SemanticControl = {
@@ -2213,13 +2260,13 @@ function ChapterEditor({
   // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
   const review = useMemo(() => consistencyResult
     ? { taskId: reportId, basis: checkBasis, report: consistencyResult, decisions, intent } : undefined, [reportId, checkBasis, consistencyResult, decisions, intent])
-  const needsDraft = hasReasons || !!unverifiedSimplify || !!Object.keys(receipts.requests ?? {}).length || !!analysisSuggestion
+  const needsDraft = !!scriptTask || hasReasons || !!unverifiedSimplify || !!Object.keys(receipts.requests ?? {}).length || !!analysisSuggestion
     || !!conflict || hasUnsavedChanges || !!review || !!receipts.check || !!receipts.simplify?.pending
   useLayoutEffect(() => {
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        writeWorkDraft(draftKey, { guidance, script, scriptStart, reasons: [...unsubmitted], unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { area, idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, outlineStart: analysisId ? outlineStart : undefined, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
+        writeWorkDraft(draftKey, { scriptTask, guidance, script, scriptStart, reasons: [...unsubmitted], unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { area, idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, outlineStart: analysisId ? outlineStart : undefined, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
       } else if (stored.current) {
         removeWorkDraft(draftKey)
       }
@@ -2233,7 +2280,7 @@ function ChapterEditor({
       setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
         : uiText("未能清除浏览器暂存"))
     }
-  }, [area, guidance, script, scriptStart, leaving, uiText, unsubmitted, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, outlineStart, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [area, scriptTask, guidance, script, scriptStart, leaving, uiText, unsubmitted, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, outlineStart, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -2606,7 +2653,7 @@ function ChapterEditor({
     setOnce('')
     setPreviousOnce('')
     setRewriteReport(undefined)
-    rewriteStart.current = undefined
+    setScriptTask(undefined)
     setSemanticReport(undefined)
     setPreparing(false)
     setScriptCandidate(undefined)
@@ -2805,6 +2852,11 @@ function ChapterEditor({
                 message.success(uiText("已复制当前文字"))
               } catch { message.warning(uiText("复制失败，可选中正文手动复制")) }
             }}>{uiText("复制当前文字")}</Button>} />}
+          {scriptResult?.requests !== undefined && (area === 'script' || preparing) &&
+            <span role="status">{uiText('已用请求')} · {scriptResult.requests}</span>}
+          {area === 'script' && analysis.task && <span role="status">
+            {uiText(analysis.task.cancelRequested ? '正在核实分析停止状态' : '分析中')} {analysis.task.progress}%
+          </span>}
           {area === 'script' && analysis.task && <Button disabled={!ownership.editable || analysis.task.cancelRequested}
             onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>}
           {area !== 'script' && <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
@@ -3067,7 +3119,7 @@ function ChapterEditor({
             onConfirm={() => {
               if (!canWrite() || pending || actionsLoading || conflict || analysisBusy) return
               setScript(undefined)
-              setRewriteReport(undefined)
+              closeRewrite()
               setSaveError('')
             }}>
             <Button danger disabled={!ownership.editable || !!pending || actionsLoading || !!conflict || analysisBusy}>
@@ -3095,10 +3147,10 @@ function ChapterEditor({
           {area === 'script' && !restore && base && (script ?? adoptedScript) && <ScriptRewritePanel
             original={adoptedScript?.source_text ?? rawText} version={rawVersion}
             draft={(script ?? adoptedScript)!} guidance={guidanceRows} once={once}
-            raw={rawText} selection={selectedRaw?.span} report={rewriteReport} update={setRewriteReport}
+            raw={rawText} selection={selectedRaw?.span} report={reviewReport} update={closeRewrite}
             disabled={!ownership.editable || actionsLoading || analysisBusy || !!conflict || rawText !== base.raw_text}
             basis={rewriteBasis} locate={selectInRaw}
-            apply={next => { if (canWrite()) { setScript(next); setRewriteReport(undefined); setSaveError('') } }}
+            apply={next => { if (canWrite()) { setScript(next); closeRewrite(); setSaveError('') } }}
             submit={rewrite => void startAnalysis({ scope: 'script', rewrite })} />}
           {area === 'script' ? <ChapterScriptEditor semantic={semantic} chapter={scriptChapter} draft={script ?? adoptedScript ?? undefined}
             adopted={adoptedScript} editing={!!script || !!restore} disabled={!!restore || editingLocked || !!conflict}
@@ -3115,6 +3167,7 @@ function ChapterEditor({
           {preparing && understanding && (!!scriptCandidate || scriptWaits.length > 0) && (previewScript ?
             <section className="chapter-source-card" aria-label={uiText('剧本候选')}>
               <strong>{uiText('剧本候选')}</strong>
+              {staleScript && <p role="alert">{uiText('输入已变化，旧候选仅供对照。')}</p>}
               {scriptWaits.length > 0 && <p>{uiText('转换未完成。仅展示可独立使用的内容，核对后由你决定是否重新生成。')}</p>}
               {scriptCandidate?.conversion?.guidance?.map((row, index) =>
                 <p key={index}>{uiText('随任务提供的建议')} · {row.text} {row.spans?.map(([start, end]: number[]) => '[' + start + ',' + end + ')').join(' ')}</p>)}
@@ -3128,7 +3181,7 @@ function ChapterEditor({
                   <blockquote style={{ whiteSpace: 'pre-wrap', maxHeight: '15vh', overflowY: 'auto' }}>{excerpt}</blockquote>
                   <Button disabled={sourceSlice(rawText, { start, end }) !== excerpt}
                     onClick={() => selectInRaw({ start, end })}>{uiText('核对场界原文')}</Button>
-                  {segment && scriptCandidate?.conversion && <fieldset disabled={actionsLoading || analysisBusy || !!conflict ||
+                  {segment && scriptCandidate?.conversion && <fieldset disabled={staleScript || actionsLoading || analysisBusy || !!conflict ||
                     hasUnsavedChanges || !ownership.editable || scriptCandidate.conversion.basis_version !== base?.basis_version}>
                     <legend>{uiText('只补入此段，不重新分析或正式采用')}</legend>
                     <Button onClick={() => resumeBoundary(start, 'continue')}>{uiText('留在本场并续做')}</Button>
@@ -3159,19 +3212,23 @@ function ChapterEditor({
               {scriptCandidate && <ScriptOrigins semantic={semantic} draft={scriptCandidate} raw={rawText} waits={scriptWaits}
                 classifications={classifications} locateSource={selectInRaw} />}
               <Space wrap>
-                {deferredScript && <Button disabled={actionsLoading || analysisBusy || !!conflict || (!creating && hasUnsavedChanges) ||
+                {deferredScript && <Button disabled={staleScript || actionsLoading || analysisBusy || !!conflict || (!creating && hasUnsavedChanges) ||
                   !ownership.editable || !!base?.structured_script || deferredScript.conversion?.basis_version !== scriptVersion}
                   onClick={() => {
                     if (!canWrite()) return
                     setScript(deferredScript)
+                    setScriptTask(undefined)
+                    setScriptResult(undefined)
                     setPreparing(false)
                     setArea('script')
                   }}>{uiText('按原文保留参与者未决并应用到本机稿')}</Button>}
-                {scriptCandidate && <Button type="primary" disabled={actionsLoading || analysisBusy || !!conflict || (!creating && hasUnsavedChanges) ||
+                {scriptCandidate && <Button type="primary" disabled={staleScript || actionsLoading || analysisBusy || !!conflict || (!creating && hasUnsavedChanges) ||
                   !ownership.editable || !!base?.structured_script || scriptCandidate.conversion?.basis_version !== scriptVersion}
                   onClick={() => {
                     if (!canWrite()) return
                     setScript(scriptCandidate)
+                    setScriptTask(undefined)
+                    setScriptResult(undefined)
                     setPreparing(false)
                     setArea('script')
                   }}>{uiText('应用到本机稿')}</Button>}

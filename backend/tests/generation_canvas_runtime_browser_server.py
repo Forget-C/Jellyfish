@@ -193,6 +193,12 @@ class ControlledModel:
                         raise ValueError('Unexpected outline sources')
                 elif [row['text'] for row in payload.get('units', [])] != list(filter(None, expected.splitlines())):
                     raise ValueError('Unexpected chapter units')
+            if os.getenv('CANVAS_BROWSER_ANALYSIS_GATE'):
+                deadline = monotonic() + 40
+                while not Path(os.environ['CANVAS_BROWSER_DATABASE']).with_suffix('.ready').exists():
+                    if monotonic() >= deadline:
+                        raise TimeoutError('analysis gate')
+                    sleep(.03)
             if (fixture := os.getenv('CANVAS_BROWSER_REWRITE')) and 'rewrite' in json.loads(messages[1].content):
                 suggestion = json.loads(messages[1].content)['suggestion']
                 return AIMessage(content=json.dumps(json.loads(fixture)[suggestion]), response_metadata={'finish_reason': 'stop'})
@@ -210,12 +216,6 @@ class ControlledModel:
             if os.getenv('CANVAS_BROWSER_ANALYSIS_TIMEOUT') and len(control['analysis_calls']) == 1:
                 from httpx import ReadTimeout
                 raise ReadTimeout('controlled analysis timeout')
-            if os.getenv('CANVAS_BROWSER_ANALYSIS_GATE'):
-                deadline = monotonic() + 40
-                while not Path(os.environ['CANVAS_BROWSER_DATABASE']).with_suffix('.ready').exists():
-                    if monotonic() >= deadline:
-                        raise TimeoutError('analysis gate')
-                    sleep(.03)
             if (fixture := revised.get('CLASSIFICATIONS') or os.getenv('CANVAS_BROWSER_CLASSIFICATIONS')) and 'structure' in json.loads(messages[1].content):
                 return AIMessage(content=fixture, response_metadata={'finish_reason': 'stop'})
             if fixture := revised.get('FACTS') or os.getenv('CANVAS_BROWSER_FACTS'):

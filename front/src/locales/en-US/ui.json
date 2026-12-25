@@ -1,4 +1,6 @@
 {
+  "剧本任务目标已失效，请返回章节列表": "The script target is no longer available. Return to the chapter list.",
+  "已用请求": "Requests used",
   "本机剧本依据与当前新建稿不同": "The script basis differs from this chapter draft",
   "原文或理解已变化，剧本保留原有内容。请核对起稿依据或先创建章节。": "The source or story analysis has changed. Review the basis for your unchanged script or create the chapter first.",
   "当前剧本缺少有效依据或含空场，暂不能采用。": "The script needs a valid source and non-empty scenes before adoption.",

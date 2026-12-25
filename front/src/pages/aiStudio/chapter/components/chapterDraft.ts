@@ -20,6 +20,8 @@ export function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) =>
           typeof row?.text === 'string' && (row.scope === 'chapter'
             || (row.scope === 'selection' && Number.isInteger(row.start) && typeof row.excerpt === 'string')
             || (['scene', 'item'].includes(row.scope) && typeof row.target === 'string')))))
+      && (draft.scriptTask === undefined || (typeof draft.scriptTask?.taskId === 'string'
+        && typeof draft.scriptTask.basis === 'string' && typeof draft.scriptTask.rewrite === 'boolean'))
       && (draft.scriptStart === undefined || ['raw', 'notes', 'identities', 'classifications', 'decisions', 'reading']
         .every(key => typeof draft.scriptStart?.[key] === 'string'))
       && (draft.script === undefined || (Array.isArray(draft.script?.scenes)

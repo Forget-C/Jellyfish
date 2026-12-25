@@ -128,12 +128,17 @@ export function RewriteReview({ changed, report, draft, basis, apply, disabled, 
   }
   return <section aria-label={t('核对重做差异')}>
     <p>{t('保持现有场序、场头、场界与原稿要求。请核对人工增删和连续性，未选项保持原样。')}</p>
-    {stale && <p role="alert">{t('输入已变化，旧候选仅供对照。')}</p>}
+    {stale && <>
+      <p role="alert">{t('输入已变化，旧候选仅供对照。')}</p>
+      {request.targets.flatMap(({ scene }) => scene.items.map(item => <p key={item.id}>
+        {t('发起时的剧本')} · {scene.heading} · {item.text}
+      </p>))}
+    </>}
     {changes.map(({ target, text }) => {
       const index = initial.scenes.findIndex(scene => addition ? scene.id === addition.scene_id : scene.items.some(item => item.id === target))
       const scene = initial.scenes[index]
       const item: ScriptItem | undefined = addition ? { id: target, kind: addition.kind, text: '' } : scene?.items.find(row => row.id === target)
-      if (!item || !scene) return null
+      if (!item || !scene) return <p key={target}>{t('剧本任务目标已失效，请返回章节列表')} · {t('候选')} · {text}</p>
       const position = addition ? scene.items.findIndex(row => row.id === addition.after) + 2 : scene.items.indexOf(item) + 1
       const before = item.upstream?.links ?? links.filter(link => link.target === target)
       const after = request.sources?.filter(link => link.target === target) ?? before
@@ -160,11 +165,11 @@ export function RewriteReview({ changed, report, draft, basis, apply, disabled, 
               else { confirm(confirmed.filter(key => key !== target)); choose(target, 'keep') }
             }} />{t('已核对删减，允许选择此候选')}
         </label>}
-        <TextComparison compact title={t('正文')} beforeLabel={t('发起时的剧本')}
+        <TextComparison compact title={t('正文')} beforeLabel={t(stale ? '当前剧本' : '发起时的剧本')}
           afterLabel={t('候选')} state={{ before: item.text, after: text }} />
-        <TextComparison compact title={t('参与者')} beforeLabel={t('发起时的剧本')} afterLabel={t('候选')}
+        <TextComparison compact title={t('参与者')} beforeLabel={t(stale ? '当前剧本' : '发起时的剧本')} afterLabel={t('候选')}
           state={{ before: describe(scene, item), after: next ? describe(scene, next) : t('待核对') }} />
-        <TextComparison compact title={t('来源性质')} beforeLabel={t('发起时的剧本')} afterLabel={t('候选')}
+        <TextComparison compact title={t('来源性质')} beforeLabel={t(stale ? '当前剧本' : '发起时的剧本')} afterLabel={t('候选')}
           state={{ before: addition ? '' : origin, after: t(request.selection ? '从原文重新转换' : '按现稿调整') }} />
         {[before, after].map((rows, side) => <div key={side}>
           {t(side ? '候选出处' : '发起时的出处')} · {!rows.length && t('无原文映射')}
