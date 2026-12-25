@@ -189,6 +189,33 @@ async def read_use(db, chapter, use, index, purpose, person):
     return project_event(state, index, purpose, person).model_copy(update={'revision': revision})
 
 
+def _event_source(fact, event):
+    """按原处分别返回叙述及发言。事件发生不能证明讲述内容属实。"""
+    source = fact.model_dump(exclude_none=True)
+
+    def quote(row, *fields):
+        values = FactSource(**row).model_dump()
+        values.update({key: row[key] for key in fields if row.get(key) is not None})
+        return values
+
+    accounts = [quote(row, 'viewpoint', 'told_at') for row in event.get('accounts', [])
+                if not row.get('needs_review')]
+    if accounts:
+        source['accounts'] = accounts
+    for subject, fields in (
+            ('statement', ('scope', 'channel', 'stance', 'intent')),
+            ('reception', ('channel',)),
+            ('cognition', ('scope', 'stance', 'truth', 'when'))):
+        row = event.get(subject)
+        if not row or row.get('needs_review'):
+            continue
+        source[subject] = quote(row, *fields)
+        for key in ('basis', 'understanding', 'intent_basis'):
+            if row.get(key):
+                source[subject][key] = quote(row[key])
+    return source
+
+
 async def search_saved(db, project_id, query, *, lock=False):
     """限定章序及本章可读原词，只给候选位置。直达时也须匹配同一线索。"""
     if query.full_text:
@@ -218,7 +245,7 @@ async def search_saved(db, project_id, query, *, lock=False):
             row = dict(chapter_id=chapter.id, chapter_index=chapter.index, event=index + 1,
                        revision=revision, action=fact.action)
             if query.event:
-                return dict(status='完整', **row, source=fact.model_dump(exclude_none=True))
+                return dict(status='完整', **row, source=_event_source(fact, state['events'][index]))
             if len(items) == (query.page_size or 10):
                 return dict(status='仍有剩余', items=items)
             items.append(row)
