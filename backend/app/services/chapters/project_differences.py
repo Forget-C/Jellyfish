@@ -36,7 +36,7 @@ class SuggestionChoice(BaseModel):
     """只能处理刚核对过的具体建议。"""
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     token: str = Field(pattern='^[0-9a-f]{64}$')
-    action: Literal['采用关系', '采用称谓', '仅保留本章', '暂缓', '拒绝本次', '明确排除', '修订决定']
+    action: Literal['采用属性', '采用关系', '采用称谓', '仅保留本章', '暂缓', '拒绝本次', '明确排除', '修订决定']
     reason: str = Field(min_length=1, max_length=255)
     additional: list[AdditionalSource] = Field(default_factory=list, max_length=31)
     grouping: Literal['各章独立支持', '各章须合读'] | None = None
@@ -220,7 +220,7 @@ async def project_suggestions(db, project_id):
     items = []
     for chapter in chapters:
         if await allows_chapter(db, chapter, "read"):
-            items.extend(row for row in await differences(db, chapter) if row.kind != '一致' or row.decision in ('采用称谓', '采用关系'))
+            items.extend(row for row in await differences(db, chapter) if row.kind != '一致' or row.decision in ('采用称谓', '采用关系', '采用属性'))
     return items
 
 
@@ -279,10 +279,12 @@ async def decide(db, chapter, choice):
     item = next((row for row in items if row.token == choice.token and row.kind != '一致'), None)
     if not item:
         raise HTTPException(409, '建议已变化，请重新核对')
-    if (choice.action == '修订决定') != (item.decision == '明确排除') or item.decision in ('拒绝本次', '仅保留本章', '采用称谓', '采用关系'):
+    if (choice.action == '修订决定') != (item.decision == '明确排除') or item.decision in ('拒绝本次', '仅保留本章', '采用称谓', '采用关系', '采用属性'):
         raise HTTPException(409, '此项已处理，请先核对已有决定')
     if bool(choice.grouping) != bool(choice.additional) or choice.additional and choice.action != '采用称谓':
         raise HTTPException(422, '请选择要一并采用的称谓和依据组')
+    if choice.action == '采用属性':
+        await _adopt_attribute(db, chapter, item)
     if choice.action == '采用关系':
         await project_relations.adopt(db, item, await _source_position(db, chapter, item))
     if choice.action == '采用称谓':
@@ -373,3 +375,26 @@ async def add_chapter_groups(db, item, fact_id, sources, joint_decision=None):
         db.add(StoryEvidence(project_id=item.project_id, subject_id=item.target, kind='identity',
                              request_id=str(uuid4()), fact_id=fact_id, receipt=evidence.model_dump(mode='json')))
     await db.flush()
+
+
+async def _adopt_attribute(db, chapter, item):
+    """只填空或按声明追加一个独立值。单值分歧和否定记录必须先核对。"""
+    graph = ProjectStoryGraph(db, chapter.project_id)
+    if item.kind not in ('新增', '补充') or item.field in ('relation', 'aliases', 'identity'):
+        raise HTTPException(409, '仅可补充没有冲突的具体属性')
+    person, = (await graph.details(StoryDetails(ids=(item.target,)))).items
+    field = attributes(person.attributes['kind']).get(item.field)
+    previous = person.attributes.get(item.field)
+    if not field or field.required or not field.accepts(item.value):
+        raise HTTPException(409, '属性不适用，请核对项目资料')
+    if previous and (not field.multiple or item.value in previous):
+        raise HTTPException(409, '属性已有值或不适用，请核对项目资料')
+    value = [*(previous or []), item.value] if field.multiple else item.value
+    statements = dict(person.statements)
+    if item.field in statements:
+        statements[item.field] = [*statements[item.field], 'affirmed']
+    source = await _source_position(db, chapter, item)
+    change = StoryWrite(request_id=source.request_id, identity_id=person.id, expected_revision=person.revision,
+                        attributes={**person.attributes, item.field: value}, statements=statements,
+                        alias_conditions=alias_conditions(person))
+    await graph.submit(change, chapter_source=source)

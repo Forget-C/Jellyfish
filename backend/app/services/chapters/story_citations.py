@@ -7,6 +7,7 @@ from sqlalchemy import select
 from app.models.story_relations import StoryRelationDecision
 from app.models.story_evidence import StoryChapterSource
 from app.models.studio_projects import Chapter, ChapterHistory
+from app.schemas.studio.story_identities import StoryDetails
 from app.schemas.studio.story_evidence import ChapterCitation, SourceWrite
 from app.services.chapters.explanations import storyboard_explanations
 from app.services.chapters.revision import locate_quote, sentence_context
@@ -57,7 +58,7 @@ def _relation(state, owner, start, end):
     return None
 
 
-def _meaning(content, owner, start, end, relation):
+def _meaning(content, owner, start, end, relation, fact):
     """只核对本句涉及的解释、所指和限定，不把位置或其他称谓变化当成反证。"""
     text = content['raw_text']
     state = content.get('understanding') or {}
@@ -70,7 +71,13 @@ def _meaning(content, owner, start, end, relation):
     if relation:
         basis = _relation(state, owner, start, end)
     elif anchor and anchor['excerpt'] == text[start:end]:
-        basis = ('称谓', anchor.get('conditions'))
+        if fact and fact.field not in ('identity', 'aliases'):
+            value = person['name'] if fact.field == 'display_name' else (person.get('attributes') or {}).get(fact.field)
+            if fact.value not in (value if isinstance(value, list) else [value]):
+                return None
+            basis = (fact.field, fact.value)
+        else:
+            basis = ('称谓', anchor.get('conditions'))
     else:
         return None
     if not basis:
@@ -117,6 +124,7 @@ async def maintain_sources(db, record, project_id):
     if not await allows_story(db, project_id, 'read'):
         raise HTTPException(409, '无法核实项目出处，未保存章节')
     text = record.content['raw_text']
+    facts = {}
     for source in sources:
         prior = await db.get(ChapterHistory, source.history_id)
         if not prior or prior.chapter_id != record.chapter_id or not (target := _target(prior.content, source.owner)):
@@ -126,9 +134,13 @@ async def maintain_sources(db, record, project_id):
         expected = sentence_context(before, source.start, source.end)
         start = source.start if text == before else locate_quote(text, quote, expected, sentence_context)
         relation = await db.get(StoryRelationDecision, (project_id, source.request_id))
-        original = _meaning(prior.content, source.owner, source.start, source.end, relation)
+        if not relation and target not in facts:
+            person, = (await graph.details(StoryDetails(ids=(target,)))).items
+            facts[target] = {f.id: f for f in person.facts}
+        fact = facts.get(target, {}).get(source.fact_id)
+        original = _meaning(prior.content, source.owner, source.start, source.end, relation, fact)
         if (start is not None and original and target == _target(record.content, source.owner)
-                and _meaning(record.content, source.owner, start, start + len(quote), relation) == original):
+                and _meaning(record.content, source.owner, start, start + len(quote), relation, fact) == original):
             source.start, source.end = start, start + len(quote)
             source.history_id = record.id
         else:

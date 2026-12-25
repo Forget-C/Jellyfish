@@ -6,9 +6,10 @@ import { useUiText } from '../../../../uiText'
 import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
 import catalog from '../../storyFields.json'
 
-const resolved = (item: ProjectDifference) => ['拒绝本次', '明确排除', '仅保留本章', '采用关系', '采用称谓'].includes(item.decision ?? '')
+const resolved = (item: ProjectDifference) => ['拒绝本次', '明确排除', '仅保留本章', '采用关系', '采用称谓', '采用属性'].includes(item.decision ?? '')
 const changed = (item: ProjectDifference) => !resolved(item) && !['一致', '追加出处'].includes(item.kind)
 const consequences = {
+  采用属性: '只补充所选属性，保留其他值和正式章稿出处',
   采用关系: '确认该关系长期或跨章适用，将按所示方向和范围加入项目。临时作用请仅保留本章',
   采用称谓: '将本条称谓和适用条件加入项目，保留正式章稿出处。失去支持时暂停采用',
   仅保留本章: '同一依据不再建议、写入项目或追加出处。允许按权限查证正式章内判断',
@@ -18,9 +19,10 @@ const consequences = {
   修订决定: '撤销项目排除，按各章当前依据和原有决定重新核对',
 }
 function actions(item: ProjectDifference): SuggestionChoice['action'][] {
-  if (item.kind === '一致' || (item.decision === '采用称谓' || item.decision === '采用关系') || item.decision === '拒绝本次' || item.decision === '仅保留本章') return []
+  if (item.kind === '一致' || (item.decision === '采用称谓' || item.decision === '采用关系' || item.decision === '采用属性') || item.decision === '拒绝本次' || item.decision === '仅保留本章') return []
   if (item.decision === '明确排除') return ['修订决定']
   const options: SuggestionChoice['action'][] = ['仅保留本章', '暂缓', '拒绝本次', '明确排除']
+  if (['新增', '补充'].includes(item.kind) && item.field in catalog.fields && item.field !== 'category') options.unshift('采用属性')
   if (item.kind === '新增' && item.field === 'relation') options.unshift('采用关系')
   if (item.kind === '补充' && item.field === 'aliases' && item.value === item.excerpt) options.unshift('采用称谓')
   return options
@@ -87,7 +89,7 @@ export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDiff
     <p>{t('项目依据')} · {item.support?.join('、') || t('暂无')}</p>
     <p>{t('反证')} · {item.against?.join('、') || t('暂无')}</p>
     <p>{t('影响')} · {t(item.impact)}</p>
-    {item.decision && <p>{t((item.decision === '采用称谓' || item.decision === '采用关系') ? '已正式更新' : item.decision)} · {item.decision_reason} · {t(item.decision === '明确排除' ? '整个项目' : item.decision === '仅保留本章' ? '本章同一依据' : '本章本轮')}</p>}
+    {item.decision && <p>{t((item.decision === '采用称谓' || item.decision === '采用关系' || item.decision === '采用属性') ? '已正式更新' : item.decision)} · {item.decision_reason} · {t(item.decision === '明确排除' ? '整个项目' : item.decision === '仅保留本章' ? '本章同一依据' : '本章本轮')}</p>}
     <Space wrap>{actions(item).map(action => <Button key={action} onClick={() => {
       choose({ item, action }); setReason(''); setError(false)
     }}>{t(action)}</Button>)}</Space>

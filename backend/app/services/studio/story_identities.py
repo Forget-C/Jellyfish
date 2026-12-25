@@ -211,7 +211,7 @@ class ProjectStoryGraph(_ProjectReader):
         if chapter_source is not None:
             # 每条章源只对应本次新增的一个原子事实，原确认不提供额外独立支持。
             new = [fact for fact in receipt.facts if fact.decision_id == decision_id]
-            if len(new) != 1 or new[0].field != "aliases":
+            if len(new) != 1 or new[0].field == "identity" or attributes(change.attributes["kind"])[new[0].field].required:
                 raise HTTPException(409, "称谓或原有设定已变化，请重新核对")
             new[0].origin = "chapter"
             chapter_source.fact_id = new[0].id
