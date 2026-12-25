@@ -40,6 +40,7 @@ type Option = {
   effective: boolean
   confirmed: boolean
   retained: boolean
+  owner?: string
   project_ids?: string[]
   project_role_id?: string
   role_decision?: string
@@ -193,6 +194,7 @@ export function ChapterConfirmations({ projectId, disabled, draft, stage, previe
               <p>{t('项目更新')} · {t(row.retained ? '仅保留本章' : row.project_ids.length ? '尚未提交更新' : '未关联')}</p>
               {projectId && <ProjectIdentityLink projectId={projectId} target={row.project_ids[0]}
                 disabled={disabled || busy || !!draft || !!selected.length || !!decisions.length}
+                hasRoles={rows.some(item => item.kind === 'role' && item.owner === row.owner)}
                 stage={row.kind === 'role' ? { id: row.project_role_id, decision: row.role_decision } : undefined}
                 confirm={(person, roleId) => link(row.key, person, roleId)} />}
             </>}

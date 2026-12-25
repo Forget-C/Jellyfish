@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { assignActor } from './lookConfirmations.mjs'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
@@ -140,9 +141,29 @@ try {
   assert.ok(!(await send(late.path)).understanding.project_matches[0].role_matches)
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
+  const create = (kind, name) => send(studio + '/entities/' + kind, {
+    id: crypto.randomUUID(), name, project_id,
+  })
+  const actor = await create('actor', '林凯')
+  const portrait = { name: 'cast.png', mimeType: 'image/png', buffer: await project.screenshot() }
+  const upload = await page.request.post(studio + '/files/upload', { multipart: { file: portrait } })
+  assert.ok(upload.ok(), await upload.text())
+  const file_id = (await upload.json()).data.id
+  const photo = await send(studio + '/entities/actor/' + actor.id + '/images', { file_id, view_angle: 'FRONT' })
+  for (const name of ['青年林渡', '老年林渡']) {
+    const character = await create('character', name)
+    const url = studio + '/entities/character/' + character.id
+    await assignActor(send, url, actor.id)
+    await send(url, { expected_references: [], references: [{ role: 'identity', source_kind: 'actor',
+      source_id: actor.id, source_image_id: photo.id, file_id, view_angle: 'FRONT' }] }, 'PATCH')
+    assert.equal((await send(url)).default_actor_id, actor.id)
+  }
   const reopened = await viewRole()
   await reopened.getByText(/已关联故事角色.*青年.*短发/).waitFor()
   assert.equal(await reopened.getByText(/白须/).count(), 0)
+  const identity = await open(late.title, late.name)
+  await identity.getByRole('button', { name: '查看关联身份' }).click()
+  await identity.getByText('请分别查看本章故事角色').waitFor()
   const link = (await send(late.path)).understanding.project_matches[0].role_matches[0]
   assert.deepEqual([link.project_role_id, link.excerpt, link.scope], [young.roles[0].id, late.name, '初遇'])
   await assert.rejects(match(both.roles[1].id), /422/)
