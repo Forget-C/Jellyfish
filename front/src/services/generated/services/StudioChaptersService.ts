@@ -9,6 +9,7 @@ import type { ApiResponse_ChapterCanvasBasis_ } from '../models/ApiResponse_Chap
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
 import type { ApiResponse_ChapterRecord_ } from '../models/ApiResponse_ChapterRecord_';
 import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_CrossSceneOverview_';
+import type { ApiResponse_dict_ } from '../models/ApiResponse_dict_';
 import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAccess_';
@@ -242,6 +243,33 @@ export class StudioChaptersService {
             url: '/api/v1/studio/chapters/{chapter_id}/project-differences',
             path: {
                 'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter Outline Changes
+     * 从项目大纲追查最新正式保存的事件与变化依据。
+     * @returns ApiResponse_dict_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterOutlineChanges({
+        chapterId,
+        projectId,
+    }: {
+        chapterId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_dict_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/outline-changes',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'project_id': projectId,
             },
             errors: {
                 422: `Validation Error`,
