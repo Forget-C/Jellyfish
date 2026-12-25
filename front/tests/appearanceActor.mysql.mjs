@@ -164,6 +164,73 @@ try {
   assert.equal(totals.media_calls.length, 3)
   assert.deepEqual(totals.media_calls[2].body.images, [{ image_url: 'data:image/png;base64,' + purple.buffer.toString('base64') }])
   console.log({ libraryTask, project: project.id, task_id, output, actor: result.metadata.appearance_candidate.actor, prompt, path, count: totals.media_calls.length })
+  // J。暂停领取后才更改演员和角色，再从历史预览两次单张新任务。
+  await send(controls, { pause_worker: true })
+  await open('江涛')
+  await button('取用演员特征').click()
+  await field('角色表现要求').fill('十八岁')
+  await field('本次建议').fill('带一颗痣')
+  const frozen = await field('最终提示词').inputValue()
+  const [queued] = await submit()
+  assert.equal(queued.status(), 201)
+  const source = (await queued.json()).data
+  const taskRead = id => send(api + '/api/v1/film/tasks/' + id + '/result')
+  const original = await taskRead(source.task_id)
+  assert.equal(original.status, 'queued')
+  await page.goto(origin)
+  await send(profile, { hair: '银发', expected_settings: { hair: '黑发' } }, 'PATCH')
+  await send(records[2], { description: '二十岁', expected_settings: { description: '身份保密' } }, 'PATCH')
+  await send(images + '/' + alternative.id, {
+    is_primary: true, is_view_default: true,
+    expected_choice: { file_id: blue.id, view_angle: 'FRONT', primary: front.id, view_default: front.id },
+  }, 'PATCH')
+  const edited = await reread()
+  assert.equal((await send(controls)).media_calls.length, 3)
+  await send(controls, { pause_worker: false })
+  const wait = async id => {
+    for (let i = 0; i < 120 && (await taskRead(id)).status !== 'succeeded'; i++) await page.waitForTimeout(150)
+    const task = await taskRead(id)
+    assert.equal(task.status, 'succeeded')
+    assert.equal(task.initiator_user_id, original.initiator_user_id)
+    assert.equal(task.metadata.appearance_candidate.creation_id, source.creation_id)
+    assert.equal(task.metadata.appearance_candidate.project_id, project.id)
+    assert.equal(task.outputs[0].delivery_status, 'skipped')
+    return task
+  }
+  const resumed = await wait(source.task_id)
+  assert.equal(resumed.metadata.appearance_candidate.execution_prompt, frozen)
+  await button('任务中心').click()
+  await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
+  await page.getByRole('row').filter({ hasText: '外貌候选' }).filter({ hasText: '潮汐' }).first().getByRole('button', { name: '查看结果' }).click()
+  await dialog.getByText(frozen, {exact:true}).waitFor({timeout:5000})
+  const preview = page.getByRole('dialog', { name: '新任务预览' })
+  const regenerate = async (label, text, file) => {
+    await dialog.getByRole('button', {name:label}).click()
+    await preview.getByText(text, {exact:true}).waitFor({timeout:5000})
+    assert.ok((await preview.getByRole('img', {name:'参考图 1'}).getAttribute('src')).includes(file.id))
+    const [reply] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/appearance-candidates') && r.request().method() === 'POST'),
+      preview.getByRole('button', {name:'确认生成新任务'}).click(),
+    ])
+    assert.equal(reply.status(), 201, await reply.text())
+    const id = (await reply.json()).data.task_id
+    return wait(id)
+  }
+  const classic = await regenerate('按原参数再生', frozen, red)
+  const updated = frozen.replace('黑发', '银发').replace('本次建议：带一颗痣\n', '')
+  const current = await regenerate('按最新资料再生', updated, blue)
+  assert.equal(new Set([resumed,classic,current].map(task => task.task_id)).size, 3)
+  assert.deepEqual(await taskRead(source.task_id), resumed)
+  assert.deepEqual(await reread(), edited)
+  const end = await send(controls)
+  assert.equal(end.media_calls.length, 6)
+  assert.deepEqual(end.calls, [])
+  const [prior, repeat, latest] = end.media_calls.slice(3).map(row => row.body)
+  assert.equal(prior.prompt, frozen)
+  assert.deepEqual(prior.images, [{ image_url: 'data:image/png;base64,' + red.buffer.toString('base64') }])
+  assert.deepEqual(repeat, prior)
+  assert.deepEqual(latest, {...prior, prompt:updated, images:[{image_url:'data:image/png;base64,' + blue.buffer.toString('base64')}]})
+  console.log({resumed:resumed.task_id, classic:classic.task_id, current:current.task_id, images:end.media_calls.length})
 } finally {
   await cleanup()
 }

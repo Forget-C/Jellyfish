@@ -1,3 +1,4 @@
+import { CandidateRegeneration } from '../assets/components/CandidateRegeneration'
 import { CandidateProgress } from './CandidateProgress'
 import { PortraitChanges } from '../assets/components/PortraitChanges'
 import { portraitViewNames } from '../assets/components/CandidateViews'
@@ -165,6 +166,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
       </Descriptions> : null}
       <PortraitChanges changes={candidate?.portrait_changes} />
       {candidate?.references && <CandidateReferences value={candidate.references} />}
+      {candidate?.direction && result.status === 'succeeded' && <CandidateRegeneration key={result.task_id} taskId={result.task_id} />}
       {result.error ? <Alert className="mb-4" type="error" showIcon message={result.error} /> : null}
       {result.partial_result ? <section>
         <Typography.Title level={5}>{uiText("未完成正文")}</Typography.Title>

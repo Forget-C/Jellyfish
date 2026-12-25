@@ -452,6 +452,7 @@ class TaskQueries:
             basis = (await self.db.execute(select(
                 Task.provider_task_id, Task.remote_status,
                 Task.input_snapshot["portrait_basis"].label("portrait_basis"),
+                Task.input_snapshot["model_id"].as_string().label("model_id"),
                 Task.input_snapshot["candidate_actor"].label("candidate_actor"),
                 Task.input_snapshot["candidate_view"].label("candidate_view"),
                 Task.input_snapshot["candidate_purposes"].label("purposes"),
@@ -472,6 +473,7 @@ class TaskQueries:
                 source = sources.get(row.source_id)
                 available = source and source.project_id == row.project_id and source.created_at <= row.created_at
                 view = dict(row.candidate_view or {})
+                direction = view.pop("direction", None)
                 edit_source = view.pop("edit_source", None)
                 creation = view.pop("creation_id", None)
                 view.pop("submitted_ns", None)
@@ -494,6 +496,7 @@ class TaskQueries:
                 results[row.id].metadata = {"appearance_candidate": {
                     **({"external_status": external} if external else {}),
                     **portrait,
+                    **({"direction": direction, "model_id": row.model_id} if direction else {}),
                     **({"edit_source": edit_source} if edit_source else {}),
                     **({"creation_id": creation, "batch_id": view["batch_id"]} if creation else {}),
                     **({"actor": row.candidate_actor} if row.candidate_actor else {}),

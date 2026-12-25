@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.contracts.generation import (
-    CandidateActor, CandidateEditSource, CandidateView, PortraitEditSource, GenerationCommand, GenerationDelivery, GenerationModality, GenerationOperation, GenerationSubmitRequest,
+    CandidateActor, CandidateDirection, CandidateEditSource, CandidateView, PortraitEditSource, GenerationCommand, GenerationDelivery, GenerationModality, GenerationOperation, GenerationSubmitRequest,
     GenerationTarget, GenerationTargetKind, ImageGenerationOperationInput,
 )
 from app.core.contracts.media import ImageMediaInput, MediaReference
@@ -203,9 +203,11 @@ async def submit_appearance_candidate(
     batch_id = uuid4().hex
     submitted_ns = time_ns()
     submitter = GenerationSubmitter(entity_gate=GenerationEntityGate())
+    direction = CandidateDirection.model_validate(body, from_attributes=True)
     accepted = []
     for position, angle in enumerate(angles, 1):
-        view = CandidateView(creation_id=creation_id, edit_source=body.edit_source, submitted_ns=submitted_ns, batch_id=batch_id,
+        view = CandidateView(creation_id=creation_id, direction=direction, edit_source=body.edit_source,
+                             submitted_ns=submitted_ns, batch_id=batch_id,
                              position=position, total=total, angle=angle)
         command = _view_command(body, target, options.model_id, view, actor)
         accepted.append(await submitter.submit_async(db, command))

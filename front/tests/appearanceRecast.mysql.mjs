@@ -129,6 +129,86 @@ try {
   await dialog.getByText(/主图已变化/).waitFor({timeout: 4000})
   assert.equal((await send(controls)).media_calls.length, 1)
   assert.deepEqual((await send(controls)).calls, [])
+  // 样本 J 从原任务核对，明确提交前不得发送。
+  await page.setViewportSize({ width: 375, height: 768 })
+  await dialog.getByRole('button', { name: '按原参数再生' }).click({ timeout: 4000 })
+  const preview = page.getByRole('dialog', { name: '新任务预览' })
+  await preview.getByText(prompt, { exact: true }).waitFor({ timeout: 4000 })
+  assert.equal((await send(controls)).media_calls.length, 1)
+  const repeat = name => dialog.getByRole('button', { name, exact: true }).click({ timeout: 4000 })
+  const confirm = async status => {
+    const receipt = page.waitForResponse(r => r.url().includes('/actor-portraits/') && r.request().method() === 'POST')
+    await preview.getByRole('button', { name: '确认生成新任务' }).click()
+    const submission = await receipt
+    assert.equal(submission.status(), status, await submission.text())
+    if (status !== 201) return
+    const id = (await submission.json()).data.task_id
+    await dialog.getByText('已提交新任务 · ' + id).waitFor({timeout: 4000})
+    const get = () => send(api + '/api/v1/film/tasks/' + id + '/result')
+    for (let i = 0; i < 100 && (await get()).status !== 'succeeded'; i++) await page.waitForTimeout(150)
+    const task = await get()
+    assert.equal(task.status, 'succeeded')
+    assert.equal(task.initiator_user_id, result.initiator_user_id)
+    assert.equal(task.metadata.appearance_candidate.project_id, project.id)
+    assert.equal(task.metadata.appearance_candidate.portrait_actor_id, actor.id)
+    assert.equal(task.outputs[0].delivery_status, 'published')
+    return task
+  }
+  await send(controls, { subject: ['default', 'admin'], denied_actions: ['update'] })
+  await confirm(403)
+  await send(controls, { subject: ['default', 'admin'] })
+  await preview.getByRole('button', { name: /取\s*消/ }).click()
+  const capability = async supported => {
+    const response = await page.request.patch(api + '/api/v1/llm/models/story-image-model', {
+      data: { capability_profile: { image_modes: { edit: { supported } } } },
+    })
+    assert.ok(response.ok(), await response.text())
+  }
+  await capability(false)
+  await repeat('按原参数再生')
+  await preview.getByText(/当前模型不支持/).waitFor({timeout: 4000})
+  assert.ok(await preview.getByRole('button', {name:'确认生成新任务'}).isDisabled())
+  await preview.getByRole('button', {name:/取\s*消/}).click()
+  await capability(true)
+  await send(controls, { unavailable_media_key: 'files/' + red.id + '.png' })
+  for (const action of ['按原参数再生', '按最新资料再生']) {
+    await repeat(action)
+    await dialog.getByText(/失效图片请回到/).waitFor({timeout: 4000})
+    assert.equal(await preview.count(), 0)
+  }
+  assert.equal((await send(controls)).media_calls.length, 1)
+  await send(controls, { unavailable_media_key: null })
+  await repeat('按原参数再生')
+  await preview.getByText(prompt, {exact:true}).waitFor({timeout:4000})
+  assert.ok((await preview.getByRole('img', {name:'参考图 1'}).getAttribute('src')).includes(red.id))
+  const original = await confirm(201)
+  await repeat('按最新资料再生')
+  await preview.getByRole('button', { name: '二十岁' }).click({timeout: 4000})
+  const latestPrompt = prompt.replace('黑发','银发').replace('十八岁', '二十岁')
+  await preview.getByText(latestPrompt, {exact:true}).waitFor({timeout:4000})
+  assert.ok((await preview.getByRole('img', {name:'参考图 1'}).getAttribute('src')).includes(blue.id))
+  assert.equal((await send(controls)).media_calls.length, 2)
+  assert.ok(await preview.evaluate(node => node.scrollWidth <= node.clientWidth))
+  assert.equal(await dialog.getByRole('button', { name: '确认生成新任务' }).count(), 0)
+  const latest = await confirm(201)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  assert.equal(new Set([task_id, original.task_id, latest.task_id]).size, 3)
+  const {media_calls: requests, calls} = await send(controls)
+  assert.deepEqual(calls, [])
+  assert.equal(requests.length, 3)
+  assert.deepEqual(requests[1].body, request.body)
+  assert.deepEqual(requests[2].body, {...request.body, prompt:latestPrompt, images:[{image_url:'data:image/png;base64,' + blue.buffer.toString('base64')}]})
+  const restored = await read()
+  assert.deepEqual(restored.outputs, result.outputs)
+  assert.deepEqual(restored.metadata, result.metadata)
+  const [current, updated, character, unmodified] = await reread()
+  assert.deepEqual(character, casting)
+  assert.deepEqual(unmodified, newcomer)
+  assert.equal(current.hair, after.hair)
+  const added = [original, latest].map(task => task.outputs[0].file_id)
+  assert.deepEqual(updated.items.filter(row => !added.includes(row.file_id)), album.items)
+  assert.equal(updated.items.length, album.items.length + 2)
+  console.log({original: original.task_id, latest: latest.task_id, added, latestPrompt})
   // 已发送后原演员仍有效，但局改指定的原成员已移至另一视角。
   await open(other.name)
   await button('局部修改档案照 ' + second.id).click()
@@ -140,8 +220,8 @@ try {
   ])
   assert.equal(edit.status(), 201)
   const editTask = (await edit.json()).data.task_id
-  for (let i = 0; i < 100 && (await send(controls)).media_calls.length < 2; i++) await page.waitForTimeout(100)
-  const editRequest = (await send(controls)).media_calls[1]
+  for (let i = 0; i < 100 && (await send(controls)).media_calls.length < 4; i++) await page.waitForTimeout(100)
+  const editRequest = (await send(controls)).media_calls[3]
   assert.equal(editRequest.body.prompt, '去掉耳饰')
   assert.deepEqual(editRequest.body.images, [{ image_url: 'data:image/png;base64,' + green.buffer.toString('base64') }])
   await change(shared + '/' + second.id, {
@@ -154,7 +234,7 @@ try {
   assert.equal(stale.outputs[0].delivery_status, 'conflicted')
   assert.deepEqual(await send(shared), reclassified)
   assert.equal((await send(studio + '/files/' + stale.outputs[0].file_id)).usage_count, 0)
-  assert.equal((await send(controls)).media_calls.length, 2)
+  assert.equal((await send(controls)).media_calls.length, 4)
   assert.deepEqual((await send(controls)).calls, [])
   console.log({editTask, stale: stale.outputs[0]})
 } finally { await cleanup() }

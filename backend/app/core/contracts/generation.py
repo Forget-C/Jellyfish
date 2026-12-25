@@ -149,10 +149,21 @@ class PortraitEditSource(BaseModel, extra="forbid"):
     view_angle: PortraitAngle
 
 
+class CandidateDirection(BaseModel):
+    """只保留本次确认的分项文字，主动再生时不反解提示词。"""
+
+    actor_features: str
+    performance: str
+    style: str
+    portrait_template: str
+    suggestion: str
+
+
 class CandidateView(BaseModel):
     """一项明确请求的视角，按用户提交顺序定位，与供应商返回先后无关。"""
 
     creation_id: str
+    direction: CandidateDirection | None = None
     edit_source: CandidateEditSource | PortraitEditSource | None = None
     submitted_ns: int
     batch_id: str
