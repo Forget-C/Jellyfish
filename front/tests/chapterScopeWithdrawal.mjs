@@ -47,7 +47,25 @@ export async function checkEmployment({ page, origin, send, studio, chapter, raw
     assert.deepEqual(await direct(), [])
     return
   }
-  await send(chapter, { raw_text: raw.replace('\n' + end, '') }, 'PATCH')
+  const change = { raw_text: raw.replace('\n' + end, '') }
+  if (process.argv.includes('--source-race')) {
+    const { overlap } = await import('./chapterSourceRace.mjs')
+    const url = base + '/story-evidence/relation/' + term.id
+    const until = (await send(url)).items.find(row => row.field === 'end_year')
+    const expected_basis_version = (await send(chapter)).basis_version
+    await overlap(chapter, { ...change, expected_basis_version }, 'PATCH', () => send(url + '/source', {
+      request_id: crypto.randomUUID(), expected_count: 0, withdrawn: true,
+      fact_id: until.id, source: until.groups[0].sources[0],
+    }), 200)
+    const fresh = await fetch(url)
+    assert.ok(fresh.ok)
+    const row = (await fresh.json()).data.items.find(item => item.id === until.id)
+    assert.equal(row.withdrawn.length, 1)
+    assert.equal(row.pending, true)
+    assert.equal((await send(chapter)).raw_text, change.raw_text)
+  } else {
+    await send(chapter, change, 'PATCH')
+  }
   const after = await direct()
   assert.deepEqual(after.map(edge => edge.id), before.filter(edge => edge.id !== term.id).map(edge => edge.id))
   const read = id => send(base + '/story-evidence/relation/' + id)

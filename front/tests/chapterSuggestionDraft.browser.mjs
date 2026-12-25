@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const sourceRace = process.argv.includes('--source-race')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-suggestion-draft-', port: 35829, apiPort: 38829,
+  prefix: 'chapter-suggestion-draft-', port: sourceRace ? 36053 : 35829, apiPort: sourceRace ? 39053 : 38829,
   env: { CANVAS_TEST_CONTEXT: '1', CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
@@ -154,8 +155,19 @@ try {
   assert.ok(await check('建议更新 林工').isChecked())
   await button('预览选中更新').click()
   await previewDialog.getByRole('textbox').fill('本章称呼有原文依据')
-  if (process.argv.includes('--conflict')) {
-    await send(submit, { token: (await send(inbox))[0].token, action: '暂缓', reason: '另一入口重新暂缓' })
+  if (sourceRace || process.argv.includes('--conflict')) {
+    const defer = { token: (await send(inbox))[0].token, action: '暂缓', reason: '另一入口重新暂缓' }
+    if (sourceRace) {
+      const { overlap } = await import('./chapterSourceRace.mjs')
+      const peer = storyboardRequests(await device(), api + '/test/runtime-controls').send
+      await page.route(origin + new URL(path).pathname, async route => {
+        if (route.request().method() !== 'PATCH') return route.continue()
+        const response = await overlap(path, route.request().postDataJSON(), 'PATCH', () => peer(submit, defer), 200)
+        await route.fulfill(response)
+      })
+    } else {
+      await send(submit, defer)
+    }
     await button('保存并更新项目').click()
     await page.getByText('章节已保存，部分项目更新需重新核对').waitFor()
     await page.getByText(/林工 · 未生效.*重新核对/).waitFor()
@@ -172,7 +184,8 @@ try {
     await previewDialog.getByRole('textbox').fill('核实本章原句')
     await button('仅更新项目').click()
     await page.getByText('章节已保存，项目已更新').waitFor()
-    assert.deepEqual(await send(path + '/history'), savedHistory)
+    const read = storyboardRequests(await device(), api + '/test/runtime-controls').send
+    assert.deepEqual(await read(path + '/history'), savedHistory)
   } else {
     await button('保存并更新项目').click()
     await page.getByText('章节已保存，项目已更新').waitFor()

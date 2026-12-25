@@ -7,10 +7,11 @@ const undo = process.argv.includes('--undo')
 const reorganize = undo || process.argv.includes('--reorganize')
 const restore = process.argv.includes('--restore')
 const correct = restore || process.argv.includes('--correct')
+const racing = process.argv.includes('--source-race')
 const deleting = process.argv.includes('--delete')
 const repeat = process.argv.includes('--repeat')
-const revision = append || deleting || repeat || reorganize || correct || process.argv.includes('--revision')
-const offset = append ? 24 : restore ? 34 : undo ? 39 : deleting ? 33 : repeat ? 62 : reorganize ? 38 : correct ? 37 : revision ? 31 : 23
+const revision = racing || append || deleting || repeat || reorganize || correct || process.argv.includes('--revision')
+const offset = racing ? 53 : append ? 24 : restore ? 34 : undo ? 39 : deleting ? 33 : repeat ? 62 : reorganize ? 38 : correct ? 37 : revision ? 31 : 23
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   env: { STORY_ACCESS_TEST: '1' },
   prefix: 'chapter-groups-', port: 35800 + offset, apiPort: 38800 + offset,
@@ -112,7 +113,10 @@ try {
     await page.getByText(/已更新出处/).waitFor()
     assert.equal((await send(evidence)).items.find(row => row.id === fact.id).pending, !!index)
   }
-  if (append) {
+  if (racing) {
+    const { checkSources } = await import('./chapterSourceRace.mjs')
+    await checkSources({ rows, controls, evidence, inbox, chapters, engineer, project_id, send, device })
+  } else if (append) {
     const extra = await send(rows[1].path)
     const raw_text = extra.raw_text.replaceAll('晚班', '交班')
     const id = crypto.randomUUID()
