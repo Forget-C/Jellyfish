@@ -9,6 +9,8 @@ const { studio, origin, device, cleanup } = await storyRuntime({
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const { send } = storyboardRequests(page)
+  const other = await device({ viewport: { width: 1440, height: 900 } })
+  const read = storyboardRequests(other).send
   const project = async () => (await send(studio + '/projects', {
     id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
   })).id
@@ -49,10 +51,10 @@ try {
     assert.equal(await field('名称').inputValue(), '林渡')
   }
   const roles = entities + 'character'
-  const list = async kind => (await send(entities + kind + '?project_id=' + id)).items
-  const submit = async (status, action = '创建并选用') => {
+  const list = async kind => (await read(entities + kind + '?project_id=' + id)).items
+  const submit = async status => {
     const result = page.waitForResponse(r => r.url().endsWith('/entities/character') && r.request().method() === 'POST')
-    await button(action).click()
+    await button('创建并选用').click()
     const response = await result
     assert.equal(response.status(), status, await response.text())
     return (await response.json()).data
@@ -78,6 +80,7 @@ try {
   await page.getByText('当前范围内已存在同名对象', { exact: true }).first().waitFor()
   await back('新建演员')
   await button('放弃修改并离开').click()
+  await dialog('新建演员').waitFor({ state: 'hidden' })
   await check(a.name)
   await back('新建制作角色')
   await button('放弃修改并离开').click()
@@ -85,24 +88,31 @@ try {
   await page.goto(origin + '/projects/' + id + '?tab=actors')
   await button(a.name).click()
   await page.locator('input[value="二十岁"]').waitFor()
-  assert.equal((await send(actorPath)).age_appearance, '二十岁')
-  assert.deepEqual((await send(actorPath + '/removal')).roles, [])
+  assert.equal((await read(actorPath)).age_appearance, '二十岁')
+  assert.deepEqual((await read(actorPath + '/removal')).roles, [])
   assert.deepEqual(await list('character'), [])
-  const detail = await send(file)
+  const detail = await read(file)
   assert.equal(detail.usage_count, 1)
   assert.equal(detail.asset_locations[0].asset_id, a.id)
-  assert.deepEqual(await (await page.request.get(file + '/download')).body(), buffer)
+  assert.deepEqual(await (await other.request.get(file + '/download')).body(), buffer)
   await send(roles, { id: crypto.randomUUID(), project_id: id, name: '林渡', description: '同名对照' })
   await start()
   const b = await create('吴凡')
   await back(b.name)
   await check(b.name)
+  const writes = []
+  page.on('request', r => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith(new URL(entities).pathname)) writes.push(new URL(r.url()).pathname)
+  })
   await submit(409)
+  await page.getByText('当前范围内已存在同名对象', { exact: true }).first().waitFor()
+  assert.deepEqual((await read(entities + 'actor/' + b.id + '/removal')).roles, [])
   await check(b.name)
   await field('名称').fill('青年林渡')
   const role = await submit(201)
-  assert.equal((await send(roles + '/' + role.id)).default_actor_id, b.id)
-  assert.deepEqual((await send(entities + 'actor/' + b.id + '/removal')).roles, ['青年林渡'])
+  assert.deepEqual(writes, Array(2).fill(new URL(roles).pathname))
+  assert.equal((await read(roles + '/' + role.id)).default_actor_id, b.id)
+  assert.deepEqual((await read(entities + 'actor/' + b.id + '/removal')).roles, ['青年林渡'])
   assert.equal((await list('actor')).length, 2)
   console.log({ actor: a.id, cast: b.id, role: role.id })
 } finally {
