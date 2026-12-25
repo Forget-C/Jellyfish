@@ -5,7 +5,6 @@ import { ApiError, StudioEntitiesService } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { LibraryImportDrawer } from './ResourceCreateButton'
-
 import { readResourceImages } from '../resourceImages'
 import { buildFileDownloadUrl } from '../utils'
 
@@ -20,6 +19,7 @@ type ActorPickerProps = { onManage?: (id: string) => void; onConfirmed?: () => v
 export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
   const [importing, setImporting] = useState(false)
+  const [missing, setMissing] = useState(false)
   const [photos, setPhotos] = useState<string[] | null>()
   const [current, setCurrent] = useState<Actor>()
   const [open, setOpen] = useState(false)
@@ -35,6 +35,7 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   useEffect(() => {
+    setMissing(false)
     setPhotos(undefined)
     setCurrent(undefined)
     if (!actorId) return
@@ -116,16 +117,20 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
       setChoice(choiceRef.current)
       setOpen(true)
     }}><span className="truncate" title={onRecord ? undefined : name}>{onRecord ? t('记录实际演员') : batch ? t('本次演员 · {{name}}', { name }) : t('默认演员 · {{name}}', { name })}</span></Button>
-    {onManage && actorId && current?.id === actorId && <div className="col-span-full">
-      {photos === null ? t('无权查看演员档案') : photos && <>
+    {onManage && actorId && current?.id === actorId && <div>
+      {photos === null ? t('档案照不可用，请重新选择图片') : photos && <>
         <Space wrap>
-          {!photos.length && <small>{t('暂无档案照，请补充图片')}</small>}
+          {missing && <small>{t('部分档案照不可用')}</small>}
+          {!missing && !photos.length && <small>{t('暂无档案照，请补充图片')}</small>}
           <Image.PreviewGroup>
             {photos.map(id => <Image key={id} src={buildFileDownloadUrl(id)} alt={name}
-              width={56} height={56} style={{ objectFit: 'contain' }} />)}
+              width={56} height={56} style={{ objectFit: 'contain' }} onError={() => {
+                setMissing(true)
+                setPhotos(previous => previous?.filter(file => file !== id))
+              }} />)}
           </Image.PreviewGroup>
         </Space>
-        <Button block disabled={disabled} onClick={() => onManage(actorId)}>{t('管理{{name}}的档案照', { name })}</Button>
+        <Button block className="!h-auto whitespace-normal break-all" disabled={disabled} onClick={() => onManage(actorId)}>{t('管理{{name}}的档案照', { name })}</Button>
       </>}
     </div>}
     <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}

@@ -93,6 +93,26 @@ try {
   for (const url of [a, b, studio + '/entities/actor/' + second.id]) {
     assert.deepEqual((await send(url + '/images')).items.filter(row => row.file_id), [])
   }
+  const controls = api + '/test/runtime-controls'
+  await send(controls, { unavailable_media_key: 'files/' + files[0] + '.png' })
+  try {
+    await open('林海')
+    await page.getByText('部分档案照不可用').waitFor({ timeout: 5000 })
+    await manage.click()
+    await button('上传档案照').waitFor()
+  } finally {
+    await send(controls, { unavailable_media_key: null })
+  }
+  await send(controls, { subject: ['other', 'admin'] })
+  try {
+    assert.equal((await peer.request.get(b)).status(), 404)
+    assert.equal((await peer.request.get(studio + '/files/' + files[0] + '/download')).status(), 404)
+    await page.reload()
+    await page.getByText('项目不存在', { exact: true }).waitFor()
+    assert.doesNotMatch(await page.locator('body').innerText(), /江涛|林海|青年林渡/)
+  } finally {
+    await send(controls, { subject: ['default', 'admin'] })
+  }
   assert.deepEqual(await send(tasks), before)
   console.log({ actor: actor.id, second: second.id, files })
 } finally {
