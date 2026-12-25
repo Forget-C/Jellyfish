@@ -80,7 +80,7 @@ function retainsReferenceBasis(before: SourceIdentity[], after: SourceIdentity[]
   })
 }
 
-type ScriptWait = SourceSpan & { structural: boolean; excerpt: string; reference: NonNullable<AutomaticReading['references']>[number] }
+type ScriptWait = SourceSpan & { format_issue?: string; structural: boolean; excerpt: string; reference: NonNullable<AutomaticReading['references']>[number] }
 type DraftReading = { referenceTask?: boolean; reading?: AutomaticReading; id: string; source?: string; completed?: string; latest?: string }
 type CheckBasis = { taskId: string; raw: string; notes: SourceExplanation[] }
 type RepairReceipt = { id: string; instructions: string; requestId: string }
@@ -2859,7 +2859,11 @@ function ChapterEditor({
             <section className="chapter-source-card" aria-label={uiText('剧本候选')}>
               <strong>{uiText('剧本候选')}</strong>
               {scriptWaits.length > 0 && <p>{uiText('转换未完成。仅展示可独立使用的内容，核对后由你决定是否重新生成。')}</p>}
-              {scriptWaits.map(({ reference, structural, excerpt, start, end }) =>
+              {scriptWaits.map(({ reference, structural, excerpt, start, end, format_issue }) => format_issue ?
+                <article key={start}>
+                  <strong>{uiText('原稿格式待核对')} [{start},{end})</strong>
+                  <blockquote>{excerpt}</blockquote>
+                </article> :
                 <article key={start + '-' + reference.start + '-' + reference.end}>
                   <strong>{structural ? uiText('场界与后续叙事层次待核对') : uiText('参与者未定，暂停此项')} [{start},{end})</strong>
                   <blockquote style={{ whiteSpace: 'pre-wrap', maxHeight: '15vh', overflowY: 'auto' }}>{excerpt}</blockquote>

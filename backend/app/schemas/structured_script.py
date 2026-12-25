@@ -4,7 +4,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-SCRIPT_CONTEXT = {'location', 'time', 'storyline', 'layer', 'event', 'viewpoint', 'knowledge', 'restriction'}
+SCRIPT_CONTEXT = {'shot_number', 'camera', 'movement', 'duration', 'requirement', 'participants',
+                  'location', 'time', 'storyline', 'layer', 'event', 'viewpoint', 'knowledge', 'restriction'}
 
 
 _FIELDS = {

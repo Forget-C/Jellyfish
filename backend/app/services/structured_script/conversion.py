@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from app.schemas.structured_script import SCRIPT_CONTEXT, ScriptDraft
 from app.services.directing.errors import DirectingOutputError
+from app.services.structured_script.mixed import shot_content
 from app.services.structured_script.novel import NOTE_SCOPE, novel_rows, presentation_row
 from app.services.structured_script.mapping import map_script
 from app.services.structured_script.structure import script_structure
@@ -100,12 +101,11 @@ def convert_script(inputs, llm):
     rows = [presentation_row(row) for row in script_structure(text, allowed=inputs.authorized)]
     if rows and all(row.kind == 'note' for row in rows):
         raise DirectingOutputError('仅有说明，请补写剧情或手动编写')
-    if any(row.issue == 'unrecognized' for row in rows) and all(
-            row.issue in (None, 'unrecognized') for row in rows):
+    if any(row.issue == 'unrecognized' for row in rows):
         rows = novel_rows(llm, inputs, rows)
-    elif rows and all(row.kind in ('screen_text', 'sound', 'note') and not row.scene_id for row in rows):
-        rows = [replace(row, scene_id='opening') for row in rows]
+    rows, format_waits = shot_content(rows)
     rows, refs, waits = _available_rows(inputs, rows, start, end)
+    waits.extend(format_waits)
     if waits and not rows:
         return None, waits
     return _candidate(inputs, rows, refs, start, end), waits

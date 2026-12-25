@@ -22,6 +22,7 @@ const attributes = {
 }
 
 export const contextFields = {
+  shot_number: '原稿镜号', camera: '景别', movement: '运镜', duration: '原稿时长', requirement: '拍摄要求', participants: '原稿参与者',
   event: '共同事件', viewpoint: '叙事视点', knowledge: '信息范围', restriction: '揭示限制',
   location: '局部地点', time: '局部时间', storyline: '剧情线', layer: '局部叙事形式',
 }
