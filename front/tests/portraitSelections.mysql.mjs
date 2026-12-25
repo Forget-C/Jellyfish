@@ -1,4 +1,4 @@
-import { rename } from "node:fs/promises"
+import { rename } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { storyRuntime } from './story-runtime.mjs'
@@ -85,6 +85,69 @@ try {
   } finally {
     await rename(media + '-away', media)
   }
+  const verify = async (main, side) => {
+    await reopen(local)
+    await button('预览' + (main === front ? '正面' : '侧面') + '图片 ' + main.id).waitFor()
+    const members = await rows(local)
+    assert.equal(members.length, originals.size)
+    assert.deepEqual(members.filter(m => m.is_primary).map(m => m.id), [main.id])
+    assert.deepEqual(members.filter(m => m.is_view_default).map(m => m.id).sort(), [front.id, side.id].sort())
+    return members
+  }
+  await verify(front, a)
+  const role = await send(studio + '/entities/character', {
+    id: crypto.randomUUID(), project_id: project.id, name: '林渡',
+    references: [{ role: 'identity', source_kind: 'actor', source_id: local.id,
+      source_image_id: alternative.id, file_id: alternative.file_id, view_angle: 'FRONT' }],
+  })
+  assert.equal(role.references[0].source_image_id, alternative.id)
+  const entity = studio + '/entities/character/' + role.id
+  const looks = entity + '/looks'
+  const upload = await page.request.post(looks + '/uploads', { multipart: {
+    file: { name: 'look.png', mimeType: 'image/png', buffer: originals.get(a.file_id) },
+  } })
+  assert.ok(upload.ok(), await upload.text())
+  await send(looks + '/confirm-uploads', { name: '工装', request_id: crypto.randomUUID(),
+    images: [{ upload_id: (await upload.json()).data, view_angle: 'FRONT' }] })
+  const controls = api + '/test/runtime-controls'
+  const unchanged = () => Promise.all([send(entity), send(looks), send(actors + '/' + library.id),
+    send(images(library)), send(studio + '/projects/' + project.id + '/story-identities'),
+    send(studio + '/chapters?project_id=' + project.id)])
+  const baseline = await unchanged()
+  const writes = []
+  page.on('request', request => {
+    if (request.method() !== 'GET' && request.url().includes('/entities/')) writes.push(request.url())
+  })
+  await gallery(b)
+  await button('放大侧面图片 2').click()
+  await page.keyboard.press('Escape')
+  await button('关闭').last().click()
+  await preview(a)
+  await verify(front, a)
+  assert.deepEqual(writes, [])
+  await gallery(a)
+  await change(a, '设为主图侧面图片 1')
+  await verify(a, a)
+  await gallery(b)
+  await change(b, '设为侧面默认图 ' + b.id)
+  await verify(a, b)
+  await add('purple', '侧面')
+  const members = await verify(a, b)
+  await reject(library, a, { is_primary: true }, 404)
+  await send(controls, { subject: ['default', 'member'], denied_projects: [project.id] })
+  await reject(local, b, { is_primary: true }, 403)
+  await send(controls, { subject: ['default', 'admin'] })
+  assert.deepEqual(await verify(a, b), members)
+  for (const member of members) {
+    const path = studio + '/files/' + member.file_id
+    const detail = await send(path)
+    assert.ok(detail.asset_locations.some(item => item.asset_id === local.id && item.image_id === member.id))
+    assert.equal(detail.usage_count, member.id === alternative.id ? 2 : 1)
+    assert.deepEqual(await (await page.request.get(path + '/download')).body(), originals.get(member.file_id))
+    assert.equal((await page.request.delete(path + '?project_id=' + project.id)).status(), 409)
+  }
+  assert.deepEqual(await unchanged(), baseline)
+  assert.deepEqual(await send(tasks), before)
 } finally {
   await cleanup()
 }
