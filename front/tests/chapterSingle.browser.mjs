@@ -5,7 +5,8 @@ import { singleEnv, lines, raw, events, claim, quote, outline } from './chapter-
 
 const resume = process.argv.includes('--resume')
 const compare = resume || process.argv.includes('--continuous')
-const review = process.argv.includes('--review')
+const layouts = process.argv.includes('--layouts')
+const review = layouts || process.argv.includes('--review')
 const submission = { events, relations: [claim] }
 if (review) {
   // 已读末句却漏交听闻结果，澄清未关联前文眼镜。
@@ -15,7 +16,7 @@ if (review) {
 }
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-single-', port: compare ? 35623 : review ? 35616 : 35601, apiPort: compare ? 38623 : review ? 38616 : 38601,
+  prefix: 'chapter-single-', port: layouts ? 35631 : compare ? 35623 : review ? 35616 : 35601, apiPort: layouts ? 38631 : compare ? 38623 : review ? 38616 : 38601,
   env: { ...singleEnv,
     CANVAS_BROWSER_FACTS: JSON.stringify(submission),
     CANVAS_BROWSER_OUTLINE: JSON.stringify(review ? { summary: '工程师在车间外。', events: [1] } : outline) },
@@ -166,6 +167,10 @@ try {
   }
   if (generated) for (const row of [...chapter.understanding.outline.events, ...chapter.understanding.outline.relations]) {
     assert.equal(chapter.raw_text.slice(row.start, row.end), row.excerpt)
+  }
+  if (layouts) {
+    const { checkJudgmentLayouts } = await import('./chapterOutlineLayouts.mjs')
+    await checkJudgmentLayouts(device, url)
   }
   assert.equal((await read(tasks)).items.length, 5)
   assert.deepEqual(writes, [...Array(5).fill('/api/v1/studio/chapters/drafts/analysis/tasks'), '/api/v1/studio/chapters'])

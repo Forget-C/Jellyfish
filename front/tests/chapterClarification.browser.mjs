@@ -4,9 +4,10 @@ import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
 import { singleEnv, raw, events, outline, identities, claim } from './chapter-single-fixture.mjs'
 
 const variants = ['相信了', '不相信', '旁人', '先保存', '润色', '空结果', '漏判断', '连续', '检索']
-for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants) {
+const layouts = process.argv.includes('--layouts')
+for (const variant of layouts ? ['检索'] : process.argv.length > 2 ? process.argv.slice(2) : variants) {
   assert.ok(variants.includes(variant))
-  const offset = variants.indexOf(variant) * 100
+  const offset = layouts ? 918 : variants.indexOf(variant) * 100
   const other = variant === '旁人'
   const saved = variant === '先保存'
   const failure = ['空结果', '漏判断'].includes(variant)
@@ -311,6 +312,11 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants
     assert.deepEqual(active.filter(e => e.reception).map(e => e.participants[0].identity_id), [other ? ids.工程师 : ids.阿旧])
     assert.deepEqual(active.filter(e => e.statement).map(e => e.participants[0].identity_id), [ids.林渡])
     for (const row of [...u.outline.events, ...u.outline.relations]) assert.equal(text.slice(row.start, row.end), row.excerpt)
+    if (layouts) {
+      const { checkSavedLayouts } = await import('./chapterOutlineLayouts.mjs')
+      await checkSavedLayouts(device, url, text, summary, ending)
+      assert.deepEqual(await read(path), current)
+    }
     if (continuous) await restoreHistory({ fresh, read, path, controls, first, current, receipt, check })
     assert.equal((await read(controls)).analysis_calls.length, calls.length)
     console.log(variant, id, current.basis_version, calls.length)
