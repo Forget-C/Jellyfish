@@ -23,7 +23,7 @@ from app.core.contracts.generation import FrozenGenerationConfig, GenerationTarg
 from app.core.contracts.media import ImageMediaInput, VideoMediaInput
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.provider import ProviderConfig, ProviderKey
-from app.core.contracts.storage import StorageBackend, StorageFailure
+from app.core.contracts.storage import StorageBackend, StorageFailure, StoredFileMissing
 from app.core.tenant_access import TenantAccess
 from app.core.contracts.provider_media import CanvasProviderVideoInput, MediaResult, ProviderImageInput, ProviderImageReference, ProviderVideoFrames, ProviderVideoInput, ProviderVideoSubject
 from app.core.integrations.media_provider import ProviderDataError
@@ -255,6 +255,23 @@ async def build_media_input(
         effective = require_media_operation(config.provider_key, model_name, video_profile, "video_generation")
         validate_video_declaration(config.provider_key, video, effective.video_modes, canvas_submission=canvas_submission)
     return video
+
+
+async def retained_appearance(storage_backend: StorageBackend, task_id: str) -> MediaResult | None:
+    """上传已完成但登记前中断时，核实同租户、原任务第一个输出的留存字节。"""
+    from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
+
+    key = f"generated/{task_id}/0"
+    try:
+        info = await storage_backend.get_file_info(key=key)
+        data = await storage_backend.download_file(key=key, max_bytes=MAX_IMAGE_BYTES + 1)
+    except StoredFileMissing:
+        return None
+    if not data or len(data) > MAX_IMAGE_BYTES or info.size != len(data) or (
+            info.sha256 and hashlib.sha256(data).hexdigest() != info.sha256):
+        raise ProviderDataError("留存图片不完整")
+    await anyio.to_thread.run_sync(image_format, data)
+    return MediaResult(b64_json=base64.b64encode(data).decode("ascii"))
 
 
 @asynccontextmanager

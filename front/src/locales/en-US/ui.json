@@ -1,4 +1,11 @@
 {
+  "等待取回和归档": "Retrieving and archiving the original image",
+  "归档任务": "Archive task",
+  "取回原图并重新归档": "Retrieve and archive the original image",
+  "只取回已有结果，不会重新生成。": "Only retrieves the existing output. No image will be generated.",
+  "检查留存并重新归档": "Check retained data and archive",
+  "没有可用的留存图片或远端编号。未重新生成。": "No retained image or remote ID is available. No new image was generated.",
+  "原图已过期，无法取回。未重新生成。": "The original image has expired. No new image was generated.",
   "仅重试这一张": "Retry this image only",
   "沿用原参数和目标，重新生成一张，可能产生费用。": "Generate one image with the original settings and destination. Charges may apply.",
   "提供方已拒绝": "Provider rejected the request",

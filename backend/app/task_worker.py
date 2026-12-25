@@ -76,7 +76,7 @@ from app.schemas.generation_canvas import CanvasDocument
 from app.schemas.interaction import ChatToolCall
 from app.services.directing.store import DirectingStore, ContinuityNotReady, RevisionConflict
 from app.services.generation.media_execution import (
-    MediaPreparationFailed, MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, prepare_portrait_delivery, restore_media_config, store_media_output,
+    MediaPreparationFailed, MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, prepare_portrait_delivery, restore_media_config, retained_appearance, store_media_output,
 )
 from app.services.generation_canvas.approved_edits import advance_approved_canvas_edits
 from app.services.generation_canvas.approved_generation import (
@@ -90,6 +90,7 @@ from app.services.llm.task_dispatch import DispatchDenied, text_dispatch, verify
 from app.services.llm.task_execution import freeze_model_execution, ChapterModelChanged, resolve_chapter_model, frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
 from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.script_processing_worker import generate_script_result
+from app.services.studio.appearance_receipts import archive_basis
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
 from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD, TextChatOutput
 from app.services.task_text import public_text_batches
@@ -409,6 +410,9 @@ class TaskWorker:
                     else:
                         await self._text(task)
                     return
+                if "archive_source" in task.input_snapshot:
+                    await self._recover_appearance(task)
+                    return
                 if task.target_type == "character_image_slot":
                     raise DispatchDenied("character_profile_retired", "角色档案照已停写，未提交生成")
                 await restore_media_config(self.sessions, task)
@@ -447,8 +451,6 @@ class TaskWorker:
                 cfg = await restore_media_config(self.sessions, task)
                 provider = bind_media_provider(cfg, client=self.client)
                 result = await self._invoke_media(task, provider, inp, tracks_external_id)
-                if result is None:
-                    return
                 if isinstance(result, RemoteTaskReference):
                     async with self.sessions() as db:
                         if result.omni and task.target_type == "canvas_node":
@@ -464,7 +466,7 @@ class TaskWorker:
                                 node.execution_snapshot = {**(node.execution_snapshot or {}), "provider_receipt": receipt}
                         await TaskService(db).record_submission(task_id, provider_task_id=result.task_id, tracking_seconds=self.limits.tracking_seconds)
                         await db.commit()
-                else:
+                elif result is not None:
                     await self._save(task, result)
         except asyncio.CancelledError:
             async with self.sessions() as db:
@@ -523,6 +525,34 @@ class TaskWorker:
             if token is not None:
                 active_budget.reset(token)
             active_editor_usage.reset(usage_token)
+
+    async def _recover_appearance(self, task: Task) -> None:
+        """只向原提供方查询已完成的一张图。查询和取回失败均不得回落到创建。"""
+        try:
+            original = await verify_execution(self, task, lambda db: archive_basis(db, task))
+            access = await verify_execution(self, task)
+            # 已上传未登记的字节优先复用。上一次归档自身也可能在上传回执处中断。
+            for key in dict.fromkeys((task.retry_of_task_id, original.id)):
+                if retained := await retained_appearance(access.storage, key):
+                    await self._save(task, [retained])
+                    return
+            if not original.provider_task_id:
+                await self._fail(task.id, "archive_missing", "没有可用的留存图片或远端编号。未重新生成。")
+                return
+            config = await restore_media_config(self.sessions, original, tracking=True)
+            provider = bind_media_provider(config, client=self.client)
+            await verify_execution(self, task, lambda db: archive_basis(db, task))
+            observed = await provider.poll(RemoteTaskReference(original.kind, original.provider_task_id, strict_task_id=True))
+            if observed.status != "succeeded" or len(observed.outputs) != 1:
+                raise ProviderDataError("无法取回原图，请核实提供方是否仍保留这张图片")
+            await self._save(task, observed.outputs)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 410:
+                await self._fail(task.id, "archive_expired", "原图已过期，无法取回。未重新生成。")
+            else:
+                await self._fail(task.id, "result_failed", self._error_message(error))
+        except (httpx.HTTPError, ProviderDataError, StorageFailure, HTTPException) as error:
+            await self._fail(task.id, "result_failed", self._error_message(error))
 
     async def _invoke_media(self, task, provider, inp, tracks_external_id):
         """仅在创建调用处区分明确拒绝和回执不明，后续下载、保存错误仍按对应阶段处理。"""
@@ -679,6 +709,8 @@ class TaskWorker:
             raise ProviderDataError("provider_output_count_mismatch")
         async def current_inputs(db):
             # 远端成功只证明生成完成，仍需核实当前可用的输入依据。
+            if "archive_source" in task.input_snapshot:
+                await archive_basis(db, task)
             await load_media_inputs(db, task, archiving=True)
             return db.access
 

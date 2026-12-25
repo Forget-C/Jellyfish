@@ -119,6 +119,28 @@ export class StudioGenerationTasksService {
         });
     }
     /**
+     * Recover Appearance Archive
+     * 只取回这一张已生成的原图。重复提交查回同一归档操作，不创建新的提供方任务。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static recoverAppearanceArchive({
+        taskId,
+    }: {
+        taskId: string,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-tasks/appearance-tasks/{task_id}/archive',
+            path: {
+                'task_id': taskId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Retry Appearance Task
      * 仅重试原任务对应的单张失败图片，重复调用查回同一后继任务。
      * @returns ApiResponse_TaskCreatedRead_ Successful Response

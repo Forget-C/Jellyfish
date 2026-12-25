@@ -408,12 +408,12 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
             {!adoption.created && selected.includes(photo.key) &&
               <Button disabled={adoption.busy} onClick={() => selectPhoto(photo.key)}>{t('取消选择')}</Button>}
           </section> : item && !['running', 'queued'].includes(item.status)
-            ? <><Alert type="warning" message={item.error || t('暂无可用图片')} />
+            ? <><Alert type="warning" message={item.error ? t(item.error) : t('暂无可用图片')} />
               {item.status === 'failed' && (item.error_code === 'generation_rejected' || item.error_code === 'provider_failed') && submission?.edit_source && <Button onClick={() => {
                 setError('')
                 setEdit({ source: submission.edit_source, initial: submission.execution_prompt })
               }}>{t('核对原图并重试局改')}</Button>}</>
-            : item?.stage !== 'submission_unknown' && !error && <><Spin size="small" /> {t('等待生成和归档')}</>}
+            : item?.stage !== 'submission_unknown' && !error && <><Spin size="small" /> {submission?.archive_source ? t('等待取回和归档') : t('等待生成和归档')}</>}
         </div>
       })}
       {!portrait && step === 'select' && !selected.length && basis && <Button disabled={busy} onClick={() => setStep('edit')}>{t('继续调整')}</Button>}

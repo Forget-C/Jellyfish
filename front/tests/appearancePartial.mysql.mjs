@@ -51,7 +51,10 @@ try {
     const { data: { task_ids: [front, side, back] } } = await initial.json()
     const delivered = portrait ? '已补入原演员档案' : '已归档，待采用'
     await row(side).getByText(delivered).waitFor({ timeout: 16000 })
+    // 文件登记早于任务终态。只在终态后冻结完整回执，避免将正常收尾误判为重写。
+    for (let i = 0; i < 100 && (await read(side)).status === 'running'; i++) await page.waitForTimeout(100)
     const early = await read(side)
+    assert.equal(early.status, 'succeeded')
     assert.equal((await read(front)).status, 'running')
     for (let i = 0; i < 90 && (await read(back)).status !== 'failed'; i++) await page.waitForTimeout(100)
     const failed = await read(back)

@@ -20,7 +20,7 @@ from app.services.studio.appearance_candidates import (
     AppearanceCandidateRequest, CandidateBatchRead, CandidateRound, ProjectAppearanceCandidateRequest,
     candidate_rounds, submit_appearance_candidate,
 )
-from app.services.studio.appearance_receipts import retry_appearance
+from app.services.studio.appearance_receipts import recover_appearance, retry_appearance
 from app.services.studio.asset_image_tasks import submit_asset_image_task
 
 router = APIRouter()
@@ -100,6 +100,15 @@ async def submit_asset_image_generation_task(
         target=GenerationTarget(kind=GenerationTargetKind.asset_image_slot, entity_id=asset_id, slot_id=str(slot_id), asset_type=asset_type),
         body=body, request_id=idempotency_key,
     )
+
+
+@router.post("/appearance-tasks/{task_id}/archive", operation_id="recover_appearance_archive", status_code=status.HTTP_201_CREATED)
+async def recover_appearance_archive(
+    task_id: Annotated[str, Path(pattern="^[a-f0-9]{32}$")],
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """只取回这一张已生成的原图。重复提交查回同一归档操作，不创建新的提供方任务。"""
+    return created_response(await recover_appearance(db, task_id))
 
 
 @router.post("/appearance-tasks/{task_id}/retry", operation_id="retry_appearance_task", status_code=status.HTTP_201_CREATED)

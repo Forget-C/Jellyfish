@@ -167,7 +167,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
       <PortraitChanges changes={candidate?.portrait_changes} />
       {candidate?.references && <CandidateReferences value={candidate.references} />}
       {candidate?.direction && result.status === 'succeeded' && <CandidateRegeneration key={result.task_id} taskId={result.task_id} />}
-      {result.error ? <Alert className="mb-4" type="error" showIcon message={result.error} /> : null}
+      {result.error ? <Alert className="mb-4" type="error" showIcon message={candidate ? uiText(result.error) : result.error} /> : null}
       {result.partial_result ? <section>
         <Typography.Title level={5}>{uiText("未完成正文")}</Typography.Title>
         <Typography.Paragraph className="whitespace-pre-wrap">{result.partial_result.text}</Typography.Paragraph>

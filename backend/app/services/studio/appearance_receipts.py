@@ -4,9 +4,10 @@ from hashlib import sha256
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.core.contracts.task import TASK_STATUS_EVENT
 from app.core.tenant_access import TenantAsyncSession, request_initiator
 from app.core.integrations.media_provider import ProviderDataError
-from app.models.task import Task, TaskOutput
+from app.models.task import Task, TaskEvent, TaskInput, TaskOutput
 from app.schemas.task import TaskCreatedRead
 from app.services.generation.media_execution import load_media_inputs
 from app.services.studio.asset_access import require_library_candidate, require_portrait_access
@@ -58,21 +59,80 @@ async def appearance_receipt(
     return None, rows
 
 
-async def retry_appearance(db: TenantAsyncSession, task_id: str) -> TaskCreatedRead:
-    """一项明确失败只产生一个后继。后继若再次失败，需对后继另行确认。"""
+async def _failed_image(db: TenantAsyncSession, task_id: str) -> Task:
+    """锁定本人实际失败的单张任务，避免重试和取回并发生成多个后继。"""
     source = await db.get(Task, task_id, with_for_update=True)
     if (not source or source.id != task_id or source.kind != "image_generation"
             or source.target_type not in {"actor_portrait", "appearance_candidate", "library_appearance_candidate"}
             or (await task_reads(db, [source])).get(task_id) != TaskRead.PRIVATE):
         raise HTTPException(404, "找不到对应的外貌任务")
     await require_task_access(db, source.project_id, task_id=task_id)
+    if (source.status != "failed" or source.cancel_requested_at or source.input_snapshot["operation_input"]["count"] != 1
+            or await db.scalar(select(TaskOutput.task_id).where(TaskOutput.task_id == task_id).limit(1))):
+        raise HTTPException(409, "仅可处理未归档的单张失败任务")
+    return source
+
+
+async def archive_basis(db: TenantAsyncSession, task: Task) -> Task:
+    """取回、下载、登记和交付时重核最初任务，不能只核验归档后继。"""
+    origin = task.input_snapshot.get("archive_source") or task.id
+    original = await db.get(Task, origin)
+    if (not original or (await task_reads(db, [original])).get(origin) != TaskRead.PRIVATE
+            or original.status != "failed" or original.cancel_requested_at
+            or (task.target_type, task.target_id, task.project_id) != (original.target_type, original.target_id, original.project_id)):
+        raise HTTPException(404, "无法核实原任务")
+    await require_task_access(db, original.project_id, task_id=origin)
+    try:
+        await load_media_inputs(db, original, archiving=True)
+    except ProviderDataError as error:
+        raise HTTPException(409, "原输入不可用，请重新核对") from error
+    return original
+
+
+async def _generated(db, original):
+    """远端须有已完成回执，同步回复须有独立提交的保存阶段事实。"""
+    if original.execution_mode == "remote":
+        return original.remote_status == "succeeded" and bool(original.provider_task_id)
+    return bool(await db.scalar(select(TaskEvent.task_id).where(
+        TaskEvent.task_id == original.id, TaskEvent.type == TASK_STATUS_EVENT,
+        TaskEvent.payload["stage"].as_string() == "saving",
+    ).limit(1)))
+
+
+async def recover_appearance(db: TenantAsyncSession, task_id: str) -> TaskCreatedRead:
+    """保留失败终态，以同一批次和原始视角另记一次取回，不走生成重试。"""
+    source = await _failed_image(db, task_id)
+    original = await archive_basis(db, source)
+    if source.error_code in {"archive_expired", "archive_missing"} or not await _generated(db, original):
+        raise HTTPException(409, "无法按原任务取回图片")
+    child = await db.scalar(select(Task).where(Task.retry_of_task_id == source.id))
+    if child:
+        if (await task_reads(db, [child])).get(child.id) != TaskRead.PRIVATE:
+            raise HTTPException(404, "找不到对应的归档操作")
+        return TaskCreatedRead(task_id=child.id, status=child.status, reused=True)
+    try:
+        inputs = await db.execute(select(TaskInput.role_path, TaskInput.ordinal, TaskInput.file_id)
+                                  .where(TaskInput.task_id == original.id))
+        child = await TaskService(db).submit(
+            kind=original.kind, title="取回原图并重新归档", retry_of_task_id=source.id,
+            snapshot={**original.input_snapshot, "archive_source": original.id}, provider_id=original.provider_id,
+            target_type=original.target_type, target_id=original.target_id, project_id=original.project_id,
+            expected_target_version=original.expected_target_version, inputs=[tuple(row) for row in inputs],
+        )
+    except ValueError as error:
+        raise HTTPException(409, "原输入不可用，请重新核对") from error
+    return TaskCreatedRead(task_id=child.id, status=child.status)
+
+
+async def retry_appearance(db: TenantAsyncSession, task_id: str) -> TaskCreatedRead:
+    """一项明确失败只产生一个后继。后继若再次失败，需对后继另行确认。"""
+    source = await _failed_image(db, task_id)
     refused = source.error_code == "generation_rejected" and not source.provider_task_id
     failed = source.error_code == "provider_failed" and source.remote_status == "failed"
     view = source.input_snapshot.get("candidate_view")
-    if not view or view.get("edit_source") or source.input_snapshot["operation_input"]["count"] != 1:
+    if not view or view.get("edit_source") or source.input_snapshot.get("archive_source"):
         raise HTTPException(409, "请从原入口核对目标和输入")
-    if (source.status != "failed" or not (refused or failed) or source.cancel_requested_at
-            or await db.scalar(select(TaskOutput.task_id).where(TaskOutput.task_id == task_id).limit(1))):
+    if not (refused or failed):
         raise HTTPException(409, "只能重试明确生成失败的单张图片")
     try:
         await load_media_inputs(db, source)

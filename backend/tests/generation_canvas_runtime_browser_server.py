@@ -1355,7 +1355,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'media_cancel_reply', 'visual_continuity_revision', 'unavailable_media_key'):
+        for key in ('media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'media_cancel_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -1576,6 +1576,11 @@ async def lifespan(_app):
                         image = BytesIO()
                         Image.new('RGB', (80 + int(request.url.path.split('-')[1][:-4]), 96), 'teal').save(image, 'PNG')
                         control['media_calls'].append({'download': request.url.path, 'digest': sha256(image.getvalue()).hexdigest()})
+                        if reply := control.pop('media_download_reply', None):
+                            control['media_calls'][-1]['reply'] = reply
+                            if reply == 'lost':
+                                raise httpx.ReadError('controlled download interruption', request=request)
+                            return httpx.Response(410)
                         return httpx.Response(200, content=image.getvalue(), headers={'content-type': 'image/png'})
                     if cutover == 'vidu':
                         remote = request.url.path.split('/')[-2]
@@ -1861,6 +1866,8 @@ if __name__ == '__main__':
             path = object_path(key)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data if isinstance(data, bytes) else data.read())
+            if key.startswith('generated/') and control.pop('media_upload_loss', False):
+                raise TimeoutError("controlled loss of storage acknowledgement")
 
         def readable_path(key, operation):
             path = object_path(key)

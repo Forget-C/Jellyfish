@@ -4,6 +4,7 @@ from uuid import UUID, uuid5
 
 from fastapi import HTTPException
 
+from app.models.task import Task
 from app.models.studio import Actor
 from app.models.studio_asset_images import ActorImage
 from app.services.studio.entity_images import append_archived_portrait
@@ -16,6 +17,11 @@ def portrait_request_id(task_id, ordinal):
 
 async def original_actor(db, task, *, lock=False):
     """接收对象来自统一任务，禁止按角色当前人选、姓名或页面重定向。"""
+    if origin := task.input_snapshot.get("archive_source"):
+        # 取回发生在原生成之后，演员有效期仍以最初提交为准。
+        task = await db.get(Task, origin)
+        if not task:
+            return None
     if task.target_removed or task.target_id != (task.input_snapshot.get("candidate_actor") or {}).get("id"):
         return None
     actor = await db.get(Actor, task.target_id, with_for_update=lock, populate_existing=True)

@@ -455,7 +455,7 @@ class TaskQueries:
                     TaskInput.task_id.in_(candidate_ids), TaskInput.role_path == "references").order_by(TaskInput.ordinal)):
                 candidate_inputs.setdefault(item.task_id, []).append(item)
             basis = (await self.db.execute(select(
-                Task.provider_task_id, Task.remote_status,
+                Task.provider_task_id, Task.remote_status, Task.input_snapshot["archive_source"].as_string().label("archive_source"),
                 Task.input_snapshot["portrait_basis"].label("portrait_basis"),
                 Task.input_snapshot["model_id"].as_string().label("model_id"),
                 Task.input_snapshot["candidate_actor"].label("candidate_actor"),
@@ -492,7 +492,9 @@ class TaskQueries:
                         if output.delivery_status == "published":
                             portrait["portrait_request_id"] = str(portrait_request_id(row.id, output.ordinal))
                 external = None
-                if row.remote_status in {"succeeded", "failed"}:
+                if row.archive_source:
+                    external = "succeeded"
+                elif row.remote_status in {"succeeded", "failed"}:
                     external = row.remote_status
                 elif row.id in saving:
                     external = "succeeded"
@@ -500,6 +502,8 @@ class TaskQueries:
                     external = "accepted"
                 results[row.id].metadata = {"appearance_candidate": {
                     **({"external_status": external} if external else {}),
+                    **({"archive_source": row.archive_source} if row.archive_source else {}),
+                    **({"can_retrieve": True} if row.archive_source or row.provider_task_id and external == "succeeded" else {}),
                     **({"retry_task_id": children[row.id]} if row.id in children else {}),
                     **portrait,
                     **({"direction": direction, "model_id": row.model_id} if direction else {}),

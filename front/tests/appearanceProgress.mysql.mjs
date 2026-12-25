@@ -1,6 +1,6 @@
 // 样本 M：独立存储拒绝首张写入，第二张先归档。只通过公开任务及界面核对状态。
 import assert from 'node:assert/strict'
-import { writeFile, unlink } from 'node:fs/promises'
+import { readFile, writeFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -32,7 +32,9 @@ try {
   const row = task => page.getByRole('status').filter({ hasText: task })
   const read = task => send(api + '/api/v1/film/tasks/' + task + '/result')
   await row(side).getByText('已归档，待采用').waitFor({ timeout: 16000 })
+  for (let i = 0; i < 100 && (await read(side)).status === 'running'; i++) await page.waitForTimeout(100)
   const early = await read(side)
+  assert.equal(early.status, 'succeeded')
   assert.equal((await read(front)).status, 'running')
   const block = join(output, 'media', 'generated', front)
   await writeFile(block, '', { flag: 'wx' })
@@ -40,7 +42,8 @@ try {
   for (let i = 0; i < 100 && (await read(front)).status === 'running'; i++) await page.waitForTimeout(100)
   await unlink(block)
   const failed = await read(front)
-  console.log({ front, side, status: failed.status, error: failed.error_code, outputs: early.outputs })
+  const record = data => process.stdout.write(JSON.stringify(data) + '\n')
+  record({ front, side, status: failed.status, error: failed.error_code, outputs: early.outputs })
   assert.equal(failed.status, 'failed')
   assert.deepEqual(failed.outputs, [])
   assert.equal((await page.request.post(studio + '/generation-tasks/appearance-tasks/' + front + '/retry')).status(), 409)
@@ -55,4 +58,40 @@ try {
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.deepEqual(media_calls.map(call => call.body.prompt.slice(-2)).sort(), ['侧面', '正面'])
+  // 同步回复没有远端编号。分别验证写入失败和已写入但存储回执丢失。
+  const inspect = async id => {
+    const receipt = page.waitForResponse(r => r.url().endsWith('/' + id + '/archive'))
+    await row(id).getByRole('button', { name: '检查留存并重新归档' }).click({ timeout: 5000 })
+    const response = await receipt
+    assert.equal(response.status(), 201, await response.text())
+    return (await response.json()).data.task_id
+  }
+  const missing = await inspect(front)
+  await page.getByText('没有可用的留存图片或远端编号。未重新生成。').waitFor({ timeout: 12000 })
+  assert.deepEqual((await read(missing)).outputs, [])
+  assert.deepEqual(await read(side), early)
+  await send(controls, { media_upload_loss: true })
+  await page.goto(origin + '/projects/' + project.id + '?tab=actors')
+  await button('新建').first().click()
+  await page.getByRole('button', { name: /^智能创建/ }).click()
+  await page.getByRole('textbox', { name: '外貌要求' }).fill('白发青年')
+  const posted = page.waitForResponse(r => r.url().endsWith('/appearance-candidates') && r.request().method() === 'POST')
+  await button('生成候选').click()
+  const { data: { task_id: stored } } = await (await posted).json()
+  await row(stored).getByText('文件归档 · 失败').waitFor({ timeout: 15000 })
+  const temporary = await readFile(join(output, 'media', 'generated', stored, '0'))
+  assert.deepEqual((await read(stored)).outputs, [])
+  const restored = await inspect(stored)
+  await page.getByText('已归档，待采用').waitFor({ timeout: 15000 })
+  for (let i = 0; i < 100 && (await read(restored)).status === 'running'; i++) await page.waitForTimeout(100)
+  const result = await read(restored)
+  assert.equal(result.status, 'succeeded')
+  assert.equal(result.outputs.length, 1)
+  const download = await page.request.get(studio + '/files/' + result.outputs[0].file_id + '/download')
+  assert.equal(download.status(), 200)
+  assert.deepEqual(await download.body(), temporary)
+  assert.deepEqual((await read(stored)).outputs, [])
+  assert.equal((await send(controls)).media_calls.length, 3)
+  assert.deepEqual((await send(controls)).calls, [])
+  record({ missing, stored, restored, output: result.outputs[0] })
 } finally { await cleanup() }

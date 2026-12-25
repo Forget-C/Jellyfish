@@ -17,6 +17,8 @@ export function CandidateProgress({ result, output, onRetry }: {
   const canRetry = result.status === 'failed' && !output && !basis.edit_source &&
     (rejected || result.error_code === 'provider_failed' && basis.external_status === 'failed')
   const generated = output || result.stage === 'saving' || basis.external_status === 'succeeded'
+  const archiveFailed = result.status === 'failed' && !output && basis.external_status === 'succeeded'
+  const unavailable = result.error_code === 'archive_missing' || result.error_code === 'archive_expired'
   const unknown = t('无法核实')
   const pending = t('未进入')
   // 领取时会登记开始时间。只有明确未启动的取消才可按排队阶段展示，已外发的任务仍需核实。
@@ -56,18 +58,20 @@ export function CandidateProgress({ result, output, onRetry }: {
       {!confirmed && <span>{cancellation ?? (cancelled ? t('已停止等待，远端取消未确认') : t('已请求取消，等待执行结束'))} · </span>}
       <span>{t('已发出的请求可能产生费用。')}</span>
     </p>}
-    {result.retry_of_task_id && <p>{t('重试来源')} · {result.retry_of_task_id}</p>}
+    {basis.archive_source ? <p>{t('原图任务')} · {basis.archive_source}</p>
+      : result.retry_of_task_id && <p>{t('重试来源')} · {result.retry_of_task_id}</p>}
     {output && <p>{t('输出')} #{output.ordinal + 1} · {output.file_id}</p>}
     <p>{t('原目标')} · <span>{delivery}</span></p>
     {output && !output.deleted && !cancelled && basis.portrait_actor_id && output.delivery_status !== 'published' &&
       <p>{t('已归档，尚未补入原演员档案')}</p>}
     {(!output || output.deleted) && <p>{t('后续采用')} · {output ? unknown : pending}</p>}
-    {basis.retry_task_id ? <p>{t('重试任务')} · {basis.retry_task_id}</p>
-      : canRetry && <RetryPhoto key={result.task_id} taskId={result.task_id} onRetry={onRetry} />}
+    {basis.retry_task_id ? <p>{archiveFailed ? t('归档任务') : t('重试任务')} · {basis.retry_task_id}</p>
+      : !unavailable && (archiveFailed || canRetry) && <RetryPhoto key={result.task_id} taskId={result.task_id} recover={archiveFailed}
+          label={archiveFailed ? (basis.can_retrieve ? t('取回原图并重新归档') : t('检查留存并重新归档')) : t('仅重试这一张')} onRetry={onRetry} />}
   </div>
 }
 
-function RetryPhoto({ taskId, onRetry }: { taskId: string; onRetry?: (id: string) => void }) {
+function RetryPhoto({ taskId, label, recover, onRetry }: { taskId: string; label: string; recover: boolean; onRetry?: (id: string) => void }) {
   const t = useUiText()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -76,7 +80,9 @@ function RetryPhoto({ taskId, onRetry }: { taskId: string; onRetry?: (id: string
     setBusy(true)
     setError('')
     try {
-      const { data } = await StudioGenerationTasksService.retryAppearanceTask({ taskId })
+      const { data } = recover
+        ? await StudioGenerationTasksService.recoverAppearanceArchive({ taskId })
+        : await StudioGenerationTasksService.retryAppearanceTask({ taskId })
       if (!data) throw new Error(t('未收到重试回执，请查回原任务。'))
       setChild(data.task_id)
       onRetry?.(data.task_id)
@@ -84,10 +90,10 @@ function RetryPhoto({ taskId, onRetry }: { taskId: string; onRetry?: (id: string
       setError(apiErrorMessage(cause))
     } finally { setBusy(false) }
   }
-  if (child) return <p>{t('重试任务')} · {child}</p>
+  if (child) return <p>{recover ? t('归档任务') : t('重试任务')} · {child}</p>
   return <>
-    <p>{t('沿用原参数和目标，重新生成一张，可能产生费用。')}</p>
-    <Button loading={busy} onClick={submit}>{t('仅重试这一张')}</Button>
+    <p>{recover ? t('只取回已有结果，不会重新生成。') : t('沿用原参数和目标，重新生成一张，可能产生费用。')}</p>
+    <Button loading={busy} onClick={submit}>{label}</Button>
     {error && <Alert message={error} type="warning" />}
   </>
 }
