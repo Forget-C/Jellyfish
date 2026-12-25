@@ -177,6 +177,11 @@ class ControlledModel:
                         raise ValueError('Unexpected outline sources')
                 elif [row['text'] for row in payload.get('units', [])] != list(filter(None, expected.splitlines())):
                     raise ValueError('Unexpected chapter units')
+            if conflicts := os.getenv('CANVAS_BROWSER_EXPLANATION_CONFLICTS'):
+                payload = json.loads(messages[1].content)
+                questions = [json.loads(conflicts)[note['text']] for note in payload['explanations']]
+                reply = dict(json.loads(os.environ['CANVAS_BROWSER_ANALYSIS']), questions=questions)
+                return AIMessage(content=json.dumps(reply, ensure_ascii=False), response_metadata={'finish_reason': 'stop'})
             if os.getenv('CANVAS_BROWSER_ANALYSIS_TIMEOUT') and len(control['analysis_calls']) == 1:
                 from httpx import ReadTimeout
                 raise ReadTimeout('controlled analysis timeout')
