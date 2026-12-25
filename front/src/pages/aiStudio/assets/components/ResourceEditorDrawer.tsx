@@ -27,6 +27,7 @@ import { ProfileImageDialog, type ProfileSelection } from './ProfileImageDialog'
 import { ActorPortraitUpload } from './ActorPortraitUpload'
 import { CharacterLooks } from './CharacterLooks'
 import { views, AssetFields, AssetPictures, AssetDetailLayout, CharacterFields } from './AssetDetailPanels'
+import { ActingRoles } from './ActingRoles'
 import { DefaultActor } from './DefaultActor'
 import './resourceEditor.css'
 
@@ -83,6 +84,7 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
   initialOptions.current = { seed, defaultVisualStyle, getDefaultStyle }
   const serverTasks = useTaskUiStore(state => state.serverItems)
   const [actorEditor, setActorEditor] = useState<{ id?: string }>()
+  const [actingRole, setActingRole] = useState<string>()
   const [creatingRole, setCreatingRole] = useState(false)
   const [draftActor, setDraftActor] = useState<string | null>(null)
   const [resource, setResource] = useState<Resource>()
@@ -323,6 +325,7 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
     setRecoverable([])
     setActorEditor(undefined)
     setCreatingRole(false)
+    setActingRole(undefined)
     setDraftActor(kind === 'character' && !assetId ? seed?.actorId ?? null : null)
     normalGenerationConfig.current = {}
     setGenerationLook(undefined)
@@ -1016,6 +1019,8 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
       {objectKind !== kind && <Alert type="warning" message={uiText("资源类型与本场对象不同，创建后无法自动关联。改回同类即可自动关联。")} />}
     </>}
     {kind === "actor" && (detailsLocked || openingUnsaved) && <small>{uiText("外貌资料尚未生效，确认并保存后才会用于生成。")}</small>}
+    {open && kind === 'actor' && resource?.project_id && resource.id === assetId && !loadFailed && !creatingRole && !actingRole &&
+      <ActingRoles key={resource.id} projectId={resource.project_id} actorId={resource.id} onOpen={setActingRole} />}
     {detailFields}
     {lasting && <section><h3>{uiText("长期参考")}</h3>{referenceSection()}</section>}
   </>} pictures={detailPictures} />
@@ -1119,6 +1124,9 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
         if (actorEditor.id) setDraftActor(actorEditor.id)
         setActorEditor(undefined)
       }} />}
+    {open && actingRole && kind === 'actor' && resource?.project_id && <ResourceEditorDrawer
+      key={actingRole} open drawer kind="character" projectId={resource.project_id} assetId={actingRole}
+      onClose={() => setActingRole(undefined)} />}
     {open && creatingRole && kind === 'actor' && resource?.project_id && <ResourceEditorDrawer
       key={resource.id} open kind="character" projectId={resource.project_id}
       seed={{ name: resource.name, actorId: resource.id }} onClose={() => setCreatingRole(false)} />}
