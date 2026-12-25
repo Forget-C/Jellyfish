@@ -125,7 +125,7 @@ export function TaskHistory({ open, onClose }: { open: boolean; onClose: () => v
           { title: uiText("创建时间"), width: 170, render: (_, item) => new Date((byId.get(item.taskId)?.created_at_ts ?? 0) * 1000).toLocaleString(currentLanguage(), { hour12: false }) },
           { title: uiText("操作"), width: 185, render: (_, item) => <Space>
             {item.onNavigate ? <Button type="link" size="small" onClick={() => { item.onNavigate?.(); onClose() }}>{uiText("查看")}</Button> : null}
-            {['appearance_candidate', 'library_appearance_candidate', 'actor_portrait'].includes(item.relationType ?? '') || !['queued', 'running'].includes(item.status) ? <Button type="link" size="small"
+            {item.stage === 'submission_unknown' || ['appearance_candidate', 'library_appearance_candidate', 'actor_portrait'].includes(item.relationType ?? '') || !['queued', 'running'].includes(item.status) ? <Button type="link" size="small"
               onClick={() => setResultTaskId(item.taskId)}>{uiText("查看结果")}</Button> : null}
             {['queued', 'running'].includes(item.status) ? <Button type="link" danger size="small" disabled={item.cancelRequested}
               onClick={() => { void cancelTask(item.taskId).then(() => setRevision((value) => value + 1)) }}>{uiText("取消")}</Button> : null}

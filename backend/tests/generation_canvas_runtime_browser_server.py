@@ -1552,7 +1552,8 @@ async def lifespan(_app):
                             return httpx.Response(202)
                         return httpx.Response(200, json={'state': 'cancelled'})
                     if request.method == 'POST':
-                        remote = 'remote-' + str(len(control['media_calls']))
+                        # 跨进程切换服务时，由旅程提供旧提供方的编号起点，避免重复编号和图片。
+                        remote = 'remote-' + str(int(os.getenv('PORTRAIT_REMOTE_OFFSET', '0')) + len(control['media_calls']))
                         call = {'submit': remote}
                         if cutover == 'kling' or (cutover == 'resume' and os.getenv('PORTRAIT_TAKEOVER')):
                             call['body'] = json.loads(request.content)
