@@ -62,6 +62,21 @@ export async function checkRelations({ device, origin, studio, read, chapter }) 
     await click('故事理解')
     await click(/查看差异/)
     await page.getByText(/同范围实质反证/).first().waitFor()
+    const resolve = process.argv.includes('--resolve')
+    const review = async (action, reason) => {
+      const panel = page.locator('article .story-evidence').first()
+      if (!await panel.evaluate(element => element.open)) await panel.getByText('关系事实依据').click()
+      await panel.getByText('核对反证与人工决定').click()
+      await panel.getByLabel('处理方式').selectOption(action)
+      if (action === 'phase') await panel.getByLabel('判断适用条件').fill('1970至1975年')
+      await panel.getByLabel('说法或决定依据').fill(reason)
+      await panel.getByRole('button', { name: '保存核对决定' }).click()
+      await panel.getByText(reason, { exact: true }).waitFor()
+    }
+    if (resolve) {
+      await review('keep', '保留原值不能抵消反证')
+      assert.deepEqual((await read(edges + item)).items.map(edge => edge.id), [earlier.id])
+    }
     await page.goto(origin + project + '?tab=story')
     await click('章节建议')
     await page.getByText(/同范围实质反证/).first().waitFor()
@@ -69,6 +84,12 @@ export async function checkRelations({ device, origin, studio, read, chapter }) 
     await page.getByText(/区分变化与反证/).click()
     for (const reason of ['剧情变化', '后文揭示', '分析错判', '主动改设定', '来源失效']) {
       await page.getByText(reason, { exact: true }).first().waitFor()
+    }
+    if (resolve) {
+      await page.getByText('关系事实依据', { exact: true }).first().click()
+      await page.getByText('保留原值不能抵消反证', { exact: true }).waitFor()
+      await review('phase', '早期独占与后期分开核对')
+      assert.deepEqual((await read(edges + item)).items.map(edge => edge.id), [earlier.id])
     }
     await read(path, { title: '核对反证' }, 'PATCH')
     assert.equal((await read(source)).items.find(row => row.id === fact.id).groups.length, 2)

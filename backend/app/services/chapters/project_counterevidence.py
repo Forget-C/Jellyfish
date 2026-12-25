@@ -1,14 +1,16 @@
 """正式章节只对已关联、范围一致的项目关系提供反证，不发布新的正面设定。"""
 from uuid import UUID, uuid4
 
+from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.models.studio_projects import ChapterHistory
 from app.models.story_evidence import StoryChapterSource, StoryEvidence
-from app.schemas.studio.story_evidence import DecisionRef, EvidenceGroup, SourceWrite
+from app.schemas.studio.story_evidence import DecisionRef, EvidenceGroup, ReviewWrite, SourceWrite
 from app.schemas.studio.story_relations import DirectQuery
 from app.services.chapters.project_relations import _conditions
 from app.services.studio.relation_query import matching
-from app.services.studio.story_evidence import assess_groups, change_source, index_pending, report
+from app.services.studio.story_evidence import assess_groups, change_source, index_pending, report, review_fact
 
 
 def candidates(content):
@@ -69,6 +71,20 @@ async def conflicts(graph, row, first, second):
                 yield edge
 
 
+async def _reassigned(db, record, source):
+    """只对原反证涉及的两端检查改派。单纯改写或撤回原句不产生新的身份判断。"""
+    prior = await db.get(ChapterHistory, source.history_id)
+    if not prior or prior.chapter_id != record.chapter_id:
+        raise HTTPException(409, '原反证出处暂不可读，请稍后核实')
+    current = {m['owner']: m['project_identity_id']
+               for m in (record.content.get('understanding') or {}).get('project_matches', [])}
+    for row, first, second in candidates(prior.content):
+        if (row['source'], row['start'], row['end']) == (source.owner, source.start, source.end):
+            if current.get(row['source'], first) != first or current.get(row['target'], second) != second:
+                return True
+    return False
+
+
 async def reconcile(graph, record, claims):
     """在项目锁内按当前正式原句逐组同步，位置变化不重复计数。"""
     db, project = graph.db, graph.project_id
@@ -109,6 +125,10 @@ async def reconcile(graph, record, claims):
         fact = next((item for item in facts.items if item.id == source.fact_id), None)
         ref = DecisionRef(kind='chapter', request_id=source.request_id)
         if fact and ref not in fact.withdrawn:
+            if not fact.blocked and await _reassigned(db, record, source):
+                await review_fact(graph, 'relation', subject, ReviewWrite(
+                    request_id=uuid4(), fact_id=fact.id, expected_count=len(fact.reviews), scope=fact.scope,
+                    action='conflict', reason='系统提示：原章反证涉及的身份已改派，请重新核对关系两端'))
             await change_source(graph, 'relation', subject, SourceWrite(
                 request_id=uuid4(), source=ref, fact_id=fact.id, withdrawn=True,
                 expected_count=len(fact.changes)), chapter_save=True)

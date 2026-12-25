@@ -3,6 +3,8 @@ import json
 import os
 from uuid import uuid4
 
+import pytest
+
 from tests.chapter_save import save_chapter_sync
 from tests.isolated_mysql import TARGET_ENV
 from .controlled import CHAPTER
@@ -115,7 +117,8 @@ def test_one_review_per_relation_and_period():
         assert sorted(link['start_year'] for link in links if link['semantic'] == 'partner') == [2001, 2003]
 
 
-def test_formal_denial_only_suspends_same_period_and_condition():
+@pytest.mark.parametrize('decision', ['keep', 'revise', 'exclude', 'missing', 'reassign'])
+def test_formal_denial_only_suspends_same_period_and_condition(decision):
     raw = '2001年1月1日林渡和江涛并非合伙人。'
     api = None
 
@@ -165,3 +168,35 @@ def test_formal_denial_only_suspends_same_period_and_condition():
         against = next(g for g in fact['groups'] if g['stance'] == 'against')
         assert api.post(url+'/source', json=dict(source=against['sources'][0], fact_id=fact['id'],
                      request_id=str(uuid4()), expected_count=0, withdrawn=True)).status_code == 409
+
+        if decision == 'missing':
+            support = next(g for g in fact['groups'] if g['stance'] == 'support')
+            post(url+'/source', source=support['sources'][0], fact_id=fact['id'],
+                 request_id=str(uuid4()), expected_count=0, withdrawn=True)
+        elif decision != 'reassign':
+            post(url+'/review', action=decision, fact_id=fact['id'], request_id=str(uuid4()),
+                 expected_count=0, scope='现实', reason='重核原合伙协议')
+        unaffected = {later['id'], dream['id']}
+
+        def active():
+            return {row['id'] for row in api.get(path+'/'+first).json()['data']['items']}
+
+        assert active() == unaffected
+        if decision == 'reassign':
+            other = post(root+'story-identities', request_id=str(uuid4()), expected_revision=0,
+                         attributes=dict(kind='person', display_name='林渡', identification='另一人'))
+            correction = dict(correct_from=first, project_matches={options[0]['key']: other['id']})
+            accepted = preview(**correction)['confirmation']
+            save_chapter_sync(api, CHAPTER, json=dict(role_changes=dict(edits={}, confirmation=accepted,
+                                                                        **correction))).raise_for_status()
+        else:
+            save_chapter_sync(api, CHAPTER, json=dict(raw_text='林渡和江涛一起散步。')).raise_for_status()
+        assert active() == (unaffected | {contested['id']} if decision == 'keep' else unaffected)
+        if decision == 'keep':
+            for year, expected in [(2001, {contested['id'], dream['id']}), (2002, set()), (2003, {later['id']})]:
+                periods = post(path+'/query', identity=first, year_from=year, year_to=year)['time_status']
+                assert {key for key, status in periods.items() if status == 'match'} == expected
+        if decision == 'revise':
+            post(url+'/review', action='revise', fact_id=fact['id'], request_id=str(uuid4()),
+                 expected_count=1, scope='现实', reason='反证撤回后再次确认原范围')
+            assert active() == unaffected | {contested['id']}
