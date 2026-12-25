@@ -390,6 +390,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setAnalysisOpen(false)
     setReferenceNames({}); setBaseline(''); setName(''); setDescription(''); setFacts({}); setReferences([]);
     setSavedActions([])
+    reviewDrafts.current.clear()
     setUpdatingCopy(undefined)
     setResource(undefined); savedResource.current = undefined; setImages([]); setCandidates([]); setEditingImage(undefined); setTasks({}); setGeneration({}); setEditingGeneration({}); setEditingAngles(['FRONT']); setShowPreview(false); setSelectedAngles(['FRONT']); setPage(initialPage); setError(''); setCloseRequested(false)
     const initialVisual = seed?.visual_style ?? defaultVisualStyle as '现实' | '动漫'
@@ -768,6 +769,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setPublishName(resource.name)
     setPage('publish')
   }
+  const reviewDrafts = useRef(new Map<string, Map<string, Map<string, string>>>())
   const [updatingCopy, setUpdatingCopy] = useState<{ libraryId: string; reverse: boolean }>()
   const [relation, setRelation] = useState<{ id: string; title: string }>()
   const viewActor = (key: string, id: string, label: string) => ({
@@ -1187,7 +1189,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     id={drawerId} open drawer={isDrawer} inline={inline} renderToolbar={renderToolbar}
     title={updatingCopy.reverse ? uiText('资料更新 · 资产库到项目') : uiText('资料更新 · 项目到资产库')} backLabel={uiText('返回编辑')} actions={null}
     onClose={() => { if (!busy) setUpdatingCopy(undefined) }}>
-    <ActorLibraryReview key={resource.id + updatingCopy.libraryId + updatingCopy.reverse} projectActorId={resource.id} {...updatingCopy}
+    <ActorLibraryReview drafts={reviewDrafts.current} key={resource.id + updatingCopy.libraryId + updatingCopy.reverse} projectActorId={resource.id} {...updatingCopy}
       onProjectUpdated={latest => { reconcile(latest, pending()) }}
       busy={busy} setBusy={setBusy} />
   </ResourceEditorFrame>

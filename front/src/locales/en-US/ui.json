@@ -7586,5 +7586,11 @@
   "选择后只保留所选暂存，不会修改正式章节。取消会保留两份。": "Only the selected draft will be kept. The saved chapter will stay unchanged. Cancel to keep both.",
   "当前暂存": "Current draft",
   "旧稿": "Older draft",
+  "可批量处理": "Eligible fields",
+  "批量保留": "Keep eligible fields",
+  "批量采用": "Accept eligible fields",
+  "字段倒序": "Reverse field order",
+  "紧凑布局": "Compact layout",
+  "显示全部字段": "Show all fields",
   "查看完整暂存": "View full draft data"
 }

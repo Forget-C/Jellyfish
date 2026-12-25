@@ -14,11 +14,14 @@ type Change = { key: keyof Resource; label: string; before: string; value: strin
 const display = (value: unknown) => Array.isArray(value) ? value.join('\n') : String(value ?? '')
 
 /** 每轮从正式档案重读两端，编辑器里的未保存输入不参与核对。 */
-export function ActorLibraryReview({ projectActorId, libraryId, reverse, onProjectUpdated, busy, setBusy }: {
+export function ActorLibraryReview({ drafts, projectActorId, libraryId, reverse, onProjectUpdated, busy, setBusy }: {
+  drafts: Map<string, Map<string, Map<string, string>>>
   projectActorId: string; libraryId: string; reverse: boolean; onProjectUpdated: (latest: Resource) => void
   busy: boolean; setBusy: (value: boolean) => void
 }) {
   const t = useUiText()
+  // 只复用同一方向的输入。重新进入时所有决定仍从保留目标开始。
+  const scope = JSON.stringify([projectActorId, libraryId, reverse])
   const [pair, setPair] = useState<[Resource, Resource]>()
   const [failed, setFailed] = useState(false)
   const { options } = useProjectStyleOptions()
@@ -78,7 +81,7 @@ export function ActorLibraryReview({ projectActorId, libraryId, reverse, onProje
     if (after.trim()) allowed.push('after')
     allowed.push('custom')
     if (before.trim() && !(choices && target.origin === 'created')) allowed.push('clear')
-    groups.push({ id: key, items: [{ id: key, subject, before, after }], allowed, initial: 'before',
+    groups.push({ id: key, items: [{ id: key, subject, before, after }], allowed, initial: 'before', batch: true,
       note: [!after.trim() && t('来源为空，保留目标值'), key === 'tags' && t('手改标签时每行一个'),
         choices?.join(' / ')].filter(Boolean).join(' · ') })
   }
@@ -93,6 +96,7 @@ export function ActorLibraryReview({ projectActorId, libraryId, reverse, onProje
     setBusy(true)
     try {
       await StudioEntitiesService.updateActorLibraryCopy({ entityId: sourceId, requestBody })
+      drafts.delete(scope)
       setDone(true)
       const [{ data }, { data: other }] = await Promise.all([
         StudioEntitiesApi.get('actor', targetId), StudioEntitiesApi.get('actor', sourceId),
@@ -128,6 +132,9 @@ export function ActorLibraryReview({ projectActorId, libraryId, reverse, onProje
       </Space>
     </>}
     {!!groups.length && <div hidden={!!preview}><LinkedComparison groups={groups}
+      bulk={{ saved: drafts.get(scope), onDrafts: value => drafts.set(scope, value),
+        scope: t('可批量处理'), excluded: t('未纳入'), filtered: t('筛选外'),
+        keep: t('批量保留'), accept: t('批量采用'), reverse: t('字段倒序'), compact: t('紧凑布局'), reset: t('显示全部字段') }}
       labels={{ before: beforeLabel, after: afterLabel, custom: t('手改'), clear: t('明确清空'), filter: t('筛选字段'), pending: t('待核对'),
         submit: t('预览更新'), change: t('资料对照'), keep: reverse ? t('保留项目值') : t('保留库端'), accept: reverse ? t('采用库端值') : t('采用项目值') }}
       feedback={feedback} onSubmit={({ decisions }) => {
