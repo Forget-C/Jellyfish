@@ -1,5 +1,5 @@
 import { Button, Checkbox, Space } from 'antd'
-import type { ScriptDraft, ScriptItem, ScriptParticipation } from '../../../../services/generated'
+import type { ScriptDraft, ScriptItem_Input as ScriptItem, ScriptParticipation } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { participantLabel } from './ScriptParticipants'
 import { modes, roles } from './scriptItems'

@@ -660,12 +660,15 @@ async def _adopt_script(db, chapter, script):
     """转换依据只允许沿用已采用记录，或使用本章当前版本的真实任务交付。"""
     from app.services.task_service import require_task_initiator
 
+    from app.services.structured_script.rewrite import verify_revisions
+
     source = chapter.raw_text
     proof = script.get('conversion')
     adopted = chapter.structured_script or {}
     if not proof:
         if adopted.get('conversion'):
             raise HTTPException(409, '请保留原剧本的转换依据与删减决定')
+        await verify_revisions(db, chapter, script, source)
         return dict(script, origin='manual', source_text=source)
     if adopted.get('conversion') == proof:
         original = adopted
@@ -684,6 +687,7 @@ async def _adopt_script(db, chapter, script):
         require_task_initiator(db, task)
         if key == 'script_candidate' and task.result.get('script_waits'):
             raise HTTPException(409, '请先核对剧本候选中标出的原稿格式、场界或指代，再正式采用')
+    await verify_revisions(db, chapter, script, source)
     _check_pending_participants(script, original)
     return dict(script, origin='converted', source_text=source)
 

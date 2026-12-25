@@ -31,7 +31,9 @@ def verify_sources(request, raw):
 def propose(llm, inputs):
     """从被冻结的本机项构建请求，返回项依据由服务端确定。"""
     request = inputs.rewrite
-    data = request.model_dump(mode='json', exclude_defaults=True)
+    # 上次的回执与出处只在本机核对，现稿请求不得附带发出原文。
+    private = {'__all__': {'scene': {'items': {'__all__': {'insertion', 'revision'}}}}}
+    data = request.model_dump(mode='json', exclude_defaults=True, exclude={'targets': private, 'neighbors': private})
     targets = [item.id for row in request.targets for item in row.scene.items]
     if request.insertion:
         targets = [request.insertion.target]
@@ -55,3 +57,53 @@ def propose(llm, inputs):
         raise DirectingOutputError('剧本重做超出范围或答复不完整')
     return dict(request=data, changes=[dict(target=targets[c.index], text=c.text) for c in result.changes],
                 expansion=result.expansion)
+
+
+def _items(script):
+    scenes = [*script.get('scenes', []), *(row['scene'] for row in script.get('removals', []))]
+    return {item['id']: item for scene in scenes for item in scene['items']}
+
+
+def _verify_item(item, key, report):
+    """补入位置允许后续手工调序，但出处、生成正文和目标必须来自同一交付。"""
+    request = report['request']
+    changes = {row['target']: row['text'] for row in report['changes']}
+    if key == 'insertion':
+        valid = (item['id'] in changes and (request.get('insertion') or {}).get('target') == item['id']
+                 and request.get('sources') == [item[key]['link']])
+    else:
+        valid = (changes.get(item['id']) == item[key]['generated']
+                 and item[key]['source'] == bool(request.get('selection'))
+                 and (not request.get('insertion') or item.get('insertion')))
+    if not valid:
+        raise HTTPException(409, '局部重做的出处或候选已变化，请重新核对')
+
+
+async def verify_revisions(db, chapter, script, source):
+    """只核实本次新采用的局部回执。原有出处不随任务清理或手改失效。"""
+    from app.models.task import Task
+    from app.schemas.studio.projects import ChapterRead
+    from app.services.task_service import require_task_initiator
+
+    previous = _items(chapter.structured_script or {})
+    reports = {}
+    for target, item in _items(script).items():
+        prior = previous.get(target, {})
+        for key in ('insertion', 'revision'):
+            if item.get(key) == prior.get(key):
+                continue
+            if not item.get(key):
+                raise HTTPException(409, '请保留局部重做的依据')
+            task_id = item[key]['task_id']
+            if task_id not in reports:
+                task = await db.get(Task, task_id)
+                if (not task or task.target_removed or task.status != 'succeeded'
+                        or task.target_type != 'chapter_analysis' or task.target_id != chapter.id
+                        or task.project_id != chapter.project_id or not (task.result or {}).get('rewrite_report')
+                        or task.input_snapshot['agent_input'].get('script_basis') != ChapterRead.model_validate(chapter).basis_version):
+                    raise HTTPException(409, '局部重做候选已过期，请重新核对')
+                require_task_initiator(db, task)
+                reports[task_id] = task.result['rewrite_report']
+            _verify_item(item, key, reports[task_id])
+            if key == 'insertion' and source != chapter.raw_text:
+                raise HTTPException(409, '请先核对剧本与当前原文的差异')

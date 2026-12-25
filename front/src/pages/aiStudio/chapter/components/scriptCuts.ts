@@ -1,18 +1,20 @@
-import type { ScriptDraft, ScriptItem } from '../../../../services/generated'
+import type { ScriptDraft, ScriptItem_Input as ScriptItem } from '../../../../services/generated'
 
 // 只为展示和核对投影当前位置，不改写转换任务的原始回执。
 export function withPieces(draft: ScriptDraft): ScriptDraft {
   const proof = draft.conversion
   if (!proof) return draft
+  const inserted = []
   const groups = new Map<string, ScriptItem[]>()
   for (const scene of [...draft.scenes, ...draft.removals?.map(row => row.scene) ?? []]) for (const item of scene.items) {
+    if (item.insertion) inserted.push(item.insertion.link)
     if (!item.piece) continue
     const list = groups.get(item.piece.original) ?? []
     list.push(item)
     groups.set(item.piece.original, list)
   }
-  if (!groups.size) return draft
-  const links = proof.links.flatMap(link => {
+  if (!groups.size && !inserted.length) return draft
+  const links = [...proof.links, ...inserted].flatMap(link => {
     const group = groups.get(link.target)
     if (!group) return [link]
     if (link.field === 'speaker') return group.map(item => ({ ...link, target: item.id }))
@@ -28,6 +30,7 @@ export function withPieces(draft: ScriptDraft): ScriptDraft {
 
 // 浏览器选择为 UTF-16，原文以码点计数。已改写的原句没有可靠的自动切点。
 export function splitItem(item: ScriptItem, offset: number, proof: ScriptDraft['conversion']) {
+  if (item.insertion) return
   const text = item.text.slice(0, offset)
   const rest = item.text.slice(offset)
   if (!text.trim() || !rest.trim() || /[\uD800-\uDBFF]$/.test(text)) return
@@ -42,7 +45,7 @@ export function splitItem(item: ScriptItem, offset: number, proof: ScriptDraft['
   const attributes = item.attributes?.speaker ? { speaker: item.attributes.speaker } : undefined
   return [
     { ...item, text, piece: range && { original, start, end: boundary } },
-    { ...item, id: crypto.randomUUID(), text: rest, attributes, joined: [], piece: range && { original, start: boundary, end } },
+    { ...item, revision: undefined, id: crypto.randomUUID(), text: rest, attributes, joined: [], piece: range && { original, start: boundary, end } },
   ]
 }
 

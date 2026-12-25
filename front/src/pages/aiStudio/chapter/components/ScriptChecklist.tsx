@@ -63,7 +63,8 @@ function check(draft: ScriptDraft, chars: string[], { waits = [], classification
       }
       for (const span of links) {
         const text = fields[span.field] ?? ''
-        const valid = span.start >= conversion.start && span.end <= conversion.end && span.start < span.end
+        const valid = (('kind' in row && row.insertion?.link === span) ||
+          (span.start >= conversion.start && span.end <= conversion.end)) && span.start < span.end
           && chars.slice(span.start, span.end).join('') === span.excerpt
         const entry = { target, span, text }
         const merged = links.some(other => other.field === span.field && (other.start !== span.start || other.end !== span.end))

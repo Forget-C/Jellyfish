@@ -88,6 +88,29 @@ class ScriptPiece(BaseModel, extra='forbid'):
     end: int = Field(gt=0)
 
 
+class ScriptLink(BaseModel):
+    """单个场次或场内字段与原处的对应，位置按 Unicode 码点。"""
+    model_config = ConfigDict(extra='forbid')
+    target: str
+    field: str
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    excerpt: str
+
+
+class ScriptRevision(BaseModel, extra='forbid'):
+    """局部重做的原始交付与当前可手改正文分开核对。"""
+    task_id: str = Field(pattern=r'\S')
+    generated: str = Field(pattern=r'\S')
+    source: bool
+
+
+class ScriptAddition(BaseModel, extra='forbid'):
+    """原文新补入项的出处独立于首次整稿转换回执。"""
+    task_id: str = Field(pattern=r'\S')
+    link: ScriptLink
+
+
 class ScriptItem(BaseModel):
     """保留用户输入的空白和换行，只拒绝全空内容。"""
     model_config = ConfigDict(extra='forbid')
@@ -95,6 +118,8 @@ class ScriptItem(BaseModel):
     kind: Literal['action', 'dialogue', 'description', 'sound', 'screen_text', 'transition', 'note']
     text: str = Field(pattern=r'\S')
     piece: ScriptPiece | None = None
+    revision: Annotated[ScriptRevision | None, Field(exclude_if=lambda value: value is None)] = None
+    insertion: Annotated[ScriptAddition | None, Field(exclude_if=lambda value: value is None)] = None
     joined: Annotated[list[ScriptHeader], Field(default_factory=list)]
     participant_ids: Annotated[list[str], Field(default_factory=list)]
     participation: Annotated[dict[str, ScriptParticipation], Field(default_factory=dict)]
@@ -103,6 +128,8 @@ class ScriptItem(BaseModel):
     @model_validator(mode='after')
     def check_attributes(self):
         """局部时空跨类型适用，其余字段只由对应类型解释。"""
+        if self.insertion and (self.insertion.link.target != self.id or self.insertion.link.field != self.kind):
+            raise ValueError('补入出处必须对应本项')
         if self.attributes.keys() - _FIELDS[self.kind] - SCRIPT_CONTEXT:
             raise ValueError('场内内容类型与字段不符')
         if self.participation.keys() - set(self.participant_ids):
@@ -122,16 +149,6 @@ class ScriptScene(ScriptHeader):
     """稳定场次标识独立于场序。"""
     participants: Annotated[list[ScriptParticipant], Field(default_factory=list)]
     items: list[ScriptItem] = Field(min_length=1)
-
-
-class ScriptLink(BaseModel):
-    """单个场次或场内字段与原处的对应，位置按 Unicode 码点。"""
-    model_config = ConfigDict(extra='forbid')
-    target: str
-    field: str
-    start: int = Field(ge=0)
-    end: int = Field(gt=0)
-    excerpt: str
 
 
 class ScriptFact(BaseModel):

@@ -2,7 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { ScriptItem } from './ScriptItem';
+import type { ScriptItem_Output } from './ScriptItem_Output';
 import type { ScriptParticipant } from './ScriptParticipant';
 /**
  * 场内项全部移走后，原场头和局部要求仍可单独删除。
@@ -20,5 +20,5 @@ export type RemovedScriptScene_Output = {
     notes?: string;
     requirements?: string;
     participants?: Array<ScriptParticipant>;
-    items: Array<ScriptItem>;
+    items: Array<ScriptItem_Output>;
 };

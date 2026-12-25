@@ -1,7 +1,7 @@
 import { Button, Modal, Space } from 'antd'
 import { useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
-import type { ScriptDraft, ScriptFact, ScriptItem } from '../../../../services/generated'
+import type { ScriptDraft, ScriptFact, ScriptItem_Input as ScriptItem } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import type { AutomaticReading } from './ReferenceReader'
 

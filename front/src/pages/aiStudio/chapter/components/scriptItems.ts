@@ -1,4 +1,4 @@
-import type { ScriptItem } from '../../../../services/generated'
+import type { ScriptItem_Input as ScriptItem } from '../../../../services/generated'
 
 export const roles = { speaker: '说话人', addressee: '说话对象', listener: '实际听见者', source: '声源' }
 export const modes = {
@@ -32,6 +32,12 @@ export const itemFields = (kind: ScriptItem['kind']): Record<string, string> =>
 
 export function validLocalItem(item: ScriptItem) {
   return typeof item?.id === 'string' && typeof item.text === 'string' && Object.prototype.hasOwnProperty.call(scriptKinds, item.kind)
+    && (!item.revision || (typeof item.revision.task_id === 'string' && typeof item.revision.generated === 'string'
+      && typeof item.revision.source === 'boolean'))
+    && (!item.insertion || (typeof item.insertion.task_id === 'string' && item.insertion.link?.target === item.id
+      && item.insertion.link.field === item.kind && typeof item.insertion.link.excerpt === 'string'
+      && Number.isInteger(item.insertion.link.start) && item.insertion.link.start >= 0
+      && Number.isInteger(item.insertion.link.end) && item.insertion.link.end > item.insertion.link.start))
     && (item.joined === undefined || (Array.isArray(item.joined) && item.joined.every(header =>
       typeof header?.id === 'string' && Object.values(header).every(value => typeof value === 'string'))))
     && (item.piece === undefined || item.piece === null || (typeof item.piece.original === 'string' && Number.isInteger(item.piece.start)

@@ -2,17 +2,21 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ScriptAddition } from './ScriptAddition';
 import type { ScriptHeader } from './ScriptHeader';
 import type { ScriptParticipation } from './ScriptParticipation';
 import type { ScriptPiece } from './ScriptPiece';
+import type { ScriptRevision } from './ScriptRevision';
 /**
  * 保留用户输入的空白和换行，只拒绝全空内容。
  */
-export type ScriptItem = {
+export type ScriptItem_Output = {
     id: string;
     kind: 'action' | 'dialogue' | 'description' | 'sound' | 'screen_text' | 'transition' | 'note';
     text: string;
     piece?: (ScriptPiece | null);
+    revision?: (ScriptRevision | null);
+    insertion?: (ScriptAddition | null);
     joined?: Array<ScriptHeader>;
     participant_ids?: Array<string>;
     participation?: Record<string, ScriptParticipation>;

@@ -2,7 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { ScriptItem } from './ScriptItem';
+import type { ScriptItem_Output } from './ScriptItem_Output';
 import type { ScriptParticipant } from './ScriptParticipant';
 /**
  * 稳定场次标识独立于场序。
@@ -20,5 +20,5 @@ export type ScriptScene_Output = {
     notes?: string;
     requirements?: string;
     participants?: Array<ScriptParticipant>;
-    items: Array<ScriptItem>;
+    items: Array<ScriptItem_Output>;
 };

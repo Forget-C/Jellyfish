@@ -542,6 +542,7 @@ function ChapterEditor({
   const preparationTask = useRef<string>()
   const [preparationError, setPreparationError] = useState<string>()
   const [previewScript, setPreviewScript] = useState(false)
+  const rewriteStart = useRef<{ taskId: string; draft: ScriptDraft; basis: string }>()
   const [rewriteReport, setRewriteReport] = useState<RewriteReport>()
   const [semanticReport, setSemanticReport] = useState<SemanticReport>()
   const [scriptRepairs, setScriptRepairs] = useState<ScriptRepair[]>([])
@@ -1095,7 +1096,8 @@ function ChapterEditor({
               applied: boolean; classifications: SourceClassification[]
             }
             if (reading.rewrite_report) {
-              setRewriteReport(reading.rewrite_report)
+              const start = rewriteStart.current
+              setRewriteReport({ ...reading.rewrite_report, taskId, start: start?.taskId === taskId ? start : undefined })
               setAnalysisId(undefined)
               return
             }
@@ -1252,6 +1254,9 @@ function ChapterEditor({
       if (!accepted || !canWrite()) return
       const { data } = accepted
       if (data) {
+        if (options.rewrite && (script ?? base?.structured_script)) {
+          rewriteStart.current = { taskId: data.task_id, draft: (script ?? base?.structured_script)!, basis: rewriteBasis }
+        }
         setOldAnalysis(undefined)
         setOutlineStart(options.scope === 'outline' ? {
           taskId: data.task_id, source: outlineInput, raw: rawText, opinions,
@@ -2127,6 +2132,7 @@ function ChapterEditor({
   const sourceChanged = !!outlineDraft || !!relationDrafts.length || !!roleDraft || rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
     || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
   const guidanceRows = guidance ?? (restore ?? base)?.script_guidance ?? []
+  const rewriteBasis = JSON.stringify([base?.basis_version, analysisSource, guidanceRows])
   const remaining = [guidance && uiText('剧本生成建议'), script && uiText('剧本'), chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
   const hasUnsavedChanges = hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
   const semantic: SemanticControl = {
@@ -2911,6 +2917,8 @@ function ChapterEditor({
             draft={(script ?? base.structured_script)!} guidance={guidanceRows} once={once}
             raw={rawText} selection={selectedRaw?.span} report={rewriteReport} update={setRewriteReport}
             disabled={!ownership.editable || actionsLoading || analysisBusy || !!conflict || rawText !== base.raw_text}
+            basis={rewriteBasis} locate={selectInRaw}
+            apply={next => { if (canWrite()) { setScript(next); setRewriteReport(undefined); setSaveError('') } }}
             submit={rewrite => void startAnalysis({ scope: 'script', rewrite })} />}
           {area === 'script' ? <ChapterScriptEditor semantic={semantic} chapter={base} draft={script ?? base?.structured_script ?? undefined}
             adopted={base?.structured_script} editing={!!script} disabled={!ownership.editable || actionsLoading || !!conflict}

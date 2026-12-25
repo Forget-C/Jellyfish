@@ -162,6 +162,7 @@
   background: var(--app-surface, #fff);
   border-radius: 12px;
 }
+.chapter-script-rewrite,
 .chapter-script-origins { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 .chapter-script-origins select { max-width: 100%; }
 .chapter-source-card .chapter-editor-input { --chapter-input-padding: 4px 0; }

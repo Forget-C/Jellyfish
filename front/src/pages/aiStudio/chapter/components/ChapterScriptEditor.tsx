@@ -9,7 +9,7 @@ import { Button, Dropdown, Input, Space } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { ItemParticipation } from './ItemParticipation'
 import { ScriptParticipants } from './ScriptParticipants'
-import type { ChapterRead, AdoptedScript, ScriptDraft, ScriptItem } from '../../../../services/generated'
+import type { ChapterRead, AdoptedScript, ScriptDraft, ScriptItem_Input as ScriptItem } from '../../../../services/generated'
 import { itemFields, scriptKinds } from './scriptItems'
 
 const kinds = Object.keys(scriptKinds) as Array<ScriptItem['kind']>
@@ -87,6 +87,9 @@ function SceneItems({ scene, update, disabled, reading, objects, focus, scenes, 
       </article>
       return <div key={item.id}>
         {joined}
+        {item.revision && <small>{t(item.revision.source ? '从原文重新转换' : '按现稿调整')}
+          {item.text !== item.revision.generated && t(' · 已手改')}</small>}
+        {item.insertion && !proof && <p>{t('原文')} [{item.insertion.link.start},{item.insertion.link.end}) · {item.insertion.link.excerpt}</p>}
         <label className="chapter-editor-field">{label}
           <Input.TextArea id={`script-${item.id}`} autoSize value={item.text} readOnly={disabled} onChange={event => change({ text: event.target.value })} />
         </label>

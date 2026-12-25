@@ -1,6 +1,6 @@
 import { Button } from 'antd'
 import { useState } from 'react'
-import { TextComparison } from '../../../../components/TextComparison'
+import { RewriteReview } from './RewriteReview'
 import type { ScriptDraft, ScriptGuidance, ScriptRewrite, ScriptInsertion, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { sourceSlice } from '../../directing/sourceSelection'
@@ -8,12 +8,17 @@ import { withPieces } from './scriptCuts'
 import { itemFields, scriptKinds } from './scriptItems'
 
 export type RewriteReport = {
+  taskId: string
+  start?: { draft: ScriptDraft; basis: string }
   request: ScriptRewrite & { suggestion: string }
   changes: { target: string; text: string }[]
   expansion?: string
 }
 
 type Props = {
+  basis: string
+  apply: (draft: ScriptDraft) => void
+  locate: (link: SourceSpan) => void
   raw: string
   selection?: SourceSpan
   draft: ScriptDraft
@@ -26,7 +31,7 @@ type Props = {
 }
 
 /** 在本机按稳定标识裁剪，未选项和无关参与者不进入任务。 */
-export function ScriptRewritePanel({ raw, selection, draft, disabled, submit, report, update, guidance, once }: Props) {
+export function ScriptRewritePanel({ apply, locate, basis, raw, selection, draft, disabled, submit, report, update, guidance, once }: Props) {
   const t = useUiText()
   const [open, show] = useState(false)
   const [fromSource, setFromSource] = useState(false)
@@ -80,7 +85,7 @@ export function ScriptRewritePanel({ raw, selection, draft, disabled, submit, re
         ...(fromSource ? { selection, sources } : {}) })
     }
   }
-  return <section className="chapter-source-card" aria-label={fromSource ? t('从原文重新转换') : t('按现稿调整')}>
+  return <section className="chapter-source-card chapter-script-rewrite" aria-label={fromSource ? t('从原文重新转换') : t('按现稿调整')}>
     <Button aria-expanded={open} onClick={() => show(!open)}>{t('局部重做')}</Button>
     <Button disabled={!fromSource && !selection} onClick={() => {
       const ids = scenes.flatMap(({ scene }) => scene.items.filter(item => matches.has(item.id)).map(item => item.id))
@@ -132,7 +137,7 @@ export function ScriptRewritePanel({ raw, selection, draft, disabled, submit, re
     <Button disabled={disabled || (!targets.length && !destination) || stale || (fromSource && !selection)}
       onClick={generate}>{fromSource ? t('按原文生成候选') : t('按现稿生成候选')}</Button>
     {report && <>
-      <strong>{t('重做候选，仅供对照')}</strong>
+      <strong>{t('重做候选')}</strong>
       {report.request.sources?.map((link, i) => <p key={i}>{t('发起时的出处')} [{link.start},{link.end}) · {link.excerpt}</p>)}
       {report.request.guidance?.map((note, i) => <p key={i}>{t('随任务提供的建议')} · {note.text}</p>)}
       {report.request.suggestion && <p>{t('本次剧本建议')} · {report.request.suggestion}</p>}
@@ -143,14 +148,7 @@ export function ScriptRewritePanel({ raw, selection, draft, disabled, submit, re
             ?.items.find(item => item.id === report.request.insertion?.after)?.text ?? t('待核对') : t('场首')}
         <br />{t(scriptKinds[report.request.insertion.kind])} · {report.changes[0]?.text ?? t('未提出修改')}
       </p>}
-      {report.request.targets.map(({ position, scene }) => <article key={scene.id}>
-        <p>{t('第 {{count}} 场', { count: position })} · {scene.heading}</p>
-        {scene.items.map(item => {
-          const change = report.changes.find(row => row.target === item.id)
-          return change ? <TextComparison key={item.id} compact title={t('正文')} beforeLabel={t('发起时的剧本')}
-            afterLabel={t('候选')} state={{ before: item.text, after: change.text }} /> : <p key={item.id}>{t('未提出修改')} · {item.text}</p>
-        })}
-      </article>)}
+      <RewriteReview key={report.taskId} {...{ report, draft, basis, apply, disabled, locate }} />
       {report.expansion && <div>
         <strong>{t('需要另行授权')}</strong> · {report.expansion}
         <p>{t('未扩大范围。如需继续，请重新勾选目标后再生成。')}</p>

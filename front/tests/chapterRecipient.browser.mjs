@@ -27,6 +27,11 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: lines.map(excerpt => ({ excerpt, category: '剧情正文' })) }),
+    CANVAS_BROWSER_REWRITE: JSON.stringify({ '': { changes: [
+      { index: 0, text: '林渡递给江涛钥匙，江涛接住了。' },
+      { index: 1, text: '江涛在院里等。' },
+      { index: 2, text: '江涛用钥匙开门。' },
+    ] } }),
     CANVAS_BROWSER_NOVEL: JSON.stringify({ [raw]: { parts } }) },
 })
 try {
@@ -138,6 +143,36 @@ try {
     expected_basis_version: synced.basis_version, structured_script: partial,
   } })).status(), 422)
   assert.deepEqual(requests, [])
+  // 经确认的持有承接必须共同采用，独立场维持原值。
+  await open()
+  await button('局部重做').click()
+  await button('选择整章').click()
+  await analyze('按现稿生成候选')
+  await button('采用此项').first().click()
+  assert.equal(await button('采用此项').nth(2).getAttribute('aria-pressed'), 'true')
+  assert.equal(await button('采用此项').nth(1).getAttribute('aria-pressed'), 'false')
+  await button('保留此项').nth(2).click()
+  assert.ok(await button('预览所选修改').isDisabled())
+  await button('采用此项').nth(2).click()
+  await button('预览所选修改').click()
+  await button('局部重做').click()
+  assert.equal(await action.inputValue(), changed)
+  await button('局部重做').click()
+  assert.ok(await button('预览所选修改').isDisabled())
+  await button('采用此项').first().click()
+  await button('预览所选修改').click()
+  await button('应用所选到本机稿').click()
+  assert.deepEqual(await page.getByRole('textbox', { name: '动作', exact: true }).evaluateAll(rows => rows.map(el => el.value)),
+    ['林渡递给江涛钥匙，江涛接住了。', lines[1], '江涛用钥匙开门。'])
+  assert.deepEqual(await send(path), synced)
+  await button('保存').click()
+  await page.getByText('当前正式剧本', { exact: true }).waitFor({ timeout: 5000 })
+  const revised = (await send(path)).structured_script
+  assert.deepEqual(revised.recipient_edits, script.recipient_edits)
+  assert.deepEqual(revised.conversion, script.conversion)
+  assert.deepEqual(revised.scenes[1], original.scenes[1])
+  assert.equal(requests.length, 1)
+  console.log(id, revised.scenes[0].items[0].revision.task_id)
 } finally {
   await cleanup()
 }
