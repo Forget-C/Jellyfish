@@ -6,6 +6,7 @@ from tests.test_generation_canvas_check_reference_media import solid_png
 
 from app import dependencies
 from app.models.llm import Model
+from app.models.studio import ActorImage
 from tests.canvas_prompt_fixtures import bind_document_prompts
 from tests.test_canvas_mcp import AUTHORIZATION
 from tests.test_canvas_mcp_generation_runs import create_mcp_app, invoke, mcp_connection
@@ -79,16 +80,21 @@ async def test_mcp_can_select_published_copy_but_cannot_use_project_original(run
         found = await invoke(mcp, 'shared_asset_list', kind='actor', q='captain')
         assert [item['id'] for item in found['items']] == [shared_id]
 
-        # New private links are forbidden. Recreate a legacy dual use by adding the project last.
+        # Neither direction of a new cross-scope binding is legal.
         legacy = await web.post(f'{entities}/actor/{shared_id}/images', json={
             'file_id': original_ids[0], 'view_angle': 'BACK',
         })
         assert legacy.status_code == 403, legacy.text
         original = await web.post('/api/v1/studio/files/upload', files={'file': ('back.png', PNG, 'image/png')})
         back = original.json()['data']['id']
-        for parent in (f'{entities}/actor/{shared_id}', actor_path):
-            response = await web.post(parent + '/images', json={'file_id': back, 'view_angle': 'BACK'})
-            assert response.status_code == 201, response.text
+        photo = {'file_id': back, 'view_angle': 'BACK'}
+        shared = await web.post(f'{entities}/actor/{shared_id}/images', json=photo)
+        assert shared.status_code == 201, shared.text
+        blocked = await web.post(actor_path + '/images', json=photo)
+        assert blocked.status_code == 403, blocked.text
+        # Seed a legacy dual-use member to verify that MCP still hides the shared original.
+        async with runtime.sessions.begin() as db:
+            db.add(ActorImage(actor_id='project-captain', **photo))
         images = (await invoke(mcp, 'shared_asset_list_images', kind='actor', asset_id=shared_id))['items']
         assert sorted(image['view_angle'] for image in images) == ['FRONT', 'LEFT']
         selected = next(image for image in images if image['view_angle'] == 'LEFT')
