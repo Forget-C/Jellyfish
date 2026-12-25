@@ -6,6 +6,15 @@ import { useUiText } from '../../../../uiText'
 import { CandidateActorPicker, type AppendTarget } from './CandidateActorPicker'
 import { viewNames } from './CandidateViews'
 
+export type PhotoDraft = {
+  name: string
+  supplement: string
+  angles: Record<string, string>
+  primary: string
+  defaults: Record<string, string>
+  appending: boolean
+}
+
 export type CandidateCasting = {
   character?: string
   current: string
@@ -161,5 +170,17 @@ export function useActorPhotoConfirmation({ projectId, photos, casting, onCreate
     setDefaults(Object.fromEntries(Object.entries(defaults).filter(([, id]) => fileId && id !== fileId)))
   }
   const dirty = !created && (!!target || !!name || !!supplement || !!primary || Object.keys(angles).length > 0 || photos.length > 1)
-  return { appending, action, fields, photoFields, busy, created, dirty, clearSelection }
+  const draft = { name, supplement, angles, primary, defaults, appending }
+  const restore = (value: PhotoDraft) => {
+    setName(value.name)
+    setSupplement(value.supplement)
+    setAngles(value.angles)
+    setPrimary(value.primary)
+    setDefaults(value.defaults)
+    setAppending(value.appending)
+    // 恢复不预选改投或选角，须按当前人选和档案重新确认。
+    setTarget(undefined)
+    setCast(false)
+  }
+  return { draft, restore, appending, action, fields, photoFields, busy, created, dirty, clearSelection }
 }

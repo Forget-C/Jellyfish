@@ -1,3 +1,4 @@
+import { useAppearanceDraft } from './useAppearanceDraft'
 import { CandidateProgress } from '../../components/CandidateProgress'
 import { PortraitChanges } from './PortraitChanges'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -61,7 +62,8 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
   const locked = useRef(false)
   // 在途轮询只更新已提交依据，不能覆盖用户返回后继续编辑的文字。
   const basis = result?.metadata?.appearance_candidate
-  const [references, setReferences] = useState<CandidateReference[]>(() => suggestedPortrait(actor?.photos ?? []))
+  const [suggested] = useState(() => suggestedPortrait(actor?.photos ?? []))
+  const [references, setReferences] = useState<CandidateReference[]>(suggested)
   const initialAppearance = references.some(item => item.source_image_id) ? '保持参考照片中的五官辨识度' : prefill
   // 局改指令只用于原件，不能自动作为下一次普通生成的外貌。
   const baseline: string = basis?.edit_source ? '' : taskId ? basis?.appearance ?? '' : initialAppearance
@@ -72,7 +74,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
   }
   const direction = overrides ?? defaults
   const plan = useCandidateViews(references.length)
-  const edited = plan.views.length > 1 || plan.views[0] !== 'UNKNOWN' || references.length > 0 || appearance !== baseline || (Object.keys(defaults) as (keyof Direction)[]).some(key => defaults[key] !== direction[key])
+  const edited = plan.views.length > 1 || plan.views[0] !== 'UNKNOWN' || JSON.stringify(references) !== JSON.stringify(taskId ? [] : suggested) || appearance !== baseline || (Object.keys(defaults) as (keyof Direction)[]).some(key => defaults[key] !== direction[key])
   const confirmed = {
     style: direction.style.trim(), portrait_template: direction.portrait_template.trim(),
     actor_features: direction.actor_features.trim(), performance: direction.performance.trim(), suggestion: direction.suggestion.trim(),
@@ -190,8 +192,46 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
   const complete = chosen.length === selected.length
   const adoption = useActorPhotoConfirmation({
     projectId, casting, photos: complete ? chosen : [],
-    onCreated, onClose, onAppended: onAppended ?? onCreated,
+    onCreated, onClose: () => { local.clear(); onClose() }, onAppended: onAppended ?? onCreated,
   })
+  const local = useAppearanceDraft({
+    projectId, actorId: actor?.id, portrait, role: character ? character.id ?? 'unsaved' : undefined,
+    dirty: edited || adoption.dirty,
+    content: {
+      appearance: draft, direction, defaultStyle: defaults.style, views: plan.views,
+      references, taskIds, selected, photo: adoption.draft,
+    },
+  })
+  const restore = async (entry: typeof local.entries[number]) => {
+    if (busy || edited || adoption.dirty) return
+    setBusy(true)
+    setError('')
+    try {
+      if (projectId) {
+        const { data } = await StudioProjectsService.getProjectApiV1StudioProjectsProjectIdGet({ projectId })
+        if (!data) throw new Error()
+        const latestStyle = [data.visual_style, data.style].filter(Boolean).join(' · ')
+        setProject(data.name)
+        if (latestStyle !== projectStyle) {
+          setProjectStyle(latestStyle)
+          setError(t('项目风格已变化，请核对后再恢复。'))
+          return
+        }
+      }
+      const recovered = await local.restore(entry)
+      const saved = recovered.draft
+      setResults(recovered.results)
+      setTaskIds(saved.taskIds)
+      setDraft(saved.appearance)
+      setReferences(saved.references)
+      setOverrides(saved.direction)
+      plan.setViews(saved.views)
+      setSelected(saved.selected)
+      adoption.restore(saved.photo)
+      setStep('edit')
+    } catch { setError(t('暂时无法恢复本机草稿，请重新打开核实')) }
+    finally { setBusy(false) }
+  }
   const selectPhoto = (key: string) => {
     const cancel = selected.includes(key)
     if (cancel) adoption.clearSelection(photos.find(photo => photo.key === key)?.fileId)
@@ -230,7 +270,8 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
     actions={confirming ? adoption.action : editing ?
       <Button aria-label={submitLabel} type="primary" loading={busy} disabled={!!projectId && !project || !appearance.trim() || !plan.valid} onClick={() => submit()}>{submitLabel}</Button> :
       <Button aria-label={t('关闭')} onClick={leave}>{t('关闭')}</Button>}>
-    <DrawerDiscardDialog open={discardOpen} drawerId={id} onContinue={() => setDiscardOpen(false)} onDiscard={onClose} />
+    <DrawerDiscardDialog open={discardOpen} drawerId={id} onContinue={() => setDiscardOpen(false)} onKeep={local.saved ? onClose : undefined}
+      onDiscard={() => { local.clear(); onClose() }} />
     <div className="resource-editor-fields resource-upload-form">
       <Space wrap>
         {!portrait && steps.map(([key, label, disabled], index) => <Button key={key} aria-label={label}
@@ -240,6 +281,14 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
         </Button>)}
       </Space>
       <strong>{projectId ? project : t('资产库')} · {portrait ? t('补入演员档案') + ' · ' + actor?.name + ' · ' + actor?.id : count === 1 ? t('外貌候选 · 1 张辨识图') : t('外貌候选 · {{count}} 张', { count })}</strong>
+      {local.warning && <Alert type="warning" message={local.warning} />}
+      {local.saved && <small>{t('已暂存到本浏览器，清除数据或换设备后无法恢复。')}</small>}
+      {editing && !taskId && !edited && !adoption.dirty && local.entries.map(entry =>
+        <div key={entry.draftKey}>
+          <Button disabled={busy || !!projectId && !project} onClick={() => restore(entry)}>{t('恢复本机草稿')}</Button>
+          <small> · {new Date(entry.updated).toLocaleString()}</small>
+          {entry.defaultStyle !== defaults.style && <p>{t('建议风格已变化，恢复将保留本机设置。')} · {defaults.style}</p>}
+        </div>)}
       {!editing && projectId && source?.source_character_id && (source.source_character_name
         ? <a target="_blank" rel="noopener noreferrer" href={`/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(source.source_character_id)}/edit`}>
           {t('来源角色')} · {source.source_character_name}
