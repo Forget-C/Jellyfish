@@ -251,12 +251,16 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   }, [open, baseline, serialized, draftScope, loadFailed, dirty, creatingWithActor, draftActor, openingUnsaved, uiText])
 
   const recover = async (entry: PersonDraft) => {
-    if (busy || lock.current || activeDraft.current) return
+    if (busy || lock.current || dirty) return
     const epoch = loadEpoch.current
     lock.current = true
     setBusy(true)
     try {
-      const scope = await personDraftScope(kind, resource?.project_id ?? projectId, assetId)
+      if (resource) {
+        const current = await StudioEntitiesApi.get(kind, resource.id)
+        if (!current.data || current.data.project_id !== resource.project_id) throw new Error()
+      }
+      const scope = await personDraftScope(kind, resource?.project_id ?? projectId, resource?.id)
       if (epoch !== loadEpoch.current || scope !== draftScope) return
       const draft: PersonDraft = readWorkDraft(entry.draftKey)
       if (!draft || draft.updated !== entry.updated) throw new Error()
@@ -289,7 +293,11 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       }
       setRecoverable(previous => previous.filter(item => item.draftKey !== draft.draftKey))
     } catch {
-      if (epoch === loadEpoch.current) setError(uiText('暂时无法恢复本机草稿，请重新打开核实'))
+      if (epoch === loadEpoch.current) {
+        setRecoverable([])
+        setDraftScope('')
+        setError(uiText('暂时无法恢复本机草稿，请重新打开核实'))
+      }
     } finally {
       if (epoch === loadEpoch.current) { lock.current = false; setBusy(false) }
     }
@@ -408,7 +416,13 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       if (!response.data) throw new Error(uiText("对象保存失败"))
       const next = response.data as Resource
       clearDraft()
-      if (!resource) { setDraftScope(''); setRecoverable([]) }
+      if (!resource && draftScope) {
+        setDraftScope('')
+        setRecoverable([])
+        try {
+          setDraftScope(await personDraftScope(kind, next.project_id ?? undefined, next.id))
+        } catch { void message.warning(uiText('暂时无法核实本机草稿，重新打开后可重试')) }
+      }
       setResource(next); savedResource.current = next; setBaseline(serialized); setPage('editor')
       try { await onSaved?.(next); setFollowupPending(false) }
       catch { setFollowupPending(true); setError(uiText("对象已保存，但场次关联或列表刷新未完成；请重试保存，不会重复创建对象")); return false }
@@ -1017,7 +1031,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
           : <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => { setPublishName(resource.name); setPage('publish') }}>{uiText("进入资产库")}</Button>}
         {dirty && <span>{uiText("保存设定后可进入资产库。")}</span>}
       </Space>}
-      {!busy && !activeDraft.current && page === 'editor' && recoverable.map(entry =>
+      {!busy && !dirty && page === 'editor' && recoverable.map(entry =>
         <Alert key={entry.draftKey} type="info" showIcon message={uiText('本机未保存的设定')}
           description={[new Date(entry.updated).toLocaleString(), ...Object.values(entry.changes)].filter(Boolean).join(' · ')}
           action={<Button onClick={() => void recover(entry)}>{uiText('恢复本机草稿')}</Button>} />)}
