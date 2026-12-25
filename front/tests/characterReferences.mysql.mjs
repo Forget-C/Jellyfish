@@ -115,7 +115,9 @@ try {
     await assert.rejects(send(url, { references: [outside] }, 'PATCH'), /^AssertionError.*400/)
     await check([reference])
   }
-  await assert.rejects(send(library + '/images/' + photo.id, undefined, 'DELETE'), /^AssertionError.*409/)
+  const protectedPhotoPath = library + '/images/' + photo.id
+  const photoReview = await send(protectedPhotoPath + '/removal')
+  await assert.rejects(send(protectedPhotoPath + '?review=' + photoReview.review, undefined, 'DELETE'), /^AssertionError.*409/)
   await assert.rejects(send(library, undefined, 'DELETE'), /^AssertionError.*409/)
   await assert.rejects(send(studio + '/files/' + photo.file_id, undefined, 'DELETE'), /^AssertionError.*409/)
   await page.goto(roles)

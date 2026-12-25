@@ -83,7 +83,9 @@ try {
   await focused(await link.elementHandle())
   const renamed = await popup(link)
   await renamed.getByRole('button', { name: '预览正面图片 ' + image.id, pressed: true, exact: true }).waitFor()
-  await data(await client.delete(actor + '/' + id + '/images/' + image.id))
+  const removedPhotoPath = actor + '/' + id + '/images/' + image.id
+  const removedPhotoPathReview = await data(await client.get(removedPhotoPath + '/removal'))
+  await data(await client.delete(removedPhotoPath, { params: { review: removedPhotoPathReview.review } }))
   const impact = await get(actor + '/' + id + '/removal')
   assert.equal(impact.roles.length, 0)
   assert.equal(impact.blockers.length, 0)

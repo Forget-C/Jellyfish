@@ -192,7 +192,12 @@ async def delete_entity_image(
     entity_type: str,
     entity_id: str,
     image_id: int,
+    review: str | None = None,
 ) -> None:
+    if normalize_entity_type(entity_type) == "actor":
+        from app.services.studio.actor_photo_removal import remove_photo
+        await remove_photo(db, entity_id, image_id, review)
+        return
     spec = entity_spec(entity_type)
     parent = await db.scalar(select(spec.model).where(spec.model.id == entity_id).with_for_update())
     if parent is None:

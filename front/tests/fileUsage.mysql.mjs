@@ -72,7 +72,9 @@ try {
   assert.equal((await data(await member.get(query))).pagination.total, 0)
   assert.equal((await data(await member.get(query.replace('unused', 'in_use')))).pagination.total, 0)
   assert.equal((await data(await admin.get(query.replace('unused', 'in_use')))).pagination.total, 1)
-  await data(await admin.delete(images + '/' + added.id))
+  const removedPhotoPath = images + '/' + added.id
+  const { review } = await data(await admin.get(removedPhotoPath + '/removal'))
+  await data(await admin.delete(removedPhotoPath, { params: { review } }))
   await check(ids)
   assert.deepEqual(await (await admin.get(image + '/download')).body(), buffer)
   assert.equal((await admin.get(query.replace('unused', 'invalid'))).status(), 422)

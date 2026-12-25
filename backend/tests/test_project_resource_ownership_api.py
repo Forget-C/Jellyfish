@@ -111,7 +111,12 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 json={"is_primary": True},
             )
             assert selected_main.json()["data"]["is_primary"] is True
-            removed_main = await client.delete(f"/api/v1/studio/entities/{kind}/private-actor/images/{another.json()['data']['id']}")
+            path = f"/api/v1/studio/entities/{kind}/private-actor/images/{another.json()['data']['id']}"
+            params = {}
+            if kind == "actor":
+                check = await client.get(path + "/removal")
+                params["review"] = check.json()["data"]["review"]
+            removed_main = await client.delete(path, params=params)
             assert removed_main.status_code == 200
             remaining = await client.get(f"/api/v1/studio/entities/{kind}/private-actor/images")
             assert next(item for item in remaining.json()["data"]["items"] if item["id"] == slot_id)["is_primary"] is True
