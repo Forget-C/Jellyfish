@@ -1,8 +1,8 @@
-import { ActorPhotoBatch } from './ActorPhotoBatch'
+import { ActorPhotoBatch, sourceImpact, targetImpact } from './ActorPhotoBatch'
 import { ActorPhotoRemovalDialog } from './ActorPhotoRemovalDialog'
 import { useUiText } from '../../../../uiText'
 import { useSearchParams } from 'react-router-dom'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, Dropdown, Image, Input, Modal, Tag, Tooltip, Tabs } from 'antd'
 import { AppstoreOutlined, CheckCircleOutlined, EditOutlined, EyeOutlined, PictureOutlined, StarOutlined } from '@ant-design/icons'
 import { ASSET_FIELDS, type AssetFacts, type StructuredAssetType } from './AssetFactsFields'
@@ -59,6 +59,7 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onLoo
   const [selectedId, setSelectedId] = useState<number>()
   const [removal, setRemoval] = useState<Picture>()
   const [gallery, setGallery] = useState<string>()
+  const batchButton = useRef<HTMLButtonElement>(null)
   const [batch, setBatch] = useState(false)
   const [processing, setProcessing] = useState(false)
   const closeGallery = () => {
@@ -82,7 +83,8 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onLoo
   }, [ordered, selectedId, requested, primaryId])
   const selected = ordered.find(image => image.id === selectedId)
     ?? (requested ? target : ordered.find(image => image.id === primaryId) ?? ordered[0])
-  const angleLabel = (angle: string) => uiText(({ UNKNOWN: '角度未定', FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面', RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[angle] ?? angle)
+  const labels: Record<string, string> = { ...Object.fromEntries(views), UNKNOWN: '角度未定', RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' }
+  const angleLabel = (angle: string) => uiText(labels[angle] ?? angle)
   const sorted = (angle: string) => images.filter(image => (image.view_angle ?? 'FRONT') === angle).sort((a, b) => Number(!!b.is_view_default) - Number(!!a.is_view_default) || b.id - a.id)
   const card = (image: Picture, index: number, label: string) => <div key={image.id} className="actor-picture-card">
     <ResourceImage caption={actorName && [actorName, label, image.is_primary && uiText("主图"), image.is_view_default && uiText("视角默认")].filter(Boolean).join(' · ')} src={buildFileDownloadUrl(image.file_id!)!} alt={uiText("{{label}}图片 {{value2}}", { label, value2: index + 1 })} />
@@ -92,7 +94,12 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onLoo
       {type !== 'character' && image.view_angle !== 'UNKNOWN' && <Tooltip title={uiText("局部修改")}><Button type="text" size="small" aria-label={uiText("局部修改{{label}}图片 {{value2}}", { label, value2: index + 1 })} icon={<EditOutlined />} disabled={disabled} onClick={() => { setGallery(undefined); onEdit(image) }} /></Tooltip>}
     </div>
     {type === 'actor' && <Dropdown disabled={primaryDisabled} trigger={['click']} menu={{
-      items: views.filter(([value]) => value !== image.view_angle).map(([key, text]) => ({ key, label: uiText(text) })),
+      items: [{ type: 'group', label: sourceImpact(image, images, [image]), children:
+        views.filter(([value]) => value !== image.view_angle).map(([key, text]) => ({
+          key, 'aria-label': uiText(text), 'aria-description': targetImpact(key, images),
+          label: <>{uiText(text)} · {targetImpact(key, images)}</>,
+        })),
+      }],
       onClick: async ({ key }) => { if (await onCorrectAngle(image, key)) setGallery(key) },
     }}>
       <Button block size="small" aria-label={uiText("校正视角 {{id}}", { id: image.id })}>{uiText("校正视角")}</Button>
@@ -101,7 +108,7 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onLoo
       aria-label={uiText("移除档案照 {{id}}", { id: image.id })} onClick={() => setRemoval(image)}>{uiText("移除档案照")}</Button>}
   </div>
   const other = [...new Set(images.map(image => image.view_angle ?? 'FRONT'))].filter(angle => !views.some(([value]) => value === angle))
-  const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: ({ UNKNOWN: '角度未定', RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[value] ?? value }))]
+  const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: labels[value] ?? value }))]
   return <div className="actor-pictures">
     <div className="actor-picture-heading"><h2>{type === 'character' ? uiText("角色图片") : uiText("图片")}</h2>
       {portraitUpload}
@@ -126,8 +133,8 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onLoo
     <Modal title={<span className="break-all">{actorName && actorName + ' · '}{uiText("图片集合")}</span>} open={!!gallery} width={900} closable={!processing} onCancel={closeGallery} footer={<Button disabled={processing} aria-label={uiText("关闭")} onClick={closeGallery}>{uiText("关闭")}</Button>}>
       {type === 'actor' && (batch ? <ActorPhotoBatch entityId={assetId} images={ordered} views={views}
         angleLabel={angleLabel} disabled={primaryDisabled} busy={processing} setBusy={setProcessing}
-        onCorrectAngle={onCorrectAngle} onRemoved={onPhotoRemoved} onExit={() => setBatch(false)} />
-        : <Button disabled={primaryDisabled} onClick={() => setBatch(true)}>{uiText('批量操作')}</Button>)}
+        onCorrectAngle={onCorrectAngle} onRemoved={onPhotoRemoved} onExit={() => { setBatch(false); requestAnimationFrame(() => batchButton.current?.focus()) }} />
+        : <Button ref={batchButton} disabled={primaryDisabled} onClick={() => setBatch(true)}>{uiText('批量操作')}</Button>)}
       {!batch && <Tabs activeKey={gallery} onChange={setGallery} items={available.map(({ value, label }) => ({ key: value, label: uiText(label), children: <>
         <div className="actor-gallery">{sorted(value).map((image, index) => card(image, index, uiText(label)))}</div>
         {candidates(value)}

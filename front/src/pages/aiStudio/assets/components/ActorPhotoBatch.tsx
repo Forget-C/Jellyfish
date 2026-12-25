@@ -1,14 +1,25 @@
 import { Button, Checkbox, Dropdown, Space } from 'antd'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { StudioEntitiesService, type ActorPhotoRemoval } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
-import { useUiText } from '../../../../uiText'
+import { uiText, useUiText } from '../../../../uiText'
 import type { ResourcePicture as Picture } from '../resourceImages'
 import { buildFileDownloadUrl } from '../utils'
-import { RemovalImpact } from './ActorPhotoRemovalDialog'
+import { matchesPhoto, RemovalImpact } from './ActorPhotoRemovalDialog'
 import { ResourceImage } from './ResourceImage'
 
-type Item = { photo: Picture; scope?: ActorPhotoRemoval; message?: string }
+export function sourceImpact(photo: Picture, images: Picture[], moving: Picture[]) {
+  if (!photo.is_view_default) return uiText('原视角默认选择不变')
+  return images.some(row => row.view_angle === photo.view_angle && !moving.some(item => item.id === row.id))
+    ? uiText('原视角将补选可用默认图') : uiText('原视角将无默认图')
+}
+
+export function targetImpact(angle: string, images: Picture[]) {
+  const current = images.find(row => row.view_angle === angle && row.is_view_default)
+  return current ? uiText('保留默认图 #{{id}}', { id: current.id }) : uiText('新增默认图')
+}
+
+type Item = { photo: Picture; skipped?: boolean; scope?: ActorPhotoRemoval; message?: string }
 
 /** 勾选只保留在当前相册，确认时沿用单张操作的原值校验与移除保护。 */
 export function ActorPhotoBatch({ entityId, images, views, angleLabel, disabled, busy, setBusy, onCorrectAngle, onRemoved, onExit }: {
@@ -22,6 +33,12 @@ export function ActorPhotoBatch({ entityId, images, views, angleLabel, disabled,
   const [items, setItems] = useState<Item[]>([])
   const [angle, setAngle] = useState<string>()
   const [done, setDone] = useState(false)
+  const [index, setIndex] = useState<number>()
+  const [expanded, setExpanded] = useState(false)
+  const title = useRef<HTMLHeadingElement>(null)
+  const stepButton = useRef<HTMLButtonElement>(null)
+  const editButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (index !== undefined) title.current?.focus() }, [index])
   const review = async (target?: string) => {
     setAngle(target)
     setBusy(true)
@@ -33,16 +50,19 @@ export function ActorPhotoBatch({ entityId, images, views, angleLabel, disabled,
       }
       try {
         const { data } = await StudioEntitiesService.inspectActorPhotoRemoval({ entityId, imageId: photo.id })
-        if (data && data.file_id === photo.file_id && data.view_angle === photo.view_angle) checked.push({ photo, scope: data })
+        if (matchesPhoto(data, photo)) checked.push({ photo, scope: data })
         else checked.push({ photo, message: t('档案照已变化，请重新打开') })
       } catch (error) {
         checked.push({ photo, message: apiErrorMessage(error) })
       }
     }
+    setExpanded(false)
     setItems(checked)
     setBusy(false)
   }
   const allowed = (item: Item) => !item.message && !item.scope?.blockers.length
+  const active = items.filter(item => allowed(item) && !item.skipped)
+  const moving = active.map(item => item.photo)
   const confirm = async () => {
     setBusy(true)
     // 先校正非默认图，空视角首次成功后用该成员作为后续请求的预期默认图。
@@ -50,6 +70,7 @@ export function ActorPhotoBatch({ entityId, images, views, angleLabel, disabled,
     const results: Item[] = []
     for (const item of angle ? [...items].sort((a, b) => Number(!!a.photo.is_view_default) - Number(!!b.photo.is_view_default)) : items) {
       const { photo, scope } = item
+      if (item.skipped) continue
       if (!allowed(item)) { results.push(item); continue }
       try {
         if (angle) {
@@ -71,21 +92,66 @@ export function ActorPhotoBatch({ entityId, images, views, angleLabel, disabled,
     setBusy(false)
     if (!angle) onRemoved?.()
   }
+  const detail = ({ photo, scope, message, skipped }: Item) => <div key={photo.id}>
+    <p>#{photo.id} · {message ?? angleLabel(photo.view_angle ?? 'FRONT')}{skipped && ' · ' + t('跳过')}</p>
+    {angle && !message && !skipped && <p>{sourceImpact(photo, images, moving)} · {targetImpact(angle, images)}</p>}
+    {scope && <RemovalImpact scope={scope} />}
+  </div>
+  if (index !== undefined) {
+    const item = items[index]
+    return <section>
+      <h3 tabIndex={-1} ref={title}>#{item.photo.id} · {index + 1} / {items.length}</h3>
+      {angle && <p>{t('校正为{{angle}}', { angle: angleLabel(angle) })}</p>}
+      <div className="actor-picture-card">
+        <ResourceImage key={item.photo.id} src={buildFileDownloadUrl(item.photo.file_id!)!}
+          alt={t('选择档案照 {{id}}', { id: item.photo.id })} />
+        {detail(item)}
+      </div>
+      <Checkbox checked={!item.skipped && allowed(item)} disabled={!allowed(item)}
+        onChange={event => setItems(items.map(row => row === item ? { ...row, skipped: !event.target.checked } : row))}>
+        {angle ? t('校正视角') : t('移除档案照')}
+      </Checkbox>
+      <Space wrap>
+        <Button disabled={!index} onClick={() => setIndex(index - 1)}>{t('上一张')}</Button>
+        <Button disabled={index === items.length - 1} onClick={() => setIndex(index + 1)}>{t('下一张')}</Button>
+        <Button onClick={() => { setIndex(undefined); requestAnimationFrame(() => stepButton.current?.focus()) }}>{t('返回总览')}</Button>
+      </Space>
+    </section>
+  }
   if (items.length) return <>
-    {!done && <p>{angle ? t('校正为{{angle}}', { angle: angleLabel(angle) }) : t('只移除可移除的档案照，保留原件。')}</p>}
-    {items.map(({ photo, scope, message }) => <div key={photo.id}>
-      <p>#{photo.id} · {message ?? angleLabel(photo.view_angle ?? 'FRONT')}</p>
-      {scope && <RemovalImpact scope={scope} />}
-    </div>)}
-    <Space>
+    {!done && <>
+      <p>{t('已选 {{count}} 张，可执行 {{ready}} 张，受限 {{blocked}} 张', {
+        count: items.filter(item => !item.skipped).length, ready: active.length, blocked: items.filter(item => !allowed(item)).length,
+      })}</p>
+      <p>{angle ? t('校正为{{angle}}', { angle: angleLabel(angle) }) : t('只移除可移除的档案照，保留原件。')}</p>
+      {angle && active.length > 0 && items.length > 1 && <p>{targetImpact(angle, images)}
+        {!images.some(row => row.view_angle === angle && row.is_view_default) && ' · ' + t('按首张成功校正的图片补缺')}
+      </p>}
+      {items.length > 1 && !expanded && active.map(({ photo, scope }) => angle
+        ? photo.is_view_default && <p key={photo.id}>{angleLabel(photo.view_angle ?? 'FRONT')} · {sourceImpact(photo, images, moving)}</p>
+        : scope && (scope.primary || scope.view_default || scope.last) && <div key={photo.id}>#{photo.id}<RemovalImpact scope={scope} /></div>)}
+    </>}
+    <Space wrap>
       <Button disabled={busy} onClick={onExit}>{done ? t('完成') : t('取消')}</Button>
-      {!done && <Button type="primary" danger={!angle} loading={busy} disabled={disabled || !items.some(allowed)}
-        onClick={confirm}>{angle ? t('确认校正') : t('确认移除')}</Button>}
+      {!done && <>
+        <Button disabled={busy} onClick={() => {
+          setSelection(items.filter(item => !item.skipped).map(item => item.photo))
+          setItems([])
+          requestAnimationFrame(() => editButton.current?.focus())
+        }}>{t('调整选择')}</Button>
+        {items.length > 1 && <>
+          <Button disabled={busy} onClick={() => setExpanded(!expanded)}>{expanded ? t('收起明细') : t('查看明细')}</Button>
+          <Button ref={stepButton} disabled={busy} onClick={() => setIndex(0)}>{t('逐项核对')}</Button>
+        </>}
+        <Button type="primary" danger={!angle} loading={busy} disabled={disabled || !active.length}
+          onClick={confirm}>{angle ? t('确认校正') : t('确认移除')}</Button>
+      </>}
     </Space>
+    {(done || expanded || items.length === 1) && items.map(detail)}
   </>
   return <>
     <Space wrap>
-      <Button disabled={busy} onClick={onExit}>{t('退出批量')}</Button>
+      <Button ref={editButton} disabled={busy} onClick={onExit}>{t('退出批量')}</Button>
       <Dropdown disabled={busy || disabled || !selection.length} trigger={['click']} menu={{
         items: views.map(([key, label]) => ({ key, label: t(label) })), onClick: ({ key }) => void review(key),
       }}><Button>{t('批量校正视角')}</Button></Dropdown>
