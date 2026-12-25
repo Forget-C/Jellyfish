@@ -15,6 +15,7 @@ from app.core.contracts.generation import GenerationCommand, GenerationDelivery,
 from app.api.tenant import get_tenant_db
 from app.schemas.common import ApiResponse, created_response
 from app.schemas.task import TaskCreatedRead
+from app.services.studio.appearance_candidates import AppearanceCandidateRequest, submit_appearance_candidate
 from app.services.studio.asset_image_tasks import submit_asset_image_task
 
 router = APIRouter()
@@ -94,3 +95,17 @@ async def submit_asset_image_generation_task(
         target=GenerationTarget(kind=GenerationTargetKind.asset_image_slot, entity_id=asset_id, slot_id=str(slot_id), asset_type=asset_type),
         body=body, request_id=idempotency_key,
     )
+
+
+@router.post(
+    "/projects/{project_id}/appearance-candidates",
+    response_model=ApiResponse[TaskCreatedRead],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="submit_appearance_candidate",
+)
+async def create_project_candidate(
+    project_id: str, body: AppearanceCandidateRequest,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """在项目范围生成待挑选的图片，不预建演员或图片成员。"""
+    return created_response(await submit_appearance_candidate(db, project_id, body))

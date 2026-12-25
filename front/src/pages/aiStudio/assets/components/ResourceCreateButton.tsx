@@ -1,7 +1,7 @@
 import { useUiText } from '../../../../uiText'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Alert, Button, ConfigProvider, Image, Input, Popover, Select, Tag, Upload, message, type UploadFile } from 'antd'
-import { FileAddOutlined, ImportOutlined, InboxOutlined, UploadOutlined } from '@ant-design/icons'
+import { PictureOutlined, FileAddOutlined, ImportOutlined, InboxOutlined, UploadOutlined } from '@ant-design/icons'
 import { StudioEntitiesService, StudioFilesService, type ImageSourceRequest } from '../../../../services/generated'
 import { ResourceSelectionDrawer, type CastingTarget } from './ResourceSelectionDrawer'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
@@ -10,6 +10,7 @@ import { useWorkspaceDraft, useWorkspaceDraftStatus } from '../../directing/Work
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { buildFileDownloadUrl } from '../utils'
 import type { ResourceKind } from './ResourceEditorDrawer'
+import { AppearanceCandidateDrawer } from './AppearanceCandidateDrawer'
 import './resourceCreate.css'
 
 /** 选择方式不创建对象；上传与导入共用独立的抽屉会话。 */
@@ -20,17 +21,20 @@ export function ResourceCreateButton({ kind, projectId, onCreate, onCreated, onO
   const uiText = useUiText()
   const [choosing, setChoosing] = useState(false)
   const [imagesOpen, setImagesOpen] = useState(false)
+  const [smart, setSmart] = useState(false)
   const [actorUpload, setActorUpload] = useState(false)
   const trigger = useRef<HTMLSpanElement>(null)
   const choices = useRef<HTMLDivElement>(null)
-  const close = () => { setImagesOpen(false); setActorUpload(false); requestAnimationFrame(() => trigger.current?.querySelector('button')?.focus()) }
+  const close = () => { setImagesOpen(false); setActorUpload(false); setSmart(false); requestAnimationFrame(() => trigger.current?.querySelector('button')?.focus()) }
   return <><Popover open={choosing} trigger="click" placement="bottomRight" onOpenChange={next => { setChoosing(next); if (next) requestAnimationFrame(() => choices.current?.querySelector('button')?.focus()) }} content={<div ref={choices} className="resource-create-choices" onKeyDown={event => {
     if (event.key === 'Escape') { event.stopPropagation(); setChoosing(false); trigger.current?.querySelector('button')?.focus() }
   }}>
     <button onClick={() => { setChoosing(false); onCreate() }}><FileAddOutlined aria-hidden /><strong>{uiText("填写设定")}</strong><span>{uiText("填写对象信息并创建")}</span></button>
+    {kind === 'actor' && projectId && !projectUpload && <button onClick={() => { setChoosing(false); setSmart(true) }}><PictureOutlined aria-hidden /><strong>{uiText("智能创建")}</strong><span>{uiText("按外貌要求生成候选")}</span></button>}
     {kind === 'character' ? <span>{uiText("角色档案照已停写，请前往演员详情维护档案照。")}</span> : <button onClick={() => { setChoosing(false); if (onOpenUploads) onOpenUploads(); else setImagesOpen(true) }}>{projectId && !projectUpload ? <ImportOutlined aria-hidden /> : <UploadOutlined aria-hidden />}<strong>{projectId && !projectUpload ? uiText("从资产库导入") : uiText("上传图片")}</strong><span>{projectId && !projectUpload ? uiText("创建独立项目副本") : uiText("以图片创建资源")}</span></button>}
     {kind === 'actor' && projectId && !projectUpload && <button onClick={() => { setChoosing(false); setActorUpload(true) }}><UploadOutlined aria-hidden /><strong>{uiText("上传图片")}</strong><span>{uiText("以图片创建资源")}</span></button>}
   </div>}><span ref={trigger} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setChoosing(false); trigger.current?.querySelector('button')?.focus() } }}>{children}</span></Popover>
+    {smart && projectId && <AppearanceCandidateDrawer key={projectId} projectId={projectId} onClose={close} />}
     {imagesOpen && projectId && !projectUpload ? <LibraryImportDrawer kind={kind} projectId={projectId} onClose={close} onCreated={onCreated} /> : (imagesOpen || actorUpload) && <ResourceImageSourceDrawer kind={kind} projectId={projectId} projectUpload={projectUpload || actorUpload} initialName={initialName} onClose={close} onCreated={onCreated} />}
   </>
 }

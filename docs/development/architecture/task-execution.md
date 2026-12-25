@@ -39,6 +39,8 @@ Vidu 的 `created`、`queueing`、`processing` 均属于远端处理中，继续
 
 业务图片槽位、镜头视频引用、file_usages、供应商配置、实验室会话及消息继续保留。它们不再复制一套可独立更新的任务生命周期。Run、Attempt、TaskLink、ProviderOperation、Blob 和 outbox 不属于当前执行模型。
 
+项目外貌候选经 `POST /studio/generation-tasks/projects/{project_id}/appearance-candidates` 受理。`appearance_candidate` 的目标编号和项目归属均为实际项目。提交时校验项目创建与执行资格，Worker 按原发起人复核。默认图片模型直接接收外貌要求。图片随任务输出登记到项目文件，未采用时仅保留任务成果，交付标记为 `skipped / appearance_candidate`，不会预建演员、角色或相册成员。见 [ADR 0113](../adr/0113-appearance-candidate-tasks.md)。
+
 新媒体任务在受理时冻结所选模型、供应商配置、按操作解析的有效服务地址及生成参数。运行时从当前供应商配置读取凭据。首次执行核对原型号、模型归属和有效地址，校验输入文件并重建生成输入。获得远端任务 ID 后，轮询和取消使用原供应商配置、有效服务地址及该 ID 跟踪。适配器的查询路径由 Worker 当前运行的代码决定，模型配置及输入保持冻结。成功后的业务交付仍按需读取输入关系。
 
 服务端私有 `execution_config` 复用 `FrozenGenerationConfig`，任务列表、状态、结果和业务历史使用公开投影。媒体任务通过冻结的模型与供应商依据获取当前凭据。已获远端任务 ID 的轮询继续校验供应商与服务地址。开发库的旧密钥快照与未固定模型依据的分镜任务可通过 `app.scripts.retire_legacy_task_snapshots` 清理，已采用的画布结果和分镜修订保留。画布仍按单卡冻结已采用的输入与模型配置，画布检查和复核在执行时取得凭据。文件通过 ID 引用，活动任务输入文件继续受删除保护。[一次性 Agent 与后台任务协议](../adr/0028-one-shot-agent-task-protocol.md)

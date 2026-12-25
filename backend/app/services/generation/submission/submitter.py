@@ -84,7 +84,9 @@ class GenerationSubmitter:
                 validate_media_parameters(
                     frozen, snapshot.operation_input, snapshot.media, snapshot.execution_prompt,
                     canvas_submission=snapshot.canonical_target.kind == GenerationTargetKind.canvas_node,
-                    image_purpose="asset_image" if snapshot.canonical_target.kind == GenerationTargetKind.asset_image_slot else "video_reference",
+                    image_purpose="asset_image" if snapshot.canonical_target.kind in (
+                        GenerationTargetKind.asset_image_slot, GenerationTargetKind.appearance_candidate,
+                    ) else "video_reference",
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -100,7 +102,9 @@ class GenerationSubmitter:
         kind = command.operation.value
         public_text_field = (TEXT_CHAT_PUBLIC_FIELD if kind == "text_chat" and target_type == "canvas_node"
                              and frozen and frozen.text_response_mode == "streaming" else None)
-        if snapshot.canonical_target.kind == GenerationTargetKind.asset_image_slot:
+        if snapshot.canonical_target.kind == GenerationTargetKind.appearance_candidate:
+            project_id = target_id
+        elif snapshot.canonical_target.kind == GenerationTargetKind.asset_image_slot:
             # 导航可省略项目。受理依据是已锁定的实际资产。
             from app.services.studio.entity_specs import entity_spec
             spec = entity_spec(command.target.asset_type)

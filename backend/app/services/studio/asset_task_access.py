@@ -76,6 +76,11 @@ async def verified_task_project(db: TenantAsyncSession, task_id: str, project_id
         raise HTTPException(404, "Task not found")
     if row.target_removed:
         raise HTTPException(404 if action == "read" else 409, "任务原目标已删除")
+    if row.target_type == "appearance_candidate":
+        if not project_id or row.target_id != project_id:
+            raise HTTPException(404, "Task not found")
+        await require_asset_scope(db, project_id, "create" if action == "execute" else "read")
+        return project_id
     if row.target_type == "experiment_session":
         from app.services.studio.experiment_access import require_experiment
         session = await require_experiment(db, row.target_id)

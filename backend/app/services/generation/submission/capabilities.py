@@ -90,6 +90,9 @@ _DEFAULT_TARGET_CAPABILITIES: Mapping[
         GenerationDelivery.async_polling,
     }),
     (GenerationOperation.image_generation, GenerationTargetKind.directing_image): frozenset({GenerationDelivery.async_polling}),
+    (GenerationOperation.image_generation, GenerationTargetKind.appearance_candidate): frozenset({
+        GenerationDelivery.async_polling,
+    }),
     (GenerationOperation.image_generation, GenerationTargetKind.asset_image_slot): frozenset({
         GenerationDelivery.async_polling,
     }),

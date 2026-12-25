@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
+import type { AppearanceCandidateRequest } from '../models/AppearanceCandidateRequest';
 import type { GenerationSubmitRequest } from '../models/GenerationSubmitRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
@@ -105,6 +106,32 @@ export class StudioGenerationTasksService {
             },
             headers: {
                 'Idempotency-Key': idempotencyKey,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Create Project Candidate
+     * 在项目范围生成待挑选的图片，不预建演员或图片成员。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static submitAppearanceCandidate({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: AppearanceCandidateRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-tasks/projects/{project_id}/appearance-candidates',
+            path: {
+                'project_id': projectId,
             },
             body: requestBody,
             mediaType: 'application/json',

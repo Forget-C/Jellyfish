@@ -141,6 +141,10 @@ class GenerationEntityGate:
             from app.models.generation_canvas import CanvasRunNode
             node = await db.get(CanvasRunNode, target.entity_id)
             exists = node is not None and node.status == "queued"
+        elif target.kind == GenerationTargetKind.appearance_candidate:
+            from app.services.studio.project_access import require_project
+            await require_project(db, target.entity_id, "create", lock=True)
+            return
         elif target.kind == GenerationTargetKind.experiment_session:
             session = await db.get(ExperimentSession, target.entity_id, with_for_update=True)
             exists = session is not None
