@@ -1,6 +1,6 @@
 import { ScriptRecipient } from './ScriptRecipient'
 import { ScriptRemoval } from './ScriptRemoval'
-import { joinScenes, splitItem, splitScene } from './scriptCuts'
+import { joinScenes, splitItem, splitScene, splitPending, withPieces } from './scriptCuts'
 import type { SemanticControl } from './ScriptSemantic'
 import { ScriptOrigins } from './ScriptOrigins'
 import { type MutableRefObject, useState } from 'react'
@@ -110,7 +110,7 @@ function SceneItems({ scene, update, disabled, reading, objects, focus, scenes, 
         </Dropdown>
         <Button disabled={disabled} type="link" onClick={() => {
           const input = document.getElementById('script-' + item.id) as HTMLTextAreaElement
-          const parts = splitItem(item, input.selectionStart, proof)
+          const parts = splitItem(item, input.selectionStart, proof, scene)
           setInvalidCut(parts ? undefined : item.id)
           if (parts) {
             const items = [...scene.items]
@@ -189,7 +189,8 @@ export function ChapterScriptEditor({ cursor, chapter, draft, adopted, editing, 
   const { notes, requirements, scenes, objects = [] } = draft
   const retained = adopted?.conversion && adopted.conversion.task_id === draft.conversion?.task_id
     ? adopted.identity_basis : null
-  const edit = (patch: Partial<ScriptDraft>) => change({ notes, requirements, scenes, objects, recipient_edits: draft.recipient_edits, removals: draft.removals, conversion: draft.conversion, ...patch })
+  const projected = withPieces(draft)
+  const edit = (patch: Partial<ScriptDraft>) => change({ notes, requirements, scenes, objects, recipient_edits: patch.scenes ? splitPending(draft, patch.scenes) : draft.recipient_edits, removals: draft.removals, conversion: draft.conversion, ...patch })
   const needsReview = (scene: Scene) => scene.items.some(item => item.text.trim()) ||
     draft.conversion?.links.some(link => link.target === scene.id || scene.items.some(item => item.id === link.target))
   const insertScene = (at: number) => {
@@ -253,8 +254,8 @@ export function ChapterScriptEditor({ cursor, chapter, draft, adopted, editing, 
         removals: draft.removals?.map((row, i) => i === n ? { ...row, intentional: true } : row),
       })}>{t('确认主动删减')}</Button>}
     </div>)}
-    {draft.conversion?.events?.map((row, i) => row.fact.transfer &&
-      <ScriptRecipient key={i} draft={draft} row={row} edit={edit} disabled={disabled} />)}
+    {projected.conversion?.events?.map((row, i) => row.fact.transfer &&
+      <ScriptRecipient key={i} draft={projected} row={row} edit={edit} disabled={disabled} />)}
     <ScriptOrigins semantic={semantic} draft={draft} focus={focus} raw={adopted?.source_text ?? chapter?.raw_text ?? ''}
       classifications={chapter?.source_classifications} />
     {adopted && <details open>

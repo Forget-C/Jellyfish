@@ -25,6 +25,7 @@ class ScriptRow:
     issue: str | None = None
     break_before: bool = False
     boundary_question: str = ''
+    equivalent_start: int | None = None
     continuity: tuple[dict, ...] = ()
     decisions: tuple[tuple[dict, dict], ...] = ()
 

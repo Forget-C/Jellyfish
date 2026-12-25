@@ -17,6 +17,8 @@ const references = [
   ...['他', '那人', '那人'].map((excerpt, i) => ({ excerpt, occurrence: i === 2 ? 2 : 1, targets: [0, 1], certainty: '多候选', role: '主体',
     reason: '林渡和阿旧都有可能', evidence: ['林渡和阿旧站在门边'] })),
 ]
+const conflict = process.argv.includes('--conflict')
+if (conflict) references.push({ ...references[4], targets: [0], certainty: '已确定' })
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-waits-', port: 16715, apiPort: 17715,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
@@ -53,6 +55,32 @@ async function run(structural) {
   assert.equal(candidate.scenes[1].participants[0].name, '黑衣人')
   assert.equal(candidate.conversion.references.find(row => row.excerpt === '黑衣人').concealed, true)
   assert.deepEqual(candidate.scenes[0].items[1].participant_ids, [])
+  if (conflict) {
+    const progress = before.understanding.reference_progress
+    assert.ok(progress.issues.some(row => row.issue === 'conflict' && row.excerpt === '他'))
+    assert.equal(result.script_waits[0].reference_gap.excerpt, '他')
+    assert.ok(!result.script_deferred)
+    assert.equal((await page.request.patch(studio + '/chapters/' + id, { data: {
+      expected_basis_version: before.basis_version, structured_script: candidate,
+    } })).status(), 409)
+    assert.deepEqual(await read(), before)
+    await open()
+    if (!await button('生成剧本').count()) await button('剧本').click()
+    await button('生成剧本').click()
+    await page.getByRole('region', { name: '剧本生成准备' }).getByRole('button', { name: '待核对 · 他' }).click()
+    const stop = raw.indexOf('\n第2场')
+    const source = page.getByRole('textbox', { name: '章节原文', exact: true })
+    await source.focus()
+    await source.evaluate((el, n) => el.setSelectionRange(0, n), stop)
+    await button('剧本').click()
+    await button('生成剧本').click()
+    await page.getByLabel('转换范围').selectOption('selection')
+    const request = page.waitForRequest(r => r.url().endsWith('/analysis/tasks'))
+    await analyzeChapter(page, { id, api, send }, '授权补查指代')
+    assert.deepEqual((await request).postDataJSON().spans, [{ start: 0, end: stop }])
+    console.log('有效指代保留，冲突处单独等待', id)
+    return
+  }
   const defer = button('按原文保留参与者未决并应用到本机稿')
   if (!structural) {
     await defer.click({ timeout: 4000 })
@@ -120,7 +148,7 @@ async function run(structural) {
 }
 try {
   await run(false)
-  await run(true)
+  if (!conflict) await run(true)
 } finally {
   await cleanup()
 }

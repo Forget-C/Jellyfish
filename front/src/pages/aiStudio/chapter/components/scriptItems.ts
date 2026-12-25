@@ -1,4 +1,5 @@
-import type { ScriptDraft, ScriptItem_Input as ScriptItem } from '../../../../services/generated'
+import { withPieces } from './scriptCuts'
+import type { ScriptDraft, ScriptHeader, ScriptItem_Input as ScriptItem } from '../../../../services/generated'
 
 export const roles = { speaker: '说话人', addressee: '说话对象', listener: '实际听见者', source: '声源' }
 export const modes = {
@@ -59,7 +60,18 @@ export function validLocalItem(item: ScriptItem) {
 export function pendingScriptTargets(script: ScriptDraft) {
   return new Set([
     ...script.conversion?.pending_participants?.map(row => row.target) ?? [],
-    ...script.conversion?.fact_waits?.flatMap(row => row.targets) ?? [],
+    ...withPieces(script).conversion?.fact_waits?.flatMap(row => row.targets) ?? [],
     ...script.recipient_edits?.flatMap(row => row.pending) ?? [],
   ])
+}
+
+// 合场后仍按原场头的标识、字段和顺序核对，不继承外层场头。
+export function scriptRows(scene: ScriptDraft['scenes'][number]) {
+  return [scene, ...scene.items.flatMap(item => [...item.joined ?? [], item])]
+}
+
+export function headerFields(row: ScriptHeader) {
+  return { heading: row.heading, scene_number: row.source_number, title: row.title, location: row.location,
+    interior_exterior: row.interior_exterior, story_time: row.story_time, time_of_day: row.time_of_day,
+    narrative_form: row.narrative_form, notes: row.notes, requirements: row.requirements }
 }

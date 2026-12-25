@@ -280,17 +280,28 @@ class ScriptDraft(BaseModel):
         """手改保留原处，但不能借拆项增加不存在或重叠的出处。"""
         links = {(link.target, link.field): link for link in self.conversion.links} if self.conversion else {}
         pieces = []
+        originals = {}
         for scene in [*self.scenes, *(removal.scene for removal in self.removals)]:
             for item in scene.items:
                 if piece := item.piece:
                     link = links.get((piece.original, item.kind))
                     if not link or not link.start <= piece.start < piece.end <= link.end:
                         raise ValueError('拆项位置超出原项出处')
+                    if any(ref['start'] < piece.end < ref['end'] for ref in self.conversion.references):
+                        raise ValueError('请保留完整的参与者引用')
+                    originals[piece.original] = link
                     pieces.append((piece.original, piece.start, piece.end))
+                    if (item.id == piece.original) != (piece.start == link.start):
+                        raise ValueError('拆项首段须保留原项编号')
         pieces.sort()
-        for left, right in zip(pieces, pieces[1:]):
-            if left[0] == right[0] and left[2] > right[1]:
-                raise ValueError('拆项位置不能重复')
+        # 移出项也要保留，不能靠伪造缺口避开接收人核对。
+        cursor = {key: link.start for key, link in originals.items()}
+        for key, start, end in pieces:
+            if cursor[key] != start:
+                raise ValueError('拆项位置须连续且不能重复')
+            cursor[key] = end
+        if any(cursor[key] != link.end for key, link in originals.items()):
+            raise ValueError('拆项须保留完整出处')
 
 
 class ScriptIdentityBasis(BaseModel):

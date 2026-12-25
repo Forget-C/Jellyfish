@@ -1,3 +1,4 @@
+import { includesIdentity } from './scriptCuts'
 import { Button, Modal, Space } from 'antd'
 import { useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
@@ -17,7 +18,7 @@ type Props = {
 function revisedText(draft: ScriptDraft, item: ScriptItem, identity: string, name: string) {
   const proof = draft.conversion
   const link = proof?.links.find(l => l.target === item.id && l.field === item.kind)
-  if (!link || !proof || item.piece) return
+  if (!link || !proof) return
   const refs = proof.references.filter(ref => ref.targets?.length === 1 && ref.targets[0] === identity &&
     link.start <= ref.start && ref.end <= link.end).sort((a, b) => b.start - a.start)
   if (!refs.length) return
@@ -46,7 +47,8 @@ export function ScriptRecipient({ draft, row, disabled, edit }: Props) {
         options.set(member.identity_id, member.name)
       }
     }
-    return scene.items.filter(item => row.targets.includes(item.id) || related.includes(item.id))
+    return scene.items.filter(item => (row.targets.includes(item.id) || related.includes(item.id)) && draft.conversion &&
+      includesIdentity(draft.conversion.links, draft.conversion.references, item.id, transfer.started))
       .map(item => ({ item, scene, n: i + 1 }))
   })
   const event_index = draft.conversion?.events?.indexOf(row) ?? -1

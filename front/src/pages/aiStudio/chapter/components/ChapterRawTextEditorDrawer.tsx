@@ -87,7 +87,7 @@ function retainsReferenceBasis(before: SourceIdentity[], after: SourceIdentity[]
 }
 
 type ScriptRepair = { original: number; corrected: number; excerpt: string }
-type ScriptWait = SourceSpan & { boundary_question?: string; segment?: ScriptDraft; format_issue?: string; structural: boolean; excerpt: string; reference?: NonNullable<AutomaticReading['references']>[number] }
+type ScriptWait = SourceSpan & { reference_gap?: SourceSpan & { excerpt: string }; boundary_question?: string; segment?: ScriptDraft; format_issue?: string; structural: boolean; excerpt: string; reference?: NonNullable<AutomaticReading['references']>[number] }
 type DraftReading = { referenceTask?: boolean; reading?: AutomaticReading; id: string; source?: string; completed?: string; latest?: string }
 type CheckBasis = { taskId: string; raw: string; notes: SourceExplanation[] }
 type RepairReceipt = { id: string; instructions: string; requestId: string }
@@ -1193,7 +1193,7 @@ function ChapterEditor({
               setUndoChange({ kind: 'analysis', raw, before: items, after: reading.classifications })
               setProgress({ raw, rows: reading.classifications, report: reading.classification_progress, facts })
               setClassifications(reading.classifications)
-              setDraftReading({ referenceTask: 'reference_progress' in reading, reading: { source_mentions: reading.source_mentions, mention_issues: reading.mention_issues,
+              setDraftReading({ referenceTask: 'reference_progress' in reading, reading: { reference_progress: reading.reference_progress, source_mentions: reading.source_mentions, mention_issues: reading.mention_issues,
                 identity_reading: reading.identity_reading, mentions: reading.mentions, references: reading.references,
                 outline: reading.outline, relations: reading.relations, fact_waits: reading.fact_waits, summaries: reading.summaries, events: reading.events, features: reading.features }, id: reading.draft_id, completed: taskId,
                 source: JSON.stringify([raw, reading.classifications, notes, mentions]) })
@@ -3190,7 +3190,7 @@ function ChapterEditor({
               {scriptRepairs.map(({ original, corrected, excerpt }) => <p key={corrected}>
                 {uiText('地点起点已按本句唯一原文修正')} · {excerpt} · {original} → {corrected}
               </p>)}
-              {scriptWaits.map(({ reference, structural, excerpt, start, end, boundary_question, segment }, index) => boundary_question ?
+              {scriptWaits.map(({ reference, reference_gap, structural, excerpt, start, end, boundary_question, segment }, index) => boundary_question ?
                 <article tabIndex={-1} id={`wait-${index}`} key={start}>
                   <strong>{uiText('场界与后续叙事层次待核对')} [{start},{end})</strong>
                   <p>{boundary_question}</p>
@@ -3205,7 +3205,8 @@ function ChapterEditor({
                   </fieldset>}
                 </article> : !reference ?
                 <article tabIndex={-1} id={`wait-${index}`} key={start}>
-                  <strong>{uiText('原稿格式待核对')} [{start},{end})</strong>
+                  <strong>{reference_gap ? uiText('参与者未定，暂停此项') : uiText('原稿格式待核对')} [{start},{end})</strong>
+                  {reference_gap && <Button onClick={() => selectInRaw(reference_gap)}>{uiText('待核对')} · {reference_gap.excerpt}</Button>}
                   <blockquote>{excerpt}</blockquote>
                 </article> :
                 <article tabIndex={-1} id={`wait-${index}`} key={start + '-' + reference.start + '-' + reference.end}>

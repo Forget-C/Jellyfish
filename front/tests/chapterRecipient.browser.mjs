@@ -4,6 +4,8 @@ import { analyzeChapter, enterUnderstanding } from './chapter-entry.mjs'
 import { verifyScript } from './script-facts.mjs'
 
 const lines = ['林渡把钥匙交给阿旧，阿旧接住了。', '江涛在院子里等。', '阿旧拿钥匙开门。']
+const cuts = process.argv.includes('--cuts')
+if (cuts) lines[2] = '此时，' + lines[2]
 const raw = lines.join('')
 const identities = ['林渡', '钥匙', '阿旧', '江涛'].map((name, i) => ({
   unit: 1, name, excerpt: ['林渡把', '把钥匙', '给阿旧', '江涛在'][i], attributes: { kind: i === 1 ? 'object' : 'person' }, reason: '直接出现',
@@ -35,7 +37,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     ] } }),
     CANVAS_BROWSER_NOVEL: JSON.stringify({ [raw]: { parts } }) },
 })
-try {
+async function verifyRecipient() {
   const page = await device()
   const { send } = storyboardRequests(page)
   const button = name => page.getByRole('button', { name, exact: true })
@@ -72,6 +74,59 @@ try {
   await open()
   const requests = []
   page.on('request', r => { if (r.url().endsWith('/analysis/tasks')) requests.push(r.url()) })
+  if (cuts) {
+    const actions = page.getByRole('textbox', { name: '动作', exact: true })
+    const split = async (index, offset) => {
+      await actions.nth(index).evaluate((el, n) => { el.focus(); el.setSelectionRange(n, n) }, offset)
+      await button('按光标拆项').nth(index).click()
+    }
+    await split(0, 7)
+    await actions.nth(1).fill('江涛，江涛接住了。')
+    const response = page.waitForResponse(r => r.url().endsWith('/chapters/' + id) && r.request().method() === 'PATCH')
+    await button('保存').click()
+    assert.equal((await response).status(), 422)
+    assert.deepEqual(await send(path), before)
+    await button('核实保存结果').click()
+    await button('保存').waitFor()
+    await preview()
+    await button('保留后场交接未决').click()
+    await split(3, 3)
+    await button('从本项另起一场').last().click()
+    await button('保存').click()
+    await page.getByText('当前正式剧本', { exact: true }).waitFor({ timeout: 5000 })
+    const waiting = await send(path)
+    const saved = waiting.structured_script
+    const tail = saved.scenes[3].items[0]
+    assert.deepEqual(saved.recipient_edits[0].pending, [tail.id])
+    assert.equal(tail.text, '阿旧拿钥匙开门。')
+    assert.equal(saved.scenes[0].items[0].participant_ids.length, 2)
+    assert.deepEqual(saved.conversion, original.conversion)
+    for (const alter of [
+      row => { row.recipient_edits[0].pending = [row.scenes[2].items[0].id] },
+      row => { row.scenes[0].items[1].piece.start++ },
+      row => { row.scenes[0].items[0].piece.end++; row.scenes[0].items[1].piece.start++ },
+    ]) {
+      const { source_text, origin, identity_basis, ...draft } = structuredClone(saved)
+      alter(draft)
+      const reject = await page.request.patch(path, { data: {
+        expected_basis_version: waiting.basis_version, structured_script: draft,
+      } })
+      assert.equal(reject.status(), 422, alter.toString())
+      assert.deepEqual(await send(path), waiting)
+    }
+    const { checkPreparation } = await import('./script-handoff.mjs')
+    await checkPreparation(page, send, path, [tail.text])
+    await open()
+    await button('核对接收人').click()
+    await button('同步接收人与后场').click({ timeout: 2000 })
+    await button('保存').click()
+    await page.getByText('当前正式剧本', { exact: true }).waitFor({ timeout: 5000 })
+    const current = (await send(path)).structured_script
+    assert.equal(current.scenes[3].items[0].text, '江涛拿钥匙开门。')
+    assert.deepEqual(current.recipient_edits[0].pending, [])
+    console.log('拆分交接与后场核对', id, tail.id)
+    return
+  }
   await preview()
   await button('取消修改').click()
   assert.equal(await page.getByRole('textbox', { name: '动作', exact: true }).first().inputValue(), lines[0])
@@ -187,6 +242,10 @@ try {
     const { verifyJointWrites } = await import('./chapterScriptWrites.mysql.mjs')
     await verifyJointWrites({ device, api, studio, url, id, raw })
   }
+}
+
+try {
+  await verifyRecipient()
 } finally {
   await cleanup()
 }

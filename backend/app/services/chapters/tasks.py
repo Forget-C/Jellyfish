@@ -359,7 +359,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
         from app.services.structured_script.semantic import authorize_review
         authorize_review(inputs, body)
     elif body.scope == 'script' and not body.rewrite:
-        from app.services.chapters.reference_reading import previous_references
+        from app.services.chapters.reference_reading import script_references
 
         state = chapter.understanding or {}
         if (chapter.understanding_unsaved or not state.get('identity_reading', {}).get('complete')
@@ -370,9 +370,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
         inputs.script_guidance = list(authorized_guidance(chapter, inputs.authorized[0]))
         if body.boundary:
             inputs.script_resume = await _boundary_source(db, chapter, inputs, body.boundary)
-        inputs.prior = previous_references(state)
-        for key in ('events', 'relations', 'fact_waits'):
-            inputs.prior[key] = state.get(key, [])
+        inputs.prior = script_references(state, inputs.raw_text)
     if inputs.facts_only or inputs.outline_only:
         require_fact_sources(inputs, body.fact_target, chapter.project_id, clue_project)
     first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')
@@ -506,16 +504,14 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         if any(old[key] != getattr(inputs, key) for key in ('raw_text', 'identities', 'explanations', 'decisions')):
             raise HTTPException(409, '草稿分析归属或依据不符')
     if body.scope == 'script':
-        from app.services.chapters.reference_reading import previous_references
+        from app.services.chapters.reference_reading import script_references
         state = previous.result if previous else {}
         if (chapter or not state.get('identity_reading', {}).get('complete')
                 or len(inputs.authorized) != 1 or state.get('classifications') != inputs.classifications):
             raise HTTPException(409, '请先核对新建稿的全文身份与剧本转换范围')
         # 新建稿没有正式章节版本，以提交时仍须共同采用的分析任务为依据。
         inputs.script_basis = previous.id
-        inputs.prior = previous_references(state)
-        for key in ('events', 'relations', 'fact_waits'):
-            inputs.prior[key] = state.get(key, [])
+        inputs.prior = script_references(state, inputs.raw_text)
     if inputs.facts_only or inputs.outline_only:
         from app.services.chapters.story_analysis import draft_fact_basis, fact_basis
         if previous:

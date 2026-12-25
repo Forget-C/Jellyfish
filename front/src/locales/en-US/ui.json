@@ -7855,6 +7855,7 @@
   "尚未核对语义": "Meaning unchecked",
   "定位不符": "Position mismatch",
   "已合并": "Merged",
+  "同场等价描写合并为一项，保留各处原文。": "Equivalent descriptions in this scene share one item. Each source passage is preserved.",
   "已映射": "Mapped",
   "与原文不同": "Different from source",
   "已手改": "Manually edited",

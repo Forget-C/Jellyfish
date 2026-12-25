@@ -1,3 +1,4 @@
+import { scriptRows, headerFields } from './scriptItems'
 import { ScriptSemantic, type SemanticControl } from './ScriptSemantic'
 import { Button, Space } from 'antd'
 import { useRef, useState } from 'react'
@@ -34,10 +35,10 @@ function check(draft: ScriptDraft, chars: string[], { waits = [], classification
     const heading = byId.get(scene.id)?.find(link => link.field === 'heading')
     add('场界及结构', { reason: scene.items.some(item => item.text.trim()) ? '场头' : '空场',
       target: scene.id, text: scene.heading || scene.source_number || '—', span: heading })
-    for (const row of [scene, ...scene.items.flatMap(item => [...item.joined ?? [], item])]) {
+    for (const row of scriptRows(scene)) {
       const target = row.id
       const fields: Record<string, string | undefined> = 'kind' in row
-        ? { ...row.attributes, [row.kind]: row.text } : { heading: scene.heading, scene_number: scene.source_number }
+        ? { ...row.attributes, [row.kind]: row.text } : headerFields(row)
       const links = byId.get(target) ?? []
       byId.delete(target)
       if ('kind' in row) {
@@ -176,6 +177,8 @@ export function ScriptChecklist(props: ChecklistSource & { draft: ScriptDraft })
         {t(key)} · {rows.get(key)!.length}
       </Button>)}</Space>
       {group === '原文覆盖' && <p>{t('各项按出处列示。映射不代表语义正确。')}</p>}
+      {group === '原文覆盖' && entries.some(entry => entry.reason === '已合并') &&
+        <p>{t('同场等价描写合并为一项，保留各处原文。')}</p>}
       {group === '引用与定位' && !!entries.length && <p>{t('引用变更可能影响动作归属、对白和后续衔接。')}</p>}
       {group === '语义待查' && props.semantic && <ScriptSemantic draft={draft} raw={chars} control={props.semantic}
         risks={new Set([...rows.values()].flat().flatMap(row => row.target && !['场头', '按原文顺序', '已映射', '尚未核对语义'].includes(row.reason) ? [row.target] : []))}

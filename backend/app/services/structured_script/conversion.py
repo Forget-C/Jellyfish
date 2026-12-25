@@ -54,6 +54,25 @@ def _end_of_layer(rows, index, end):
     return end
 
 
+def _missing_references(inputs, checks, row, spans):
+    """未查并不等于每句均需补查。只拦截具体缺口和未判的动作主体。"""
+    known = [(ref['start'], ref['end']) for ref, _, _ in checks]
+    for gap in inputs.prior.get('reference_gaps', []):
+        if (gap['start'], gap['end']) not in known and any(
+                gap['start'] < b and gap['end'] > a for a, b in spans):
+            yield gap
+    if row.kind != 'action' or 'action' not in row.fields:
+        return
+    a, b = row.fields['action'].span
+    if not any(unit['start'] < b and unit['end'] > a for unit in inputs.prior.get('unchecked_units', [])):
+        return
+    import re
+    for match in re.finditer(r'(?:^|[，。！？；、\s])([他她它]们?)', inputs.raw_text[a:b]):
+        left, right = a + match.start(1), a + match.end(1)
+        if not any(x <= left and right <= y for x, y in known):
+            yield dict(start=left, end=right, excerpt=match[1], issue='unchecked')
+
+
 def _available_rows(inputs, rows, start, end, format_waits):
     """场内疑问按行暂停。场头本身未定时，不假设后续仍在同一叙事层。"""
     checks = list(_participants(inputs, start, end))
@@ -68,11 +87,15 @@ def _available_rows(inputs, rows, start, end, format_waits):
                  if row.kind == 'dialogue' else [(left, right)])
         blockers = [(ref, pending) for ref, usable, pending in checks if not usable and any(
             ref['start'] < last and ref['end'] > first for first, last in spans)]
-        if not blockers or row.kind == 'screen_text':
+        missing = next(_missing_references(inputs, checks, row, spans), None)
+        if not (blockers or missing) or row.kind == 'screen_text':
             ready.append(row)
             continue
         structural = row.kind == 'scene'
         paused_until = _end_of_layer(rows, index, end) if structural else right
+        if missing:
+            waits.append(dict(start=left, end=paused_until, structural=structural, reference_gap=missing,
+                              excerpt=inputs.raw_text[left:paused_until]))
         for ref, pending in blockers:
             waits.append(dict(start=left, end=paused_until, structural=structural,
                               reference=ref, retainable=pending and not structural, excerpt=inputs.raw_text[left:paused_until]))
@@ -166,13 +189,41 @@ def convert_script(inputs, llm, progress):
     return _candidate(inputs, rows, refs, start, end), waits, repairs, deferred
 
 
+def _equivalent_descriptions(inputs, rows, bindings):
+    """合并限定在同一场内。不合并有指代、事实、连续性或保留要求的描写。"""
+    if not any(row.equivalent_start is not None for row in rows):
+        return {}
+    protected = [*bindings, *inputs.prior.get('events', []), *inputs.prior.get('relations', []),
+                 *inputs.prior.get('fact_waits', [])]
+    origins = {rule['source'] for row in rows for rule in row.continuity}
+    eligible = {}
+    result = {}
+    for row in rows:
+        start, end = row.line.span
+        if (row.kind != 'description' or row.fields.keys() != {'description'} or row.continuity
+                or row.decisions or start in origins or inputs.script_guidance or inputs.suggestion.strip()
+                or any(item['start'] < end and item['end'] > start for item in protected)):
+            continue
+        if row.equivalent_start is None:
+            eligible[start] = row.scene_id
+        elif eligible.get(row.equivalent_start) == row.scene_id:
+            result[start] = row.equivalent_start
+    return result
+
+
 def _candidate(inputs, rows, refs, start, end, waits=()):
     text = inputs.raw_text
     scenes, targets, fields = [], {}, {}
     members = {}
     bindings = [*refs, *(w['reference'] for w in waits)]
     scene_id = None
+    merged = _equivalent_descriptions(inputs, rows, bindings)
     for row in rows:
+        offset = row.line.span[0]
+        if offset in merged:
+            targets[offset] = targets[merged[offset]]
+            fields[f'{offset}:description'] = fields[f'{merged[offset]}:description']
+            continue
         if (row.issue or not row.scene_id or row.kind not in ('scene', 'action', 'dialogue', 'screen_text', 'description', 'note', 'sound')
                 or row.kind == 'scene' and row.fields.keys() - {'scene_number', 'heading'}
                 or row.fields.keys() - {'scene_number', 'heading', 'action', 'dialogue',
@@ -212,9 +263,10 @@ def _candidate(inputs, rows, refs, start, end, waits=()):
         raise DirectingOutputError('原稿逐字核验未通过，请核对出处')
     links = []
     for entry in direct.entries:
-        left, right = entry.sources[0].span
-        links.append(dict(target=targets[int(entry.target_id.split(':')[0])], field=entry.field,
-                          start=left, end=right, excerpt=text[left:right]))
+        for source in entry.sources:
+            left, right = source.span
+            links.append(dict(target=targets[int(entry.target_id.split(':')[0])], field=entry.field,
+                              start=left, end=right, excerpt=text[left:right]))
     notes = [note for note in inputs.explanations if note.get('start') is None
              or note['start'] < end and note['end'] > start]
     from app.services.structured_script.facts import script_facts

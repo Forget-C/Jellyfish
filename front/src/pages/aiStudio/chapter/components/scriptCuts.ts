@@ -1,4 +1,4 @@
-import type { ScriptDraft, ScriptItem_Input as ScriptItem } from '../../../../services/generated'
+import type { ScriptDraft, ScriptFact, ScriptItem_Input as ScriptItem } from '../../../../services/generated'
 
 // 只为展示和核对投影当前位置，不改写转换任务的原始回执。
 export function withPieces(draft: ScriptDraft): ScriptDraft {
@@ -25,11 +25,51 @@ export function withPieces(draft: ScriptDraft): ScriptDraft {
       return { ...link, target: item.id, start, end, excerpt: chars.slice(start - link.start, end - link.start).join('') }
     })
   })
-  return { ...draft, conversion: { ...proof, links } }
+  // 同一次事实可以落到多个片段。持有承接只追踪原接收人的实际出现位置。
+  const project = (id: string, span?: { start?: number; end?: number }) => groups.get(id)?.filter(({ piece }) =>
+    !span?.end || span.start === undefined || (piece!.start < span.end && span.start < piece!.end)).map(item => item.id) ?? [id]
+  const facts = (rows?: ScriptFact[]) => rows?.map(row => ({
+    ...row, targets: row.targets.flatMap(id => project(id, row.fact)),
+  }))
+  const continuity = proof.continuity?.flatMap(edge => {
+    const sources = project(edge.source, edge)
+    const targets = project(edge.target)
+    const recipient = edge.kind === '持有' && proof.events?.find(row => row.targets.includes(edge.source)
+      && row.fact.transfer)?.fact.transfer.started
+    const linked = typeof recipient === 'string' ? targets.filter(id => includesIdentity(links, proof.references, id, recipient)) : []
+    return sources.flatMap(source => (linked?.length ? linked : targets).map(target => ({ ...edge, source, target })))
+  })
+  return { ...draft, conversion: { ...proof, links, continuity, events: facts(proof.events),
+    relations: facts(proof.relations), fact_waits: facts(proof.fact_waits) } }
+}
+
+type Proof = NonNullable<ScriptDraft['conversion']>
+
+export function includesIdentity(links: Proof['links'], refs: Proof['references'], target: string, identity: string) {
+  return links.some(link => link.target === target && refs.some(ref => ref.targets?.length === 1 &&
+    ref.targets[0] === identity && link.start <= ref.start && ref.end <= link.end))
+}
+
+// 拆开承接项时同步迁移已经决定的未决范围，旧任务回执仍然不动。
+export function splitPending(draft: ScriptDraft, scenes: ScriptDraft['scenes']) {
+  if (!draft.recipient_edits?.some(row => row.pending.length)) return draft.recipient_edits
+  const proof = withPieces({ ...draft, scenes }).conversion!
+  const previous = draft.scenes.flatMap(scene => scene.items)
+  const items = scenes.flatMap(scene => scene.items)
+  return draft.recipient_edits.map(edit => {
+    const recipient = proof.events?.[edit.event_index]?.fact.transfer?.started
+    return { ...edit, pending: edit.pending.flatMap(id => {
+      const original = previous.find(item => item.id === id)?.piece
+      if (!items.find(item => item.id === id)?.piece) return [id]
+      return items.filter(item => item.piece && item.piece.original === (original?.original ?? id)
+        && (!original || (original.start <= item.piece.start && item.piece.end <= original.end)))
+        .map(item => item.id).filter(key => includesIdentity(proof.links, proof.references, key, recipient))
+    }) }
+  })
 }
 
 // 浏览器选择为 UTF-16，原文以码点计数。已改写的原句没有可靠的自动切点。
-export function splitItem(item: ScriptItem, offset: number, proof: ScriptDraft['conversion']) {
+export function splitItem(item: ScriptItem, offset: number, proof: ScriptDraft['conversion'], scene: ScriptDraft['scenes'][number]) {
   if (item.insertion || item.upstream) return
   const text = item.text.slice(0, offset)
   const rest = item.text.slice(offset)
@@ -42,10 +82,22 @@ export function splitItem(item: ScriptItem, offset: number, proof: ScriptDraft['
   if (links.length > 1 || (range && (!links.length || Array.from(links[0].excerpt)
     .slice(start - links[0].start, end - links[0].start).join('') !== item.text))) return
   const boundary = start + Array.from(text).length
+  const refs = proof?.references.filter(ref => start <= ref.start && ref.end <= end) ?? []
+  if (refs.some(ref => ref.start < boundary && boundary < ref.end)) return
+  const members = (a: number, b: number) => {
+    if (!range || item.kind !== 'action') return {}
+    const participant_ids = item.participant_ids?.filter(id => {
+      const identity = scene.participants?.find(row => row.id === id)?.identity_id
+      const mentions = refs.filter(ref => ref.targets?.includes(identity))
+      return !mentions.length || mentions.some(ref => a <= ref.start && ref.end <= b)
+    })
+    return { participant_ids, participation: Object.fromEntries(Object.entries(item.participation ?? {})
+      .filter(([id]) => participant_ids?.includes(id))) }
+  }
   const attributes = item.attributes?.speaker ? { speaker: item.attributes.speaker } : undefined
   return [
-    { ...item, text, piece: range && { original, start, end: boundary } },
-    { ...item, revision: undefined, id: crypto.randomUUID(), text: rest, attributes, joined: [], piece: range && { original, start: boundary, end } },
+    { ...item, ...members(start, boundary), text, piece: range && { original, start, end: boundary } },
+    { ...item, ...members(boundary, end), revision: undefined, id: crypto.randomUUID(), text: rest, attributes, joined: [], piece: range && { original, start: boundary, end } },
   ]
 }
 

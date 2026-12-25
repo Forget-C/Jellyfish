@@ -19,6 +19,7 @@ export type AutomaticReading = EvidenceReading & MentionReading & {
   relations?: ChapterRelation[]
   story_roles?: RoleDraft['groups']
   identity_reading?: IdentityReading
+  reference_progress?: { complete: boolean; unchecked_units?: number[]; issues?: Partial<ReferenceEvidence>[] }
   references?: Target['reference'][]
 }
 

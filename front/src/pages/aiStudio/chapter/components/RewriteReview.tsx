@@ -12,7 +12,7 @@ type Choice = { text: string; editing: boolean }
 
 // 仅在交付范围里连接共享同一事实或承接状态的项。共享演员不代表必须改写其他场。
 function linkedChanges(draft: ScriptDraft, changes: RewriteReport['changes'], id: string) {
-  const proof = draft.conversion
+  const proof = withPieces(draft).conversion
   const sets = [
     ...proof?.events?.map(event => event.targets) ?? [],
     ...proof?.continuity?.map(link => [link.source, link.target]) ?? [],

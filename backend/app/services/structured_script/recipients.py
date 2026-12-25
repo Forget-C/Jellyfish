@@ -17,13 +17,14 @@ def _mapped_items(proof, row, items):
         key = link['target']
         if key not in items or key not in targets | related:
             continue
-        item, members = items[key]
-        if link['field'] != item['kind'] or item.get('piece'):
-            continue
-        mentions = [ref for ref in proof['references'] if ref.get('targets') == [transfer['started']]
-                    and link['start'] <= ref['start'] < ref['end'] <= link['end']]
-        if mentions:
-            yield item, members, mentions, key in related
+        for item, members in items[key]:
+            if link['field'] != item['kind']:
+                continue
+            span = item.get('piece') or link
+            mentions = [ref for ref in proof['references'] if ref.get('targets') == [transfer['started']]
+                        and span['start'] <= ref['start'] < ref['end'] <= span['end']]
+            if mentions:
+                yield item, members, mentions, key in related
 
 
 def _matches(item, members, mentions, old, recipient):
@@ -64,7 +65,9 @@ def validate_recipients(script):
     items = {}
     for scene in script['scenes']:
         members = {p['id']: p for p in scene.get('participants', [])}
-        items.update({item['id']: (item, members) for item in scene['items']})
+        for item in scene['items']:
+            original = (item.get('piece') or {}).get('original', item['id'])
+            items.setdefault(original, []).append((item, members))
     for index, row in enumerate(proof.get('events', [])):
         if row['fact'].get('transfer'):
             _check_event(proof, row, items, decisions.pop(index, None))

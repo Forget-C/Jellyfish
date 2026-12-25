@@ -313,6 +313,13 @@ try {
   assert.equal((await prompts()).length, 2)
   assert.equal(joined.scenes[1].items[2].joined[0].id, third.id)
   assert.equal(joined.scenes[1].items[2].joined[0].heading, '街角')
+  await reader.getByRole('button', { name: /核对清单/ }).click()
+  const check = reader.getByRole('region', { name: '剧本核对清单' })
+  await check.getByRole('button', { name: /^语义待查/ }).click()
+  await check.getByRole('checkbox', { name: /^街角/ }).check({ timeout: 2500 })
+  await check.getByRole('checkbox', { name: /^车间内/ }).check()
+  await analyzeChapter(reader, { id, api, send }, '授权定向核对')
+  assert.ok((await prompts()).at(-1).items.some(item => item.text.includes('街角')))
   console.log('相邻合场通过', secondId)
 
   if (await editButton('编辑剧本').count()) await editButton('编辑剧本').click()

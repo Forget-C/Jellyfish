@@ -1,4 +1,4 @@
-import { itemFields, roles, modes } from './scriptItems'
+import { scriptRows, headerFields, itemFields, roles, modes } from './scriptItems'
 import { Button, Space } from 'antd'
 import { useState } from 'react'
 import type { ScriptDraft, ScriptReview, SourceSpan } from '../../../../services/generated'
@@ -22,7 +22,7 @@ function reviewRows(draft: ScriptDraft, risks: Set<string>, gaps: SourceSpan[]) 
   const rows: Row[] = []
   if (draft.notes || draft.requirements) rows.push({ text: [draft.notes, draft.requirements].filter(Boolean).join(' · '), spans: [], risk: true })
   for (const scene of draft.scenes) {
-    for (const row of [scene, ...scene.items.flatMap(item => [...item.joined ?? [], item])]) {
+    for (const row of scriptRows(scene)) {
       const links = proof.links.filter(link => link.target === row.id)
       const state = proof.continuity?.filter(c => c.target === row.id) ?? []
       const spans = [...links, ...state].map(({ start, end }) => ({ start, end }))
@@ -31,7 +31,7 @@ function reviewRows(draft: ScriptDraft, risks: Set<string>, gaps: SourceSpan[]) 
           ...(scene.participants ?? []).filter(p => row.participant_ids?.includes(p.id))
             .map(p => [p.name, ...(row.participation?.[p.id]?.roles ?? []).map(r => roles[r]),
               ...(row.participation?.[p.id]?.modes ?? []).map(m => modes[m])].join(' '))].filter(Boolean).join(' · ')
-        : [scene.heading, scene.title, scene.location, scene.interior_exterior, scene.story_time, scene.time_of_day, scene.narrative_form, scene.notes, scene.requirements].filter(Boolean).join(' · ')
+        : Object.values(headerFields(row)).filter(Boolean).join(' · ')
       if (!text && !spans.length) continue
       const risk = risks.has(row.id) || !!state.length || /不|未|无|没|若|如果|除非|才|因为|所以|为了|误以为|以为|认出|得知|揭示|原来|其实|真相|相信|隐瞒|他|她|它/.test(text)
         || links.some(link => ['restriction', 'knowledge', 'viewpoint'].includes(link.field))
