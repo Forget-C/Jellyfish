@@ -267,6 +267,36 @@ def test_mistaken_owner_needs_independent_counterevidence(case):
     assert [r['source'] for r in result.relations] == [ids['工程师']]
 
 
+@pytest.mark.parametrize('case', ['误认', '待辨', '无独立依据', '无转交排除', '非认知原句', '反证错位'])
+def test_repair_with_separate_view(case):
+    from app.services.chapters.ownership_evidence import restore_owner
+    from app.services.chapters.story_analysis import FactBatches
+
+    basis, ids, body, review = handover_basis(True)
+    body['events'][0]['participants'].append(dict(start=11, excerpt='工程师', identity_id=ids['工程师'], role='仅关联'))
+    review['findings'].append(dict(
+        claim=dict(start=22, excerpt=basis.raw_text[22:34], source=ids['林渡'], target=ids['眼镜'],
+                   code='owns', scope='现实'),
+        kind='待辨' if case == '待辨' else '误认', reason='阿旧的看法',
+        counter=[dict(start=8, excerpt=basis.raw_text[8:22])]))
+    if case == '无独立依据':
+        review['findings'].pop(1)
+    if case == '无转交排除':
+        review['findings'].pop(0)
+    if case == '非认知原句':
+        review['findings'][-1]['claim'].update(start=8, excerpt=basis.raw_text[8:22])
+    if case == '反证错位':
+        review['findings'][-1]['counter'] = [dict(start=0, excerpt=basis.raw_text[:8])]
+    batches = FactBatches(basis)
+    first = batches.submit(json.dumps(body))
+    assert first.relations[0]['pending_review']
+    result = restore_owner(batches, json.dumps(review))
+    assert result.events == first.events
+    assert [r['source'] for r in result.relations if not r.get('pending_review')] == (
+        [ids['工程师']] if case == '误认' else [])
+    assert any(q['need'] == '核实真实归属' for q in result.stages[0]['questions']) == (case != '误认')
+
+
 @pytest.mark.parametrize('error', ['source', 'target', 'both', 'cross', 'pending', 'restore'])
 def test_first_batch_and_review_are_separate(error):
     """V1 原文不变。合法端点只证明结构完整，必须另查正向依据。"""
@@ -412,3 +442,56 @@ def test_repeated_recipient_requires_same_reference(ending, second, accepted):
     delivery, = result.events
     assert bool(delivery.transfer) == accepted
     assert result.stages[0]['complete'] == accepted
+
+
+@pytest.mark.parametrize('case', ['错句', '补交', '限额', '空反馈', '无进展', '恢复'])
+def test_missing_handler(case):
+    """同一交接回读漏掉经手者时，只补该物件，保留原反证和独立动作。"""
+    raw = inputs().raw_text
+    recovered = case in ('补交', '恢复')
+    with facts_task(raw, identities(raw), request_cap=2 if case == '限额' else None,
+                    interrupt='return-3' if case == '恢复' else None) as (
+            read, analyze, event, _, replies, receipts):
+        ids = {p['name']: p['id'] for p in read()['understanding']['identity_reading']['identities']}
+        body, review = original(event, ids, True)
+        body['events'][0]['participants'].append(dict(start=11, excerpt='工程师', identity_id=ids['工程师'], role='仅关联'))
+        body['events'].insert(0, dict(event(raw[:8]), action='在车间外', participants=[
+            dict(start=0, excerpt='工程师', identity_id=ids['工程师'], role='主体')]))
+        transfer = review['findings'].pop(0)
+        review['findings'].append(dict(
+            claim=dict(start=22, excerpt=raw[22:34], source=ids['林渡'], target=ids['眼镜'], code='owns', scope='现实'),
+            kind='误认', reason='阿旧的看法', counter=[dict(start=8, excerpt=raw[8:22])]))
+
+        if case == '错句':
+            review['findings'][-1]['claim'].update(start=8, excerpt=raw[8:22])
+
+        def respond(request):
+            payload = json.loads(request['messages'][-1]['content'])
+            assert payload['raw_text'] == raw
+            if 'review_objects' in payload:
+                assert payload['review_objects'] == [ids['眼镜']] and 'relations' not in payload
+                return json.dumps(review)
+            assert {p['id'] for p in payload['identities']} == set(ids.values())
+            return json.dumps(body)
+
+        def supplement(request):
+            payload = json.loads(request['messages'][-1]['content'])
+            assert payload['raw_text'] == raw and payload['review_objects'] == [ids['眼镜']]
+            assert payload['review_spans'] == [[8, 22]] and payload['review_gap'] == '补查交接经手者'
+            assert not {'relations', 'events', 'findings', 'suggestion'} & payload.keys()
+            if case == '空反馈':
+                return ''
+            return json.dumps(dict(findings=[transfer]) if recovered else review)
+
+        replies.extend([(respond, 'stop'), (respond, 'stop'), (supplement, 'stop')])
+        task = analyze('story_facts')
+        assert task['status'] == 'succeeded', task.get('error')
+        result = task['result']
+        assert result['budget']['task']['used']['requests'] == (2 if case in ('限额', '错句') else 3)
+        assert len(receipts) == (4 if case in ('限额', '错句') else 5)
+        saved = read()['understanding']
+        assert result['events'] == saved['events'] and len(saved['events']) == 4
+        assert saved['events'][1]['transfer'] == dict(ended=ids['林渡'], started=ids['阿旧'], item=ids['眼镜'])
+        assert [r['source'] for r in saved['relations'] if not r.get('pending_review')] == (
+            [ids['工程师']] if recovered else [])
+        assert result['goal']['complete'] == recovered, result['stages']

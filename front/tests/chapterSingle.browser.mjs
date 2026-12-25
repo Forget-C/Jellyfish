@@ -6,7 +6,22 @@ import { singleEnv, lines, raw, events, claim, quote, outline } from './chapter-
 const resume = process.argv.includes('--resume')
 const compare = resume || process.argv.includes('--continuous')
 const review = process.argv.includes('--review')
+const wrongOwner = process.argv.includes('--wrong-owner')
+const checkOwner = wrongOwner || process.argv.includes('--owner-control')
+const retryOwner = wrongOwner && !process.argv.includes('--with-handler')
 const submission = { events, relations: [claim] }
+if (checkOwner) {
+  const reading = JSON.parse(singleEnv.CANVAS_BROWSER_OWNER_REVIEW)
+  const handler = { kind: '转交', reason: '林渡只负责递交', counter: [],
+    claim: { ...claim, source: 0, event_links: [{ ...claim.event_links[0], source_start: 15 }] } }
+  if (retryOwner) singleEnv.CANVAS_BROWSER_OWNER_SUPPLEMENT = JSON.stringify({ findings: [handler] })
+  else reading.findings.push(handler)
+  singleEnv.CANVAS_BROWSER_OWNER_REVIEW = JSON.stringify(reading)
+}
+if (wrongOwner) {
+  submission.relations = [{ ...claim, source: 0,
+    event_links: [{ ...claim.event_links[0], source_start: quote(1, '林渡').start }] }]
+}
 if (review) {
   // 已读末句却漏交听闻结果，澄清未关联前文眼镜。
   events.pop()
@@ -15,7 +30,8 @@ if (review) {
 }
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-single-', port: compare ? 35623 : review ? 35616 : 35601, apiPort: compare ? 38623 : review ? 38616 : 38601,
+  prefix: 'chapter-single-', port: checkOwner ? 35612 : compare ? 35623 : review ? 35616 : 35601,
+  apiPort: checkOwner ? 38612 : compare ? 38623 : review ? 38616 : 38601,
   env: { ...singleEnv,
     CANVAS_BROWSER_FACTS: JSON.stringify(submission),
     CANVAS_BROWSER_OUTLINE: JSON.stringify(review ? { summary: '工程师在车间外。', events: [1] } : outline) },
@@ -67,11 +83,16 @@ try {
     assert.deepEqual(ref.targets, [ids[raw.slice(ref.start, ref.end)]])
   }
   const facts = await analyze('分析剧情事实')
+  if (wrongOwner) {
+    assert.deepEqual(facts.stages[0].withdrawn_ownership?.map(row => [row.source, row.target]), [[ids.林渡, ids.眼镜]])
+  } else if (checkOwner) assert.equal(facts.stages[0].withdrawn_ownership, undefined)
   assert.deepEqual(facts.coverage.body.checked, [[0, 78]])
   const gap = { start: 71, excerpt: '阿旧没有听见。', need: '核实有无新增' }
   assert.deepEqual(facts.coverage.questions, review ? [gap] : [])
   assert.equal(facts.coverage.chapter_complete, !review)
-  assert.deepEqual(facts.coverage.findings.map(row => [row.kind, row.restricted, row.target]), [['误认', '拥有', ids.眼镜]])
+  assert.deepEqual(facts.coverage.findings.map(row => [row.kind, row.restricted, row.target]), [
+    ['误认', '拥有', ids.眼镜], ...(checkOwner ? [['转交', '拥有', ids.眼镜]] : []),
+  ])
   assert.deepEqual(facts.stages[0].validated_transfers, [11])
   assert.equal(facts.stages[0].ownership_reviews[0].adopted, true)
   assert.deepEqual(facts.events.map(row => row.action), ['站在车间外', '递给', '误以为', '离开', '澄清', '没有听见'].slice(0, review ? 5 : 6))
@@ -128,7 +149,13 @@ try {
     assert.equal(generated.summary, '工程师在车间外，林渡把工程师的眼镜交给阿旧，阿旧接住了。阿旧误以为眼镜属于林渡，随即离开。林渡澄清眼镜属于工程师，阿旧没有听见。')
   }
   const calls = (await send(controls)).analysis_calls.map(text => JSON.parse(text))
-  assert.equal(calls.length, 6)
+  assert.equal(calls.length, retryOwner ? 7 : 6)
+  if (retryOwner) {
+    const [extra] = calls.splice(5, 1)
+    assert.deepEqual(extra, { ...calls[4], review_gap: '补查交接经手者' })
+    assert.deepEqual(extra.review_spans, [[11, 35]])
+    assert.equal(facts.budget.task.used.requests, 3)
+  }
   const [classification, roster, pointers, story, blind, synopsis] = calls
   assert.deepEqual(classification.classifications, [])
   assert.deepEqual(roster.identities, [])
@@ -169,7 +196,7 @@ try {
   }
   assert.equal((await read(tasks)).items.length, 5)
   assert.deepEqual(writes, [...Array(5).fill('/api/v1/studio/chapters/drafts/analysis/tasks'), '/api/v1/studio/chapters'])
-  assert.equal((await read(controls)).analysis_calls.length, 6)
+  assert.equal((await read(controls)).analysis_calls.length, retryOwner ? 7 : 6)
   if (compare) {
     assert.equal((await read(studio + '/chapters/' + id + '/history')).length, 1)
     console.log('入口到重读毫秒', Math.round(performance.now() - started))

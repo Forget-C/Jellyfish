@@ -205,6 +205,8 @@ class ControlledModel:
                     return AIMessage(content=reply, response_metadata={'finish_reason': 'stop'})
                 if 'review_objects' in payload:
                     review = json.loads(os.getenv('CANVAS_BROWSER_OWNER_REVIEW', '{"findings":[]}'))
+                    if payload.get('review_gap') == '补查交接经手者':
+                        review = json.loads(os.getenv('CANVAS_BROWSER_OWNER_SUPPLEMENT', '{"findings":[]}'))
                     for finding in review['findings']:
                         for key in ('source', 'target'):
                             finding['claim'][key] = payload['identities'][finding['claim'][key]]['id']
