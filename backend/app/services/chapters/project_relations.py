@@ -64,10 +64,13 @@ async def compare(graph, row, linked):
         query = query.model_copy(update={'cursor': page.next_cursor})
     if not same and page.status == 'limited':
         return None
-    return dict(field='relation', owner=row['source'], target=first, peer_id=second, semantic=semantic,
+    edge = same[0] if len(same) == 1 and same[0].confirmed_setting else None
+    return dict(field='relation', relation_id=str(edge.id) if edge else '',
+                relation_decision=str(edge.request_id) if edge else '',
+                owner=row['source'], target=first, peer_id=second, semantic=semantic,
                 name=names[first] + ' · ' + names[second], value=value, conditions=values,
                 start=row['start'], excerpt=row['excerpt'], before=[value] if same else [],
-                support=[edge.evidence for edge in same], kind='一致' if same else '新增',
+                support=[edge.evidence for edge in same], kind='追加出处' if edge else '一致' if same else '新增',
                 reason='已有同范围关系' if same else '本章两端已关联，需确认是否长期或跨章适用',
                 impact='保留原关系' if same else '只新增该范围内的一条关系，保留其他联系')
 
@@ -85,9 +88,9 @@ def matches_decision(row, receipt):
     return _matches(StoryRelation.model_validate(receipt), _conditions(row))
 
 
-async def adopt(db, item, source):
+async def adopt(db, item, source, *, existing=None):
     """依据只存章史位置，项目读者不能借关系描述绕过章源权限。"""
-    if item.field != 'relation' or item.kind != '新增':
+    if item.field != 'relation' or item.kind != ('追加出处' if existing else '新增'):
         raise HTTPException(409, '请核对可独立采用的关系')
     fields = dict(item.conditions)
     for key in ('start_year', 'end_year'):
@@ -96,11 +99,15 @@ async def adopt(db, item, source):
     try:
         change = RelationWrite(source_id=item.target, target_id=item.peer_id, semantic=item.semantic,
                                expected_revision=0, request_id=source.request_id, confirmed_setting=True,
-                               reusable=True, evidence='已核对正式章节关系', **fields)
+                               reusable=existing.reusable if existing else True, evidence='已核对正式章节关系', **fields)
     except ValidationError as exc:
         raise HTTPException(422, '请核对关系限定与适用范围') from exc
     edge = await ProjectStoryGraph(db, item.project_id).save_relation(change)
-    if edge.revision != 1:
+    if existing:
+        if existing.id != edge.id or edge.revision != existing.revision + 1:
+            raise HTTPException(409, '关系已变化，无法追加出处')
+    elif edge.revision == 1:
+        source.fact_id = str(uuid5(UUID(source.request_id), 'semantic'))
+    else:
         raise HTTPException(409, '关系已存在，请重新核对')
-    source.fact_id = str(uuid5(UUID(source.request_id), 'semantic'))
     db.add(source)

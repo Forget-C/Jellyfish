@@ -7620,6 +7620,7 @@
   "人工确认": "Manually confirmed",
   "项目对应": "Project match",
   "补充": "Supplement",
+  "请确认原句能独立支持该事实。只追加出处，不修改原值或适用条件。": "Confirm that the passage independently supports the fact. Only the source will be added. The value and scope will stay the same.",
   "追加出处": "Add source",
   "冲突": "Conflict",
   "一致": "Matches",

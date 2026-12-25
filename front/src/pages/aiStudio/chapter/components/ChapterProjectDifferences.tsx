@@ -7,10 +7,11 @@ import { StoryEvidence } from '../../project/ProjectWorkbench/tabs/StoryEvidence
 import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
 import catalog from '../../storyFields.json'
 
-const published = (item: ProjectDifference) => ['采用关系', '采用称谓', '采用属性', '新建故事角色', '更新故事角色'].includes(item.decision ?? '')
+const published = (item: ProjectDifference) => ['追加出处', '采用关系', '采用称谓', '采用属性', '新建故事角色', '更新故事角色'].includes(item.decision ?? '')
 const resolved = (item: ProjectDifference) => published(item) || ['拒绝本次', '明确排除', '仅保留本章'].includes(item.decision ?? '')
 const changed = (item: ProjectDifference) => !resolved(item) && !['一致', '追加出处'].includes(item.kind)
 const consequences = {
+  追加出处: '请确认原句能独立支持该事实。只追加出处，不修改原值或适用条件。',
   新建故事角色: '仅新建所选阶段，不改写其他章节或制作资料',
   更新故事角色: '仅为该阶段补充特征，保留已有资料和出处',
   采用属性: '只补充所选属性，保留其他值和正式章稿出处',
@@ -26,6 +27,7 @@ function actions(item: ProjectDifference): SuggestionChoice['action'][] {
   if (item.kind === '一致' || published(item) || item.decision === '拒绝本次' || item.decision === '仅保留本章') return []
   if (item.decision === '明确排除') return ['修订决定']
   const options: SuggestionChoice['action'][] = ['仅保留本章', '暂缓', '拒绝本次', '明确排除']
+  if (item.kind === '追加出处') options.unshift('追加出处')
   if (item.role && item.kind === '新增') options.unshift('新建故事角色')
   if (item.role && item.kind === '补充') options.unshift('更新故事角色')
   if (['新增', '补充'].includes(item.kind) && item.field in catalog.fields && item.field !== 'category') options.unshift('采用属性')
@@ -122,6 +124,11 @@ export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDiff
     <Modal open={!!choice} title={choice && t(choice.action)} onCancel={() => !saving && choose(undefined)}
       onOk={() => void submit()} confirmLoading={saving} okButtonProps={{ disabled: !reason.trim() }} okText={t('确认决定')}>
       <p>{choice?.item.name} · {choice?.item.value} · {choice && t(consequences[choice.action])}</p>
+      {choice?.action === '追加出处' && <>
+        <p>{t('适用条件')} · {Object.values(choice.item.conditions ?? {}).join('、') || t('未注明')}</p>
+        <p>{t('第')} {choice.item.chapter_index} {t('章')} · {choice.item.sentence}</p>
+        <strong>{t('请排除项目回传、大纲复述和循环转引')}</strong>
+      </>}
       {choice?.item.role && <>
         <p>{t('已有值')} · {choice.item.before.join('、')}</p>
         <p>{t('适用条件')} · {choice.item.conditions?.scope} · {choice.item.role.traits.join('、')}</p>
