@@ -84,9 +84,11 @@ try {
   }
   const save = async expected => {
     await page.getByText('请选择有效的本项目演员', { exact: true }).waitFor({ state: 'hidden', timeout: 3000 })
-    const response = page.waitForResponse(r => r.url().endsWith('/default-actor') && r.request().method() === 'PUT')
-    await button('保存选角').click({ timeout: 4000 })
-    assert.ok((await response).ok())
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/default-actor') && r.request().method() === 'PUT'),
+      button('保存选角').click(),
+    ])
+    assert.ok(response.ok(), await response.text())
     const saved = await send(role(first))
     assert.equal(saved.default_actor_id, expected)
     assert.equal(saved.description, '二十二岁')
