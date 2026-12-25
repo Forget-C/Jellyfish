@@ -1066,6 +1066,10 @@ class TaskService:
             return
         root = row if row.id == budget.operation_root else await self._operation_root(budget.operation_root)
         state = root.storyboard_interaction or {}
+        # 同批冻结同一提供方。仅服务级故障阻止后续预留，已发请求仍按原回执结算。
+        if budget.provider_unavailable and row.input_snapshot.get('chapter_batch'):
+            state = {**state, 'batch_outage': True}
+            root.storyboard_interaction = state
         # 竞争失败的任务没有写入用量，终态仍须显示其他任务已取得的额度。
         seconds = self._operation_usage(budget, state)
         if row.id in seconds:
