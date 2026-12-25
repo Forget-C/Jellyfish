@@ -4,12 +4,13 @@ import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
 import { singleEnv, raw, events, outline, identities, claim } from './chapter-single-fixture.mjs'
 
 const variants = ['相信了', '不相信', '旁人', '先保存', '润色', '空结果', '漏判断', '连续', '检索']
+const basis = process.argv.includes('--basis')
 const interleave = process.argv.includes('--interleave')
 if (interleave) assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:/)
 const layouts = process.argv.includes('--layouts')
-for (const variant of layouts || interleave ? ['检索'] : process.argv.length > 2 ? process.argv.slice(2) : variants) {
+for (const variant of basis ? ['漏判断'] : layouts || interleave ? ['检索'] : process.argv.length > 2 ? process.argv.slice(2) : variants) {
   assert.ok(variants.includes(variant))
-  const offset = interleave ? 1326 : layouts ? 918 : variants.indexOf(variant) * 100
+  const offset = basis ? 1233 : interleave ? 1326 : layouts ? 918 : variants.indexOf(variant) * 100
   const other = variant === '旁人'
   const saved = variant === '先保存'
   const failure = ['空结果', '漏判断'].includes(variant)
@@ -56,10 +57,16 @@ for (const variant of layouts || interleave ? ['检索'] : process.argv.length >
   })
   try {
     let page = await device()
+    const writes = []
+    const watch = request => {
+      if (request.method() !== 'GET' && request.url().includes('/api/')) writes.push(new URL(request.url()).pathname)
+    }
+    if (basis) page.on('request', watch)
     const controls = api + '/test/runtime-controls'
     const { send, track } = storyboardRequests(page, controls)
     const url = origin + '/projects/canvas-project?tab=chapters'
     const button = name => page.getByRole('button', { name, exact: true })
+    const taskIds = []
     let firstOutline
     const analyze = async (name, cancel = false) => {
       if (!await button(name).isVisible()) await button('分析设置').click()
@@ -68,6 +75,7 @@ for (const variant of layouts || interleave ? ['检索'] : process.argv.length >
       const response = await receipt
       assert.ok(response.ok(), await response.text())
       const task = (await response.json()).data.task_id
+      taskIds.push(task)
       if (cancel) await button('取消分析').click()
       await button('取消分析').waitFor({ state: 'hidden' })
       const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
@@ -145,6 +153,67 @@ for (const variant of layouts || interleave ? ['检索'] : process.argv.length >
     assert.equal(original.summary, polish ? polished : outline.summary)
     assert.ok(original.understanding.events.every(e => !e.reception))
     const history = () => send(path + '/history')
+    const verifyBasis = async (expected, revision) => {
+      const fresh = await device()
+      fresh.on('request', watch)
+      await fresh.goto(url)
+      await fresh.getByRole('button', { name: /车间 · 编辑章节/ }).click()
+      const input = fresh.getByRole('textbox', { name: '章节原文', exact: true })
+      assert.equal(await input.inputValue(), expected.raw_text)
+      await fresh.getByRole('button', { name: '故事理解', exact: true }).click()
+      await fresh.getByRole('button', { name: '剧情事实', exact: true }).click()
+      await fresh.getByRole('button', { name: '眼镜 · 林渡结束持有 · 阿旧开始持有' }).waitFor()
+      const read = storyboardRequests(fresh, controls).send
+      assert.deepEqual(await read(path), expected)
+      const records = await read(path + '/history')
+      assert.equal(records.length, revision)
+      const [record] = records
+      console.log('依据', id, record.id, record.saved_at, expected.basis_version)
+      const base = '/api/v1/studio/chapters'
+      const analysis = base + '/drafts/analysis/tasks'
+      const allowed = [base, analysis, base + '/' + id, base + '/' + id + '/identity-preview',
+        ...taskIds.map(task => '/api/v1/film/tasks/' + task + '/cancel')]
+      assert.deepEqual(writes.filter(url => !allowed.includes(url)), [])
+      const tasks = await read(api + '/api/v1/film/tasks')
+      assert.deepEqual(tasks.items.map(task => task.task_id).sort(), [...taskIds].sort())
+      assert.deepEqual(record.manual_decisions, [])
+      assert.deepEqual(record.source_explanations, [])
+      assert.equal(record.raw_text, expected.raw_text)
+      const u = record.understanding
+      assert.deepEqual(u, expected.understanding)
+      const ids = Object.fromEntries(u.identity_reading.identities.map(row => [row.name, row.id]))
+      assert.deepEqual(Object.keys(ids).sort(), ['工程师', '林渡', '眼镜', '阿旧'].sort())
+      const names = [...record.raw_text.matchAll(/工程师|林渡|眼镜|阿旧/g)]
+      assert.deepEqual(u.references.map(row => [row.start, row.targets, row.certainty]),
+        names.map(match => [match.index, [ids[match[0]]], '已确定']))
+      for (const row of [...u.events, ...u.relations]) assert.equal(record.raw_text.slice(row.start, row.end), row.excerpt)
+      assert.equal(u.events.length, 6)
+      assert.ok([...u.events, ...u.relations].every(row => !row.pending_review && !row.needs_review))
+      const [, handover, mistake, fourth, fifth, sixth] = u.events
+      assert.deepEqual(handover.transfer, { ended: ids.林渡, started: ids.阿旧, item: ids.眼镜 })
+      assert.equal(handover.outcome.excerpt, '阿旧接住了')
+      assert.deepEqual(handover.participants.map(p => [p.identity_id, p.role]),
+        [[ids.林渡, '递交者'], [ids.眼镜, '被递交物'], [ids.阿旧, '接收方'], [ids.工程师, '仅关联']])
+      assert.deepEqual(u.relations.map(r => [r.code, r.source, r.target]), [['owns', ids.工程师, ids.眼镜]])
+      assert.equal(mistake.cognition.excerpt, '这副眼镜属于林渡')
+      assert.equal(mistake.cognition.stance, '误认')
+      assert.equal(mistake.participants[0].identity_id, ids.阿旧)
+      const speech = revision === 1 ? fifth : fourth
+      assert.equal(speech.statement.excerpt, '眼镜属于工程师')
+      assert.equal(speech.participants[0].identity_id, ids.林渡)
+      assert.equal(sixth.participants[0].identity_id, ids.阿旧)
+      if (revision === 1) {
+        assert.equal(fourth.action, '离开')
+        assert.equal(sixth.action, '没有听见')
+      } else {
+        assert.equal(fifth.participants[0].identity_id, ids.阿旧)
+        assert.equal(fifth.reception.channel, '直接')
+        assert.equal(sixth.cognition.stance, '不相信')
+        assert.deepEqual(records[1].understanding, original.understanding)
+      }
+      await fresh.close()
+    }
+    if (basis) await verifyBasis(original, 1)
     const first = original
     await check?.(first, '随后')
     const reopen = async () => {
@@ -219,6 +288,7 @@ for (const variant of layouts || interleave ? ['检索'] : process.argv.length >
         assert.deepEqual(u.outline.items.map(i => i.text), wording)
         assert.deepEqual(u.events, facts.events)
         assert.deepEqual(u.relations, facts.relations)
+        if (basis) await verifyBasis(changed, 2)
         console.log(variant, id)
         continue
       }
