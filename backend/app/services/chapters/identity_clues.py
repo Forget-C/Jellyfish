@@ -17,6 +17,7 @@ from app.schemas.studio.story_search import CandidateQuery, StorySearchBatch
 from app.schemas.studio.story_identities import StoryIdentity
 from app.services.chapters.analysis_scope import covered
 from app.services.studio.project_access import allows_story
+from app.services.studio.story_evidence import active_exclusion
 from app.services.studio.story_identities import ProjectStoryGraph
 
 
@@ -102,6 +103,7 @@ async def lookup_project(db, project_id, query, *, lock=False):
     if results.empty:
         return dict(status='资料未建立')
     page, = results.pages
+    visible = {item.id for item in page.items}
     items = []
     for item, hits in zip(page.items, page.hits):
         evidence = await graph.evidence(EvidenceQuery(kind='identity', subject_id=item.id))
@@ -111,7 +113,16 @@ async def lookup_project(db, project_id, query, *, lock=False):
             if source := cited_source(facts, evidence.decisions, query.source_id):
                 return dict(status='完整', source=source)
             continue
-        items.append(dict(id=item.id, name=item.attributes['display_name'], facts=facts))
+        candidate = dict(id=item.id, name=item.attributes['display_name'], facts=facts)
+        # 身份级决定随身份跨称谓生效。只列同页可见的另一端，不借此暴露无关人物。
+        identity = next((fact for fact in evidence.items if fact.field == 'identity'), None)
+        if identity and (decision := active_exclusion(identity)):
+            candidate['exclusion'] = decision.model_dump(mode='json', include={'request_id', 'scope', 'reason'})
+        peers = {str(key) for review in evidence.distinctions for key in (review.subject_id, review.peer_id)
+                 if str(key) != item.id and str(key) in visible}
+        if peers:
+            candidate['distinct_from'] = sorted(peers)
+        items.append(candidate)
     if query.source_id and page.status not in ('more', 'limited'):
         return dict(status='引用失效')
     status = {'complete': '完整', 'no_match': '范围内无匹配', 'more': '仍有剩余', 'limited': '仍有剩余'}
