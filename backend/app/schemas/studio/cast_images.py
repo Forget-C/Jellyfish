@@ -88,3 +88,17 @@ class ActorAngleCorrection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     view_angle: Literal["FRONT", "LEFT", "TOP", "BACK"]
     expected: AngleSelection
+
+
+class ActorPhotoRemoval(BaseModel):
+    """仅返回本次解除会改变的选择和可披露的阻止原因。"""
+
+    review: str
+    file_id: str
+    view_angle: str
+    last: bool
+    primary: bool
+    view_default: bool
+    next_primary: int | None
+    next_default: int | None
+    blockers: list[str]

@@ -1,3 +1,4 @@
+import { ActorPhotoRemovalDialog } from './ActorPhotoRemovalDialog'
 import { useUiText } from '../../../../uiText'
 import { useSearchParams } from 'react-router-dom'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -37,11 +38,14 @@ export function AssetFields({ type, name, onName, facts, onFacts, description, o
       {expanded !== 'analysis' && <Input.TextArea aria-label={uiText("完整{{label}}", { label })} rows={10} maxLength={field?.maxLength ?? 8000} value={field ? facts[field.key] ?? '' : description}
         onChange={event => field ? onFacts({ ...facts, [field.key]: event.target.value }) : onDescription(event.target.value)} readOnly={disabled || factsReadOnly} />}
     </Modal>
+    {removal && <ActorPhotoRemovalDialog entityId={assetId} photo={removal} onClose={() => setRemoval(undefined)}
+      onRemoved={() => { setRemoval(undefined); setGallery(undefined); onPhotoRemoved?.() }} />}
   </div>
 }
 
 /** 默认主图、手动预览与主图身份分离；全部图片操作集中在多视角集合中。 */
-export function AssetPictures({ portraitUpload, onProfile, onLooks, type, assetId, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onCorrectAngle, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
+export function AssetPictures({ onPhotoRemoved, portraitUpload, onProfile, onLooks, type, assetId, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onCorrectAngle, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
+  onPhotoRemoved?: () => void
   portraitUpload?: ReactNode
   onProfile: () => void
   onLooks: () => void; type: StructuredAssetType | 'character'; assetId: string; images: Picture[]; disabled: boolean; primaryDisabled: boolean
@@ -54,6 +58,7 @@ export function AssetPictures({ portraitUpload, onProfile, onLooks, type, assetI
 }) {
   const uiText = useUiText()
   const [selectedId, setSelectedId] = useState<number>()
+  const [removal, setRemoval] = useState<Picture>()
   const [gallery, setGallery] = useState<string>()
   // 下载失败仅影响本次可选范围，不改写已保存的主图或角度默认图。
   const [unavailable, setUnavailable] = useState<Set<string>>(new Set())
@@ -88,6 +93,8 @@ export function AssetPictures({ portraitUpload, onProfile, onLooks, type, assetI
     }}>
       <Button block size="small" aria-label={uiText("校正视角 {{id}}", { id: image.id })}>{uiText("校正视角")}</Button>
     </Dropdown>}
+    {type === 'actor' && onPhotoRemoved && <Button block danger size="small" disabled={primaryDisabled}
+      aria-label={uiText("移除档案照 {{id}}", { id: image.id })} onClick={() => setRemoval(image)}>{uiText("移除档案照")}</Button>}
   </div>
   const other = [...new Set(images.map(image => image.view_angle ?? 'FRONT'))].filter(angle => !views.some(([value]) => value === angle))
   const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: ({ UNKNOWN: '角度未定', RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[value] ?? value }))]
@@ -119,6 +126,8 @@ export function AssetPictures({ portraitUpload, onProfile, onLooks, type, assetI
         {candidates(value)}
       </> }))} />
     </Modal>
+    {removal && <ActorPhotoRemovalDialog entityId={assetId} photo={removal} onClose={() => setRemoval(undefined)}
+      onRemoved={() => { setRemoval(undefined); setGallery(undefined); onPhotoRemoved?.() }} />}
   </div>
 }
 
@@ -144,5 +153,7 @@ export function CharacterFields({ name, onName, description, onDescription, styl
     <Modal title={uiText("角色设定")} open={expanded} onCancel={() => setExpanded(false)} footer={<Button onClick={() => setExpanded(false)}>{uiText("完成")}</Button>}>
       <Input.TextArea aria-label={uiText("完整角色设定")} rows={12} value={description} onChange={event => onDescription(event.target.value)} disabled={disabled} />
     </Modal>
+    {removal && <ActorPhotoRemovalDialog entityId={assetId} photo={removal} onClose={() => setRemoval(undefined)}
+      onRemoved={() => { setRemoval(undefined); setGallery(undefined); onPhotoRemoved?.() }} />}
   </div>
 }
