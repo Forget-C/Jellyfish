@@ -123,10 +123,12 @@ try {
   await page.getByRole('tab', { name: /演员$/ }).click()
   assert.equal(await page.getByRole('tab', { name: /角色/ }).count(), 0)
   assert.equal(await button('新建制作角色').count(), 0)
-  const libraryRole = await page.request.post(entities + 'character', {
-    data: { id: crypto.randomUUID(), name: '青年林渡', project_id: null },
-  })
-  assert.equal(libraryRole.status(), 422)
+  for (const project_id of [null, undefined, '  ']) {
+    const libraryRole = await page.request.post(entities + 'character', {
+      data: { id: crypto.randomUUID(), name: '青年林渡', project_id },
+    })
+    assert.equal(libraryRole.status(), 422)
+  }
   assert.deepEqual(writes, [entities + 'character', first, entities + 'character', second, second]
     .map(url => new URL(url).pathname))
 } finally {
