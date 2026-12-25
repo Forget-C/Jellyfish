@@ -5,9 +5,11 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
+from app.core.story_relations import relations
 from app.models.story_evidence import StoryChapterSource, StoryEvidence
 from app.models.story_relations import StoryRelationDecision
 from app.models.studio_projects import ChapterHistory
+from app.schemas.studio.story_identities import StoryDetails
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceGroup, SourceWrite
 from app.services.chapters.confirmation_review import digest
 from app.services.chapters.story_citations import _target
@@ -42,7 +44,12 @@ class DeletionPreview(BaseModel):
 async def _subjects(db, chapter, sources):
     subjects = {}
     for source in sources:
-        relation = await db.get(StoryRelationDecision, (chapter.project_id, source.request_id))
+        key_id = (chapter.project_id, source.request_id)
+        entry = await db.get(StoryEvidence, key_id)
+        if entry and entry.kind == 'relation':
+            subjects.setdefault(('relation', UUID(entry.subject_id)), set()).add(source.request_id)
+            continue
+        relation = await db.get(StoryRelationDecision, key_id)
         if relation:
             key = ('relation', UUID(relation.relation_id))
         else:
@@ -72,12 +79,14 @@ async def _plan(db, chapter, *, lock=False):
     items = []
     for (kind, subject), ids in (await _subjects(db, chapter, sources)).items():
         current = await report(graph, kind, subject)
-        name = str(subject)
-        for row in current.decisions:
-            if kind == 'identity' and row.id == str(subject):
-                name = row.attributes['display_name']
-            elif kind == 'relation' and str(row.id) == str(subject):
-                name = row.semantic
+        if kind == 'identity':
+            person, = (await graph.details(StoryDetails(ids=(subject,)))).items
+            name = person.attributes['display_name']
+        else:
+            edge = next(row for row in current.decisions if str(row.id) == str(subject))
+            first, second = (await graph.details(StoryDetails(ids=(edge.source_id, edge.target_id)))).items
+            name = ' · '.join([first.attributes['display_name'], relations()[edge.semantic].forward,
+                              second.attributes['display_name']])
         for fact in current.items:
             refs = [ref for group in fact.groups for ref in group.sources
                     if str(ref.request_id) in ids and ref not in fact.withdrawn]
@@ -88,9 +97,12 @@ async def _plan(db, chapter, *, lock=False):
             fact.withdrawn.extend(refs)
             assess_groups(fact)
             effect = '失去最后支持' if fact.pending else '仍有独立支持'
-            if kind == 'relation' and fact.field != 'semantic' and fact.pending:
+            if all(group.stance == 'against' for group in fact.groups if any(r in refs for r in group.sources)):
+                effect = '撤回反证'
+            elif kind == 'relation' and fact.field != 'semantic' and fact.pending:
                 effect = '失去限定'
-            items.append(DeletionImpact(id=fact.id, subject=name, field=fact.field, value=str(fact.value),
+            value = relations()[fact.value].forward if fact.field == 'semantic' else fact.value or ''
+            items.append(DeletionImpact(id=fact.id, subject=name, field=fact.field, value=value,
                                         scope=fact.scope, effect=effect))
     return DeletionPreview(token=digest(basis), items=items), affected, sources
 
@@ -108,7 +120,7 @@ async def withdraw(db, chapter, choice):
         raise HTTPException(409, '请先预览删章影响')
     settings = set(choice.settings) if choice else set()
     if choice and (plan.token != choice.token or len(settings) != len(choice.settings)
-                   or not settings.issubset(item.id for item in plan.items)):
+                   or not settings.issubset(item.id for item in plan.items if item.effect != '撤回反证')):
         raise HTTPException(409, '章稿或项目依据已变化，请重新预览删章影响')
     if affected and not await allows_story(db, chapter.project_id, 'update'):
         raise HTTPException(403, '无权维护项目出处')
@@ -122,7 +134,8 @@ async def withdraw(db, chapter, choice):
             await db.flush()
         for count, ref in enumerate(refs, len(fact.changes)):
             await change_source(graph, kind, subject, SourceWrite(
-                request_id=uuid4(), source=ref, fact_id=fact.id, withdrawn=True, expected_count=count))
+                request_id=uuid4(), source=ref, fact_id=fact.id, withdrawn=True, expected_count=count),
+                chapter_save=True)
     # 保留原决定与失效标识，不让同号新章重用旧定位。空编号不是合法章节编号。
     for source in sources:
         source.chapter_id = source.owner = ''

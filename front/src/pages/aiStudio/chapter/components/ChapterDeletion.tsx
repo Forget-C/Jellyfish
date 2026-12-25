@@ -47,7 +47,7 @@ export function ChapterDeletion({ chapterId, title, disabled, done }: {
       {plan?.items.length ? <p>{t('勾选要转为独立项目设定的事实。未勾选且失去支持的事实保留原决定，暂停采用，等待复核。')}</p>
         : <p>{t('没有需要撤回的项目出处。')}</p>}
       {plan?.items.map(item => <p key={item.id}>
-        <Checkbox disabled={busy} checked={settings.includes(item.id)}
+        <Checkbox disabled={busy || item.effect === '撤回反证'} checked={settings.includes(item.id)}
           onChange={e => setSettings(e.target.checked ? [...settings, item.id] : settings.filter(id => id !== item.id))}>
           {item.subject} · {t(fields[item.field] ?? definitions[item.field]?.label ?? item.field)} · {item.value} · {item.scope} · {t(item.effect)}
         </Checkbox>

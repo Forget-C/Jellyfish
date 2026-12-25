@@ -136,12 +136,25 @@ try {
     await modal.waitFor({ state: 'hidden' })
     assert.equal((await page.request.get(first)).status(), 404)
     assert.equal((await page.request.get(first + '/history')).status(), 404)
+    assert.equal((await page.request.get(first + '/outline-changes?project_id=' + project_id)).status(), 404)
+    const outline = await send(chapters + '?project_id=' + project_id)
+    assert.ok(!outline.items.some(row => row.index === 1))
     assert.ok(!(await send(inbox)).some(item => item.chapter_index === 1))
     const after = await send(evidence)
     assert.ok(!JSON.stringify(after).includes('早班工友'))
     assert.deepEqual(Object.values(after.citations).map(c => c.chapter_index), [2, 2])
     const converted = after.items.find(row => row.id === keep.id)
     assert.equal(converted.pending, false)
+    const restore = await page.request.post(evidence + '/source', { data: {
+      request_id: crypto.randomUUID(), fact_id: keep.id, source: converted.withdrawn[0],
+      withdrawn: false, expected_count: 1,
+    } })
+    assert.equal(restore.status(), 409)
+    const forged = await page.request.post(evidence, { data: {
+      request_id: crypto.randomUUID(), stance: 'support', fact_id: keep.id,
+      sources: [{ kind: 'setting', request_id: crypto.randomUUID() }],
+    } })
+    assert.equal(forged.status(), 422)
     assert.ok(converted.groups.some(g => g.sources[0].kind === 'setting'))
     await page.goto(origin + story + '?tab=story')
     await button(/林先生.*车间工程师/).click()
