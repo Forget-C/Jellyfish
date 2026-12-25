@@ -8,6 +8,7 @@ from app.schemas.studio.story_queue import StoryConcern
 from app.services.studio.story_queue import queue
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.story_evidence import EvidenceReport, EvidenceWrite, Subject, ReviewWrite, ReviewReceipt, SourceReceipt, SourceWrite
+from app.services.chapters.story_citations import with_citations
 from app.services.studio.story_evidence import attach, report, review_fact, change_source
 from app.services.studio.story_identities import ProjectStoryGraph
 
@@ -17,7 +18,7 @@ router = APIRouter(prefix="/projects/{project_id}/story-evidence")
 @router.get("/{kind}/{subject_id}", operation_id="storyEvidence", summary="按事实查证创作者决定")
 async def read_evidence(kind: Subject, subject_id: UUID,
                         graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[EvidenceReport]:
-    return success_response(await report(graph, kind, subject_id))
+    return success_response(await with_citations(graph.db, await report(graph, kind, subject_id)))
 
 
 @router.post("/{kind}/{subject_id}", operation_id="addStoryEvidence", summary="为单项事实补充一组依据")

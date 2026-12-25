@@ -7,6 +7,6 @@
  */
 export type SuggestionChoice = {
     token: string;
-    action: '仅保留本章' | '暂缓' | '拒绝本次' | '明确排除' | '修订决定';
+    action: '采用称谓' | '仅保留本章' | '暂缓' | '拒绝本次' | '明确排除' | '修订决定';
     reason: string;
 };

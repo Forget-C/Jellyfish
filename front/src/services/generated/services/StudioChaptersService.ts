@@ -252,7 +252,7 @@ export class StudioChaptersService {
     }
     /**
      * Decide Suggestion
-     * 对当前正式建议记录人工决定，不修改项目事实。
+     * 处理当前正式建议，仅在主动采用时写入项目事实。
      * @returns ApiResponse_NoneType_ Successful Response
      * @throws ApiError
      */

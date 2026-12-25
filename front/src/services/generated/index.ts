@@ -397,6 +397,7 @@ export type { CastingDifference } from './models/CastingDifference';
 export type { CastRemoval } from './models/CastRemoval';
 export type { ChapterCanvasBasis } from './models/ChapterCanvasBasis';
 export type { ChapterCanvasSummary } from './models/ChapterCanvasSummary';
+export type { ChapterCitation } from './models/ChapterCitation';
 export type { ChapterConsistencyRequest } from './models/ChapterConsistencyRequest';
 export type { ChapterCreate } from './models/ChapterCreate';
 export type { ChapterOutlineEdit } from './models/ChapterOutlineEdit';

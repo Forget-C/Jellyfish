@@ -89,6 +89,14 @@ class EvidenceFact(StoryFact):
     blocked: bool = False
 
 
+class ChapterCitation(BaseModel):
+    """本次有权查阅的正式原句。"""
+
+    chapter_index: int
+    start: int
+    sentence: str
+
+
 class EvidenceReport(BaseModel):
     """Return each original receipt once even if it supports multiple facts."""
 
@@ -96,6 +104,7 @@ class EvidenceReport(BaseModel):
     subject_id: UUID
     items: list[EvidenceFact]
     decisions: list[StoryIdentity | StoryRelation]
+    citations: dict[str, ChapterCitation] = Field(default_factory=dict)
     distinctions: list[ReviewReceipt] = Field(default_factory=list)
     history: list[ReviewReceipt] = Field(default_factory=list)
 
