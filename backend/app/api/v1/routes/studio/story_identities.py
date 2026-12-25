@@ -11,6 +11,7 @@ from app.core.permissions import Action
 from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import Chapter
 from app.schemas.common import ApiResponse, success_response
+from app.schemas.studio.story_undo import UndoEntry
 from app.schemas.studio.story_removal import RemovalCommand, RemovalPreview, RemovalReceipt, RemovalTarget
 from app.schemas.studio.story_merge import MergeCommand, MergePair, MergePreview, MergeReceipt
 from app.services.studio import story_merge, story_role_change, story_removal
@@ -133,6 +134,11 @@ async def role_change(change: RoleCommand, graph: ProjectStoryGraph = Depends(wr
 @router.post("/remove/preview", operation_id="previewIdentityRemoval", summary="核对身份移除影响")
 async def removal_preview(target: RemovalTarget, graph: ProjectStoryGraph = Depends(removal_graph)) -> ApiResponse[RemovalPreview]:
     return success_response(await story_removal.preview(graph, target))
+
+
+@router.post("/unlink", operation_id="unlinkIdentityChapters", summary="仅解除预览中的章节关联，保留项目身份")
+async def unlink(change: RemovalCommand, graph: ProjectStoryGraph = Depends(writable_graph)) -> ApiResponse[UndoEntry]:
+    return success_response(await story_removal.unlink(graph, change))
 
 
 @router.post("/remove", operation_id="commitIdentityRemoval", summary="移除无有效引用的项目身份")

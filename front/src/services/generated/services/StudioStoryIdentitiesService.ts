@@ -11,6 +11,7 @@ import type { ApiResponse_RolePreview_ } from '../models/ApiResponse_RolePreview
 import type { ApiResponse_RoleReceipt_ } from '../models/ApiResponse_RoleReceipt_';
 import type { ApiResponse_StoryIdentity_ } from '../models/ApiResponse_StoryIdentity_';
 import type { ApiResponse_StoryList_ } from '../models/ApiResponse_StoryList_';
+import type { ApiResponse_UndoEntry_ } from '../models/ApiResponse_UndoEntry_';
 import type { MergeCommand } from '../models/MergeCommand';
 import type { MergePair } from '../models/MergePair';
 import type { RemovalCommand } from '../models/RemovalCommand';
@@ -258,6 +259,31 @@ export class StudioStoryIdentitiesService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/projects/{project_id}/story-identities/remove/preview',
+            path: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 仅解除预览中的章节关联，保留项目身份
+     * @returns ApiResponse_UndoEntry_ Successful Response
+     * @throws ApiError
+     */
+    public static unlinkIdentityChapters({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: RemovalCommand,
+    }): CancelablePromise<ApiResponse_UndoEntry_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-identities/unlink',
             path: {
                 'project_id': projectId,
             },

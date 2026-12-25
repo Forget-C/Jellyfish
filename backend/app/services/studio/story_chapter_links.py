@@ -60,6 +60,7 @@ async def migrate(graph, items, owners, people, duplicates=None):
     from app.services.task_service import TaskService
 
     db = graph.db
+    moved = []
     for item in items:
         previous = await db.get(ChapterHistory, item.history_id)
         chapter = await db.get(Chapter, previous.chapter_id, with_for_update=True)
@@ -71,24 +72,32 @@ async def migrate(graph, items, owners, people, duplicates=None):
             role_ids = {role.id for role in person.roles}
             if not set(item.roles) <= role_ids:
                 raise HTTPException(409, '请核对章节关联与故事角色的归属')
-            if target == item.target:
+            # 拆分后原编号仍需核对；仅在撤销拆分时同步原关联的版本。
+            if target == item.target and duplicates is not None:
                 continue
-            match.update(project_identity_id=target, project_revision=person.revision,
-                         match_basis=shared_basis(local_people(state)[match['owner']], person))
+            if target != item.target:
+                match.update(project_identity_id=target, project_revision=person.revision,
+                             match_basis=shared_basis(local_people(state)[match['owner']], person))
         else:
             state['project_matches'].remove(match)
             state.setdefault('pending_project_matches', []).append(dict(match, needs_review=True))
-        chapter.understanding = state
-        await archive(db, chapter, decision=True)
+        if target != item.target:
+            chapter.understanding = state
+            await archive(db, chapter, decision=True)
         current = await db.scalar(select(ChapterHistory.id).where(
             ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
         rows = await db.scalars(select(StoryChapterSource).where(
             StoryChapterSource.project_id == graph.project_id,
             StoryChapterSource.chapter_id == chapter.id,
             StoryChapterSource.history_id == item.history_id).with_for_update())
+        facts = {}
+        moved.append(dict(before=item.history_id, after=current, facts=facts))
         for source in rows:
             if not target and source.owner == match['owner']:
                 continue
+            facts[source.request_id] = source.fact_id
             source.fact_id = (duplicates or {}).get(source.fact_id, source.fact_id)
             source.history_id = current
-        await TaskService(db).invalidate_source(chapter)
+        if target != item.target:
+            await TaskService(db).invalidate_source(chapter)
+    return moved

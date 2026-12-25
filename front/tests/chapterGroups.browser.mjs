@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const reorganize = process.argv.includes('--reorganize')
+const undo = process.argv.includes('--undo')
+const reorganize = undo || process.argv.includes('--reorganize')
 const correct = process.argv.includes('--correct')
 const deleting = process.argv.includes('--delete')
 const repeat = process.argv.includes('--repeat')
 const revision = deleting || repeat || reorganize || correct || process.argv.includes('--revision')
-const offset = deleting ? 33 : repeat ? 62 : reorganize ? 38 : correct ? 37 : revision ? 31 : 23
+const offset = undo ? 39 : deleting ? 33 : repeat ? 62 : reorganize ? 38 : correct ? 37 : revision ? 31 : 23
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   env: { STORY_ACCESS_TEST: '1' },
   prefix: 'chapter-groups-', port: 35800 + offset, apiPort: 38800 + offset,
@@ -169,6 +170,13 @@ try {
     assert.equal(final.items.find(item => item.value === '老林').pending, true)
     assert.equal(final.items.find(item => item.id === keep.id).pending, false)
   } else if (reorganize) {
+    if (undo) {
+      const removal = await send(people + '/remove/preview', { identity_id: engineer.id })
+      assert.match(removal.blockers.join(' '), /解除或改派章节关联/)
+      await assert.rejects(send(people + '/remove', {
+        identity_id: engineer.id, basis: removal.basis, request_id: crypto.randomUUID(),
+      }), /409/)
+    }
     const lastYear = async () => (await send(inbox)).find(row => row.value === '老林' && row.chapter_index === 3)
     await send(rows[2].path + '/suggestion-decisions?project_id=' + project_id, {
       token: (await lastYear()).token, action: '明确排除', reason: '当年未使用该称谓',
@@ -241,6 +249,49 @@ try {
     await button('确认本章').click()
     await card.getByText('查看明细').click()
     await card.getByText(new RegExp(receipt.results[1].id)).first().waitFor()
+    if (undo) {
+      const history = studio + story + '/story-changes/undo'
+      const plan = await send(history + '/' + receipt.request_id)
+      assert.equal(plan.items[0].status, 'ready', plan.items[0].reason)
+      await card.getByRole('button', { name: '查看关联身份' }).click()
+      await card.getByRole('button', { name: '撤销操作' }).click()
+      const modal = page.getByRole('dialog', { name: '撤销操作' })
+      await modal.getByRole('button', { name: '预览撤销' }).first().click()
+      await modal.getByText(/第 4 章/).first().waitFor()
+      await button('确认撤销').click()
+      await modal.getByText(/已撤销 1/).waitFor()
+      for (const i of [0, 1, 2, 3]) assert.equal((await read(i))[0].project_identity_id, keep.id)
+      assert.equal((await lastYear()).decision, '明确排除')
+      assert.equal((await send(rows[2].path)).raw_text, rows[2].raw_text)
+      await page.goto(origin + story + '?tab=story')
+      await button(/林先生.*林工/).click()
+      await button('移除身份').click()
+      const removal = page.getByRole('dialog', { name: '核对移除影响' })
+      await removal.getByText(/先解除或改派章节关联/).waitFor()
+      assert.equal(await button('确认移除').isDisabled(), true)
+      await button('解除全部章节关联').click()
+      await removal.waitFor({ state: 'hidden' })
+      for (const i of [0, 1, 2, 3]) assert.equal((await read(i)).length, 0)
+      const [entry] = await send(history)
+      assert.match(entry.title, /解除章节关联/)
+      const revert = await send(history + '/' + entry.change_id)
+      await send(history, { change_id: entry.change_id, request_id: crypto.randomUUID(),
+        selected: [entry.change_id], basis: revert.basis })
+      for (const i of [0, 1, 2, 3]) assert.equal((await read(i))[0].project_identity_id, keep.id)
+      assert.equal((await send(evidence.replace(engineer.id, keep.id))).items.find(f => f.value === '老林').pending, true)
+      const latest = await send(people + '/remove/preview', { identity_id: keep.id })
+      const unlink = await send(people + '/unlink', {
+        identity_id: keep.id, request_id: crypto.randomUUID(), basis: latest.basis,
+      })
+      const old = await send(history + '/' + unlink.change_id)
+      const last = rows[3].path
+      const deletion = await send(last + '/deletion-preview')
+      await send(last + '/deletion', { token: deletion.token, settings: [] })
+      await assert.rejects(send(history, { change_id: unlink.change_id, request_id: crypto.randomUUID(),
+        selected: [unlink.change_id], basis: old.basis }), /409/)
+      assert.equal((await send(history + '/' + unlink.change_id)).items[0].status, 'blocked')
+      assert.equal((await page.request.get(last)).status(), 404)
+    }
   } else if (correct) {
     const doctor = await send(people, {
       request_id: crypto.randomUUID(), expected_revision: 0,
@@ -304,6 +355,20 @@ try {
     await button('章节建议').click()
     await button('查看明细').click()
     await page.getByText(/第 3 章.*老林/).first().waitFor()
+    const history = studio + story + '/story-changes/undo'
+    const [entry] = await send(history)
+    assert.match(entry?.title ?? '', /关联调整/)
+    const stale = await send(history + '/' + entry.change_id)
+    await send(path, { title: '补录的晚班' }, 'PATCH')
+    await assert.rejects(send(history, { change_id: entry.change_id, request_id: crypto.randomUUID(),
+      selected: [entry.change_id], basis: stale.basis }), /409/)
+    const revert = await send(history + '/' + entry.change_id)
+    assert.equal(revert.items[0].status, 'choice')
+    await send(history, { change_id: entry.change_id, request_id: crypto.randomUUID(),
+      selected: [entry.change_id], basis: revert.basis })
+    assert.equal((await send(path)).understanding.project_matches[0].project_identity_id, engineer.id)
+    assert.equal((await send(path)).title, '补录的晚班')
+    assert.equal((await send(evidence)).items.find(f => f.value === '小林').pending, true)
   } else if (repeat) {
     const { path, raw_text } = rows[0]
     await send(path, { raw_text: raw_text.replace('早班工友叫他老林。\n', '') }, 'PATCH')

@@ -197,6 +197,7 @@ export type { ApiResponse_TaskResultRead_ } from './models/ApiResponse_TaskResul
 export type { ApiResponse_TaskStatusRead_ } from './models/ApiResponse_TaskStatusRead_';
 export type { ApiResponse_TemporaryInputs_ } from './models/ApiResponse_TemporaryInputs_';
 export type { ApiResponse_TextLabRunStatus_ } from './models/ApiResponse_TextLabRunStatus_';
+export type { ApiResponse_UndoEntry_ } from './models/ApiResponse_UndoEntry_';
 export type { ApiResponse_UndoPreview_ } from './models/ApiResponse_UndoPreview_';
 export type { ApiResponse_UndoReceipt_ } from './models/ApiResponse_UndoReceipt_';
 export type { ApiResponse_Union_ActorImageParametersRead__NoneType__ } from './models/ApiResponse_Union_ActorImageParametersRead__NoneType__';

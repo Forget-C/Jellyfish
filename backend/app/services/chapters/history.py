@@ -714,7 +714,9 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
         migrate_facts(prior, current, text)
     if record_id is not None:
         await recheck_restored_matches(db, chapter, update, readable_project)
+    correction = None
     if (update.get('role_changes') or {}).get('project_matches'):
+        correction = update['role_changes'].get('correct_from')
         if impact := await match_project(db, update, chapter, preview, readable_project):
             return impact
     choices = ()
@@ -743,6 +745,9 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
         chapter.summary = ''
     await flush_and_refresh(db, chapter)
     await archive(db, chapter, previous, restored_from=record_id, decision=decision, initiators=initiators)
+    if correction:
+        from app.services.studio.story_link_undo import record_correction
+        await record_correction(db, chapter)
     from app.services.task_service import TaskService
     await TaskService(db).invalidate_source(chapter)
 

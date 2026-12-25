@@ -233,8 +233,8 @@ async def commit(graph, command):
     receipt = MergeReceipt(request_id=command.request_id, result=result, absorbed=plan.absorb,
                            relations=_move_edges(graph, plan, copies), duplicates={**duplicates, **plan.duplicates},
                            endpoints=plan.endpoints)
-    await story_chapter_links.migrate(graph, plan.chapters, {r.id: result.id for r in plan.chapters},
+    moved = await story_chapter_links.migrate(graph, plan.chapters, {r.id: result.id for r in plan.chapters},
                                       {result.id: result}, duplicates)
-    restore.update(copies=copies, ownership=await ownership_state(graph, [result]))
+    restore.update(moved=moved, copies=copies, ownership=await ownership_state(graph, [result]))
     await record(graph, "merge", command, receipt, restore)
     return receipt

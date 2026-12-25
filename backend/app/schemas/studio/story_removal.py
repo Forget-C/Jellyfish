@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.schemas.studio.story_evidence import EvidenceReport
 from app.schemas.studio.story_identities import StoryIdentity
+from app.schemas.studio.story_splits import ChapterLink
 from app.schemas.studio.story_relations import StoryRelation
 
 
@@ -24,6 +25,7 @@ class RemovalPreview(BaseModel):
     relations: list[StoryRelation]
     endpoints: dict[str, str]
     previous: list[StoryIdentity]
+    chapters: list[ChapterLink] = []
     blockers: list[str]
     basis: str = ""
 

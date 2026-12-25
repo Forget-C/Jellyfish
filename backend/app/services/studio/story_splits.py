@@ -128,9 +128,9 @@ async def commit(graph, command):
     edges = [_move(graph, link, plan.original.id, owners[str(link.before.id)]) for link in plan.links]
     receipt = SplitReceipt(project_id=graph.project_id, request_id=command.request_id, plan=plan,
                            results=results, relations=edges, assignments=owners)
-    await story_chapter_links.migrate(graph, plan.chapters, owners, {p.id: p for p in results})
+    moved = await story_chapter_links.migrate(graph, plan.chapters, owners, {p.id: p for p in results})
     await record(graph, "split", command, receipt, {
-        "ownership": await ownership_state(graph, results),
+        "moved": moved, "ownership": await ownership_state(graph, results),
         "original": plan.original.request_id, "results": [item.request_id for item in results],
         "relations": [{"before": str(link.before.request_id), "after": str(edge.request_id)}
                       for link, edge in zip(plan.links, edges) if edge != link.before],
