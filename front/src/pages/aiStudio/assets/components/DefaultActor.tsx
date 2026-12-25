@@ -8,13 +8,13 @@ import { LibraryImportDrawer } from './ResourceCreateButton'
 
 type Actor = { id: string; name: string }
 
-type ActorPickerProps = { projectId: string; disabled: boolean } & (
+type ActorPickerProps = { onConfirmed?: () => void; projectId: string; disabled: boolean } & (
   | { actorId: string | null; batch?: boolean; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
   | { actorId: null; batch?: never; characterId?: never; characterName?: never; onSaved?: never; onRecord: (id: string) => Promise<void> }
 )
 
 /** 复用项目演员检索。补记定妆照时不提供导入、改选或解除默认选角。 */
-export function DefaultActor({ projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
+export function DefaultActor({ onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
   const [importing, setImporting] = useState(false)
   const [current, setCurrent] = useState<Actor>()
@@ -65,6 +65,7 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
         return
       }
       if (characterId) await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id, expected_actor_id: expected } })
+      if (characterId) onConfirmed?.()
       onSaved(id)
       setExpected(id)
       setConflict(false)
@@ -146,6 +147,7 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
         if (latest !== id) {
           await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id, expected_actor_id: latest } })
         }
+        onConfirmed?.()
         onSaved(id)
       }} />}
   </>
