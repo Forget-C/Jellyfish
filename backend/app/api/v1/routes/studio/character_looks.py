@@ -8,14 +8,14 @@ from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
 from app.models.types import AssetViewAngle
 from app.schemas.task import TaskCreatedRead
-from app.schemas.studio.character_looks import CastingDifference, DeriveLook, GenerateLook, LookRemoval, PrepareLook
+from app.schemas.studio.character_looks import CastingDifference, DeriveLook, GenerateLook, LookRemoval, PreferredLookChoice, PrepareLook
 from app.services.studio.look_generation import generation_looks, prepare_look, submit_look
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.character_looks import (
     BorrowedLookRead, BorrowLookImage, CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookActorChoice, LookImageRead, LookUploadBatch,
 )
 from app.services.studio.character_looks import (
-    casting_differences, create_look, list_looks, record_look_actor, retain_look_image, select_look_image, update_look,
+    casting_differences, create_look, list_looks, record_look_actor, retain_look_image, select_look_image, set_preferred_look, update_look,
 )
 from app.services.studio.look_borrowing import borrow_image, borrowed_images, release_image
 from app.services.studio.look_derivation import derive_look
@@ -33,6 +33,14 @@ async def read_looks(
     if include_pending:
         return success_response(await generation_looks(db, character_id))
     return success_response(await list_looks(db, character_id))
+
+
+@router.put("/preferred", operation_id="set_preferred_character_look")
+async def prefer_look(
+    character_id: str, choice: PreferredLookChoice, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[bool]:
+    """设置或取消角色列表展示的常用造型。"""
+    return success_response(await set_preferred_look(db, character_id, choice))
 
 
 @router.get("/borrowed", operation_id="list_borrowed_look_images")

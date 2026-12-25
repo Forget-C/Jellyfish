@@ -19,6 +19,7 @@ export type CharacterLookRead = {
     id: string;
     character_id: string;
     name: string;
+    preferred?: boolean;
     images: Array<LookImageRead>;
     derived_from?: (LookOrigin | null);
     tasks?: Array<LookTaskRead>;
