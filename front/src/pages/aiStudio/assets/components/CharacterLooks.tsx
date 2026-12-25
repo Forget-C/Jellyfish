@@ -9,7 +9,6 @@ import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
 import { DefaultActor } from './DefaultActor'
 import { buildFileDownloadUrl } from '../utils'
 
-import type { ProfileSelection } from './ProfileImageDialog'
 import { LookReferences } from './LookReferences'
 import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
 import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
@@ -17,8 +16,7 @@ import { LookUploadForm } from './LookUploadForm'
 import { DeriveLookForm, notes } from './DeriveLookForm'
 
 /** 定妆照单独提交，上传中的文件不进入正式套别。 */
-export function CharacterLooks({ onProfile, projectId, characterId, characterName, views, selectionDisabled, generationDisabled, onGenerate, open, onClose, onState, saveRef }: {
-  onProfile: (image: ProfileSelection) => void
+export function CharacterLooks({ projectId, characterId, characterName, views, selectionDisabled, generationDisabled, onGenerate, open, onClose, onState, saveRef }: {
   open: boolean
   onClose: () => void
   onState: (state: { dirty: boolean; busy: boolean }) => void
@@ -492,10 +490,6 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
                   <Button disabled={saving || selectionDisabled} onClick={() => changeImage(image.id, 'view-default')}>
                     {t('设为{{label}}默认图', { label })}
                   </Button>}
-                <Button disabled={saving || selectionDisabled} onClick={() => onProfile({
-                  source: { look_id: selected.id, image_id: image.id, file_id: image.file_id },
-                  name: selected.name, angle: image.view_angle,
-                })}>{t('补入档案照')}</Button>
                 <Popconfirm
                   title={<span className="break-all">{selected.name} · {member}</span>}
                   onOpenChange={visible => setImageRemoval(visible ? selected : undefined)}

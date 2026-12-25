@@ -1,4 +1,7 @@
 {
+  "角色图片": "Character images",
+  "角色档案照已停写，请前往演员详情维护档案照。": "Character portraits are read-only. Manage portraits in the actor details.",
+  "请在演员详情维护档案照，在角色设定保存长期参考，或打开定妆照管理造型。": "Manage portraits in actor details, save lasting references in character settings, or open looks to manage styling.",
   "本机未保存的设定": "Unsaved settings on this device",
   "恢复本机草稿": "Restore local draft",
   "无法清理本机草稿": "Could not remove the local draft.",
