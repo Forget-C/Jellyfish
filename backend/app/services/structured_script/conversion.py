@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from app.schemas.structured_script import SCRIPT_CONTEXT, ScriptDraft
 from app.services.directing.errors import DirectingOutputError
-from app.services.structured_script.novel import novel_rows
+from app.services.structured_script.novel import NOTE_SCOPE, novel_rows, presentation_row
 from app.services.structured_script.mapping import map_script
 from app.services.structured_script.structure import script_structure
 from app.services.structured_script.verbatim import check_verbatim
@@ -66,6 +66,9 @@ def _content(row, refs, members):
     attrs = {k: v.evidence.quote for k, v in row.fields.items() if k != kind}
     item = dict(id=str(uuid4()), kind=kind, text=row.fields[kind].evidence.quote,
                 attributes=attrs, participant_ids=[], participation={})
+    if kind == 'note' and 'category' in attrs:
+        attrs['scope'] = NOTE_SCOPE[attrs['category']]
+        return item
     if kind == 'screen_text':
         return item
     start, end = row.fields['speaker' if kind == 'dialogue' else kind].span
@@ -94,10 +97,14 @@ def convert_script(inputs, llm):
                 row.get('needs_review') or '场次划分' in row.get('exclude', [])
                 or row['category'] in ('文档信息', '背景设定', '待定事项') and '场次划分' not in row.get('keep', [])):
             raise DirectingOutputError('请核对原文用途并仅选择可转换的完整场次')
-    rows = script_structure(text, allowed=inputs.authorized)
+    rows = [presentation_row(row) for row in script_structure(text, allowed=inputs.authorized)]
+    if rows and all(row.kind == 'note' for row in rows):
+        raise DirectingOutputError('仅有说明，请补写剧情或手动编写')
     if any(row.issue == 'unrecognized' for row in rows) and all(
             row.issue in (None, 'unrecognized') for row in rows):
         rows = novel_rows(llm, inputs, rows)
+    elif rows and all(row.kind in ('screen_text', 'sound', 'note') and not row.scene_id for row in rows):
+        rows = [replace(row, scene_id='opening') for row in rows]
     rows, refs, waits = _available_rows(inputs, rows, start, end)
     if waits and not rows:
         return None, waits
@@ -114,7 +121,7 @@ def _candidate(inputs, rows, refs, start, end):
                 or row.kind == 'scene' and row.fields.keys() - {'scene_number', 'heading'}
                 or row.fields.keys() - {'scene_number', 'heading', 'action', 'dialogue',
                                         'speaker', 'performance', 'screen_text', 'description', 'note',
-                                        'sound'} - SCRIPT_CONTEXT):
+                                        'sound', 'source', 'carrier', 'category'} - SCRIPT_CONTEXT):
             raise DirectingOutputError('请核对原稿结构：' + row.line.evidence.quote)
         if row.scene_id != scene_id:
             scene_id = row.scene_id
@@ -139,7 +146,7 @@ def _candidate(inputs, rows, refs, start, end):
             else:
                 value = target['attributes'][field]
             fields[f'{row.line.span[0]}:{field}'] = value
-    if not scenes or any(not scene['items'] for scene in scenes):
+    if not scenes or any(not any(item['kind'] != 'note' for item in scene['items']) for scene in scenes):
         raise DirectingOutputError('请选中包含场头及内容的完整场次')
     direct = map_script(rows)
     candidate = replace(direct, entries=tuple(

@@ -14,8 +14,11 @@ class Passage(BaseModel):
     """模型只选择原句和类型，不能增加剧本正文或指定故事身份。"""
     model_config = ConfigDict(extra='forbid', strict=True)
     excerpt: str = Field(pattern=r'\S')
-    kind: Literal['action', 'description', 'note', 'dialogue', 'sound']
+    kind: Literal['action', 'description', 'note', 'dialogue', 'sound', 'screen_text']
     boundary: Literal['时间变化', '主要地点变化', '行动结束', '独立情境'] | None = None
+    category: str = ''
+    source: str = ''
+    carrier: str = ''
     speaker: str = ''
     dialogue: str = ''
     location: str = ''
@@ -45,6 +48,10 @@ def _arrange(llm, inputs, rows):
               '可在行内拆分，保留标点、重复、视角、转述和限定。动作 action，描写 description，'
               '心理、情绪和背景 note，不补动作，不把心理当成旁白。仅明确发言如林渡说：“走。”用 dialogue，'
               'speaker 林渡，dialogue 走。只摘录，不改写，其他内容另列。'
+              '有叙事作用的黑场用 description，旁白和纯声音用 sound，画面文字用 screen_text，'
+              '均可独立成场。声源 source 和文字载体 carrier 只从本段摘录，保留原句，不虚构人物与地点。'
+              '故事事实、场记、连续性说明、拍摄要求、章末回顾、下集提示各自完整作 note，'
+              'category 原样引用开头的说明标签，不新建场次，不重复事件或预演后续。'
               '连续异地通话默认一场，按实际顺序保留动作、停顿与声音 sound。逐项用 location 和 time '
               '标注各端局部地点与时段，只摘取本段或此前可唯一定位的原话。'
               '只有交错的独立行动才逐项标 storyline，使用该线首次行动的唯一原文短语，返回该线时沿用。'
@@ -74,7 +81,44 @@ def _slice(line, offset, quote):
                    evidence=replace(line.evidence, quote=quote, offset=line.evidence.offset + offset))
 
 
+NOTE_SCOPE = {
+    '人物介绍': '仅作故事背景',
+    '故事事实': '仅作故事背景',
+    '场记': '仅供连续性核对',
+    '连续性说明': '仅供连续性核对',
+    '拍摄要求': '仅作拍摄要求',
+    '章末回顾': '仅核对收尾状态，不重复演出',
+    '下集提示': '仅供下集衔接，不在本章演出',
+}
+
+
+def presentation_row(row):
+    """先识别独占一行的说明和声音标签，避免把标签当成说话人。"""
+    text = row.line.evidence.quote
+    label = re.fullmatch(r'\s*(\w+)\s*[:：]\s*(\S.*)', text)
+    if not label or row.issue not in (None, 'unrecognized'):
+        return row
+    if label[1] in NOTE_SCOPE:
+        fields = {'note': row.line, 'category': _slice(row.line, label.start(1), label[1])}
+        return replace(row, issue=None, kind='note', fields=fields)
+    if label[1] in ('旁白', '声音', '音效'):
+        fields = {'sound': row.line}
+        if label[1] == '旁白':
+            fields['source'] = _slice(row.line, label.start(1), label[1])
+        return replace(row, issue=None, kind='sound', fields=fields)
+    return row
+
+
 def _fields(part, line):
+    label = re.match(r'\s*(\w+)\s*[:：]', part.excerpt)
+    if label and label[1] in NOTE_SCOPE:
+        if (part.kind != 'note' or part.category != label[1] or part.boundary or part.event
+                or part.storyline or part.speaker or part.dialogue):
+            raise DirectingOutputError('穿插说明不得作为剧情或新场次：' + part.excerpt)
+        return {'note': line, 'category': _slice(line, label.start(1), label[1])}
+    if part.category:
+        raise DirectingOutputError('请核对说明类别出处')
+
     if part.kind != 'dialogue':
         if part.speaker or part.dialogue:
             raise DirectingOutputError('非对白不能指定台词或说话人')
@@ -88,11 +132,13 @@ def _fields(part, line):
 
 def _context(part, line, previous):
     """只有时空和叙事背景可跨处取字，各视点的认知与限制留在本项。"""
-    for key in ('viewpoint', 'knowledge', 'restriction'):
+    if (part.source and part.kind != 'sound') or (part.carrier and part.kind != 'screen_text'):
+        raise DirectingOutputError('请核对声源或文字载体对应的内容类型')
+    for key in ('viewpoint', 'knowledge', 'restriction', 'source', 'carrier'):
         quote = getattr(part, key)
         if quote:
             if not quote.strip() or part.excerpt.count(quote) != 1:
-                raise DirectingOutputError('请核对本处视点与信息范围：' + quote)
+                raise DirectingOutputError('请核对本处属性出处：' + quote)
             yield key, _slice(line, part.excerpt.index(quote), quote)
     for key in ('location', 'time', 'storyline', 'layer'):
         quote = getattr(part, key)

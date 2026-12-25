@@ -5,7 +5,7 @@ import { useUiText } from '../../../../uiText'
 import { contextFields, scriptKinds } from './scriptItems'
 
 const fieldNames: Record<string, string> = {
-  ...contextFields,
+  ...contextFields, source: '声源', carrier: '文字载体', category: '说明类别',
   ...scriptKinds, heading: '场头', scene_number: '原稿场号', speaker: '说话人', performance: '原稿表演提示',
 }
 
