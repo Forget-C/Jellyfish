@@ -86,7 +86,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, paused=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False, mysql=False, takeover=None, raw_response=None):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, paused=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False, extra_tools=(), mysql=False, takeover=None, raw_response=None):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -316,7 +316,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             assert 'lookup_source' not in system
             assert '分别摘录支持和反驳' not in system
             assert '剩余' in system
-            assert {tool['function']['name'] for tool in receipt['request']['tools']} == {'load_source_method', 'search_source', 'submit_events', 'edit_event', 'event_progress'}
+            assert {tool['function']['name'] for tool in receipt['request']['tools']} == {'load_source_method', 'search_source', 'submit_events', 'edit_event', 'event_progress', *extra_tools}
         if isinstance(staged, str):
             assert payload['raw_text'] == basis.raw_text[:int(staged.split('-')[1])]
         elif staged:

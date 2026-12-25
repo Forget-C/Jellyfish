@@ -88,6 +88,11 @@ def _content(item):
 _COLUMNS = {**_LABELS, '镜号': 'shot_number', '镜头': 'shot_number', '角色': 'speaker'}
 
 
+def column_field(label):
+    """固定表头含义优先，声明式规则不能改写。"""
+    return _COLUMNS.get(label)
+
+
 def _cells(item):
     text = item.quote
     if not re.search(r'[|｜\t]', text.strip()):
@@ -104,7 +109,7 @@ def _cells(item):
 
 
 def _table(cells, columns):
-    names = [_COLUMNS.get(cell.quote) for cell in cells]
+    names = [column_field(cell.quote) for cell in cells]
     if len(names) >= 2 and all(names) and len(set(names)) == len(names):
         return 'table_header', {}, None, names
     if columns and cells:
