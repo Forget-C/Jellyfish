@@ -56,7 +56,7 @@ const ProjectWorkbench: FC = () => {
 
   const moreMenuItems: MenuProps['items'] = [
     { key: 'newActor', label: uiText("关联演员"), onClick: () => setTabInUrl('actors') },
-    { key: 'newRole', label: uiText("新建角色"), onClick: () => setTabInUrl('roles') },
+    { key: 'newRole', label: uiText("新建制作角色"), onClick: () => setTabInUrl('roles') },
     { key: 'upload', label: uiText("上传素材"), onClick: () => navigate('/assets') },
     { key: 'newScene', label: uiText("新建场景"), onClick: () => setTabInUrl('scenes') },
     { key: 'newProp', label: uiText("新建道具"), onClick: () => setTabInUrl('props') },

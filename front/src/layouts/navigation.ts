@@ -44,7 +44,7 @@ export function pageBreadcrumbs(pathname: string, titles: NavigationTitles = {})
     if (path.length === 2) return [...items, { label: titles.page || uiText("项目工作台") }]
     items.push({ label: titles.project || uiText("项目"), to: project })
     if (path.length === 5 && path[2] === 'roles' && path[3] && path[4] === 'edit') {
-      return [...items, { label: uiText("角色"), to: `${project}?tab=roles` }, { label: titles.page || uiText("角色档案") }]
+      return [...items, { label: uiText("制作角色"), to: `${project}?tab=roles` }, { label: titles.page || uiText("制作角色档案") }]
     }
     if (path.length === 6 && path[2] === 'chapters' && path[4] === 'canvases') {
       return [...items, { label: uiText("章节"), to: `${project}?tab=chapters&canvases=${path[3]}`, state: chapterReturn(path[3]) },

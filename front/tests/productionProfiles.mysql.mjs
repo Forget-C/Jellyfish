@@ -36,17 +36,17 @@ try {
   const role = async id => {
     const list = async () => (await send(entities + 'character?project_id=' + id)).items
     await page.goto(origin + '/projects/' + id + '?tab=roles')
-    await start('新建角色')
+    await start('新建制作角色')
     await field('名称').fill('  ')
     await button('保存设定').click()
     await page.getByText('请输入名称', { exact: true }).waitFor()
     await field('名称').fill('取消的草稿')
     assert.deepEqual(await list(), [])
-    await editor('新建角色').getByRole('button', { name: '返回', exact: true }).click()
+    await editor('新建制作角色').getByRole('button', { name: '返回', exact: true }).click()
     await button('放弃修改并离开').click()
-    await editor('新建角色').waitFor({ state: 'hidden' })
+    await editor('新建制作角色').waitFor({ state: 'hidden' })
     assert.deepEqual(await list(), [])
-    await start('新建角色')
+    await start('新建制作角色')
     await field('名称').fill('林渡')
     const requirements = '短发，始终露出左眉。'
     await field('角色设定').fill(requirements)

@@ -119,7 +119,7 @@ try {
   await assert.rejects(send(library, undefined, 'DELETE'), /^AssertionError.*409/)
   await assert.rejects(send(studio + '/files/' + photo.file_id, undefined, 'DELETE'), /^AssertionError.*409/)
   await page.goto(roles)
-  await button('新建角色').first().click()
+  await button('新建制作角色').first().click()
   await page.getByRole('button', { name: /^从资产库导入/ }).click()
   const form = page.getByRole('dialog', { name: '从资产库导入', exact: true })
   await form.getByRole('button', { name: '选择江涛', exact: true }).click()
