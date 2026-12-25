@@ -120,6 +120,8 @@ try {
     await send(path, { role_changes: { ...stage, confirmation: (await preview(stage)).confirmation } }, 'PATCH')
     const [local] = (await preview({ edits: {}, selections: [] })).evidence
     const changes = { edits: {}, project_matches: { [local.key]: doctor.id }, correct_from: engineer.id }
+    await assert.rejects(preview({ ...changes, project_matches: { [local.key]: crypto.randomUUID() } }), /404/)
+    await assert.rejects(preview({ ...changes, project_matches: { [local.key]: doctor.id, extra: engineer.id } }), /422/)
     const plan = await preview(changes)
     assert.equal(plan.reason, '改派本章身份')
     assert.equal(plan.evidence[0].correction.sources.length, 2)
