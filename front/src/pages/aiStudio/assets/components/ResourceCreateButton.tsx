@@ -132,11 +132,11 @@ export function ResourceImageSourceDrawer({ kind, projectId, onClose, onCreated,
 export function LibraryImportDrawer({ kind, projectId, projectName, onClose, onCreated, casting }: { casting?: CastingTarget; projectName?: string; kind: ResourceKind; projectId: string; onClose: () => void; onCreated: (id: string) => void | Promise<unknown> }) {
   const t = useUiText()
   const importedId = useRef<string>()
-  return <ResourceSelectionDrawer projectName={projectName} mode="import" casting={casting} kind={kind} projectId={projectId} onClose={onClose} onConfirm={async (choice, name, requestId, actorFields) => {
+  return <ResourceSelectionDrawer projectName={projectName} mode="import" casting={casting} kind={kind} projectId={projectId} onClose={onClose} onConfirm={async (choice, name, requestId, actorFields, photos) => {
     try {
       if (!importedId.current) {
         await StudioEntitiesService.createImageSourceEntityApiV1StudioEntitiesEntityTypeImageSourcePost({ entityType: kind,
-          requestBody: { id: requestId, name, project_id: projectId, source_id: choice.id, expected_actor_fields: actorFields } })
+          requestBody: { id: requestId, name, project_id: projectId, source_id: choice.id, expected_actor_fields: actorFields, expected_profile_images: photos } })
         importedId.current = requestId
       }
       await onCreated(importedId.current)

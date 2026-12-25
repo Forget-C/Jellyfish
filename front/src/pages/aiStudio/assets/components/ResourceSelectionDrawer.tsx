@@ -4,9 +4,9 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Empty, Image, Input, Pagination, Segmented, Skeleton, Tag, Button } from 'antd'
 import { CheckCircleFilled } from '@ant-design/icons'
 import { type AssetFacts } from './AssetFactsFields'
-import { StudioEntitiesService, type ActorCopyFields } from '../../../../services/generated'
+import { StudioEntitiesService, type ActorCopyFields, type ReviewedProfileImage } from '../../../../services/generated'
 import { buildFileDownloadUrl, resolveAssetUrl } from '../utils'
-import { readResourceImages, type ResourcePicture } from '../resourceImages'
+import { profileSnapshot, readResourceImages, type ResourcePicture } from '../resourceImages'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { DisplayImageCard } from './DisplayImageCard'
 import { ResourceCardMetadata } from './ResourceCardMetadata'
@@ -28,7 +28,7 @@ type Props = {
   casting?: CastingTarget
   mode: 'import' | 'select' | 'same-name'; projectId: string; kind: ResourceKind; objectName?: string
   assetId?: string | null; disabled?: boolean; onClose: () => void
-  onConfirm: (choice: ResourceChoice, name: string, requestId: string, actorFields?: ActorCopyFields) => Promise<ResourceSelectionResult>
+  onConfirm: (choice: ResourceChoice, name: string, requestId: string, actorFields?: ActorCopyFields, photos?: ReviewedProfileImage[]) => Promise<ResourceSelectionResult>
 }
 
 /** One drawer session owns querying and selection; callers own resource creation and scene binding. */
@@ -80,16 +80,16 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, projectName,
       .finally(() => { if (current) setPicturesLoading(false) })
     return () => { current = false }
   }, [kind, selected, pictureRetry])
-  const textOnly = actorImport && selected && !picturesLoading && !pictureError && !pictures.length
-  const review = useActorCopyReview(textOnly && (selected.origin === 'created' || selected.details_editable) ? selected : undefined)
-  const blocked = disabled || !selected || loading || selected.source === 'library' && !created && (!copyName.trim() || picturesLoading || !!pictureError || (!pictures.length && (!review.valid || !projectName)))
+  const reviewActor = actorImport && selected && !picturesLoading && !pictureError
+  const review = useActorCopyReview(reviewActor && (selected.origin === 'created' || selected.details_editable) ? selected : undefined, pictures.length)
+  const blocked = disabled || !selected || loading || selected.source === 'library' && !created && (!copyName.trim() || picturesLoading || !!pictureError || (actorImport ? !review.valid || !projectName : !pictures.length))
   const content = useRef<HTMLDivElement>(null)
   const submit = async () => {
     if (lock.current || blocked || !selected) return false
     lock.current = true; setPending(true); setError('')
     try {
       const result = await onConfirm(selected, copyName.trim(), requestId.current,
-        textOnly ? review.selected : undefined)
+        reviewActor ? review.selected : undefined, reviewActor && pictures.length ? profileSnapshot(pictures) : undefined)
       if (result.created) setCreated(true)
       if (result.complete) { accepted.current = true; return true }
       content.current?.scrollTo({ top: 0 })
@@ -132,11 +132,12 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, projectName,
         {total > 12 && <Pagination size="small" current={page} pageSize={12} total={total} showSizeChanger={false} onChange={setPage} disabled={pending || created} />}
       </> : !error && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sameName ? uiText("未找到同名资源") : source === 'library' ? importing ? query ? uiText("未找到匹配的资产") : uiText("资产库暂无可导入资产") : uiText("未找到匹配的资产库资源") : uiText("未找到匹配的项目资源")} />}
       {selected && <section className="resource-import-selection"><strong>{uiText("已选资源：")}{selected.name}</strong><p>{selected.description || uiText("未填写描述")}</p>
-        {selected.source === 'library' && <>{textOnly ? <>
+        {selected.source === 'library' && <>{reviewActor ? <>
           <p>{uiText("导入到「{{name}}」，外貌资料独立保存。", { name: projectName })}</p>
+          {!!pictures.length && <p>{uiText("将复制 {{count}} 张档案照", { count: pictures.length })}</p>}
           <ActorCopyReview review={review} name={copyName} projectId={projectId} disabled={pending || created} />
         </> : <p>{uiText("将复制全部有效图片创建独立项目副本，后续修改与资产库独立保存。若项目已有同名对象，请修改副本名称或返回选用已有项目资源。")}</p>}<label>{importing && !casting ? uiText("名称") : uiText("副本名称")}<Input aria-label={importing && !casting ? uiText("名称") : uiText("副本名称")} maxLength={255} value={copyName} disabled={pending || created} onChange={event => setCopyName(event.target.value)} /></label></>}
-        {picturesLoading ? <Skeleton active title={false} paragraph={{ rows: 1 }} /> : pictureError ? <Alert type="warning" message={pictureError} action={<Button disabled={pending} onClick={() => setPictureRetry(value => value + 1)}>{uiText("重试图片")}</Button>} /> : pictures.length ? <Image.PreviewGroup preview={{ visible: previewOpen, onVisibleChange: setPreviewOpen }}><div className="resource-import-pictures">{pictures.map(picture => <figure key={picture.id}><Image src={buildFileDownloadUrl(picture.file_id!)} alt={importing ? uiText("来源图片 {{id}}", { id: picture.id }) : uiText("{{name}}成员图片", { name: selected.name })} /><figcaption>{uiText(viewLabels[picture.view_angle ?? ''] ?? picture.view_angle ?? "图片")}{picture.is_primary ? uiText(" · 主图") : ''}</figcaption></figure>)}</div></Image.PreviewGroup> : !textOnly && <p>{selected.source === 'library' ? importing ? uiText("来源没有有效图片，暂时不能导入。") : uiText("来源没有有效图片，无法导入。") : uiText("暂无图片，选用后可进入详情准备图片。")}</p>}
+        {picturesLoading ? <Skeleton active title={false} paragraph={{ rows: 1 }} /> : pictureError ? <Alert type="warning" message={pictureError} action={<Button disabled={pending} onClick={() => setPictureRetry(value => value + 1)}>{uiText("重试图片")}</Button>} /> : pictures.length ? <Image.PreviewGroup preview={{ visible: previewOpen, onVisibleChange: setPreviewOpen }}><div className="resource-import-pictures">{pictures.map(picture => <figure key={picture.id}><Image src={buildFileDownloadUrl(picture.file_id!)} alt={importing ? uiText("来源图片 {{id}}", { id: picture.id }) : uiText("{{name}}成员图片", { name: selected.name })} /><figcaption>{uiText(viewLabels[picture.view_angle ?? ''] ?? picture.view_angle ?? "图片")}{picture.is_primary ? uiText(" · 主图") : ''}</figcaption></figure>)}</div></Image.PreviewGroup> : !reviewActor && <p>{selected.source === 'library' ? importing ? uiText("来源没有有效图片，暂时不能导入。") : uiText("来源没有有效图片，无法导入。") : uiText("暂无图片，选用后可进入详情准备图片。")}</p>}
       </section>}
       </div>
     </div>

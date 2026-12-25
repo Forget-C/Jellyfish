@@ -15,7 +15,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.utils import apply_order, paginate
-from app.models.studio import FileItem
+from app.models.studio import Actor, ActorImage, FileItem
 from app.schemas.studio.cast_images import ActorAngleCorrection, ActorImageChoice
 from app.services.common import entity_not_found
 from app.services.studio.files import require_available_file
@@ -57,10 +57,14 @@ async def list_entity_images_paginated(
     return payload, total
 
 
-async def checked_asset_file_id(db, kind, project_id, file_id):
+async def checked_asset_file_id(db, kind, project_id, file_id, *, attaching=False):
     """归档类型来自扩展名。演员入档还须核对实际文件和可读图片内容。"""
     item = await require_asset_image(db, project_id, file_id)
     if kind == "actor":
+        if attaching and project_id and await db.scalar(select(ActorImage.id).join(
+                Actor, Actor.id == ActorImage.actor_id).where(
+                Actor.project_id.is_(None), ActorImage.file_id == file_id).limit(1)):
+            raise HTTPException(403, "请通过独立复制使用库演员档案照")
         await require_readable_image(db.access.storage, item, "档案照")
     return item.id
 
@@ -93,7 +97,7 @@ async def create_entity_image(
     if parsed.get("view_angle") == "UNKNOWN" and parsed.get("is_view_default"):
         raise HTTPException(422, "角度未定的档案照不能设为视角默认图")
     if parsed.get("file_id") is not None:
-        parsed["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, parsed["file_id"])
+        parsed["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, parsed["file_id"], attaching=True)
     request_id = parsed.pop("request_id", None)
     receipt = None
     if entity_type_norm == "actor" and request_id:
@@ -203,7 +207,7 @@ async def update_entity_image(
     if entity_type_norm == "actor" and obj.file_id and update_data.get("file_id", obj.file_id) != obj.file_id:
         raise HTTPException(409, "已入档原件不能替换或清空，请先核对移除范围")
     if update_data.get("file_id") is not None:
-        update_data["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, update_data["file_id"])
+        update_data["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, update_data["file_id"], attaching=True)
     if obj.file_id and "file_id" in update_data and update_data["file_id"] != obj.file_id:
         await require_no_saved_references(db, {"source_kind": normalize_entity_type(entity_type), "source_id": getattr(obj, spec.id_field), "source_image_id": image_id},
                                           label="来源图片")

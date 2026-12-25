@@ -2,6 +2,7 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.studio.cast import ActorCopyFields
+from app.schemas.studio.profile_images import ReviewedProfileImage
 
 
 class UploadedAssetImage(BaseModel):
@@ -17,7 +18,8 @@ class ImageSourceRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     project_id: str | None = Field(None, min_length=1, max_length=64)
     source_id: str | None = Field(None, min_length=1, max_length=64)
-    expected_actor_fields: ActorCopyFields | None = Field(None, description="仅导入已核对的演员外貌、标签和自身风格，不复制图片")
+    expected_actor_fields: ActorCopyFields | None = Field(None, description="导入已核对的演员外貌、标签和自身风格，未提供档案照核对信息时不复制图片")
+    expected_profile_images: list[ReviewedProfileImage] | None = Field(None, description="从库导入演员时核对的全部有效档案照")
     supplementary_info: str | None = Field(None, max_length=8000)
     primary_file_id: str | None = Field(None, min_length=1)
     images: list[UploadedAssetImage] = Field(default_factory=list)

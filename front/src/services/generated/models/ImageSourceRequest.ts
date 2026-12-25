@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ActorCopyFields } from './ActorCopyFields';
+import type { ReviewedProfileImage } from './ReviewedProfileImage';
 import type { UploadedAssetImage } from './UploadedAssetImage';
 /**
  * 客户端身份用于重试；来源和权限只能由服务端决定。
@@ -13,9 +14,13 @@ export type ImageSourceRequest = {
     project_id?: (string | null);
     source_id?: (string | null);
     /**
-     * 仅导入已核对的演员外貌、标签和自身风格，不复制图片
+     * 导入已核对的演员外貌、标签和自身风格，未提供档案照核对信息时不复制图片
      */
     expected_actor_fields?: (ActorCopyFields | null);
+    /**
+     * 从库导入演员时核对的全部有效档案照
+     */
+    expected_profile_images?: (Array<ReviewedProfileImage> | null);
     supplementary_info?: (string | null);
     primary_file_id?: (string | null);
     images?: Array<UploadedAssetImage>;

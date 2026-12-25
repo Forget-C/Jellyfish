@@ -6,6 +6,8 @@ from fastapi import HTTPException
 from app.services.studio.person_receipts import claim_person_request
 from sqlalchemy import select
 
+from app.core.contracts.storage import StorageFailure
+from app.schemas.studio.profile_images import ReviewedProfileImage
 from app.schemas.studio.asset_fields import ActorFields
 from app.schemas.studio.cast import ActorCopyFields
 from app.models.studio import FileItem, FileUsage
@@ -38,6 +40,13 @@ async def source_images(db, spec, source_id):
         getattr(spec.image_model, spec.id_field) == source_id, FileItem.type == "image",
         FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None),
     ).order_by(spec.image_model.created_at, spec.image_model.id)))
+
+
+def check_reviewed_images(images, expected):
+    """预览顺序不决定主图，须在父对象锁内核对实际复制的成员。"""
+    current = [ReviewedProfileImage.model_validate(row) for row in images]
+    if sorted(current, key=lambda row: row.id) != sorted(expected, key=lambda row: row.id):
+        raise HTTPException(409, "档案照已变化，请重新核对")
 
 
 async def copy_images(db, *, source_rows, target_spec, target_id, project_id=None, actor_source=None):
@@ -81,9 +90,12 @@ async def create_image_source(db, *, entity_type, request):
     require_image_writable(entity_type)
     payload = request.model_dump(mode="json")
     # 保持已有创建请求的指纹不变。
-    for field in ("primary_file_id", "supplementary_info", "expected_actor_fields"):
+    for field in ("primary_file_id", "supplementary_info", "expected_actor_fields", "expected_profile_images"):
         if payload[field] is None:
             del payload[field]
+    photos = request.expected_profile_images
+    if photos is not None and (entity_type != "actor" or not request.source_id):
+        raise HTTPException(422, "仅从资产库导入演员时可核对档案照")
     review = request.expected_actor_fields
     if review is not None:
         # 旧文字导入请求的指纹没有可选的标签与风格键。
@@ -121,15 +133,17 @@ async def create_image_source(db, *, entity_type, request):
             raise HTTPException(422, "项目上传仅支持演员、场景和道具")
     fields = {}
     if review is not None:
-        fields = reviewed_actor_fields(source, review)
-    rows = await source_images(db, spec, source.id) if request.source_id and not fields else []
+        fields = reviewed_actor_fields(source, review, with_photos=bool(photos))
+    rows = await source_images(db, spec, source.id) if request.source_id and (review is None or photos is not None) else []
+    if photos is not None:
+        check_reviewed_images(rows, photos)
     if request.source_id and not rows and not fields:
         raise HTTPException(422, "来源没有有效图片")
     if not request.source_id:
         for image in request.images:
             try:
                 if entity_type == "actor":
-                    await checked_asset_file_id(db, entity_type, request.project_id, image.file_id)
+                    await checked_asset_file_id(db, entity_type, request.project_id, image.file_id, attaching=True)
                     continue
                 await require_available_file(db, file_id=image.file_id, expected_type="image")
                 if not request.project_id and await project_private_file_ids(db, [image.file_id]):
@@ -156,8 +170,11 @@ async def create_image_source(db, *, entity_type, request):
     db.add(target)
     await flush_resource(db)
     if request.source_id:
-        await copy_images(db, source_rows=rows, target_spec=spec, target_id=target.id,
-                          project_id=target.project_id)
+        try:
+            await copy_images(db, source_rows=rows, target_spec=spec, target_id=target.id,
+                              project_id=target.project_id, actor_source=source if entity_type == "actor" else None)
+        except StorageFailure as exc:
+            raise HTTPException(503, "图片复制中断，请核对原图后重试导入") from exc
     else:
         seen = set()
         for index, image in enumerate(request.images):

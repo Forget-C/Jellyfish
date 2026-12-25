@@ -44,7 +44,7 @@ async def publish_to_library(
     ))
     if duplicate:
         raise HTTPException(409, "资产库中已存在同名对象，请修改副本名称")
-    from app.services.studio.image_sources import source_images, copy_images, reviewed_actor_fields
+    from app.services.studio.image_sources import source_images, copy_images, reviewed_actor_fields, check_reviewed_images
     fields = {}
     if expected_actor_fields is not None:
         if entity_type != "actor":
@@ -54,10 +54,7 @@ async def publish_to_library(
     if expected_profile_images is not None:
         if entity_type not in {"actor", "character"}:
             raise HTTPException(422, "仅人物入库支持核对档案照")
-        # 预览顺序不决定主图。父对象锁与图片编辑共用，核对后直接复制同一批成员。
-        current = [ReviewedProfileImage.model_validate(row) for row in images]
-        if sorted(current, key=lambda row: row.id) != sorted(expected_profile_images, key=lambda row: row.id):
-            raise HTTPException(409, "档案照已变化，请重新核对后入库")
+        check_reviewed_images(images, expected_profile_images)
     if not images and not fields:
         raise HTTPException(422, "入库前需要至少一张有效图片")
     target = target_spec.model(id=uuid4().hex, name=copy_name, project_id=None,

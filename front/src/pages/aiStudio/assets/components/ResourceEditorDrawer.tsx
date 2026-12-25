@@ -17,7 +17,7 @@ import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
 import { ASSET_FIELDS, OVERVIEW_FIELDS, AssetFactsFields, pickAssetFacts, type AssetFacts } from './AssetFactsFields'
 import { ResourceReferencePage } from './ResourceReferencePage'
 import { buildFileDownloadUrl } from '../utils'
-import { readResourceImages, type ResourcePicture as Picture } from '../resourceImages'
+import { profileSnapshot, readResourceImages, type ResourcePicture as Picture } from '../resourceImages'
 import { assetAdapters } from '../assetAdapters'
 import { useWorkspaceDraft, useWorkspaceDraftStatus } from '../../directing/WorkspaceDrafts'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -50,13 +50,6 @@ function SavedReferenceImage({ fileId }: { fileId: string }) {
   return <Image width={64} height={64} src={buildFileDownloadUrl(fileId)} onError={() => setFailed(true)} />
 }
 
-/** 仅核对入库预览中的有效成员和选择，忽略空位和列表顺序。 */
-function profileSnapshot(images: Picture[]) {
-  return images.flatMap(row => row.file_id ? [{
-    id: row.id, file_id: row.file_id, view_angle: row.view_angle ?? 'FRONT',
-    is_primary: !!row.is_primary, is_view_default: !!row.is_view_default,
-  }] : []).sort((a, b) => a.id - b.id)
-}
 type GenerationState = { taskId?: string; status: string; error?: string; slotId?: number; candidate?: boolean; originalFile?: string }
 export type Resource = AssetFacts & { can_publish_actor?: boolean; can_derive_actor?: boolean; derived_from_name?: string; visual_style?: '现实' | '动漫' | null; style?: string | null; tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
 type Props = {
