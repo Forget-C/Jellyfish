@@ -1596,6 +1596,10 @@ async def prepare():
         db.add(Provider(tenant_id='default', id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
                         base_url=assistant or 'https://fixture.test/v1'))
         await db.flush()
+        if os.getenv("CANVAS_TEST_LEGACY_ACTOR"):
+            from app.models.studio_assets import Actor
+            db.add(Actor(tenant_id="default", id="legacy-upload", origin="upload",
+                         name="上传旧档", supplementary_info="旧档蓝痣", age_appearance="四十七岁"))
         if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS"):
             from tests.legacy_chapters import legacy_chapters
             db.add_all(legacy_chapters(project_id))
