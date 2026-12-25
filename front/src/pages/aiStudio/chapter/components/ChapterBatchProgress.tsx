@@ -34,6 +34,19 @@ export function ChapterBatchProgress({ projectId }: { projectId: string }) {
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
 
+  async function retry(taskId: string) {
+    setBusy(true)
+    setActionError('')
+    try {
+      const { data } = await StudioChaptersService.retryChapterBatch({ projectId, requestBody: { task_id: taskId } })
+      setRows(data ?? [])
+    } catch (reason) {
+      setActionError(apiErrorMessage(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function controls(group: BatchChapter[], single = false) {
     const pause = group.filter(row => !row.stop && ['queued', 'running'].includes(row.status))
     const resume = group.filter(row => row.stop === 'paused')
@@ -93,6 +106,10 @@ export function ChapterBatchProgress({ projectId }: { projectId: string }) {
     {rows.filter(row => row.batch_id === id).map(row => <article key={row.task_id} className="project-outline-chapter">
       <strong>{row.questions[0].title} · {row.stop === 'paused' ? t('已暂停') : t(states[row.status])} · {t('正式版本')} #{row.questions[0].history_id}</strong>
       {row.status === 'running' && row.progress !== null && <span> {row.progress}%</span>}
+      {row.failure && <p>{t('失败原因')} · {row.failure}</p>}
+      {row.retryable && <Button size="small" disabled={busy} onClick={() => void retry(row.task_id)}>
+        {t('只重试失败部分')}
+      </Button>}
       {controls([row], true)}
       <Meter title={t('本章用量')} usage={row.chapter_usage} />
       {row.stop && <p>{t(stops[row.stop])} · {row.chapter_usage.used.requests || row.chapter_usage.pending.requests

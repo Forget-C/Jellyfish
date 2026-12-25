@@ -18,7 +18,7 @@ from app.services.chapters.batch_usage import BatchUsage, batch_usage
 from app.services.chapters.project_impacts import ChapterImpact, chapter_impacts
 from app.services.task_service import BATCH_PAUSED, TaskService, require_task_access
 from app.services.one_shot_agents import SOURCE_ANALYSIS
-from app.services.one_shot_tasks import create_one_shot_task
+from app.services.one_shot_tasks import create_one_shot_task, submit_one_shot_task
 from app.services.studio.project_access import allows_chapter, require_chapter, require_project
 
 
@@ -42,6 +42,13 @@ class BatchChapter(BaseModel):
     batch_usage: BatchUsage
     stop: str
     revision: int
+    failure: str
+    retryable: bool
+
+
+class BatchRetry(BaseModel, extra='forbid'):
+    """失败任务本身标识唯一重试意图，重试再次失败时须明确选中新任务。"""
+    task_id: str = Field(min_length=1)
 
 
 class BatchControl(BaseModel, extra='forbid'):
@@ -86,11 +93,43 @@ def batch_tasks(db, project_id):
         Task.input_snapshot['chapter_batch']['id'].as_string().is_not(None))
 
 
+async def retry(db, project_id, body):
+    """锁内核对原任务与现有回执，用关联任务继承单章与操作总额度。"""
+    await require_project(db, project_id, 'execute', lock=True)
+    task = await db.scalar(batch_tasks(db, project_id).where(Task.id == body.task_id).with_for_update())
+    if not task or task.target_removed:
+        raise HTTPException(404, '核对任务不存在')
+    await require_task_access(db, project_id, task_id=task.id, action='execute')
+    await require_batch_basis(db, task, lock=True)
+    snapshot = task.input_snapshot
+    batch = snapshot['chapter_batch']
+    rows = await progress(db, project_id, batch['id'])
+    row = next((item for item in rows if item.task_id == task.id), None)
+    if not row:
+        if await db.scalar(batch_tasks(db, project_id).where(Task.retry_of_task_id == task.id)):
+            return await progress(db, project_id)
+        raise HTTPException(404, '核对任务不存在')
+    if not row.retryable:
+        raise HTTPException(409, '请核对失败范围、回执和剩余额度')
+    await submit_one_shot_task(
+        db, operation=SOURCE_ANALYSIS, target_type=task.target_type, target_id=task.target_id,
+        request_id=str(uuid5(UUID(batch['id']), task.id)), project_id=project_id, reject_active=True,
+        inputs=SOURCE_ANALYSIS.input_type.model_validate(snapshot['agent_input']),
+        model_id=snapshot['model_execution_basis']['model_id'], metadata=snapshot['task_public_metadata'],
+        request_payload=dict(scope='identity_reading', followup=dict(intent='retry', task_id=task.id)),
+        title=task.title, snapshot_metadata={'chapter_batch': batch})
+    return await progress(db, project_id)
+
+
 def _progress(task, chapter_usage, total):
     snapshot = task.input_snapshot['chapter_batch']
     questions = [ChapterImpact.model_validate(row) for row in snapshot['questions']]
     reading = (task.result or {}).get('identity_reading') or {}
-    findings, unresolved = [], []
+    if task.status == TaskStatus.failed and task.error_code != 'task_access_denied':
+        verified = (task.result or {}).get('budget', {}).get('verified') or {}
+        reading = verified.get('identity_reading') or {}
+    findings = []
+    unresolved = [item['reason'] for item in reading.get('questions', []) if item.get('reason')]
     for row in questions:
         matches = [item for item in reading.get('identities', []) if item['name'] == row.name]
         for item in matches:
@@ -114,7 +153,20 @@ def _progress(task, chapter_usage, total):
                 stop = 'batch'
             else:
                 stop = 'chapter'
-    return BatchChapter(batch_id=snapshot['id'], task_id=task.id, questions=questions,
+    failure = (task.error_message or '核对未完成') if task.status == TaskStatus.failed else ''
+    retryable = bool(failure) and not stop and task.error_code not in (
+        'task_access_denied', 'source_invalidated', 'source_rejected', 'source_revoked', 'chapter_model_changed')
+    if retryable:
+        keys = ['requests', 'input', 'output', 'seconds']
+        if (state.get('analysis') or {}).get('batch_correction'):
+            keys.append('corrections')
+        if state.get('request_state') == 'pending':
+            stop = 'unknown'
+        elif any(not total.remaining[key] for key in keys):
+            stop = 'batch'
+        elif any(not chapter_usage.remaining[key] for key in keys):
+            stop = 'chapter'
+    return BatchChapter(failure=failure, retryable=retryable and not stop, batch_id=snapshot['id'], task_id=task.id, questions=questions,
                         status=task.status, progress=task.progress, stage=task.stage,
                         findings=findings, unresolved=unresolved, chapter_usage=chapter_usage, batch_usage=total, stop=stop,
                         revision=state.get('batch_revision', 0))
@@ -127,12 +179,13 @@ async def progress(db, project_id, batch_id=None):
         stmt = stmt.where(Task.input_snapshot['chapter_batch']['id'].as_string() == batch_id)
     rows = []
     groups = defaultdict(list)
-    for task in await db.scalars(stmt.order_by(Task.created_at.desc())):
+    for task in await db.scalars(stmt.order_by(Task.created_at.desc(), Task.input_snapshot['analysis_order'].as_integer().desc())):
         groups[task.input_snapshot['chapter_batch']['id']].append(task)
     for tasks in groups.values():
         chapters, total = batch_usage(tasks)
+        superseded = {item.retry_of_task_id for item in tasks}
         for task in tasks:
-            if task.target_removed:
+            if task.target_removed or task.id in superseded:
                 continue
             resource = PermissionResource(kind='task', tenant_id=task.tenant_id, project_id=project_id, resource_id=task.id)
             if not await db.access.policy.allows(db.access.principal, 'read', resource):
@@ -141,6 +194,7 @@ async def progress(db, project_id, batch_id=None):
             if chapter and chapter.project_id == project_id and await allows_chapter(db, chapter, 'read'):
                 row = _progress(task, chapters[task.id], total)
                 for name in await changed_questions(db, chapter, task):
+                    row.retryable = False
                     row.unresolved.append(f'{name} · 依据已变化，请重新选择')
                 if task.error_code == 'task_access_denied':
                     row.unresolved.append('执行资格已失效，请重新确认授权')

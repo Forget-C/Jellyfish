@@ -42,6 +42,7 @@ import type { ApiResponse_Union_str__NoneType__ } from '../models/ApiResponse_Un
 import type { ApiResponse_UpdateReceipt_ } from '../models/ApiResponse_UpdateReceipt_';
 import type { BatchControl } from '../models/BatchControl';
 import type { BatchRequest } from '../models/BatchRequest';
+import type { BatchRetry } from '../models/BatchRetry';
 import type { BatchVideoModel } from '../models/BatchVideoModel';
 import type { CandidateRevision } from '../models/CandidateRevision';
 import type { CandidateSave } from '../models/CandidateSave';
@@ -583,6 +584,32 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/analysis-batches/control',
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Retry Chapter Batch
+     * 仅重试所选失败章仍未完成的核对。
+     * @returns ApiResponse_list_BatchChapter__ Successful Response
+     * @throws ApiError
+     */
+    public static retryChapterBatch({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: BatchRetry,
+    }): CancelablePromise<ApiResponse_list_BatchChapter__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/analysis-batches/retry',
             query: {
                 'project_id': projectId,
             },
