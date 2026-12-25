@@ -72,6 +72,30 @@ try {
   assert.equal(await field('发型发色').inputValue(), '黑发')
   assert.ok(await field('发型发色').isEnabled())
   await reopen(initial.name)
+  const chooser = page.waitForEvent('filechooser')
+  await button('上传档案照').click()
+  const side = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = 'blue'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL().split(',')[1]
+  })
+  const blue = Buffer.from(side, 'base64')
+  await (await chooser).setFiles({ name: 'blue.png', mimeType: 'image/png', buffer: blue })
+  await page.getByRole('dialog').getByText('侧面', { exact: true }).click()
+  const added = page.waitForResponse(r => r.url().endsWith('/legacy-upload/images') && r.request().method() === 'POST')
+  await button('确认加入档案').click()
+  const response = await added
+  assert.ok(response.ok(), await response.text())
+  const member = (await response.json()).data
+  assert.equal(member.actor_id, initial.id)
+  assert.equal(member.view_angle, 'LEFT')
+  assert.deepEqual(await (await page.request.get(studio + '/files/' + member.file_id + '/download')).body(), blue)
+  await reopen(initial.name)
+  await pending.waitFor()
+  assert.equal((await send(actor)).details_editable, false)
+  assert.doesNotMatch(await prompt(), /旧档蓝痣|四十七岁/)
   await button('编辑详情').click()
   await button('继续编辑').click()
   await field('名称').fill(ordinary.name)
