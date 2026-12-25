@@ -47,7 +47,7 @@ try {
     const returned = page.waitForResponse(r => r.url().endsWith('/tasks/' + task_id + '/result'))
     await row.getByRole('button', { name: '查看结果' }).click()
     assert.deepEqual((await (await returned).json()).data.metadata, { appearance_candidate: {
-      appearance, execution_prompt: appearance, model_name: 'gpt-image-1', count: 1, target_ratio: '1:1',
+      project_id: project.id, appearance, execution_prompt: appearance, model_name: 'gpt-image-1', count: 1, target_ratio: '1:1',
     } })
     const dialog = page.getByRole('dialog', { name: '任务结果' })
     await dialog.getByText('#' + task_id, { exact: false }).waitFor()

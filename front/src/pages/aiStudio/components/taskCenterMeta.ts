@@ -34,7 +34,7 @@ function sourceMeta(source: TaskSourceRead | null | undefined, task: TaskUiItem)
     navigateTo = chapterLocation(projectId) + '&' + query
   }
   else if (kind === 'sequence' && projectId && chapterId) navigateTo = chapterLocation(projectId, chapterId)
-  else if (kind === 'appearance_candidate' && projectId) navigateTo = `/projects/${encodeURIComponent(projectId)}?tab=actors`
+  else if (kind === 'appearance_candidate' && projectId) navigateTo = `/projects/${encodeURIComponent(projectId)}?tab=actors&candidateTask=${encodeURIComponent(task.taskId)}`
   else if (kind === 'project') navigateTo = `/projects/${id}`
   else if (kind === 'character' && projectId) navigateTo = `/projects/${projectId}/roles/${id}/edit`
   else if (kind === 'generation_canvas' && source.canvas_id) {

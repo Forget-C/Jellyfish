@@ -12,6 +12,7 @@ import { StudioEntitiesApi } from '../../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { DisplayImageCard } from '../../../assets/components/DisplayImageCard'
 import { ActorCardSummary, type ActorCardInfo, ResourceCardMetadata } from '../../../assets/components/ResourceCardMetadata'
+import { AppearanceCandidateDrawer } from '../../../assets/components/AppearanceCandidateDrawer'
 import { ResourceCreateButton } from '../../../assets/components/ResourceCreateButton'
 import { ResourceEditorDrawer } from '../../../assets/components/ResourceEditorDrawer'
 import { resolveAssetUrl } from '../../../assets/utils'
@@ -108,6 +109,7 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
   const uiText = useUiText()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
+  const candidateTask = kind === 'actor' && params.get('candidateTask')
   const role = kind === 'character'
   const label = uiText(labels[kind])
   const storageKey = `jellyfish:project-resources:${projectId}:${kind}`
@@ -316,6 +318,12 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
       <CardListPagination label={uiText("项目{{label}}分页", { label })} page={result?.page ?? page} pageSize={result?.pageSize ?? pageSize}
         total={result?.total ?? 0} compact={compact} disabled={loading || failed || deleting || !activeResult} onChange={setPage} />
     </div>
+    {candidateTask && <AppearanceCandidateDrawer key={projectId + ':' + candidateTask} projectId={projectId}
+      initialTaskId={candidateTask} onCreated={onCreated} onClose={() => {
+        const next = new URLSearchParams(params)
+        next.delete('candidateTask')
+        setParams(next, { replace: true })
+      }} />}
     <ResourceEditorDrawer open={createOpen} kind={kind} projectId={projectId} seed={seed}
       onClose={() => { setCreateOpen(false); setSeed(undefined) }} onSaved={resource => onCreated(resource.id)} />
     <Modal className="project-resource-dialog" title={deleteTarget ? uiText("{{action}}「{{name}}」？", { action: role ? uiText("删除角色") : uiText("删除项目对象"), name: deleteTarget.name }) : undefined}

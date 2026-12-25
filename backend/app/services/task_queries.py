@@ -423,13 +423,13 @@ class TaskQueries:
         candidate_ids = [task.id for task in tasks if task.target_type == "appearance_candidate"]
         if candidate_ids:
             basis = await self.db.execute(select(
-                Task.id, Task.input_snapshot["execution_prompt"].as_string().label("prompt"),
+                Task.id, Task.project_id, Task.input_snapshot["execution_prompt"].as_string().label("prompt"),
                 Task.input_snapshot["model_name"].as_string().label("model_name"),
                 Task.input_snapshot["operation_input"].label("parameters"),
             ).where(Task.id.in_(candidate_ids)))
             for row in basis:
                 results[row.id].metadata = {"appearance_candidate": {
-                    "appearance": row.prompt, "execution_prompt": row.prompt, "model_name": row.model_name,
+                    "project_id": row.project_id, "appearance": row.prompt, "execution_prompt": row.prompt, "model_name": row.model_name,
                     "target_ratio": row.parameters.get("target_ratio"), "count": row.parameters["count"],
                 }}
         for row in summaries:

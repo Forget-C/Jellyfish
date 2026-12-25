@@ -1,7 +1,8 @@
+import { CandidateDestinations } from './CandidateDestinations'
 import { FileDeletionProgress } from '../files/components/FileDeletionProgress'
 import { Alert, Descriptions, Empty, Modal, Spin, Typography } from 'antd'
 import { useEffect, useState } from 'react'
-import { FilmService, StudioFilesService, type FileAssetLocation, type TaskDisplayField, type TaskDisplaySection, type StageUsage, type TaskUsage, type TaskResultRead } from '../../../services/generated'
+import { FilmService, type TaskDisplayField, type TaskDisplaySection, type StageUsage, type TaskUsage, type TaskResultRead } from '../../../services/generated'
 import { uiText, useUiText } from '../../../uiText'
 import { GenerationComparison } from '../../../components/GenerationComparison'
 import { MediaPreview } from '../generationCanvas/MediaContentEditor'
@@ -24,22 +25,6 @@ function fieldValue(value: unknown, path: string): unknown {
     if (!record || typeof record !== 'object' || !Object.prototype.hasOwnProperty.call(record, field)) return undefined
     return (record as Record<string, unknown>)[field]
   }, value)
-}
-
-/** 仅展示当前可见的正式档案照成员，长期参考和任务使用不算采用。 */
-function CandidateDestinations({ fileId }: { fileId: string }) {
-  const t = useUiText()
-  const [members, setMembers] = useState<FileAssetLocation[]>()
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    const request = StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId })
-    request.then(({ data }) => {
-      if (!request.isCancelled) setMembers(data?.asset_locations?.filter(row => row.kind === 'actor' && typeof row.image_id === 'number') ?? [])
-    }).catch(() => { if (!request.isCancelled) setFailed(true) })
-    return () => request.cancel()
-  }, [fileId])
-  if (failed) return <p>{t('暂时无法核对采用去处')}</p>
-  return <>{members?.map(row => <p key={row.image_id}>{t('已采用至演员「{{name}}」', { name: row.asset_name })}</p>)}</>
 }
 
 function renderResultSection(section: TaskDisplaySection, result: TaskResultRead) {

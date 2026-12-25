@@ -8,9 +8,9 @@ const { api, studio, origin, device, cleanup } = await storyRuntime({
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
-  const page = await device({ viewport: { width: 1440, height: 900 } })
+  let page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
-  const { send } = storyboardRequests(page, controls)
+  const { send, track } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', { id: crypto.randomUUID(), name: '潮汐', style: '真人都市' })
   const checkEmpty = async () => {
     for (const kind of ['actor', 'character']) {
@@ -65,6 +65,40 @@ try {
   await send(controls, { subject })
   assert.deepEqual((await send(api + '/api/v1/film/tasks?project_id=' + project.id)).items.map(row => row.task_id), [task_id])
   const button = name => page.getByRole('button', { name, exact: true })
+  const reopen = async () => {
+    const previous = page.context()
+    await previous.close()
+    page = await device({ viewport: { width: 1440, height: 900 } })
+    assert.notEqual(page.context(), previous)
+    track(page)
+  }
+  // No cookies, draft or open window from generation survive the return through task history.
+  await reopen()
+  await page.goto(origin)
+  await button('任务中心').click()
+  await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
+  const history = page.getByRole('dialog', { name: '任务历史' }).getByRole('row').filter({ hasText: '外貌候选' })
+  await history.getByRole('button', { name: '查看', exact: true }).click({ timeout: 5000 })
+  const checkRestored = async () => {
+    await page.getByText('任务编号 · ' + task_id, { exact: true }).waitFor({ timeout: 5000 })
+    await page.getByText('已归档，待采用', { exact: true }).waitFor({ timeout: 5000 })
+    assert.equal(await page.getByRole('textbox', { name: '外貌要求' }).inputValue(), appearance)
+    const image = page.getByRole('img', { name: '外貌候选', exact: true })
+    assert.ok((await image.getAttribute('src')).includes(detail.id))
+    await page.getByText(/无法恢复未提交/).waitFor({ timeout: 3000 })
+    await checkEmpty()
+  }
+  await checkRestored()
+  const returnFromCreation = async () => {
+    await reopen()
+    await page.goto(origin + '/projects/' + project.id + '?tab=actors')
+    await button('新建').first().click()
+    await page.getByRole('button', { name: /^智能创建/ }).click({ timeout: 5000 })
+    await button('找回已提交的候选').click({ timeout: 4000 })
+    await page.getByRole('button').filter({ hasText: task_id }).click({ timeout: 4000 })
+  }
+  await returnFromCreation()
+  await checkRestored()
   await button('选用这张图片').click({ timeout: 5000 })
   await button('取消选择').click()
   await checkEmpty()
@@ -97,6 +131,10 @@ try {
   const replay = await send(create, payload)
   assert.equal(replay.id, actor.id)
   assert.equal((await page.request.post(create, { data: { ...payload, name: '不同姓名' } })).status(), 409)
+  await returnFromCreation()
+  await page.getByText('已采用至演员「江涛」').waitFor({ timeout: 5000 })
+  assert.equal(await page.getByText('已归档，待采用').count(), 0)
+  assert.equal(await button('选用这张图片').count(), 0)
   const actors = studio + '/entities/actor'
   assert.deepEqual((await send(actors + '?project_id=' + project.id)).items.map(item => item.id), [actor.id])
   assert.deepEqual((await send(studio + '/entities/character?project_id=' + project.id)).items, [])
@@ -125,6 +163,12 @@ try {
   const dialog = page.getByRole('dialog', { name: '任务结果' })
   await dialog.getByText('已采用至演员「江涛」').waitFor({ timeout: 5000 })
   assert.equal(await dialog.locator('li img').getAttribute('data-preview-file-id'), detail.id)
+  // A copied task parameter must never turn into adoption in another accessible project.
+  const other = await send(studio + '/projects', { id: crypto.randomUUID(), name: '另一项目', style: '真人都市' })
+  await page.goto(origin + '/projects/' + other.id + '?tab=actors&candidateTask=' + task_id)
+  await page.getByText('无法在当前项目找回这项候选任务').waitFor({ timeout: 5000 })
+  assert.equal(await page.getByRole('textbox', { name: '外貌要求' }).inputValue(), '')
+  assert.equal(await button('选用这张图片').count(), 0)
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.equal(media_calls.length, 1)

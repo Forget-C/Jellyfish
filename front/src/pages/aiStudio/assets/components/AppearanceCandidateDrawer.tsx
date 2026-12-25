@@ -4,11 +4,14 @@ import { FilmService, StudioEntitiesService, StudioGenerationTasksService, Studi
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { buildFileDownloadUrl } from '../utils'
+import { CandidateDestinations } from '../../components/CandidateDestinations'
+import { CandidateHistory } from './CandidateHistory'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
 
 /** 关闭抽屉只停止查看，已受理的候选由统一任务继续执行。 */
-export function AppearanceCandidateDrawer({ projectId, onClose, onCreated }: {
+export function AppearanceCandidateDrawer({ projectId, initialTaskId, onClose, onCreated }: {
   projectId: string
+  initialTaskId?: string
   onClose: () => void
   onCreated: (id: string) => void | Promise<unknown>
 }) {
@@ -16,7 +19,7 @@ export function AppearanceCandidateDrawer({ projectId, onClose, onCreated }: {
   const t = useUiText()
   const [project, setProject] = useState('')
   const [appearance, setAppearance] = useState('')
-  const [taskId, setTaskId] = useState('')
+  const [taskId, setTaskId] = useState(initialTaskId ?? '')
   const [result, setResult] = useState<TaskResultRead>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -43,7 +46,15 @@ export function AppearanceCandidateDrawer({ projectId, onClose, onCreated }: {
     const read = async () => {
       try {
         const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
-        if (!active || !data) return
+        if (!active) return
+        const basis = data?.metadata?.appearance_candidate
+        if (!data || basis?.project_id !== projectId || typeof basis.appearance !== 'string') {
+          setResult(undefined)
+          setAppearance('')
+          setError(t('无法在当前项目找回这项候选任务'))
+          return
+        }
+        setAppearance(basis.appearance)
         setResult(data)
         if (data.status === 'queued' || data.status === 'running') timer = window.setTimeout(read, 1500)
       } catch (cause) {
@@ -52,7 +63,7 @@ export function AppearanceCandidateDrawer({ projectId, onClose, onCreated }: {
     }
     void read()
     return () => { active = false; window.clearTimeout(timer) }
-  }, [taskId])
+  }, [projectId, taskId, t])
 
   const submit = async () => {
     if (locked.current) return
@@ -108,20 +119,27 @@ export function AppearanceCandidateDrawer({ projectId, onClose, onCreated }: {
       <label>{t('外貌要求')}<Input.TextArea aria-label={t('外貌要求')} maxLength={8000} rows={5} value={appearance}
         disabled={!!taskId || busy} onChange={event => setAppearance(event.target.value)} /></label>
       <p>{t('仅生成候选，选图确认后才创建演员。')}</p>
+      {!taskId && !busy && <CandidateHistory projectId={projectId} onOpen={id => {
+        setError('')
+        setAppearance('')
+        setTaskId(id)
+      }} />}
+      {taskId && <p>{t('任务仅保留已提交的内容，无法恢复未提交的输入。')}</p>}
       {error && <Alert type="error" message={error} />}
       {taskId && <div role="status">
         <p>{t('任务编号')} · {taskId}</p>
         {output && !output.deleted ? <>
-          <p>{created ? t('已加入演员档案') : t('已归档，待采用')}</p>
           <Image width={240} src={buildFileDownloadUrl(output.file_id)} alt={t('外貌候选')} />
+          {created ? <p>{t('已加入演员档案')}</p> : <CandidateDestinations key={output.file_id} fileId={output.file_id}>
+            <Button disabled={busy} onClick={() => {
+              setSelected(selected ? '' : output.file_id)
+              setError('')
+            }}>{selected ? t('取消选择') : t('选用这张图片')}</Button>
+          </CandidateDestinations>}
         </> : result && !['running', 'queued'].includes(result.status)
           ? <Alert type="warning" message={result.error || t('暂无可用图片')} />
           : !error && <><Spin size="small" /> {t('等待生成和归档')}</>}
       </div>}
-      {output && !output.deleted && !created && <Button disabled={busy} onClick={() => {
-        setSelected(selected ? '' : output.file_id)
-        setError('')
-      }}>{selected ? t('取消选择') : t('选用这张图片')}</Button>}
       {selected && <>
         <label>{t('演员姓名')}<Input aria-label={t('演员姓名')} maxLength={255} value={name}
           disabled={busy || created} onChange={event => setName(event.target.value)} /></label>
