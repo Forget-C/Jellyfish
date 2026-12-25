@@ -137,6 +137,7 @@ export type LocalChapter = {
   restore?: ChapterRecord
   base?: ChapterRead
   pending?: PendingSave
+  chapterNumber?: string
   title: string
   raw: string
   condensed: string
@@ -518,6 +519,7 @@ function ChapterEditor({
   const ideaWarning = hasIdea
     ? uiText('创建后会清除本机创意、建议和候选稿。只有写入章节原文的文字会保存为正文。')
     : undefined
+  const [chapterNumber, setChapterNumber] = useState(creating && typeof local?.chapterNumber === 'string' ? local.chapterNumber : '')
   const [chapterTitle, setChapterTitle] = useState(local?.title ?? '')
   const [savedTitle, setSavedTitle] = useState('')
   const [canvasCount, setCanvasCount] = useState<number>()
@@ -1871,6 +1873,10 @@ function ChapterEditor({
     if (!canWrite() || !onCreate || actionsLoading || analysisBusy) return false
     if (hasReasons) { setSaveError(uiText('决定理由尚未采用，请先采用或清空。')); return false }
     if (!pending && !chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
+    if (!pending && chapterNumber && (!/^[1-9][0-9]*$/.test(chapterNumber) || Number(chapterNumber) > 2147483647)) {
+      setSaveError(uiText('章节序号请输入 1 至 2147483647 的整数，或留空自动排序'))
+      return false
+    }
     if (recovering && !pending) return false
     setSaving(true); setSaveError('')
     let submitting = false
@@ -1888,7 +1894,7 @@ function ChapterEditor({
           projectId, page: 1, pageSize: 1, order: 'index', isDesc: true,
         })
         if (!last.data) throw new Error(uiText("章节顺序读取失败，请重试"))
-        const request = { input, requestId: crypto.randomUUID(), index: (last.data.items[0]?.index || 0) + 1 }
+        const request = { input, requestId: crypto.randomUUID(), index: Number(chapterNumber) || (last.data.items[0]?.index || 0) + 1 }
         if (!canWrite()) return false
         const body: ChapterCreate = {
           title: chapterTitle.trim(), raw_text: rawText, condensed_text: condensedText,
@@ -1954,7 +1960,7 @@ function ChapterEditor({
     } finally {
       setSaving(false)
     }
-  }, [hasReasons, actionsLoading, analysisBusy, canWrite, chapterTitle, classifications, condensedText, draftKey,
+  }, [hasReasons, actionsLoading, analysisBusy, canWrite, chapterNumber, chapterTitle, classifications, condensedText, draftKey,
     explanations, identities, roleDraft, identityDraft, relationDrafts, outlineEdit, input, onCreate, pending, prefix, projectId, rawText,
     instance, readLatest, receipt, takeoverReceipt, uiText])
 
@@ -2041,7 +2047,7 @@ function ChapterEditor({
   const sourceChanged = !!outlineDraft || !!relationDrafts.length || !!roleDraft || rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
     || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
   const remaining = [chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
-  const hasUnsavedChanges = hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
+  const hasUnsavedChanges = !!chapterNumber || hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
   // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
   const review = useMemo(() => consistencyResult
     ? { taskId: reportId, basis: checkBasis, report: consistencyResult, decisions, intent } : undefined, [reportId, checkBasis, consistencyResult, decisions, intent])
@@ -2051,7 +2057,7 @@ function ChapterEditor({
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        writeWorkDraft(draftKey, { reasons: [...unsubmitted], unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, outlineStart: analysisId ? outlineStart : undefined, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
+        writeWorkDraft(draftKey, { reasons: [...unsubmitted], unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { chapterNumber, idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, outlineStart: analysisId ? outlineStart : undefined, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
       } else if (stored.current) {
         removeWorkDraft(draftKey)
       }
@@ -2065,7 +2071,7 @@ function ChapterEditor({
       setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
         : uiText("未能清除浏览器暂存"))
     }
-  }, [leaving, uiText, unsubmitted, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, outlineStart, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [leaving, uiText, unsubmitted, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, outlineStart, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterNumber, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -2520,6 +2526,11 @@ function ChapterEditor({
         {loadError && <Alert type="error" showIcon message={loadError} action={<Button onClick={() => setRetry(value => value + 1)}>{uiText("重试")}</Button>} />}
         {!loading && !loadError && <div className="chapter-editor-name-row">
           <label className="chapter-editor-field">{uiText("章节名称")}<Input aria-label={uiText("章节名称")} value={chapterTitle} {...textAccess(rawLocked || simplifyBusy)} onChange={event => setChapterTitle(event.target.value)} /></label>
+          {creating && <label className="chapter-editor-field chapter-editor-number">{uiText("章节序号")}
+            <Input aria-label={uiText("章节序号")} inputMode="numeric" placeholder={uiText("自动接续")}
+              value={chapterNumber} {...textAccess(rawLocked || simplifyBusy || saving || !!pending)}
+              onChange={event => setChapterNumber(event.target.value)} />
+          </label>}
           {ownership.editable && needsDraft && <Button danger disabled={actionsLoading}
             onClick={requestDiscard}>{uiText("放弃草稿")}</Button>}
           {creating && <>
