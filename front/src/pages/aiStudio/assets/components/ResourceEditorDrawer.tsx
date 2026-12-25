@@ -463,13 +463,11 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
           ...(kind === 'character' && draftActor ? { default_actor_id: draftActor } : {}),
           ...(projectId ? { project_id: projectId } : {}), ...(adoptReference ? { adopt_reference: adoptReference } : {}) }) }
         catch (cause) {
-          if (kind === 'character') throw cause
+          if (kind === 'character' || kind === 'actor') throw cause
           let existing
           try { existing = await StudioEntitiesApi.get(kind, draftId.current) } catch { throw cause }
           if (!existing.data || (existing.data.project_id ?? undefined) !== projectId) throw cause
-          const prior = kind === 'actor' ? personChanges(JSON.stringify(personSettings(existing.data as Resource)), serialized) : null
-          if (prior && Object.keys(prior.changes).length) throw cause
-          response = prior ? existing : await StudioEntitiesApi.update(kind, draftId.current, payload)
+          response = await StudioEntitiesApi.update(kind, draftId.current, payload)
           if (adoptReference) await StudioEntitiesService.adoptEntityReferenceMainApiV1StudioEntitiesEntityTypeEntityIdAdoptReferenceMainPost({
             entityType: kind, entityId: draftId.current, requestBody: { reference: adoptReference },
           })

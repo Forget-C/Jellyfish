@@ -33,18 +33,6 @@ try {
   await button(page, '新建').first().click()
   await page.getByRole('button', { name: /^填写设定/ }).click()
   await field(page, '名称').fill('张晨')
-  const saved = page.waitForResponse(r => r.url().endsWith('/entities/actor') && r.request().method() === 'POST')
-  await button(page, '保存设定').click()
-  assert.equal((await saved).status(), 201)
-  const b = (await (await saved).json()).data
-  await page.goto(url + '?tab=actors')
-  await button(page, b.name).click()
-  const chooser = page.waitForEvent('filechooser')
-  await button(page, '上传档案照').click()
-  const upload = page.waitForResponse(r => r.url().includes('/files/upload'))
-  await (await chooser).setFiles({ name: 'side.png', mimeType: 'image/png', buffer })
-  const file = studio + '/files/' + (await (await upload).json()).data.id
-  await page.getByText('侧面', { exact: true }).click()
   // 成功响应到达测试代理后主动丢弃，浏览器只持有原请求。
   const discard = async (path, action) => {
     const lost = Promise.withResolvers()
@@ -59,7 +47,33 @@ try {
     assert.ok([200, 201].includes(status))
     return data
   }
+  const creation = await discard('/entities/actor', '保存设定')
+  const saved = page.waitForResponse(r => r.url().endsWith('/entities/actor') && r.request().method() === 'POST')
+  await button(page, '保存设定').click()
+  assert.equal((await saved).status(), 201)
+  const b = (await (await saved).json()).data
+  await page.goto(url + '?tab=actors')
+  await button(page, b.name).click()
+  const chooser = page.waitForEvent('filechooser')
+  await button(page, '上传档案照').click()
+  const upload = page.waitForResponse(r => r.url().includes('/files/upload'))
+  await (await chooser).setFiles({ name: 'side.png', mimeType: 'image/png', buffer })
+  const file = studio + '/files/' + (await (await upload).json()).data.id
+  await page.getByText('侧面', { exact: true }).click()
   const images = actor(b) + '/images'
+  const media = output + '/media'
+  const photos = async () => (await read(images)).items.filter(item => item.file_id)
+  await rename(media, media + '-away')
+  let failed
+  try {
+    const attempt = page.waitForResponse(r => r.url().endsWith('/images') && r.request().method() === 'POST')
+    await button(page, '确认加入档案').click()
+    failed = await attempt
+    assert.equal(failed.status(), 409)
+    assert.deepEqual(await photos(), [])
+  } finally {
+    await rename(media + '-away', media)
+  }
   const link = await discard('/actor/' + b.id + '/images', '确认加入档案')
   const added = page.waitForResponse(r => r.url().endsWith('/images') && r.request().method() === 'POST')
   await button(page, '确认加入档案').click()
@@ -67,11 +81,11 @@ try {
   assert.ok(link.request_id)
   assert.deepEqual((await added).request().postDataJSON(), link)
   const member = (await (await added).json()).data
-  const creation = (await saved).request().postDataJSON()
+  assert.deepEqual((await saved).request().postDataJSON(), creation)
   const actors = entities + 'actor'
   assert.equal((await read(actors, creation)).id, b.id)
   await assert.rejects(read(actors, { ...creation, name: '改名' }), /409/)
-  const photos = async () => (await read(images)).items.filter(item => item.file_id)
+  assert.deepEqual(failed.request().postDataJSON(), link)
   assert.deepEqual(await photos(), [member])
   await assert.rejects(read(actor(a) + '/images', link), /409/)
   await assert.rejects(read(images, { ...link, view_angle: 'FRONT' }), /409/)
@@ -114,7 +128,6 @@ try {
     { upload_id: (await uploadLook.json()).data, view_angle: 'FRONT' },
   ] }
   const confirm = looks + '/confirm-uploads'
-  const media = output + '/media'
   await rename(media, media + '-away')
   try {
     await assert.rejects(read(confirm, batch), /409/)
@@ -130,6 +143,7 @@ try {
   assert.equal(look.images.length, 1)
   const original = studio + '/files/' + look.images[0].file_id
   assert.deepEqual(await (await other.request.get(original + '/download')).body(), buffer)
+  await assert.rejects(read(images, { ...link, file_id: look.images[0].file_id }), /409/)
   await assert.rejects(read(confirm, { ...batch, name: '更改' }), /409/)
   await send(controls, { subject: ['default', 'member'], denied_projects: [id] })
   for (const [path, body, method] of [[actors, creation], [images, link], [cast, decision, 'PUT'], [confirm, batch]]) {
@@ -154,7 +168,9 @@ try {
   await page.getByRole('dialog').getByRole('button', { name: '删除项目对象' }).click()
   assert.equal((await deletion).status(), 200)
   await assert.rejects(read(actors, creation), /404/)
-  const replacement = await read(actors, { ...creation, id: crypto.randomUUID() })
+  const next = { ...creation, id: crypto.randomUUID() }
+  const [replacement, concurrent] = await Promise.all([send(actors, next), read(actors, next)])
+  assert.equal(replacement.id, concurrent.id)
   assert.notEqual(replacement.id, b.id)
   assert.deepEqual((await read(actors + '?project_id=' + id)).items.map(row => row.id).sort(), [a.id, replacement.id].sort())
   await open(other, '未选角')
