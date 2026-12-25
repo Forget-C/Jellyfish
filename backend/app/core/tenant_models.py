@@ -88,6 +88,7 @@ PARENTS = {
     "story_pending": ("project_id", "projects"),
     "story_relation_decisions": ("project_id", "projects"),
     "story_reviews": ("project_id", "projects"),
+    "suggestion_decisions": ("project_id", "projects"),
     "story_source_changes": ("project_id", "projects"),
     "storyboard_abandonments": ("chapter_id", "chapters"),
     "storyboard_drafts": ("chapter_id", "chapters"),

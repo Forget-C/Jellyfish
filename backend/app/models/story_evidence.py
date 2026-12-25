@@ -63,3 +63,17 @@ class StoryPending(Base):
     subject_id: Mapped[str] = mapped_column(String(36))
     kind: Mapped[str] = mapped_column(String(16))
     field: Mapped[str] = mapped_column(String(64))
+
+
+class SuggestionDecision(Base):
+    """已保存章稿的核对决定，不赋予任何项目事实或出处。"""
+
+    __tablename__ = "suggestion_decisions"
+    __table_args__ = (Index("ix_suggestion_scope", "project_id", "scope", "id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    scope: Mapped[str] = mapped_column(String(64))
+    basis: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str] = mapped_column(String(255))

@@ -54,6 +54,7 @@ import type { SourceAnalysisRequest } from '../models/SourceAnalysisRequest';
 import type { StopGeneration } from '../models/StopGeneration';
 import type { StoryboardAnswer } from '../models/StoryboardAnswer';
 import type { StoryNameEdit } from '../models/StoryNameEdit';
+import type { SuggestionChoice } from '../models/SuggestionChoice';
 import type { SyncRequest } from '../models/SyncRequest';
 import type { TaskRetryRequest } from '../models/TaskRetryRequest';
 import type { TemporarySave } from '../models/TemporarySave';
@@ -222,6 +223,59 @@ export class StudioChaptersService {
                 'chapter_id': chapterId,
                 'request_id': requestId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Project Suggestions
+     * 集中核对各章的正式项目建议。
+     * @returns ApiResponse_list_ProjectDifference__ Successful Response
+     * @throws ApiError
+     */
+    public static projectSuggestions({
+        projectId,
+    }: {
+        projectId: string,
+    }): CancelablePromise<ApiResponse_list_ProjectDifference__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/project-suggestions',
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Decide Suggestion
+     * 对当前正式建议记录人工决定，不修改项目事实。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static decideSuggestion({
+        chapterId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        projectId: string,
+        requestBody: SuggestionChoice,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/suggestion-decisions',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'chapter-decisions-', port: 35819, apiPort: 38819,
+})
+try {
+  const page = await device()
+  page.setDefaultTimeout(9000)
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const analysis = []
+  page.on('request', request => {
+    if (request.url().includes('/analysis/tasks')) analysis.push(request.url())
+  })
+  const project_id = 'canvas-project'
+  const story = '/projects/' + project_id
+  const people = studio + story + '/story-identities'
+  const chapters = studio + '/chapters'
+  const engineer = await send(people, {
+    request_id: crypto.randomUUID(), expected_revision: 0,
+    attributes: { display_name: '林先生', kind: 'person', identification: '车间工程师' },
+  })
+  const initial = await send(people)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const rows = []
+  for (const [index, name] of ['林工', '林工'].entries()) {
+    const title = index ? '晚班' : '早班'
+    const raw_text = name + '遇到路人。大家都叫他老林。'
+    const source_identities = [name, '路人'].map((excerpt, i) => ({
+      name: excerpt, id: 'local-' + i, source: 'manual', mentioned_only: false,
+      start: raw_text.indexOf(excerpt), end: raw_text.indexOf(excerpt) + excerpt.length, excerpt,
+    }))
+    const id = crypto.randomUUID()
+    await send(chapters, { id, project_id, index: index + 1, title, raw_text, source_identities })
+    const path = chapters + '/' + id
+    const preview = changes => send(path + '/identity-preview', { role_changes: { edits: {}, ...changes } })
+    const [local] = (await preview({ selections: [] })).evidence
+    const changes = { edits: {}, project_matches: { [local.key]: engineer.id } }
+    const { confirmation } = await preview(changes)
+    await send(path, { role_changes: { ...changes, confirmation } }, 'PATCH')
+    rows.push({ name, title, path })
+  }
+  assert.deepEqual(await send(people), initial)
+
+  const inbox = chapters + '/project-suggestions?project_id=' + project_id
+  const fromChapter = () => send(rows[0].path + '/project-differences')
+  const first = (await fromChapter())[0]
+  assert.deepEqual(await send(inbox), [first, ...(await send(rows[1].path + '/project-differences'))])
+  await page.goto(origin + story + '?tab=story')
+  await button('章节建议').click()
+  await button('查看明细').click()
+  await page.getByText(/第 1 章/).first().waitFor()
+  await page.getByText(/第 2 章/).first().waitFor()
+  const review = page.getByRole('dialog', { name: '项目资料核对' })
+  const decide = async (action, reason) => {
+    const name = action === '暂缓' ? /暂\s*缓/ : action
+    await review.getByRole('button', { name, exact: true }).first().click()
+    const confirmation = page.getByRole('dialog', { name, exact: true })
+    await confirmation.getByRole('textbox').fill(reason)
+    assert.ok((await send(inbox)).every(item => item.decision_reason !== reason))
+    await confirmation.getByRole('button', { name: '确认决定' }).click()
+    await confirmation.waitFor({ state: 'hidden' })
+  }
+  await decide('暂缓', '核对晚班')
+  assert.equal((await fromChapter())[0].decision, '暂缓')
+  await page.goto(origin + story + '?tab=chapters')
+  await button(/早班 · 编辑章节/).click()
+  await button('故事理解').click()
+  await button('查看差异 · 1').click()
+  await review.getByText(/核对晚班/).first().waitFor()
+  await decide('拒绝本次', '本章不用此称呼')
+  await page.goto(origin + story + '?tab=story')
+  await button('章节建议').click()
+  await review.getByText('待处理 · 1').waitFor()
+  await review.getByText('已处理 · 1').click()
+  await review.getByText(/本章不用此称呼/).waitFor()
+  await decide('明确排除', '全项目排除此称呼')
+  assert.deepEqual((await send(inbox)).map(row => row.decision), ['明确排除', '明确排除'])
+  const post = (token, action, reason) => page.request.post(rows[0].path + '/suggestion-decisions?project_id=' + project_id,
+    { data: { token, action, reason } })
+  assert.equal((await post(first.token, '暂缓', '迟到')).status(), 409)
+  const blocked = (await fromChapter())[0]
+  assert.equal((await post(blocked.token, '暂缓', '绕过')).status(), 409)
+  assert.equal((await post(blocked.token, '修订决定', '   ')).status(), 422)
+  await page.goto(origin + story + '?tab=chapters')
+  await button(/早班 · 编辑章节/).click()
+  await button('故事理解').click()
+  await button('查看已处理').click()
+  await review.getByText(/全项目排除此称呼/).waitFor()
+  await decide('修订决定', '重新核对项目称呼')
+  assert.equal((await fromChapter())[0].decision, '拒绝本次')
+  assert.equal((await send(inbox))[1].decision, '')
+  await send(rows[0].path, { title: '重命名早班' }, 'PATCH')
+  assert.equal((await fromChapter())[0].decision, '拒绝本次')
+  const { source_identities } = await send(rows[0].path)
+  source_identities[0].aliases = [{ start: 12, end: 14, excerpt: '老林', conditions: '夜班' }]
+  await send(rows[0].path, { source_identities }, 'PATCH')
+  assert.equal((await fromChapter()).find(row => row.value === '老林').decision, '')
+  assert.deepEqual(await send(people), initial)
+  assert.deepEqual(analysis, [])
+} finally { await cleanup() }

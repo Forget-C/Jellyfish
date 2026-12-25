@@ -6,6 +6,12 @@
  * 一项核对只针对一个具体值及其出处和使用范围。
  */
 export type ProjectDifference = {
+    token?: string;
+    decision?: string;
+    decision_reason?: string;
+    project_id?: string;
+    chapter_id?: string;
+    chapter_index?: number;
     kind: '新增' | '补充' | '修正' | '关联' | '追加出处' | '冲突' | '一致';
     owner: string;
     target: string;
