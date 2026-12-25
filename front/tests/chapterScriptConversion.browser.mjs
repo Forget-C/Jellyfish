@@ -9,7 +9,10 @@ const references = [1, 2].map(occurrence => ({
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-conversion-', port: 16714, apiPort: 17714,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_SEMANTIC: JSON.stringify({
+  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_REWRITE: JSON.stringify({
+      '': { changes: [{ index: 0, text: '林渡回身。' }, { index: 1, text: '钥匙落地。' }],
+        expansion: '重新划分门外与街角，需调整两场。' },
+    }), CANVAS_BROWSER_SEMANTIC: JSON.stringify({
       targeted: [{ index: 1, finding: '含义变化' }],
       full: [{ index: 1, finding: '等价转述' }, { index: 2, finding: '同文换人' }, { index: 3, finding: '无据新增' }],
     }), CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
@@ -311,6 +314,41 @@ try {
   assert.equal(joined.scenes[1].items[2].joined[0].id, third.id)
   assert.equal(joined.scenes[1].items[2].joined[0].heading, '街角')
   console.log('相邻合场通过', secondId)
+
+  if (await editButton('编辑剧本').count()) await editButton('编辑剧本').click()
+  await editButton('插入空场').click()
+  await headings.last().fill('走廊')
+  await editButton('添加动作').last().click()
+  await editField('动作').last().fill('钥匙落地。')
+  await editButton('删除本场').last().click()
+  await editButton('移出并记录主动删减').click()
+  await editButton('局部重做').click()
+  await editButton('选择整章').click()
+  const rewritten = await analyzeChapter(reader, { id, api, send }, '按现稿生成候选')
+  assert.doesNotMatch(JSON.stringify(rewritten.rewrite_report.request), /钥匙落地/)
+  const reviewEdits = reader.getByRole('region', { name: '核对重做差异' })
+  await reviewEdits.getByText(/可能恢复主动删减.*走廊.*钥匙落地/).waitFor({ timeout: 3000 })
+  assert.ok(await editButton('采用此项').last().isDisabled())
+  const restore = reviewEdits.getByRole('checkbox', { name: '已核对删减，允许选择此候选' })
+  await restore.check()
+  await editButton('采用此项').last().click()
+  await restore.uncheck()
+  assert.ok(await editButton('预览所选修改').isDisabled())
+  await editButton('拒绝扩大范围').click()
+  await editButton('采用此项').first().click()
+  await editButton('预览所选修改').click()
+  await editButton('应用所选到本机稿').click()
+  assert.deepEqual((await read()).structured_script, joined)
+  await editButton('保存').click()
+  await reader.getByText('当前正式剧本', { exact: true }).waitFor({ timeout: 4000 })
+  const revised = (await read()).structured_script
+  assert.deepEqual(revised.scenes.map(row => [row.id, row.heading]), joined.scenes.map(row => [row.id, row.heading]))
+  assert.deepEqual(revised.scenes[1], joined.scenes[1])
+  assert.deepEqual(revised.conversion, joined.conversion)
+  assert.equal(revised.scenes[0].items[0].text, '林渡回身。')
+  assert.equal(revised.removals[0].intentional, true)
+  assert.equal(revised.removals[0].scene.heading, '走廊')
+  console.log('主动删减与人工场界通过', id)
 
   const extra = raw + '\n旧城建在山上。\n页码一。\n动作：雨落。'
   const partial = await send(studio + '/chapters', { id: 'source-scope', index: 3, project_id: 'canvas-project', title: '分段', raw_text: extra,

@@ -15,6 +15,10 @@ const plan = raw => ({
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-format-29-', port: 16729, apiPort: 17729,
   env: { JELLYFISH_SOURCE_AGENT: '1',
+    CANVAS_BROWSER_REWRITE: JSON.stringify({
+      '按原来节奏': { changes: [{ index: 0, text: '树倒下了' }] },
+      '将「树倒下」改为「树着火」': { changes: [{ index: 0, text: '树着火' }] },
+    }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [{ name: '林渡', unit: 3, excerpt: '林渡打开门', attributes: { kind: 'person' }, reason: '开门的人' }] }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify([{ occurrence: 1, excerpt: '林渡', targets: [0], certainty: '已确定', role: '提及', reason: '开门者', evidence: ['林渡打开门'] }]),
     CANVAS_BROWSER_NOVEL: JSON.stringify({ [mixed]: plan(mixed) }) },
@@ -115,5 +119,46 @@ try {
   await button('应用到本机稿').click()
   await save()
   assert.deepEqual((await read()).structured_script.conversion.guidance, sent[1].guidance)
+  const formal = await read()
+  const tree = field('动作')
+  const treeIndex = (await tree.evaluateAll(fields => fields.map(el => el.value))).indexOf('树倒下')
+  assert.ok(treeIndex >= 0)
+  await tree.nth(treeIndex).fill('树缓慢倒下')
+  if (!await field('本次剧本建议').isVisible()) await button('剧本生成建议').click()
+  await field('本次剧本建议').fill('按原来节奏')
+  await button('局部重做').click()
+  await page.getByRole('region', { name: '按现稿调整' }).getByLabel(/树缓慢倒下/).check()
+  const current = await analyzeChapter(page, { id, api, send }, '按现稿生成候选')
+  const review = page.getByRole('region', { name: '核对重做差异' })
+  await review.getByText('原稿镜号 · B01', { exact: true }).waitFor({ timeout: 3000 })
+  await button('保留此项').click()
+  assert.ok(await button('预览所选修改').isDisabled())
+  await button('放弃重做候选').click()
+  await button('编辑原文').click()
+  await source.evaluate((el, pos) => { el.focus(); el.setSelectionRange(pos, pos + 3) }, mixed.indexOf('树倒下'))
+  await button('剧本').click()
+  await button('剧本生成建议').click()
+  await field('本次剧本建议').fill('将「树倒下」改为「树着火」')
+  await button('局部重做').click()
+  await button('从原文重新转换').click()
+  const receipt = page.waitForResponse(r => r.url().endsWith('/' + id + '/analysis/tasks'))
+  const converted = await analyzeChapter(page, { id, api, send }, '按原文生成候选')
+  assert.equal(current.rewrite_report.changes[0].target, converted.rewrite_report.changes[0].target)
+  await review.getByText(/建议与原文冲突/).waitFor({ timeout: 3000 })
+  assert.ok(await button('采用此项').isDisabled())
+  await button('放弃重做候选').click()
+  assert.equal(await tree.nth(treeIndex).inputValue(), '树缓慢倒下')
+  assert.deepEqual(await read(), formal)
+  const { source_text, origin: scriptOrigin, ...draft } = structuredClone(formal.structured_script)
+  assert.equal(source_text, mixed)
+  assert.equal(scriptOrigin, 'converted')
+  const changed = draft.scenes.at(-1).items[0]
+  changed.text = '树着火'
+  changed.revision = { task_id: (await (await receipt).json()).data.task_id, generated: changed.text, source: true }
+  const rejected = await page.request.patch(studio + '/chapters/' + id, { data: {
+    expected_basis_version: formal.basis_version, structured_script: draft,
+  } })
+  assert.equal(rejected.status(), 409, await rejected.text())
+  assert.deepEqual(await read(), formal)
   console.log(id, candidate.conversion.task_id)
 } finally { await cleanup() }

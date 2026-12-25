@@ -5,7 +5,7 @@ import type { ScriptDraft, ScriptItem_Input as ScriptItem } from '../../../../se
 import { useUiText } from '../../../../uiText'
 import { withPieces } from './scriptCuts'
 import type { RewriteReport } from './ScriptRewritePanel'
-import { scriptKinds } from './scriptItems'
+import { itemFields, scriptKinds } from './scriptItems'
 
 type Scene = ScriptDraft['scenes'][number]
 type Choice = { text: string; editing: boolean }
@@ -34,6 +34,7 @@ export function RewriteReview({ report, draft, basis, apply, disabled, locate }:
 }) {
   const t = useUiText()
   const [choices, setChoices] = useState<Record<string, Choice>>({})
+  const [confirmed, confirm] = useState<string[]>([])
   const [preview, show] = useState(false)
   const { changes, request, start } = report
   const stale = !start || start.basis !== basis || JSON.stringify(start.draft) !== JSON.stringify(draft)
@@ -69,6 +70,21 @@ export function RewriteReview({ report, draft, basis, apply, disabled, locate }:
   }
   const unavailable = new Set(initial.scenes.flatMap(scene => scene.items.filter(item =>
     changes.some(change => change.target === item.id) && !revise(scene, item, item.text)).map(item => item.id)))
+  // 删减记录只在本机对照。相同文字可能是独立表达，需作者结合原处决定。
+  const removed = initial.removals?.filter(row => row.intentional).flatMap(({ scene }) =>
+    scene.items.map(item => ({ heading: scene.heading, item }))) ?? []
+  const initialItems = new Map(initial.scenes.flatMap(scene => scene.items.map(item => [item.id, item] as const)))
+  const conflicts = new Map(changes.map(({ target, text }) => {
+    const current = initialItems.get(target)
+    const affected = removed.filter(({ item }) => {
+      const excerpt = item.text.trim()
+      if (excerpt && text.includes(excerpt) && !current?.text.includes(excerpt)) return true
+      return addition && links.some(link => link.target === item.id &&
+        request.sources?.some(source => source.start < link.end && source.end > link.start))
+    })
+    return [target, affected]
+  }))
+  const needsConfirmation = (id: string) => !!conflicts.get(id)?.length && !confirmed.includes(id)
   const describe = (scene: Scene, item: ScriptItem) => [
     t(scriptKinds[item.kind]), item.attributes?.speaker,
     ...scene.participants?.filter(p => item.participant_ids?.includes(p.id))
@@ -85,7 +101,7 @@ export function RewriteReview({ report, draft, basis, apply, disabled, locate }:
     show(false)
   }
   const submit = () => {
-    if (stale || disabled || !preview || [...unavailable].some(id => choices[id])) return
+    if (stale || disabled || !preview || Object.keys(choices).some(needsConfirmation) || [...unavailable].some(id => choices[id])) return
     const { notes, requirements, objects, conversion, recipient_edits, removals } = draft
     const scenes = draft.scenes.map(scene => {
       const items = [...scene.items]
@@ -105,6 +121,7 @@ export function RewriteReview({ report, draft, basis, apply, disabled, locate }:
     apply({ notes, requirements, objects, conversion, recipient_edits, removals, scenes })
   }
   return <section aria-label={t('核对重做差异')}>
+    <p>{t('保持现有场序、场头、场界与原稿要求。请核对人工增删和连续性，未选项保持原样。')}</p>
     {stale && <p role="alert">{t('输入已变化，旧候选仅供对照。')}</p>}
     {changes.map(({ target, text }) => {
       const index = initial.scenes.findIndex(scene => addition ? scene.id === addition.scene_id : scene.items.some(item => item.id === target))
@@ -120,8 +137,23 @@ export function RewriteReview({ report, draft, basis, apply, disabled, locate }:
       const next = revise(scene, item, text)
       const linked = linkedChanges(initial, changes, target)
       const blocked = linked.some(change => unavailable.has(change.target))
+      const conflict = linked.find(change => change.conflict)?.conflict
+      const protectedChange = !!conflict || linked.some(change => needsConfirmation(change.target))
       return <article key={target} style={{ overflowWrap: 'anywhere' }}>
         <strong>{t('第 {{count}} 场', { count: index + 1 })} · {scene.heading} · {t('第 {{count}} 项', { count: position })}</strong>
+        {conflict && <p role="alert">{t(request.selection ? '建议与原文冲突，保留原有表达。' : '建议与现稿冲突，保留原有表达。')} · {conflict}</p>}
+        {item.joined?.map(header => <p key={header.id}>{t('合并前场头')} · {header.heading}</p>)}
+        {Object.entries(item.attributes ?? {}).map(([key, value]) => key !== 'speaker' && value &&
+          <p key={key}>{t(itemFields(item.kind)[key])} · {value}</p>)}
+        {conflicts.get(target)?.map(({ heading, item: deleted }) =>
+          <p key={deleted.id} role="alert">{t('可能恢复主动删减')} · {heading} · {deleted.text}</p>)}
+        {!!conflicts.get(target)?.length && <label>
+          <input type="checkbox" disabled={stale || disabled} checked={confirmed.includes(target)}
+            onChange={event => {
+              if (event.target.checked) confirm([...confirmed, target])
+              else { confirm(confirmed.filter(key => key !== target)); choose(target, 'keep') }
+            }} />{t('已核对删减，允许选择此候选')}
+        </label>}
         <TextComparison compact title={t('正文')} beforeLabel={t('发起时的剧本')}
           afterLabel={t('候选')} state={{ before: item.text, after: text }} />
         <TextComparison compact title={t('参与者')} beforeLabel={t('发起时的剧本')} afterLabel={t('候选')}
@@ -137,8 +169,8 @@ export function RewriteReview({ report, draft, basis, apply, disabled, locate }:
         {blocked && <p role="alert">{t('无法唯一确认原说话人，请先核对场内参与者。')}</p>}
         <Space wrap>
           <Button disabled={stale || disabled || blocked} aria-pressed={!choice} onClick={() => choose(target, 'keep')}>{t('保留此项')}</Button>
-          <Button disabled={stale || disabled || blocked} aria-pressed={!!choice && !choice.editing} onClick={() => choose(target, 'take')}>{t('采用此项')}</Button>
-          <Button disabled={stale || disabled || blocked} aria-pressed={!!choice?.editing} onClick={() => choose(target, 'edit')}>{t('编辑候选')}</Button>
+          <Button disabled={stale || disabled || blocked || protectedChange} aria-pressed={!!choice && !choice.editing} onClick={() => choose(target, 'take')}>{t('采用此项')}</Button>
+          <Button disabled={stale || disabled || blocked || protectedChange} aria-pressed={!!choice?.editing} onClick={() => choose(target, 'edit')}>{t('编辑候选')}</Button>
         </Space>
         {choice?.editing && <Input.TextArea aria-label={t('编辑候选')} value={choice.text} disabled={stale || disabled}
           onChange={event => { show(false); setChoices({ ...choices, [target]: { text: event.target.value, editing: true } }) }} />}

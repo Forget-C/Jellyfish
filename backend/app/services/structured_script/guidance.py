@@ -113,13 +113,18 @@ def decisions_for(part, line, guidance):
         yield row, record
 
 
+def requested_replacement(text):
+    """只判断建议中明确引用的替换双方，其他语义由转换环节核对。"""
+    return re.fullmatch(r'\s*(?:把|将)?[「“]([^」”]+)[」”]\s*(?:改成|改为|换成)[「“]([^」”]+)[」”][。！]?\s*', text)
+
+
 def guidance_record(inputs, links, rows):
     """即使原稿结构无需模型，明确要求替换原话或动作也保留原值并给出出处。"""
     for row in conversion_guidance(inputs):
         decisions = [record for item in rows for source, record in item.decisions
                      if source['scope'] == row['scope'] and source['text'] == row['text']
                      and all(span in row.get('spans', []) for span in source.get('spans', []))]
-        change = re.fullmatch(r'\s*(?:把|将)?[「“]([^」”]+)[」”]\s*(?:改成|改为|换成)[「“]([^」”]+)[」”][。！]?\s*', row['text'])
+        change = requested_replacement(row['text'])
         if change and change[1] != change[2]:
             for link in links:
                 if link['field'] not in ('action', 'dialogue', 'sound', 'screen_text') or change[1] not in link['excerpt']:

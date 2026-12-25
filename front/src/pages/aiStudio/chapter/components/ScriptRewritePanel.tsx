@@ -11,7 +11,7 @@ export type RewriteReport = {
   taskId: string
   start?: { draft: ScriptDraft; basis: string }
   request: ScriptRewrite & { suggestion: string }
-  changes: { target: string; text: string }[]
+  changes: { target: string; text: string; conflict?: string }[]
   expansion?: string
 }
 

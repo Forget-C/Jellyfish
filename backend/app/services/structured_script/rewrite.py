@@ -6,6 +6,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from app.services.directing.errors import DirectingOutputError
+from app.services.structured_script.guidance import requested_replacement
 
 
 class RewriteChange(BaseModel, extra='forbid', strict=True):
@@ -26,6 +27,25 @@ def verify_sources(request, raw):
             not 0 <= link.start < link.end <= len(raw) or raw[link.start:link.end] != link.excerpt
             for link in request.sources):
         raise HTTPException(422, '请重新定位重转出处')
+
+
+def _proposal(inputs, target, text):
+    """只对本项获准依据和适用建议判冲突。保持其他独立候选可用。"""
+    request = inputs.rewrite
+    row = dict(target=target, text=text)
+    scene_id = next((entry.scene.id for entry in request.targets
+                     if any(item.id == target for item in entry.scene.items)), None)
+    excerpts = [link.excerpt for link in request.sources if link.target == target]
+    if not request.selection:
+        excerpts = [item.text for entry in request.targets for item in entry.scene.items if item.id == target]
+    notes = [note.text for note in request.guidance if note.target in (None, scene_id, target)]
+    for note in [*notes, inputs.suggestion]:
+        change = requested_replacement(note)
+        if (change and change[1] != change[2] and change[2] in text
+                and any(change[1] in excerpt and text != excerpt for excerpt in excerpts)):
+            row['conflict'] = note
+            break
+    return row
 
 
 def propose(llm, inputs):
@@ -55,7 +75,7 @@ def propose(llm, inputs):
     if (reply.response_metadata.get('finish_reason') == 'length' or reply.tool_calls or reply.invalid_tool_calls
             or len(indexes) != len(result.changes) or any(i >= len(targets) for i in indexes)):
         raise DirectingOutputError('剧本重做超出范围或答复不完整')
-    return dict(request=data, changes=[dict(target=targets[c.index], text=c.text) for c in result.changes],
+    return dict(request=data, changes=[_proposal(inputs, targets[c.index], c.text) for c in result.changes],
                 expansion=result.expansion)
 
 
@@ -67,7 +87,7 @@ def _items(script):
 def _verify_item(item, key, report):
     """补入位置允许后续手工调序，但出处、生成正文和目标必须来自同一交付。"""
     request = report['request']
-    changes = {row['target']: row['text'] for row in report['changes']}
+    changes = {row['target']: row['text'] for row in report['changes'] if not row.get('conflict')}
     if key == 'insertion':
         valid = (item['id'] in changes and (request.get('insertion') or {}).get('target') == item['id']
                  and request.get('sources') == [item[key]['link']])

@@ -1,4 +1,10 @@
 {
+  "建议与原文冲突，保留原有表达。": "The suggestion conflicts with the source. The current wording will be kept.",
+  "建议与现稿冲突，保留原有表达。": "The suggestion conflicts with the draft. The current wording will be kept.",
+  "合并前场头": "Heading before merge",
+  "保持现有场序、场头、场界与原稿要求。请核对人工增删和连续性，未选项保持原样。": "Current scene order, headings, boundaries and source requirements are preserved. Review manual additions, cuts and continuity. Unselected items stay unchanged.",
+  "可能恢复主动删减": "May restore an intentional cut",
+  "已核对删减，允许选择此候选": "I reviewed the cut and want to enable this proposal",
   "重做候选": "Revision proposal",
   "第 {{count}} 项": "Item {{count}}",
   "核对重做差异": "Review proposed revisions",
