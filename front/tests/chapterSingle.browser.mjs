@@ -47,7 +47,8 @@ if (review) {
   submission.readings = [{ ...quote(4), state: 'checked' }]
 }
 
-const suffix = large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
+const handoff = process.argv.includes('--handoff')
+const suffix = handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-single-', port: 35600 + suffix, apiPort: 38600 + suffix,
   env: { ...singleEnv,
@@ -219,6 +220,51 @@ try {
   assert.equal((await read(tasks)).items.length, 5)
   assert.deepEqual(writes, [...Array(5).fill('/api/v1/studio/chapters/drafts/analysis/tasks'), '/api/v1/studio/chapters'])
   assert.equal((await read(controls)).analysis_calls.length, retryOwner ? 7 : 6)
+  if (handoff) {
+    const path = studio + '/chapters/' + id
+    const history = () => read(path + '/history')
+    const original = await history()
+    assert.equal(original.length, 1)
+    assert.deepEqual(original[0].understanding, chapter.understanding)
+    const click = name => fresh.getByRole('button', { name, exact: true }).click()
+    await click('故事身份')
+    const dialog = fresh.getByRole('dialog', { name: '确认本章' })
+    for (const [index, name] of ['工程师', '林渡'].entries()) {
+      await click('确认本章')
+      await dialog.getByRole('checkbox', { name: new RegExp('身份.*' + name + '.*章内生效') }).check()
+      assert.ok(await dialog.getByRole('radio', { name: '仅确认本章' }).isChecked())
+      if (!index) await dialog.getByRole('radio', { name: '仅保留本章' }).check()
+      await click('确认所选到草稿')
+      await dialog.waitFor({ state: 'hidden' })
+      assert.equal((await history()).length, index + 1)
+      const saved = fresh.waitForResponse(r => r.url() === origin + new URL(path).pathname && r.request().method() === 'PATCH')
+      await click('保存')
+      assert.ok((await saved).ok())
+      await fresh.getByText('章节已保存').waitFor()
+    }
+    const reopened = await device()
+    reopened.on('request', record)
+    await reopened.goto(url)
+    await reopened.getByRole('button', { name: /车间 · 编辑章节/ }).click()
+    await reopened.getByRole('button', { name: '故事理解', exact: true }).click()
+    const get = storyboardRequests(reopened, controls).send
+    const latest = await get(path)
+    const records = await get(path + '/history')
+    assert.equal(records.length, 3)
+    assert.deepEqual(records[2], original[0])
+    assert.deepEqual(records[0].understanding, latest.understanding)
+    const { confirmations, retained } = latest.understanding
+    assert.deepEqual(confirmations.map(row => row.name), ['工程师', '林渡'])
+    assert.deepEqual(retained.map(row => row.key), [confirmations[0].key])
+    for (const key of ['events', 'relations', 'outline']) {
+      assert.deepEqual(latest.understanding[key], chapter.understanding[key])
+    }
+    assert.equal(latest.summary, chapter.summary)
+    assert.equal(latest.raw_text, raw)
+    assert.equal((await get(controls)).analysis_calls.length, 6)
+    assert.ok(writes.slice(6).every(route => route === new URL(path).pathname || route.endsWith('/identity-preview')))
+    console.log('交接', id, latest.basis_version, records.map(row => [row.id, row.saved_at]))
+  }
   if (compare) {
     assert.equal((await read(studio + '/chapters/' + id + '/history')).length, 1)
     console.log('入口到重读毫秒', Math.round(performance.now() - started))
