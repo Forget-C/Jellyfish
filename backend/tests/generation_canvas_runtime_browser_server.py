@@ -178,6 +178,14 @@ class ControlledModel:
             if os.getenv('CANVAS_BROWSER_BATCH_REVIEW') and json.loads(messages[1].content).get('review_questions'):
                 tools = [msg.content for msg in messages if msg.type == 'tool']
                 hold = 'hold-batch-result' if tools else 'hold-batch-query'
+                if control.get('report_mode') == 'batch-race':
+                    key = ('散场' if '散场' in messages[1].content else '见面') + ('结果' if tools else '查证')
+                    control.setdefault('batch_arrivals', []).append([key, tools])
+                    deadline = monotonic() + 25
+                    while key not in control['release_for']:
+                        if monotonic() > deadline:
+                            raise TimeoutError(key)
+                        sleep(.01)
                 if '见面' in messages[1].content and control.get('report_mode') == hold:
                     control['batch_waiting'] = hold
                     deadline = monotonic() + 25
@@ -198,6 +206,8 @@ class ControlledModel:
                 if '大家叫他林工' in messages[1].content:
                     reply['identities'][0]['aliases'] = [dict(excerpt='林工', unit=1)]
                 reply['identities'][0]['reason'] = '同名章新判断' if '散场' in messages[1].content else '见面章新判断'
+                if control.get('report_mode') == 'batch-race' and len(control['release_for']) == 2:
+                    reply['identities'][0]['reason'] += '，先行判定'
                 return AIMessage(content=json.dumps(reply), response_metadata={'finish_reason': 'stop'},
                                  usage_metadata={'input_tokens': 30, 'output_tokens': 10, 'total_tokens': 40})
             revised = {}

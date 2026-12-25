@@ -240,6 +240,7 @@ class ChapterBudget(ExecutionBudget):
             budget.limit_seconds = min(worker_seconds, budget.task_limits['seconds'])
             budget.operation_limits = policy['operation'].copy()
         budget.operation_root = snapshot.get('operation_root')
+        budget.is_chapter_batch = 'chapter_batch' in snapshot
         if extensions := snapshot.get('operation_extensions'):
             # 只有明确追加的整理任务获得一个任务上限，普通重试沿用原累计上限。
             extra = dict(requests=budget.requests, seconds=budget.limit_seconds, tools=TOOL_LIMIT,
@@ -278,6 +279,7 @@ class ChapterBudget(ExecutionBudget):
         self.operation_used = {}
         self.context_window = None
         self.operation_root = None
+        self.is_chapter_batch = False
         self.provider_unavailable = False
         self.operation_limits = OPERATION_LIMITS.copy()
         self.time_error = '任务执行时间已达上限'
