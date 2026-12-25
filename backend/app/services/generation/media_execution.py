@@ -89,8 +89,8 @@ async def restore_media_config(
 async def load_media_inputs(db: AsyncSession, task: Task, *, archiving: bool = False) -> tuple[ResolvedGenerationSnapshot, dict[str, FileItem]]:
     """在首次执行或显式重试前校验输入文件，并重建完整生成输入。"""
     if task.target_type == "actor_portrait" and not archiving:
-        from app.services.studio.portrait_delivery import original_actor
-        if not await original_actor(db, task):
+        from app.services.studio.portrait_delivery import portrait_input_available
+        if not await portrait_input_available(db, task):
             raise ProviderDataError("portrait_target_unavailable")
     relations = list(await db.scalars(select(TaskInput).where(TaskInput.task_id == task.id)))
     file_ids = {item.file_id for item in relations}

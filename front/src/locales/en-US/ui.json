@@ -3670,6 +3670,7 @@
   "尾帧图片": "Last-frame image",
   "尾帧提示词": "Last-frame prompt",
   "提交时的修改要求": "Submitted edit instructions",
+  "局部修改档案照 {{id}}": "Edit profile photo {{id}}",
   "原图任务": "Source image task",
   "核对原图并重试局改": "Check the source and retry the edit",
   "当前模型不支持局部修改": "The current model does not support image editing",

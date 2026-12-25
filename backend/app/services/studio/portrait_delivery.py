@@ -5,6 +5,7 @@ from uuid import UUID, uuid5
 from fastapi import HTTPException
 
 from app.models.studio import Actor
+from app.models.studio_asset_images import ActorImage
 from app.services.studio.entity_images import append_archived_portrait
 
 
@@ -21,6 +22,19 @@ async def original_actor(db, task, *, lock=False):
     if not actor or actor.id != task.target_id or actor.project_id != task.project_id or actor.created_at > task.created_at:
         return None
     return actor
+
+
+async def portrait_input_available(db, task):
+    """外发前重新核对局改成员，原件仍可读取也不得改用其他成员。"""
+    actor = await original_actor(db, task)
+    if actor is None:
+        return False
+    source = task.input_snapshot["candidate_view"].get("edit_source")
+    if not source:
+        return True
+    photo = await db.get(ActorImage, source["image_id"], populate_existing=True)
+    return (photo is not None and photo.actor_id == actor.id
+            and photo.file_id == source["file_id"] and photo.view_angle == source["view_angle"])
 
 
 async def publish_portrait(db, task, output):

@@ -261,10 +261,14 @@ class TaskQueries:
             raise HTTPException(status_code=404, detail="Asset image not found")
         if not image.file_id:
             return None
+        source = and_(Task.target_type == f"{entity_type}_image_slot",
+                      Task.input_snapshot["target_parent_id"].as_string() == entity_id)
+        if entity_type == "actor":
+            # 正式补图没有预建槽位。只匹配交付给本演员的输出，不串读同原件的其他任务。
+            source = or_(source, and_(Task.target_type == "actor_portrait", Task.target_id == entity_id,
+                                     Task.project_id == asset.project_id, TaskOutput.delivery_status == "published"))
         task = await self.db.scalar(select(Task).join(TaskOutput, TaskOutput.task_id == Task.id).where(
-            TaskOutput.file_id == image.file_id, Task.kind == "image_generation",
-            Task.target_type == f"{entity_type}_image_slot",
-            Task.input_snapshot["target_parent_id"].as_string() == entity_id,
+            TaskOutput.file_id == image.file_id, Task.kind == "image_generation", source,
         ).order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
         if task is None:
             return None
@@ -272,6 +276,14 @@ class TaskQueries:
         if reads.get(task.id) != TaskRead.PRIVATE:
             return None
         snapshot = task.input_snapshot or {}
+        if task.target_type == "actor_portrait":
+            view = snapshot["candidate_view"]
+            prompt = snapshot["execution_prompt"]
+            return ActorImageParametersRead(
+                task_id=task.id, created_at_ts=timestamp(task.created_at), model_name=snapshot.get("model_name"),
+                view_angle=view["angle"], reference_count=len(snapshot.get("candidate_purposes", [])),
+                execution_prompt=prompt, parameters={"edit_instruction": prompt} if view.get("edit_source") else {},
+            )
         audit = snapshot.get("asset_prompt_audit")
         audit = audit if isinstance(audit, dict) else {}
         variables = audit.get("variables")

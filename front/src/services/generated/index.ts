@@ -660,6 +660,7 @@ export type { PathStep } from './models/PathStep';
 export type { PickFrameCard } from './models/PickFrameCard';
 export type { PlaceDescriptionCard } from './models/PlaceDescriptionCard';
 export type { PlanDecision } from './models/PlanDecision';
+export type { PortraitEditSource } from './models/PortraitEditSource';
 export type { PreferredLookChoice } from './models/PreferredLookChoice';
 export type { PrepareLook } from './models/PrepareLook';
 export type { ProductionMapping } from './models/ProductionMapping';

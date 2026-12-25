@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Button, Image, Input, Space, Spin } from 'antd'
-import { FilmService, StudioGenerationTasksService, StudioProjectsService, type CandidateReference, type CandidateEditSource, type AppearanceCandidateRequest, type CandidateRound, type TaskResultRead } from '../../../../services/generated'
+import { FilmService, StudioGenerationTasksService, StudioProjectsService, type CandidateReference, type CandidateEditSource, type PortraitEditSource, type AppearanceCandidateRequest, type CandidateRound, type TaskResultRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { DrawerDiscardDialog } from '../../../../components/layout/DrawerDiscardDialog'
@@ -12,7 +12,7 @@ import { CandidateActor, suggestedPortrait, type TrialActor } from './CandidateA
 import { CandidateDirection, candidatePrompt, portraitTemplate, type CandidateCharacter, type Direction } from './CandidateDirection'
 import { CandidateAssistance } from './CandidateAssistance'
 import { CandidateReferences, referencePrompt } from './CandidateReferences'
-import { CandidateViews, useCandidateViews, viewNames } from './CandidateViews'
+import { CandidateViews, useCandidateViews, portraitViewNames } from './CandidateViews'
 import { CandidateCaption, CandidateComparison, candidatePhoto, type Comparison, type Photo } from './CandidateComparison'
 import { CandidateEditDialog } from './CandidateEditDialog'
 import { CandidateHistory } from './CandidateHistory'
@@ -46,7 +46,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
   }).join('，').slice(0, 8000))
   const [step, setStep] = useState<Step>(initialTaskId ? 'select' : 'edit')
   const [discardOpen, setDiscardOpen] = useState(false)
-  const [edit, setEdit] = useState<{ source: CandidateEditSource, initial: string }>()
+  const [edit, setEdit] = useState<{ source: CandidateEditSource | PortraitEditSource, initial: string }>()
   const [preview, setPreview] = useState('')
   const [draft, setDraft] = useState<string>()
   const [taskIds, setTaskIds] = useState<string[]>(initialTaskId ? [initialTaskId] : [])
@@ -151,7 +151,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
     setEdit({ source: { task_id: photo.taskId, ordinal: photo.ordinal, file_id: photo.fileId }, initial: '' })
   }
   const submit = async (change?: AppearanceCandidateRequest) => {
-    if (locked.current || (change ? !creationId : !plan.valid)) return
+    if (locked.current || (change ? !portrait && !creationId : !plan.valid)) return
     locked.current = true
     setBusy(true)
     setError('')
@@ -165,8 +165,8 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
         : await StudioGenerationTasksService.submitLibraryAppearanceCandidate({ requestBody })
       if (!data) throw new Error(t('未收到任务编号'))
       setRounds([])
-      if (change) {
-        setEdit(undefined)
+      setEdit(undefined)
+      if (change && !portrait) {
         setDraft(edited ? appearance : undefined)
       } else {
         setDraft(undefined)
@@ -242,7 +242,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
         ? <a target="_blank" rel="noopener noreferrer" href={`/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(source.source_character_id)}/edit`}>
           {t('来源角色')} · {source.source_character_name}
         </a> : <p>{t('来源角色已不可用')}</p>)}
-      {editing && actor && <CandidateActor actor={actor} portrait={portrait} references={references} disabled={busy} onChange={setReferences} />}
+      {editing && actor && <CandidateActor actor={actor} portrait={portrait} references={references} disabled={busy} onChange={setReferences} onEdit={source => { setError(''); setEdit({ source, initial: '' }) }} />}
       {!editing && source?.actor && <p>{t('参考演员')} · {source.actor.name} · {source.actor.id}</p>}
       {editing && character && <>
         <p>{character.id ? t('来源角色') + ' · ' + character.name : t('未保存的角色')} · {t('仅发送确认的外貌要求，不保存角色或选角。')}</p>
@@ -295,7 +295,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
         <div className="resource-import-pictures">
           {actor.photos.map(photo => <figure key={photo.id}>
             <Image src={buildFileDownloadUrl(photo.file_id)} alt={t('档案照')} />
-            <figcaption>{t(viewNames[photo.view_angle as keyof typeof viewNames] ?? '角度未定')} #{photo.id}</figcaption>
+            <figcaption>{t(portraitViewNames[photo.view_angle as keyof typeof portraitViewNames] ?? '角度未定')} #{photo.id}</figcaption>
           </figure>)}
         </div>
       </section>}
@@ -315,8 +315,9 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
             <strong>{t('任务执行记录')}</strong>
             <p>{t('任务编号')} · {id}</p>
             {submission && <>
-              {submission.edit_source && <p>{t('原图任务')} · {submission.edit_source.task_id}</p>}
-              <p>{submission.model_name} · {t('目标比例')} {submission.target_ratio} {view && <>· {view.position}/{view.total} · {t(viewNames[view.angle as keyof typeof viewNames])}</>}</p>
+              {submission.edit_source?.task_id && <p>{t('原图任务')} · {submission.edit_source.task_id}</p>}
+              {submission.edit_source?.image_id && <p>{t('原图')} · #{submission.edit_source.image_id}</p>}
+              <p>{submission.model_name} · {t('目标比例')} {submission.target_ratio} {view && <>· {view.position}/{view.total} · {t(portraitViewNames[view.angle as keyof typeof portraitViewNames])}</>}</p>
               {!confirming && <label>{t('最终提示词')}
                 <Input.TextArea aria-label={t('最终提示词')} value={submission.execution_prompt} readOnly autoSize={{ minRows: 2, maxRows: 6 }} />
               </label>}
@@ -358,7 +359,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
     </div>
   </ResourceEditorFrame>
   {/* 独立挂载弹窗，避免抽屉拦截其 Esc 键。 */}
-    {edit && <CandidateEditDialog source={edit.source} initial={edit.initial} busy={busy} error={error}
+    {edit && <CandidateEditDialog actor={actor} source={edit.source} initial={edit.initial} busy={busy} error={error}
       onSubmit={submit} onClose={() => { setEdit(undefined); setError('') }} />}
   </>
 }

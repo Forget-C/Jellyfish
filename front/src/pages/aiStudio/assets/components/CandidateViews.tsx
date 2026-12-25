@@ -8,6 +8,9 @@ export const viewNames: Record<View, string> = {
   UNKNOWN: '角度未定', FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面',
 }
 
+// 局改继承原档案照视角，不扩大普通生成的视角选项。
+export const portraitViewNames = { ...viewNames, RIGHT: '右侧', THREE_QUARTER: '3/4侧面', DETAIL: '细节' }
+
 /** 选图后按实际生成模式重新核对能力。超限留在表单，由用户决定删哪一项。 */
 export function useCandidateViews(referenceCount: number) {
   const t = useUiText()

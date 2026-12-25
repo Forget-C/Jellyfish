@@ -1,9 +1,9 @@
 import { Button, Space } from 'antd'
 import { useUiText } from '../../../../uiText'
-import type { CandidateReference } from '../../../../services/generated'
+import type { CandidateReference, PortraitEditSource } from '../../../../services/generated'
 import type { ResourcePicture } from '../resourceImages'
 import { buildFileDownloadUrl } from '../utils'
-import { viewNames } from './CandidateViews'
+import { portraitViewNames } from './CandidateViews'
 
 type Photo = ResourcePicture & { file_id: string }
 export type TrialActor = { id: string; name: string; description?: string; photos: Photo[] }
@@ -19,8 +19,9 @@ export function suggestedPortrait(photos: Photo[]) {
   return photo ? [portrait(photo)] : []
 }
 
-export function CandidateActor({ actor, references, disabled, onChange, portrait: direct }: {
+export function CandidateActor({ actor, references, disabled, onChange, portrait: direct, onEdit }: {
   portrait?: boolean
+  onEdit?: (source: PortraitEditSource) => void
   actor: TrialActor
   references: CandidateReference[]
   disabled: boolean
@@ -34,14 +35,21 @@ export function CandidateActor({ actor, references, disabled, onChange, portrait
     <strong>{t('参考演员')} · {actor.name}</strong>
     {!direct && <p>{t('试验只生成候选，不修改演员档案或选角。')}</p>}
     {actor.photos.length ? <Space wrap>
-      {actor.photos.map(photo => <Button key={photo.id} className="!h-auto" disabled={disabled}
-        aria-label={t('选用档案照 {{id}}', { id: photo.id })}
-        aria-pressed={references[current]?.source_image_id === photo.id}
-        type={references[current]?.source_image_id === photo.id ? 'primary' : 'default'} onClick={() => select(photo)}>
-        <img loading="lazy" width={52} height={52} className="object-contain" alt="" src={buildFileDownloadUrl(photo.file_id)} />
-        {t(viewNames[photo.view_angle as keyof typeof viewNames] ?? '角度未定')} #{photo.id}
-        {photo.is_primary && ' · ' + t('主图')}
-      </Button>)}
+      {actor.photos.map(photo => <div key={photo.id} className="grid gap-1">
+        <Button className="!h-auto" disabled={disabled}
+          aria-label={t('选用档案照 {{id}}', { id: photo.id })}
+          aria-pressed={references[current]?.source_image_id === photo.id}
+          type={references[current]?.source_image_id === photo.id ? 'primary' : 'default'} onClick={() => select(photo)}>
+          <img loading="lazy" width={52} height={52} className="object-contain" alt="" src={buildFileDownloadUrl(photo.file_id)} />
+          {t(portraitViewNames[photo.view_angle as keyof typeof portraitViewNames] ?? '角度未定')} #{photo.id}
+          {photo.is_primary && ' · ' + t('主图')}
+        </Button>
+        {direct && photo.view_angle && onEdit && <Button size="small" disabled={disabled}
+          aria-label={t('局部修改档案照 {{id}}', { id: photo.id })}
+          onClick={() => photo.view_angle && onEdit({ image_id: photo.id, file_id: photo.file_id, view_angle: photo.view_angle })}>
+          {t('局部修改')}
+        </Button>}
+      </div>)}
     </Space> : <p>{t('暂无档案照，可填写外貌要求或手动选择参考图。')}</p>}
   </section>
 }

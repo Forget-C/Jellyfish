@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { CandidateEditSource } from './CandidateEditSource';
 import type { CandidateReference } from './CandidateReference';
+import type { PortraitEditSource } from './PortraitEditSource';
 /**
  * 已有制作角色可作出处，未保存的试验只提供本次外貌文字。
  */
@@ -15,7 +16,7 @@ export type ProjectAppearanceCandidateRequest = {
     /**
      * 局改时只发送此原件与 appearance 中的修改要求
      */
-    edit_source?: (CandidateEditSource | null);
+    edit_source?: (CandidateEditSource | PortraitEditSource | null);
     appearance: string;
     source_actor_id?: (string | null);
     actor_features?: string;

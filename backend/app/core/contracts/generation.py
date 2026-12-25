@@ -138,16 +138,27 @@ class CandidateEditSource(BaseModel, extra="forbid"):
     file_id: str = Field(min_length=1, max_length=64)
 
 
+PortraitAngle = Literal["UNKNOWN", "FRONT", "LEFT", "TOP", "BACK", "RIGHT", "THREE_QUARTER", "DETAIL"]
+
+
+class PortraitEditSource(BaseModel, extra="forbid"):
+    """档案照局改固定提交前核对的成员、原件与视角。"""
+
+    image_id: int = Field(gt=0, strict=True)
+    file_id: str = Field(min_length=1, max_length=64)
+    view_angle: PortraitAngle
+
+
 class CandidateView(BaseModel):
     """一项明确请求的视角，按用户提交顺序定位，与供应商返回先后无关。"""
 
     creation_id: str
-    edit_source: CandidateEditSource | None = None
+    edit_source: CandidateEditSource | PortraitEditSource | None = None
     submitted_ns: int
     batch_id: str
     position: int
     total: int
-    angle: Literal["UNKNOWN", "FRONT", "LEFT", "TOP", "BACK"]
+    angle: PortraitAngle
 
 
 class CandidateActor(BaseModel):

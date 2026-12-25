@@ -1,4 +1,4 @@
-import { viewNames } from '../assets/components/CandidateViews'
+import { portraitViewNames } from '../assets/components/CandidateViews'
 import { CandidateReferences } from '../assets/components/CandidateReferences'
 import { CandidateDestinations } from './CandidateDestinations'
 import { FileDeletionProgress } from '../files/components/FileDeletionProgress'
@@ -149,11 +149,12 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
       </Descriptions> : null}
       {candidate ? <Descriptions className="my-3 whitespace-pre-wrap [overflow-wrap:anywhere]" size="small" column={1}>
         {candidate.actor && <Descriptions.Item label={candidate.portrait_actor_id ? uiText('补入演员档案') : uiText('参考演员')}>{candidate.actor.name} · {candidate.actor.id}</Descriptions.Item>}
-        {candidate.edit_source && <Descriptions.Item label={uiText('原图任务')}>{candidate.edit_source.task_id}</Descriptions.Item>}
+        {candidate.edit_source?.task_id && <Descriptions.Item label={uiText('原图任务')}>{candidate.edit_source.task_id}</Descriptions.Item>}
+        {candidate.edit_source?.image_id && <Descriptions.Item label={uiText('原图')}>#{candidate.edit_source.image_id}</Descriptions.Item>}
         <Descriptions.Item label={candidate.edit_source ? uiText('修改要求') : uiText("外貌要求")}>{candidate.appearance}</Descriptions.Item>
         <Descriptions.Item label={uiText("最终提示词")}>{candidate.execution_prompt}</Descriptions.Item>
         {candidate.view && <Descriptions.Item label={uiText('视角')}>
-          {candidate.view.position}/{candidate.view.total} · {uiText(viewNames[candidate.view.angle as keyof typeof viewNames])}
+          {candidate.view.position}/{candidate.view.total} · {uiText(portraitViewNames[candidate.view.angle as keyof typeof portraitViewNames])}
         </Descriptions.Item>}
         <Descriptions.Item label={uiText("图片模型")}>{candidate.model_name}</Descriptions.Item>
         <Descriptions.Item label={uiText("生成参数")}>{uiText("目标比例 {{ratio}} · {{count}} 张", {
