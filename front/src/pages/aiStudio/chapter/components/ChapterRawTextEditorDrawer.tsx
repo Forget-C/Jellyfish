@@ -120,6 +120,18 @@ function outlineWording(outline: AutomaticReading['outline'], proposed = false) 
     ...(outline.items ?? []).map(item => proposed ? item.proposal?.text ?? item.text : item.text)].join('\n')
 }
 
+// 只在本机比较编辑起点，不能随故事层保存回执替换，也不作为正式保存凭据。
+function scriptBasis(source: Pick<ChapterRead, 'raw_text' | 'source_explanations' | 'source_classifications' | 'source_identities' | 'manual_decisions' | 'understanding'>) {
+  return {
+    raw: source.raw_text ?? '',
+    notes: JSON.stringify(source.source_explanations ?? [], null, 2),
+    identities: JSON.stringify(source.source_identities ?? [], null, 2),
+    classifications: JSON.stringify(source.source_classifications ?? [], null, 2),
+    decisions: JSON.stringify(source.manual_decisions ?? [], null, 2),
+    reading: JSON.stringify(source.understanding ?? null, null, 2),
+  }
+}
+
 export type LocalChapter = {
   selection?: SourceSpan
   unverifiedSimplify?: SimplificationSubmission
@@ -136,6 +148,7 @@ export type LocalChapter = {
   fromIdea?: boolean
   guidance?: ScriptGuidance[]
   script?: ScriptDraft
+  scriptStart?: ReturnType<typeof scriptBasis>
   understanding?: boolean
   pane?: EditorPane
   outlineDraft?: AutomaticReading['outline']
@@ -554,7 +567,8 @@ function ChapterEditor({
   const [guidance, setGuidance] = useState(local?.guidance)
   const [once, setOnce] = useState('')
   const [previousOnce, setPreviousOnce] = useState('')
-  const [script, setScript] = useState(local?.script)
+  const [script, setScriptDraft] = useState(local?.script)
+  const [scriptStart, setScriptStart] = useState(local?.scriptStart)
   // 区域偏好不产生未保存稿。定向进入原文时跳过上次区域。
   const [area, setArea] = useState<'source' | 'story' | 'script'>(() => {
     if (sourceTask || params.has('sourceStart') || params.has('sourceEnd')) return 'source'
@@ -2132,6 +2146,17 @@ function ChapterEditor({
     [rawText, factReceipt, currentReadingForReview, comparedIdentities, classifications, explanations, rawVersion])
   const sourceChanged = !!outlineDraft || !!relationDrafts.length || !!roleDraft || rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
     || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
+  function setScript(next?: ScriptDraft) {
+    if (!next) setScriptStart(undefined)
+    else if (!script) setScriptStart(scriptBasis({
+      raw_text: rawText, source_explanations: explanations, source_identities: comparedIdentities,
+      source_classifications: classifications, manual_decisions: comparedDecisions, understanding: reading,
+    }))
+    setScriptDraft(next)
+  }
+  const latestStory = useMemo(() => scriptStart && base ? scriptBasis(base) : undefined, [scriptStart, base])
+  const storyChanged = useMemo(() => scriptStart && latestStory && JSON.stringify(scriptStart) !== JSON.stringify(latestStory),
+    [scriptStart, latestStory])
   const guidanceRows = guidance ?? (restore ?? base)?.script_guidance ?? []
   const rewriteBasis = JSON.stringify([base?.basis_version, analysisSource, guidanceRows])
   const remaining = [guidance && uiText('剧本生成建议'), script && uiText('剧本'), chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
@@ -2152,7 +2177,7 @@ function ChapterEditor({
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        writeWorkDraft(draftKey, { guidance, script, reasons: [...unsubmitted], unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, outlineStart: analysisId ? outlineStart : undefined, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
+        writeWorkDraft(draftKey, { guidance, script, scriptStart, reasons: [...unsubmitted], unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, outlineStart: analysisId ? outlineStart : undefined, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
       } else if (stored.current) {
         removeWorkDraft(draftKey)
       }
@@ -2166,7 +2191,7 @@ function ChapterEditor({
       setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
         : uiText("未能清除浏览器暂存"))
     }
-  }, [guidance, script, leaving, uiText, unsubmitted, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, outlineStart, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [guidance, script, scriptStart, leaving, uiText, unsubmitted, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, outlineStart, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -2909,6 +2934,29 @@ function ChapterEditor({
               {uiText("显示分类标记")}
             </Checkbox>}
           </Space>
+          {area === 'script' && script && <Popconfirm placement="bottomLeft" title={uiText('仅放弃剧本修改')}
+            description={uiText('清除本机剧本修改。保留原文、故事理解、生成建议及所有正式内容。')}
+            cancelText={uiText('取消')} okText={uiText('确认放弃剧本修改')} okButtonProps={{ danger: true }}
+            onConfirm={() => {
+              if (!canWrite() || pending || actionsLoading || conflict || analysisBusy) return
+              setScript(undefined)
+              setRewriteReport(undefined)
+              setSaveError('')
+            }}>
+            <Button danger disabled={!ownership.editable || !!pending || actionsLoading || !!conflict || analysisBusy}>
+              {uiText('仅放弃剧本修改')}
+            </Button>
+          </Popconfirm>}
+          {area === 'script' && script && scriptStart && latestStory && <details style={{ maxHeight: '30vh', overflow: 'auto' }}>
+            <summary>{!storyChanged
+              ? uiText('本机剧本起稿依据') : uiText('本机剧本依据与最新正式资料不同')}</summary>
+            {([
+              ['raw', uiText('章节原文')], ['notes', uiText('补充解释')], ['identities', uiText('故事身份')],
+              ['classifications', uiText('选段分类')], ['decisions', uiText('人工决定')], ['reading', uiText('原文理解')],
+            ] as const).map(([key, title]) => <TextComparison key={key} title={title}
+              beforeLabel={uiText('本机剧本起稿依据')} afterLabel={uiText('最新')}
+              state={{ before: scriptStart[key], after: latestStory[key] }} />)}
+          </details>}
           {area === 'script' && <ScriptGuidanceEditor rows={guidanceRows} current={once} setCurrent={setOnce}
             previous={previousOnce || base?.structured_script?.conversion?.guidance?.find(row => row.scope === 'once')?.text}
             disabled={!ownership.editable || actionsLoading || !!conflict}

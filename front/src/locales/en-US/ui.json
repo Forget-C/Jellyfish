@@ -1,4 +1,9 @@
 {
+  "仅放弃剧本修改": "Discard script edits only",
+  "清除本机剧本修改。保留原文、故事理解、生成建议及所有正式内容。": "Remove local script edits. Keep the source, story analysis, generation guidance and all saved content.",
+  "确认放弃剧本修改": "Discard script edits",
+  "本机剧本起稿依据": "Story at the start of local script editing",
+  "本机剧本依据与最新正式资料不同": "The local script basis differs from the latest saved story",
   "建议与原文冲突，保留原有表达。": "The suggestion conflicts with the source. The current wording will be kept.",
   "建议与现稿冲突，保留原有表达。": "The suggestion conflicts with the draft. The current wording will be kept.",
   "合并前场头": "Heading before merge",
