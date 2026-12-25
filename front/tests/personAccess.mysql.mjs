@@ -126,7 +126,7 @@ try {
   await reject(client.get(twin), 403)
   await reject(client.get(actor(foreign)), 403)
   await reject(download(b.item.id), 404)
-  await reject(client.delete(file(b.item.id) + '?project_id=' + project.id), 404)
+  await reject(client.delete(file(b.item.id) + '?project_id=' + project.id), 403)
   await page.goto(origin + '/projects/' + project.id + '?tab=actors')
   await button('江涛').waitFor()
   await switchTo(['default', 'member'], [project.id, other.id])
