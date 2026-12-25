@@ -27,6 +27,8 @@ class Question(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=128)
     project: bool = False
+    keyword: bool = False
+    candidate_id: str | None = Field(None, min_length=1, max_length=64)
     offset: int = Field(0, ge=0)
     source_id: str | None = Field(None, min_length=1, max_length=64)
     chapter_indices: list[Annotated[int, Field(ge=1, le=2147483647)]] | None = Field(None, min_length=1, max_length=5)
@@ -96,10 +98,13 @@ async def project_matches(budget, project_id, query):
 
 async def lookup_project(db, project_id, query, *, lock=False):
     """查证和采用共用同一资料投影，采用时在写事务中重读。"""
+    candidate_options = query.source_id or query.cursor or query.keyword or query.candidate_id
     if query.chapter_indices or query.event or query.page_size or query.full_text:
+        if candidate_options or query.summary_index or query.summary_line:
+            return dict(status='查询失败')
         from app.services.chapters.fact_use import search_saved
         return await search_saved(db, project_id, query, lock=lock)
-    if (query.summary_index and (query.source_id or query.cursor)) or (query.summary_line and not query.summary_index):
+    if (query.summary_index and candidate_options) or (query.summary_line and not query.summary_index):
         return dict(status='查询失败')
     if query.summary_index:
         return await summary_clue(db, project_id, query, lock=lock)
@@ -111,7 +116,8 @@ async def graph_clue(db, project_id, query, *, lock=False):
     graph = ProjectStoryGraph(db, project_id)
     if lock:
         await graph.project(lock=True)
-    search = CandidateQuery(name=query.name, exact=True, cursor=query.cursor)
+    search = (CandidateQuery(keyword=query.name, cursor=query.cursor) if query.keyword
+              else CandidateQuery(name=query.name, exact=True, cursor=query.cursor))
     results = await graph.search(StorySearchBatch(queries=[search]))
     if results.empty:
         return dict(status='资料未建立')
@@ -119,14 +125,22 @@ async def graph_clue(db, project_id, query, *, lock=False):
     visible = {item.id for item in page.items}
     items = []
     for item, hits in zip(page.items, page.hits):
+        if query.candidate_id and item.id != query.candidate_id:
+            continue
         evidence = await graph.evidence(EvidenceQuery(kind='identity', subject_id=item.id))
         keys = {hit.id for hit in hits}
+        if query.candidate_id:
+            fields = {'kind', 'identification', 'occupations', 'experiences', 'identifying_traits'}
+            keys.update(fact.id for fact in evidence.items if fact.field in fields)
         facts = [fact.model_dump(mode='json', exclude_none=True) for fact in evidence.items if fact.id in keys]
         if query.source_id:
             if source := cited_source(facts, evidence.decisions, query.source_id):
                 return dict(status='完整', source=source)
             continue
         candidate = dict(id=item.id, name=item.attributes['display_name'], facts=facts)
+        if query.candidate_id:
+            # 阶段特征只随角色返回，不追加为身份的长期特征。
+            candidate['roles'] = [role.model_dump(exclude_none=True, exclude={'notes'}) for role in item.roles]
         # 身份级决定随身份跨称谓生效。只列同页可见的另一端，不借此暴露无关人物。
         identity = next((fact for fact in evidence.items if fact.field == 'identity'), None)
         if identity and (decision := active_exclusion(identity)):
@@ -136,7 +150,7 @@ async def graph_clue(db, project_id, query, *, lock=False):
         if peers:
             candidate['distinct_from'] = sorted(peers)
         items.append(candidate)
-    if query.source_id and page.status not in ('more', 'limited'):
+    if (query.candidate_id and not items) or (query.source_id and page.status not in ('more', 'limited')):
         return dict(status='引用失效')
     status = {'complete': '完整', 'no_match': '范围内无匹配', 'more': '仍有剩余', 'limited': '仍有剩余'}
     return dict(status=status[page.status], items=items, next_cursor=page.next_cursor)
@@ -271,7 +285,7 @@ class IdentityClues:
         """仅允许查证，不接受项目标识或修改范围。"""
         @tool(args_schema=Batch)
         def identity_clues(queries: list[Question]) -> dict:
-            """先查章内原词 name 的位置和候选。必要时 project=true 查候选条件及反证，cursor 续查，source_id 查所列出处，summary_index 查指定章摘要，summary_line 按 next_line 补取。chapter_indices 指定最多五章查正式事件，page_size 限制候选数，单章加 event 直达原句，序号从 1 开始。未查到不撤销依据，项目候选不自动关联。"""
+            """先查章内原词 name 的位置和候选。必要时 project=true 查候选条件及反证，keyword=true 按原词片段查经历或特征，candidate_id 展开同一查询页的指定候选，cursor 续查，source_id 查所列出处，summary_index 查指定章摘要，summary_line 按 next_line 补取。chapter_indices 指定最多五章查正式事件，page_size 限制候选数，单章加 event 直达原句，序号从 1 开始。未查到不撤销依据，项目候选不自动关联。"""
             return self.llm.identity_clues(queries, self._lookup)
 
         identity_clues.handle_validation_error = lambda _: json.dumps(dict(status="查询失败"), ensure_ascii=False)

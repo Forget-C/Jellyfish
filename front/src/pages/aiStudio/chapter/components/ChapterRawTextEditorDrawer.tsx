@@ -2614,7 +2614,7 @@ function ChapterEditor({
               }} />}
             {reading && <MentionReader data={reading} people={[...identities, ...(reading.identity_reading?.identities ?? [])]} locate={locateJudgment} />}
             {reading?.identity_reading && <IdentityRoster data={reading} reading={reading.identity_reading} locate={locateJudgment} />}
-            <StoryRoles owners={[...identities, ...reading?.identity_reading?.identities ?? []]} raw={rawText}
+            <StoryRoles projectId={chapterId ? projectId : undefined} owners={[...identities, ...reading?.identity_reading?.identities ?? []]} raw={rawText}
               groups={(restore ?? base)?.understanding?.story_roles} draft={roleDraft}
               changed={changedAfterAdjustment} restored={!!roleDraft && roleDraft === local?.roleDraft}
               stage={draft => { setAdjustmentSource(draft && analysisSource); setRoleDraft(draft) }}

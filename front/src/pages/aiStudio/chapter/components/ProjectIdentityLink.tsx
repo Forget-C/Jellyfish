@@ -1,0 +1,72 @@
+import { Alert, Button, Input, Radio, Space } from 'antd'
+import { useState } from 'react'
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { StudioStoryIdentitiesService as story, type CandidatePage, type StoryIdentity } from '../../../../services/generated'
+import { useUiText } from '../../../../uiText'
+import catalog from '../../storyFields.json'
+
+/** 按需读取项目资料。只提交手选的稳定编号，不用称谓反推当前所指。 */
+export function ProjectIdentityLink({ projectId, target, disabled, confirm }: {
+  projectId: string
+  target?: string
+  disabled: boolean
+  confirm: (person: StoryIdentity) => Promise<void>
+}) {
+  const t = useUiText()
+  const [name, setName] = useState('')
+  const [page, setPage] = useState<CandidatePage>()
+  const [chosen, setChosen] = useState<StoryIdentity>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const describe = ({ attributes, id }: StoryIdentity) => [
+    attributes.display_name, t(catalog.kinds[attributes.kind as keyof typeof catalog.kinds] ?? '待定'),
+    attributes.identification, attributes.summary, id,
+  ].filter(Boolean).join(' · ')
+  const search = async (cursor?: string) => {
+    setBusy(true)
+    setPage(undefined)
+    setChosen(undefined)
+    setError('')
+    try {
+      if (target) {
+        const { data } = await story.getStoryIdentity({ projectId, identityId: target })
+        if (!data || data.removed || data.merged_into) throw new Error(t('项目对应需要重新核对'))
+        setChosen(data)
+      } else {
+        const { data } = await story.searchStoryIdentities({ projectId, requestBody: {
+          queries: [{ name: name.trim() || undefined, cursor }],
+        } })
+        if (!data) throw new Error(t('读取失败'))
+        setPage(data.pages[0])
+        if (!data.pages[0]?.items?.length) setError(t(data.empty ? '尚无故事身份' : '未找到匹配身份'))
+      }
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
+  return <Space direction="vertical">
+    {target ? <>
+      <Button disabled={disabled} loading={busy} onClick={() => void search()}>{t('查看关联身份')}</Button>
+      {chosen && <span>{describe(chosen)}</span>}
+    </> : <>
+      <Space wrap>
+        <Input disabled={disabled || busy} placeholder={t('姓名或称谓')} value={name}
+          onChange={event => { setName(event.target.value); setChosen(undefined); setPage(undefined); setError('') }} />
+        <Button disabled={disabled} loading={busy} onClick={() => void search()}>{t('查找项目身份')}</Button>
+      </Space>
+      {page && <>
+        <Radio.Group disabled={disabled || busy} value={chosen?.id}
+          onChange={event => setChosen(page.items?.find(item => item.id === event.target.value))}>
+          <Space direction="vertical">{page.items?.map(item =>
+            <Radio key={item.id} value={item.id}>{describe(item)}</Radio>)}</Space>
+        </Radio.Group>
+        <Space wrap>
+          {page.previous_cursor && <Button disabled={disabled || busy} onClick={() => void search(page.previous_cursor!)}>{t('上一页')}</Button>}
+          {page.next_cursor && <Button disabled={disabled || busy} onClick={() => void search(page.next_cursor!)}>{t('下一页')}</Button>}
+          {chosen && <Button disabled={disabled || busy} onClick={() => void confirm(chosen)}>{t('确认关联到草稿')}</Button>}
+        </Space>
+        <span>{t('保存章节后关联生效，不同时确认本章或修改项目设定。')}</span>
+      </>}
+    </>}
+    {error && <Alert type="warning" message={error} />}
+  </Space>
+}

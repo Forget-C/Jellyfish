@@ -37,7 +37,15 @@ def test_identity_is_not_ownership(phrase):
         candidate = (api.post(PEOPLE, json=dict(request_id=str(uuid4()), expected_revision=0,
             attributes=dict(display_name='工程师', kind='person')))).raise_for_status().json()['data']
         match = {keys[1]: candidate['id']}
+        def reject(duplicate):
+            check = api.post(PATH + '/identity-preview', json=dict(
+                role_changes=dict(edits={}, project_matches=duplicate)))
+            assert check.status_code == 422 and '核对' in check.text
+
+        other = {keys[0]: candidate['id']}
+        reject({**other, **match})
         linked = commit(project_matches=match)
+        reject(other)
         assert not linked.get('confirmations')
         assert linked['project_matches'][0]['project_identity_id'] == candidate['id']
         state = commit(selections=keys[:2], retain_in_chapter=True)
@@ -133,6 +141,9 @@ def test_restore_rechecks_each_project_match_without_reverting_the_project():
         changes = dict(edits={}, project_matches=matches)
         changes['confirmation'] = api.post(preview, json=dict(role_changes=changes)).json()['data']['confirmation']
         save_chapter(api, PATH, json=dict(role_changes=changes)).raise_for_status()
+        merge = dict(source='1', target='0', reason='核对两个称谓')
+        refused = api.post(preview, json=dict(identity_changes=[merge]))
+        assert refused.status_code == 422 and '项目' in refused.text
         record = api.get(PATH + '/history').json()['data'][0]
         api.post(PEOPLE, json=dict(request_id=str(uuid4()), expected_revision=person['revision'],
             identity_id=person['id'], attributes=dict(display_name='青姐', kind='person'))).raise_for_status()

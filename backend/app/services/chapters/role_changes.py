@@ -354,6 +354,11 @@ async def match_project(db, update, chapter, preview, readable_project):
     linked = {row['owner'] for row in previous}
     if not matches.keys() <= available.keys() or any(available[k]['owner'] in linked for k in matches):
         raise HTTPException(422, '所选身份无效或已有项目对应')
+    targets = {row['project_identity_id'] for row in previous}
+    for target in matches.values():
+        if str(target) in targets:
+            raise HTTPException(422, '本章其他身份已选择该项目身份，请先核对是否应合并本章身份')
+        targets.add(str(target))
     graph = ProjectStoryGraph(db, chapter.project_id)
     found = await graph.details(StoryDetails(ids=tuple(matches.values())))
     rows = [dict(available[k], project_identity_id=item.id, project_revision=item.revision)

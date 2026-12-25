@@ -193,8 +193,7 @@ async def search_saved(db, project_id, query, *, lock=False):
     """限定章序及本章可读原词，只给候选位置。直达时也须匹配同一线索。"""
     if query.full_text:
         return dict(status='读取受限', reason='超出正式出处的正文需另获授权')
-    if (not query.chapter_indices or query.source_id or query.summary_index or query.summary_line or query.cursor
-            or (query.event and len(query.chapter_indices) != 1)):
+    if not query.chapter_indices or (query.event and len(query.chapter_indices) != 1):
         return dict(status='查询失败')
     stmt = select(Chapter).where(
         Chapter.project_id == project_id, Chapter.index.in_(query.chapter_indices)).order_by(Chapter.index)
