@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const impact = process.argv.includes('--impact')
+const scope = process.argv.includes('--scope')
+const impact = scope || process.argv.includes('--impact')
 const names = ['林渡', '付宁', '李辉', '陈明']
 const identities = names.map((name, i) => ({
   name, excerpt: name, unit: 1, reason: '姓名和职业明示',
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-recommend-', port: impact ? 35841 : 35815, apiPort: impact ? 38841 : 38815,
+  prefix: 'chapter-recommend-', port: scope ? 35842 : impact ? 35841 : 35815, apiPort: scope ? 38842 : impact ? 38841 : 38815,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 try {
@@ -107,12 +108,49 @@ try {
     assert.match(await list.innerText(), /校长/)
     assert.doesNotMatch(await list.innerText(), /李辉/)
     assert.equal(await list.innerText(), expected)
+    if (scope) {
+      const select = name => list.getByRole('checkbox', { name })
+      await select(/见面.*林渡/).check({ timeout: 3000 })
+      await list.getByText(/已选 1 章 · 1 个问题/).waitFor()
+      await select(/同名.*林渡/).check()
+      await list.getByText(/已选 2 章 · 2 个问题/).waitFor()
+      await list.getByRole('button', { name: '确认范围' }).click()
+      assert.match(await list.innerText(), /预计 2 个任务/)
+      assert.match(await list.innerText(), /每章上限.*3 次请求/)
+      assert.match(await list.innerText(), /整批上限.*144 次请求/)
+      assert.match(await list.innerText(), /保护人工决定/)
+      await list.getByRole('button', { name: '取消选择' }).click()
+      assert.equal(await list.innerText(), expected)
+    }
     await list.getByRole('button', { name: '回到原处' }).first().click()
     await project.waitForURL(/edit=recommend/)
     await project.waitForFunction(() => {
       const el = document.activeElement
       return el instanceof HTMLTextAreaElement && el.value.slice(el.selectionStart, el.selectionEnd) === '林渡'
     })
+    if (scope) {
+      const control = name => project.getByRole('button', { name, exact: true })
+      const text = project.getByRole('textbox', { name: '章节原文', exact: true })
+      await text.fill(raw_text + '本机新增。')
+      await control('故事理解').click()
+      await control('旧章影响').click()
+      const choose = list.getByRole('checkbox', { name: /见面.*林渡/ })
+      await choose.check()
+      const confirm = list.getByRole('button', { name: '确认范围' })
+      await list.getByText(/检测到本机稿/).waitFor({ timeout: 3000 })
+      assert.ok(await confirm.isDisabled())
+      assert.doesNotMatch(await list.innerText(), /本机新增/)
+      await list.getByRole('button', { name: '使用正式稿' }).click()
+      await confirm.click()
+      await list.getByText('范围已确认，尚未执行').waitFor()
+      await list.getByRole('button', { name: '排除此章' }).click()
+      assert.ok(!(await choose.isChecked()))
+      await choose.check()
+      await list.getByRole('button', { name: '先去保存' }).click()
+      await list.waitFor({ state: 'hidden' })
+      if (await control('编辑原文').isVisible()) await control('编辑原文').click()
+      assert.equal(await text.inputValue(), raw_text + '本机新增。')
+    }
     assert.deepEqual(await send(path), before)
     assert.deepEqual(requests, [])
   }

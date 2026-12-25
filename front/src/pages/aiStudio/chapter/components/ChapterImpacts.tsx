@@ -1,24 +1,28 @@
-import { Alert, Button, Empty, Modal, Spin } from 'antd'
+import { Alert, Button, Checkbox, Empty, Modal, Spin } from 'antd'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useUiText } from '../../../../uiText'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { StudioChaptersService, type ChapterImpact } from '../../../../services/generated'
+import { ChapterBatchScope } from './ChapterBatchScope'
 import { chapterLocation } from '../../directing/chapterNavigation'
 
-export function ChapterImpacts({ projectId }: { projectId: string }) {
+type Props = { projectId: string; localChapter?: string }
+
+export function ChapterImpacts({ projectId, localChapter }: Props) {
   const t = useUiText()
   const [open, setOpen] = useState(false)
   return <>
     <Button onClick={() => setOpen(true)}>{t('旧章影响')}</Button>
-    {open && <ImpactList key={projectId} projectId={projectId} close={() => setOpen(false)} />}
+    {open && <ImpactList localChapter={localChapter} key={projectId} projectId={projectId} close={() => setOpen(false)} />}
   </>
 }
 
-function ImpactList({ projectId, close }: { projectId: string; close: () => void }) {
+function ImpactList({ projectId, close, localChapter }: Props & { close: () => void }) {
   const t = useUiText()
   const navigate = useNavigate()
   const [items, setItems] = useState<ChapterImpact[]>()
+  const [selected, setSelected] = useState<ChapterImpact[]>([])
   const [error, setError] = useState('')
   useEffect(() => {
     const request = StudioChaptersService.projectChapterImpacts({ projectId })
@@ -41,9 +45,15 @@ function ImpactList({ projectId, close }: { projectId: string; close: () => void
         const rows = items.filter(row => row.adopted === adopted)
         return rows.length > 0 && <section key={String(adopted)}>
           <h3>{t(adopted ? '实际采用 · 局部核对' : '可能相关 · 无需重做')}</h3>
-          {rows.map(row => <article key={JSON.stringify([row.chapter_id, row.owner, row.target])}
+          {rows.map(row => <article key={JSON.stringify([row.chapter_id, row.owner, row.target, row.question])}
             className="project-outline-chapter">
-            <strong>{row.index}. {row.title}</strong>
+            <Checkbox disabled={!row.scope.executable || !row.scope.characters}
+              aria-label={[row.title, row.name, row.question].join(' · ')}
+              checked={selected.includes(row)} onChange={event => setSelected(event.target.checked
+                ? [...selected, row] : selected.filter(item => item !== row))}>
+              <strong>{row.index}. {row.title}</strong>
+            </Checkbox>
+            {!row.scope.executable ? t('无权分析此章') : !row.scope.characters && t('请先保存正式原文')}
             <p>{t('原判断')} · {row.name} · {row.original}</p>
             <p>{t('当前依据')} · {row.current}</p>
             <p>{row.question}</p>
@@ -54,5 +64,10 @@ function ImpactList({ projectId, close }: { projectId: string; close: () => void
           </article>)}
         </section>
       })}
+    {!!selected.length && <ChapterBatchScope localChapter={localChapter} projectId={projectId} selected={selected}
+      change={setSelected} edit={chapterId => {
+        close()
+        if (localChapter !== chapterId) navigate(chapterLocation(projectId) + '&' + new URLSearchParams({ edit: chapterId }))
+      }} />}
   </Modal>
 }
