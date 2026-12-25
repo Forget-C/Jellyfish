@@ -140,6 +140,9 @@ async def resolve_source_options(db, entity_type, asset, options):
     if (asset.origin or "created") == "created" or asset.details_editable:
         if entity_type != "character" and (options.style is not None or options.visual_style is not None):
             raise HTTPException(422, "设定创建对象的风格由档案维护")
+        # 制作角色的长期参考仅在本次明确选用时参与生成。
+        if entity_type == "character" and options.references is None:
+            return options.model_copy(update={"references": []})
         return options
     from app.services.studio.entity_specs import entity_spec  # pylint: disable=import-outside-toplevel
     from app.models.studio import Project, ProjectStyle, ProjectVisualStyle  # pylint: disable=import-outside-toplevel
