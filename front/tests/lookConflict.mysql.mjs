@@ -144,7 +144,7 @@ try {
   assert.equal((await send(roleUrl)).default_actor_id, null)
   const other = await role('周青')
   await page.goto(home.replace('roles', 'actors'), { timeout: 60000 })
-  const roles = page.getByRole('link', { name: '角色', exact: true })
+  const roles = page.getByRole('link', { name: '制作角色', exact: true })
   await roles.click()
   await click(page, '林渡')
   await click(page, '默认演员 · 未选角')

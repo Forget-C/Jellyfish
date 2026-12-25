@@ -30,7 +30,7 @@ import './resourceEditor.css'
 export type ResourceKind = 'actor' | 'character' | 'scene' | 'prop' | 'costume'
 const angles = [{ value: 'FRONT', label: '正面' }, { value: 'LEFT', label: '侧面' }, { value: 'TOP', label: '俯视' }, { value: 'BACK', label: '背面' }] as const
 type Angle = AssetViewAngle
-const labels: Record<ResourceKind, string> = { actor: '演员', character: '角色', scene: '场景', prop: '道具', costume: '服装' }
+const labels: Record<ResourceKind, string> = { actor: '演员', character: '制作角色', scene: '场景', prop: '道具', costume: '服装' }
 const displayFields = [
   ['framing_instruction', '构图'], ['background_instruction', '背景'], ['lighting_instruction', '灯光'],
   ['visible_detail_instruction', '细节强调'], ['negative_prompt', '排除内容'],
