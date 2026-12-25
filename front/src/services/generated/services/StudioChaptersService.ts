@@ -16,6 +16,7 @@ import type { ApiResponse_ExtractionPreview_ } from '../models/ApiResponse_Extra
 import type { ApiResponse_FactUse_ } from '../models/ApiResponse_FactUse_';
 import type { ApiResponse_IdentityImpact_ } from '../models/ApiResponse_IdentityImpact_';
 import type { ApiResponse_list_ChapterRecord__ } from '../models/ApiResponse_list_ChapterRecord__';
+import type { ApiResponse_list_ProjectDifference__ } from '../models/ApiResponse_list_ProjectDifference__';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOptions_';
@@ -219,6 +220,28 @@ export class StudioChaptersService {
             path: {
                 'chapter_id': chapterId,
                 'request_id': requestId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter Project Differences
+     * 查阅已保存章节与当前项目资料的差异。
+     * @returns ApiResponse_list_ProjectDifference__ Successful Response
+     * @throws ApiError
+     */
+    public static chapterProjectDifferences({
+        chapterId,
+    }: {
+        chapterId: string,
+    }): CancelablePromise<ApiResponse_list_ProjectDifference__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/project-differences',
+            path: {
+                'chapter_id': chapterId,
             },
             errors: {
                 422: `Validation Error`,

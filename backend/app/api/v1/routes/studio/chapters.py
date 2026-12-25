@@ -21,7 +21,7 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
-from app.services.chapters import fact_use, history, storyboard_duplicates, storyboard_undo
+from app.services.chapters import fact_use, history, project_differences, storyboard_duplicates, storyboard_undo
 from app.services.common import (
     entity_not_found,
 )
@@ -145,6 +145,17 @@ async def chapter_save_receipt(chapter_id: str, request_id: str,
     if result is not None:
         await require_chapter(db, chapter_id, "read")
     return success_response(result)
+
+
+@router.get("/{chapter_id}/project-differences", operation_id="chapter_project_differences")
+async def chapter_project_differences(
+    chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[project_differences.ProjectDifference]]:
+    """查阅已保存章节与当前项目资料的差异。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    if not await allows_story(db, chapter.project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await project_differences.differences(db, chapter))
 
 
 @router.get("/saved-source", operation_id="saved_chapter_source")
