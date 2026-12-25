@@ -570,6 +570,22 @@ function ChapterEditor({
   const [previousOnce, setPreviousOnce] = useState('')
   const [script, setScriptDraft] = useState(local?.script)
   const [scriptStart, setScriptStart] = useState(local?.scriptStart)
+  const currentText = useRef('')
+  // 输入快照前十项是章节与理解，尾部按需附加剧本对象、建议数组。
+  // 按提交范围分别核对，避免续写其他区域时把已采用剧本继续当成本机稿。
+  const clearSubmittedScript = useCallback((request: PendingSave) => {
+    if (request.sourceOnly) return
+    const submitted = JSON.parse(request.input).slice(10) as (ScriptDraft | ScriptGuidance[])[]
+    const current = JSON.parse(currentText.current).slice(10) as (ScriptDraft | ScriptGuidance[])[]
+    for (const value of submitted) {
+      const match = current.find(row => Array.isArray(row) === Array.isArray(value))
+      if (JSON.stringify(match) !== JSON.stringify(value)) continue
+      if (!Array.isArray(value)) {
+        setScriptDraft(undefined)
+        setScriptStart(undefined)
+      } else if (!request.scriptOnly) setGuidance(undefined)
+    }
+  }, [])
   // 区域偏好不产生未保存稿。定向进入原文时跳过上次区域。
   const [area, setArea] = useState<'source' | 'story' | 'script'>(() => {
     if (sourceTask || params.has('sourceStart') || params.has('sourceEnd')) return 'source'
@@ -1399,7 +1415,8 @@ function ChapterEditor({
   const simplifyBusy = extracting || !!simplifyTask || readingSimplify
   const simplifyCanRunAgain = simplifySettledTask?.status === 'failed' || simplifySettledTask?.status === 'cancelled'
   const [applyingRepair, setApplyingRepair] = useState(false)
-  const actionsLoading = applyingRepair || rawLocked || simplifyBusy || saving
+  const editingLocked = applyingRepair || rawLocked || simplifyBusy
+  const actionsLoading = editingLocked || saving
   const sourceChangedSinceSimplify = simplifyResult?.source !== undefined && simplifyResult.source !== rawText
   const consistencyIssues = useMemo(() => {
     const list = consistencyResult?.issues ?? []
@@ -1656,6 +1673,7 @@ function ChapterEditor({
           if (!active) return
           if (receipt.data) {
             original = receipt.data
+            clearSubmittedScript(local.pending)
             if (!local.pending.scriptOnly) {
               setOutlineDraft(undefined)
               setRelationDrafts([])
@@ -1687,7 +1705,7 @@ function ChapterEditor({
       })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [uiText, open, chapterId, projectId, retry, local, trackAnalysis, creating, draftKey, prefix, instance])
+  }, [uiText, open, chapterId, projectId, retry, local, trackAnalysis, creating, draftKey, prefix, instance, clearSubmittedScript])
 
   const rememberSimplification = (request?: SimplificationSubmission) => {
     setUnverifiedSimplify(request)
@@ -1966,7 +1984,6 @@ function ChapterEditor({
     summary: outlineDraft.summary,
     items: outlineDraft.items?.map(item => item.text) ?? [],
   }), [outlineDraft, outlineBasis])
-  const currentText = useRef('')
   const input = JSON.stringify([chapterTitle, rawText, condensedText, classifications, explanations, identities, identityDraft?.change, roleDraft, relationDrafts, outlineDraft, ...(script ? [script] : []), ...(guidance ? [guidance] : [])])
   useLayoutEffect(() => { currentText.current = input }, [input])
 
@@ -2223,6 +2240,8 @@ function ChapterEditor({
     setClassifications(rows => keepInput ? reconcileClassifications(rows, data) : data.source_classifications ?? [])
   }
 
+  const localScope = chapterId && [...remaining, (sourceChanged || restore) && uiText('原文与理解')]
+    .filter(Boolean).join(currentLanguage() === 'en-US' ? ', ' : '、')
   const saveStatus = saving ? uiText(creating ? '创建中' : '保存中')
     : pending && !pending.rejected ? uiText('提交结果待核实')
     : saveError || pending?.rejected ? uiText(creating ? '创建失败' : '保存失败')
@@ -2296,9 +2315,9 @@ function ChapterEditor({
           const latest = await readLatest(chapterId)
           if (!canWrite()) return false
           setPending(undefined)
+          clearSubmittedScript(pending)
           if (pending.scriptOnly) {
             setBase(data)
-            if (currentText.current === pending.input) setScript(undefined)
             if (latest.basis_version !== data.basis_version) setConflict(latest)
             message.success(uiText('剧本已保存，其他修改仍留在本机。'))
             return false
@@ -2311,7 +2330,6 @@ function ChapterEditor({
           setRoleDraft(undefined)
           setRelationDrafts([])
           setOutlineDraft(undefined)
-          if (!pending.sourceOnly && currentText.current === pending.input) { setScript(undefined); setGuidance(undefined) }
           acceptBaseline(data, currentText.current !== pending.input)
           if (identityDraft) {
             setIdentityDraft(undefined)
@@ -2356,7 +2374,7 @@ function ChapterEditor({
         // 正式故事层未变，不能用回执重置本机未提交的理解、原文或建议。
         setBase(result)
         setPending(undefined)
-        if (!continued) setScript(undefined)
+        clearSubmittedScript(request)
         message.success(uiText('剧本已保存，其他修改仍留在本机。'))
         return false
       }
@@ -2366,7 +2384,7 @@ function ChapterEditor({
         setRoleDraft(undefined)
         setRelationDrafts([])
         setOutlineDraft(undefined)
-        if (!sourceOnly && !continued) { setScript(undefined); setGuidance(undefined) }
+        clearSubmittedScript(request)
         acceptBaseline(result, continued)
         setUndoChange(undefined)
         setAnalysisId(undefined)
@@ -2741,7 +2759,7 @@ function ChapterEditor({
               try {
                 await navigator.clipboard.writeText([chapterTitle, idea, ideaWork.suggestion, rawText, condensedText,
                   ...explanations.map(note => note.text), ...Object.values(intent),
-                  script?.notes, script?.requirements, ...script?.objects?.map(row => row.name) ?? [],
+                  ...guidance?.map(row => row.text) ?? [], script?.notes, script?.requirements, ...script?.objects?.map(row => row.name) ?? [],
                   ...script?.scenes.flatMap(scene => [scene.heading, scene.source_number, scene.title, scene.location,
                     scene.interior_exterior, scene.time_of_day, scene.story_time, scene.narrative_form, scene.notes, scene.requirements,
                     ...scene.participants?.flatMap(person => [person.name, person.position]) ?? [],
@@ -2917,6 +2935,9 @@ function ChapterEditor({
               {uiText("功能说明")}
             </Button>
             <span role="status">{saveStatus}</span>
+            {localScope && <span role="status">
+              {protectedLocally ? uiText('本机已暂存') : uiText('可能无法恢复')} · {localScope}
+            </span>}
             {understanding && undoFacts && (changedSinceFacts
               ? <span role="status">{uiText('依据或人工决定已有修改，请先核对后再撤销。')}</span>
               : <Space wrap>
@@ -3042,11 +3063,11 @@ function ChapterEditor({
             apply={next => { if (canWrite()) { setScript(next); setRewriteReport(undefined); setSaveError('') } }}
             submit={rewrite => void startAnalysis({ scope: 'script', rewrite })} />}
           {area === 'script' ? <ChapterScriptEditor semantic={semantic} chapter={scriptChapter} draft={script ?? base?.structured_script ?? undefined}
-            adopted={base?.structured_script} editing={!!script} disabled={!ownership.editable || actionsLoading || !!conflict}
+            adopted={base?.structured_script} editing={!!script} disabled={editingLocked || !!conflict}
             change={next => { if (canWrite()) {
               setSaveError('')
               const saved = base?.structured_script
-              setScript(saved && saved.notes === next.notes && saved.requirements === next.requirements &&
+              setScript(!pending && saved && saved.notes === next.notes && saved.requirements === next.requirements &&
                 JSON.stringify(next.objects ?? []) === JSON.stringify(saved.objects ?? []) &&
                 JSON.stringify(next.recipient_edits ?? []) === JSON.stringify(saved.recipient_edits ?? []) &&
                 JSON.stringify(next.removals ?? []) === JSON.stringify(saved.removals ?? []) &&
