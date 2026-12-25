@@ -1,4 +1,10 @@
 {
+  "当前项目": "the current project",
+  "衍生演员": "Derive actor",
+  "确认衍生": "Create derived actor",
+  "衍生自「{{name}}」": "Derived from “{{name}}”",
+  "已衍生演员「{{name}}」": "Created actor “{{name}}”",
+  "从「{{name}}」在{{scope}}另建演员。请改名并清除不需要的资料，不继承选角、参考和任务。": "Create an actor from “{{name}}” in {{scope}}. Rename and clear unwanted details. Casting, references and tasks stay with the original.",
   "导入到「{{name}}」，外貌资料独立保存。": "Import into “{{name}}” and maintain appearance details independently.",
   "部分档案照不可用，请重新选择图片": "Some profile photos are unavailable. Choose another image.",
   "当前出演": "Current roles",

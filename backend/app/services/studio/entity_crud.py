@@ -178,6 +178,7 @@ async def create_entity(
     *,
     entity_type: str,
     body: dict[str, Any],
+    derived_from: str | None = None,
 ) -> dict[str, Any]:
     entity_type_norm = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type_norm)
@@ -207,11 +208,20 @@ async def create_entity(
             await require_project(db, link_project_id, "create", lock=True)
         else:
             await require_asset_scope(db, link_project_id, "create")
+        request = parsed.model_dump(mode="json")
+        if derived_from is not None:
+            await require_asset_scope(db, link_project_id, "read")
+            request["derived_from_id"] = derived_from
         _, replay = await claim_person_request(
-            db, f"{entity_type_norm}:{data['id']}", "create", parsed.model_dump(mode="json"),
+            db, f"{entity_type_norm}:{data['id']}", "create", request,
         )
         if replay:
             return await get_entity(db, entity_type=entity_type_norm, entity_id=data["id"])
+    if derived_from is not None:
+        source = await db.get(Actor, derived_from, with_for_update=True, populate_existing=True)
+        if source is None or source.id != derived_from or source.project_id != link_project_id:
+            raise HTTPException(404, "当前范围内找不到来源演员")
+        data["derived_from_id"] = source.id
     if entity_type_norm == "character":
         # 建档身份由客户端分配。在项目锁内核对原始请求，重试只读当前资料，绝不重设选角。
         if adopt_reference is not None:
@@ -279,7 +289,7 @@ async def create_entity(
         await adopt_reference_main(db, entity_type=entity_type_norm, entity_id=obj.id, reference=adopt_reference)
         return await get_entity(db, entity_type=entity_type_norm, entity_id=obj.id)
 
-    if entity_type_norm == "actor" and obj.project_id:
+    if entity_type_norm == "actor" and (obj.project_id or derived_from is not None):
         return await get_entity(db, entity_type=entity_type_norm, entity_id=obj.id)
     if entity_type_norm in {"actor", "character"}:
         read_model = spec.read_model
@@ -314,6 +324,15 @@ async def get_entity(
         result = read_model.model_validate(obj).model_copy(update={"thumbnail": thumbnail}).model_dump()
     else:
         result = _asset_read_payload(obj, thumbnail)
+    if entity_type_norm == "actor":
+        result["can_derive_actor"] = (
+            await allows_project(db, obj.project_id, "create") if obj.project_id
+            else db.access.principal.membership.is_tenant_admin
+        )
+        if obj.derived_from_id:
+            source = await db.get(Actor, obj.derived_from_id)
+            if source and source.id == obj.derived_from_id and source.project_id == obj.project_id:
+                result.update(derived_from_id=source.id, derived_from_name=source.name)
     if entity_type_norm == "actor" and obj.project_id:
         result["can_publish_actor"] = (
             db.access.principal.membership.is_tenant_admin and await allows_project(db, obj.project_id, "update")
@@ -385,7 +404,7 @@ async def update_entity(
     await flush_resource(db)
     await db.refresh(obj)
 
-    if entity_type_norm == "actor" and obj.project_id:
+    if entity_type_norm == "actor":
         return await get_entity(db, entity_type=entity_type_norm, entity_id=obj.id)
     if entity_type_norm in {"actor", "character"}:
         read_model = spec.read_model

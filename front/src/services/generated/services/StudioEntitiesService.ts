@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ActorCreate } from '../models/ActorCreate';
+import type { ActorDerive } from '../models/ActorDerive';
 import type { ActorUpdate } from '../models/ActorUpdate';
 import type { AdoptReferenceMainRequest } from '../models/AdoptReferenceMainRequest';
 import type { ApiResponse_ActorPhotoRemoval_ } from '../models/ApiResponse_ActorPhotoRemoval_';
@@ -32,6 +33,32 @@ import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioEntitiesService {
+    /**
+     * Derive Actor
+     * 在原演员所属范围新建演员，仅记录直接衍生出处。
+     * @returns ApiResponse_dict_str__Any__ Successful Response
+     * @throws ApiError
+     */
+    public static deriveActor({
+        entityId,
+        requestBody,
+    }: {
+        entityId: string,
+        requestBody: ActorDerive,
+    }): CancelablePromise<ApiResponse_dict_str__Any__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/actor/{entity_id}/derive',
+            path: {
+                'entity_id': entityId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
     /**
      * Check Person Draft Access
      * 核实人物草稿目标范围的读写资格，返回项目实例标识。已有档案仍需单独重读。

@@ -50,6 +50,17 @@ class ActorCreate(ActorFields, ActorBase):
         return self
 
 
+class ActorDerive(ActorFields):
+    """只接受新演员的独立资料和核对过的归属，不接受选角、参考或任务。"""
+
+    id: str = Field(min_length=1, max_length=64)
+    name: str
+    project_id: str | None
+    tags: list[str] = Field(default_factory=list)
+    style: ProjectStyle = ProjectStyle.real_people_city
+    visual_style: ProjectVisualStyle = ProjectVisualStyle.live_action
+
+
 class ActorUpdate(ActorFields):
     """局部更新演员设定，区分未传与显式清空。"""
 

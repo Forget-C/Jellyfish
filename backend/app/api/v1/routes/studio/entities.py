@@ -17,7 +17,7 @@ from app.schemas.studio.entity_existence import (
 )
 from app.schemas.studio.asset_fields import ActorFields
 from app.schemas.studio.cast_images import ActorPhotoRemoval
-from app.schemas.studio.cast import ActorCreate, ActorUpdate, CastRemoval, CharacterCreate, CharacterUpdate
+from app.schemas.studio.cast import ActorCreate, ActorDerive, ActorUpdate, CastRemoval, CharacterCreate, CharacterUpdate
 from app.schemas.studio.profile_images import ProfileImageChoice, ReviewedProfileImage
 from app.schemas.studio.assets import CharacterImageRead
 from app.schemas.studio.image_sources import ImageSourceRequest
@@ -30,6 +30,17 @@ from app.services.studio.entities import StudioEntitiesService
 from app.core.contracts.asset_prompts import AssetPromptReference
 
 router = APIRouter()
+
+
+@router.post("/actor/{entity_id}/derive", operation_id="derive_actor", status_code=201)
+async def derive_actor(
+    entity_id: str, body: ActorDerive, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[dict[str, Any]]:
+    """在原演员所属范围新建演员，仅记录直接衍生出处。"""
+    from app.services.studio.entity_crud import create_entity
+    return created_response(await create_entity(
+        db, entity_type="actor", body=body.model_dump(), derived_from=entity_id,
+    ))
 
 
 @router.get("/drafts/access", operation_id="check_person_draft_access")

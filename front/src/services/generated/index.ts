@@ -11,6 +11,7 @@ export type { Abandonment } from './models/Abandonment';
 export type { AcceptanceRequirement } from './models/AcceptanceRequirement';
 export type { AcceptanceRequirementEdit } from './models/AcceptanceRequirementEdit';
 export type { ActorCreate } from './models/ActorCreate';
+export type { ActorDerive } from './models/ActorDerive';
 export type { ActorFields } from './models/ActorFields';
 export type { ActorImageParametersRead } from './models/ActorImageParametersRead';
 export type { ActorPhotoRemoval } from './models/ActorPhotoRemoval';

@@ -1,3 +1,4 @@
+import { ActorDerivation } from './ActorDerivation'
 import { personChanges, personDrafts, personDraftScope, type PersonDraft, type Fields } from './personDraft'
 import { readWorkDraft, removeWorkDraft, writeWorkDraft } from '../../../../store/workDraft'
 import { useUiText } from '../../../../uiText'
@@ -56,7 +57,7 @@ function profileSnapshot(images: Picture[]) {
   }] : []).sort((a, b) => a.id - b.id)
 }
 type GenerationState = { taskId?: string; status: string; error?: string; slotId?: number; candidate?: boolean; originalFile?: string }
-export type Resource = AssetFacts & { can_publish_actor?: boolean; tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
+export type Resource = AssetFacts & { can_publish_actor?: boolean; can_derive_actor?: boolean; derived_from_name?: string; visual_style?: '现实' | '动漫' | null; style?: string | null; tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
 type Props = {
   forCasting?: boolean; drawer?: boolean; inline?: boolean; fullDetails?: boolean; renderToolbar?: (children: ReactNode) => ReactNode
   open: boolean; kind: ResourceKind; projectId?: string; assetId?: string; initialPage?: 'editor' | 'publish'
@@ -90,6 +91,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const initialOptions = useRef({ seed, defaultVisualStyle, getDefaultStyle })
   initialOptions.current = { seed, defaultVisualStyle, getDefaultStyle }
   const serverTasks = useTaskUiStore(state => state.serverItems)
+  const [deriving, setDeriving] = useState(false)
   const [managedActor, setManagedActor] = useState<string>()
   const [castUnavailable, setCastUnavailable] = useState(false)
   const [actorEditor, setActorEditor] = useState<{ id?: string }>()
@@ -375,6 +377,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setDraftScope('')
     setConflicts({})
     setRecoverable([])
+    setDeriving(false)
     setActorEditor(undefined)
     setCreatingRole(false)
     setActingRole(undefined)
@@ -773,6 +776,10 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setPublishName(resource.name)
     setPage('publish')
   }
+  const actorActions = [
+    ...(!forCasting && resource?.can_derive_actor ? [{ key: 'derive', label: uiText('衍生演员'), onClick: () => setDeriving(true) }] : []),
+    ...(textOnly && resource?.can_publish_actor && !resource.library_copy_id ? [{ key: 'publish', label: uiText('进入资产库'), onClick: enterLibrary }] : []),
+  ]
   const publish = async () => {
     if (!resource?.project_id || busy || dirty) return
     setBusy(true); setError('')
@@ -1140,6 +1147,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     {kind === "actor" && (detailsLocked || openingUnsaved) && <small>{uiText("外貌资料尚未生效，确认并保存后才会用于生成。")}</small>}
     {open && kind === 'actor' && resource?.project_id && resource.id === assetId && !loadFailed && !creatingRole && !actingRole &&
       <ActingRoles key={resource.id} projectId={resource.project_id} actorId={resource.id} onOpen={setActingRole} />}
+    {resource?.derived_from_name && <small>{uiText('衍生自「{{name}}」', { name: resource.derived_from_name })}</small>}
     {detailFields}
     {lasting && <section><h3>{uiText("长期参考")}</h3>{referenceSection()}</section>}
   </>} pictures={detailPictures} />
@@ -1156,10 +1164,11 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
         {kind === 'actor' && !forCasting && resource?.project_id && <Button disabled={dirty || controlsBusy}
           onClick={() => setCreatingRole(true)}>{uiText("用此演员新建制作角色")}</Button>}
-        {resource?.project_id && (resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button> : kind === 'actor' && !resource.can_publish_actor ? null
-          : textOnly ? <Dropdown trigger={['click']} menu={{ items: [{ key: 'publish', label: uiText("进入资产库"), onClick: enterLibrary }] }}>
-            <Button disabled={dirty || controlsBusy}>{uiText("更多操作")}</Button>
-          </Dropdown> : <Button disabled={dirty || controlsBusy} onClick={enterLibrary}>{uiText("进入资产库")}</Button>)}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
+        {kind === 'actor' && actorActions.length > 0 && <Dropdown trigger={['click']} menu={{ items: actorActions }}>
+          <Button disabled={dirty || controlsBusy}>{uiText('更多操作')}</Button>
+        </Dropdown>}
+        {resource?.project_id && (resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button> : kind === 'actor' && (!resource.can_publish_actor || textOnly) ? null
+          : <Button disabled={dirty || controlsBusy} onClick={enterLibrary}>{uiText("进入资产库")}</Button>)}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
         <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || (textOnly ? !selectedFields.length : !images.some(image => image.file_id))} onClick={() => void publish()}>{uiText("确认入库")}</Button>
       </> : (page === 'adopt' ? <>
         {!isDrawer && <Button onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
@@ -1248,6 +1257,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       key={assetId} characterId={assetId}
       projectId={resource?.project_id ?? undefined} characterName={resource?.name} views={views}
       selectionDisabled={dirty || controlsBusy} open={looksOpen} onClose={() => setLooksOpen(false)} onState={setLookState} saveRef={saveLook} />}
+    {open && deriving && resource && resource.id === assetId && <ActorDerivation source={resource} onClose={() => setDeriving(false)} />}
     {open && managedActor && kind === 'character' && resource?.project_id && <ResourceEditorDrawer
       key={managedActor} open drawer forCasting kind="actor" projectId={resource.project_id} assetId={managedActor}
       onMainImageSaved={() => recordSave(uiText('演员档案照'))}
