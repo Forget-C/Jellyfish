@@ -30,11 +30,20 @@ async def _blockers(db, photo):
     target = asset_task_condition("actor", photo.actor_id, photo.id)
     if await db.scalar(active.where(target, Task.target_removed.is_(False))):
         reasons.append("档案照正在处理，请等待任务结束")
-    for relation in (TaskInput, TaskOutput):
-        if await db.scalar(active.join(relation, relation.task_id == Task.id).where(relation.file_id == photo.file_id)):
-            reasons.append("原件仍被在途任务使用，请等待任务结束")
-            break
+    if await active_photo_files(db, [photo.file_id]):
+        reasons.append("原件仍被在途任务使用，请等待任务结束")
     return reasons
+
+
+async def active_photo_files(db, file_ids):
+    """核对整档或单张移除涉及的原件，不暴露使用方详情。"""
+    if not file_ids:
+        return False
+    active = select(Task.id).where(Task.status.not_in(TERMINAL_TASK_STATUSES)).limit(1)
+    for relation in (TaskInput, TaskOutput):
+        if await db.scalar(active.join(relation, relation.task_id == Task.id).where(relation.file_id.in_(file_ids))):
+            return True
+    return False
 
 
 async def _scope(db, entity_id, image_id):
