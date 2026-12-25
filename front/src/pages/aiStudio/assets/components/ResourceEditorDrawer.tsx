@@ -792,9 +792,11 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     })
     return () => cancelAnimationFrame(frame)
   }, [page, updatingCopy, drawerId])
+  const publishReceipts = useRef(new Map<string, string>())
   const enterLibrary = () => {
     if (!resource) return
     rememberScroll()
+    publishReceipts.current.clear()
     review.reset()
     setPublishName(resource.name)
     setPage('publish')
@@ -843,9 +845,13 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           return
         }
       }
+      const input = { name: publishName.trim(), expected_profile_images: reviewed,
+        expected_actor_fields: actorCopy ? review.selected : undefined }
+      const key = JSON.stringify([resource.id, input])
+      const request_id = actorCopy ? publishReceipts.current.get(key) ?? crypto.randomUUID() : undefined
+      if (request_id) publishReceipts.current.set(key, request_id)
       const response = await StudioEntitiesService.publishEntityToLibraryApiV1StudioEntitiesEntityTypeEntityIdPublishToLibraryPost({
-        entityType: kind, entityId: resource.id, requestBody: { name: publishName.trim(), expected_profile_images: reviewed,
-          expected_actor_fields: actorCopy ? review.selected : undefined },
+        entityType: kind, entityId: resource.id, requestBody: { ...input, request_id },
       })
       if (!response.data?.id) throw new Error(uiText("未能确认入库结果，请重试"))
       if (actorCopy) recordSave(uiText('演员入库'))

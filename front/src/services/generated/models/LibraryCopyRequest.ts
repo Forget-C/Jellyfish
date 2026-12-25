@@ -9,6 +9,10 @@ import type { ReviewedProfileImage } from './ReviewedProfileImage';
  */
 export type LibraryCopyRequest = {
     /**
+     * 演员入库重试沿用同一标识，删除后主动重新入库需换新标识。
+     */
+    request_id?: (string | null);
+    /**
      * 提交项目演员已选外貌、标签和自身风格的保存原值。
      */
     expected_actor_fields?: (ActorCopyFields | null);

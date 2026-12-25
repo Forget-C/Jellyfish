@@ -83,7 +83,10 @@ try {
   const rejected = await page.request.post(path + '/publish-to-library', { data: response.request().postDataJSON() })
   assert.equal(rejected.status(), 403)
   await send(controls, { subject: ['default', 'admin'] })
-  assert.equal((await send(path + '/publish-to-library', { ...response.request().postDataJSON(), name: '再换名称' })).id, copy.id)
+  const original = response.request().postDataJSON()
+  assert.ok(original.request_id)
+  assert.equal((await page.request.post(path + '/publish-to-library', { data: { ...original, name: '再换名称' } })).status(), 409)
+  assert.equal((await send(path + '/publish-to-library', original)).id, copy.id)
   assert.equal((await send(actors)).items.length, 2)
   assert.deepEqual(await send(tasks), before)
 } finally {

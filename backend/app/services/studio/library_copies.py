@@ -1,7 +1,8 @@
 """项目专属对象的独立入库副本。"""
 
 from contextlib import AsyncExitStack
-from uuid import uuid4
+from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
+import json
 
 from fastapi import HTTPException
 
@@ -18,6 +19,7 @@ from app.services.studio.entity_specs import entity_spec, normalize_entity_type
 
 async def publish_to_library(
     db: AsyncSession, *, entity_type: str, entity_id: str, name: str | None,
+    request_id: UUID | None = None,
     expected_actor_fields: ActorCopyFields | None = None,
     expected_profile_images: list[ReviewedProfileImage] | None = None,
 ) -> dict:
@@ -33,9 +35,31 @@ async def publish_to_library(
     await require_asset_scope(db, None, "create")
     if entity_type == "character":
         raise HTTPException(409, "制作角色不能直接入库，请从项目演员入库")
+    target_id = None
+    reviewed = expected_actor_fields is not None or expected_profile_images is not None
+    if entity_type == "actor" and (request_id or reviewed):
+        from app.services.studio.person_receipts import claim_person_request
+        from app.core.tenant_access import request_initiator
+
+        inputs = [
+            entity_id, name,
+            expected_actor_fields.model_dump(mode="json", exclude_unset=True) if expected_actor_fields else None,
+            [image.model_dump(mode="json") for image in expected_profile_images]
+            if expected_profile_images is not None else None,
+        ]
+        # 旧客户端没有提交标识，同一人同内容按重试处理。新决定由客户端显式换号。
+        key = str(request_id) if request_id else "publish:" + uuid5(
+            NAMESPACE_URL, json.dumps([request_initiator(db), inputs], sort_keys=True)).hex
+        receipt, replay = await claim_person_request(db, key, "publish-actor", *inputs)
+        # 从永久凭据推导原副本编号，删除后也不能把旧请求指向后来的副本。
+        target_id = uuid5(NAMESPACE_URL, "publish-actor:" + receipt.fingerprint).hex
+        if replay and source.library_copy_id != target_id:
+            raise HTTPException(409, "原入库副本已不可用，请重新核对")
+        if not replay and source.library_copy_id:
+            raise HTTPException(409, "已有入库副本，请刷新查看")
     if source.library_copy_id:
         return await get_entity(db, entity_type=entity_type, entity_id=source.library_copy_id)
-    if entity_type == "actor" and expected_actor_fields is None and expected_profile_images is None:
+    if entity_type == "actor" and not reviewed:
         raise HTTPException(422, "请先核对演员入库资料")
     copy_name = (name if name is not None else source.name).strip()
     if not copy_name:
@@ -58,9 +82,9 @@ async def publish_to_library(
         images = check_reviewed_images(images, expected_profile_images, partial=True)
     if not images and not fields:
         raise HTTPException(422, "入库前需要至少一张有效图片")
-    target = spec.model(id=uuid4().hex, name=copy_name, project_id=None,
+    target = spec.model(id=target_id or uuid4().hex, name=copy_name, project_id=None,
                                origin="project", source_kind=entity_type, source_id=source.id,
-                               details_editable=expected_actor_fields is not None or expected_profile_images is not None, **fields)
+                               details_editable=reviewed, **fields)
     db.add(target)
     await flush_resource(db)
     async with AsyncExitStack() as cleanup:

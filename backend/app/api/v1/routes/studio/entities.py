@@ -115,6 +115,7 @@ async def create_image_source_entity(
 class LibraryCopyRequest(BaseModel):
     """独立入库时可指定副本名称，演员预览后提交已核对的档案照。"""
 
+    request_id: UUID | None = Field(None, description="演员入库重试沿用同一标识，删除后主动重新入库需换新标识。")
     expected_actor_fields: ActorCopyFields | None = Field(
         None, description="提交项目演员已选外貌、标签和自身风格的保存原值。"
     )
@@ -152,7 +153,7 @@ async def publish_entity_to_library(
 ) -> ApiResponse[dict[str, Any]]:
     from app.services.studio.library_copies import publish_to_library
     payload = await publish_to_library(
-        db, entity_type=entity_type, entity_id=entity_id, name=body.name,
+        db, entity_type=entity_type, entity_id=entity_id, name=body.name, request_id=body.request_id,
         expected_profile_images=body.expected_profile_images, expected_actor_fields=body.expected_actor_fields,
     )
     return created_response(payload)
