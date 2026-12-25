@@ -21,3 +21,4 @@
 - 空槽、混合大小写带文件 POST、旧成员填图、主图、视角默认、改角度、删除、演员图及工装补选均 409。两个独立客户端同时提交同一工装补选，双方 409，再次重放 409。未断言锁内执行顺序。受控主体撤去项目权限，补选和加图均 403，恢复后公开资料不变。未用真实账号。
 - 仅核对 35 范围，组合建角及图片来源见 36，任务交错见 37。38 仍需同版核对。旧测试中 `front/tests` 的 chooseProfile、publishAfterSelection、productionJourney、characterPortraits、lookProfile 仍依赖已停用的操作。`backend/tests/test_chapter_canvas_mysql.py::test_candidate_edits_follow_window_revision_and_extraction` 在 1360、1416、1569 附近用旧角色图片写入准备资料。以上仅定位，交 38 处理，不计通过。
 - 合并后前端 typecheck、Pylint 10/10 通过。后端 test_image_source_assets_api、test_project_resource_ownership_api、test_asset_access_api、directing/test_object_asset_selection 共 56 通过，1 项并发上传因未指定 MySQL 跳过。在独立库迁移到 head 后重跑该项 1 通过。
+- 合入 19（b9ef6511d）后于 2ca3fd538 重验。保留双方英文提示，合并应用重新导出 OpenAPI 并生成客户端，相对 19 仅三条预期路径变化。独立 MySQL 迁移至 3ea8191c814b，以上后端 57 项全过，Pylint 10/10、typecheck 通过。票 35 浏览器重验通过。票 19 roleCover.mysql.mjs 仅调整运行端口及临时目录到票 35，串行另库复验常用造型、人选不同、演员主图和其他造型回退，并发 200/409。两组受控模型和媒体均零调用。
