@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom'
 import { useStoryNavigation } from './useStoryNavigation'
 import { StoryRemoval } from './StoryRemoval'
 import { StoryQueue } from './StoryQueue'
+import { ProjectOutline } from './ProjectOutline'
 import { StoryUndo } from './StoryUndo'
 import { StoryLookup, StoryMerge } from './StoryMerge'
 import { StoryEvidence } from './StoryEvidence'
@@ -182,6 +183,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
   return <>
     <ProjectContentToolbar>
       <h1 className="app-page-title">{t('故事资料')}</h1>
+      {results && !denied && <ProjectOutline projectId={projectId} />}
       <SavedSource projectId={projectId} />
       <StoryQueue projectId={projectId} definitions={definitions} choose={choose} results={results} denied={deny}
         review={review} refresh={() => refreshReviews(n => n + 1)} />
