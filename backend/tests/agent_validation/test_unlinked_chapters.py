@@ -1,0 +1,80 @@
+"""无大纲、无项目身份的章内事实仅作跨章候选。"""
+import json
+import os
+from uuid import uuid4
+
+from tests.isolated_mysql import TARGET_ENV
+from tests.simplification_baseline import workload
+from .controlled import CHAPTER
+from .test_admission import execute
+from .test_identity_clues import lookup
+from .test_mysql_budget import measured
+
+
+def test_unlinked_chapters():
+    replies = []
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, mysql=bool(os.getenv(TARGET_ENV)),
+                  provider_handler=measured) as (client, _, receipts, launch):
+        worker = launch()
+        base = CHAPTER.rsplit('/', 1)[0]
+
+        def read(url):
+            return client.get(url).raise_for_status().json()['data']
+
+        def prepare(url, action, target):
+            line = f'林渡{action}{target}。'
+            client.patch(url, json=dict(raw_text=line + '门外有暗号。', title='同题',
+                                        expected_basis_version=read(url)['basis_version'])).raise_for_status()
+            followup = {}
+
+            def analyze(scope, **answer):
+                replies.append((json.dumps(answer), 'stop'))
+                accepted = client.post(url + '/analysis/tasks', json=dict(
+                    request_id=str(uuid4()), scope=scope, basis_version=read(url)['basis_version'], **followup))
+                task = execute(client, worker, accepted)
+                assert task['status'] == 'succeeded', task
+                followup.update(followup=dict(task_id=task['task_id'], intent='reanalyze_with_new_budget'))
+                return task['result']
+
+            analyze('classification', classifications=[dict(excerpt=s, category='剧情正文') for s in (line, '门外有暗号。')])
+            roster = analyze('identity_reading', identities=[
+                dict(unit=1, name=s, excerpt=s, reason='直接出现', attributes=dict(kind='person'))
+                for s in ('林渡', target)])['identity_reading']['identities']
+            people = {item['name']: item['id'] for item in roster}
+            analyze('story_facts', events=[dict(start=0, excerpt=line, action=action, nature='实际发生',
+                    layer='现实', story_time='待定', audience='可见', participants=[
+                        dict(start=0, excerpt='林渡', identity_id=people['林渡'], role='主体'),
+                        dict(start=4, excerpt=target, identity_id=people[target], role='客体')])])
+            client.patch(url, json=dict(condensed_text='另存', expected_basis_version=read(url)['basis_version'])).raise_for_status()
+            return read(url + '/history')
+
+        first = prepare(CHAPTER, '看向', '周宁')
+        other = base + '/other'
+        client.post(base, json=dict(id='other', project_id='project', index=2, title='同题', raw_text='')).raise_for_status()
+        second = prepare(other, '望向', '阿旧')
+        query = dict(name='林渡', project=True, chapter_indices=[1, 2])
+        replies.extend([lookup(query, dict(query, chapter_indices=[2], event=1),
+                               dict(query, chapter_indices=[3]), dict(query, name='大门'),
+                               dict(query, page_size=1), dict(query, full_text=True),
+                               dict(query, event=1), dict(query, name='看向')),
+                        (json.dumps(dict(identities=[dict(unit=1, name='林渡', excerpt='林渡', reason='直接出现',
+                                                         attributes=dict(kind='person'))])), 'stop')])
+        task = execute(client, worker, client.post(base + '/drafts/analysis/tasks', json=dict(
+            project_id='project', raw_text='林渡看向大门。', draft_id=str(uuid4()),
+            scope='identity_reading', request_id=str(uuid4()))))
+        assert task['status'] == 'succeeded', task
+        initial, feedback = [r['request'] for r in receipts[-2:]]
+        assert '阿旧' not in json.dumps(initial, ensure_ascii=False)
+        assert '暗号' not in json.dumps(feedback, ensure_ascii=False)
+        found, source, empty, missing, more, limited, invalid, by_action = json.loads(feedback['messages'][-1]['content'])['results']
+        assert [(row['chapter_index'], row['event'], row['action']) for row in found['project']['items']] == [
+            (1, 1, '看向'), (2, 1, '望向')]
+        assert source['project']['source']['sources'] == [dict(start=0, excerpt='林渡望向阿旧。')]
+        assert empty['project']['status'] == '资料未建立'
+        assert missing['project']['status'] == '范围内无匹配'
+        assert more['project']['status'] == '仍有剩余'
+        assert more['project']['items'] == found['project']['items'][:1]
+        assert limited['project'] == dict(status='读取受限', reason='超出正式出处的正文需另获授权')
+        assert invalid['project'] == dict(status='查询失败')
+        assert by_action['project']['items'] == found['project']['items'][:1]
+        assert read(CHAPTER + '/history') == first and read(other + '/history') == second

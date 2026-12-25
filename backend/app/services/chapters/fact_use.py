@@ -1,10 +1,12 @@
 """只投影指定章节、版本和事件的用途依据，不传递分析回包。"""
+from contextvars import ContextVar
 from typing import Literal
 
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from app.models.studio_projects import ChapterHistory
+from app.models.studio_projects import Chapter, ChapterHistory
+from app.services.studio.project_access import allows_chapter
 from app.services.chapters.identity_clues import current_clues
 from app.services.chapters.legacy_facts import recover_facts
 from app.services.chapters.independent_relations import date_in_quote
@@ -145,20 +147,80 @@ def project_event(state, index, purpose, person=None):
     return result
 
 
-async def read_use(db, chapter, use, index, purpose, person):
-    """仅选最新正式记录，独立失效后不能回退旧版或借本章自动结果补齐。"""
-    revision = None
-    state, text = chapter.understanding, chapter.raw_text
-    if use == 'saved':
-        record = await db.scalar(select(ChapterHistory).where(
-            ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
-        if not record:
-            return FactUse(status='无匹配')
-        revision = record.id
-        state, text = record.content.get('understanding'), record.content['raw_text']
+_path = ContextVar('chapter_source_path', default=())
+
+
+async def _current_state(db, chapter, state, text):
     recovered, _ = recover_facts(state, text, [])
     state = recovered or {}
     checks = (state.get('identity_reading') or {}).get('project_checks', [])
-    if checks and not await current_clues(db, chapter.project_id, checks):
+    if not checks:
+        return state
+    # 章间相互引用或过深的引用链不能自行证明有效。
+    path = _path.get()
+    if chapter.id in path or len(path) >= 5:
+        return None
+    token = _path.set((*path, chapter.id))
+    try:
+        return state if await current_clues(db, chapter.project_id, checks) else None
+    finally:
+        _path.reset(token)
+
+
+async def _saved(db, chapter, lock=False):
+    stmt = select(ChapterHistory).where(
+        ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1)
+    record = await db.scalar(stmt.with_for_update() if lock else stmt)
+    if not record:
+        return None, {}
+    state = await _current_state(db, chapter, record.content.get('understanding'), record.content['raw_text'])
+    return record.id, state
+
+
+async def read_use(db, chapter, use, index, purpose, person):
+    """仅选最新正式记录，独立失效后不能回退旧版或借本章自动结果补齐。"""
+    revision = None
+    if use == 'saved':
+        revision, state = await _saved(db, chapter)
+    else:
+        state = await _current_state(db, chapter, chapter.understanding, chapter.raw_text)
+    if state is None:
         return FactUse(status='失效')
     return project_event(state, index, purpose, person).model_copy(update={'revision': revision})
+
+
+async def search_saved(db, project_id, query, *, lock=False):
+    """限定章序及本章可读原词，只给候选位置。直达时也须匹配同一线索。"""
+    if query.full_text:
+        return dict(status='读取受限', reason='超出正式出处的正文需另获授权')
+    if (not query.chapter_indices or query.source_id or query.summary_index or query.summary_line or query.cursor
+            or (query.event and len(query.chapter_indices) != 1)):
+        return dict(status='查询失败')
+    stmt = select(Chapter).where(
+        Chapter.project_id == project_id, Chapter.index.in_(query.chapter_indices)).order_by(Chapter.index)
+    chapters = (await db.scalars(stmt.with_for_update() if lock else stmt)).all()
+    items = []
+    available = False
+    for chapter in chapters:
+        if chapter.project_id != project_id or not await allows_chapter(db, chapter, "read"):
+            return dict(status='读取受限')
+        revision, state = await _saved(db, chapter, lock)
+        if state is None:
+            continue
+        for index in range(len(state.get('events', []))):
+            fact = project_event(state, index, 'action')
+            if fact.status != '可用':
+                continue
+            available = True
+            if query.event and index + 1 != query.event:
+                continue
+            if query.name not in fact.sources[0].excerpt and not any(query.name in p.name for p in fact.participants):
+                continue
+            row = dict(chapter_id=chapter.id, chapter_index=chapter.index, event=index + 1,
+                       revision=revision, action=fact.action)
+            if query.event:
+                return dict(status='完整', **row, source=fact.model_dump(exclude_none=True))
+            if len(items) == (query.page_size or 10):
+                return dict(status='仍有剩余', items=items)
+            items.append(row)
+    return dict(status='完整' if items else '范围内无匹配' if available else '资料未建立', items=items)

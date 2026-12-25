@@ -1,6 +1,7 @@
 """章内优先的辨识查证。项目只读，同名命中始终是候选。"""
 import asyncio
 from hashlib import sha256
+from typing import Annotated
 import json
 
 from fastapi import HTTPException
@@ -28,6 +29,10 @@ class Question(BaseModel):
     project: bool = False
     offset: int = Field(0, ge=0)
     source_id: str | None = Field(None, min_length=1, max_length=64)
+    chapter_indices: list[Annotated[int, Field(ge=1, le=2147483647)]] | None = Field(None, min_length=1, max_length=5)
+    event: int | None = Field(None, ge=1)
+    page_size: int | None = Field(None, ge=1, le=10)
+    full_text: bool = False
     summary_index: int | None = Field(None, ge=1, le=2147483647)
     summary_line: int | None = Field(None, ge=1)
     cursor: str | None = Field(None, max_length=80)
@@ -91,10 +96,18 @@ async def project_matches(budget, project_id, query):
 
 async def lookup_project(db, project_id, query, *, lock=False):
     """查证和采用共用同一资料投影，采用时在写事务中重读。"""
+    if query.chapter_indices or query.event or query.page_size or query.full_text:
+        from app.services.chapters.fact_use import search_saved
+        return await search_saved(db, project_id, query, lock=lock)
     if (query.summary_index and (query.source_id or query.cursor)) or (query.summary_line and not query.summary_index):
         return dict(status='查询失败')
     if query.summary_index:
         return await summary_clue(db, project_id, query, lock=lock)
+    return await graph_clue(db, project_id, query, lock=lock)
+
+
+async def graph_clue(db, project_id, query, *, lock=False):
+    """投影按原词检索到的项目设定及其对应依据。"""
     graph = ProjectStoryGraph(db, project_id)
     if lock:
         await graph.project(lock=True)
@@ -241,7 +254,9 @@ class IdentityClues:
             check = dict(query=question.model_dump(exclude_defaults=True), digest=fingerprint(matches))
             if check not in self.checks:
                 self.checks.append(check)
-        if matches.get('source') and matches in self.visible:
+        if question.chapter_indices:
+            result['project'] = matches
+        elif matches.get('source') and matches in self.visible:
             result['project'] = dict(status='已提供', reference=question.source_id)
         elif matches.get('summary') and matches in self.visible:
             result['project'] = dict(status='已提供', index=matches['index'], line=matches['line'])
@@ -256,7 +271,7 @@ class IdentityClues:
         """仅允许查证，不接受项目标识或修改范围。"""
         @tool(args_schema=Batch)
         def identity_clues(queries: list[Question]) -> dict:
-            """先查章内原词 name 的位置和候选。必要时 project=true 查候选条件及反证，cursor 续查，source_id 查所列出处，summary_index 查指定章摘要，summary_line 按 next_line 补取。未查到不撤销依据，项目候选不自动关联。"""
+            """先查章内原词 name 的位置和候选。必要时 project=true 查候选条件及反证，cursor 续查，source_id 查所列出处，summary_index 查指定章摘要，summary_line 按 next_line 补取。chapter_indices 指定最多五章查正式事件，page_size 限制候选数，单章加 event 直达原句，序号从 1 开始。未查到不撤销依据，项目候选不自动关联。"""
             return self.llm.identity_clues(queries, self._lookup)
 
         identity_clues.handle_validation_error = lambda _: json.dumps(dict(status="查询失败"), ensure_ascii=False)
