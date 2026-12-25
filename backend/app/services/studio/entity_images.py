@@ -89,6 +89,8 @@ async def create_entity_image(
 
     await require_asset_scope(db, parent.project_id, "update")
     parsed = _parse_image_body(spec.image_create_model, body).model_dump()
+    if entity_type_norm == "actor" and not parsed.get("file_id") and (parsed["is_primary"] or parsed["is_view_default"]):
+        raise HTTPException(422, "请选择已有档案照")
     if parsed.get("view_angle") == "UNKNOWN" and parsed.get("is_view_default"):
         raise HTTPException(422, "角度未定的档案照不能设为视角默认图")
     if parsed.get("file_id") is not None:
@@ -131,9 +133,14 @@ async def update_entity_image(
         raise HTTPException(422, "空图片不能设为视角默认图")
     if body.get("is_view_default") and obj.view_angle == "UNKNOWN":
         raise HTTPException(422, "角度未定的档案照不能设为视角默认图")
-    if body.get("is_view_default"):
+    if entity_type_norm != "actor" and body.get("is_view_default"):
         await require_available_file(db, file_id=body.get("file_id", obj.file_id), expected_type="image")
     update_data = _parse_image_body(spec.image_update_model, body).model_dump(exclude_unset=True)
+    if entity_type_norm == "actor" and (update_data.get("is_primary") or update_data.get("is_view_default")):
+        if not update_data.get("file_id", obj.file_id):
+            raise HTTPException(422, "请选择已有档案照")
+        if "file_id" not in update_data:
+            await _checked_file_id(db, entity_type_norm, parent.project_id, obj.file_id)
     if update_data.get("file_id") is not None:
         update_data["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, update_data["file_id"])
     if obj.file_id and "file_id" in update_data and update_data["file_id"] != obj.file_id:
