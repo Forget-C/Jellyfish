@@ -162,12 +162,14 @@ class ControlledModel:
             if control.get('organization_sources') and 'script_text' in json.loads(messages[1].content):
                 return AIMessage(content=self._respond(messages, **options).content)
             control.setdefault('analysis_calls', []).append(messages[1].content)
+            # 大纲与批次联验时，只对明确选中的两章使用批次样本，原章仍走完整的来源检查。
+            batch_chapters = json.loads(os.getenv('CANVAS_BROWSER_BATCH_CHAPTERS') or '{}')
             if os.getenv('CANVAS_BROWSER_BATCH_REVIEW') and control.get('report_mode') in ('fail-correction', 'pass-correction'):
                 payload = json.loads(messages[1].content)
                 issue = dict(left=1, right=2, unit=1, excerpt='工程师林渡和律师付宁', reason='是否另有其人')
-                if payload.get('review_questions') and '见面' in messages[1].content:
-                    reply = json.loads(os.environ['CANVAS_BROWSER_ANALYSIS'])
-                    reply['identities'][0]['reason'] = '见面章初判'
+                if payload.get('review_questions') and ('散场' if batch_chapters else '见面') in messages[1].content:
+                    reply = json.loads(batch_chapters.get('analysis') or os.environ['CANVAS_BROWSER_ANALYSIS'])
+                    reply['identities'][0]['reason'] = '同名章初判' if batch_chapters else '见面章初判'
                     reply['recheck'] = [issue, dict(issue, right=4, excerpt='校长陈明',
                                                     reason='称谓取舍留给作者', creator_choice=True)]
                     return AIMessage(content=json.dumps(reply), response_metadata={'finish_reason': 'stop'})
@@ -202,7 +204,7 @@ class ControlledModel:
                         ]})
                     ], response_metadata={'finish_reason': 'tool_calls'})
                 control.setdefault('batch_tools', []).append(tools)
-                reply = json.loads(os.environ['CANVAS_BROWSER_ANALYSIS'])
+                reply = json.loads(batch_chapters.get('analysis') or os.environ['CANVAS_BROWSER_ANALYSIS'])
                 if '大家叫他林工' in messages[1].content:
                     reply['identities'][0]['aliases'] = [dict(excerpt='林工', unit=1)]
                 reply['identities'][0]['reason'] = '同名章新判断' if '散场' in messages[1].content else '见面章新判断'
@@ -240,6 +242,9 @@ class ControlledModel:
                     if not sources or any(not expected.startswith(row['excerpt'], row['start']) for row in sources):
                         raise ValueError('Unexpected outline sources')
                 elif [row['text'] for row in payload.get('units', [])] != list(filter(None, expected.splitlines())):
+                    units = payload.get('units', [])
+                    if batch_chapters and len(units) == 1 and units[0]['text'] in batch_chapters['texts']:
+                        return AIMessage(content=batch_chapters['analysis'], response_metadata={'finish_reason': 'stop'})
                     raise ValueError('Unexpected chapter units')
             if queries := revised.get('IDENTITY_CLUES'):
                 if len(messages) == 2:
