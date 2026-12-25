@@ -198,3 +198,4 @@ async def test_multiple_dynamic_views_keep_one_story_object_and_missing_view_blo
         slot.is_view_default = False
     missing = (await runtime.client.get(runtime.url + '/cards/image/compile')).json()['data']
     assert not missing['can_run']
+    assert any('重新选择' in item['message'] for item in missing['diagnostics']), missing['diagnostics']

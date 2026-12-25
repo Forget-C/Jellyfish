@@ -15,7 +15,7 @@ from app.core.db import Base
 from app.dependencies import get_db
 from app.main import app
 from tests.isolated_mysql import TARGET_ENV, isolated_mysql_url, require_separate_mysql_database
-from tests.test_file_access_api import Members, create_project, upload
+from tests.test_file_access_api import Members, create_project, portrait_bytes, upload
 
 pytestmark = pytest.mark.asyncio
 
@@ -37,8 +37,15 @@ async def assets(monkeypatch):
         async with sessions() as session:
             yield session
 
-    async def store(**kwargs):
-        pass
+    files = {}
+
+    async def store(*, key, data, **kwargs):
+        files[key] = data if isinstance(data, bytes) else data.read()
+
+    async def download(*, key, max_bytes=None):
+        return files[key][:max_bytes]
+
+    monkeypatch.setattr(storage, "download_file", download)
 
     monkeypatch.setattr(storage, "upload_file", store)
     monkeypatch.setitem(app.dependency_overrides, get_db, database)
@@ -99,7 +106,7 @@ async def test_file_only_selection_cannot_turn_private_source_into_library_or_ot
     for key, project in ((src, source), (dst, target), (lib, None)):
         result = await client.post("entities/actor", json={"id": key, "project_id": project, "name": "同名"})
         assert result.status_code == 201, result.text
-    file_id = (await upload(client)).json()["data"]["id"]
+    file_id = (await upload(client, content=portrait_bytes())).json()["data"]["id"]
     attached = await client.post(path + src + "/images", json={"file_id": file_id})
     assert attached.status_code == 201, attached.text
     raw = {"file_id": file_id, "role": "identity"}
@@ -108,7 +115,7 @@ async def test_file_only_selection_cannot_turn_private_source_into_library_or_ot
     for ref in (raw, {**raw, "source_kind": "actor", "source_id": src, "source_image_id": attached.json()["data"]["id"]}):
         assert (await client.patch(path + dst, json={"references": [ref]})).status_code in (400, 403)
     assert (await client.get(path + dst)).json()["data"]["references"] == []
-    shared = (await upload(client)).json()["data"]["id"]
+    shared = (await upload(client, content=portrait_bytes())).json()["data"]["id"]
     image = await client.post(path + lib + "/images", json={"file_id": shared})
     assert image.status_code == 201
     members.user = "member"
