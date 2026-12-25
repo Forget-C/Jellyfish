@@ -23,4 +23,7 @@ export type BatchChapter = {
     revision: number;
     failure: string;
     retryable: boolean;
+    saved?: boolean;
+    draft_id?: (string | null);
+    basis_version?: (string | null);
 };

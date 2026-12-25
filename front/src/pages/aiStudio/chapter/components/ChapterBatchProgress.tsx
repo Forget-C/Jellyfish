@@ -4,6 +4,8 @@ import { useUiText } from '../../../../uiText'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { StudioChaptersService, type BatchChapter, type BatchUsage } from '../../../../services/generated'
 
+import { ChapterBatchReview } from './ChapterBatchReview'
+
 const states = { queued: '等待执行', running: '核对中', succeeded: '已完成', failed: '失败', cancelled: '已停止' }
 
 const stops: Record<string, string> = {
@@ -27,12 +29,30 @@ function Meter({ usage, title }: { usage: BatchUsage; title: string }) {
   </details>
 }
 
-export function ChapterBatchProgress({ projectId, readOnly }: { projectId: string; readOnly?: boolean }) {
+export function ChapterBatchProgress({ projectId, readOnly = false }: { projectId: string; readOnly?: boolean }) {
   const t = useUiText()
   const [rows, setRows] = useState<BatchChapter[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
+
+  async function publish(row: BatchChapter) {
+    if (readOnly || busy || !row.draft_id || !row.basis_version) return
+    const question = row.questions[0]
+    setBusy(true)
+    setActionError('')
+    try {
+      await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({
+        chapterId: question.chapter_id,
+        requestBody: { expected_basis_version: row.basis_version, request_id: row.task_id,
+          draft_analysis: { task_id: row.task_id, draft_id: row.draft_id } },
+      })
+    } catch (reason) {
+      setActionError(question.title + ' · ' + apiErrorMessage(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function retry(taskId: string) {
     setBusy(true)
@@ -100,7 +120,8 @@ export function ChapterBatchProgress({ projectId, readOnly }: { projectId: strin
   if (error) return <Alert type="error" message={error} />
   return [...new Set(rows.map(row => row.batch_id))].map(id => <section key={id}>
     <h3>{t('核对批次')} · {id.slice(0, 8)}</h3>
-    <p>{t('以下为本次核对成果，未保存章节或更新项目。')}</p>
+    <p>{t('分析完成不会自动保存章节或更新项目。')}</p>
+    <ChapterBatchReview rows={rows.filter(row => row.batch_id === id)} readOnly={readOnly} />
     {actionError && <Alert type="warning" message={actionError} />}
     {controls(rows.filter(row => row.batch_id === id))}
     <Meter title={t('整批用量')} usage={rows.find(row => row.batch_id === id)!.batch_usage} />
@@ -116,10 +137,14 @@ export function ChapterBatchProgress({ projectId, readOnly }: { projectId: strin
       {row.stop && <p>{t(stops[row.stop])} · {row.chapter_usage.used.requests || row.chapter_usage.pending.requests
         ? t('已进入执行') : t('尚未发出请求')}</p>}
       {row.questions.map(q => <p key={JSON.stringify([q.owner, q.target, q.question])}>
-        {q.name} · {q.question} · {t('项目依据')} · {q.current}
+        {q.name} · {q.question} · {t('原判断')} · {q.original} · <q>{q.excerpt}</q> · {t('项目依据')} · {q.current}
       </p>)}
       {row.findings.map((value, i) => <p key={i}>{t('章内结果')} · {value}</p>)}
       {!!row.unresolved.length && <p>{t('待核实')} · {row.unresolved.join('、')}</p>}
+      {row.saved ? <strong>{row.questions[0].title}{t('已正式保存')}</strong>
+        : row.draft_id && <Button disabled={readOnly || busy} onClick={() => void publish(row)}>
+          {t('正式保存')}{row.questions[0].title}
+        </Button>}
     </article>)}
   </section>)
 }

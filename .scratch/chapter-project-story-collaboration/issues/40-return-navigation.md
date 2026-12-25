@@ -20,3 +20,4 @@
 - --identity-outline，jellyfish_check_s04b40_63965b5081。683×384 组合身份与章序，对第三章工程师站在车间外的判断按 Enter，核对高亮原句，Escape 后身份、滚动和焦点恢复。原章经公开预览删除后同号、同名、同位置重建，旧条目拒绝并刷新，未跳到同名新稿。
 - --relations --large，jellyfish_check_s04b40_16da1ac3e0。章节故事理解与项目建议核对同一物主关系，390×844 模拟触控，经 G6 关系条目核对身份、原句及带 60 行灯光事件的完整正式原文，返回保留事实选择与未保存显示名。撤销章读取资格后不展示原句，返回的图谱细节和公开回执亦无受限引文。未测试物理触控设备。40 组布局另见 60。
 - 同步 39 前独立 MySQL 故事身份、依据与撤回回归 22 项通过。生成客户端并核对 TestClient 导出的 OpenAPI，相对 379614676 只扩展 ChapterCitation。类型检查、lint 存量基线、修改模块 Pylint 10.00。浏览器脚本单独 ESLint 留有 identityOutline 原 console 警告。
+- 同步 49 到 c1810f812 后，批次复用的建议面板也在章源不可用时清理并重读。重新生成并核对 OpenAPI，差异仍仅为 ChapterCitation。类型、lint 存量基线、修改模块 Pylint 通过，未重跑双入口。

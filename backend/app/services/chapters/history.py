@@ -344,9 +344,12 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
             or (not chapter and values['id'] != draft_id)):
         raise HTTPException(409, '草稿分析归属不符')
     if task.input_snapshot.get('chapter_batch'):
-        from app.services.chapters.batch_basis import require_batch_basis
-        await require_batch_basis(db, task, lock=True)
-    elif chapter and task.input_snapshot.get('last_restoration') != await last_restoration(db, chapter.id):
+        from app.services.chapters.batch_review import adopt
+        if not chapter or values.keys() - {'understanding'}:
+            raise HTTPException(409, '批次核对请单独保存')
+        values['understanding'] = await adopt(db, chapter, task)
+        return
+    if chapter and task.input_snapshot.get('last_restoration') != await last_restoration(db, chapter.id):
         raise HTTPException(409, '本章已恢复历史，请重新核对分析')
     inputs = task.input_snapshot['agent_input']
     reading = task.result.get('identity_reading') or {}
@@ -927,6 +930,13 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
     ).limit(1).with_for_update())
     if active:
         raise HTTPException(409, '请等待原文分析结束或取消生效后再保存')
+    if body.draft_analysis:
+        task = await db.get(Task, body.draft_analysis.task_id)
+        if task and task.project_id == obj.project_id and (task.input_snapshot or {}).get('chapter_batch'):
+            from app.services.chapters.batch_review import save_request
+            if (obj.understanding_unsaved or 'basis_version' not in task.input_snapshot['chapter_batch']
+                    or fingerprint(body) != fingerprint(save_request(task))):
+                raise HTTPException(409, '请按原批次单独保存本章')
     update = chapter_update_values(body)
     if task_id := update.pop('undo_fact_task_id', None):
         if update or not body.request_id:
