@@ -1,4 +1,5 @@
 import { ActorCopyPhotos, ActorCopyReview, useActorCopyReview } from './ActorCopyReview'
+import { ActorRelation } from './ActorRelation'
 import { ActorDerivation } from './ActorDerivation'
 import { personChanges, personDrafts, personDraftScope, type PersonDraft, type Fields } from './personDraft'
 import { readWorkDraft, removeWorkDraft, writeWorkDraft } from '../../../../store/workDraft'
@@ -51,7 +52,7 @@ function SavedReferenceImage({ fileId }: { fileId: string }) {
 }
 
 type GenerationState = { taskId?: string; status: string; error?: string; slotId?: number; candidate?: boolean; originalFile?: string }
-export type Resource = AssetFacts & { can_publish_actor?: boolean; can_derive_actor?: boolean; derived_from_name?: string; visual_style?: '现实' | '动漫' | null; style?: string | null; tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
+export type Resource = AssetFacts & { can_publish_actor?: boolean; can_derive_actor?: boolean; derived_from_id?: string; derived_from_name?: string; visual_style?: '现实' | '动漫' | null; style?: string | null; tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
 type Props = {
   forCasting?: boolean; drawer?: boolean; inline?: boolean; fullDetails?: boolean; renderToolbar?: (children: ReactNode) => ReactNode
   open: boolean; kind: ResourceKind; projectId?: string; assetId?: string; initialPage?: 'editor' | 'publish'
@@ -376,6 +377,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setCreatingRole(false)
     setActingRole(undefined)
     setManagedActor(undefined)
+    setRelation(undefined)
     setCastUnavailable(false)
     setDraftActor(kind === 'character' && !assetId ? seed?.actorId ?? null : null)
     normalGenerationConfig.current = {}
@@ -764,9 +766,18 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setPublishName(resource.name)
     setPage('publish')
   }
+  const [relation, setRelation] = useState<{ id: string; title: string }>()
+  const viewActor = (key: string, id: string, label: string) => ({
+    key, label, onClick: () => setRelation({ id, title: label }),
+  })
+  const importedActor = actorCopy && resource?.origin === 'library' && resource.source_kind === 'actor' && !!resource.source_id
   const actorActions = [
+    ...(resource?.library_copy_id ? [viewActor('copy', resource.library_copy_id, uiText('查看直接入库副本'))] : []),
+    ...(resource?.source_kind === 'actor' && resource.source_id && ['library', 'project'].includes(resource.origin ?? '')
+      ? [viewActor('source', resource.source_id, resource.origin === 'library' ? uiText('查看导入来源') : uiText('查看入库来源'))] : []),
+    ...(resource?.derived_from_id ? [viewActor('derived', resource.derived_from_id, uiText('查看衍生出处'))] : []),
     ...(!forCasting && resource?.can_derive_actor ? [{ key: 'derive', disabled: dirty, label: uiText('衍生演员'), onClick: () => setDeriving(true) }] : []),
-    ...(actorCopy && resource?.can_publish_actor && !resource.library_copy_id ? [{ key: 'publish', label: uiText('进入资产库'), onClick: enterLibrary }] : []),
+    ...(actorCopy && resource?.can_publish_actor && !resource.library_copy_id ? [{ key: 'publish', label: importedActor ? uiText('另建库演员') : uiText('进入资产库'), onClick: enterLibrary }] : []),
   ]
   const publish = async () => {
     if (!resource?.project_id || busy || (dirty && !actorCopy)) return
@@ -1159,7 +1170,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         </Dropdown>}
         {resource?.project_id && (resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button> : actorCopy ? null
           : <Button disabled={dirty || controlsBusy} onClick={enterLibrary}>{uiText("进入资产库")}</Button>)}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
-        <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || (actorCopy ? !review.valid : !images.some(image => image.file_id))} onClick={() => void publish()}>{uiText("确认入库")}</Button>
+        <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || (actorCopy ? !review.valid : !images.some(image => image.file_id))} onClick={() => void publish()}>{importedActor ? uiText('确认另建库演员') : uiText('确认入库')}</Button>
       </> : (page === 'adopt' ? <>
         {!isDrawer && <Button onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
         <Button loading={busy} onClick={() => void (!assetId ? saveAndClose() : save())}>{resource ? uiText("保存不采用") : uiText("仅创建不采用")}</Button>
@@ -1200,6 +1211,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       {fullDetail && page !== 'publish' ? detailBody : page === 'publish' ? <div className="resource-editor-fields"><h3>{uiText("进入资产库 · 独立副本")}</h3>
         <label>{uiText("副本名称")}<Input aria-label={uiText("副本名称")} maxLength={255} value={publishName} onChange={event => setPublishName(event.target.value)} /></label>
         {actorCopy ? <>
+          {importedActor && <Alert type="info" message={uiText('另建后独立维护，不会修改原库演员。如需修正原档，请返回并查看导入来源。')} />}
           <p>{uiText("从项目演员 {{name}} 复制所选资料到资产库，原档保留，双方独立维护。", { name: resource?.name })}</p>
           {dirty && <Alert type="info" message={uiText('仅复制已保存内容，未保存的修改仍留在编辑器。')}
             description={Object.keys(pending().changes).map(key => uiText(ASSET_FIELDS.actor.find(field => field.key === key)?.label ??
@@ -1254,6 +1266,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       key={assetId} characterId={assetId}
       projectId={resource?.project_id ?? undefined} characterName={resource?.name} views={views}
       selectionDisabled={dirty || controlsBusy} open={looksOpen} onClose={() => setLooksOpen(false)} onState={setLookState} saveRef={saveLook} />}
+    {open && relation && resource?.id === assetId && <ActorRelation key={relation.id} {...relation} onClose={() => setRelation(undefined)} />}
     {open && deriving && resource && resource.id === assetId && <ActorDerivation pictures={images} source={resource} onClose={() => setDeriving(false)} />}
     {open && managedActor && kind === 'character' && resource?.project_id && <ResourceEditorDrawer
       key={managedActor} open drawer forCasting kind="actor" projectId={resource.project_id} assetId={managedActor}

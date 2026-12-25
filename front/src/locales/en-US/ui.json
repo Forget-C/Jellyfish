@@ -1,4 +1,12 @@
 {
+  "另建库演员": "Create a separate library actor",
+  "确认另建库演员": "Confirm separate library actor",
+  "另建后独立维护，不会修改原库演员。如需修正原档，请返回并查看导入来源。": "The new actor is independent. The original library actor will stay unchanged. To correct the original, go back and view the import source.",
+  "查看直接入库副本": "View direct library copy",
+  "查看入库来源": "View source project actor",
+  "查看导入来源": "View import source",
+  "查看衍生出处": "View original actor",
+  "暂时无法查看该演员。": "This actor is currently unavailable.",
   "本项目已有以下直接导入的演员": "Actors already imported into this project",
   "查看已有演员": "View existing actor",
   "再次导入": "Import again",
