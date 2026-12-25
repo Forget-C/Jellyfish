@@ -36,6 +36,12 @@ export async function deliver({ device, url, api, studio, path, expected, limite
   const button = name => page.getByRole('button', { name, exact: true })
   const read = () => send(path)
   const count = async () => (await send(controls)).analysis_calls.length
+  const writes = []
+  page.on('request', request => {
+    if (request.method() !== 'GET' && request.url().includes('/api/')) {
+      writes.push([request.method(), new URL(request.url()).pathname])
+    }
+  })
   const original = await read()
   assert.deepEqual(original.understanding, expected.understanding)
   assert.deepEqual(original.structured_script.scenes.flatMap(scene => scene.items.map(item => item.text)).join(''), expected.raw_text)
@@ -44,6 +50,29 @@ export async function deliver({ device, url, api, studio, path, expected, limite
   await button(/车间 · 编辑章节/).click()
   await button('剧本').click()
   await checkPreparation(page, send, path)
+  const { id, structured_script: script } = await read()
+  const { links, events, relations, task_id } = script.conversion
+  const items = script.scenes.flatMap(scene => scene.items)
+  const targets = new Set(items.map(item => item.id))
+  assert.equal(targets.size, items.length)
+  for (const row of [...events, ...relations]) {
+    assert.ok(row.targets.length && row.targets.every(target => targets.has(target)))
+  }
+  let offset = 0
+  for (const item of items) {
+    const spans = links.filter(link => link.target === item.id && link.field === item.kind)
+    const end = offset + Array.from(item.text).length
+    assert.deepEqual(spans.map(link => [link.start, link.end, link.excerpt]), [[offset, end, item.text]])
+    offset = end
+  }
+  assert.equal(offset, Array.from(expected.raw_text).length)
+  assert.deepEqual(script.scenes, original.structured_script.scenes)
+  assert.deepEqual(script.conversion, original.structured_script.conversion)
+  console.log('正式场次', JSON.stringify({ id, task_id, identity: script.identity_basis.status,
+    scenes: script.scenes.map(scene => ({
+      id: scene.id, participants: scene.participants.map(p => [p.id, p.identity_id, p.name]),
+      items: scene.items.map(item => [item.id, item.text, item.participant_ids, item.participation]),
+    })), events: events.map(row => row.targets), relations: relations.map(row => row.targets) }))
   assert.equal(await count(), before)
 
   const project = studio + '/projects/canvas-project'
@@ -108,5 +137,9 @@ export async function deliver({ device, url, api, studio, path, expected, limite
   }
   await run(false)
   await run(true)
+  const chapter = new URL(path).pathname
+  const expectedWrites = original.structured_script.identity_basis.status === 'pending' ? [['PATCH', chapter]] : []
+  // 正常、拒绝、恢复三次都只允许提交本章大纲任务，准备页不自动创建拍摄或媒体任务。
+  assert.deepEqual(writes, [...expectedWrites, ...Array(3).fill(['POST', chapter + '/analysis/tasks'])])
   await page.close()
 }

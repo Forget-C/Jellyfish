@@ -98,7 +98,8 @@ try {
   await reader.getByRole('button', { name: '剧本', exact: true }).click()
   assert.equal(await reader.getByRole('textbox', { name: '动作', exact: true }).inputValue(), '林渡打开伞。')
   await reader.getByText('人工创作', { exact: true }).waitFor()
-  await reader.getByRole('dialog').getByText(setting, { exact: true }).waitFor()
+  const adoptedBasis = reader.locator('details').filter({ has: reader.getByText('正式剧本采用的原文或设定', { exact: true }) })
+  await adoptedBasis.getByText(setting, { exact: true }).waitFor()
   const path = studio + '/chapters/' + id
   const read = storyboardRequests(reader).send
   const current = await read(path)
