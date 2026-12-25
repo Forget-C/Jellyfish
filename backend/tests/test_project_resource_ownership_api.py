@@ -39,7 +39,8 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
         await connection.run_sync(Base.metadata.create_all)
     policy = get_permission_policy()
     monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: policy)
-    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=policy).session
+    identities = SingleUserIdentityProvider()
+    sessions = TenantAccess(await identities.current(), engine, policy=policy, identity_provider=identities).session
     async with sessions() as session:
         session.add(Provider(id="test-provider", provider_key='openai', name="OpenAI", base_url="https://example.test/v1", api_key="test-key"))
         await session.flush()

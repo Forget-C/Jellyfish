@@ -6,7 +6,7 @@ import json
 
 from fastapi import HTTPException
 
-from app.services.studio.asset_access import require_asset_scope
+from app.services.studio.asset_access import require_asset_scope, verify_actor_member
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -95,7 +95,8 @@ async def publish_to_library(
                                   cleanup=cleanup if entity_type == "actor" else None)
         except StorageFailure as exc:
             raise HTTPException(503, "图片复制中断，请核对原图后重试入库") from exc
-        # 复制期间可能失去项目操作资格，最后再回写原对象。
+        if entity_type == "actor":
+            await verify_actor_member(db)
         await require_asset_scope(db, source.project_id, "update")
         await require_asset_scope(db, None, "create")
         source.library_copy_id = target.id
@@ -146,6 +147,7 @@ async def update_actor_library_copy(db: AsyncSession, entity_id: str, body: Acto
                 await _append_photos(db, source, target, body, cleanup)
             elif body.display_choices:
                 await _update_display_choices(db, target, body.display_choices)
+            await verify_actor_member(db)
             await require_asset_scope(db, project.project_id, "update")
             await require_asset_scope(db, None, library_action)
             for key, value in changes.items():

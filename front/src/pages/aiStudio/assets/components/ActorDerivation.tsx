@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { Alert, Button, Input, Select, message } from 'antd'
-import { StudioEntitiesService, type ActorDerive } from '../../../../services/generated'
+import { ApiError, StudioEntitiesService, type ActorDerive } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { ProjectVisualStyleAndStyleFields } from '../../project/ProjectVisualStyleAndStyleFields'
@@ -12,7 +12,7 @@ import type { ResourcePicture } from '../resourceImages'
 import type { Resource } from './ResourceEditorDrawer'
 
 /** 只预填已生效的档案字段。抽屉内的更改不进入原演员的草稿。 */
-export function ActorDerivation({ source, pictures, onCreated, onClose }: { onCreated?: (actor: { id: string; name: string }) => void; source: Resource; pictures: ResourcePicture[]; onClose: () => void }) {
+export function ActorDerivation({ source, pictures, onCreated, onClose, onDenied }: { onDenied?: () => void; onCreated?: (actor: { id: string; name: string }) => void; source: Resource; pictures: ResourcePicture[]; onClose: () => void }) {
   const t = useUiText()
   const id = useId()
   const { options } = useProjectStyleOptions()
@@ -49,6 +49,12 @@ export function ActorDerivation({ source, pictures, onCreated, onClose }: { onCr
       onClose()
     } catch (cause) {
       const reason = apiErrorMessage(cause)
+      if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
+        void message.error(reason)
+        if (onDenied) onDenied()
+        else onClose()
+        return
+      }
       const fresh = await review.refresh(source.id, reason).catch(() => undefined)
       if (fresh) {
         const next = pickAssetFacts('actor', fresh)

@@ -2,9 +2,20 @@
 
 from fastapi import HTTPException
 
+from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.core.permissions import Action
 from app.core.tenant_access import TenantAsyncSession
 from app.services.studio.project_access import require_project
+
+
+async def verify_actor_member(db: TenantAsyncSession) -> None:
+    """演员复用等候文件或行锁后，按最初的用户和租户重核成员身份及库管理资格。"""
+    try:
+        await db.access.verify_member()
+    except IdentityUnavailable as exc:
+        raise HTTPException(503, "暂时无法核实身份") from exc
+    except (InvalidMembership, MissingIdentity, UnknownUser) as exc:
+        raise HTTPException(403, "当前成员资格无效") from exc
 
 
 async def require_asset_scope(db: TenantAsyncSession, project_id: str | None, action: Action) -> None:

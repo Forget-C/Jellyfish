@@ -859,6 +859,11 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       setResource(next); savedResource.current = next; setPage('editor'); await onSaved?.(next)
     } catch (cause) {
       const reason = apiErrorMessage(cause)
+      if (actorCopy && cause instanceof ApiError && [401, 403].includes(cause.status)) {
+        void message.error(reason)
+        setLoadRetry(value => value + 1)
+        return
+      }
       if (actorCopy) await review.refresh(resource.id, reason).catch(() => undefined)
       setError(reason)
     } finally { setBusy(false) }
@@ -1342,7 +1347,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       projectId={resource?.project_id ?? undefined} characterName={resource?.name} views={views}
       selectionDisabled={dirty || controlsBusy} open={looksOpen} onClose={() => setLooksOpen(false)} onState={setLookState} saveRef={saveLook} />}
     {open && relation && resource?.id === assetId && <ActorRelation key={relation.id} {...relation} onClose={() => setRelation(undefined)} />}
-    {open && deriving && resource && resource.id === assetId && <ActorDerivation pictures={images} source={resource} onClose={() => setDeriving(false)} />}
+    {open && deriving && resource && resource.id === assetId && <ActorDerivation onDenied={() => setLoadRetry(value => value + 1)} pictures={images} source={resource} onClose={() => setDeriving(false)} />}
     {open && managedActor && kind === 'character' && resource?.project_id && <ResourceEditorDrawer
       key={managedActor} open drawer forCasting kind="actor" projectId={resource.project_id} assetId={managedActor}
       onMainImageSaved={() => recordSave(uiText('演员档案照'))}

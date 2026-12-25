@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from app.services.studio.person_receipts import claim_person_request
 
-from app.services.studio.asset_access import require_asset_scope
+from app.services.studio.asset_access import require_asset_scope, verify_actor_member
 from app.services.studio.project_access import require_project
 from sqlalchemy import case, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -316,6 +316,9 @@ async def create_entity(
         await adopt_reference_main(db, entity_type=entity_type_norm, entity_id=obj.id, reference=adopt_reference)
         return await get_entity(db, entity_type=entity_type_norm, entity_id=obj.id)
 
+    if derived_from is not None:
+        await verify_actor_member(db)
+        await require_asset_scope(db, link_project_id, "create")
     if entity_type_norm == "actor" and (obj.project_id or derived_from is not None):
         return await get_entity(db, entity_type=entity_type_norm, entity_id=obj.id)
     if entity_type_norm in {"actor", "character"}:

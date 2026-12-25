@@ -12,7 +12,7 @@ from app.schemas.studio.profile_images import ReviewedProfileImage
 from app.schemas.studio.asset_fields import ActorFields
 from app.schemas.studio.cast import ActorCopyFields
 from app.models.studio import FileItem, FileUsage
-from app.services.studio.asset_access import require_asset_scope
+from app.services.studio.asset_access import require_asset_scope, verify_actor_member
 from app.services.studio.file_scope import project_private_file_ids
 from app.services.studio.entity_images import checked_asset_file_id, require_image_writable
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type, LINK_MODEL_BY_ENTITY
@@ -254,7 +254,8 @@ async def create_image_source(db, *, entity_type, request):
             await upsert_project_link(db, model=model, asset_field=field, asset_id=target.id,
                                       project_id=request.project_id, chapter_id=None)
         if request.source_id:
-            # 复制和关联可能等待存储或行锁，提交前重新核实写入资格。
+            if entity_type == "actor":
+                await verify_actor_member(db)
             await require_asset_scope(db, target.project_id, "create")
         await db.refresh(target)
         result = await get_entity(db, entity_type=entity_type, entity_id=target.id)

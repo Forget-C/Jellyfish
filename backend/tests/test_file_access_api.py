@@ -48,6 +48,13 @@ class Members(ProjectPermissionPolicy):
             membership=TenantMembership(tenant_id=self.tenant, is_tenant_admin=self.user == "owner"),
         )
 
+    async def resolve(self, *, tenant_id, user_id):
+        from app.core.identity import InvalidMembership
+        member = self.current()
+        if tenant_id != member.membership.tenant_id or user_id != member.user.user_id:
+            raise InvalidMembership
+        return member
+
     async def access_for(self, principal, project_id):
         if project_id in self.hidden:
             return ProjectAccess.NONE
@@ -79,7 +86,7 @@ async def api(monkeypatch):
     members.engine = engine
 
     async def database():
-        async with TenantAccess(members.current(), engine, policy=members).session() as db:
+        async with TenantAccess(members.current(), engine, policy=members, identity_provider=members).session() as db:
             yield db
             await db.commit()
 

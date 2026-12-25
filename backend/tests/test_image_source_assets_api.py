@@ -35,7 +35,8 @@ async def client_db(monkeypatch, image_storage):
         await connection.run_sync(Base.metadata.create_all)
     policy = get_permission_policy()
     monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: policy)
-    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=policy).session
+    identities = SingleUserIdentityProvider()
+    sessions = TenantAccess(await identities.current(), engine, policy=policy, identity_provider=identities).session
     from app.models.studio import Actor
     async with sessions() as db:
         db.add(Actor(id="converted", name="转化演员", origin="project", source_kind="character", source_id="role"))
