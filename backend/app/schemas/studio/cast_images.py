@@ -72,6 +72,16 @@ class ActorImageUpdate(BaseModel):
         return validate_display_overrides(value)
 
 
+class ActorImageChoice(BaseModel):
+    """设主图或视角默认图前，核对目标成员和本次涉及的旧选择。"""
+
+    model_config = ConfigDict(extra="forbid")
+    file_id: str
+    view_angle: ActorViewAngle
+    primary: int | None = Field(default=None, strict=True)
+    view_default: int | None = Field(default=None, strict=True)
+
+
 class AngleSelection(BaseModel):
     """用户操作时看到的原件和两个视角的默认成员。"""
 

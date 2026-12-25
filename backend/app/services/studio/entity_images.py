@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.utils import apply_order, paginate
 from app.models.studio import FileItem
-from app.schemas.studio.cast_images import ActorAngleCorrection
+from app.schemas.studio.cast_images import ActorAngleCorrection, ActorImageChoice
 from app.services.common import entity_not_found
 from app.services.studio.files import require_available_file
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type
@@ -103,6 +103,9 @@ async def create_entity_image(
         raise HTTPException(422, "角度未定的档案照不能设为视角默认图")
     if parsed.get("file_id") is not None:
         parsed["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, parsed["file_id"])
+    if entity_type_norm == "actor":
+        # 追加只补空缺，改选须单独提交预览时看到的原选择。
+        parsed.update(is_primary=False, is_view_default=False)
     obj = spec.image_model(**{spec.id_field: entity_id, **parsed})
     db.add(obj)
     await db.flush()
@@ -135,6 +138,26 @@ async def _correct_actor_angle(db, spec, parent, obj, body):
     await db.flush()
     await maintain_view_defaults(db, spec, parent.id, angles=angles)
     return spec.image_read_model.model_validate(obj).model_dump()
+
+
+async def _check_actor_choice(db, obj, body):
+    """演员锁内仅核对本次会覆盖的选择，不因无关角度或文字编辑失效。"""
+    expected = _parse_image_body(ActorImageChoice, body.get("expected_choice"))
+    model = type(obj)
+    if not obj.file_id or set(body) - {"is_primary", "is_view_default", "expected_choice"}:
+        raise HTTPException(422, "请选择已有档案照并单独提交选择")
+    if expected.file_id != obj.file_id or expected.view_angle != obj.view_angle:
+        raise HTTPException(409, "档案照已变化，请重新核对")
+    for field in ("primary", "view_default"):
+        if not body.get("is_" + field):
+            continue
+        if field not in expected.model_fields_set:
+            raise HTTPException(422, "请提供原选择")
+        query = select(model.id).where(model.actor_id == obj.actor_id, getattr(model, "is_" + field).is_(True))
+        if field == "view_default":
+            query = query.where(model.view_angle == obj.view_angle)
+        if await db.scalar(query) != getattr(expected, field):
+            raise HTTPException(409, "档案照选择已变化，请重新核对")
 
 
 async def update_entity_image(
@@ -170,11 +193,11 @@ async def update_entity_image(
     if entity_type_norm != "actor" and body.get("is_view_default"):
         await require_available_file(db, file_id=body.get("file_id", obj.file_id), expected_type="image")
     update_data = _parse_image_body(spec.image_update_model, body).model_dump(exclude_unset=True)
+    if entity_type_norm == "actor" and "is_primary" in update_data and body["is_primary"] is not True:
+        raise HTTPException(422, "请选择另一张图片作为主图")
     if entity_type_norm == "actor" and (update_data.get("is_primary") or update_data.get("is_view_default")):
-        if not update_data.get("file_id", obj.file_id):
-            raise HTTPException(422, "请选择已有档案照")
-        if "file_id" not in update_data:
-            await checked_asset_file_id(db, entity_type_norm, parent.project_id, obj.file_id)
+        await _check_actor_choice(db, obj, body)
+        await checked_asset_file_id(db, entity_type_norm, parent.project_id, obj.file_id)
     if update_data.get("file_id") is not None:
         update_data["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, update_data["file_id"])
     if obj.file_id and "file_id" in update_data and update_data["file_id"] != obj.file_id:

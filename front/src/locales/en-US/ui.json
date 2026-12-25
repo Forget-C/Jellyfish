@@ -5839,7 +5839,7 @@
   "设定创建": "Created from settings",
   "设置": "Settings",
   "设置为封面": "Set as cover",
-  "设置主图失败，原主图已保留，请重试": "Could not set primary image. The original primary image was retained.",
+  "设置主图失败，请重新读取图片后重试": "Could not set primary image. Reload the images and retry.",
   "设置失败，请重试": "Could not update settings. Try again.",
   "设置封面": "Set cover",
   "设置已保存": "Settings saved",
