@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { assignActor } from './lookConfirmations.mjs'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const impact = process.argv.includes('--impact')
 const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-project-link-', port: 35816, apiPort: 38816,
+  prefix: 'chapter-project-link-', port: impact ? 35841 : 35816, apiPort: impact ? 38841 : 38816,
 })
 try {
   const page = await device()
@@ -168,5 +169,25 @@ try {
   assert.deepEqual([link.project_role_id, link.excerpt, link.scope], [young.roles[0].id, late.name, '初遇'])
   await assert.rejects(match(both.roles[1].id), /422/)
   assert.deepEqual(await send(people + '/' + engineer.id), both)
+  if (impact) {
+    const canvas = await send(late.path + '/canvases?project_id=' + project_id + '&request_id=' + crypto.randomUUID(), undefined, 'POST')
+    const impacts = chapters + '/project-impacts?project_id='
+    assert.deepEqual(await send(impacts + project_id), [])
+    await send(people, {
+      identity_id: both.id, expected_revision: both.revision, request_id: crypto.randomUUID(),
+      attributes: both.attributes, role: { id: link.project_role_id, name: '青年', stage: '青年', traits: ['长发'],
+        plot_scope: '初遇', evidence: '林家手稿修订', confirmation: 'confirmed' },
+    })
+    const changes = await send(impacts + project_id)
+    assert.deepEqual(changes.map(row => [row.title, row.name, row.adopted]), [
+      [late.title, '青年', true], [title, '林先生', false],
+    ])
+    assert.match(changes[0].current, /林家手稿修订/)
+    assert.equal(changes[0].original, '初遇')
+    assert.deepEqual(await send(impacts + other), [])
+    assert.deepEqual((await send(late.path)).understanding.project_matches[0].role_matches[0], link)
+    const reopenedCanvas = await send(studio + '/generation-canvases/' + canvas.id + '?project_id=' + project_id)
+    assert.deepEqual(reopenedCanvas.document, canvas.document)
+  }
   console.log(rows)
 } finally { await cleanup() }

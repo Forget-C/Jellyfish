@@ -1,0 +1,123 @@
+"""只读核对正式章史实际采用的项目依据。姓名命中和工具查阅不证明采用。"""
+from collections import defaultdict
+from hashlib import sha256
+
+from fastapi import HTTPException
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.orm import load_only
+
+from app.models.studio_projects import Chapter, ChapterHistory
+from app.schemas.studio.story_identities import StoryDetails
+from app.services.chapters.project_recommendations import local_people, review_match
+from app.services.studio.project_access import allows_chapter
+from app.services.studio.story_identities import ProjectStoryGraph
+
+
+class ChapterImpact(BaseModel):
+    """对应正式版本里一条可单独核对的身份或阶段。"""
+    chapter_id: str
+    index: int
+    title: str
+    history_id: int
+    owner: str
+    target: str
+    name: str
+    original: str
+    current: str
+    question: str
+    adopted: bool
+    excerpt: str
+    start: int | None
+    source_version: str
+
+
+async def _person(graph, target):
+    try:
+        return (await graph.details(StoryDetails(ids=(target,)))).items[0]
+    except HTTPException as error:
+        if error.status_code != 404:
+            raise
+        return None
+
+
+def _row(chapter, record, local, target, original, current, question, adopted=True):
+    text = record.content['raw_text']
+    excerpt = local.get('excerpt', '')
+    start = local.get('start')
+    if not excerpt or start is None or text[start:start + len(excerpt)] != excerpt:
+        start = None
+        excerpt = ''
+    return ChapterImpact(
+        chapter_id=chapter.id, index=chapter.index, title=chapter.title, history_id=record.id,
+        owner=local.get('owner') or local['id'], name=local['name'], target=target,
+        original=original, current=current, question=question, adopted=adopted,
+        excerpt=excerpt, start=start, source_version=sha256(text.encode()).hexdigest())
+
+
+async def _linked(graph, chapter, record, local, link, person):
+    target = link['project_identity_id']
+    reason = await review_match(graph, local, person, link) if person else '关联目标已失效'
+    if reason:
+        basis = link.get('match_basis', [])
+        old = '、'.join(value for _, value in basis) or link.get('reason') or '已确认项目关联'
+        current = '原目标不可用'
+        if person:
+            fields = {field for field, _ in basis}
+            current = '、'.join([person.attributes['display_name'], *(
+                f.value for f in person.facts if f.field in fields and f.value and f.statement == 'affirmed')])
+        yield _row(chapter, record, local, target, old, current, reason)
+    if person:
+        for stage in link.get('role_matches', []):
+            role = next((r for r in person.roles if r.id == stage['project_role_id']), None)
+            if role and role.decision_id == stage['role_decision'] and role.confirmation == 'confirmed':
+                continue
+            current = f'{role.name} · {role.stage} · {role.evidence}' if role else '原阶段不可用'
+            yield _row(chapter, record, stage, stage['project_role_id'], stage['scope'], current,
+                       '核对故事角色阶段与适用范围')
+
+
+async def chapter_impacts(db, project_id):
+    """先查当前正式关联，再按发生变化的对象和同名称谓找候选。"""
+    graph = ProjectStoryGraph(db, project_id)
+    latest = select(func.max(ChapterHistory.id)).where(
+        ChapterHistory.chapter_id == Chapter.id).correlate(Chapter).scalar_subquery()
+    stmt = select(Chapter, latest).where(
+        Chapter.project_id == project_id).options(
+            load_only(Chapter.id, Chapter.title, Chapter.index, Chapter.project_id)).order_by(Chapter.index)
+    people, changed = {}, {}
+    names = defaultdict(set)
+    rows, candidates = [], []
+    for chapter, history_id in await db.execute(stmt):
+        if not history_id or not await allows_chapter(db, chapter, 'read'):
+            continue
+        record = await db.get(ChapterHistory, history_id)
+        if not record:
+            continue
+        state = record.content.get('understanding') or {}
+        links = {m['owner']: m for m in state.get('project_matches', [])}
+        for owner, local in local_people(state).items():
+            link = links.get(owner)
+            target = link['project_identity_id'] if link else ''
+            if link:
+                if target not in people:
+                    people[target] = await _person(graph, target)
+                impacts = [row async for row in _linked(graph, chapter, record, local, link, people[target])]
+                if impacts:
+                    rows.extend(impacts)
+                    changed[target] = impacts[0].current
+                    names[local['name']].add(target)
+                    if people[target]:
+                        names[people[target].attributes['display_name']].add(target)
+                    continue
+            candidates.append((chapter, history_id, local, target))
+    for chapter, history_id, local, target in candidates:
+        keys = [target] if target in changed else [] if target else sorted(names[local['name']])
+        if not keys:
+            continue
+        record = await db.get(ChapterHistory, history_id)
+        if record:
+            for key in keys:
+                rows.append(_row(chapter, record, local, key, local.get('reason') or local['name'],
+                                 changed[key], '同一身份，未采用变化项' if target else '仅同名，未确认对应', False))
+    return rows

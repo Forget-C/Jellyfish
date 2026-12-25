@@ -21,7 +21,7 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
-from app.services.chapters import fact_use, history, identity_outline, new_project_identity, project_differences, storyboard_duplicates, storyboard_undo
+from app.services.chapters import fact_use, project_impacts, history, identity_outline, new_project_identity, project_differences, storyboard_duplicates, storyboard_undo
 from app.services.common import (
     entity_not_found,
 )
@@ -211,6 +211,17 @@ async def chapter_project_differences(
     if not await allows_story(db, chapter.project_id, "read"):
         raise HTTPException(403, "无权读取故事资料")
     return success_response(await project_differences.differences(db, chapter))
+
+
+@router.get("/project-impacts", operation_id="project_chapter_impacts")
+async def project_chapter_impacts(
+    project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[project_impacts.ChapterImpact]]:
+    """核对当前项目变化影响的正式章内判断，不启动更新。"""
+    await require_project(db, project_id, "read")
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await project_impacts.chapter_impacts(db, project_id))
 
 
 @router.get("/identity-outline", operation_id="identity_outline_chapters")
