@@ -12,6 +12,7 @@ export type ChapterImpact = {
     title: string;
     history_id: number;
     owner: string;
+    project_identity_id?: (string | null);
     target: string;
     name: string;
     original: string;

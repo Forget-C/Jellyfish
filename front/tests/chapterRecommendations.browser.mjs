@@ -18,12 +18,13 @@ const metered = shared || outage || single
 const batch = journeyBatch || process.argv.includes('--batch')
 const scope = batch || process.argv.includes('--scope')
 const impact = scope || process.argv.includes('--impact')
+const roleMode = process.argv.includes('--role-only') || process.argv.includes('--mixed-roles')
 const names = ['林渡', '付宁', '李辉', '陈明']
 const identities = names.map((name, i) => ({
   name, excerpt: name, unit: 1, reason: '姓名和职业明示',
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
-if (process.argv.includes('--change-role')) identities[0].roles = [
+if (roleMode || process.argv.includes('--change-role')) identities[0].roles = [
   { name: '工程师', scope: '见面前', reason: '原文明示', unit: 1, excerpt: '工程师林渡' },
 ]
 const raw_text = identities.map(row => row.attributes.identification + row.name).join('和') + (publishBatch ? '见面，大家叫他林工。' : '见面。')
@@ -40,7 +41,7 @@ const { api, studio, origin, browser, device, cleanup } = await chapterDeliveryR
     CHAPTER_IDENTITY_TEST: takeover || recheck || restricted ? '1' : '',
     CANVAS_BATCH_LIMIT: outage ? 'outage' : single ? 'single' : shared ? 'shared' : '',
     JELLYFISH_SOURCE_LIMITS: JSON.stringify(last ? { operation: { requests: 3 } } : shared ? { operation: { requests: 2 } } : {}),
-    CANVAS_CHANGE_ROLE: process.argv.includes('--change-role') ? '1' : '',
+    CANVAS_CHANGE_ROLE: roleMode || process.argv.includes('--change-role') ? '1' : '',
     CANVAS_BROWSER_BATCH_REVIEW: batch ? '1' : '', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: outlineEnv.CANVAS_BROWSER_ANALYSIS || JSON.stringify({ identities }) },
 })
 async function verifyBatchTakeover({
@@ -435,6 +436,42 @@ async function journey() {
     await button('自动身份 4').waitFor({ timeout: 20000 })
     await button('保存').click()
     await page.getByText('章节已保存').waitFor()
+  }
+  if (roleMode) {
+    const mixed = process.argv.includes('--mixed-roles')
+    const reviseRole = (person, evidence) => send(people, {
+      identity_id: person.id, expected_revision: person.revision, request_id: crypto.randomUUID(),
+      attributes: person.attributes, role: { id: person.roles?.[0]?.id, name: '工程师', stage: '青年',
+        traits: [], plot_scope: '见面前', evidence, confirmation: 'confirmed' },
+    })
+    const person = await reviseRole(targets[0], '第一次确认')
+    const local = (await preview()).evidence.find(row => row.kind === 'role')
+    const role_changes = { edits: {}, project_matches: { [local.key]: person.roles[0].id } }
+    const { confirmation } = await send(path + '/identity-preview', { role_changes })
+    await send(path, { role_changes: { ...role_changes, confirmation } }, 'PATCH')
+    const before = await send(path)
+    const old = before.understanding.identity_reading.identities[0]
+    const revised = await reviseRole(person, '第二次确认')
+    if (mixed) await create(0, '校长', revised)
+    const query = '?project_id=canvas-project'
+    const impacts = await send(studio + '/chapters/project-impacts' + query)
+    const questions = impacts.filter(row => row.chapter_id === 'recommend' && row.adopted)
+    assert.deepEqual(questions.map(row => row.owner).sort(), [old.roles[0].id, ...mixed ? [old.id] : []].sort())
+    const endpoint = studio + '/chapters/analysis-batches' + query
+    const [task] = await send(endpoint, { request_id: crypto.randomUUID(), questions })
+    let row = task
+    for (let i = 0; i < 120 && !row.draft_id && row.status !== 'failed'; i++) {
+      await page.waitForTimeout(250)
+      row = (await send(endpoint)).find(item => item.task_id === task.task_id)
+    }
+    assert.ok(row.draft_id, JSON.stringify(row))
+    const saved = await send(path, { expected_basis_version: row.basis_version, request_id: row.task_id,
+      draft_analysis: { task_id: row.task_id, draft_id: row.draft_id } }, 'PATCH')
+    const updated = saved.understanding.identity_reading.identities[0]
+    assert.equal(updated.reason, mixed ? '见面章新判断' : old.reason)
+    assert.equal(updated.roles[0].scope, '相遇后')
+    assert.deepEqual(saved.understanding.project_matches, before.understanding.project_matches)
+    return
   }
   const revised = await create(0, '校长', targets[0])
   await project.reload()

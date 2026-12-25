@@ -35,7 +35,8 @@ def _row(chapter, record, scope, local, target, original, current, question, ado
         excerpt = ''
     return ChapterImpact(
         scope=scope, chapter_id=chapter.id, index=chapter.index, title=chapter.title, history_id=record.id,
-        project_identity_id=person_id or target, owner=local.get('owner') or local['id'], name=local['name'], target=target,
+        project_identity_id=person_id or target, owner=local.get('role_id') or local['id'],
+        name=local['name'], target=target,
         original=original, current=current, question=question, adopted=adopted,
         excerpt=excerpt, start=start, source_version=sha256(text.encode()).hexdigest())
 
@@ -92,6 +93,7 @@ async def chapter_impacts(db, project_id):
         for owner, local in identities.items():
             link = links.get(owner)
             target = link['project_identity_id'] if link else ''
+            impacts = []
             if link:
                 if target not in people:
                     people[target] = await impact_person(graph, target)
@@ -103,7 +105,7 @@ async def chapter_impacts(db, project_id):
                     names[local['name']].add(target)
                     if people[target]:
                         names[people[target].attributes['display_name']].add(target)
-            candidates.append((chapter, history_id, scope, local, target, {row.target for row in impacts} if link else set()))
+            candidates.append((chapter, history_id, scope, local, target, {row.target for row in impacts}))
     for chapter, history_id, scope, local, target, adopted in candidates:
         keys = [target] if target in changed else [] if target else sorted(names[local['name']])
         if not keys:
