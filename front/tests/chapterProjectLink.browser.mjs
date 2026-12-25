@@ -170,6 +170,7 @@ try {
   await assert.rejects(match(both.roles[1].id), /422/)
   assert.deepEqual(await send(people + '/' + engineer.id), both)
   if (impact) {
+    const canvas = await send(late.path + '/canvases?project_id=' + project_id + '&request_id=' + crypto.randomUUID(), undefined, 'POST')
     const impacts = chapters + '/project-impacts?project_id='
     assert.deepEqual(await send(impacts + project_id), [])
     await send(people, {
@@ -185,6 +186,8 @@ try {
     assert.equal(changes[0].original, '初遇')
     assert.deepEqual(await send(impacts + other), [])
     assert.deepEqual((await send(late.path)).understanding.project_matches[0].role_matches[0], link)
+    const reopenedCanvas = await send(studio + '/generation-canvases/' + canvas.id + '?project_id=' + project_id)
+    assert.deepEqual(reopenedCanvas.document, canvas.document)
   }
   console.log(rows)
 } finally { await cleanup() }
