@@ -15,6 +15,11 @@ export function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) =>
       return
     }
     if (typeof draft?.title === 'string' && typeof draft.raw === 'string' && typeof draft.condensed === 'string'
+      && (draft.guidance === undefined || (Array.isArray(draft.guidance)
+        && draft.guidance.every((row: NonNullable<LocalChapter['guidance']>[number]) =>
+          typeof row?.text === 'string' && (row.scope === 'chapter'
+            || (row.scope === 'selection' && Number.isInteger(row.start) && typeof row.excerpt === 'string')
+            || (['scene', 'item'].includes(row.scope) && typeof row.target === 'string')))))
       && (draft.script === undefined || (Array.isArray(draft.script?.scenes)
         && [draft.script.notes, draft.script.requirements].every(value => value === undefined || typeof value === 'string')
         && (draft.script.objects === undefined || (Array.isArray(draft.script.objects)

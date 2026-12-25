@@ -108,6 +108,7 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
   const update = (scene: ScriptDraft['scenes'][number]) =>
     edit({ scenes: draft.scenes.map(row => row.id === scene.id ? scene : row) })
   return <div>
+    {adopted && <Button onClick={prepare} disabled={disabled}>{t('生成剧本')}</Button>}
     <strong>{editing ? t('仅本机草稿') : t('当前正式剧本')}</strong> · <span>{draft.conversion ? t('原稿转换') : t('人工创作')}</span>
     {editing && draft.conversion && <p>{t('保存即采用本机剧本及所列正式原文、解释与身份依据。')}</p>}
     <ScriptOrigins semantic={semantic} draft={draft} focus={focus} raw={adopted?.source_text ?? chapter?.raw_text ?? ''}

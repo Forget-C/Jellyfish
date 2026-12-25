@@ -64,6 +64,7 @@ class AnalysisInput(BaseModel):
     fact_target: FactTarget | None = Field(None, exclude_if=lambda value: value is None)
     semantic: ScriptReview | None = Field(None, exclude_if=lambda value: value is None)
     script_resume: dict | None = Field(None, exclude_if=lambda value: value is None)
+    script_guidance: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     script_basis: str | None = Field(None, exclude_if=lambda value: value is None)
     outline_only: bool = Field(default=False, exclude_if=lambda value: not value)
     facts_only: bool = Field(default=False, exclude_if=lambda value: not value)

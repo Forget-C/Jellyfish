@@ -16,6 +16,7 @@ export type ScriptConversion = {
     explanations: Array<Record<string, any>>;
     references: Array<Record<string, any>>;
     links: Array<ScriptLink>;
+    guidance?: Array<Record<string, any>>;
     continuity?: Array<ScriptContinuity>;
     events?: Array<ScriptFact>;
     relations?: Array<ScriptFact>;

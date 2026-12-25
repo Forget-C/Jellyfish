@@ -22,7 +22,7 @@ from app.models.task import Task
 from app.services.chapters.analysis_scope import automatic_classification, gaps, withdrawal_conflict
 from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveReceipt, Project
 from app.schemas.studio.projects import ChapterRead, ChapterUpdate
-from app.schemas.structured_script import AdoptedScript
+from app.schemas.structured_script import ScriptGuidance, AdoptedScript
 from app.services.common import (create_and_refresh, ensure_not_exists, entity_already_exists, entity_not_found,
                                  flush_and_refresh, get_or_404, patch_model)
 from app.schemas.source_explanations import PRONOUNS, SourceExplanation
@@ -42,6 +42,7 @@ class ChapterContent(BaseModel):
     source_explanations: list[SourceExplanation]
     understanding: dict | None
     manual_decisions: list[dict]
+    script_guidance: list[ScriptGuidance] | None = None
     structured_script: AdoptedScript | None = None
 
 
@@ -59,6 +60,7 @@ def content(chapter: Chapter) -> ChapterContent:
     """缺少分析的章节仅保留已有内容。"""
     return ChapterContent(title=chapter.title, raw_text=chapter.raw_text, condensed_text=chapter.condensed_text,
                           source_explanations=chapter.source_explanations or [], understanding=chapter.understanding,
+                          script_guidance=chapter.script_guidance,
                           manual_decisions=chapter.manual_decisions or [], structured_script=chapter.structured_script)
 
 
@@ -778,6 +780,9 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     apply_outline_edit(update, chapter)
     if script:
         check_script_participants(script, update.get('understanding', chapter.understanding) or {})
+    if 'script_guidance' in update:
+        from app.services.structured_script.guidance import validate_guidance
+        validate_guidance(chapter, update)
     patch_model(chapter, update)
     # 旧章可能尚无查证摘要。仅重建派生信息不能构成首次改稿。
     if chapter.raw_text != previous.raw_text or chapter.understanding != previous.understanding:

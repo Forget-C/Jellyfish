@@ -3,7 +3,8 @@ import { scriptKinds } from './scriptItems'
 import { ScriptOrigins } from './ScriptOrigins'
 import { ScriptPreparation } from './ScriptPreparation'
 import { ChapterScriptEditor } from './ChapterScriptEditor'
-import type { ScriptDraft } from '../../../../services/generated'
+import { ScriptGuidanceEditor } from './ScriptGuidanceEditor'
+import type { ScriptGuidance, ScriptDraft } from '../../../../services/generated'
 import { ChapterOutline } from './ChapterOutline'
 import {
   readChapterDraft, legacyNewDrafts, canResumeDraft, legacyChapter, hasLegacyChapter,
@@ -131,6 +132,7 @@ export type LocalChapter = {
   ideaWork?: IdeaWork
   idea?: string
   fromIdea?: boolean
+  guidance?: ScriptGuidance[]
   script?: ScriptDraft
   understanding?: boolean
   pane?: EditorPane
@@ -544,6 +546,9 @@ function ChapterEditor({
   const [scriptWaits, setScriptWaits] = useState<ScriptWait[]>([])
   const [scriptCandidate, setScriptCandidate] = useState<ScriptDraft>()
   const [preparing, setPreparing] = useState(false)
+  const [guidance, setGuidance] = useState(local?.guidance)
+  const [once, setOnce] = useState('')
+  const [previousOnce, setPreviousOnce] = useState('')
   const [script, setScript] = useState(local?.script)
   // 区域偏好不产生未保存稿。定向进入原文时跳过上次区域。
   const [area, setArea] = useState<'source' | 'story' | 'script'>(() => {
@@ -1175,7 +1180,7 @@ function ChapterEditor({
   const [reviewAnalysis, setReviewAnalysis] = useState<AnalysisOptions>()
   const submitAnalysis = (options: AnalysisOptions = {}) => {
     // 无法仅凭文字判断建议是否冲突。先让创作者对照已有决定，再授权实际请求。
-    if (analysisSuggestion.trim() && (identities.length || base?.manual_decisions?.length
+    if (options.scope !== 'script' && analysisSuggestion.trim() && (identities.length || base?.manual_decisions?.length
       || explanations.some(note => note.kind !== 'normal' && note.source_version === rawVersion && note.policy_version === SOURCE_POLICY_VERSION)
       || classifications.some(row => !row.id.startsWith('auto-') || row.exclude?.length))) {
       setReviewAnalysis(options)
@@ -1194,8 +1199,9 @@ function ChapterEditor({
     setSubmittingAnalysis(true)
     try {
       const formal = !!options.semantic || !hasUnsavedChanges
+      const suggestion = options.scope === 'script' ? options.semantic || options.boundary ? undefined : once : analysisSuggestion
       const request = sourceTaskRequest('analysis', {
-        analysisSource, analysisSuggestion, options, hasUnsavedChanges, receipt, version: base?.basis_version,
+        analysisSource, analysisSuggestion: suggestion, options, hasUnsavedChanges, receipt, version: base?.basis_version,
       })
       const request_id = request.id
       const id = creating ? draftId : draftReading?.id ?? request_id
@@ -1214,7 +1220,7 @@ function ChapterEditor({
       const followup = independent && previous
         ? { task_id: previous, intent: 'reanalyze_with_new_budget' as const } : undefined
       const send = (followup: SourceAnalysisRequest['followup']) => confirmAnalysisModel(xStoryboardModel => chapterId && formal
-        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion: options.semantic ? undefined : analysisSuggestion, ...options, basis_version: options.scope && base?.basis_version } })
+        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion, ...options, basis_version: options.scope && base?.basis_version } })
         : options.scope === 'script' ? Promise.reject(new Error(uiText('请先保存或放弃本机修改，再按正式原文准备剧本。')))
         : StudioChaptersService.analyzeChapterDraft({ xStoryboardModel, requestBody: {
           followup, previous_task_id: options.scope && options.scope !== 'full' ? receipt?.task_id : undefined,
@@ -1242,7 +1248,12 @@ function ChapterEditor({
           wording: outlineWording(outlineDraft ?? reading?.outline), suggestion: analysisSuggestion,
         } : undefined)
         acknowledgeRequest('analysis', request)
-        if (!options.semantic) setAnalysisSuggestion(current => current === analysisSuggestion ? '' : current)
+        if (options.scope === 'script') {
+          if (suggestion) {
+            setPreviousOnce(suggestion)
+            setOnce(current => current === suggestion ? '' : current)
+          }
+        } else setAnalysisSuggestion(current => current === analysisSuggestion ? '' : current)
       }
       if (!options.semantic) setDraftReading(hasUnsavedChanges || creating
         ? { ...(receipt ? draftReading : undefined), id, source: analysisSource, latest: data?.task_id }
@@ -1923,7 +1934,7 @@ function ChapterEditor({
     items: outlineDraft.items?.map(item => item.text) ?? [],
   }), [outlineDraft, outlineBasis])
   const currentText = useRef('')
-  const input = JSON.stringify([chapterTitle, rawText, condensedText, classifications, explanations, identities, identityDraft?.change, roleDraft, relationDrafts, outlineDraft, ...(script ? [script] : [])])
+  const input = JSON.stringify([chapterTitle, rawText, condensedText, classifications, explanations, identities, identityDraft?.change, roleDraft, relationDrafts, outlineDraft, ...(script ? [script] : []), ...(guidance ? [guidance] : [])])
   useLayoutEffect(() => { currentText.current = input }, [input])
 
   const readLatest = useCallback(async (id: string) => {
@@ -2105,7 +2116,8 @@ function ChapterEditor({
     [rawText, factReceipt, currentReadingForReview, comparedIdentities, classifications, explanations, rawVersion])
   const sourceChanged = !!outlineDraft || !!relationDrafts.length || !!roleDraft || rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
     || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
-  const remaining = [script && uiText('剧本'), chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
+  const guidanceRows = guidance ?? (restore ?? base)?.script_guidance ?? []
+  const remaining = [guidance && uiText('剧本生成建议'), script && uiText('剧本'), chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
   const hasUnsavedChanges = hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
   const semantic: SemanticControl = {
     report: semanticReport,
@@ -2123,7 +2135,7 @@ function ChapterEditor({
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        writeWorkDraft(draftKey, { script, reasons: [...unsubmitted], unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, outlineStart: analysisId ? outlineStart : undefined, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
+        writeWorkDraft(draftKey, { guidance, script, reasons: [...unsubmitted], unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, outlineStart: analysisId ? outlineStart : undefined, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
       } else if (stored.current) {
         removeWorkDraft(draftKey)
       }
@@ -2137,7 +2149,7 @@ function ChapterEditor({
       setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
         : uiText("未能清除浏览器暂存"))
     }
-  }, [script, leaving, uiText, unsubmitted, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, outlineStart, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [guidance, script, leaving, uiText, unsubmitted, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, outlineStart, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -2230,7 +2242,7 @@ function ChapterEditor({
           setRoleDraft(undefined)
           setRelationDrafts([])
           setOutlineDraft(undefined)
-          if (!pending.sourceOnly && currentText.current === pending.input) setScript(undefined)
+          if (!pending.sourceOnly && currentText.current === pending.input) { setScript(undefined); setGuidance(undefined) }
           acceptBaseline(data, currentText.current !== pending.input)
           if (identityDraft) {
             setIdentityDraft(undefined)
@@ -2255,6 +2267,7 @@ function ChapterEditor({
         request_id: request.requestId,
         expected_basis_version: base.basis_version,
         ...identityBasis,
+        script_guidance: sourceOnly ? undefined : guidance,
         structured_script: sourceOnly ? undefined : script,
         outline_edit: outlineEdit,
         identity_changes: identityDraft && [identityDraft.change],
@@ -2273,7 +2286,7 @@ function ChapterEditor({
         setRoleDraft(undefined)
         setRelationDrafts([])
         setOutlineDraft(undefined)
-        if (!sourceOnly && !continued) setScript(undefined)
+        if (!sourceOnly && !continued) { setScript(undefined); setGuidance(undefined) }
         acceptBaseline(result, continued)
         setUndoChange(undefined)
         setAnalysisId(undefined)
@@ -2363,6 +2376,7 @@ function ChapterEditor({
       if (!await stopDraftAnalysis() || !canWrite()) return
       setDecisions({}); setIntent({})
       setScript(undefined)
+      setGuidance(undefined)
       setRelationDrafts([])
       setIdentityDraft(undefined)
       setRestore(undefined)
@@ -2465,6 +2479,7 @@ function ChapterEditor({
     setIdentityDraft(undefined)
     setUndoChange(undefined)
     setOutlineDraft(undefined)
+    setGuidance(undefined)
     setRestore(record)
     setChapterTitle(record.title)
     setRawText(record.raw_text)
@@ -2872,6 +2887,11 @@ function ChapterEditor({
               {uiText("显示分类标记")}
             </Checkbox>}
           </Space>
+          {area === 'script' && <ScriptGuidanceEditor rows={guidanceRows} current={once} setCurrent={setOnce}
+            previous={previousOnce || base?.structured_script?.conversion?.guidance?.find(row => row.scope === 'once')?.text}
+            disabled={!ownership.editable || actionsLoading || !!conflict}
+            change={rows => { if (canWrite()) setGuidance(JSON.stringify(rows) === JSON.stringify((restore ?? base)?.script_guidance ?? []) ? undefined : rows) }}
+            draft={script ?? base?.structured_script ?? undefined} raw={rawText} selection={selectedRaw?.span} />}
           {area === 'script' ? <ChapterScriptEditor semantic={semantic} chapter={base} draft={script ?? base?.structured_script ?? undefined}
             adopted={base?.structured_script} editing={!!script} disabled={!ownership.editable || actionsLoading || !!conflict}
             change={next => { if (canWrite()) {
@@ -2886,6 +2906,8 @@ function ChapterEditor({
             <section className="chapter-source-card" aria-label={uiText('剧本候选')}>
               <strong>{uiText('剧本候选')}</strong>
               {scriptWaits.length > 0 && <p>{uiText('转换未完成。仅展示可独立使用的内容，核对后由你决定是否重新生成。')}</p>}
+              {scriptCandidate?.conversion?.guidance?.map((row, index) =>
+                <p key={index}>{uiText('随任务提供的建议')} · {row.text} {row.spans?.map(([start, end]: number[]) => '[' + start + ',' + end + ')').join(' ')}</p>)}
               {scriptRepairs.map(({ original, corrected, excerpt }) => <p key={corrected}>
                 {uiText('地点起点已按本句唯一原文修正')} · {excerpt} · {original} → {corrected}
               </p>)}
@@ -2938,7 +2960,7 @@ function ChapterEditor({
                 <Button onClick={() => setPreviewScript(false)}>{uiText('暂不应用')}</Button>
               </Space>
             </section> : <Button onClick={() => setPreviewScript(true)}>{uiText('查看剧本候选')}</Button>)}
-          {preparing && understanding && <ScriptPreparation error={preparationError} suggestion={analysisSuggestion} raw={rawText} version={rawVersion}
+          {preparing && understanding && <ScriptPreparation once={once} error={preparationError} suggestion={analysisSuggestion} raw={rawText} version={rawVersion}
             selection={selectedRaw?.span} notes={explanations} classifications={classifications} identities={identities}
             reading={base?.understanding} changed={hasUnsavedChanges || !rawText.trim()} pending={!!base?.understanding_unsaved}
             reason={admission.reason} disabled={actionsLoading || analysisBusy || !!conflict || !ownership.editable}
@@ -3429,6 +3451,7 @@ function ChapterEditor({
             [uiText("故事身份"), comparedIdentities, selected.understanding?.identities ?? []],
             [uiText("选段分类"), classifications, selected.understanding?.classifications ?? []],
             [uiText("原文理解"), outlineDraft ? { ...historyReading, outline: outlineDraft } : historyReading, selected.understanding],
+            [uiText("剧本生成建议"), guidanceRows, selected.script_guidance],
             [uiText("人工决定"), comparedDecisions, selected.manual_decisions],
           ] as const).map(([name, mine, theirs]) => (
             <section key={name}>

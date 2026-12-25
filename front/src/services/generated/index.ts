@@ -752,6 +752,7 @@ export type { ScriptContinuity } from './models/ScriptContinuity';
 export type { ScriptConversion } from './models/ScriptConversion';
 export type { ScriptDraft } from './models/ScriptDraft';
 export type { ScriptFact } from './models/ScriptFact';
+export type { ScriptGuidance } from './models/ScriptGuidance';
 export type { ScriptItem } from './models/ScriptItem';
 export type { ScriptLink } from './models/ScriptLink';
 export type { ScriptObject } from './models/ScriptObject';

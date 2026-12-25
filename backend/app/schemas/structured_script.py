@@ -19,6 +19,24 @@ _FIELDS = {
 }
 
 
+class ScriptGuidance(BaseModel, extra='forbid'):
+    """长期建议仅绑定一个范围，选段按原文码点保存。"""
+    scope: Literal['chapter', 'selection', 'scene', 'item']
+    text: str = Field(pattern=r'\S', max_length=2000)
+    target: str | None = Field(None, min_length=1)
+    start: int | None = Field(None, ge=0)
+    excerpt: str | None = Field(None, pattern=r'\S')
+
+    @model_validator(mode='after')
+    def check_scope(self):
+        """拒绝范围缺失或混用，避免局部建议扩散到全章。"""
+        if ((self.scope in ('scene', 'item')) != bool(self.target)
+                or (self.scope == 'selection') != (self.start is not None)
+                or (self.scope == 'selection') != bool(self.excerpt)):
+            raise ValueError('请核对剧本建议范围')
+        return self
+
+
 class ScriptObject(BaseModel):
     """剧本内创作的对象不进入故事身份或制作档案。"""
     model_config = ConfigDict(extra='forbid')
@@ -135,6 +153,7 @@ class ScriptConversion(BaseModel):
     explanations: list[dict]
     references: list[dict]
     links: list[ScriptLink]
+    guidance: Annotated[list[dict], Field(default_factory=list, exclude_if=lambda value: not value)]
     continuity: Annotated[list[ScriptContinuity], Field(default_factory=list)]
     events: Annotated[list[ScriptFact], Field(default_factory=list)]
     relations: Annotated[list[ScriptFact], Field(default_factory=list)]

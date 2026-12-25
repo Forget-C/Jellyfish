@@ -351,7 +351,9 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
         if (chapter.understanding_unsaved or not state.get('identity_reading', {}).get('complete')
                 or len(inputs.authorized) != 1):
             raise HTTPException(409, '请先保存全文身份并选择连续的剧本转换范围')
+        from app.services.structured_script.guidance import authorized_guidance
         inputs.script_basis = body.basis_version
+        inputs.script_guidance = list(authorized_guidance(chapter, inputs.authorized[0]))
         if body.boundary:
             inputs.script_resume = await _boundary_source(db, chapter, inputs, body.boundary)
         inputs.prior = previous_references(state)

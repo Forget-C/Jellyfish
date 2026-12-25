@@ -11,6 +11,7 @@ type Props = {
   raw: string
   version: string
   suggestion: string
+  once: string
   selection?: SourceSpan
   notes: SourceExplanation[]
   classifications: SourceClassification[]
@@ -27,7 +28,7 @@ type Props = {
 }
 
 /** 只预览正式依据。用户逐项授权已有专项任务，待保存的分析结果仅供核对。 */
-export function ScriptPreparation({ raw, version, suggestion, selection, notes, classifications, identities, reading,
+export function ScriptPreparation({ once, raw, version, suggestion, selection, notes, classifications, identities, reading,
   changed, pending, disabled, error, reason, analyze, cancel, locate }: Props) {
   const t = useUiText()
   const [partial, setPartial] = useState(false)
@@ -86,6 +87,7 @@ export function ScriptPreparation({ raw, version, suggestion, selection, notes, 
           </Button>
         </>}
       {!setting && !outside && !needIdentity && !needRefs && !pending && <>
+        {once.trim() && <p>{t('本次剧本建议')} · {once}</p>}
         <p>{t('小说分场可能向模型发送所选原文和适用解释，预计费用未知。已有明确结构可直接提取。')}</p>
         <Button type="primary" disabled={disabled} onClick={() => analyze({ scope: 'script', spans: [range] })}>
           {t('按原稿生成候选')}

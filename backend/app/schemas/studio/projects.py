@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
-from app.schemas.structured_script import AdoptedScript, ScriptDraft
+from app.schemas.structured_script import ScriptGuidance, AdoptedScript, ScriptDraft
 from app.schemas.source_explanations import chapter_basis_version
 from app.schemas.source_explanations import ReferenceEvidence, SourceClassification, SourceExplanation, SourceIdentity
 
@@ -221,6 +221,7 @@ class ChapterUpdate(BaseModel):
 class ChapterSave(ChapterUpdate):
     """正式保存必须核对编辑时读取的完整基线，预览仍可省略。"""
     expected_basis_version: str = Field(..., min_length=1)
+    script_guidance: list[ScriptGuidance] | None = None
     structured_script: ScriptDraft | None = None
     undo_fact_task_id: str | None = Field(None, min_length=1, max_length=64,
                                           description="单独撤销最近一次未保存的剧情事实分析，仍待正式保存。")
@@ -232,6 +233,7 @@ class ChapterRead(ChapterBase):
     id: str
     draft_instance_id: str | None = Field(None, description="区分同号重建章节的本机暂存范围")
     understanding: dict | None = None
+    script_guidance: list[ScriptGuidance] | None = None
     structured_script: AdoptedScript | None = None
     understanding_unsaved: bool = False
     summary_from_outline: bool = Field(False, description="摘要来自正式保存的章节大纲")
@@ -258,6 +260,8 @@ class ChapterRead(ChapterBase):
         # 旧回执按请求编号查回。新写入还须核实序号、摘要、状态和章节实例。
         # ChapterStatus 是字符串枚举，JSON 直接按原状态值编码。
         fields = [self.draft_instance_id, basis, self.index, self.summary, self.status]
+        if self.script_guidance:
+            fields.append([row.model_dump() for row in self.script_guidance])
         if self.structured_script:
             fields.append(self.structured_script.model_dump())
         return sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
