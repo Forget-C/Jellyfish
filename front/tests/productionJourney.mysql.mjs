@@ -167,18 +167,27 @@ try {
   await page.reload()
   await button(character.name).click()
   await button('进入资产库').click()
-  await button('从定妆照补选').click()
-  await group(output.file_id).getByText('补入档案照').click()
-  await page.getByRole('radio', { name: '正面' }).check()
-  await button('确认补入档案').click()
-  await button('返回档案照').click()
-  await page.getByText('档案照已保存，请核对后确认入库。').waitFor()
-  await checkCalls('补选', 4)
-  await button('确认入库').click()
-  await page.getByText('查看库中资产').first().waitFor()
-  const shared = (await send(role)).library_copy_id
+  await page.getByText('角色档案照已停写，请前往演员详情维护档案照。').waitFor()
+  assert.ok(await button('确认入库').isDisabled())
+  assert.equal(await button('从定妆照补选').count(), 0)
+  await assert.rejects(send(role + '/profile-images', {
+    source: { look_id: look.id, image_id: output.id, file_id: output.file_id }, view_angle: 'FRONT',
+  }), /409 .*角色档案照已停写/)
+  assert.deepEqual(await images(role), [])
+  assert.ok(!(await send(role)).library_copy_id)
+  await checkCalls('停写', 4)
+
+  // 独立上传同字节的对照原件，不通过角色补选或转化创建库演员。
+  const original = await page.request.post(studio + '/files/upload', { multipart: {
+    file: { name: 'actor.png', mimeType: 'image/png', buffer: await download(output.file_id) },
+  } })
+  assert.ok(original.ok(), await original.text())
+  const { id: shared } = await send(entities + 'actor/image-source', {
+    id: crypto.randomUUID(), name: '独立演员',
+    images: [{ file_id: (await original.json()).data.id, view_angle: 'FRONT' }],
+  })
   const library = entities + 'actor/' + shared
-  assert.equal((await send(library)).source_character_id, character.id)
+  assert.ok(!(await send(library)).source_character_id)
   assert.equal((await page.request.patch(library, { data: { name: '未开放' } })).status(), 403)
   await checkCalls('入库', 4)
   const second = await project()
@@ -190,8 +199,8 @@ try {
   assert.equal(imported.source_id, shared)
   assert.ok(!imported.source_character_id)
   await checkCalls('跨项目导入', 4)
-  const files = new Set()
-  for (const path of [role, library, local]) {
+  const files = new Set([output.file_id])
+  for (const path of [library, local]) {
     const portraits = await images(path)
     assert.equal(portraits.length, 1)
     const [image] = portraits
@@ -199,11 +208,8 @@ try {
     assert.ok(image.is_primary && image.is_view_default)
     files.add(image.file_id)
     assert.deepEqual(await download(image.file_id), await download(output.file_id))
-    if (path === role) assert.equal(image.file_id, output.file_id)
-    else {
-      const data = await send(path)
-      assert.ok(!data.references?.length && !data.default_actor_id && !data.looks?.length && !data.tasks?.length)
-    }
+    const data = await send(path)
+    assert.ok(!data.references?.length && !data.default_actor_id && !data.looks?.length && !data.tasks?.length)
   }
   assert.equal(files.size, 3)
   const upload = await page.request.post(studio + '/files/upload', { multipart: {
@@ -224,13 +230,18 @@ try {
   await send(entities + 'actor/' + other.id, { name: '吴凡新名', expected_settings: { name: other.name } }, 'PATCH')
   assert.equal((await send(entities + 'actor/' + other.id)).name, '吴凡新名')
   const [localImage] = await images(local)
-  await send(local + '/images/' + localImage.id, { file_id: replacement }, 'PATCH')
-  assert.equal((await images(local))[0].file_id, replacement)
+  const localUpload = await page.request.post(studio + '/files/upload', { multipart: {
+    project_id: second.id, file: { name: 'local.png', mimeType: 'image/png', buffer: bytes.get(subject.file_id) },
+  } })
+  assert.ok(localUpload.ok(), await localUpload.text())
+  const localFile = (await localUpload.json()).data.id
+  await send(local + '/images/' + localImage.id, { file_id: localFile }, 'PATCH')
+  assert.equal((await images(local))[0].file_id, localFile)
   const removedPhotoPath = library + '/images/' + (await images(library))[0].id
   const photoReview = await send(removedPhotoPath + '/removal')
   await send(removedPhotoPath + '?review=' + photoReview.review, undefined, 'DELETE')
   assert.deepEqual(await images(library), [])
-  assert.equal((await images(role))[0].file_id, output.file_id)
+  assert.deepEqual(await images(role), [])
   assert.deepEqual(await download((await images(local))[0].file_id), bytes.get(subject.file_id))
   assert.deepEqual(await history(), final)
   assert.deepEqual(await send(entities + 'character/' + alternate.id + '/looks'), [])
