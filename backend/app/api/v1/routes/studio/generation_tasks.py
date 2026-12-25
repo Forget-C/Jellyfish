@@ -43,7 +43,7 @@ async def _submit_asset_slot(
     "/actors/{actor_id}/slots/{slot_id}/tasks",
     response_model=ApiResponse[TaskCreatedRead],
     status_code=status.HTTP_201_CREATED,
-    summary="提交演员图片任务",
+    summary="查回旧演员档案照任务",
 )
 async def submit_actor_image_generation_task(
     actor_id: str,
@@ -52,7 +52,7 @@ async def submit_actor_image_generation_task(
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
     idempotency_key: RequestIdentity = None,
 ) -> ApiResponse[TaskCreatedRead]:
-    """绑定演员图片槽位，防止请求体伪造目标或改变图片执行语义。"""
+    """停写后仅允许原发起人凭相同提交标识及参数查回已有任务。新提交请使用外貌候选或指定演员补图。"""
     return await _submit_asset_slot(
         db,
         target=GenerationTarget(kind=GenerationTargetKind.asset_image_slot, entity_id=actor_id, slot_id=str(slot_id), asset_type="actor"),

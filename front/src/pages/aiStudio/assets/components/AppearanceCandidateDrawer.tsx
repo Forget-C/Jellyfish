@@ -12,6 +12,7 @@ import { buildFileDownloadUrl } from '../utils'
 import { CandidateDestinations } from '../../components/CandidateDestinations'
 import { type CandidateCasting, useActorPhotoConfirmation } from './useActorPhotoConfirmation'
 import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
+import { ActorTemplate } from './ActorTemplate'
 import { CandidateActor, suggestedPortrait, type TrialActor } from './CandidateActor'
 import { CandidateDirection, candidatePrompt, portraitTemplate, type CandidateCharacter, type Direction } from './CandidateDirection'
 import { CandidateAssistance } from './CandidateAssistance'
@@ -25,9 +26,10 @@ import { ResourceEditorFrame } from './ResourceEditorFrame'
 type Step = 'edit' | 'select' | 'confirm'
 
 /** 关闭抽屉只停止查看，已受理的候选由统一任务继续执行。 */
-export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, portrait, character, casting, onClose, onCreated, onAppended }: {
+export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, initialEdit, portrait, character, casting, onClose, onCreated, onAppended }: {
   projectId?: string
   initialTaskId?: string
+  initialEdit?: PortraitEditSource
   actor?: TrialActor
   portrait?: boolean
   character?: CandidateCharacter
@@ -50,7 +52,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
   }).join('，').slice(0, 8000))
   const [step, setStep] = useState<Step>(initialTaskId ? 'select' : 'edit')
   const [discardOpen, setDiscardOpen] = useState(false)
-  const [edit, setEdit] = useState<{ source: CandidateEditSource | PortraitEditSource, initial: string }>()
+  const [edit, setEdit] = useState<{ source: CandidateEditSource | PortraitEditSource, initial: string } | undefined>(initialEdit && { source: initialEdit, initial: '' })
   const [preview, setPreview] = useState('')
   const [draft, setDraft] = useState<string>()
   const [taskIds, setTaskIds] = useState<string[]>(initialTaskId ? [initialTaskId] : [])
@@ -313,6 +315,8 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
           onChange={event => setDraft(event.target.value)} /></label>}
       {editing && <CandidateAssistance projectId={projectId} appearance={appearance}
         disabled={busy || !!projectId && !project} onApply={setDraft} />}
+      {editing && actor && <ActorTemplate actor={actor} disabled={busy}
+        onUse={text => setOverrides({ ...direction, portrait_template: text })} />}
       {editing && <CandidateDirection trialActor={actor} character={character} projectStyle={projectStyle} value={direction}
         disabled={busy || !!projectId && !project} onChange={setOverrides} />}
       {!confirming && <CandidateReferences key={step} projectId={projectId}

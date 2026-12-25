@@ -267,7 +267,7 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                     "media": {"references": [{"file_id": file_id, "media_kind": "image", "ordinal": 0}]},
                     "operation_input": {"kind": "image_generation"},
                 })
-            assert wrong_media.status_code == 403, wrong_media.text
+            assert wrong_media.status_code == (409 if kind == "actor" else 403), wrong_media.text
             shared_upload = await client.post("/api/v1/studio/files/upload", files={
                 "file": ("shared.png", solid_png((0, 255, 0)), "image/png"),
             })
@@ -290,7 +290,7 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 "asset_references": [temporary], "media": {"references": [{"file_id": file_id, "media_kind": "image", "ordinal": 0}]},
                 "operation_input": {"kind": "image_generation"},
             })
-            assert submitted.status_code == 201, submitted.text
+            assert submitted.status_code == (409 if kind == "actor" else 201), submitted.text
             duplicate = await client.post(f"/api/v1/studio/generation-tasks/{task_path}/slots/{slot_id}/tasks", json={
                 "model_id": "test-image-model", "execution_prompt": "重复提交",
                 "operation_input": {"kind": "image_generation"},

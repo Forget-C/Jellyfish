@@ -15,8 +15,8 @@ import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioGenerationTasksService {
     /**
-     * 提交演员图片任务
-     * 绑定演员图片槽位，防止请求体伪造目标或改变图片执行语义。
+     * 查回旧演员档案照任务
+     * 停写后仅允许原发起人凭相同提交标识及参数查回已有任务。新提交请使用外貌候选或指定演员补图。
      * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */

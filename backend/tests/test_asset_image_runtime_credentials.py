@@ -57,11 +57,11 @@ async def test_queued_asset_image_validates_runtime_config(tmp_path, monkeypatch
             await db.flush()
             db.add(Model(id="model", name="gpt-image-1", category="image", provider_id="provider",
                          params={"size": "1024x1024", "default_headers": {"aUtHoRiZaTiOn": "Bearer private-header"}}))
-        actors = "/api/v1/studio/entities/actor"
-        assert (await client.post(actors, json={"id": "subject", "name": "演员"})).status_code == 201
-        images = f"{actors}/subject/images"
+        props = "/api/v1/studio/entities/prop"
+        assert (await client.post(props, json={"id": "subject", "name": "道具"})).status_code == 201
+        images = f"{props}/subject/images"
         slot = (await client.post(images, json={})).json()["data"]["id"]
-        path = f"/api/v1/studio/generation-tasks/actors/subject/slots/{slot}/tasks"
+        path = f"/api/v1/studio/generation-tasks/assets/prop/subject/slots/{slot}/tasks"
         body = {
             "model_id": "model", "execution_prompt": "酒红围巾",
             "operation_input": {"kind": "image_generation", "size": "1024x1024", "count": 2},

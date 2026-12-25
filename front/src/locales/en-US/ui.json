@@ -1,4 +1,8 @@
 {
+  "模板已变更，请重新打开演员详情。": "The template changed. Reopen actor details.",
+  "取用原模板": "Preview saved template",
+  "用正面预览文字替换外貌模板": "Use the front view preview as the appearance template",
+  "模板超过 1000 字，请选取需要的文字。": "This template exceeds 1,000 characters. Select the text you need.",
   "选择另一位演员。原交付记录不变，不会重新生成。": "Choose another actor. The original delivery record stays unchanged. No new image will be generated.",
   "请选择未使用这张图片的其他演员。": "Choose a different actor who does not already use this image.",
   "恢复原交付": "Resume original delivery",

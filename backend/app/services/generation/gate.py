@@ -200,6 +200,8 @@ class GenerationEntityGate:
                 require_image_writable(target.asset_type)
                 if getattr(command.request.operation_input, "save_as_candidate", False):
                     raise HTTPException(422, "对象生成直接新增图片，不支持新的候选生成")
+                if target.asset_type == "actor":
+                    raise HTTPException(409, "演员图片槽位已停写，请选择试验外貌或直接补图")
                 spec = entity_spec(target.asset_type)
                 row = await db.get(spec.image_model, int(target.slot_id))
                 previous = await db.scalar(select(Task.id).where(

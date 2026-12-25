@@ -1,12 +1,12 @@
 import { Button, Space } from 'antd'
 import { useUiText } from '../../../../uiText'
-import type { CandidateReference, PortraitEditSource } from '../../../../services/generated'
+import type { ActorCreate, CandidateReference, PortraitEditSource } from '../../../../services/generated'
 import type { ResourcePicture } from '../resourceImages'
 import { buildFileDownloadUrl } from '../utils'
 import { portraitViewNames } from './CandidateViews'
 
 type Photo = ResourcePicture & { file_id: string }
-export type TrialActor = { id: string; name: string; description?: string; photos: Photo[] }
+export type TrialActor = ActorCreate & { description?: string; photos: Photo[] }
 
 function portrait(photo: Photo): CandidateReference {
   return { file_id: photo.file_id, source_image_id: photo.id, purpose: 'appearance' }
