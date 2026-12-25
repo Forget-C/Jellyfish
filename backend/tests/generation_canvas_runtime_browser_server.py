@@ -158,8 +158,13 @@ class ControlledModel:
                 if revision := os.getenv('CANVAS_BROWSER_REVISION'):
                     candidate = json.loads(revision)
                     text = candidate['text']
+                    if candidate.get('selection') and payload.get('raw_text') == candidate['selection']:
+                        return AIMessage(content=json.dumps(dict(classifications=[
+                            dict(category='剧情正文', excerpt=payload['raw_text'])
+                        ])), response_metadata={'finish_reason': 'stop'})
                     if (payload.get('raw_text') == text
-                            or ('raw_text' not in payload and [r['text'] for r in payload.get('units', [])] == [text])
+                            or ('raw_text' not in payload and [r['text'] for r in payload.get('units', [])]
+                                == list(filter(None, text.splitlines())))
                             or ('questions' in payload and any(
                                 text.startswith(row['excerpt'], row['start'])
                                 and not expected.startswith(row['excerpt'], row['start'])
@@ -252,7 +257,8 @@ class ControlledModel:
                         for candidate in item.get('candidates', []):
                             candidate['target'] = payload['identities'][candidate['target']]['id']
                     return AIMessage(content=json.dumps(dict(references=refs, mentions=mentions)), response_metadata={'finish_reason': 'stop'})
-            return AIMessage(content=os.environ['CANVAS_BROWSER_ANALYSIS'], response_metadata={'finish_reason': 'stop'})
+            return AIMessage(content=revised.get('ANALYSIS') or os.environ['CANVAS_BROWSER_ANALYSIS'],
+                             response_metadata={'finish_reason': 'stop'})
         if os.getenv('CANVAS_TEST_MEASURE_TEXT') != '1':
             return self._respond(messages, **options)
         # 只保留文本字节数用于估算，模型未报告的用量不能当作实际 Token 消耗。

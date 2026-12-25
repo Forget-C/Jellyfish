@@ -37,8 +37,20 @@ def check_resume_facts(interrupt, *, mysql=False, request_limit=3):
     options = {'JELLYFISH_SOURCE_AGENT': '1'}
     handler = provider
     if mysql:
-        from .test_mysql_budget import measured
+        from .test_mysql_budget import from_source, measured
 
+        def search(request):
+            assert feedback(request, 'submit_facts')['candidates']['events'] == 1
+            return call('search_source', query='门开')
+
+        def complete(request):
+            hit, = feedback(request, 'search_source')['matches']
+            assert hit['excerpt'] == '门开' and hit['start'] == 8 and hit['reference']
+            return conclusion
+
+        conclusion, _ = replies[-1]
+        replies = [(from_source(text, reply), delivery) for reply, delivery in replies[:3]]
+        replies.extend([(search, 'tool_calls'), (complete, 'stop')])
         handler = measured
         options['JELLYFISH_SOURCE_LIMITS'] = json.dumps({'operation': {'requests': request_limit}})
     with workload(iter(replies), worker_env=options, mysql=mysql, provider_handler=handler) as (client, _, receipts, launch):
@@ -66,9 +78,9 @@ def check_resume_facts(interrupt, *, mysql=False, request_limit=3):
             release = Event()
             answer, delivery = replies[-1]
 
-            def hold(_):
+            def hold(request):
                 release.wait(30)
-                return answer
+                return answer(request) if callable(answer) else answer
 
             replies[-1] = (hold, delivery)
             worker = launch()
@@ -93,6 +105,7 @@ def check_resume_facts(interrupt, *, mysql=False, request_limit=3):
             reason = '重复计费' if interrupt == 'unknown' else '撤回授权'
             assert retry.status_code == 409 and reason in retry.text, retry.text
             if mysql:
+                print(task_id, task['result']['budget'])
                 for layer in ('task', 'operation'):
                     view = task['result']['budget'][layer]
                     assert view['used']['requests'] == 3 and view['used']['tools'] == 2
@@ -129,6 +142,7 @@ def check_resume_facts(interrupt, *, mysql=False, request_limit=3):
         worker = launch()
         task = execute(client, worker, accepted)
         if mysql:
+            print(task_id, task['result']['budget'])
             for layer in ('task', 'operation'):
                 view = task['result']['budget'][layer]
                 expected = min(request_limit, 3)

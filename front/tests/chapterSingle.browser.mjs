@@ -5,7 +5,8 @@ import { singleEnv, lines, raw, events, claim, quote, outline } from './chapter-
 
 const resume = process.argv.includes('--resume')
 const compare = resume || process.argv.includes('--continuous')
-const review = process.argv.includes('--review')
+const layouts = process.argv.includes('--layouts')
+const review = layouts || process.argv.includes('--review')
 const wrongOwner = process.argv.includes('--wrong-owner')
 const checkOwner = wrongOwner || process.argv.includes('--owner-control')
 const retryOwner = wrongOwner && !process.argv.includes('--with-handler')
@@ -29,9 +30,9 @@ if (review) {
   submission.readings = [{ ...quote(4), state: 'checked' }]
 }
 
+const suffix = layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-single-', port: checkOwner ? 35612 : compare ? 35623 : review ? 35616 : 35601,
-  apiPort: checkOwner ? 38612 : compare ? 38623 : review ? 38616 : 38601,
+  prefix: 'chapter-single-', port: 35600 + suffix, apiPort: 38600 + suffix,
   env: { ...singleEnv,
     CANVAS_BROWSER_FACTS: JSON.stringify(submission),
     CANVAS_BROWSER_OUTLINE: JSON.stringify(review ? { summary: '工程师在车间外。', events: [1] } : outline) },
@@ -193,6 +194,10 @@ try {
   }
   if (generated) for (const row of [...chapter.understanding.outline.events, ...chapter.understanding.outline.relations]) {
     assert.equal(chapter.raw_text.slice(row.start, row.end), row.excerpt)
+  }
+  if (layouts) {
+    const { checkJudgmentLayouts } = await import('./chapterOutlineLayouts.mjs')
+    await checkJudgmentLayouts(device, url)
   }
   assert.equal((await read(tasks)).items.length, 5)
   assert.deepEqual(writes, [...Array(5).fill('/api/v1/studio/chapters/drafts/analysis/tasks'), '/api/v1/studio/chapters'])
