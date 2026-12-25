@@ -420,7 +420,7 @@ class TaskQueries:
                        for task_id, text in pieces.items()}
         results = {task.id: _result_view(task, grouped.get(task.id, []), partial.get(task.id)) for task in tasks}
         # 只为获准查看原输入的发起人投影业务字段，不返回执行配置或凭据。
-        candidate_ids = [task.id for task in tasks if task.target_type == "appearance_candidate"]
+        candidate_ids = [task.id for task in tasks if task.target_type in {"appearance_candidate", "library_appearance_candidate"}]
         if candidate_ids:
             basis = await self.db.execute(select(
                 Task.id, Task.project_id, Task.input_snapshot["execution_prompt"].as_string().label("prompt"),

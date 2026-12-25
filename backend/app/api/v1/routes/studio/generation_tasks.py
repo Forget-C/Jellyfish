@@ -109,3 +109,17 @@ async def create_project_candidate(
 ) -> ApiResponse[TaskCreatedRead]:
     """在项目范围生成待挑选的图片，不预建演员或图片成员。"""
     return created_response(await submit_appearance_candidate(db, project_id, body))
+
+
+@router.post(
+    "/library/appearance-candidates",
+    response_model=ApiResponse[TaskCreatedRead],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="submit_library_appearance_candidate",
+)
+async def create_library_candidate(
+    body: AppearanceCandidateRequest,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """在当前租户资产库生成私有候选，不接受客户端指定归属。"""
+    return created_response(await submit_appearance_candidate(db, None, body))

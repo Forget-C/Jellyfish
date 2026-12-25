@@ -141,6 +141,10 @@ class GenerationEntityGate:
             from app.models.generation_canvas import CanvasRunNode
             node = await db.get(CanvasRunNode, target.entity_id)
             exists = node is not None and node.status == "queued"
+        elif target.kind == GenerationTargetKind.library_appearance_candidate:
+            from app.services.studio.asset_access import require_library_candidate
+            await require_library_candidate(db, target.entity_id, "execute")
+            return
         elif target.kind == GenerationTargetKind.appearance_candidate:
             from app.services.studio.project_access import require_project
             await require_project(db, target.entity_id, "create", lock=True)

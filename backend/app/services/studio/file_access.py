@@ -37,7 +37,7 @@ def visible_file(db: TenantAsyncSession, projects: list[str]):
         cast(Task.initiator_user_id, LargeBinary) == principal.user.user_id.encode(),
         or_(Task.project_id.in_(projects), and_(
             Task.project_id.is_(None), Task.is_legacy.is_(False),
-            Task.target_type.in_(("canvas_node", "experiment_session")),
+            Task.target_type.in_(("canvas_node", "experiment_session", "library_appearance_candidate")),
         )),
     )
     evidence = [

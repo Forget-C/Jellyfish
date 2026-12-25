@@ -201,7 +201,7 @@ async def build_media_input(
             target_ratio=operation.target_ratio, resolution_profile=operation.resolution_profile,
             size=operation.size, seed=operation.seed, watermark=operation.watermark,
             purpose="asset_image" if snapshot.canonical_target.kind in (
-                GenerationTargetKind.asset_image_slot, GenerationTargetKind.appearance_candidate,
+                GenerationTargetKind.asset_image_slot, GenerationTargetKind.appearance_candidate, GenerationTargetKind.library_appearance_candidate,
             ) else "video_reference",
             images=[ProviderImageReference(image_url=urls[ref.file_id]) for ref in sorted(media.references, key=lambda ref: ref.ordinal)] if media else [],
         )
@@ -392,7 +392,9 @@ async def deliver_media(db: AsyncSession, task: Task) -> None:
             output.delivery_status = "published"
             output.delivery_reason = "candidate_reference"
         return
-    if snapshot.canonical_target.kind == GenerationTargetKind.appearance_candidate:
+    if snapshot.canonical_target.kind in (
+        GenerationTargetKind.appearance_candidate, GenerationTargetKind.library_appearance_candidate,
+    ):
         # 归档由任务输出关系保证，明确采用前不发布到演员。
         for output in outputs:
             output.delivery_status = "skipped"

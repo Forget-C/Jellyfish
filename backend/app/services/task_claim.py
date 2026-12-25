@@ -63,7 +63,7 @@ async def _execution_target(db, task_id):
         if not project or project.created_at > task.created_at:
             return False
     kind = task.target_type
-    if kind in ASSET_TASK_TARGETS or kind in {"experiment_session", "appearance_candidate"}:
+    if kind in ASSET_TASK_TARGETS or kind in {"experiment_session", "appearance_candidate", "library_appearance_candidate"}:
         # require_task_access 已逐项核实槽位、父资产、实验室或候选的实际项目。
         return True
     if kind in {"storyboard_clues", "storyboard_notes", "storyboard_note_extraction", "storyboard_organization"}:

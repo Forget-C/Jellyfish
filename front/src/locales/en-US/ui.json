@@ -2165,6 +2165,8 @@
   "无法在当前项目找回这项候选任务": "This candidate task is unavailable in this project.",
   "任务仅保留已提交的内容，无法恢复未提交的输入。": "Tasks retain submitted content only. Unsubmitted changes cannot be recovered.",
   "找回已提交的候选": "Find submitted candidates",
+  "资产库暂无候选任务": "No candidate tasks in this library yet.",
+  "无法在资产库找回这项候选任务": "This candidate task is unavailable in the asset library.",
   "当前项目暂无候选任务": "No candidate tasks in this project yet.",
   "已归档，待采用": "Archived, awaiting selection",
   "{{ratio}} · {{count}} 张": "{{ratio}} · Images: {{count}}",

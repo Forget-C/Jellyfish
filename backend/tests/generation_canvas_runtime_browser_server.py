@@ -1829,7 +1829,7 @@ if __name__ == '__main__':
                     raise IdentityUnavailable
                 tenant, user = subject
                 return Principal(user=UserIdentity(user_id=user, display_name=user.title()),
-                                 membership=TenantMembership(tenant_id=tenant, is_tenant_admin=user == "admin"))
+                                 membership=TenantMembership(tenant_id=tenant, is_tenant_admin=user in {"admin", "library-manager"}))
 
             async def resolve(self, *, tenant_id, user_id):
                 principal = await self.current()

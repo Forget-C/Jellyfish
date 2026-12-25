@@ -7,7 +7,7 @@ from app.core.permissions import Action
 from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.task import Task
-from app.services.studio.asset_access import require_asset_scope
+from app.services.studio.asset_access import require_asset_scope, require_library_candidate
 from app.services.studio.entity_specs import entity_spec
 
 ANALYSIS_TARGETS = {
@@ -76,6 +76,11 @@ async def verified_task_project(db: TenantAsyncSession, task_id: str, project_id
         raise HTTPException(404, "Task not found")
     if row.target_removed:
         raise HTTPException(404 if action == "read" else 409, "任务原目标已删除")
+    if row.target_type == "library_appearance_candidate":
+        if project_id is not None:
+            raise HTTPException(404, "Task not found")
+        await require_library_candidate(db, row.target_id, action)
+        return None
     if row.target_type == "appearance_candidate":
         if not project_id or row.target_id != project_id:
             raise HTTPException(404, "Task not found")

@@ -85,7 +85,7 @@ class GenerationSubmitter:
                     frozen, snapshot.operation_input, snapshot.media, snapshot.execution_prompt,
                     canvas_submission=snapshot.canonical_target.kind == GenerationTargetKind.canvas_node,
                     image_purpose="asset_image" if snapshot.canonical_target.kind in (
-                        GenerationTargetKind.asset_image_slot, GenerationTargetKind.appearance_candidate,
+                        GenerationTargetKind.asset_image_slot, GenerationTargetKind.appearance_candidate, GenerationTargetKind.library_appearance_candidate,
                     ) else "video_reference",
                 )
             except ValueError as exc:

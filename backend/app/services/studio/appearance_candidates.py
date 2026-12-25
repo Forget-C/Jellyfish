@@ -1,12 +1,12 @@
 """外貌文字直接进入统一图片生成任务。"""
 
 from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.generation import (
     GenerationCommand, GenerationDelivery, GenerationModality, GenerationOperation, GenerationSubmitRequest,
     GenerationTarget, GenerationTargetKind, ImageGenerationOperationInput,
 )
+from app.core.tenant_access import TenantAsyncSession
 from app.schemas.task import TaskCreatedRead
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
@@ -19,13 +19,18 @@ class AppearanceCandidateRequest(BaseModel, extra="forbid", str_strip_whitespace
 
 
 async def submit_appearance_candidate(
-    db: AsyncSession, project_id: str, body: AppearanceCandidateRequest,
+    db: TenantAsyncSession, project_id: str | None, body: AppearanceCandidateRequest,
 ) -> TaskCreatedRead:
-    """项目本身是候选的业务目标，执行和归档沿用原发起人。"""
+    """库目标取自当前可信租户，项目目标独立核实项目资格。"""
+    target = (GenerationTarget(kind=GenerationTargetKind.appearance_candidate, entity_id=project_id)
+              if project_id is not None else GenerationTarget(
+                  kind=GenerationTargetKind.library_appearance_candidate,
+                  entity_id=db.access.principal.membership.tenant_id,
+              ))
     command = GenerationCommand(
         modality=GenerationModality.image, operation=GenerationOperation.image_generation,
         delivery=GenerationDelivery.async_polling,
-        target=GenerationTarget(kind=GenerationTargetKind.appearance_candidate, entity_id=project_id),
+        target=target,
         request=GenerationSubmitRequest(
             execution_prompt=body.appearance,
             operation_input=ImageGenerationOperationInput(target_ratio="1:1"),

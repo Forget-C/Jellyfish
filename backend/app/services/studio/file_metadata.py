@@ -231,7 +231,13 @@ class SqlAlchemyFileMetadataRepository:
                 raise FileConflict("素材仍被活动任务使用")
 
     async def mark_delete_requested(self, file_id: str, at: datetime) -> None:
-        """在当前事务中登记删除请求。"""
+        """文件锁内保留仍可找回的候选，历史状态只说明执行已结束。"""
+        for relation in (TaskInput, TaskOutput):
+            candidate = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
+                relation.file_id == file_id, Task.target_type.in_(("appearance_candidate", "library_appearance_candidate")),
+            ).limit(1)
+            if await self._db.scalar(candidate) is not None:
+                raise FileConflict("外貌候选任务仍需保留原件")
         await self._db.execute(update(FileItem).where(FileItem.id == file_id).values(delete_requested_at=at))
 
     async def upload_retention_ids(self, file_id: str, project_id: str) -> tuple[int, ...]:

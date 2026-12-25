@@ -2,7 +2,7 @@
 
 from fastapi import HTTPException
 
-from app.core.permissions import Action
+from app.core.permissions import Action, PermissionResource, PermissionUnavailable
 from app.core.tenant_access import TenantAsyncSession
 from app.services.studio.project_access import require_project
 
@@ -15,16 +15,34 @@ async def require_asset_scope(db: TenantAsyncSession, project_id: str | None, ac
         raise HTTPException(403, "仅租户管理员可管理库资源")
 
 
+async def require_library_candidate(db: TenantAsyncSession, tenant_id: str, action: Action) -> None:
+    """库创建与外发分别核权，不借用项目创建资格或某个项目的操作权。"""
+    access = db.access
+    if tenant_id != access.principal.membership.tenant_id:
+        raise HTTPException(404, "Task not found")
+    if action == "read":
+        return
+    await require_asset_scope(db, None, "create")
+    if access.policy is None:
+        raise PermissionUnavailable
+    resource = PermissionResource(kind="asset_library", tenant_id=tenant_id)
+    for operation in (("create", "execute") if action == "execute" else (action,)):
+        if not await access.policy.allows(access.principal, operation, resource):
+            raise HTTPException(403, "无权生成资产库候选")
+
+
 async def require_asset_image(db: TenantAsyncSession, project_id: str | None, file_id: str):
     """裸编号只接受独立图片、库来源或目标项目自身的图片。文件可下载不等于能公开。"""
     from sqlalchemy import or_, select
     from app.models.studio import FileUsage
     from app.models.task import Task, TaskOutput
     from app.services.studio.entity_specs import entity_spec
-    from app.services.studio.file_scope import project_private_file_ids
+    from app.services.studio.file_scope import private_library_candidate, project_private_file_ids
     from app.services.studio.files import require_available_file
 
     file = await require_available_file(db, file_id=file_id, expected_type="image")
+    if project_id is not None and await private_library_candidate(db, file.id):
+        raise HTTPException(403, "库候选尚未采用")
     if not await project_private_file_ids(db, [file.id]):
         return file
     if project_id is not None:

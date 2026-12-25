@@ -14,7 +14,7 @@ Action = Literal["read", "create", "update", "delete", "execute", "cancel"]
 class PermissionResource(BaseModel, frozen=True, extra="forbid", revalidate_instances="always"):
     """只由业务通过真实父链构造。创建下级时传已有父级。"""
 
-    kind: Literal["project", "story", "chapter", "draft", "task", "new_project"]
+    kind: Literal["project", "story", "chapter", "draft", "task", "new_project", "asset_library"]
     tenant_id: str = Field(pattern=r"^\S+$")
     project_id: str | None = Field(default=None, pattern=r"^\S+$")
     resource_id: str | None = Field(default=None, pattern=r"^\S+$")
@@ -22,9 +22,9 @@ class PermissionResource(BaseModel, frozen=True, extra="forbid", revalidate_inst
     @model_validator(mode="after")
     def check_target(self) -> Self:
         """已有对象必须指明真实项目。租户下的新建项目尚无对象标识。"""
-        if self.kind == "new_project":
+        if self.kind in {"new_project", "asset_library"}:
             if self.resource_id or self.project_id:
-                raise ValueError("新项目按租户判断")
+                raise ValueError("租户级操作无需项目或对象编号")
         elif not self.resource_id or not self.project_id:
             raise ValueError("项目内资源缺少归属或标识")
         elif self.kind == "project" and self.resource_id != self.project_id:
@@ -70,12 +70,21 @@ class ProjectPermissionPolicy(ABC):
             return False
         if target.kind == "new_project" and action != "create":
             return False
+        if target.kind == "asset_library":
+            return principal.membership.is_tenant_admin and action in {"create", "execute", "cancel"}
         access = await self.access_for(principal, target.project_id)
         return access is ProjectAccess.OPERATE or (access is ProjectAccess.READ and action == "read")
 
 
 class SingleUserPermissionPolicy(ProjectPermissionPolicy):
     """仅允许正式部署的唯一绑定在本租户内操作。"""
+
+    async def allows(self, principal: Principal, action: Action, resource: PermissionResource) -> bool:
+        """租户级操作不经过项目资格查询，也须核对唯一绑定。"""
+        if isinstance(resource, PermissionResource) and resource.kind == "asset_library":
+            if principal != await SingleUserIdentityProvider().current():
+                return False
+        return await super().allows(principal, action, resource)
 
     async def access_for(self, principal: Principal, project_id: str | None) -> ProjectAccess:
         """核对完整绑定，不信任单独的管理员标记。"""

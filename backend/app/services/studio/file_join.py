@@ -13,6 +13,7 @@ from app.models.generation_canvas import GenerationCanvas
 from app.services.generation_canvas.file_usage import current_file_usage
 from app.models.studio import FileItem, FileUsage, Project
 from app.services.studio.file_receipts import file_confirmation, save_confirmation
+from app.services.studio.file_scope import private_library_candidate
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.studio.files import build_file_service
 from app.services.studio.project_access import allows_project, require_project
@@ -44,6 +45,8 @@ async def check_file_join(db: TenantAsyncSession, file_id: str, project_id: str 
     usages = list(await db.scalars(select(FileUsage).where(FileUsage.file_id == file_id)))
     if project_id is not None and any(row.project_id == project_id for row in usages):
         return False
+    if await private_library_candidate(db, file_id):
+        raise HTTPException(403, "库候选尚未采用")
     origins = await _shareable_projects(db, usages)
     principal = db.access.principal
     owner = await db.scalar(select(FileItem.owner_user_id).where(FileItem.id == file_id))

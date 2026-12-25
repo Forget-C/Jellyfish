@@ -140,4 +140,25 @@ export class StudioGenerationTasksService {
             },
         });
     }
+    /**
+     * Create Library Candidate
+     * 在当前租户资产库生成私有候选，不接受客户端指定归属。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static submitLibraryAppearanceCandidate({
+        requestBody,
+    }: {
+        requestBody: AppearanceCandidateRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-tasks/library/appearance-candidates',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
 }

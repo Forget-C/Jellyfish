@@ -97,6 +97,9 @@ async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
             for row in (await db.execute(select(*columns).where(model.id.in_(ids)))).all():
                 found[row.id] = TaskSourceRead(kind=kind, id=row.id, title=row.name,
                                                project_id=row.project_id)
+        elif kind == "library_appearance_candidate":
+            for tenant in ids:
+                found[tenant] = TaskSourceRead(kind=kind, id=tenant, title="资产库")
         elif kind == "appearance_candidate":
             for row in (await db.execute(select(Project.id, Project.name).where(Project.id.in_(ids)))).all():
                 found[row.id] = TaskSourceRead(kind=kind, id=row.id, title=row.name, project_id=row.id)

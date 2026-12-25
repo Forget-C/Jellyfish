@@ -10,7 +10,7 @@ import { ResourceEditorFrame } from './ResourceEditorFrame'
 
 /** 关闭抽屉只停止查看，已受理的候选由统一任务继续执行。 */
 export function AppearanceCandidateDrawer({ projectId, initialTaskId, onClose, onCreated }: {
-  projectId: string
+  projectId?: string
   initialTaskId?: string
   onClose: () => void
   onCreated: (id: string) => void | Promise<unknown>
@@ -33,6 +33,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, onClose, o
   const saving = useRef(false)
 
   useEffect(() => {
+    if (!projectId) return
     const request = StudioProjectsService.getProjectApiV1StudioProjectsProjectIdGet({ projectId })
     request.then(({ data }) => setProject(data?.name ?? ''))
       .catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
@@ -48,10 +49,10 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, onClose, o
         const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
         if (!active) return
         const basis = data?.metadata?.appearance_candidate
-        if (!data || basis?.project_id !== projectId || typeof basis.appearance !== 'string') {
+        if (!data || basis?.project_id !== (projectId ?? null) || typeof basis.appearance !== 'string') {
           setResult(undefined)
           setAppearance('')
-          setError(t('无法在当前项目找回这项候选任务'))
+          setError(projectId ? t('无法在当前项目找回这项候选任务') : t('无法在资产库找回这项候选任务'))
           return
         }
         setAppearance(basis.appearance)
@@ -71,7 +72,10 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, onClose, o
     setBusy(true)
     setError('')
     try {
-      const { data } = await StudioGenerationTasksService.submitAppearanceCandidate({ projectId, requestBody: { appearance: appearance.trim() } })
+      const requestBody = { appearance: appearance.trim() }
+      const { data } = projectId
+        ? await StudioGenerationTasksService.submitAppearanceCandidate({ projectId, requestBody })
+        : await StudioGenerationTasksService.submitLibraryAppearanceCandidate({ requestBody })
       if (!data) throw new Error(t('未收到任务编号'))
       setTaskId(data.task_id)
     } catch (cause) {
@@ -113,9 +117,9 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, onClose, o
     actions={selected ? <Button aria-label={created ? t('重试刷新') : t('确认创建演员')} type="primary" loading={busy} disabled={!name.trim()} onClick={confirm}>
       {created ? t('重试刷新') : t('确认创建演员')}
     </Button> : taskId ? <Button onClick={onClose}>{t('关闭')}</Button> :
-      <Button type="primary" loading={busy} disabled={!project || !appearance.trim()} onClick={submit}>{t('生成候选')}</Button>}>
+      <Button type="primary" loading={busy} disabled={!!projectId && !project || !appearance.trim()} onClick={submit}>{t('生成候选')}</Button>}>
     <div className="resource-editor-fields resource-upload-form">
-      <strong>{project} · {t('外貌候选 · 1 张辨识图')}</strong>
+      <strong>{projectId ? project : t('资产库')} · {t('外貌候选 · 1 张辨识图')}</strong>
       <label>{t('外貌要求')}<Input.TextArea aria-label={t('外貌要求')} maxLength={8000} rows={5} value={appearance}
         disabled={!!taskId || busy} onChange={event => setAppearance(event.target.value)} /></label>
       <p>{t('仅生成候选，选图确认后才创建演员。')}</p>
@@ -130,7 +134,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, onClose, o
         <p>{t('任务编号')} · {taskId}</p>
         {output && !output.deleted ? <>
           <Image width={240} src={buildFileDownloadUrl(output.file_id)} alt={t('外貌候选')} />
-          {created ? <p>{t('已加入演员档案')}</p> : <CandidateDestinations key={output.file_id} fileId={output.file_id}>
+          {!projectId ? <CandidateDestinations key={output.file_id} fileId={output.file_id} /> : created ? <p>{t('已加入演员档案')}</p> : <CandidateDestinations key={output.file_id} fileId={output.file_id}>
             <Button disabled={busy} onClick={() => {
               setSelected(selected ? '' : output.file_id)
               setError('')

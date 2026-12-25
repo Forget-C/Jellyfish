@@ -8,8 +8,8 @@ const labels: Record<TaskStatus, string> = {
   queued: '排队中', running: '运行中', succeeded: '已完成', failed: '失败', cancelled: '已取消',
 }
 
-/** 仅在主动找回时分页查询本项目候选，选中任务后由创建抽屉读取获准的提交依据。 */
-export function CandidateHistory({ projectId, onOpen }: { projectId: string; onOpen: (id: string) => void }) {
+/** 仅在主动找回时分页查询当前范围的候选，选中任务后由创建抽屉读取获准的提交依据。 */
+export function CandidateHistory({ projectId, onOpen }: { projectId?: string; onOpen: (id: string) => void }) {
   const t = useUiText()
   const [cursors, setCursors] = useState<string[]>([])
   const [page, setPage] = useState<TaskPageRead>()
@@ -19,7 +19,7 @@ export function CandidateHistory({ projectId, onOpen }: { projectId: string; onO
   useEffect(() => {
     if (cursor === undefined) return
     const request = FilmService.listTasksApiV1FilmTasksGet({
-      projectId, targetType: 'appearance_candidate', cursor: cursor || undefined, limit: 10,
+      projectId, targetType: projectId ? 'appearance_candidate' : 'library_appearance_candidate', cursor: cursor || undefined, limit: 10,
     })
     request.then(({ data }) => {
       if (request.isCancelled) return
@@ -42,7 +42,7 @@ export function CandidateHistory({ projectId, onOpen }: { projectId: string; onO
     {failed && <Alert type="error" message={t('历史加载失败，请重试')} />}
     {cursors.length > 0 && !failed && !page && <Spin size="small" />}
     {page && <>
-      {!page.items.length && <p>{t('当前项目暂无候选任务')}</p>}
+      {!page.items.length && <p>{projectId ? t('当前项目暂无候选任务') : t('资产库暂无候选任务')}</p>}
       {page.items.map(item => <Button key={item.task_id} className="h-auto whitespace-normal break-all"
         onClick={() => onOpen(item.task_id)}>
         {new Date(item.created_at_ts * 1000).toLocaleString(currentLanguage())} · {t(labels[item.status])} · {item.task_id}
