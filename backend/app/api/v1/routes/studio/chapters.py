@@ -15,7 +15,7 @@ from app.api.tenant import get_tenant_db
 from app.api.workbench import workbench_db
 from app.core.permissions import Action
 from app.core.tenant_access import TenantAsyncSession
-from app.services.studio.project_access import allows_chapter, allows_project, readable_projects, require_chapter, require_project
+from app.services.studio.project_access import allows_story, allows_chapter, allows_project, readable_projects, require_chapter, require_project
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
@@ -145,6 +145,24 @@ async def chapter_save_receipt(chapter_id: str, request_id: str,
     if result is not None:
         await require_chapter(db, chapter_id, "read")
     return success_response(result)
+
+
+@router.get("/saved-source", operation_id="saved_chapter_source")
+async def saved_chapter_source(
+    project_id: str, chapter_index: int = Query(ge=1), event: int = Query(ge=1),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[fact_use.FactUse]:
+    """按项目章序和事件序号（均从一开始）查证最新正式保存的一项行动。"""
+    await require_project(db, project_id, "read")
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    chapter = await db.scalar(select(Chapter).where(
+        Chapter.project_id == project_id, Chapter.index == chapter_index))
+    if chapter is None or chapter.project_id != project_id:
+        return success_response(fact_use.FactUse(status="无匹配"))
+    if not await allows_chapter(db, chapter, "read"):
+        raise HTTPException(403, "无权读取章节原文")
+    return success_response(await fact_use.read_use(db, chapter, "saved", event - 1, "action", None))
 
 
 @router.get(

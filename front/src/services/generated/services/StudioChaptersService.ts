@@ -226,6 +226,34 @@ export class StudioChaptersService {
         });
     }
     /**
+     * Saved Chapter Source
+     * 按项目章序和事件序号（均从一开始）查证最新正式保存的一项行动。
+     * @returns ApiResponse_FactUse_ Successful Response
+     * @throws ApiError
+     */
+    public static savedChapterSource({
+        projectId,
+        chapterIndex,
+        event,
+    }: {
+        projectId: string,
+        chapterIndex: number,
+        event: number,
+    }): CancelablePromise<ApiResponse_FactUse_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/saved-source',
+            query: {
+                'project_id': projectId,
+                'chapter_index': chapterIndex,
+                'event': event,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * 获取章节
      * @returns ApiResponse_ChapterRead_ Successful Response
      * @throws ApiError
