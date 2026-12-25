@@ -1,6 +1,8 @@
 """Contracts for creating assets from explicitly supplied image sources."""
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.studio.asset_fields import ActorFields
+
 
 class UploadedAssetImage(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -15,6 +17,7 @@ class ImageSourceRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     project_id: str | None = Field(None, min_length=1, max_length=64)
     source_id: str | None = Field(None, min_length=1, max_length=64)
+    expected_actor_fields: ActorFields | None = Field(None, description="仅导入已核对的库演员外貌文字，不复制图片")
     supplementary_info: str | None = Field(None, max_length=8000)
     primary_file_id: str | None = Field(None, min_length=1)
     images: list[UploadedAssetImage] = Field(default_factory=list)

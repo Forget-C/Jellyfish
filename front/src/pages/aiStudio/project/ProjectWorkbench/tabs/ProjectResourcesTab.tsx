@@ -102,8 +102,8 @@ function ResourceFilters({ kind, value, onApply }: { kind: Kind; value: Filters;
   </Popover>
 }
 
-export function ProjectResourcesTab({ projectId, kind, resultCache }: {
-  projectId: string; kind: Kind; resultCache: Map<string, ProjectResourcePageResult>
+export function ProjectResourcesTab({ projectId, projectName, kind, resultCache }: {
+  projectId: string; projectName?: string; kind: Kind; resultCache: Map<string, ProjectResourcePageResult>
 }) {
   const uiText = useUiText()
   const navigate = useNavigate()
@@ -275,7 +275,7 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
           : uiText("{{value1}} {{total}} 项", { value1: uiText(result.query || result.filterCount ? '匹配' : '共'), total: result.total })}</span>}
       </div>
       <Space size="small" wrap className="project-resource-create">
-        <ResourceCreateButton kind={kind} projectId={projectId} onCreate={() => { setSeed(undefined); setCreateOpen(true) }} onCreated={onCreated}>
+        <ResourceCreateButton projectName={projectName} kind={kind} projectId={projectId} onCreate={() => { setSeed(undefined); setCreateOpen(true) }} onCreated={onCreated}>
           <Button ref={createTrigger} aria-label={role ? uiText("新建制作角色") : uiText("新建")} type="primary" icon={<PlusOutlined />}>{role ? uiText("新建制作角色") : uiText("新建")}</Button>
         </ResourceCreateButton>
         {!role && <Button type="link" onClick={goToLibrary}>{uiText("查看资产库")}</Button>}

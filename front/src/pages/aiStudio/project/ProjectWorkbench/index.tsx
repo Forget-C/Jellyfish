@@ -101,7 +101,7 @@ const ProjectWorkbench: FC = () => {
           {activeTab === 'chapters' && <ChaptersTab />}
           {activeTab === 'story' && projectId && <StoryTab key={projectId} projectId={projectId} />}
 
-          {resourceKind && projectId && <ProjectResourcesTab key={`${projectId}:${resourceKind}`} projectId={projectId}
+          {resourceKind && projectId && <ProjectResourcesTab projectName={project?.id === projectId ? project.name : undefined} key={`${projectId}:${resourceKind}`} projectId={projectId}
             kind={resourceKind} resultCache={resourceResults.current} />}
           {activeTab === 'files' && <FilesTab />}
           {activeTab === 'settings' && project && project.id === projectId && (

@@ -13,8 +13,8 @@ import type { ResourceKind } from './ResourceEditorDrawer'
 import './resourceCreate.css'
 
 /** 选择方式不创建对象；上传与导入共用独立的抽屉会话。 */
-export function ResourceCreateButton({ kind, projectId, onCreate, onCreated, onOpenUploads, children, projectUpload = false, initialName }: {
-  kind: ResourceKind; projectId?: string; onCreate: () => void; onCreated: (resourceId: string) => void | Promise<unknown>; children: ReactNode; projectUpload?: boolean; initialName?: string
+export function ResourceCreateButton({ kind, projectId, projectName, onCreate, onCreated, onOpenUploads, children, projectUpload = false, initialName }: {
+  kind: ResourceKind; projectId?: string; projectName?: string; onCreate: () => void; onCreated: (resourceId: string) => void | Promise<unknown>; children: ReactNode; projectUpload?: boolean; initialName?: string
   onOpenUploads?: () => void
 }) {
   const uiText = useUiText()
@@ -31,7 +31,7 @@ export function ResourceCreateButton({ kind, projectId, onCreate, onCreated, onO
     {kind === 'character' ? <span>{uiText("角色档案照已停写，请前往演员详情维护档案照。")}</span> : <button onClick={() => { setChoosing(false); if (onOpenUploads) onOpenUploads(); else setImagesOpen(true) }}>{projectId && !projectUpload ? <ImportOutlined aria-hidden /> : <UploadOutlined aria-hidden />}<strong>{projectId && !projectUpload ? uiText("从资产库导入") : uiText("上传图片")}</strong><span>{projectId && !projectUpload ? uiText("创建独立项目副本") : uiText("以图片创建资源")}</span></button>}
     {kind === 'actor' && projectId && !projectUpload && <button onClick={() => { setChoosing(false); setActorUpload(true) }}><UploadOutlined aria-hidden /><strong>{uiText("上传图片")}</strong><span>{uiText("以图片创建资源")}</span></button>}
   </div>}><span ref={trigger} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setChoosing(false); trigger.current?.querySelector('button')?.focus() } }}>{children}</span></Popover>
-    {imagesOpen && projectId && !projectUpload ? <LibraryImportDrawer kind={kind} projectId={projectId} onClose={close} onCreated={onCreated} /> : (imagesOpen || actorUpload) && <ResourceImageSourceDrawer kind={kind} projectId={projectId} projectUpload={projectUpload || actorUpload} initialName={initialName} onClose={close} onCreated={onCreated} />}
+    {imagesOpen && projectId && !projectUpload ? <LibraryImportDrawer projectName={projectName} kind={kind} projectId={projectId} onClose={close} onCreated={onCreated} /> : (imagesOpen || actorUpload) && <ResourceImageSourceDrawer kind={kind} projectId={projectId} projectUpload={projectUpload || actorUpload} initialName={initialName} onClose={close} onCreated={onCreated} />}
   </>
 }
 
@@ -129,14 +129,14 @@ export function ResourceImageSourceDrawer({ kind, projectId, onClose, onCreated,
   </>
 }
 
-export function LibraryImportDrawer({ kind, projectId, onClose, onCreated, casting }: { casting?: CastingTarget; kind: ResourceKind; projectId: string; onClose: () => void; onCreated: (id: string) => void | Promise<unknown> }) {
+export function LibraryImportDrawer({ kind, projectId, projectName, onClose, onCreated, casting }: { casting?: CastingTarget; projectName?: string; kind: ResourceKind; projectId: string; onClose: () => void; onCreated: (id: string) => void | Promise<unknown> }) {
   const t = useUiText()
   const importedId = useRef<string>()
-  return <ResourceSelectionDrawer mode="import" casting={casting} kind={kind} projectId={projectId} onClose={onClose} onConfirm={async (choice, name, requestId) => {
+  return <ResourceSelectionDrawer projectName={projectName} mode="import" casting={casting} kind={kind} projectId={projectId} onClose={onClose} onConfirm={async (choice, name, requestId, actorFields) => {
     try {
       if (!importedId.current) {
         await StudioEntitiesService.createImageSourceEntityApiV1StudioEntitiesEntityTypeImageSourcePost({ entityType: kind,
-          requestBody: { id: requestId, name, project_id: projectId, source_id: choice.id } })
+          requestBody: { id: requestId, name, project_id: projectId, source_id: choice.id, expected_actor_fields: actorFields } })
         importedId.current = requestId
       }
       await onCreated(importedId.current)

@@ -1,4 +1,5 @@
 {
+  "导入到「{{name}}」，外貌资料独立保存。": "Import into “{{name}}” and maintain appearance details independently.",
   "部分档案照不可用，请重新选择图片": "Some profile photos are unavailable. Choose another image.",
   "当前出演": "Current roles",
   "读取出演角色失败": "Could not load roles",

@@ -2,7 +2,8 @@ import { useUiText } from '../../../../uiText'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Empty, Image, Input, Pagination, Segmented, Skeleton, Tag, Button } from 'antd'
 import { CheckCircleFilled } from '@ant-design/icons'
-import { StudioEntitiesService } from '../../../../services/generated'
+import { ASSET_FIELDS, type AssetFacts } from './AssetFactsFields'
+import { StudioEntitiesService, type ActorFields } from '../../../../services/generated'
 import { buildFileDownloadUrl, resolveAssetUrl } from '../utils'
 import { readResourceImages, type ResourcePicture } from '../resourceImages'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -17,22 +18,24 @@ import type { ResourceKind } from './ResourceEditorDrawer'
 
 const viewLabels: Record<string, string> = { FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面' }
 
-export type ResourceChoice = LibraryAsset & { source: 'project' | 'library' }
+export type ResourceChoice = LibraryAsset & AssetFacts & { source: 'project' | 'library' }
 /** created locks the chosen source after a partial commit so retry cannot create another copy. */
 export type ResourceSelectionResult = { complete: boolean; created?: boolean; error?: string }
 export type CastingTarget = { character: string; current: string }
 type Props = {
+  projectName?: string
   casting?: CastingTarget
   mode: 'import' | 'select' | 'same-name'; projectId: string; kind: ResourceKind; objectName?: string
   assetId?: string | null; disabled?: boolean; onClose: () => void
-  onConfirm: (choice: ResourceChoice, name: string, requestId: string) => Promise<ResourceSelectionResult>
+  onConfirm: (choice: ResourceChoice, name: string, requestId: string, actorFields?: ActorFields) => Promise<ResourceSelectionResult>
 }
 
 /** One drawer session owns querying and selection; callers own resource creation and scene binding. */
-export function ResourceSelectionDrawer({ mode, casting, projectId, kind, objectName, assetId, disabled = false, onConfirm, onClose }: Props) {
+export function ResourceSelectionDrawer({ mode, casting, projectId, projectName, kind, objectName, assetId, disabled = false, onConfirm, onClose }: Props) {
   const uiText = useUiText()
   const id = useId()
   const importing = mode === 'import'
+  const actorImport = importing && kind === 'actor' && !casting
   const [sameName, setSameName] = useState(mode === 'same-name')
   const [source, setSource] = useState<'project' | 'library'>(importing ? 'library' : 'project')
   const requestId = useRef(crypto.randomUUID()), lock = useRef(false), accepted = useRef(false)
@@ -52,16 +55,21 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, kind, object
     setLoading(true); setError('')
     const sources = kind === 'character' ? ['project'] as const : sameName ? ['project', 'library'] as const : [source]
     void Promise.all(sources.map(async currentSource => {
+      if (actorImport) await StudioEntitiesService.checkPersonDraftAccess({ action: 'create', projectId })
       const response = await StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
         entityType: kind,
         projectId: currentSource === 'project' ? projectId : undefined,
         q: query, exactName: sameName ? objectName : undefined, page, pageSize: 12 })
       return { items: ((response.data?.items ?? []) as ResourceChoice[]).map(row => ({ ...row, source: currentSource })), total: response.data?.pagination.total ?? 0 }
     })).then(results => { if (current) { setRows(results.flatMap(value => value.items)); setTotal(sameName ? Math.max(...results.map(value => value.total)) : results[0].total) } })
-      .catch(cause => { if (current) setError(apiErrorMessage(cause)) })
+      .catch(cause => {
+        if (!current) return
+        if (actorImport && !created) { setRows([]); setSelected(undefined) }
+        setError(apiErrorMessage(cause))
+      })
       .finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [projectId, kind, objectName, sameName, source, query, page, retry])
+  }, [actorImport, projectId, kind, objectName, sameName, source, query, page, retry])
   useEffect(() => {
     if (!selected) return
     let current = true
@@ -71,13 +79,20 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, kind, object
       .finally(() => { if (current) setPicturesLoading(false) })
     return () => { current = false }
   }, [kind, selected, pictureRetry])
-  const blocked = disabled || !selected || loading || selected.source === 'library' && !created && (!copyName.trim() || picturesLoading || !!pictureError || !pictures.length)
+  const textOnly = actorImport && selected && !picturesLoading && !pictureError && !pictures.length
+  const appearance = textOnly && (selected.origin === 'created' || selected.details_editable)
+    ? [...ASSET_FIELDS.actor, { key: 'supplementary_info' as const, label: '补充信息' }].flatMap(({ key, label }) => {
+      const value = selected[key]
+      return value?.trim() ? [{ key, label, value }] : []
+    }) : []
+  const blocked = disabled || !selected || loading || selected.source === 'library' && !created && (!copyName.trim() || picturesLoading || !!pictureError || (!pictures.length && (!appearance.length || !projectName)))
   const content = useRef<HTMLDivElement>(null)
   const submit = async () => {
     if (lock.current || blocked || !selected) return false
     lock.current = true; setPending(true); setError('')
     try {
-      const result = await onConfirm(selected, copyName.trim(), requestId.current)
+      const result = await onConfirm(selected, copyName.trim(), requestId.current,
+        textOnly ? Object.fromEntries(appearance.map(({ key, value }) => [key, value])) : undefined)
       if (result.created) setCreated(true)
       if (result.complete) { accepted.current = true; return true }
       content.current?.scrollTo({ top: 0 })
@@ -97,7 +112,7 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, kind, object
     actions={<Button type="primary" aria-label={action} loading={pending} disabled={blocked} onClick={async () => { if (await submit()) onClose() }}>{action}</Button>}>
     <div className="object-resource-picker resource-import-form resource-editor-fields">
       <div className="object-resource-picker-toolbar">
-      {importing && !casting && <p>{uiText("复制全部有效图片，后续修改与资产库独立保存。")}</p>}
+      {importing && !casting && !actorImport && <p>{uiText("复制全部有效图片，后续修改与资产库独立保存。")}</p>}
       {assetId && <Alert type="info" showIcon message={uiText("重新选用将更新本场及沿用它的画布动态参考。原资源、固定图片与已受理任务会保留。")} />}
       {kind !== 'character' && !importing && !sameName && <Segmented aria-label={uiText("资源来源")} value={source} options={[{ value: 'project', label: uiText("项目资源") }, { value: 'library', label: uiText("资产库") }]} disabled={pending || created} onChange={value => {
         setSource(value as typeof source); setSearch(''); setQuery(''); setPage(1); setSelected(undefined); setPictures([])
@@ -120,8 +135,12 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, kind, object
         {total > 12 && <Pagination size="small" current={page} pageSize={12} total={total} showSizeChanger={false} onChange={setPage} disabled={pending || created} />}
       </> : !error && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sameName ? uiText("未找到同名资源") : source === 'library' ? importing ? query ? uiText("未找到匹配的资产") : uiText("资产库暂无可导入资产") : uiText("未找到匹配的资产库资源") : uiText("未找到匹配的项目资源")} />}
       {selected && <section className="resource-import-selection"><strong>{uiText("已选资源：")}{selected.name}</strong><p>{selected.description || uiText("未填写描述")}</p>
-        {selected.source === 'library' && <><p>{uiText("将复制全部有效图片创建独立项目副本，后续修改与资产库独立保存。若项目已有同名对象，请修改副本名称或返回选用已有项目资源。")}</p><label>{importing && !casting ? uiText("名称") : uiText("副本名称")}<Input aria-label={importing && !casting ? uiText("名称") : uiText("副本名称")} maxLength={255} value={copyName} disabled={pending || created} onChange={event => setCopyName(event.target.value)} /></label></>}
-        {picturesLoading ? <Skeleton active title={false} paragraph={{ rows: 1 }} /> : pictureError ? <Alert type="warning" message={pictureError} action={<Button disabled={pending} onClick={() => setPictureRetry(value => value + 1)}>{uiText("重试图片")}</Button>} /> : pictures.length ? <Image.PreviewGroup preview={{ visible: previewOpen, onVisibleChange: setPreviewOpen }}><div className="resource-import-pictures">{pictures.map(picture => <figure key={picture.id}><Image src={buildFileDownloadUrl(picture.file_id!)} alt={importing ? uiText("来源图片 {{id}}", { id: picture.id }) : uiText("{{name}}成员图片", { name: selected.name })} /><figcaption>{uiText(viewLabels[picture.view_angle ?? ''] ?? picture.view_angle ?? "图片")}{picture.is_primary ? uiText(" · 主图") : ''}</figcaption></figure>)}</div></Image.PreviewGroup> : <p>{selected.source === 'library' ? importing ? uiText("来源没有有效图片，暂时不能导入。") : uiText("来源没有有效图片，无法导入。") : uiText("暂无图片，选用后可进入详情准备图片。")}</p>}
+        {selected.source === 'library' && <>{textOnly ? <>
+          <p>{uiText("导入到「{{name}}」，外貌资料独立保存。", { name: projectName })}</p>
+          {appearance.length ? appearance.map(({ key, label, value }) => <p key={key} className="break-all">{uiText(label)} · <span>{value}</span></p>)
+            : <p>{uiText("请补充有效的外貌说明或档案照。")}</p>}
+        </> : <p>{uiText("将复制全部有效图片创建独立项目副本，后续修改与资产库独立保存。若项目已有同名对象，请修改副本名称或返回选用已有项目资源。")}</p>}<label>{importing && !casting ? uiText("名称") : uiText("副本名称")}<Input aria-label={importing && !casting ? uiText("名称") : uiText("副本名称")} maxLength={255} value={copyName} disabled={pending || created} onChange={event => setCopyName(event.target.value)} /></label></>}
+        {picturesLoading ? <Skeleton active title={false} paragraph={{ rows: 1 }} /> : pictureError ? <Alert type="warning" message={pictureError} action={<Button disabled={pending} onClick={() => setPictureRetry(value => value + 1)}>{uiText("重试图片")}</Button>} /> : pictures.length ? <Image.PreviewGroup preview={{ visible: previewOpen, onVisibleChange: setPreviewOpen }}><div className="resource-import-pictures">{pictures.map(picture => <figure key={picture.id}><Image src={buildFileDownloadUrl(picture.file_id!)} alt={importing ? uiText("来源图片 {{id}}", { id: picture.id }) : uiText("{{name}}成员图片", { name: selected.name })} /><figcaption>{uiText(viewLabels[picture.view_angle ?? ''] ?? picture.view_angle ?? "图片")}{picture.is_primary ? uiText(" · 主图") : ''}</figcaption></figure>)}</div></Image.PreviewGroup> : !textOnly && <p>{selected.source === 'library' ? importing ? uiText("来源没有有效图片，暂时不能导入。") : uiText("来源没有有效图片，无法导入。") : uiText("暂无图片，选用后可进入详情准备图片。")}</p>}
       </section>}
       </div>
     </div>

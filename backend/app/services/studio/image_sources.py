@@ -1,4 +1,4 @@
-"""图片来源对象的创建与独立复制，不继承来源档案或任务历史。"""
+"""图片来源对象的创建与独立复制，演员可单独导入核对过的外貌文字。"""
 from hashlib import sha256
 import json
 
@@ -60,9 +60,12 @@ async def create_image_source(db, *, entity_type, request):
     require_image_writable(entity_type)
     payload = request.model_dump(mode="json")
     # 保持已有创建请求的指纹不变。
-    for field in ("primary_file_id", "supplementary_info"):
+    for field in ("primary_file_id", "supplementary_info", "expected_actor_fields"):
         if payload[field] is None:
             del payload[field]
+    review = request.expected_actor_fields
+    if review is not None and (entity_type != "actor" or not request.source_id):
+        raise HTTPException(422, "仅从资产库导入演员时可核对外貌文字")
     if entity_type != "actor" or request.source_id:
         if request.primary_file_id or request.supplementary_info is not None or any(
                 image.view_angle == "UNKNOWN" for image in request.images):
@@ -90,8 +93,17 @@ async def create_image_source(db, *, entity_type, request):
     elif request.project_id:
         if entity_type not in {"actor", "scene", "prop"}:
             raise HTTPException(422, "项目上传仅支持演员、场景和道具")
-    rows = await source_images(db, spec, source.id) if request.source_id else []
-    if request.source_id and not rows:
+    fields = {}
+    if review is not None:
+        fields = review.model_dump(exclude_unset=True)
+        if not fields or not all(value and value.strip() for value in fields.values()):
+            raise HTTPException(422, "请补充有效的外貌说明或档案照。")
+        if source.origin != "created" and not source.details_editable:
+            raise HTTPException(422, "演员外貌说明尚未确认")
+        if any(getattr(source, key) != value for key, value in fields.items()):
+            raise HTTPException(409, "演员外貌说明已变化，请重新核对")
+    rows = await source_images(db, spec, source.id) if request.source_id and not fields else []
+    if request.source_id and not rows and not fields:
         raise HTTPException(422, "来源没有有效图片")
     if not request.source_id:
         for image in request.images:
@@ -116,7 +128,9 @@ async def create_image_source(db, *, entity_type, request):
         return previous
     target = spec.model(id=request.id, name=request.name, project_id=request.project_id,
         origin="library" if request.source_id else "upload", source_kind=entity_type if request.source_id else None,
-        source_id=request.source_id, source_request_hash=fingerprint)
+        source_id=request.source_id, source_request_hash=fingerprint, **fields)
+    if fields:
+        target.details_editable = True
     if request.supplementary_info is not None:
         target.supplementary_info = request.supplementary_info.strip()
     db.add(target)
