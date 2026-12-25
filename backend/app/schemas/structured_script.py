@@ -10,7 +10,7 @@ SCRIPT_CONTEXT = {'shot_number', 'camera', 'movement', 'duration', 'requirement'
 
 _FIELDS = {
     'action': {'subject', 'objects', 'position'},
-    'dialogue': {'speaker', 'addressee', 'delivery', 'performance'},
+    'dialogue': {'speaker', 'addressee', 'listener', 'delivery', 'performance'},
     'description': {'subject', 'scope'},
     'sound': {'source', 'space'},
     'screen_text': {'carrier'},

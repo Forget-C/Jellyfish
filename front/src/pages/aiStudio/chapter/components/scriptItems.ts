@@ -13,7 +13,7 @@ export const scriptKinds: Record<ScriptItem['kind'], string> = {
 
 const attributes = {
   action: { subject: '主体', objects: '涉及对象', position: '关键变化位置' },
-  dialogue: { speaker: '说话人', addressee: '说话对象', delivery: '表达方式', performance: '原稿表演提示' },
+  dialogue: { speaker: '说话人', addressee: '说话对象', listener: '实际听见者', delivery: '表达方式', performance: '原稿表演提示' },
   description: { subject: '描述对象', scope: '描述范围' },
   sound: { source: '声源', space: '空间关系' },
   screen_text: { carrier: '文字载体' },

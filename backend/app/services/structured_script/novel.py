@@ -25,6 +25,8 @@ class Passage(BaseModel):
     source: str = ''
     carrier: str = ''
     speaker: str = ''
+    addressee: str = ''
+    listener: str = ''
     dialogue: str = ''
     location: str = ''
     time: str = ''
@@ -55,6 +57,8 @@ def _arrange(llm, inputs, rows):
               '可在行内拆分，保留标点、重复、视角、转述和限定。动作 action，描写 description，'
               '心理、情绪和背景 note，不补动作，不把心理当成旁白。仅明确发言如林渡说：“走。”用 dialogue，'
               'speaker 林渡，dialogue 走。只摘录，不改写，其他内容另列。'
+              '他对他说：“走。”，只有江涛听见。分别填写 speaker 他、addressee 他、listener 江涛。'
+              '不要由说话对象推断谁听见。保留原称、误认和观众获知限制，不用真实身份替换。'
               '有叙事作用的黑场用 description，旁白和纯声音用 sound，画面文字用 screen_text，'
               '均可独立成场。声源 source 和文字载体 carrier 只从本段摘录，保留原句，不虚构人物与地点。'
               '故事事实、场记、连续性说明、拍摄要求、章末回顾、下集提示各自完整作 note，'
@@ -123,19 +127,23 @@ def _fields(part, line):
     label = re.match(r'\s*(\w+)\s*[:：]', part.excerpt)
     if label and label[1] in NOTE_SCOPE:
         if (part.kind != 'note' or part.category != label[1] or part.boundary or part.event
-                or part.storyline or part.speaker or part.dialogue):
+                or part.storyline or part.speaker or part.dialogue or part.addressee or part.listener):
             raise DirectingOutputError('穿插说明不得作为剧情或新场次：' + part.excerpt)
         return {'note': line, 'category': _slice(line, label.start(1), label[1])}
     if part.category:
         raise DirectingOutputError('请核对说明类别出处')
 
     if part.kind != 'dialogue':
-        if part.speaker or part.dialogue:
+        if part.speaker or part.dialogue or part.addressee or part.listener:
             raise DirectingOutputError('非对白不能指定台词或说话人')
         return {part.kind: line}
     # 限定完整引语，避免把转述、前后动作或另一句台词吞作对白格式。
-    match = re.fullmatch(r'(?P<speaker>[^，。！？：“”]+?)(?:说道|问道|喊道|说|问|喊|道)?[：，]?“(?P<dialogue>[^“”]+)”', part.excerpt)
-    if not match or match['speaker'] != part.speaker or match['dialogue'] != part.dialogue:
+    address = r'对(?P<addressee>[^，。！？：“”]+?)' if part.addressee else ''
+    heard = r'，(?P<restriction>只有(?P<listener>[^，。！？：“”]+)听见。)' if part.listener else ''
+    match = re.fullmatch(r'(?P<speaker>[^，。！？：“”]+?)' + address
+                         + r'(?:说道|问道|喊道|说|问|喊|道)?[：，]?“(?P<dialogue>[^“”]+)”' + heard, part.excerpt)
+    if not match or any(getattr(part, key) != value for key, value in match.groupdict().items()
+                        if key != 'restriction' or part.restriction):
         raise DirectingOutputError('请核对小说对白和说话人：' + part.excerpt)
     return {name: _slice(line, match.start(name), value) for name, value in match.groupdict().items()}
 

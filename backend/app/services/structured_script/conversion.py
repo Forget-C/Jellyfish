@@ -13,6 +13,9 @@ from app.services.structured_script.structure import script_structure
 from app.services.structured_script.verbatim import check_verbatim
 
 
+_DIALOGUE_ROLES = ('speaker', 'addressee', 'listener')
+
+
 def _participants(inputs, start, end):
     text = inputs.raw_text
 
@@ -57,9 +60,11 @@ def _available_rows(inputs, rows, start, end):
         left, right = row.line.span
         if left < paused_until:
             continue
-        # 照录原话不需要推定话中所指，只有说话人的不确定性会改变这条对白。
-        first, last = row.fields['speaker'].span if row.kind == 'dialogue' and 'speaker' in row.fields else (left, right)
-        blockers = [ref for ref, usable in checks if not usable and ref['start'] < last and ref['end'] > first]
+        # 照录原话不推定话中所指，明示参与者的指代则需要逐处核对。
+        spans = ([row.fields[k].span for k in _DIALOGUE_ROLES if k in row.fields]
+                 if row.kind == 'dialogue' else [(left, right)])
+        blockers = [ref for ref, usable in checks if not usable and any(
+            ref['start'] < last and ref['end'] > first for first, last in spans)]
         if not blockers or row.kind == 'screen_text':
             ready.append(row)
             continue
@@ -87,21 +92,37 @@ def _content(row, refs, members):
         return item
     if kind == 'screen_text':
         return item
-    start, end = row.fields['speaker' if kind == 'dialogue' else kind].span
-    for ref in refs:
-        if start <= ref['start'] and ref['end'] <= end:
-            for identity in ref['targets']:
-                key = identity, ref.get('role_id')
-                member = members.setdefault(key, dict(id=str(uuid4()), identity_id=identity,
-                                                      name=ref['excerpt'], role_id=key[1]))
-                if member['id'] not in item['participant_ids']:
-                    item['participant_ids'].append(member['id'])
-                if kind == 'dialogue':
-                    item['participation'][member['id']] = dict(roles=['speaker'])
-    if kind == 'dialogue' and not item['participant_ids'] and not any(
-            ref.get('certainty') == '有意留白' and start <= ref['start'] < ref['end'] <= end for ref in refs):
-        raise DirectingOutputError('请先核对说话人的指代：' + attrs['speaker'])
+    if kind == 'dialogue':
+        for role in _DIALOGUE_ROLES:
+            if role in row.fields:
+                _bind(item, row.fields[role].span, refs, members, role)
+    else:
+        _bind(item, row.fields[kind].span, refs, members)
+        if kind == 'sound' and 'source' in row.fields:
+            _bind(item, row.fields['source'].span, refs, members, 'source')
     return item
+
+
+def _bind(item, span, refs, members, role=None):
+    """按本字段位置绑定参与者。同一人的真名、化名和代词不可互相替换。"""
+    start, end = span
+    matches = [ref for ref in refs if start <= ref['start'] < ref['end'] <= end]
+    if role in _DIALOGUE_ROLES and not matches:
+        raise DirectingOutputError('请先核对对白参与者的指代：' + item['attributes'][role])
+    for ref in matches:
+        for identity in ref['targets']:
+            key = identity, ref.get('role_id'), ref['excerpt']
+            member = members.setdefault(key, dict(id=str(uuid4()), identity_id=identity,
+                                                  name=ref['excerpt'], role_id=key[1]))
+            ident = member['id']
+            if ident not in item['participant_ids']:
+                item['participant_ids'].append(ident)
+            if role:
+                detail = item['participation'].setdefault(ident, dict(roles=[], modes=[]))
+                if role not in detail['roles']:
+                    detail['roles'].append(role)
+                if role == 'source' and item['attributes'].get('restriction') == '仅出声':
+                    detail['modes'] = ['voice']
 
 
 def convert_script(inputs, llm):
@@ -143,7 +164,7 @@ def _candidate(inputs, rows, refs, start, end):
         if (row.issue or not row.scene_id or row.kind not in ('scene', 'action', 'dialogue', 'screen_text', 'description', 'note', 'sound')
                 or row.kind == 'scene' and row.fields.keys() - {'scene_number', 'heading'}
                 or row.fields.keys() - {'scene_number', 'heading', 'action', 'dialogue',
-                                        'speaker', 'performance', 'screen_text', 'description', 'note',
+                                        'speaker', 'addressee', 'listener', 'performance', 'screen_text', 'description', 'note',
                                         'sound', 'source', 'carrier', 'category'} - SCRIPT_CONTEXT):
             raise DirectingOutputError('请核对原稿结构：' + row.line.evidence.quote)
         if row.scene_id != scene_id:
