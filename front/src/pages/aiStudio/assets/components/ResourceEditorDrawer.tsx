@@ -1,4 +1,4 @@
-import { ActorCopyReview, useActorCopyReview } from './ActorCopyReview'
+import { ActorCopyPhotos, ActorCopyReview, useActorCopyReview } from './ActorCopyReview'
 import { ActorDerivation } from './ActorDerivation'
 import { personChanges, personDrafts, personDraftScope, type PersonDraft, type Fields } from './personDraft'
 import { readWorkDraft, removeWorkDraft, writeWorkDraft } from '../../../../store/workDraft'
@@ -757,8 +757,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     finally { if (epoch === loadEpoch.current) { setBusy(false); setSavingViewDefault(undefined) } }
   }
   const actorCopy = kind === 'actor'
-  const photoCount = actorCopy ? profileSnapshot(images).length : 0
-  const review = useActorCopyReview(actorCopy ? resource : undefined, photoCount)
+  const review = useActorCopyReview(actorCopy ? resource : undefined, actorCopy ? images : [])
   const enterLibrary = () => {
     if (!resource) return
     review.reset()
@@ -773,8 +772,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     if (!resource?.project_id || busy || (dirty && !actorCopy)) return
     setBusy(true); setError('')
     try {
-      const reviewed = kind === 'character' || actorCopy ? profileSnapshot(images) : undefined
-      if (reviewed) {
+      const reviewed = actorCopy ? review.photos : kind === 'character' ? profileSnapshot(images) : undefined
+      if (reviewed && !actorCopy) {
         const epoch = loadEpoch.current
         const latest = await readResourceImages(kind, resource.id)
         if (epoch !== loadEpoch.current) return
@@ -817,7 +816,9 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       target?.focus({ preventScroll: true })
     }))
   }
+  const [copyPreview, setCopyPreview] = useState(false)
   const close = () => {
+    if (copyPreview) { setCopyPreview(false); return }
     if (page === 'publish') { setPage('editor'); return }
     if (page === 'adopt') { setPage('editor'); return }
     if (page === 'references') { setPage(pickerReturn); return }
@@ -1210,13 +1211,13 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
                 setPage('publish')
               }
             }}>{uiText('先保存再核对')}</Button>} />}
-          {!!photoCount && <p>{uiText("将复制 {{count}} 张档案照", { count: photoCount })}</p>}
+          <ActorCopyPhotos review={review} disabled={busy} publish previewOpen={copyPreview} onPreview={setCopyPreview} />
           <ActorCopyReview review={review} name={publishName} disabled={busy} />
         </> : kind === 'character' ? <Alert type="info" message={uiText("将角色转为独立演员，只复制下列档案照并保留主图和各视角默认图。定妆照、角色设定、选角和生成记录留在项目中。")} />
           : <p>{uiText("原项目对象保留，副本后续分别维护。将复制名称和全部有效图片，保留主图及各视角默认图，不复制基础设定或生成历史。")}</p>}
         {!actorCopy && !busy && !imageError && !images.some(image => image.file_id) && <Alert type="warning" message={kind === 'character' ? uiText("角色档案照已停写，请前往演员详情维护档案照。") : uiText("请先添加或生成有效图片，再进入资产库。")} />}
         {imageError && <Alert type="error" message={imageError} action={resource && <Button onClick={() => void reloadImages(resource.id)}>{uiText("重试读取图片")}</Button>} />}
-        <div className="resource-reference-grid">{images.filter(image => image.file_id).map(image => <div key={image.id}><Image src={buildFileDownloadUrl(image.file_id!)} alt={uiText("入库图片 {{id}}", { id: image.id })} />{image.view_angle && angleLabel(image.view_angle)}{image.is_primary && <Tag>{uiText("主图")}</Tag>}{image.is_view_default && <Tag>{uiText("视角默认")}</Tag>}</div>)}</div>
+        {!actorCopy && <div className="resource-reference-grid">{images.filter(image => image.file_id).map(image => <div key={image.id}><Image src={buildFileDownloadUrl(image.file_id!)} alt={uiText("入库图片 {{id}}", { id: image.id })} />{image.view_angle && angleLabel(image.view_angle)}{image.is_primary && <Tag>{uiText("主图")}</Tag>}{image.is_view_default && <Tag>{uiText("视角默认")}</Tag>}</div>)}</div>}
       </div> : page === 'adopt' ? <div className="resource-editor-fields"><h3>{uiText("是否使用参考主体作为主图？")}</h3><p>{uiText("选择一张图片后将复制为当前对象的独立主图；当前已有图片继续保留。")}</p>
         <div className="resource-reference-grid">{subjectImages.map((reference, index) => <Button className="resource-reference-tile" key={`${reference.file_id}:${index}`} aria-pressed={adoptionIndex === index}
           onClick={() => setAdoptionIndex(index)}><Image preview={false} src={buildFileDownloadUrl(reference.file_id)} alt={uiText("参考主体图片 {{value1}}", { value1: index + 1 })} />{reference.view_angle ? angleLabel(reference.view_angle) : uiText("未标注视角（采用时归入正面）")} {uiText("· 图片")} {index + 1}</Button>)}</div>

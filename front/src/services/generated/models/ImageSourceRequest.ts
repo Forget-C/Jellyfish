@@ -18,7 +18,7 @@ export type ImageSourceRequest = {
      */
     expected_actor_fields?: (ActorCopyFields | null);
     /**
-     * 从库导入演员时核对的全部有效档案照
+     * 从库导入演员时核对并选中的有效档案照
      */
     expected_profile_images?: (Array<ReviewedProfileImage> | null);
     supplementary_info?: (string | null);

@@ -42,11 +42,15 @@ async def source_images(db, spec, source_id):
     ).order_by(spec.image_model.created_at, spec.image_model.id)))
 
 
-def check_reviewed_images(images, expected):
+def check_reviewed_images(images, expected, *, partial=False):
     """预览顺序不决定主图，须在父对象锁内核对实际复制的成员。"""
+    if partial:
+        selected = {row.id for row in expected}
+        images = [row for row in images if row.id in selected]
     current = [ReviewedProfileImage.model_validate(row) for row in images]
     if sorted(current, key=lambda row: row.id) != sorted(expected, key=lambda row: row.id):
         raise HTTPException(409, "档案照已变化，请重新核对")
+    return images
 
 
 async def copy_images(db, *, source_rows, target_spec, target_id, project_id=None, actor_source=None):
@@ -136,7 +140,7 @@ async def create_image_source(db, *, entity_type, request):
         fields = reviewed_actor_fields(source, review, with_photos=bool(photos))
     rows = await source_images(db, spec, source.id) if request.source_id and (review is None or photos is not None) else []
     if photos is not None:
-        check_reviewed_images(rows, photos)
+        rows = check_reviewed_images(rows, photos, partial=True)
     if request.source_id and not rows and not fields:
         raise HTTPException(422, "来源没有有效图片")
     if not request.source_id:

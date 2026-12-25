@@ -54,7 +54,7 @@ async def publish_to_library(
     if expected_profile_images is not None:
         if entity_type not in {"actor", "character"}:
             raise HTTPException(422, "仅人物入库支持核对档案照")
-        check_reviewed_images(images, expected_profile_images)
+        images = check_reviewed_images(images, expected_profile_images, partial=entity_type == "actor")
     if not images and not fields:
         raise HTTPException(422, "入库前需要至少一张有效图片")
     target = target_spec.model(id=uuid4().hex, name=copy_name, project_id=None,

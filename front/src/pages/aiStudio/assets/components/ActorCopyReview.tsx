@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Checkbox } from 'antd'
+import { Alert, Button, Checkbox, Image } from 'antd'
 import { StudioEntitiesService, type ActorCopyFields } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import { profileSnapshot, type ResourcePicture } from '../resourceImages'
+import { buildFileDownloadUrl } from '../utils'
 import { ASSET_FIELDS, type AssetFacts } from './AssetFactsFields'
 
 type Profile = AssetFacts & { name: string; tags?: string[] | null; visual_style?: string | null; style?: string | null }
@@ -16,7 +18,12 @@ function fields(actor?: Profile) {
 }
 
 /** 两个方向都默认只复制已保存的外貌，标签和演员自身风格须主动选取。 */
-export function useActorCopyReview(actor?: Profile, photoCount = 0) {
+export function useActorCopyReview(actor: Profile | undefined, pictures: ResourcePicture[]) {
+  const [excluded, setExcluded] = useState<number[]>([])
+  const [unavailable, setUnavailable] = useState<number[]>([])
+  const members = profileSnapshot(pictures)
+  const validPhotos = members.filter(row => !unavailable.includes(row.id))
+  const photos = validPhotos.filter(row => !excluded.includes(row.id))
   const [omitted, setOmitted] = useState(defaults)
   const appearance = fields(actor)
   const chosen = appearance.filter(({ key }) => !omitted.includes(key))
@@ -31,7 +38,13 @@ export function useActorCopyReview(actor?: Profile, photoCount = 0) {
     ...(actor?.tags?.length ? [{ key: 'tags', label: '标签', value: actor.tags.join(' · ') }] : []),
     ...(style ? [{ key: 'style', label: '演员自身风格', value: style }] : []),
   ]
-  return { selected, valid: !!chosen.length || photoCount > 0, items, omitted, setOmitted, reset: () => setOmitted(defaults) }
+  return {
+    selected, valid: !!chosen.length || photos.length > 0, items, omitted, setOmitted,
+    members, photos, unavailable, validCount: validPhotos.length,
+    markUnavailable: (id: number) => setUnavailable(prev => prev.includes(id) ? prev : [...prev, id]),
+    togglePhoto: (id: number) => setExcluded(prev => prev.includes(id) ? prev.filter(key => key !== id) : [...prev, id]),
+    reset: () => { setOmitted(defaults); setExcluded([]); setUnavailable([]) },
+  }
 }
 
 export function ActorCopyReview({ review, name, projectId, disabled }: {
@@ -69,5 +82,34 @@ export function ActorCopyReview({ review, name, projectId, disabled }: {
         {fields(existing).map(item => <div key={item.key}>{t(item.label)} · <span>{item.value}</span></div>)}
         <div>{existing.tags?.join(' · ')}</div><div>{existing.visual_style} {existing.style}</div>
       </div>} />}
+  </>
+}
+
+const angles: Record<string, string> = { FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面', UNKNOWN: '角度未定' }
+
+export function ActorCopyPhotos({ review, disabled, publish, previewOpen, onPreview }: {
+  review: ReturnType<typeof useActorCopyReview>; disabled: boolean; publish?: boolean; previewOpen: boolean; onPreview: (open: boolean) => void
+}) {
+  const t = useUiText()
+  if (!review.members.length) return null
+  return <>
+    <p aria-live="polite">{t('有效档案照 {{count}} 张', { count: review.validCount })} · {t('将复制 {{count}} 张档案照', { count: review.photos.length })}</p>
+    <Image.PreviewGroup preview={{ visible: previewOpen, onVisibleChange: onPreview }}>
+      <div className="resource-import-pictures">{review.members.map(row => {
+        const unavailable = review.unavailable.includes(row.id)
+        return <figure key={row.id}>
+          <Image src={buildFileDownloadUrl(row.file_id)} alt={t(publish ? '入库图片 {{id}}' : '来源图片 {{id}}', { id: row.id })}
+            preview={!unavailable} onError={() => review.markUnavailable(row.id)} />
+          <figcaption>
+            <Checkbox aria-label={t('复制档案照 {{id}}', { id: row.id })} disabled={disabled || unavailable}
+              checked={review.photos.some(item => item.id === row.id)} onChange={() => review.togglePhoto(row.id)}>
+              {t(angles[row.view_angle] ?? row.view_angle)}
+            </Checkbox>
+            {row.is_primary && t(' · 主图')}{row.is_view_default && t(' · 视角默认')}
+            {unavailable && <div>{t('图片无法读取，不能复制')}</div>}
+          </figcaption>
+        </figure>
+      })}</div>
+    </Image.PreviewGroup>
   </>
 }

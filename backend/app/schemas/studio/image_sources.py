@@ -19,7 +19,7 @@ class ImageSourceRequest(BaseModel):
     project_id: str | None = Field(None, min_length=1, max_length=64)
     source_id: str | None = Field(None, min_length=1, max_length=64)
     expected_actor_fields: ActorCopyFields | None = Field(None, description="导入已核对的演员外貌、标签和自身风格，未提供档案照核对信息时不复制图片")
-    expected_profile_images: list[ReviewedProfileImage] | None = Field(None, description="从库导入演员时核对的全部有效档案照")
+    expected_profile_images: list[ReviewedProfileImage] | None = Field(None, description="从库导入演员时核对并选中的有效档案照")
     supplementary_info: str | None = Field(None, max_length=8000)
     primary_file_id: str | None = Field(None, min_length=1)
     images: list[UploadedAssetImage] = Field(default_factory=list)
