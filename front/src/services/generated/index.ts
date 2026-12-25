@@ -234,6 +234,7 @@ export type { BasisTextOutputPayload } from './models/BasisTextOutputPayload';
 export type { BatchChapter } from './models/BatchChapter';
 export type { BatchControl } from './models/BatchControl';
 export type { BatchRequest } from './models/BatchRequest';
+export type { BatchRetry } from './models/BatchRetry';
 export type { BatchUsage } from './models/BatchUsage';
 export type { BatchVideoModel } from './models/BatchVideoModel';
 export type { Body_create_character_look } from './models/Body_create_character_look';

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const retryBatch = process.argv.includes('--retry-batch')
 const pauseBatch = process.argv.includes('--pause-batch')
 const recheck = process.argv.includes('--recheck')
 const shared = process.argv.includes('--shared-limit')
@@ -16,7 +17,7 @@ const identities = names.map((name, i) => ({
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-recommend-', port: pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: pauseBatch ? 38846 : recheck ? 38845 : metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
+  prefix: 'chapter-recommend-', port: retryBatch ? 35847 : pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: retryBatch ? 38847 : pauseBatch ? 38846 : recheck ? 38845 : metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
   env: {
     CHAPTER_IDENTITY_TEST: recheck ? '1' : '',
     CANVAS_BATCH_LIMIT: outage ? 'outage' : single ? 'single' : shared ? 'shared' : '',
@@ -232,6 +233,7 @@ async function journey() {
         const adjust = async data => {
           assert.ok((await page.request.post(api + '/test/runtime-controls', { data })).ok())
         }
+        if (retryBatch) await adjust({ report_mode: 'fail-correction' })
         if (pauseBatch) await adjust({ pause_worker: true })
         if (recheck) await adjust({ pause_worker: true })
         await start.click({ timeout: 4000 })
@@ -239,6 +241,81 @@ async function journey() {
         assert.equal(response.status(), 201)
         const body = response.request().postDataJSON()
         const first = (await response.json()).data
+        if (retryBatch) {
+          await list.getByText(/同名 · 已完成/).waitFor({ timeout: 20000 })
+          const rows = await send(endpoint)
+          const failed = rows.find(row => row.questions[0].chapter_id === 'recommend')
+          const succeeded = rows.find(row => row.questions[0].chapter_id === 'similar')
+          assert.equal(failed.status, 'failed', JSON.stringify(rows))
+          assert.equal(failed.chapter_usage.used.requests, 2)
+          assert.match(failed.findings.join(), /林渡.*初判/)
+          assert.match(failed.unresolved.join(), /是否另有其人/)
+          assert.match(failed.unresolved.join(), /称谓取舍留给作者/)
+          await project.reload()
+          await trigger.click()
+          await list.getByText(/原文分析输出截断/).waitFor({ timeout: 3000 })
+          await adjust({ report_mode: 'pass-correction' })
+          const retry = project.waitForResponse(r => r.url().includes('analysis-batches') && r.request().method() === 'POST')
+          await list.getByRole('button', { name: '只重试失败部分' }).click()
+          const response = await retry
+          assert.ok(response.ok(), await response.text())
+          await list.getByText(/见面 · 已完成/).waitFor({ timeout: 20000 })
+          const replay = await send(response.url(), response.request().postDataJSON())
+          assert.equal(replay.length, 2)
+          const completed = replay.find(row => row.task_id !== succeeded.task_id)
+          assert.notEqual(completed.task_id, failed.task_id)
+          assert.equal(completed.status, 'succeeded')
+          assert.equal(completed.chapter_usage.used.requests, 3)
+          assert.equal(completed.batch_usage.used.requests, 5)
+          assert.equal(completed.batch_usage.used.corrections, 2)
+          assert.deepEqual(replay.find(row => row.task_id === succeeded.task_id).findings, succeeded.findings)
+          const calls = (await (await page.request.get(api + '/test/runtime-controls')).json()).analysis_calls
+            .map(value => JSON.parse(value)).filter(row => row.review_questions || row.correction)
+          assert.equal(calls.length, 5)
+          assert.deepEqual(calls.at(-1).correction, calls.find(row => row.correction).correction)
+          assert.equal(calls.at(-1).units, undefined)
+          assert.deepEqual(calls.at(-1).correction.map(item => item.reason), ['是否另有其人'])
+          assert.match(completed.unresolved.join(), /称谓取舍留给作者/)
+          assert.doesNotMatch(completed.unresolved.join(), /是否另有其人/)
+          const retryTask = task_id => page.request.post(response.url(), { data: { task_id } })
+          assert.equal((await retryTask(succeeded.task_id)).status(), 409)
+          assert.equal((await send(api + '/api/v1/film/tasks/' + failed.task_id + '/result')).status, 'failed')
+          // 第二批只复验一章，回溯连续截断，原额度用尽后不能借新任务重置。
+          await adjust({ report_mode: 'fail-correction' })
+          async function failedAttempt(batchId) {
+            for (let i = 0; i < 100; i++) {
+              const row = (await send(endpoint)).find(item => item.batch_id === batchId)
+              if (row?.status === 'failed') return row
+              await page.waitForTimeout(150)
+            }
+            throw Error('未收到失败章终态')
+          }
+          const one = async () => {
+            const [row] = await send(endpoint, { request_id: crypto.randomUUID(), questions: failed.questions })
+            return failedAttempt(row.batch_id)
+          }
+          const again = await one()
+          assert.ok((await retryTask(again.task_id)).ok())
+          const exhausted = await failedAttempt(again.batch_id)
+          assert.notEqual(exhausted.task_id, again.task_id)
+          assert.equal(exhausted.chapter_usage.remaining.requests, 0)
+          assert.match(exhausted.findings.join(), /林渡.*初判/)
+          assert.equal(exhausted.stop, 'chapter')
+          assert.equal((await retryTask(exhausted.task_id)).status(), 409)
+          const stale = await one()
+          await create(0, '院长', revised)
+          assert.equal((await retryTask(stale.task_id)).status(), 409)
+          const after = (await page.request.get(api + '/test/runtime-controls'))
+          assert.equal((await after.json()).analysis_calls.map(value => JSON.parse(value))
+            .filter(row => row.review_questions || row.correction).length, 10)
+          const latest = await send(endpoint)
+          assert.equal(latest.find(row => row.task_id === stale.task_id).retryable, false)
+          assert.deepEqual(latest.find(row => row.task_id === succeeded.task_id).findings, succeeded.findings)
+          console.log('失败重试、过期与触限对照通过', completed.task_id, exhausted.task_id, stale.task_id)
+          assert.deepEqual(await send(path), before)
+          assert.deepEqual(await send(studio + '/chapters/similar'), second)
+          return
+        }
         if (pauseBatch) {
           await list.getByRole('button', { name: '停止整批' }).click({ timeout: 5000 })
           await list.getByText(/尚未发出请求/).first().waitFor({ timeout: 4000 })

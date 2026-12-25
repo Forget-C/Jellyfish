@@ -162,6 +162,19 @@ class ControlledModel:
             if control.get('organization_sources') and 'script_text' in json.loads(messages[1].content):
                 return AIMessage(content=self._respond(messages, **options).content)
             control.setdefault('analysis_calls', []).append(messages[1].content)
+            if os.getenv('CANVAS_BROWSER_BATCH_REVIEW') and control.get('report_mode') in ('fail-correction', 'pass-correction'):
+                payload = json.loads(messages[1].content)
+                issue = dict(left=1, right=2, unit=1, excerpt='工程师林渡和律师付宁', reason='是否另有其人')
+                if payload.get('review_questions') and '见面' in messages[1].content:
+                    reply = json.loads(os.environ['CANVAS_BROWSER_ANALYSIS'])
+                    reply['identities'][0]['reason'] = '见面章初判'
+                    reply['recheck'] = [issue, dict(issue, right=4, excerpt='校长陈明',
+                                                    reason='称谓取舍留给作者', creator_choice=True)]
+                    return AIMessage(content=json.dumps(reply), response_metadata={'finish_reason': 'stop'})
+                if payload.get('correction'):
+                    finish = 'length' if control['report_mode'] == 'fail-correction' else 'stop'
+                    return AIMessage(content=json.dumps(dict(comparisons=[dict(issue, basis='明确不同')])),
+                                     response_metadata={'finish_reason': finish})
             if os.getenv('CANVAS_BROWSER_BATCH_REVIEW') and json.loads(messages[1].content).get('review_questions'):
                 tools = [msg.content for msg in messages if msg.type == 'tool']
                 hold = 'hold-batch-result' if tools else 'hold-batch-query'

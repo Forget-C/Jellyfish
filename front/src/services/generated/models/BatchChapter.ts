@@ -21,4 +21,6 @@ export type BatchChapter = {
     batch_usage: BatchUsage;
     stop: string;
     revision: number;
+    failure: string;
+    retryable: boolean;
 };
