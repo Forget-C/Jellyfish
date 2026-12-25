@@ -41,6 +41,19 @@ def fact_basis(data, *, outline=False):
                 events=data.get('events', []), relations=data.get('relations', []))
 
 
+def draft_fact_basis(previous, chapter, raw_text, *, outline):
+    """改稿专项未携带大纲时，按当前原文和新事实核对正式稿的人工措辞。"""
+    if outline and not previous.get('outline') and chapter and (chapter.understanding or {}).get('outline'):
+        from .revision import check_outline, relocate
+        # 旧指代可能已失效，只迁移引用坐标，再与本稿实际核实的完整事件和关系比较。
+        sources = dict(chapter.understanding)
+        if previous.get('references'):
+            sources.pop('references', None)
+        moved = relocate(sources, chapter.raw_text, raw_text)
+        previous = dict(previous, outline=check_outline(dict(previous, outline=moved['outline'])))
+    return fact_basis(previous, outline=outline)
+
+
 class Participant(BaseModel):
     """提供方只提交身份和本次出现位置，姓名从有效身份回填。"""
     model_config = ConfigDict(extra='forbid', strict=True)

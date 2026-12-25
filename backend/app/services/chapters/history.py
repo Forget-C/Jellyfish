@@ -349,11 +349,12 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
     # 建议和授权范围只约束本次执行，不进入章节事实。
     expected = basis(candidate, chapter)
     if uses_facts:
-        from app.services.chapters.story_analysis import fact_basis
+        from app.services.chapters.story_analysis import draft_fact_basis, fact_basis
         previous_id = task.input_snapshot.get('agent_request', {}).get('previous_task_id')
         if previous_id:
             previous = await db.get(Task, previous_id)
-            expected.prior = fact_basis(previous.result, outline=inputs.get('outline_only'))
+            expected.prior = draft_fact_basis(previous.result, chapter, candidate.raw_text,
+                                              outline=inputs.get('outline_only'))
         elif chapter and chapter.raw_text == candidate.raw_text:
             expected.prior = fact_basis(chapter.understanding or {}, outline=inputs.get('outline_only'))
         else:

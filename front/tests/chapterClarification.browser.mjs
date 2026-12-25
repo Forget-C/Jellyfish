@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
+import { singleEnv, raw, events, outline, identities, claim } from './chapter-single-fixture.mjs'
+
+const variants = ['相信了', '不相信', '旁人', '先保存']
+for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants) {
+  assert.ok(variants.includes(variant))
+  const offset = variants.indexOf(variant) * 100
+  const other = variant === '旁人'
+  const saved = variant === '先保存'
+  const verb = saved ? '相信了' : variant
+  const stance = verb === '相信了' ? '相信' : '不相信'
+  const ending = other ? '只有工程师听清了林渡的澄清。' : '但阿旧在离开前听清了林渡的澄清，' + verb + '眼镜属于工程师。'
+  const text = raw.slice(0, raw.indexOf(other ? '阿旧没有' : '随即')) + ending
+  const anchor = excerpt => ({ start: text.lastIndexOf(excerpt), excerpt })
+  const turn = (action, identity_id, role) => ({
+    ...anchor(ending), action, nature: '实际发生', layer: '现实', story_time: '待定', audience: '可见',
+    participants: [{ ...anchor(identities[identity_id].name), identity_id, role }],
+  })
+  const rows = events.slice(0, other ? 5 : 3)
+  if (!other) rows.push({ ...turn('澄清', 0, '原说话者'),
+    statement: { ...anchor('眼镜属于工程师'), scope: '现实', channel: '对话', stance: '肯定' } })
+  rows.push({ ...turn('听清', other ? 1 : 3, '听者'),
+    reception: { ...anchor('林渡的澄清'), channel: '直接', basis: anchor('听清') } })
+  if (!other) rows.push({ ...turn(verb, 3, '认知者'),
+    cognition: { ...anchor('眼镜属于工程师'), scope: '现实', stance, basis: anchor(verb) } })
+  const summary = outline.summary.slice(0, outline.summary.indexOf(other ? '阿旧没有' : '随即')) + ending
+  const views = [outline.views[0], { ...outline.views[1], event: other ? 5 : 4, wording: other ? '林渡澄清' : '林渡的澄清' },
+    { event: other ? 6 : 5, field: 'reception', value: '直接', when: '待定', wording: '听清' }]
+  if (!other) views.push({ event: 6, field: 'cognition', value: stance, when: '待定', wording: verb })
+  const references = identities.flatMap(({ name, excerpt }, i) =>
+    Array.from(text.matchAll(new RegExp(name, 'g')), (_, n) => ({
+      excerpt: name, occurrence: n + 1, targets: [i], certainty: '已确定', role: '提及', reason: '原名', evidence: [excerpt],
+    })))
+  const edited = {
+    CLASSIFICATIONS: { classifications: text.match(/[^。]+。/g).map(excerpt => ({ excerpt, category: '剧情正文' })) },
+    REFERENCES: references, FACTS: { events: rows, relations: [claim] }, OUTLINE: { ...outline, summary, views, items: saved ? outline.items : [] },
+  }
+  const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+    prefix: 'chapter-clarification-', port: 35713 + offset, apiPort: 38713 + offset,
+    env: { ...singleEnv, CANVAS_BROWSER_REVISION: JSON.stringify({ text, edited }) },
+  })
+  try {
+    const page = await device()
+    const controls = api + '/test/runtime-controls'
+    const { send } = storyboardRequests(page, controls)
+    const url = origin + '/projects/canvas-project?tab=chapters'
+    const button = name => page.getByRole('button', { name, exact: true })
+    const analyze = async name => {
+      if (!await button(name).isVisible()) await button('分析设置').click()
+      const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
+      await button(name).click()
+      const response = await receipt
+      assert.ok(response.ok(), await response.text())
+      const task = (await response.json()).data.task_id
+      await button('取消分析').waitFor({ state: 'hidden' })
+      const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
+      console.log(name, task, result.status, result.result?.outline?.items?.map(i => [i.text, i.needs_review]))
+      if (result.status !== 'succeeded') console.log((await send(controls)).analysis_calls.at(-1))
+      assert.equal(result.status, 'succeeded', JSON.stringify(result))
+      return result.result
+    }
+    const run = async (update = false) => {
+      for (const name of ['仅内容分类', /^(仅|更新|重新分析)全文身份$/, '逐处指代', '分析剧情事实', '生成大纲']) {
+        if (update && name === '分析剧情事实') {
+          await page.getByRole('textbox', { name: '章节原文', exact: true }).evaluate(node => {
+            node.focus()
+            node.setSelectionRange(0, node.value.length)
+          })
+          if (!await button(name).isVisible()) await button('分析设置').click()
+          await page.getByLabel('剧情事实目标').selectOption('update')
+        }
+        await analyze(name)
+      }
+    }
+    await enterUnderstanding({ page, url, index: 1, title: '车间', raw })
+    await run()
+    await button('编辑大纲').click()
+    const kept = '林渡递出眼镜，阿旧接稳了。'
+    await page.getByLabel('关键行动 1').fill(kept)
+    await button('预览大纲').click()
+    const id = await createChapter(page, false)
+    const path = studio + '/chapters/' + id
+    const original = await send(path)
+    assert.equal(original.understanding.outline.items[0].text, kept)
+    assert.equal(original.raw_text, raw)
+    assert.equal(original.summary, outline.summary)
+    assert.ok(original.understanding.events.every(e => !e.reception))
+    await page.goto(url)
+    await button(/车间 · 编辑章节/).click()
+    await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(text)
+    await button('故事理解').click()
+    if (saved) {
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+      await page.goto(url)
+      await button(/车间 · 编辑章节/).click()
+      await button('故事理解').click()
+    }
+    await run(saved)
+    const calls = (await send(controls)).analysis_calls.map(JSON.parse)
+    const prompt = calls.at(-1)
+    assert.equal(calls.length, 12)
+    for (const request of calls.slice(6, 11)) assert.equal(request.raw_text ?? request.units[0].text, text)
+    assert.ok(!JSON.stringify(prompt).includes(kept))
+    assert.equal((await send(path)).raw_text, saved ? text : raw)
+    assert.equal(prompt.update.summary, true)
+    assert.deepEqual(prompt.update.items, saved ? [{ position: 1, kind: '关键行动' }] : [])
+    if (saved) assert.equal(calls[9].fact_target.mode, 'update')
+    await button('核对大纲更新').click()
+    const review = page.getByRole('region', { name: '核对大纲更新' })
+    if (saved) {
+      await review.getByRole('button', { name: '自定义', exact: true }).click()
+      await review.getByLabel('自定义关键行动 1').fill(original.understanding.outline.items[0].text)
+    } else await review.getByRole('button', { name: '采用建议', exact: true }).click()
+    await button('预览完整大纲').click()
+    const preview = await page.getByRole('region', { name: '完整大纲' }).innerText()
+    for (const line of [summary, kept]) assert.ok(preview.includes(line))
+    await button('应用到编辑稿').press('Enter')
+    await button('保存').click()
+    await page.getByText('章节已保存').waitFor()
+    const fresh = await device()
+    await fresh.goto(url)
+    await fresh.getByRole('button', { name: /车间 · 编辑章节/ }).click()
+    await fresh.getByRole('button', { name: '故事理解', exact: true }).click()
+    await fresh.getByText(summary, { exact: true }).first().waitFor()
+    const read = storyboardRequests(fresh, controls).send
+    const current = await read(path)
+    const u = current.understanding
+    assert.equal(current.summary, summary)
+    assert.equal(current.raw_text, text)
+    assert.equal(u.outline.items[0].text, kept)
+    const active = u.outline.events
+    assert.deepEqual(active.slice(0, 3), original.understanding.events.slice(0, 3))
+    assert.deepEqual(u.relations, original.understanding.relations)
+    assert.deepEqual(prompt.events, active)
+    if (saved) {
+      for (const event of active) assert.ok(u.events.some(row => JSON.stringify(row) === JSON.stringify(event)))
+    } else assert.deepEqual(active, u.events)
+    assert.deepEqual(u.outline.relations, u.relations)
+    const ids = Object.fromEntries(u.identity_reading.identities.map(row => [row.name, row.id]))
+    assert.deepEqual(active[1].transfer, { ended: ids.林渡, started: ids.阿旧, item: ids.眼镜 })
+    assert.equal(active[1].outcome.excerpt, '阿旧接住了')
+    assert.deepEqual(u.relations.map(r => [r.code, r.source, r.target]), [['owns', ids.工程师, ids.眼镜]])
+    assert.deepEqual(active.filter(e => e.cognition).map(e => [e.participants[0].identity_id, e.cognition.stance, e.cognition.excerpt]),
+      [[ids.阿旧, '误认', '这副眼镜属于林渡'], ...(other ? [] : [[ids.阿旧, stance, '眼镜属于工程师']])])
+    assert.deepEqual(active.filter(e => e.reception).map(e => e.participants[0].identity_id), [other ? ids.工程师 : ids.阿旧])
+    assert.deepEqual(active.filter(e => e.statement).map(e => e.participants[0].identity_id), [ids.林渡])
+    for (const row of [...u.outline.events, ...u.outline.relations]) assert.equal(text.slice(row.start, row.end), row.excerpt)
+    assert.equal((await read(controls)).analysis_calls.length, calls.length)
+    console.log(variant, id, current.basis_version, calls.length)
+  } finally {
+    await cleanup()
+  }
+}
