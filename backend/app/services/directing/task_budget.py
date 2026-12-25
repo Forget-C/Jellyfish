@@ -9,7 +9,7 @@ from hashlib import sha256
 from threading import RLock
 from time import monotonic
 
-from httpx import HTTPStatusError
+from httpx import HTTPStatusError, TransportError
 from langchain.agents.middleware import ModelResponse, wrap_model_call
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -134,12 +134,14 @@ def check_reservation(usage, key, shortage):
 def account_operation(root, row, budget, pending):
     """共享行锁下先占用输入估算和最大输出，已返回的请求再按回执差额结算。"""
     state = root.storyboard_interaction or {}
+    if pending and state.get('batch_outage'):
+        raise BudgetExceeded('批次服务异常，已停止新增请求')
     used = dict(state.get('operation_usage', {}))
     previous = (row.storyboard_interaction or {}).get('budget_usage', {})
     for key in ('requests', 'input', 'output', 'corrections', 'tools'):
         used[key] = used.get(key, 0) + budget.usage[key] - previous.get(key, 0)
     # 同一原文分析的身份回溯另有硬上限，不随追加额度、换任务或专项改变。
-    if budget.usage.get('identity_rounds'):
+    if budget.usage.get('identity_rounds') and 'chapter_batch' not in row.input_snapshot:
         used['identity_rounds'] = (used.get('identity_rounds', 0)
                                    + budget.usage['identity_rounds'] - previous.get('identity_rounds', 0))
         if used['identity_rounds'] > 2:
@@ -276,6 +278,7 @@ class ChapterBudget(ExecutionBudget):
         self.operation_used = {}
         self.context_window = None
         self.operation_root = None
+        self.provider_unavailable = False
         self.operation_limits = OPERATION_LIMITS.copy()
         self.time_error = '任务执行时间已达上限'
         self.plan_id = None
@@ -684,8 +687,12 @@ class BudgetedModel:
             model = self.model.bind_tools(tools) if tools else self.model
             try:
                 response = model.invoke(request, **options)
+            except (ConnectionError, TransportError):
+                self.budget.provider_unavailable = True
+                raise
             except HTTPStatusError as error:
                 status = error.response.status_code
+                self.budget.provider_unavailable = status in (401, 403, 429) or status >= 500
                 # 明确拒绝未生成输出，只释放输出预留。服务端故障和超时仍按提交未知处理。
                 if self.budget.source_agent and 400 <= status < 500 and status != 408:
                     asyncio.run_coroutine_threadsafe(self.budget.persist(False), self.loop).result()

@@ -233,6 +233,7 @@ export type { BackfillDecision } from './models/BackfillDecision';
 export type { BasisTextOutputPayload } from './models/BasisTextOutputPayload';
 export type { BatchChapter } from './models/BatchChapter';
 export type { BatchRequest } from './models/BatchRequest';
+export type { BatchUsage } from './models/BatchUsage';
 export type { BatchVideoModel } from './models/BatchVideoModel';
 export type { Body_create_character_look } from './models/Body_create_character_look';
 export type { Body_stage_character_look_upload } from './models/Body_stage_character_look_upload';

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const shared = process.argv.includes('--shared-limit')
+const outage = process.argv.includes('--outage')
+const single = process.argv.includes('--one-limit')
+const metered = shared || outage || single
 const batch = process.argv.includes('--batch')
 const scope = batch || process.argv.includes('--scope')
 const impact = scope || process.argv.includes('--impact')
@@ -10,8 +14,11 @@ const identities = names.map((name, i) => ({
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-recommend-', port: batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
-  env: { CANVAS_BROWSER_BATCH_REVIEW: batch ? '1' : '', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+  prefix: 'chapter-recommend-', port: metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
+  env: {
+    CANVAS_BATCH_LIMIT: outage ? 'outage' : single ? 'single' : shared ? 'shared' : '',
+    JELLYFISH_SOURCE_LIMITS: JSON.stringify(shared ? { operation: { requests: 2 } } : {}),
+    CANVAS_BROWSER_BATCH_REVIEW: batch ? '1' : '', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 try {
   const page = await device()
@@ -119,7 +126,7 @@ try {
       await list.getByRole('button', { name: '确认范围' }).click()
       assert.match(await list.innerText(), /预计 2 个任务/)
       assert.match(await list.innerText(), /每章上限.*3 次请求/)
-      assert.match(await list.innerText(), /整批上限.*144 次请求/)
+      assert.match(await list.innerText(), shared ? /整批上限.*2 次请求/ : /整批上限.*144 次请求/)
       assert.match(await list.innerText(), /保护人工决定/)
       if (batch) {
         const second = await send(studio + '/chapters/similar')
@@ -131,41 +138,75 @@ try {
         assert.equal(response.status(), 201)
         const body = response.request().postDataJSON()
         const first = (await response.json()).data
-        await list.getByText(/见面 · 已完成/).waitFor({ timeout: 30000 })
-        await list.getByText(/同名 · 已完成/).waitFor({ timeout: 30000 })
-        assert.deepEqual(await send(path), before)
-        assert.deepEqual(await send(studio + '/chapters/similar'), second)
-        await project.reload()
-        await trigger.click()
-        await list.getByText(/见面 · 已完成/).waitFor({ timeout: 4000 })
-        await list.getByText(/同名 · 已完成/).waitFor({ timeout: 4000 })
-        assert.equal(requests.filter(url => url.includes('analysis-batches')).length, 1)
-        const controls = await (await page.request.get(api + '/test/runtime-controls')).json()
-        const inputs = controls.analysis_calls.map(value => JSON.parse(value)).filter(row => row.review_questions)
-        assert.equal(inputs.length, 4)
-        for (const prompt of inputs) {
-          assert.equal(prompt.review_questions.length, 1)
-          const question = prompt.review_questions[0]
-          const text = prompt.units.map(unit => unit.text).join('')
-          assert.equal(text, question.question.includes('仅同名') ? raw_text.replace('见面', '散场') : raw_text)
-          assert.match(question.current, /校长/)
-          assert.doesNotMatch(JSON.stringify(prompt), /主任|章新判断/)
+        if (metered) {
+          await list.getByText(outage ? /服务异常/ : shared ? /整批额度不足/ : /本章额度不足/).first().waitFor({ timeout: 20000 })
+          if (!outage) await list.getByText(/· 已完成 ·/).waitFor()
+          const controls = await (await page.request.get(api + '/test/runtime-controls')).json()
+          const count = controls.analysis_calls.filter(value => JSON.parse(value).review_questions).length
+          assert.equal(count, outage ? 1 : shared ? 2 : 5)
+          const rows = await send(endpoint)
+          assert.equal(rows[0].batch_usage.used.requests + rows[0].batch_usage.pending.requests, count)
+          if (outage) {
+            assert.equal(rows[0].batch_usage.pending.requests, 1)
+            assert.ok(rows[0].batch_usage.pending.output > 0)
+          }
+          if (shared) assert.equal(rows[0].batch_usage.remaining.requests, 0)
+          if (!single) assert.ok(rows.some(row => row.chapter_usage.used.requests + row.chapter_usage.pending.requests === 0))
+          await project.reload()
+          await trigger.click()
+          await list.getByText(/整批用量/).waitFor()
+          assert.deepEqual((await send(endpoint, body))[0].batch_usage, rows[0].batch_usage)
+        } else {
+          await list.getByText(/见面 · 已完成/).waitFor({ timeout: 30000 })
+          await list.getByText(/同名 · 已完成/).waitFor({ timeout: 30000 })
+          assert.deepEqual(await send(path), before)
+          assert.deepEqual(await send(studio + '/chapters/similar'), second)
+          await project.reload()
+          await trigger.click()
+          await list.getByText(/见面 · 已完成/).waitFor({ timeout: 4000 })
+          await list.getByText(/同名 · 已完成/).waitFor({ timeout: 4000 })
+          assert.equal(requests.filter(url => url.includes('analysis-batches')).length, 1)
+          const controls = await (await page.request.get(api + '/test/runtime-controls')).json()
+          const inputs = controls.analysis_calls.map(value => JSON.parse(value)).filter(row => row.review_questions)
+          assert.equal(inputs.length, 4)
+          assert.match(await list.innerText(), /整批用量/)
+          const rows = await send(endpoint)
+          for (const row of rows) {
+            assert.equal(row.batch_usage.used.requests, inputs.length)
+            assert.equal(row.chapter_usage.used.requests, 2)
+            assert.equal(row.batch_usage.pending.requests, 0)
+            assert.equal(row.batch_usage.used.tools, controls.batch_tools.length)
+            assert.equal(row.batch_usage.used.corrections, 0)
+            assert.ok(row.chapter_usage.used.seconds > 0)
+            assert.equal(row.chapter_usage.used.input - row.chapter_usage.estimated.input, 30)
+            assert.equal(row.chapter_usage.used.output - row.chapter_usage.estimated.output, 10)
+            assert.ok(row.chapter_usage.estimated.input > 0)
+            assert.equal(row.batch_usage.remaining.requests, row.questions[0].scope.limits.operation.requests - inputs.length)
+          }
+          for (const prompt of inputs) {
+            assert.equal(prompt.review_questions.length, 1)
+            const question = prompt.review_questions[0]
+            const text = prompt.units.map(unit => unit.text).join('')
+            assert.equal(text, question.question.includes('仅同名') ? raw_text.replace('见面', '散场') : raw_text)
+            assert.match(question.current, /校长/)
+            assert.doesNotMatch(JSON.stringify(prompt), /主任|章新判断/)
+          }
+          assert.equal(controls.batch_tools.length, 2)
+          for (const [tool] of controls.batch_tools) {
+            const [fixed, outside] = JSON.parse(tool).results
+            assert.match(fixed.project.review_questions[0].current, /校长/)
+            assert.equal(outside.project.status, '超出批次范围')
+            assert.doesNotMatch(tool, /章新判断|主任/)
+          }
+          assert.match(await list.innerText(), /同名章新判断/)
+          assert.match(await list.innerText(), /见面章新判断/)
+          const replay = await send(endpoint, body)
+          assert.deepEqual(first.map(row => row.task_id).sort(), replay.map(row => row.task_id).sort())
+          body.questions[0].current = '过时依据'
+          body.request_id = crypto.randomUUID()
+          assert.equal((await page.request.post(endpoint, { data: body })).status(), 409)
+          assert.equal((await send(endpoint)).length, 2)
         }
-        assert.equal(controls.batch_tools.length, 2)
-        for (const [tool] of controls.batch_tools) {
-          const [fixed, outside] = JSON.parse(tool).results
-          assert.match(fixed.project.review_questions[0].current, /校长/)
-          assert.equal(outside.project.status, '超出批次范围')
-          assert.doesNotMatch(tool, /章新判断|主任/)
-        }
-        assert.match(await list.innerText(), /同名章新判断/)
-        assert.match(await list.innerText(), /见面章新判断/)
-        const replay = await send(endpoint, body)
-        assert.deepEqual(first.map(row => row.task_id).sort(), replay.map(row => row.task_id).sort())
-        body.questions[0].current = '过时依据'
-        body.request_id = crypto.randomUUID()
-        assert.equal((await page.request.post(endpoint, { data: body })).status(), 409)
-        assert.equal((await send(endpoint)).length, 2)
       } else {
         await list.getByRole('button', { name: '取消选择' }).click()
         assert.equal(await list.innerText(), expected)
