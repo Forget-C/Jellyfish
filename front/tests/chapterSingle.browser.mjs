@@ -39,18 +39,27 @@ const outline = { summary: '工程师在车间外，林渡把工程师的眼镜�
     { event: 5, field: 'statement', value: '对话', when: '待定', wording: '林渡澄清' }],
   items: [{ kind: '关键行动', text: '林渡把工程师的眼镜交给阿旧，阿旧接住了。', events: [2] }] }
 
+const review = process.argv.includes('--review')
+const submission = { events, relations: [claim] }
+if (review) {
+  // 已读末句却漏交听闻结果，澄清未关联前文眼镜。
+  events.pop()
+  events[4].participants = events[4].participants.filter(p => p.excerpt !== '眼镜')
+  submission.readings = [{ ...quote(4), state: 'checked' }]
+}
+
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-single-', port: 35601, apiPort: 38601,
+  prefix: 'chapter-single-', port: review ? 35616 : 35601, apiPort: review ? 38616 : 38601,
   env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1',
     CANVAS_BROWSER_EXPECT_SOURCE: raw,
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: lines.map(excerpt => ({ excerpt, category: '剧情正文' })) }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }), CANVAS_BROWSER_REFERENCES: JSON.stringify(references),
-    CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations: [claim] }),
+    CANVAS_BROWSER_FACTS: JSON.stringify(submission),
     CANVAS_BROWSER_OWNER_REVIEW: JSON.stringify({ findings: [
       { claim: { ...quote(2, '阿旧误以为这副眼镜属于林渡'), source: 0, target: 2, code: 'owns', scope: '现实' },
         kind: '误认', reason: '原文明示误认', counter: [quote(1)] },
       { claim, kind: '客观归属', reason: '工程师的眼镜', counter: [], owner_anchor: quote(1, '工程师') },
-    ] }), CANVAS_BROWSER_OUTLINE: JSON.stringify(outline) },
+    ] }), CANVAS_BROWSER_OUTLINE: JSON.stringify(review ? { summary: '工程师在车间外。', events: [1] } : outline) },
 })
 try {
   const page = await device()
@@ -69,7 +78,7 @@ try {
   const url = origin + '/projects/canvas-project?tab=chapters'
   await enterUnderstanding({ page, url, index: 1, title: '车间', raw })
   const button = name => page.getByRole('button', { name, exact: true })
-  const analyze = async name => {
+  const analyze = async (name, expected = 'succeeded') => {
     if (!await button(name).isVisible()) await button('分析设置').click()
     const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
     await button(name).click()
@@ -78,7 +87,8 @@ try {
     const task = (await response.json()).data.task_id
     await button('取消分析').waitFor({ state: 'hidden' })
     const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
-    assert.equal(result.status, 'succeeded', JSON.stringify(result))
+    assert.equal(result.status, expected, JSON.stringify(result))
+    if (expected === 'failed') return result.error
     const { used, limits } = result.result.budget.task
     console.log(name, task, used.requests, '/', limits.requests, '工具', used.tools, '修正', used.corrections)
     return result.result
@@ -98,12 +108,13 @@ try {
   }
   const facts = await analyze('分析剧情事实')
   assert.deepEqual(facts.coverage.body.checked, [[0, 78]])
-  assert.deepEqual(facts.coverage.questions, [])
-  assert.equal(facts.coverage.chapter_complete, true)
+  const gap = { start: 71, excerpt: '阿旧没有听见。', need: '核实有无新增' }
+  assert.deepEqual(facts.coverage.questions, review ? [gap] : [])
+  assert.equal(facts.coverage.chapter_complete, !review)
   assert.deepEqual(facts.coverage.findings.map(row => [row.kind, row.restricted, row.target]), [['误认', '拥有', ids.眼镜]])
   assert.deepEqual(facts.stages[0].validated_transfers, [11])
   assert.equal(facts.stages[0].ownership_reviews[0].adopted, true)
-  assert.deepEqual(facts.events.map(row => row.action), ['站在车间外', '递给', '误以为', '离开', '澄清', '没有听见'])
+  assert.deepEqual(facts.events.map(row => row.action), ['站在车间外', '递给', '误以为', '离开', '澄清', '没有听见'].slice(0, review ? 5 : 6))
   const [outside, delivery, belief, leaving, speech, unheard] = facts.events
   assert.equal(outside.participants[0].identity_id, ids.工程师)
   assert.deepEqual(delivery.participants.map(p => [p.identity_id, p.role]),
@@ -116,14 +127,30 @@ try {
   assert.equal(belief.cognition.excerpt, '这副眼镜属于林渡')
   assert.equal(speech.statement.excerpt, '眼镜属于工程师')
   assert.equal(speech.participants[0].identity_id, ids.林渡)
-  for (const row of [belief, leaving, unheard]) assert.equal(row.participants[0].identity_id, ids.阿旧)
+  for (const row of [belief, leaving, unheard].filter(Boolean)) assert.equal(row.participants[0].identity_id, ids.阿旧)
   assert.ok(facts.events.every(row => !row.reception))
-  await button('待核对').click()
-  assert.match(await page.locator('body').innerText(), /待核对 0/)
-  const generated = (await analyze('生成大纲')).outline
-  assert.deepEqual(generated.events, facts.events)
-  assert.deepEqual(generated.relations, facts.relations)
-  assert.equal(generated.summary, '工程师在车间外，林渡把工程师的眼镜交给阿旧，阿旧接住了。阿旧误以为眼镜属于林渡，随即离开。林渡澄清眼镜属于工程师，阿旧没有听见。')
+  let generated
+  if (review) {
+    assert.deepEqual(speech.participants.map(p => p.identity_id), [ids.林渡, ids.工程师])
+    assert.deepEqual(facts.stages[0].questions, [gap])
+    await button('剧情事实').click()
+    await button('待核实的事实 · 核实有无新增 · 阿旧没有听见。').click()
+    const editor = page.getByRole('textbox', { name: '章节原文', exact: true })
+    assert.deepEqual(await editor.evaluate(el => [el.selectionStart, el.selectionEnd]), [71, 78])
+    await button('核对疑问').click()
+    const queue = page.getByRole('region', { name: '当前疑问' })
+    await queue.waitFor()
+    assert.equal(await queue.locator('summary').count(), 1)
+    assert.match(await queue.innerText(), /眼镜属于工程师 · 陈述缺少前文物件的联系/)
+    assert.match(await analyze('生成大纲', 'failed'), /阿旧没有听见/)
+  } else {
+    await button('待核对').click()
+    assert.match(await page.locator('body').innerText(), /待核对 0/)
+    generated = (await analyze('生成大纲')).outline
+    assert.deepEqual(generated.events, facts.events)
+    assert.deepEqual(generated.relations, facts.relations)
+    assert.equal(generated.summary, '工程师在车间外，林渡把工程师的眼镜交给阿旧，阿旧接住了。阿旧误以为眼镜属于林渡，随即离开。林渡澄清眼镜属于工程师，阿旧没有听见。')
+  }
   const calls = (await send(controls)).analysis_calls.map(text => JSON.parse(text))
   assert.equal(calls.length, 6)
   const [classification, roster, pointers, story, blind, synopsis] = calls
@@ -140,27 +167,28 @@ try {
   assert.equal(blind.relations, undefined)
   assert.deepEqual(synopsis.events, facts.events)
   assert.deepEqual(synopsis.relations, facts.relations)
-  assert.deepEqual(synopsis.questions, [])
+  assert.deepEqual(synopsis.questions, review ? [{ start: 71, excerpt: '阿旧没有听见。', waits: [] }] : [])
   const id = await createChapter(page, false)
   const fresh = await device()
   fresh.on('request', record)
   await fresh.goto(url)
   await fresh.getByRole('button', { name: /车间 · 编辑章节/ }).click()
   await fresh.getByRole('button', { name: '故事理解', exact: true }).click()
-  await fresh.getByText(generated.summary, { exact: true }).first().waitFor()
+  if (generated) await fresh.getByText(generated.summary, { exact: true }).first().waitFor()
   await fresh.getByRole('button', { name: '剧情事实', exact: true }).click()
   await fresh.getByRole('button', { name: '眼镜 · 林渡结束持有 · 阿旧开始持有' }).waitFor()
   const read = storyboardRequests(fresh, controls).send
   const chapter = await read(studio + '/chapters/' + id)
   assert.equal(chapter.raw_text, raw)
-  assert.equal(chapter.summary, generated.summary)
+  if (review) assert.ok(!chapter.summary && !chapter.understanding.outline)
+  else assert.equal(chapter.summary, generated.summary)
   assert.deepEqual(chapter.manual_decisions, [])
   assert.deepEqual(chapter.source_explanations, [])
   for (const [key, value] of Object.entries({ identity_reading: people, classifications: classified.classifications,
-    references: refs, events: facts.events, relations: facts.relations, outline: generated })) {
+    references: refs, events: facts.events, relations: facts.relations, ...(generated && { outline: generated }) })) {
     assert.deepEqual(chapter.understanding[key], value)
   }
-  for (const row of [...chapter.understanding.outline.events, ...chapter.understanding.outline.relations]) {
+  if (generated) for (const row of [...chapter.understanding.outline.events, ...chapter.understanding.outline.relations]) {
     assert.equal(chapter.raw_text.slice(row.start, row.end), row.excerpt)
   }
   assert.equal((await read(tasks)).items.length, 5)
