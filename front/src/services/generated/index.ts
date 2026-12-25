@@ -73,6 +73,7 @@ export type { ApiResponse_ChatTurnReceipt_ } from './models/ApiResponse_ChatTurn
 export type { ApiResponse_CommonNeighbors_ } from './models/ApiResponse_CommonNeighbors_';
 export type { ApiResponse_CrossSceneOverview_ } from './models/ApiResponse_CrossSceneOverview_';
 export type { ApiResponse_CurrentUser_ } from './models/ApiResponse_CurrentUser_';
+export type { ApiResponse_DeletionPreview_ } from './models/ApiResponse_DeletionPreview_';
 export type { ApiResponse_dict_ } from './models/ApiResponse_dict_';
 export type { ApiResponse_dict_str__Any__ } from './models/ApiResponse_dict_str__Any__';
 export type { ApiResponse_dict_str__str__ } from './models/ApiResponse_dict_str__str__';
@@ -467,6 +468,9 @@ export type { CurrentUser } from './models/CurrentUser';
 export type { DecisionRef } from './models/DecisionRef';
 export type { DefaultActorRequest } from './models/DefaultActorRequest';
 export type { DeleteCardEdit } from './models/DeleteCardEdit';
+export type { DeletionChoice } from './models/DeletionChoice';
+export type { DeletionImpact } from './models/DeletionImpact';
+export type { DeletionPreview } from './models/DeletionPreview';
 export type { DeliveredArtifact } from './models/DeliveredArtifact';
 export type { DeliveredArtifactPublishState } from './models/DeliveredArtifactPublishState';
 export type { DeliveredScene } from './models/DeliveredScene';

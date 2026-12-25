@@ -933,8 +933,12 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
     return await record_result(db, obj, body)
 
 
-async def delete_chapter(db, chapter_id: str):
+async def delete_chapter(db, chapter_id: str, choice=None):
     """已删除时幂等返回。存在时按精确章节编号持锁重查删除权限。"""
     if await db.get(Chapter, chapter_id) is not None:
         chapter = await require_chapter(db, chapter_id, "delete", lock=True)
+        from app.services.chapters import chapter_deletion
+        if choice:
+            await require_chapter(db, chapter_id, "read")
+        await chapter_deletion.withdraw(db, chapter, choice)
         await remove_chapter(db, chapter)

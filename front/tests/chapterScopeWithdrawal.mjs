@@ -29,6 +29,24 @@ export async function checkEmployment({ page, origin, send, studio, chapter, raw
   assert.equal(before.length, 3)
   const former = before.find(edge => !edge.end_year)
   const term = before.find(edge => edge.condition.includes('1月4日'))
+  if (process.argv.includes('--delete')) {
+    const url = base + '/story-evidence/relation/' + term.id
+    const facts = (await send(url)).items
+    const main = facts.find(row => row.field === 'semantic')
+    const until = facts.find(row => row.field === 'end_year')
+    const support = await send(base + '/story-evidence/identity/' + worker)
+    await send(url, { request_id: crypto.randomUUID(), fact_id: main.id, stance: 'support',
+      sources: [support.items.find(row => row.field === 'identity').groups[0].sources[0]] })
+    const plan = await send(chapter + '/deletion-preview')
+    assert.equal(plan.items.find(row => row.id === main.id).effect, '仍有独立支持')
+    assert.equal(plan.items.find(row => row.id === until.id).effect, '失去限定')
+    await send(chapter + '/deletion', { token: plan.token, settings: [] })
+    const after = await send(url)
+    assert.equal(after.items.find(row => row.id === main.id).pending, false)
+    assert.equal(after.items.find(row => row.id === until.id).pending, true)
+    assert.deepEqual(await direct(), [])
+    return
+  }
   await send(chapter, { raw_text: raw.replace('\n' + end, '') }, 'PATCH')
   const after = await direct()
   assert.deepEqual(after.map(edge => edge.id), before.filter(edge => edge.id !== term.id).map(edge => edge.id))

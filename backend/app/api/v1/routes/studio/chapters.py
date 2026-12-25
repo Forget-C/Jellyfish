@@ -21,7 +21,7 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
-from app.services.chapters import analysis_batches, project_updates
+from app.services.chapters import analysis_batches, chapter_deletion, project_updates
 from app.services.chapters import fact_use, project_impacts, history, identity_group, identity_outline, new_project_identity, project_differences, storyboard_duplicates, storyboard_undo
 from app.services.common import (
     entity_not_found,
@@ -443,6 +443,26 @@ async def update_chapter(
 ) -> ApiResponse[ChapterRead]:
     await require_chapter(db, chapter_id, "update", lock=True)
     return success_response(await history.update_chapter(db, chapter_id, body, access.readable_project))
+
+
+@router.get("/{chapter_id}/deletion-preview", operation_id="chapter_deletion_preview")
+async def chapter_deletion_preview(
+    chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[chapter_deletion.DeletionPreview]:
+    """核对本章删除将影响的项目依据。"""
+    chapter = await require_chapter(db, chapter_id, "delete")
+    await require_chapter(db, chapter_id, "read")
+    return success_response(await chapter_deletion.preview(db, chapter))
+
+
+@router.post("/{chapter_id}/deletion", operation_id="confirm_chapter_deletion")
+async def confirm_chapter_deletion(
+    chapter_id: str, body: chapter_deletion.DeletionChoice,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[None]:
+    """按当前预览确认删除，独立设定与其余出处撤回共同生效。"""
+    await history.delete_chapter(db, chapter_id, body)
+    return empty_response()
 
 
 @router.delete(

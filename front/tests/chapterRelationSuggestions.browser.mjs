@@ -73,6 +73,14 @@ export async function checkRelations({ device, origin, studio, read, chapter }) 
     await read(path, { title: '核对反证' }, 'PATCH')
     assert.equal((await read(source)).items.find(row => row.id === fact.id).groups.length, 2)
     assert.ok((await read(path)).understanding.events.some(row => row.action === '递给'))
+    if (process.argv.includes('--delete')) {
+      const plan = await read(path + '/deletion-preview')
+      assert.equal(plan.items.find(item => item.id === fact.id)?.effect, '撤回反证')
+      await read(path + '/deletion', { token: plan.token, settings: [] })
+      const final = await read(source)
+      assert.equal(final.items.find(item => item.id === fact.id).pending, false)
+      assert.deepEqual(final.citations, {})
+    }
     return
   }
   assert.equal(rows.length, 1)

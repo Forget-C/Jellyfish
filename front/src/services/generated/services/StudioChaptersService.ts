@@ -9,6 +9,7 @@ import type { ApiResponse_ChapterCanvasBasis_ } from '../models/ApiResponse_Chap
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
 import type { ApiResponse_ChapterRecord_ } from '../models/ApiResponse_ChapterRecord_';
 import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_CrossSceneOverview_';
+import type { ApiResponse_DeletionPreview_ } from '../models/ApiResponse_DeletionPreview_';
 import type { ApiResponse_dict_ } from '../models/ApiResponse_dict_';
 import type { ApiResponse_dict_str__str__ } from '../models/ApiResponse_dict_str__str__';
 import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
@@ -51,6 +52,7 @@ import type { ChapterSave } from '../models/ChapterSave';
 import type { ChapterUpdate } from '../models/ChapterUpdate';
 import type { CreateIdentity } from '../models/CreateIdentity';
 import type { CrossSceneAdoption } from '../models/CrossSceneAdoption';
+import type { DeletionChoice } from '../models/DeletionChoice';
 import type { DeliveryRequest } from '../models/DeliveryRequest';
 import type { DivisionEdit } from '../models/DivisionEdit';
 import type { DraftAnalysisRequest } from '../models/DraftAnalysisRequest';
@@ -887,6 +889,54 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/identity-preview',
+            path: {
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter Deletion Preview
+     * 核对本章删除将影响的项目依据。
+     * @returns ApiResponse_DeletionPreview_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterDeletionPreview({
+        chapterId,
+    }: {
+        chapterId: string,
+    }): CancelablePromise<ApiResponse_DeletionPreview_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/deletion-preview',
+            path: {
+                'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Confirm Chapter Deletion
+     * 按当前预览确认删除，独立设定与其余出处撤回共同生效。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static confirmChapterDeletion({
+        chapterId,
+        requestBody,
+    }: {
+        chapterId: string,
+        requestBody: DeletionChoice,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/deletion',
             path: {
                 'chapter_id': chapterId,
             },
