@@ -14,10 +14,13 @@ class Passage(BaseModel):
     """模型只选择原句和类型，不能增加剧本正文或指定故事身份。"""
     model_config = ConfigDict(extra='forbid', strict=True)
     excerpt: str = Field(pattern=r'\S')
-    kind: Literal['action', 'description', 'note', 'dialogue']
+    kind: Literal['action', 'description', 'note', 'dialogue', 'sound']
     boundary: Literal['时间变化', '主要地点变化', '行动结束', '独立情境'] | None = None
     speaker: str = ''
     dialogue: str = ''
+    location: str = ''
+    time: str = ''
+    storyline: str = ''
 
 
 class Arrangement(BaseModel):
@@ -36,6 +39,10 @@ def _arrange(llm, inputs, rows):
               '可在行内拆分，保留标点、重复、视角、转述和限定。动作 action，描写 description，'
               '心理、情绪和背景 note，不补动作，不把心理当成旁白。仅明确发言如林渡说：“走。”用 dialogue，'
               'speaker 林渡，dialogue 走。只摘录，不改写，其他内容另列。'
+              '连续异地通话默认一场，按实际顺序保留动作、停顿与声音 sound。逐项用 location 和 time '
+              '标注各端局部地点与时段，只摘取本段或此前可唯一定位的原话。'
+              '只有交错的独立行动才逐项标 storyline，使用该线首次行动的唯一原文短语，返回该线时沿用。'
+              '同一行动中交替呈现不标剧情线，不因换端而标 boundary。'
               '尊重原有场头。无场头时依次考虑明显叙事跳时、主要地点变化、行动结束、新的独立情境，'
               '新场首项才标 boundary。连续追逐穿过多地仍一场，进出、镜位、情绪、字数不单独拆场。只返回 JSON：')
     reply = llm.invoke([SystemMessage(content=prompt + json.dumps(Arrangement.model_json_schema())),
@@ -66,11 +73,28 @@ def _fields(part, line):
     return {name: _slice(line, match.start(name), value) for name, value in match.groupdict().items()}
 
 
+def _context(part, line, previous):
+    """明确写出的局部时空及剧情线可被后文共享。重文有歧义时不猜测位置。"""
+    for key in ('location', 'time', 'storyline'):
+        quote = getattr(part, key)
+        if not quote:
+            continue
+        sources = [line] if quote in part.excerpt else previous
+        found = [_slice(source, source.evidence.quote.index(quote), quote) for source in sources
+                 if quote in source.evidence.quote]
+        if not quote.strip() or len(found) != 1 or any(
+                source.evidence.quote.count(quote) > 1 for source in sources):
+            raise DirectingOutputError('请核对局部时空或剧情线出处：' + quote)
+        yield key, found[0]
+
+
 def novel_rows(llm, inputs, rows):
     """按行核验完整覆盖，重复句使用累计偏移量定位。"""
     parts = _arrange(llm, inputs, rows)
     result = []
     scene = 'opening'
+    storyline = ''
+    previous = []
     for row in rows:
         if row.kind != 'unknown':
             scene = row.scene_id or scene
@@ -83,9 +107,15 @@ def novel_rows(llm, inputs, rows):
             if not part or not text.startswith(part.excerpt, cursor):
                 raise DirectingOutputError('小说原文有遗漏或改写，请核对：' + text)
             line = _slice(row.line, cursor, part.excerpt)
-            if not row.scene_id and part.boundary:
+            # 交叉叙事按呈现次序保留各段，回到同一条线也不将中间的场次挪走。
+            switched = storyline and part.storyline and part.storyline != storyline
+            storyline = part.storyline
+            if not row.scene_id and (part.boundary or switched):
                 scene = f'novel:{line.span[0]}'
-            result.append(replace(row, line=line, fields=_fields(part, line), kind=part.kind,
+            fields = _fields(part, line)
+            fields.update(_context(part, line, previous))
+            previous.append(line)
+            result.append(replace(row, line=line, fields=fields, kind=part.kind,
                                   issue=None, scene_id=row.scene_id or scene))
             cursor += len(part.excerpt)
     if next(parts, None):

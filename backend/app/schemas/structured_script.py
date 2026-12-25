@@ -56,7 +56,7 @@ class ScriptItem(BaseModel):
     @model_validator(mode='after')
     def check_attributes(self):
         """局部时空跨类型适用，其余字段只由对应类型解释。"""
-        if self.attributes.keys() - _FIELDS[self.kind] - {'location', 'time'}:
+        if self.attributes.keys() - _FIELDS[self.kind] - {'location', 'time', 'storyline'}:
             raise ValueError('场内内容类型与字段不符')
         if self.participation.keys() - set(self.participant_ids):
             raise ValueError('参与方式须对应本项引用的参与者')

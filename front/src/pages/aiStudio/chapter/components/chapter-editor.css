@@ -162,6 +162,8 @@
   background: var(--app-surface, #fff);
   border-radius: 12px;
 }
+.chapter-script-origins { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.chapter-script-origins select { max-width: 100%; }
 .chapter-source-card .chapter-editor-input { --chapter-input-padding: 4px 0; }
 .chapter-source-card .chapter-editor-input::before { border: 0; }
 .chapter-editor-drawer .chapter-source-card .chapter-editor-input .chapter-editor-text {

@@ -22,7 +22,7 @@ const attributes = {
 }
 
 export const itemFields = (kind: ScriptItem['kind']): Record<string, string> =>
-  ({ ...attributes[kind], location: '局部地点', time: '局部时间' })
+  ({ ...attributes[kind], location: '局部地点', time: '局部时间', storyline: '剧情线' })
 
 export function validLocalItem(item: ScriptItem) {
   return typeof item?.id === 'string' && typeof item.text === 'string' && Object.prototype.hasOwnProperty.call(scriptKinds, item.kind)

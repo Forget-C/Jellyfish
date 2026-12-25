@@ -5,6 +5,7 @@ import { useUiText } from '../../../../uiText'
 import { scriptKinds } from './scriptItems'
 
 const fieldNames: Record<string, string> = {
+  location: '局部地点', time: '局部时间', storyline: '剧情线',
   ...scriptKinds, heading: '场头', scene_number: '原稿场号', speaker: '说话人', performance: '原稿表演提示',
 }
 
@@ -25,7 +26,7 @@ export function ScriptOrigins({ draft }: { draft: ScriptDraft }) {
   })
   const selected = links[index] ?? links[0]
   const change = (next: number) => { choose(next); show(false) }
-  return <section className="chapter-source-card" aria-label={t('逐处出处')}>
+  return <section className="chapter-source-card chapter-script-origins" aria-label={t('逐处出处')}>
     <strong>{t('原稿范围')} [{start},{end})</strong>
     {explanations.map((note, i) => <p key={i}>{t('有效解释')} · {note.text}</p>)}
     <Space wrap>

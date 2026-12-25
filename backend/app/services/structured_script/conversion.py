@@ -110,10 +110,11 @@ def _candidate(inputs, rows, refs, start, end):
     members = {}
     scene_id = None
     for row in rows:
-        if (row.issue or not row.scene_id or row.kind not in ('scene', 'action', 'dialogue', 'screen_text', 'description', 'note')
+        if (row.issue or not row.scene_id or row.kind not in ('scene', 'action', 'dialogue', 'screen_text', 'description', 'note', 'sound')
                 or row.kind == 'scene' and row.fields.keys() - {'scene_number', 'heading'}
                 or row.fields.keys() - {'scene_number', 'heading', 'action', 'dialogue',
-                                        'speaker', 'performance', 'screen_text', 'description', 'note'}):
+                                        'speaker', 'performance', 'screen_text', 'description', 'note',
+                                        'sound', 'location', 'time', 'storyline'}):
             raise DirectingOutputError('请核对原稿结构：' + row.line.evidence.quote)
         if row.scene_id != scene_id:
             scene_id = row.scene_id
