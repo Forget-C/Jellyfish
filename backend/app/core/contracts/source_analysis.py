@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from app.core.contracts.directing.workspace import SourceSpan
+from app.schemas.structured_script import ScriptScene, ScriptGuidance
 from app.schemas.source_explanations import SourceClassification, SourceMarker, SourceUse
 
 
@@ -58,10 +59,40 @@ class ScriptReview(BaseModel, extra='forbid'):
     items: list[ReviewItem] = Field(min_length=1)
 
 
+class RewriteScene(BaseModel, extra='forbid'):
+    """当前剧本中的场序与获准发送的内容。"""
+    position: int = Field(ge=1, strict=True)
+    scene: ScriptScene
+
+
+class ScriptRewrite(BaseModel, extra='forbid'):
+    """仅发送可重做的项和另行批准的相邻场。"""
+    targets: list[RewriteScene] = Field(min_length=1)
+    neighbors: list[RewriteScene] = Field(default_factory=list)
+    guidance: list[ScriptGuidance] = Field(default_factory=list)
+
+    @model_validator(mode='after')
+    def check_selection(self):
+        """拒绝歧义标识、越区语境及不属于本次范围的建议。"""
+        scenes = [*self.targets, *self.neighbors]
+        item_ids = [item.id for row in scenes for item in row.scene.items]
+        positions = {row.position for row in self.targets}
+        if (len(set(item_ids)) != len(item_ids) or len({row.scene.id for row in scenes}) != len(scenes)
+                or len({row.position for row in scenes}) != len(scenes)
+                or any(not {row.position - 1, row.position + 1} & positions for row in self.neighbors)):
+            raise ValueError('请核对剧本重做范围与相邻场次')
+        allowed = {'chapter': {None}, 'scene': {row.scene.id for row in self.targets},
+                   'item': {item.id for row in self.targets for item in row.scene.items}}
+        if any(note.target not in allowed.get(note.scope, set()) for note in self.guidance):
+            raise ValueError('建议不属于重做范围')
+        return self
+
+
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
     clue_project: str | None = Field(None, exclude_if=lambda value: value is None)
     fact_target: FactTarget | None = Field(None, exclude_if=lambda value: value is None)
+    rewrite: ScriptRewrite | None = Field(None, exclude_if=lambda value: value is None)
     semantic: ScriptReview | None = Field(None, exclude_if=lambda value: value is None)
     script_resume: dict | None = Field(None, exclude_if=lambda value: value is None)
     script_guidance: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -446,6 +477,7 @@ class Reading(BaseModel):
 
 class AnalysisResult(BaseModel):
     """可按原文位置逐处核对的自动分类。"""
+    rewrite_report: dict | None = Field(None, exclude_if=lambda value: value is None)
     semantic_report: dict | None = Field(None, exclude_if=lambda value: value is None)
     script_repairs: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     script_waits: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)

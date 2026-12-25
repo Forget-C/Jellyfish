@@ -229,6 +229,9 @@ def locate_references(passages, mentions, inputs, base, stop):
 
 def analyze(llm, inputs):
     """一次综合判断整章，拒绝遗漏、改写或打乱顺序的结果。"""
+    if inputs.rewrite:
+        from app.services.structured_script.rewrite import propose
+        return AnalysisResult(classifications=[], rewrite_report=propose(llm, inputs))
     if inputs.semantic:
         from app.services.structured_script.semantic import review
         return AnalysisResult(classifications=[], semantic_report=review(llm, inputs))

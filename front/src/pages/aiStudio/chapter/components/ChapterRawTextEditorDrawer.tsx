@@ -1,3 +1,4 @@
+import { ScriptRewritePanel, type RewriteReport } from './ScriptRewritePanel'
 import type { SemanticReport, SemanticControl } from './ScriptSemantic'
 import { scriptKinds } from './scriptItems'
 import { ScriptOrigins } from './ScriptOrigins'
@@ -541,6 +542,7 @@ function ChapterEditor({
   const preparationTask = useRef<string>()
   const [preparationError, setPreparationError] = useState<string>()
   const [previewScript, setPreviewScript] = useState(false)
+  const [rewriteReport, setRewriteReport] = useState<RewriteReport>()
   const [semanticReport, setSemanticReport] = useState<SemanticReport>()
   const [scriptRepairs, setScriptRepairs] = useState<ScriptRepair[]>([])
   const [scriptWaits, setScriptWaits] = useState<ScriptWait[]>([])
@@ -1087,9 +1089,15 @@ function ChapterEditor({
           onSucceeded: async result => {
             const reading = result as AutomaticReading & FactReceipt & {
               classification_progress?: ClassificationReceipt; project_id?: string; chapter_id?: string
+              rewrite_report?: RewriteReport
               semantic_report?: SemanticReport
               script_repairs?: ScriptRepair[]; script_waits?: ScriptWait[]; script_candidate?: ScriptDraft; script_deferred?: ScriptDraft
               applied: boolean; classifications: SourceClassification[]
+            }
+            if (reading.rewrite_report) {
+              setRewriteReport(reading.rewrite_report)
+              setAnalysisId(undefined)
+              return
             }
             if (reading.semantic_report) {
               setSemanticReport(reading.semantic_report)
@@ -1178,7 +1186,7 @@ function ChapterEditor({
   const admission = useToolAdmission()
   const confirmAnalysisModel = useModelConfirmation()
   const [analysisSuggestion, setAnalysisSuggestion] = useState(local?.analysisSuggestion ?? '')
-  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans' | 'fact_target' | 'boundary' | 'semantic'>
+  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans' | 'fact_target' | 'boundary' | 'semantic' | 'rewrite'>
   const [reviewAnalysis, setReviewAnalysis] = useState<AnalysisOptions>()
   const submitAnalysis = (options: AnalysisOptions = {}) => {
     // 无法仅凭文字判断建议是否冲突。先让创作者对照已有决定，再授权实际请求。
@@ -1200,7 +1208,7 @@ function ChapterEditor({
     if (!canWrite()) return
     setSubmittingAnalysis(true)
     try {
-      const formal = !!options.semantic || !hasUnsavedChanges
+      const formal = !!options.rewrite || !!options.semantic || !hasUnsavedChanges
       const suggestion = options.scope === 'script' ? options.semantic || options.boundary ? undefined : once : analysisSuggestion
       const request = sourceTaskRequest('analysis', {
         analysisSource, analysisSuggestion: suggestion, options, hasUnsavedChanges, receipt, version: base?.basis_version,
@@ -1257,7 +1265,7 @@ function ChapterEditor({
           }
         } else setAnalysisSuggestion(current => current === analysisSuggestion ? '' : current)
       }
-      if (!options.semantic) setDraftReading(hasUnsavedChanges || creating
+      if (!options.semantic && !options.rewrite) setDraftReading(hasUnsavedChanges || creating
         ? { ...(receipt ? draftReading : undefined), id, source: analysisSource, latest: data?.task_id }
         : undefined)
       if (!creating && formal) setLastFormalAnalysis(data?.task_id)
@@ -2899,6 +2907,11 @@ function ChapterEditor({
             disabled={!ownership.editable || actionsLoading || !!conflict}
             change={rows => { if (canWrite()) setGuidance(JSON.stringify(rows) === JSON.stringify((restore ?? base)?.script_guidance ?? []) ? undefined : rows) }}
             draft={script ?? base?.structured_script ?? undefined} raw={rawText} selection={selectedRaw?.span} />}
+          {area === 'script' && base && (script ?? base.structured_script) && <ScriptRewritePanel
+            draft={(script ?? base.structured_script)!} guidance={guidanceRows} once={once}
+            report={rewriteReport} update={setRewriteReport}
+            disabled={!ownership.editable || actionsLoading || analysisBusy || !!conflict || rawText !== base.raw_text}
+            submit={rewrite => void startAnalysis({ scope: 'script', rewrite })} />}
           {area === 'script' ? <ChapterScriptEditor semantic={semantic} chapter={base} draft={script ?? base?.structured_script ?? undefined}
             adopted={base?.structured_script} editing={!!script} disabled={!ownership.editable || actionsLoading || !!conflict}
             change={next => { if (canWrite()) {

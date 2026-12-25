@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.chapter_idea import IdeaInput, IdeaRequest
 from app.core.contracts.directing.workspace import SourceSpan
-from app.core.contracts.source_analysis import FactTarget, ScriptReview, SourceDecision
+from app.core.contracts.source_analysis import FactTarget, ScriptReview, ScriptRewrite, SourceDecision
 from app.core.contracts.task import TaskStatus
 from app.core.tenant_access import request_initiator
 from app.services.llm.settings_lock import lock_model_settings
@@ -292,6 +292,7 @@ class SourceAnalysisRequest(TaskRetryRequest):
     interactive: bool = False
     decision: SourceDecision | None = None
     fact_target: FactTarget | None = None
+    rewrite: ScriptRewrite | None = None
     semantic: ScriptReview | None = None
     boundary: ScriptBoundaryDecision | None = None
     scope: Literal[*get_args(AnalysisScope), 'script'] = 'first'
@@ -307,6 +308,9 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     from app.services.one_shot_tasks import find_one_shot_request
 
     chapter = await _lock_task_chapter(db, chapter_id)
+    if body.rewrite and any((body.scope != 'script', body.decision, body.boundary, body.interactive,
+                             body.semantic, body.spans, body.followup and body.followup.intent == 'retry')):
+        raise HTTPException(422, '请单独授权剧本重做')
     if body.semantic and any((body.scope != 'script', body.decision, body.boundary, body.interactive,
                               body.suggestion, body.followup and body.followup.intent == 'retry')):
         raise HTTPException(422, '请单独授权剧本语义核对')
@@ -340,11 +344,18 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
         inputs.prior['identity_reading'] = (chapter.understanding or {}).get('identity_reading', {}).get('identities', [])
     if inputs.identity_only and chapter and (chapter.understanding or {}).get('confirmations'):
         inputs.prior['confirmations'] = (chapter.understanding or {})['confirmations']
-    inputs.authorized = authorize(chapter, body)
+    if body.rewrite:
+        from app.schemas.studio.projects import ChapterRead
+        if body.basis_version != ChapterRead.model_validate(chapter).basis_version:
+            raise HTTPException(409, '请重新核对章节与剧本范围')
+        inputs.script_basis = body.basis_version
+        inputs.rewrite = body.rewrite
+    else:
+        inputs.authorized = authorize(chapter, body)
     if body.semantic:
         from app.services.structured_script.semantic import authorize_review
         authorize_review(inputs, body)
-    elif body.scope == 'script':
+    elif body.scope == 'script' and not body.rewrite:
         from app.services.chapters.reference_reading import previous_references
 
         state = chapter.understanding or {}
@@ -374,7 +385,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
             require_task_initiator(db, parent)
             # 仅复用同范围局部采用前的输入。当前版本和范围仍须通过本次授权校验。
             original = AnalysisInput.model_validate(parent.input_snapshot['agent_input'])
-            keys = ('authorized', 'script_basis', 'semantic', 'classification_only', 'references_only', 'outline_only', 'facts_only', 'fact_target', 'identity_only', 'clue_project')
+            keys = ('authorized', 'script_basis', 'semantic', 'rewrite', 'classification_only', 'references_only', 'outline_only', 'facts_only', 'fact_target', 'identity_only', 'clue_project')
             if any(getattr(original, key) != getattr(inputs, key) for key in keys):
                 raise HTTPException(409, '分析范围已变化，请重新确认')
             if body.suggestion and body.suggestion != original.suggestion:
@@ -385,7 +396,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
             raise HTTPException(409, '本章已有分析结果')
     return await submit_one_shot_task(db, **request, inputs=inputs, metadata={'chapter_id': chapter.id},
                                       project_id=chapter.project_id, reject_active=True,
-                                      title='剧本语义核对' if body.semantic else ANALYSIS_TITLES.get(body.scope, '重新分析'))
+                                      title='剧本局部重做' if body.rewrite else '剧本语义核对' if body.semantic else ANALYSIS_TITLES.get(body.scope, '重新分析'))
 
 
 def require_fact_sources(inputs, target, project_id, clue_project):
