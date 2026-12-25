@@ -1,3 +1,4 @@
+import { ChapterImpacts } from './ChapterImpacts'
 import { ChapterSuggestionDraft, type DraftChoice } from './ChapterSuggestionDraft'
 import { SavedSource } from './SavedSource'
 import { ChapterProjectDifferences } from './ChapterProjectDifferences'
@@ -2706,6 +2707,7 @@ function ChapterEditor({
             <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("故事理解")}</Button>
             {understanding && <SavedSource projectId={projectId} />}
+            {understanding && <ChapterImpacts projectId={projectId} />}
             {understanding && ownership.editable && <ChapterSuggestionDraft chapterId={chapterId} raw={rawText}
               identities={comparedIdentities} automatic={currentReadingForReview?.identity_reading?.identities}
               choices={projectChoices} disabled={actionsLoading || !!pending || !!conflict}
