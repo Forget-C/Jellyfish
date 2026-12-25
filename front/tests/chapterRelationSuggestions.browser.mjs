@@ -45,6 +45,7 @@ export async function checkRelations({ device, origin, studio, read, chapter }) 
   const [edge] = direct
   assert.deepEqual([edge.source_id, edge.semantic, edge.target_id], [owner, 'owns', item])
   const evidenceUrl = studio + project + '/story-evidence/relation/' + edge.id
+  await read(path, { title: '核对物主' }, 'PATCH')
   const report = await read(evidenceUrl)
   assert.ok(report.citations[edge.request_id].sentence.includes(rows[0].excerpt))
   assert.equal((await suggestions())[0].decision, '采用关系')
