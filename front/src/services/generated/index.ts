@@ -231,6 +231,7 @@ export type { AudioTrackCard } from './models/AudioTrackCard';
 export type { BackfillDecision } from './models/BackfillDecision';
 export type { BasisTextOutputPayload } from './models/BasisTextOutputPayload';
 export type { BatchChapter } from './models/BatchChapter';
+export type { BatchControl } from './models/BatchControl';
 export type { BatchRequest } from './models/BatchRequest';
 export type { BatchUsage } from './models/BatchUsage';
 export type { BatchVideoModel } from './models/BatchVideoModel';

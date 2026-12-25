@@ -38,6 +38,7 @@ import type { ApiResponse_Union_CanvasSaved__NoneType__ } from '../models/ApiRes
 import type { ApiResponse_Union_ChapterRead__NoneType__ } from '../models/ApiResponse_Union_ChapterRead__NoneType__';
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 import type { ApiResponse_Union_str__NoneType__ } from '../models/ApiResponse_Union_str__NoneType__';
+import type { BatchControl } from '../models/BatchControl';
 import type { BatchRequest } from '../models/BatchRequest';
 import type { BatchVideoModel } from '../models/BatchVideoModel';
 import type { CandidateRevision } from '../models/CandidateRevision';
@@ -496,6 +497,32 @@ export class StudioChaptersService {
             query: {
                 'project_id': projectId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Control Chapter Batch
+     * 停止或继续指定批次的全部或部分章节。
+     * @returns ApiResponse_list_BatchChapter__ Successful Response
+     * @throws ApiError
+     */
+    public static controlChapterBatch({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: BatchControl,
+    }): CancelablePromise<ApiResponse_list_BatchChapter__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/analysis-batches/control',
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

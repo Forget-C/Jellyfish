@@ -259,6 +259,16 @@ async def start_chapter_batch(
     return created_response(await analysis_batches.start(db, project_id, body))
 
 
+@router.post("/analysis-batches/control", operation_id="control_chapter_batch")
+async def control_chapter_batch(
+    project_id: str, body: analysis_batches.BatchControl, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[analysis_batches.BatchChapter]]:
+    """停止或继续指定批次的全部或部分章节。"""
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await analysis_batches.control(db, project_id, body))
+
+
 @router.get("/analysis-batches", operation_id="read_chapter_batches")
 async def read_chapter_batches(
     project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),

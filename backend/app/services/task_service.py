@@ -42,7 +42,8 @@ from app.services.chat.tool_calls import close_unconfirmed_calls
 
 WAITING_EXTRACTIONS = 'waiting_extractions'
 WAITING_CLUES = 'waiting_chapter_clues'
-WAITING_TASK_STAGES = (WAITING_EXTRACTIONS, WAITING_CLUES)
+BATCH_PAUSED = 'batch_paused'
+WAITING_TASK_STAGES = (WAITING_EXTRACTIONS, WAITING_CLUES, BATCH_PAUSED)
 AWAITING_SOURCE = 'awaiting_source_answer'
 AWAITING_STORYBOARD_ANSWER = 'awaiting_storyboard_answer'
 CANVAS_MEDIA_PROCESSING = 'canvas_media_processing'
@@ -862,6 +863,21 @@ class TaskService:
         self._storyboard_event(task, 'storyboard.message', message.model_dump(mode='json'), pending=None)
         await self.db.flush()
 
+    async def control_batch_task(self, row, pause):
+        """由持锁的批次入口操作。运行中的任务收到回执后再释放执行权。"""
+        state = row.storyboard_interaction or {}
+        if row.status in TERMINAL_TASK_STATUSES or row.cancel_requested_at or bool(state.get('batch_pause')) == pause:
+            return
+        if not pause and row.stage != BATCH_PAUSED:
+            raise HTTPException(409, '请先等候在途请求结算')
+        row.storyboard_interaction = {**state, 'batch_pause': pause, 'batch_revision': state.get('batch_revision', 0) + 1}
+        if row.status == TaskStatus.queued:
+            row.stage = BATCH_PAUSED if pause else 'queued'
+            row.worker_instance_id = None
+            row.deadline_at = None if pause else utcnow() + timedelta(days=1)
+            self._publish_status(row)
+        await self.db.flush()
+
     async def request_cancel(self, task_id: str, *, reason: str | None = None) -> Task | None:
         """排队任务立即取消，执行任务只登记意图，由统一终结规则裁决。"""
         if not isinstance(self.db, TenantAsyncSession):
@@ -941,6 +957,15 @@ class TaskService:
         budget = task_budget.active_budget.get()
         if budget and budget.task_id == row.id and budget.worker_id and budget.worker_id != row.worker_instance_id:
             return row
+        if (row.status == TaskStatus.running and (row.storyboard_interaction or {}).get('batch_pause')
+                and not (cancelled or row.cancel_requested_at or row.target_removed)
+                and (error_code == 'batch_paused' or not (error_code or error))):
+            # 停止优先于未交付的成功。只复用原已持久化的响应，不接受迟到成果。
+            if (row.storyboard_interaction or {}).get('request_state') == 'received' and not row.storyboard_interaction.get('unvalidated_responses'):
+                row.storyboard_interaction = {**row.storyboard_interaction, 'request_state': 'ready'}
+            await self._settle_operation_time(row)
+            if await self.requeue_storyboard(task_id, worker_id=row.worker_instance_id):
+                return row
         if row.target_removed:
             result = None
             error_code, error = "task_access_denied", "原目标已删除"
@@ -1035,7 +1060,7 @@ class TaskService:
         state = root.storyboard_interaction or {}
         seconds = self._operation_usage(budget, state)
         available = budget.operation_limits['seconds'] - sum(seconds.values())
-        if budget.source_agent and budget.interactive:
+        if budget.source_agent and (budget.interactive or task.input_snapshot.get('chapter_batch')):
             # 等待不占用尚未执行的秒数。接续时从操作余量重新划出执行段。
             limit = min(budget.limit_seconds, budget.operation_limits['seconds']
                         - budget.operation_used['seconds'] + budget.previous_task_seconds)
@@ -1174,6 +1199,8 @@ class TaskService:
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.worker_instance_id = row.started_at = None
         row.deadline_at = now + timedelta(days=1)
+        if state.get('batch_pause'):
+            row.stage, row.deadline_at = BATCH_PAUSED, None
         self._publish_status(row)
         await self.db.flush()
         return True

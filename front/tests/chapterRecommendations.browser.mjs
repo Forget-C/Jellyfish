@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const pauseBatch = process.argv.includes('--pause-batch')
 const recheck = process.argv.includes('--recheck')
 const shared = process.argv.includes('--shared-limit')
 const outage = process.argv.includes('--outage')
@@ -15,7 +16,7 @@ const identities = names.map((name, i) => ({
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-recommend-', port: recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: recheck ? 38845 : metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
+  prefix: 'chapter-recommend-', port: pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: pauseBatch ? 38846 : recheck ? 38845 : metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
   env: {
     CHAPTER_IDENTITY_TEST: recheck ? '1' : '',
     CANVAS_BATCH_LIMIT: outage ? 'outage' : single ? 'single' : shared ? 'shared' : '',
@@ -231,12 +232,71 @@ async function journey() {
         const adjust = async data => {
           assert.ok((await page.request.post(api + '/test/runtime-controls', { data })).ok())
         }
+        if (pauseBatch) await adjust({ pause_worker: true })
         if (recheck) await adjust({ pause_worker: true })
         await start.click({ timeout: 4000 })
         const response = await acceptedBatch
         assert.equal(response.status(), 201)
         const body = response.request().postDataJSON()
         const first = (await response.json()).data
+        if (pauseBatch) {
+          await list.getByRole('button', { name: '停止整批' }).click({ timeout: 5000 })
+          await list.getByText(/尚未发出请求/).first().waitFor({ timeout: 4000 })
+          await project.reload()
+          await trigger.click()
+          await adjust({ report_mode: 'hold-batch-query', pause_worker: false })
+          await list.getByRole('button', { name: '继续整批' }).click()
+          for (let i = 0; i < 100; i++) {
+            const state = await (await page.request.get(api + '/test/runtime-controls')).json()
+            if (state.batch_waiting) break
+            await page.waitForTimeout(150)
+          }
+          const chapter = list.locator('article').filter({ hasText: '见面 · 核对中' })
+          await chapter.getByRole('button', { name: '停止本章' }).click({ timeout: 5000 })
+          await chapter.getByText(/在途请求/).waitFor({ timeout: 4000 })
+          const blocked = (await send(endpoint)).find(row => row.questions[0].chapter_id === 'recommend')
+          const url = endpoint.replace('?', '/control?')
+          const action = (row, pause) => page.request.post(url, { data: {
+            batch_id: row.batch_id, revisions: { [row.task_id]: row.revision }, pause,
+          } })
+          assert.equal(blocked.chapter_usage.pending.requests, 1)
+          assert.equal((await action(blocked, false)).status(), 409)
+          await adjust({ report_mode: '' })
+          await list.getByText(/同名 · 已完成/).waitFor({ timeout: 20000 })
+          await project.reload()
+          await trigger.click()
+          await list.getByRole('button', { name: '继续本章' }).click()
+          await list.getByText(/见面 · 已完成/).waitFor({ timeout: 20000 })
+          const rows = await send(endpoint)
+          assert.equal(rows[0].batch_usage.used.requests, 4)
+          assert.deepEqual(rows.map(row => row.task_id).sort(), first.map(row => row.task_id).sort())
+          const state = await (await page.request.get(api + '/test/runtime-controls')).json()
+          assert.equal(state.analysis_calls.map(value => JSON.parse(value)).filter(row => row.review_questions).length, 4)
+          assert.equal((await action(first.find(row => row.task_id === blocked.task_id), true)).status(), 409)
+          await adjust({ report_mode: 'hold-batch-query' })
+          const [pending] = await send(endpoint, { request_id: crypto.randomUUID(), questions: body.questions.filter(q => q.chapter_id === 'recommend') })
+          for (let i = 0; i < 100; i++) {
+            const now = await (await page.request.get(api + '/test/runtime-controls')).json()
+            if (now.batch_waiting) break
+            await page.waitForTimeout(150)
+          }
+          await adjust({ restart_worker: true, pause_worker: true })
+          await project.reload()
+          await trigger.click()
+          await list.getByText(/回执未知/).waitFor({ timeout: 10000 })
+          const unknown = (await send(endpoint)).find(row => row.task_id === pending.task_id)
+          assert.equal(unknown.chapter_usage.pending.requests, 1)
+          assert.equal((await action(unknown, false)).status(), 409)
+          await adjust({ report_mode: '' })
+          const [last] = await send(endpoint, { request_id: crypto.randomUUID(), questions: body.questions.filter(q => q.chapter_id === 'similar') })
+          assert.equal((await action(last, true)).status(), 200)
+          const paused = (await send(endpoint)).find(row => row.task_id === last.task_id)
+          await create(0, '作家', revised)
+          assert.equal((await action(paused, false)).status(), 409)
+          await adjust({ pause_worker: false })
+          assert.deepEqual(await send(path), before)
+          return
+        }
         if (recheck) return verifyBatchAccess({
           page, api, studio, story, send, create, adjust, targets, revised, list, endpoint, body, path, before, second,
         })

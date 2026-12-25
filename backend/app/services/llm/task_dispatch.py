@@ -73,6 +73,8 @@ async def _verify_current(worker, task):
                     task.kind, task.operation_source, task.target_type, task.target_id, task.input_snapshot):
                 raise DispatchDenied("task_basis_changed", "原任务依据已变化，请核实后重新提交")
             if task.input_snapshot.get('chapter_batch'):
+                if (current.storyboard_interaction or {}).get('batch_pause'):
+                    raise DispatchDenied('batch_paused', '已按要求暂停核对')
                 from app.services.chapters.batch_basis import require_batch_basis
                 try:
                     await require_batch_basis(db, current)

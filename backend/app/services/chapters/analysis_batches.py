@@ -13,9 +13,10 @@ from app.core.tenant_access import request_initiator
 from app.models.studio import Chapter
 from app.models.task import Task
 from app.services.chapters.analysis import basis
-from app.services.chapters.batch_basis import batch_dependencies, changed_questions
+from app.services.chapters.batch_basis import batch_dependencies, changed_questions, require_batch_basis
 from app.services.chapters.batch_usage import BatchUsage, batch_usage
 from app.services.chapters.project_impacts import ChapterImpact, chapter_impacts
+from app.services.task_service import BATCH_PAUSED, TaskService, require_task_access
 from app.services.one_shot_agents import SOURCE_ANALYSIS
 from app.services.one_shot_tasks import create_one_shot_task
 from app.services.studio.project_access import allows_chapter, require_chapter, require_project
@@ -40,6 +41,41 @@ class BatchChapter(BaseModel):
     chapter_usage: BatchUsage
     batch_usage: BatchUsage
     stop: str
+    revision: int
+
+
+class BatchControl(BaseModel, extra='forbid'):
+    """提交看到的任务版本，避免旧窗口撤销后来的停止操作。"""
+    batch_id: UUID
+    revisions: dict[str, int] = Field(min_length=1)
+    pause: bool
+
+
+async def control(db, project_id, body):
+    """原发起人可逐章停止。继续前核对每项原授权、正式版本和选中依据。"""
+    await require_project(db, project_id, 'execute', lock=True)
+    batch_id = str(body.batch_id)
+    stmt = batch_tasks(db, project_id).where(
+        Task.input_snapshot['chapter_batch']['id'].as_string() == batch_id, Task.id.in_(body.revisions))
+    rows = list(await db.scalars(stmt.order_by(Task.id).with_for_update()))
+    if len(rows) != len(body.revisions):
+        raise HTTPException(404, '核对任务不存在')
+    for row in rows:
+        await require_task_access(db, project_id, task_id=row.id, action='cancel' if body.pause else 'execute')
+        chapter = await require_chapter(db, row.input_snapshot['task_public_metadata']['chapter_id'], 'read')
+        if chapter.project_id != project_id or row.target_removed:
+            raise HTTPException(404, '核对任务不存在')
+        state = row.storyboard_interaction or {}
+        if state.get('batch_revision', 0) != body.revisions[row.id]:
+            if bool(state.get('batch_pause')) == body.pause:
+                continue
+            raise HTTPException(409, '核对进度已变化，请刷新')
+        if not body.pause:
+            if row.error_code == 'chapter_request_unknown' or state.get('request_state') == 'pending':
+                raise HTTPException(409, '请先核实在途请求')
+            await require_batch_basis(db, row, lock=True)
+        await TaskService(db).control_batch_task(row, body.pause)
+    return await progress(db, project_id)
 
 
 def batch_tasks(db, project_id):
@@ -62,7 +98,12 @@ def _progress(task, chapter_usage, total):
         if len(matches) != 1 or not reading.get('complete'):
             unresolved.append(f'{row.name} · {row.question}')
     stop = ''
-    if task.status == TaskStatus.failed:
+    state = task.storyboard_interaction or {}
+    if task.stage == BATCH_PAUSED:
+        stop = 'paused'
+    elif task.status == TaskStatus.running and state.get('batch_pause'):
+        stop = 'stopping'
+    elif task.status == TaskStatus.failed:
         reason = task.error_message or ''
         if task.error_code == 'chapter_request_unknown':
             stop = 'unknown'
@@ -75,7 +116,8 @@ def _progress(task, chapter_usage, total):
                 stop = 'chapter'
     return BatchChapter(batch_id=snapshot['id'], task_id=task.id, questions=questions,
                         status=task.status, progress=task.progress, stage=task.stage,
-                        findings=findings, unresolved=unresolved, chapter_usage=chapter_usage, batch_usage=total, stop=stop)
+                        findings=findings, unresolved=unresolved, chapter_usage=chapter_usage, batch_usage=total, stop=stop,
+                        revision=state.get('batch_revision', 0))
 
 
 async def progress(db, project_id, batch_id=None):

@@ -20,4 +20,5 @@ export type BatchChapter = {
     chapter_usage: BatchUsage;
     batch_usage: BatchUsage;
     stop: string;
+    revision: number;
 };
