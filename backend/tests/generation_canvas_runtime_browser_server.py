@@ -1350,7 +1350,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('media_fail_next', 'media_hold', 'visual_continuity_revision', 'unavailable_media_key'):
+        for key in ('media_fail_next', 'media_hold', 'media_hold_prompts', 'visual_continuity_revision', 'unavailable_media_key'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -1572,14 +1572,16 @@ async def lifespan(_app):
                     call['body'].get('prompt') == payload['prompt'] for call in control['media_calls']
                 ) == 1:
                     return httpx.Response(400, json={'error': {'message': 'controlled back refusal'}})
-                while control['media_hold'] and (not views or front):
+                # 同角度并发时按实收顺序区分原件，按所选提示词独立放行。
+                ordinal = len(control['media_calls'])
+                while ((control['media_hold'] and (not views or front))
+                       or payload.get('prompt') in control.get('media_hold_prompts', [])):
                     await asyncio.sleep(.02)
                 result = BytesIO()
                 look = '雪夜' in payload.get('prompt', '')
                 if views:
                     Image.new('RGB', (91 if front else 93 if back else 92, 96), 'navy' if front else 'teal').save(result, 'PNG')
                 elif os.environ.get('LOOK_ANGLE_FIXTURE') == '1':
-                    ordinal = len(control['media_calls'])
                     Image.new('RGB', (80 + ordinal, 96), (0, ordinal * 40, 80)).save(result, 'PNG')
                 else:
                     Image.new('RGB', (72 if look else 64, 96), 'navy' if look else 'teal').save(result, 'PNG')
