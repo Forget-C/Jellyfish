@@ -30,7 +30,8 @@ function positions(raw: string, quote: string) {
 }
 
 /** 只向章节业务提交编辑项。角色关联和保存凭据来自同一次预览。 */
-export function StoryRoles({ owners, groups, draft, stage, disabled, raw, preview, changed, restored }: {
+export function StoryRoles({ projectId, owners, groups, draft, stage, disabled, raw, preview, changed, restored }: {
+  projectId?: string
   changed: boolean
   restored: boolean
   owners: Owner[]
@@ -101,8 +102,8 @@ export function StoryRoles({ owners, groups, draft, stage, disabled, raw, previe
   const locked = disabled || !!draft?.changes.reassignment
   if (!owners.length && !draft) return null
   return <>
-    <ChapterConfirmations disabled={disabled} draft={draft} stage={stage} preview={preview} />
-    <Button disabled={!!draft?.changes.selections} onClick={() => setOpen(true)}>{t('故事角色')}</Button>
+    <ChapterConfirmations projectId={projectId} disabled={disabled} draft={draft} stage={stage} preview={preview} />
+    <Button disabled={!!draft?.changes.selections || !!draft?.changes.project_matches} onClick={() => setOpen(true)}>{t('故事角色')}</Button>
     <Modal open={open} title={t('故事角色')} width={760} closable={!busy} maskClosable={!busy} keyboard={!busy}
       onCancel={() => { cancel(); setOpen(false) }} footer={owner ? <Space wrap>
         <Button disabled={busy} onClick={cancel}>{t('取消预览')}</Button>
