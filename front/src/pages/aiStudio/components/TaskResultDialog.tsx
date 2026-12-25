@@ -147,7 +147,8 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
       </Descriptions> : null}
       {candidate ? <Descriptions className="my-3 whitespace-pre-wrap [overflow-wrap:anywhere]" size="small" column={1}>
         {candidate.actor && <Descriptions.Item label={uiText('参考演员')}>{candidate.actor.name} · {candidate.actor.id}</Descriptions.Item>}
-        <Descriptions.Item label={uiText("外貌要求")}>{candidate.appearance}</Descriptions.Item>
+        {candidate.edit_source && <Descriptions.Item label={uiText('原图任务')}>{candidate.edit_source.task_id}</Descriptions.Item>}
+        <Descriptions.Item label={candidate.edit_source ? uiText('修改要求') : uiText("外貌要求")}>{candidate.appearance}</Descriptions.Item>
         <Descriptions.Item label={uiText("最终提示词")}>{candidate.execution_prompt}</Descriptions.Item>
         {candidate.view && <Descriptions.Item label={uiText('视角')}>
           {candidate.view.position}/{candidate.view.total} · {uiText(viewNames[candidate.view.angle as keyof typeof viewNames])}

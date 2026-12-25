@@ -24,17 +24,18 @@ export function candidatePhoto(item: TaskResultRead | undefined, rounds: Candida
   }
 }
 
-type Photo = NonNullable<ReturnType<typeof candidatePhoto>>
+export type Photo = NonNullable<ReturnType<typeof candidatePhoto>>
 
 export function CandidateCaption({ photo }: { photo: Photo }) {
   const t = useUiText()
   return <span>{photo.batch && t('第 {{number}} 批', { number: photo.batch }) + ' · '}#{photo.position} · {t(photo.angle)}</span>
 }
 
-export function CandidateComparison({ photos, pair, onChange, selected, onSelect, onReference }: {
+export function CandidateComparison({ photos, pair, onChange, selected, onSelect, onReference, onEdit }: {
   photos: Photo[]
   selected: string[]
   onSelect: (key: string) => void
+  onEdit?: (photo: Photo) => void
   onReference?: (fileId: string) => void
   pair: Comparison
   onChange: (value: Comparison) => void
@@ -57,6 +58,7 @@ export function CandidateComparison({ photos, pair, onChange, selected, onSelect
             <CandidateCaption photo={photo} />
             <Button aria-label={t('放大')} onClick={() => setPreview(side)}>{t('放大')}</Button>
             <Button className="!px-1" disabled={!onReference} onClick={() => onReference?.(photo.fileId)}>{t('用作参考')}</Button>
+            <Button className="!px-1" disabled={!onEdit} onClick={() => onEdit?.(photo)}>{t('局部修改')}</Button>
             <CandidateDestinations fileId={photo.fileId}>
               {adopted => <Button className="!px-1" type={selected.includes(photo.key) ? 'primary' : 'default'} aria-pressed={selected.includes(photo.key)}
                 onClick={() => onSelect(photo.key)}>{selected.includes(photo.key) ? t('取消选用') : adopted ? t('另行采用') : t('选用此图')}</Button>}

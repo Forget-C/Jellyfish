@@ -129,10 +129,19 @@ class GenerationSubmitRequest(BaseModel):
         return self
 
 
+class CandidateEditSource(BaseModel, extra="forbid"):
+    """局改只取原候选中明确指定的一张，不依据当前界面位置重新选择。"""
+
+    task_id: str = Field(min_length=1, max_length=64)
+    ordinal: int = Field(ge=0, strict=True)
+    file_id: str = Field(min_length=1, max_length=64)
+
+
 class CandidateView(BaseModel):
     """一项明确请求的视角，按用户提交顺序定位，与供应商返回先后无关。"""
 
     creation_id: str
+    edit_source: CandidateEditSource | None = None
     submitted_ns: int
     batch_id: str
     position: int

@@ -10,14 +10,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.contracts.generation import (
-    CandidateActor, CandidateView, GenerationCommand, GenerationDelivery, GenerationModality, GenerationOperation, GenerationSubmitRequest,
+    CandidateActor, CandidateEditSource, CandidateView, GenerationCommand, GenerationDelivery, GenerationModality, GenerationOperation, GenerationSubmitRequest,
     GenerationTarget, GenerationTargetKind, ImageGenerationOperationInput,
 )
 from app.core.contracts.media import ImageMediaInput, MediaReference
 from app.core.integrations.image_capabilities import resolve_image_mode
 from app.services.llm.manage import get_image_generation_options
 from app.core.tenant_access import TenantAsyncSession
-from app.models.task import Task
+from app.models.task import Task, TaskOutput
 from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.models.studio_assets import Actor
 from app.models.studio_asset_images import ActorImage
@@ -84,6 +84,7 @@ class AppearanceCandidateRequest(BaseModel, extra="forbid", str_strip_whitespace
     """首图只需要外貌要求，模型沿用租户默认图片模型。"""
 
     creation_id: str | None = Field(default=None, pattern="^[a-f0-9]{32}$", description="仅用于在原范围续做，不代替一次请求身份")
+    edit_source: CandidateEditSource | None = Field(default=None, description="局改时只发送此原件与 appearance 中的修改要求")
     appearance: str = Field(min_length=1, max_length=8000)
     source_actor_id: str | None = Field(default=None, min_length=1, max_length=64)
     actor_features: str = Field(default="", max_length=8000)
@@ -102,6 +103,8 @@ class AppearanceCandidateRequest(BaseModel, extra="forbid", str_strip_whitespace
 
     def prompt(self, angle: str) -> str:
         """仅按本次确认的文字编排，旧请求缺少可选项时保持原样。"""
+        if self.edit_source:
+            return self.appearance
         return "\n".join(filter(None, [
             self.appearance,
             self.actor_features and "演员基础特征：" + self.actor_features,
@@ -141,6 +144,21 @@ async def _reference_actor(
     return CandidateActor(id=actor.id, name=actor.name, image_ids=[ref.source_image_id for ref in body.references])
 
 
+async def _edit_request(db, body: AppearanceCandidateRequest, rounds: list[CandidateRound]):
+    """先校验同一创建内获准的原输出，再交给统一任务核实原件读取及输入保护。"""
+    source = body.edit_source
+    extras = (body.references, body.source_actor_id, body.actor_features, body.performance, body.style,
+              body.portrait_template, body.suggestion, getattr(body, "source_character_id", None))
+    if body.views != ["UNKNOWN"] or any(extras):
+        raise HTTPException(422, "局部修改仅接受一张原图和修改要求")
+    if not any(source.task_id in batch.task_ids for batch in rounds):
+        raise HTTPException(404, "找不到对应的候选任务")
+    output = await db.get(TaskOutput, (source.task_id, source.ordinal))
+    if not output or output.file_id != source.file_id:
+        raise HTTPException(409, "原图不可用，请重新核对")
+    return body.model_copy(update={"references": [CandidateReference(file_id=source.file_id, purpose="appearance")]})
+
+
 async def submit_appearance_candidate(
     db: TenantAsyncSession, project_id: str | None, body: AppearanceCandidateRequest,
 ) -> CandidateBatchRead:
@@ -150,8 +168,9 @@ async def submit_appearance_candidate(
                   kind=GenerationTargetKind.library_appearance_candidate,
                   entity_id=db.access.principal.membership.tenant_id,
               ))
-    if body.creation_id:
-        await candidate_rounds(db, project_id, body.creation_id)
+    rounds = await candidate_rounds(db, project_id, body.creation_id) if body.creation_id else []
+    if body.edit_source:
+        body = await _edit_request(db, body, rounds)
     creation_id = body.creation_id or uuid4().hex
     actor = await _reference_actor(db, project_id, body)
     options = await get_image_generation_options(db)
@@ -160,6 +179,8 @@ async def submit_appearance_candidate(
         raise HTTPException(409, "图片模型已更改，请重新核对模型和参数")
     mode = resolve_image_mode(options.provider, len(body.references))
     rule = options.effective_image_modes.get(mode)
+    if body.edit_source and mode != "edit":
+        raise HTTPException(422, "当前模型不支持局部修改")
     if not rule or not rule.supported:
         raise HTTPException(422, "当前模型不支持此生成方式，请调整参考图或图片模型")
     total = len(body.views)
@@ -171,7 +192,7 @@ async def submit_appearance_candidate(
     submitter = GenerationSubmitter(entity_gate=GenerationEntityGate())
     accepted = []
     for position, angle in enumerate(body.views, 1):
-        view = CandidateView(creation_id=creation_id, submitted_ns=submitted_ns, batch_id=batch_id,
+        view = CandidateView(creation_id=creation_id, edit_source=body.edit_source, submitted_ns=submitted_ns, batch_id=batch_id,
                              position=position, total=total, angle=angle)
         command = _view_command(body, target, options.model_id, view, actor)
         accepted.append(await submitter.submit_async(db, command))

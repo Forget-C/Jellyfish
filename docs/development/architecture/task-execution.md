@@ -47,6 +47,8 @@ Vidu 的 `created`、`queueing`、`processing` 均属于远端处理中，继续
 
 项目与库候选请求可传有序的 `references` 列表，每项包含 `file_id` 和 `purpose`。外貌、角色要求、造型、服装道具和其他参考依次对应 `appearance`、`role`、`look`、`costume_prop`、`other`。提示词末尾按从 1 开始的序号逐项列明用途。文件通过 `task_inputs` 的 `references` 关系和从零开始的顺序保存，快照独立保留对应用途。提交时核对范围并读取原件，Worker 取材时复核原文件。发起人从 `metadata.appearance_candidate.references` 按原顺序回查。预览、排序和移除不建立正式成员。
 
+候选局部修改使用同一创建的 `creation_id` 和 `edit_source`（原任务 `task_id`、输出位置 `ordinal` 和原件 `file_id`）。`appearance` 此时只填写修改要求。服务端逐项核实原任务读取资格和具体原件，要求模型支持 `edit`，拒绝附加参考、视角或模板。只向提供方发送这一张原图和修改要求。独立任务在 `metadata.appearance_candidate.edit_source` 留下依据，原图与正式使用不变。失败后从任务核对原图再主动提交，重新校验同一来源。
+
 智能创建通过 `GET /llm/image-generation-options` 的 `effective_image_modes` 核对默认模型在纯文字和带参考图时的有效上限。项目和库候选请求的 `expected_model_id`、`expected_model_name` 与预览一致，默认模型变更时拒绝该次提交。候选使用 1:1 目标比例，有序的 `views` 每项对应一次独立单图请求，允许重复视角。默认一项 `UNKNOWN` 不追加视角提示，`FRONT`、`LEFT`、`TOP`、`BACK` 分别追加正面、侧面、俯视、背面。发送前显示请求次数与各自的最终提示词，整组按当前模式的图片上限预检。
 
 受理时在同一事务内创建独立统一任务，回执 `task_id` 保留首项，`task_ids` 按确认顺序列出全部任务。多图或明确角度的任务在 `metadata.appearance_candidate.view` 投影本次提交的 `batch_id`、从 1 开始的 `position`、`total` 及 `angle`。每项按自己的任务编号和输出序号取图，先归档的图片可立即查看。批次编号仅供核对，不能授予读取或写入资格。

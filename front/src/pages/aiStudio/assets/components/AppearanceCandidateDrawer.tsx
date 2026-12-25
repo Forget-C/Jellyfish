@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Button, Image, Input, Space, Spin } from 'antd'
-import { FilmService, StudioGenerationTasksService, StudioProjectsService, type CandidateReference, type CandidateRound, type TaskResultRead } from '../../../../services/generated'
+import { FilmService, StudioGenerationTasksService, StudioProjectsService, type CandidateReference, type CandidateEditSource, type AppearanceCandidateRequest, type CandidateRound, type TaskResultRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { DrawerDiscardDialog } from '../../../../components/layout/DrawerDiscardDialog'
@@ -13,7 +13,8 @@ import { CandidateDirection, candidatePrompt, portraitTemplate, type CandidateCh
 import { CandidateAssistance } from './CandidateAssistance'
 import { CandidateReferences, referencePrompt } from './CandidateReferences'
 import { CandidateViews, useCandidateViews, viewNames } from './CandidateViews'
-import { CandidateCaption, CandidateComparison, candidatePhoto, type Comparison } from './CandidateComparison'
+import { CandidateCaption, CandidateComparison, candidatePhoto, type Comparison, type Photo } from './CandidateComparison'
+import { CandidateEditDialog } from './CandidateEditDialog'
 import { CandidateHistory } from './CandidateHistory'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
 
@@ -44,6 +45,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
   }).join('，').slice(0, 8000))
   const [step, setStep] = useState<Step>(initialTaskId ? 'select' : 'edit')
   const [discardOpen, setDiscardOpen] = useState(false)
+  const [edit, setEdit] = useState<{ source: CandidateEditSource, initial: string }>()
   const [preview, setPreview] = useState('')
   const [draft, setDraft] = useState<string>()
   const [taskIds, setTaskIds] = useState<string[]>(initialTaskId ? [initialTaskId] : [])
@@ -58,7 +60,8 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
   const basis = result?.metadata?.appearance_candidate
   const [references, setReferences] = useState<CandidateReference[]>(() => suggestedPortrait(actor?.photos ?? []))
   const initialAppearance = references.some(item => item.source_image_id) ? '保持参考照片中的五官辨识度' : prefill
-  const baseline: string = taskId ? basis?.appearance ?? '' : initialAppearance
+  // 局改指令只用于原件，不能自动作为下一次普通生成的外貌。
+  const baseline: string = basis?.edit_source ? '' : taskId ? basis?.appearance ?? '' : initialAppearance
   const appearance = draft ?? baseline
   const defaults = {
     style: character?.style || (projectId ? projectStyle : [defaultVisualStyle, getDefaultStyle(defaultVisualStyle)].filter(Boolean).join(' · ')),
@@ -142,27 +145,36 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
     setTaskIds(ids)
   }
 
-  const submit = async () => {
-    if (locked.current || !plan.valid) return
+  const editPhoto = (photo: Photo) => {
+    setError('')
+    setEdit({ source: { task_id: photo.taskId, ordinal: photo.ordinal, file_id: photo.fileId }, initial: '' })
+  }
+  const submit = async (change?: AppearanceCandidateRequest) => {
+    if (locked.current || (change ? !creationId : !plan.valid)) return
     locked.current = true
     setBusy(true)
     setError('')
     try {
-      const requestBody = { creation_id: creationId, appearance: appearance.trim(), source_character_id: character?.id, source_actor_id: actor?.id, ...confirmed, references,
+      const requestBody = change ? { ...change, creation_id: creationId } : { creation_id: creationId, appearance: appearance.trim(), source_character_id: character?.id, source_actor_id: actor?.id, ...confirmed, references,
         views: plan.views, expected_model_id: plan.model?.model_id, expected_model_name: plan.model?.model_name }
       const { data } = projectId
         ? await StudioGenerationTasksService.submitAppearanceCandidate({ projectId, requestBody })
         : await StudioGenerationTasksService.submitLibraryAppearanceCandidate({ requestBody })
       if (!data) throw new Error(t('未收到任务编号'))
       setRounds([])
-      setDraft(undefined)
-      setOverrides(undefined)
-      setReferences([])
-      plan.setViews(['UNKNOWN'])
+      if (change) {
+        setEdit(undefined)
+        setDraft(edited ? appearance : undefined)
+      } else {
+        setDraft(undefined)
+        setOverrides(undefined)
+        setReferences([])
+        plan.setViews(['UNKNOWN'])
+      }
       openBatch(data.task_ids)
       setStep('select')
     } catch (cause) {
-      setError(references.length && [403, 404, 409, 410, 422].includes((cause as { status?: number }).status ?? 0)
+      setError(!change && references.length && [403, 404, 409, 410, 422].includes((cause as { status?: number }).status ?? 0)
         ? apiErrorMessage(cause) + ' · ' + t('请核对参考用途和数量，失效图片请重新选择。')
         : apiErrorMessage(cause))
     } finally { locked.current = false; setBusy(false) }
@@ -192,7 +204,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
     setError('')
   }
   const leave = () => {
-    if (busy || adoption.busy || discardOpen) return
+    if (busy || adoption.busy || discardOpen || edit) return
     if (edited || adoption.dirty) setDiscardOpen(true)
     else onClose()
   }
@@ -206,10 +218,11 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
   const shownTasks = confirming ? chosen.map(photo => photo.taskId) : taskIds
   const source = results[shownTasks[0]]?.metadata?.appearance_candidate
   const count = editing ? plan.views.length : shownTasks.length
-  return <ResourceEditorFrame id={id} className="resource-upload-drawer" open drawer drawerWidth={720}
+  return <>
+  <ResourceEditorFrame id={id} className="resource-upload-drawer" open drawer drawerWidth={720}
     title={t('智能创建')} backLabel={t('返回')} onClose={leave}
     actions={confirming ? adoption.action : editing ?
-      <Button aria-label={t('生成候选')} type="primary" loading={busy} disabled={!!projectId && !project || !appearance.trim() || !plan.valid} onClick={submit}>{t('生成候选')}</Button> :
+      <Button aria-label={t('生成候选')} type="primary" loading={busy} disabled={!!projectId && !project || !appearance.trim() || !plan.valid} onClick={() => submit()}>{t('生成候选')}</Button> :
       <Button aria-label={t('关闭')} onClick={leave}>{t('关闭')}</Button>}>
     <DrawerDiscardDialog open={discardOpen} drawerId={id} onContinue={() => setDiscardOpen(false)} onDiscard={onClose} />
     <div className="resource-editor-fields resource-upload-form">
@@ -235,9 +248,9 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
             onClick={() => setDraft(appearance ? appearance + '，' + text : text)}>{text}</Button>)}
         </details>}
       </>}
-      {!confirming && <label>{editing ? t('外貌要求') : t('提交时的外貌要求')}
-        <Input.TextArea aria-label={t('外貌要求')} maxLength={8000} rows={editing ? 5 : 2}
-          value={editing ? appearance : baseline} readOnly={!editing} disabled={busy}
+      {!confirming && <label>{editing ? t('外貌要求') : basis?.edit_source ? t('提交时的修改要求') : t('提交时的外貌要求')}
+        <Input.TextArea aria-label={!editing && basis?.edit_source ? t('提交时的修改要求') : t('外貌要求')} maxLength={8000} rows={editing ? 5 : 2}
+          value={editing ? appearance : basis?.appearance ?? ''} readOnly={!editing} disabled={busy}
           onChange={event => setDraft(event.target.value)} /></label>}
       {editing && <CandidateAssistance projectId={projectId} appearance={appearance}
         disabled={busy || !!projectId && !project} onApply={setDraft} />}
@@ -272,7 +285,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
         })}
       </Space>}
       {step === 'select' && <p>{t('任务仅保留已提交的内容，无法恢复未提交的输入。')}</p>}
-      {error && <Alert type="error" message={error} />}
+      {!edit && error && <Alert type="error" message={error} />}
       {step === 'select' && actor && actor.photos.length > 0 && <section aria-label={t('正式相册')}>
         <strong>{t('正式相册')} · {actor.name}</strong>
         <div className="resource-import-pictures">
@@ -283,7 +296,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
         </div>
       </section>}
       {step === 'select' && <CandidateComparison photos={photos} pair={pair} onChange={setPair}
-        selected={selected} onSelect={selectPhoto} onReference={basis ? addReference : undefined} />}
+        selected={selected} onSelect={selectPhoto} onReference={basis ? addReference : undefined} onEdit={creationId ? editPhoto : undefined} />}
       {confirming && adoption.fields}
       {selected.length > 1 && !editing && !adoption.appending && <p>{t('已选 {{count}} 张照片，共同创建一位演员。', { count: selected.length })}</p>}
       {!editing && shownTasks.map(id => {
@@ -298,6 +311,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
             <strong>{t('任务执行记录')}</strong>
             <p>{t('任务编号')} · {id}</p>
             {submission && <>
+              {submission.edit_source && <p>{t('原图任务')} · {submission.edit_source.task_id}</p>}
               <p>{submission.model_name} · {t('目标比例')} {submission.target_ratio} {view && <>· {view.position}/{view.total} · {t(viewNames[view.angle as keyof typeof viewNames])}</>}</p>
               {!confirming && <label>{t('最终提示词')}
                 <Input.TextArea aria-label={t('最终提示词')} value={submission.execution_prompt} readOnly autoSize={{ minRows: 2, maxRows: 6 }} />
@@ -310,6 +324,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
               preview={{ open: preview === output.file_id, onOpenChange: open => setPreview(open ? output.file_id : '') }} />
             <div><Button onClick={() => setPreview(output.file_id)}>{t('查看大图')}</Button></div>
             {!confirming && <Space wrap>
+              <Button disabled={!creationId} onClick={() => editPhoto(photo)}>{t('局部修改')}</Button>
               <Button disabled={!basis} onClick={() => addReference(photo.fileId)}>{t('用作参考')}</Button>
               <Button disabled={Object.values(pair).includes(photo.key)} onClick={() => setPair({ ...pair, left: photo.key })}>{t('放到左侧')}</Button>
               <Button disabled={Object.values(pair).includes(photo.key)} onClick={() => setPair({ ...pair, right: photo.key })}>{t('放到右侧')}</Button>
@@ -324,11 +339,19 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
             {!adoption.created && selected.includes(photo.key) &&
               <Button disabled={adoption.busy} onClick={() => selectPhoto(photo.key)}>{t('取消选择')}</Button>}
           </section> : item && !['running', 'queued'].includes(item.status)
-            ? <Alert type="warning" message={item.error || t('暂无可用图片')} />
+            ? <><Alert type="warning" message={item.error || t('暂无可用图片')} />
+              {item.status === 'failed' && submission?.edit_source && <Button onClick={() => {
+                setError('')
+                setEdit({ source: submission.edit_source, initial: submission.execution_prompt })
+              }}>{t('核对原图并重试局改')}</Button>}</>
             : !error && <><Spin size="small" /> {t('等待生成和归档')}</>}
         </div>
       })}
       {step === 'select' && !selected.length && basis && <Button disabled={busy} onClick={() => setStep('edit')}>{t('继续调整')}</Button>}
     </div>
   </ResourceEditorFrame>
+  {/* 独立挂载弹窗，避免抽屉拦截其 Esc 键。 */}
+    {edit && <CandidateEditDialog source={edit.source} initial={edit.initial} busy={busy} error={error}
+      onSubmit={submit} onClose={() => { setEdit(undefined); setError('') }} />}
+  </>
 }

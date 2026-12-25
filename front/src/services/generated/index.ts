@@ -239,6 +239,7 @@ export type { CandidateAdoption } from './models/CandidateAdoption';
 export type { CandidateBatch } from './models/CandidateBatch';
 export type { CandidateBatchRead } from './models/CandidateBatchRead';
 export type { CandidateEdit } from './models/CandidateEdit';
+export type { CandidateEditSource } from './models/CandidateEditSource';
 export type { CandidatePage } from './models/CandidatePage';
 export type { CandidatePhoto } from './models/CandidatePhoto';
 export type { CandidateQuery } from './models/CandidateQuery';
