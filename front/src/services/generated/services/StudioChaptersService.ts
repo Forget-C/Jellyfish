@@ -16,6 +16,7 @@ import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAcce
 import type { ApiResponse_ExtractionPreview_ } from '../models/ApiResponse_ExtractionPreview_';
 import type { ApiResponse_FactUse_ } from '../models/ApiResponse_FactUse_';
 import type { ApiResponse_IdentityImpact_ } from '../models/ApiResponse_IdentityImpact_';
+import type { ApiResponse_list_ChapterImpact__ } from '../models/ApiResponse_list_ChapterImpact__';
 import type { ApiResponse_list_ChapterRecord__ } from '../models/ApiResponse_list_ChapterRecord__';
 import type { ApiResponse_list_ProjectDifference__ } from '../models/ApiResponse_list_ProjectDifference__';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
@@ -310,6 +311,28 @@ export class StudioChaptersService {
             url: '/api/v1/studio/chapters/{chapter_id}/project-differences',
             path: {
                 'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Project Chapter Impacts
+     * 核对当前项目变化影响的正式章内判断，不启动更新。
+     * @returns ApiResponse_list_ChapterImpact__ Successful Response
+     * @throws ApiError
+     */
+    public static projectChapterImpacts({
+        projectId,
+    }: {
+        projectId: string,
+    }): CancelablePromise<ApiResponse_list_ChapterImpact__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/project-impacts',
+            query: {
+                'project_id': projectId,
             },
             errors: {
                 422: `Validation Error`,

@@ -1,3 +1,4 @@
+import { ChapterImpacts } from './ChapterImpacts'
 import { SavedSource } from './SavedSource'
 import { ChapterProjectDifferences } from './ChapterProjectDifferences'
 import { ChapterOutline } from './ChapterOutline'
@@ -2699,6 +2700,7 @@ function ChapterEditor({
             <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("故事理解")}</Button>
             {understanding && <SavedSource projectId={projectId} />}
+            {understanding && <ChapterImpacts projectId={projectId} />}
             {understanding && chapterId && <ChapterProjectDifferences key={chapterId + base?.basis_version} chapterId={chapterId}
               confirmChapter={!pending && !saving && !saveDisabled ? () => void handleSave() : undefined} />}
             {!understanding && returnIssue && <Button onClick={() => {

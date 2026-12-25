@@ -1,3 +1,4 @@
+import { ChapterImpacts } from '../../../chapter/components/ChapterImpacts'
 import { ChapterProjectDifferences } from '../../../chapter/components/ChapterProjectDifferences'
 import { SavedSource } from '../../../chapter/components/SavedSource'
 import { useLocation } from 'react-router-dom'
@@ -187,6 +188,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
       {results && !denied && <ProjectOutline projectId={projectId} />}
       {results && <ChapterProjectDifferences projectId={projectId} />}
       <SavedSource projectId={projectId} />
+      <ChapterImpacts projectId={projectId} />
       <StoryQueue projectId={projectId} definitions={definitions} choose={choose} results={results} denied={deny}
         review={review} refresh={() => refreshReviews(n => n + 1)} />
       <StoryUndo projectId={projectId} disabled={dirty || saving || !results} refresh={() => search({})} />

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const impact = process.argv.includes('--impact')
 const names = ['林渡', '付宁', '李辉', '陈明']
 const identities = names.map((name, i) => ({
   name, excerpt: name, unit: 1, reason: '姓名和职业明示',
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-recommend-', port: 35815, apiPort: 38815,
+  prefix: 'chapter-recommend-', port: impact ? 35841 : 35815, apiPort: impact ? 38841 : 38815,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 try {
@@ -72,14 +73,55 @@ try {
   const excluded = (await preview()).evidence.find(row => row.name === '付宁')
   assert.ok(!excluded.recommendation)
   assert.match(excluded.project_review, /另有其人/)
+  if (impact) {
+    await send(studio + '/chapters', { id: 'similar', project_id: 'canvas-project', title: '同名', index: 98, raw_text })
+    await page.goto(origin + story + '?tab=chapters')
+    await button(/同名 · 编辑章节/).click()
+    await button('故事理解').click()
+    await button('分析设置').click()
+    await button('仅全文身份').click()
+    await button('自动身份 4').waitFor({ timeout: 20000 })
+    await button('保存').click()
+    await page.getByText('章节已保存').waitFor()
+  }
   const revised = await create(0, '校长', targets[0])
   await project.reload()
   await project.getByText(/校长/).first().waitFor()
+  if (impact) {
+    const before = await send(path)
+    const requests = []
+    for (const tab of [project, page]) tab.on('request', req => {
+      if (req.method() !== 'GET' && req.url().includes('/api/') && !req.url().endsWith('/identity-preview')) requests.push(req.url())
+    })
+    await open()
+    await button('旧章影响').click()
+    const local = page.getByRole('dialog', { name: '旧章影响' })
+    await local.getByText(/仅同名/).waitFor()
+    const expected = await local.innerText()
+    await page.keyboard.press('Escape')
+    await local.waitFor({ state: 'hidden' })
+    const trigger = project.getByRole('button', { name: '旧章影响' })
+    await trigger.click({ timeout: 4000 })
+    const list = project.getByRole('dialog', { name: '旧章影响' })
+    await list.getByText(/林渡.*工程师/).first().waitFor()
+    assert.match(await list.innerText(), /校长/)
+    assert.doesNotMatch(await list.innerText(), /李辉/)
+    assert.equal(await list.innerText(), expected)
+    await list.getByRole('button', { name: '回到原处' }).first().click()
+    await project.waitForURL(/edit=recommend/)
+    await project.waitForFunction(() => {
+      const el = document.activeElement
+      return el instanceof HTMLTextAreaElement && el.value.slice(el.selectionStart, el.selectionEnd) === '林渡'
+    })
+    assert.deepEqual(await send(path), before)
+    assert.deepEqual(requests, [])
+  }
   const review = await preview()
   assert.match(review.evidence.find(row => row.name === '林渡').project_review, /核对/)
   assert.deepEqual(review.evidence.find(row => row.name === '李辉').project_ids, [targets[2].id])
   const restored = await create(0, '工程师', revised)
   assert.ok(!(await preview()).evidence.find(row => row.name === '林渡').project_review)
+  if (impact) assert.deepEqual(await send(studio + '/chapters/project-impacts?project_id=canvas-project'), [])
   const split = studio + story + '/story-splits'
   const target = { identity_id: restored.id }
   const plan = await send(split + '/preview', target)
