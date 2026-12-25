@@ -26,7 +26,7 @@ def _chapter(task, seconds):
                   + state.get('receipt', {}).get('elapsed_ms', 0) / 1000)
     used['seconds'] = round(elapsed, 3)
     pending = dict.fromkeys(limits, 0)
-    pending['seconds'] = max(0, round(seconds - elapsed, 3))
+    pending['seconds'] = max(0, round(seconds + state.get('previous_task_seconds', 0) - elapsed, 3))
     pending['requests'] = int(bool(usage.get('pending_output')))
     pending['input'] = usage.get('pending_input', 0)
     pending['output'] = usage.get('pending_output', 0)

@@ -298,6 +298,16 @@ async def control_chapter_batch(
     return success_response(await analysis_batches.control(db, project_id, body))
 
 
+@router.post("/analysis-batches/retry", operation_id="retry_chapter_batch")
+async def retry_chapter_batch(
+    project_id: str, body: analysis_batches.BatchRetry, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[analysis_batches.BatchChapter]]:
+    """仅重试所选失败章仍未完成的核对。"""
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await analysis_batches.retry(db, project_id, body))
+
+
 @router.get("/analysis-batches", operation_id="read_chapter_batches")
 async def read_chapter_batches(
     project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),

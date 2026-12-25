@@ -325,6 +325,8 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
     budget.source_spans = spans
     if not spans:
         raise DirectingOutputError("没有可供身份阅读的单元")
+    if inputs.batch_questions and (saved := (budget.analysis or {}).get('batch_correction')):
+        return reconsider(budget, ask, inputs, spans, Roster.model_validate(saved['roster']), saved)
     cursor = 0
     # 仅同依据重试或接管能取得已验证清单，仍需通过首尾核对后才能采用。
     if saved := (budget.analysis or {}).get('identity_batch'):
@@ -560,12 +562,14 @@ class StaleClue(ValueError):
     """本轮查证依据在服务端返回前已变化。"""
 
 
-def reconsider(budget, ask, inputs, spans, roster):
+def reconsider(budget, ask, inputs, spans, roster, saved=None):
     """按初判序号集中处理未决归属，每轮可在同一 Agent 调用中使用工具。"""
     reading = verify_roster(inputs, spans, roster)
     _, issues = split_issues(inputs, spans, roster, reading, locate_issues(inputs, spans, roster))
     history = []
     held = []
+    if saved:
+        history, held, issues = saved['history'], saved['held'], saved['issues']
     while issues:
         held.extend(q for q in issues if q.get('stop_reason'))
         issues = [q for q in issues if not q.get('stop_reason')]
@@ -583,6 +587,12 @@ def reconsider(budget, ask, inputs, spans, roster):
         progress = dict(reading, complete=False, questions=reading['questions'] + held + issues,
                         corrections=history, rounds_used=rounds_used(budget))
         budget.verified_batch = (spans[-1][1], AnalysisResult(classifications=[], identity_reading=progress))
+        if inputs.batch_questions:
+            # 只保存已核验的初判及未决范围。下一轮中断或关联重试不再重发整章。
+            budget.analysis = dict(batch_correction=dict(roster=roster.model_dump(mode='json'),
+                                   issues=issues, held=held, history=history))
+            if not budget.recovering:
+                budget.responses.clear()
         data = dict(correction=issues, identities=[r.model_dump(exclude_defaults=True) for r in roster.identities],
                     comparisons=[r.model_dump(exclude_defaults=True) for r in roster.comparisons])
         try:

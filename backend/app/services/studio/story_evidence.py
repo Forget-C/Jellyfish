@@ -219,8 +219,12 @@ async def review_fact(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID,
         raise HTTPException(422, "请核对同一适用范围，其他阶段可选择分期")
     if active_exclusion(fact) and change.action in ("phase", "independent"):
         raise HTTPException(409, "已明确排除，请先修订或撤销排除决定")
+    # 反证期间改判或另定分期，撤回反证时也不能把旧范围当成新决定。
+    chapter_conflict = any(group.stance == "against" and any(ref.kind == "chapter" for ref in group.sources)
+                           and not set(fact.withdrawn).intersection(group.sources) for group in fact.groups)
     blocked = fact.blocked
-    if change.action in ("conflict", "exclude"):
+    if change.action in ("conflict", "exclude") or (
+            chapter_conflict and change.action in ("revise", "phase", "independent", "defer")):
         blocked = True
     elif not change.peer_id and change.action in ("independent", "revise", "phase", "revoke"):
         blocked = False

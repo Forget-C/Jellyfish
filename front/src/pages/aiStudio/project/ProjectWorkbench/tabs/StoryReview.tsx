@@ -60,6 +60,9 @@ export function StoryReview({ fact, target, peers, done, editing }: {
     if (note.action === 'distinct') pairs.add(note.peer_id)
     else pairs.delete(note.peer_id)
   }
+  const chapterConflict = fact.groups.some(group => group.stance === 'against' &&
+    group.sources.some(ref => ref.kind === 'chapter') &&
+    !group.sources.some(ref => fact.withdrawn?.some(item => item.request_id === ref.request_id && item.kind === ref.kind)))
   const resolving = !current.peer_id && ['phase', 'revise', 'independent', 'revoke'].includes(current.action)
   return <>
     {fact.blocked && <Alert type="warning" message={t('已暂停正式使用，保留原值不会消除冲突')} />}
@@ -92,7 +95,8 @@ export function StoryReview({ fact, target, peers, done, editing }: {
         <label>{t('判断适用条件')}<Input maxLength={255} value={current.scope} onChange={e => edit({ scope: e.target.value })} /></label>
         <label>{t('说法或决定依据')}<Input.TextArea maxLength={255} value={current.reason}
           onChange={e => edit({ reason: e.target.value })} /></label>
-        {resolving && <small>{t('此操作解除本项阻断，保留原值。修改具体资料请再编辑原设定。')}</small>}
+        {chapterConflict && <small>{t('分期、改判、暂缓或另立设定后，反证撤回仍须复核原关系。请分别保存不同时期的关系。')}</small>}
+        {resolving && !chapterConflict && <small>{t('此操作解除本项阻断，保留原值。修改具体资料请再编辑原设定。')}</small>}
         {error && <Alert type="error" message={error} />}
         <Button disabled={!valid} loading={busy} onClick={() => void save()}>{t('保存核对决定')}</Button>
         {draft && <Button onClick={() => { editing(false); setDraft(undefined); setError('') }}>{t('取消核对')}</Button>}

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
 import { StudioChaptersService, type ProjectDifference, type SuggestionChoice } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import { StoryEvidence } from '../../project/ProjectWorkbench/tabs/StoryEvidence'
 import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
 import catalog from '../../storyFields.json'
 
@@ -95,6 +96,8 @@ export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDiff
     <p>{t('项目依据')} · {item.support?.join('、') || t('暂无')}</p>
     <p>{t('反证')} · {item.against?.join('、') || t('暂无')}</p>
     <p>{t('影响')} · {t(item.impact)}</p>
+    {item.kind === '冲突' && item.field === 'relation' && item.project_id && item.conditions?.relation &&
+      <StoryEvidence subject={{ project_id: item.project_id, id: item.conditions.relation }} />}
     {item.kind === '冲突' && <details>
       <summary>{t('区分变化与反证')}</summary>
       <dl>
