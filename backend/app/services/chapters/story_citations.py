@@ -39,7 +39,8 @@ async def with_citations(db, evidence):
         left, right = sentence_context(text, source.start, source.end)
         sentence = left + text[source.start:source.end] + ''.join(right)
         evidence.citations[source.request_id] = ChapterCitation(
-            chapter_index=chapter.index, start=source.start, sentence=sentence)
+            chapter_id=chapter.id, chapter_index=chapter.index, excerpt=text[source.start:source.end],
+            start=source.start, sentence=sentence)
     return evidence
 
 

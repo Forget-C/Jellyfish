@@ -92,7 +92,9 @@ class EvidenceFact(StoryFact):
 class ChapterCitation(BaseModel):
     """本次有权查阅的正式原句。"""
 
+    chapter_id: str
     chapter_index: int
+    excerpt: str
     start: int
     sentence: str
 

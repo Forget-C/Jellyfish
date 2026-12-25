@@ -1,3 +1,4 @@
+import { ChapterSourceLink } from '../../../chapter/components/ChapterSourceLink'
 import { actions, StoryReview } from './StoryReview'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Input } from 'antd'
@@ -136,6 +137,18 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
               <summary className="story-source">{ref.kind === 'setting' && t('独立项目设定') + ' · '}{ref.request_id}{withdrawn && ' · ' + t('已撤回')}</summary>
               {citation ? <p>{t('第')} {citation.chapter_index} {t('章')} · #{citation.start + 1}「{citation.sentence}」</p>
                 : (ref.kind === 'chapter' || (fact.origin === 'chapter' && ref.request_id === fact.decision_id)) && <p>{t('原章出处暂不可读')}</p>}
+              {citation && !withdrawn && <ChapterSourceLink chapterId={citation.chapter_id} projectId={subject.project_id}
+                onUnavailable={() => {
+                  setReport(current => current && { ...current, citations: {} })
+                  reload(n => n + 1)
+                }}
+                start={citation.start} excerpt={citation.excerpt} judgment={[label(fact), value(fact), fact.scope].filter(Boolean).join(' · ')}
+                verify={async () => {
+                  const { data } = await api.storyEvidence(target)
+                  const current = data?.citations?.[ref.request_id]
+                  return current?.chapter_id === citation.chapter_id && current.start === citation.start &&
+                    current.excerpt === citation.excerpt && current.sentence === citation.sentence
+                }} />}
               {ref.kind === 'chapter' && group.stance === 'against'
                 ? <p>{t('原章反证随正式保存同步，请回原章核实。')}</p>
                 : <Button disabled={dirty || reviewing} onClick={() => void toggleSource(ref, !withdrawn)}>
