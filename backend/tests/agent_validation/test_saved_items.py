@@ -1,6 +1,7 @@
 """T01、T19 经正式保存后，另一章只读查证持有与独立权属。"""
 import json
 import os
+from hashlib import sha256
 from uuid import uuid4
 
 from tests.isolated_mysql import TARGET_ENV
@@ -73,12 +74,22 @@ def test_saved_items():
         prepare(3, '未接住')
         history = read(CHAPTER + '/history')
         query = dict(name='眼镜', project=True, chapter_indices=[1], item_evidence=True)
-        answer = dict(unit=1, name='眼镜', excerpt='眼镜', reason='追踪物件', attributes=dict(kind='object'))
+        answer = dict(unit=1, name='眼镜', excerpt='眼镜', attributes=dict(kind='object'))
+        draft = str(uuid4())
+        raw_text = '眼镜归谁？'
+
+        def distinguish(request):
+            results = json.loads(request['messages'][-1]['content'])['results']
+            names = [next(item['name'] for item in result['project']['items'] if item.get('code') == code)
+                     for result, code in zip(results[:2], ('owns', 'keeps'), strict=True)]
+            row = dict(answer, reason=f'第1章{names[0]}拥有，第2章{names[1]}受托保管')
+            return json.dumps(dict(identities=[row]))
+
         replies.extend([lookup(query, dict(query, chapter_indices=[2]), dict(query, chapter_indices=[3]),
                                dict(query, event=1), dict(query, page_size=1)),
-                        (json.dumps(dict(identities=[answer])), 'stop')])
+                        (distinguish, 'stop')])
         task = execute(client, worker, client.post(base + '/drafts/analysis/tasks', json=dict(
-            project_id='project', raw_text='眼镜归谁？', draft_id=str(uuid4()),
+            project_id='project', raw_text=raw_text, draft_id=draft,
             scope='identity_reading', request_id=str(uuid4()))))
         assert task['status'] == 'succeeded', task
         initial, feedback = [r['request'] for r in receipts[-2:]]
@@ -100,3 +111,59 @@ def test_saved_items():
         assert attempt['outcome']['excerpt'] == '未接住'
         assert 'transfer' not in attempt
         assert read(CHAPTER + '/history') == history and read(PEOPLE) == graph
+
+        payload = json.loads(initial['messages'][-1]['content'])
+        assert not payload['identities'] and not payload.get('previous')
+        assert payload['project_lookup_allowed'] and 'identity_clues' in [t['function']['name'] for t in initial['tools']]
+        assert all(word not in json.dumps(initial, ensure_ascii=False)
+                   for word in ('林渡', '阿旧', owner['excerpt'], keeper['excerpt']))
+        body = dict(project_id='project', raw_text=raw_text, id=draft, index=4, title='追问',
+                    source_classifications=task['result']['classifications'],
+                    draft_analysis=dict(task_id=task['task_id'], draft_id=draft))
+        client.post(base, json=body).raise_for_status()
+        saved_url = base + '/' + draft
+        saved = read(saved_url)
+        identity, = saved['understanding']['identity_reading']['identities']
+        assert identity['reason'] == '第1章工程师拥有，第2章林渡受托保管'
+
+        assert read(PEOPLE) == graph
+        assert read(CHAPTER + '/history') == history
+        for layer in ('task', 'operation'):
+            used = task['result']['budget'][layer]['used']
+            assert (used['requests'], used['tools']) == (2, 1)
+
+        # 有本章身份，但模型未收到物主和保管人，仍要查正式依据。
+        before = len(receipts)
+        replies.extend([lookup(query, dict(query, chapter_indices=[2])), (distinguish, 'stop')])
+        endpoint = saved_url + '/analysis/tasks'
+        prior = execute(client, worker, client.post(endpoint, json=dict(
+            request_id=str(uuid4()), scope='identity_reading', basis_version=saved['basis_version'])))
+        assert prior['status'] == 'succeeded', prior.get('error')
+        with_identity, returned = [r['request'] for r in receipts[before:]]
+        assert json.loads(with_identity['messages'][-1]['content'])['previous'][0]['name'] == '眼镜'
+        for word in ('工程师', '林渡'):
+            assert word not in json.dumps(with_identity, ensure_ascii=False)
+            assert word in returned['messages'][-1]['content']
+        saved = read(saved_url)
+        assert saved['understanding']['identity_reading']['identities'] == [identity]
+
+        # 解释已经说明物主，不再补查。
+        note = '本章的眼镜属于工程师，林渡仅受托保管。'
+        client.patch(saved_url, json=dict(expected_basis_version=saved['basis_version'], source_explanations=[
+            dict(id='confirmed', source_version=sha256(raw_text.encode()).hexdigest(), policy_version=2, text=note)
+        ])).raise_for_status()
+        before = len(receipts)
+        replies.append((json.dumps(dict(identities=[dict(answer, reason=note)])), 'stop'))
+        reanalysis = execute(client, worker, client.post(endpoint, json=dict(
+            followup=dict(intent='reanalyze_with_new_budget', task_id=prior['task_id']),
+            request_id=str(uuid4()), scope='identity_reading', basis_version=read(saved_url)['basis_version'])))
+        assert reanalysis['status'] == 'succeeded', reanalysis.get('error')
+        reused, = receipts[before:]
+        known = json.loads(reused['request']['messages'][-1]['content'])
+        assert known['previous'][0]['name'] == '眼镜'
+        assert known['explanations'][0]['text'] == note
+        used = reanalysis['result']['budget']['task']['used']
+        assert (used['requests'], used['tools']) == (1, 0)
+        updated, = read(saved_url)['understanding']['identity_reading']['identities']
+        assert updated['id'] == identity['id'] and updated['reason'] == note
+        assert read(PEOPLE) == graph
