@@ -164,6 +164,13 @@ class ControlledModel:
             control.setdefault('analysis_calls', []).append(messages[1].content)
             if os.getenv('CANVAS_BROWSER_BATCH_REVIEW') and json.loads(messages[1].content).get('review_questions'):
                 tools = [msg.content for msg in messages if msg.type == 'tool']
+                hold = 'hold-batch-result' if tools else 'hold-batch-query'
+                if '见面' in messages[1].content and control.get('report_mode') == hold:
+                    control['batch_waiting'] = hold
+                    deadline = monotonic() + 25
+                    while control.get('report_mode') == hold and monotonic() < deadline:
+                        sleep(.03)
+                    control['batch_waiting'] = None
                 if not tools:
                     return AIMessage(content='', tool_calls=[
                         dict(id='read-batch', name='identity_clues', args={'queries': [
@@ -1345,6 +1352,8 @@ async def set_control(body: dict = Body(...)):
         control['read_only'] = body.get('read_only', False)
         control['membership_invalid'] = body.get('membership_invalid', False)
         control['denied_actions'] = body.get('denied_actions', [])
+        control['denied_chapter'] = body.get('denied_chapter')
+        control['denied_execution'] = body.get('denied_execution')
     if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
         control['denied_story_project'] = body['denied_story_project']
     if os.getenv('STORY_ACCESS_TEST') and 'denied_production_project' in body:
@@ -1860,6 +1869,11 @@ if __name__ == '__main__':
 
         class BrowserPolicy(ProjectPermissionPolicy):
             async def allows(self, principal, action, resource):
+                if resource.kind == 'chapter':
+                    if resource.resource_id == control.get('denied_chapter'):
+                        return False
+                    if action == 'execute' and resource.resource_id == control.get('denied_execution'):
+                        return False
                 if action in control.get("denied_actions", []):
                     return False
                 return await super().allows(principal, action, resource)

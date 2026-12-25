@@ -46,7 +46,8 @@ class ChapterImpact(BaseModel):
     scope: ImpactScope
 
 
-async def _person(graph, target):
+async def impact_person(graph, target):
+    """按固定目标重读项目身份，已移除的身份不可用。"""
     try:
         return (await graph.details(StoryDetails(ids=(target,)))).items[0]
     except HTTPException as error:
@@ -123,7 +124,7 @@ async def chapter_impacts(db, project_id):
             target = link['project_identity_id'] if link else ''
             if link:
                 if target not in people:
-                    people[target] = await _person(graph, target)
+                    people[target] = await impact_person(graph, target)
                 impacts = [row async for row in _linked(graph, chapter, record, scope, local, link, people[target])]
                 if impacts:
                     rows.extend(impacts)

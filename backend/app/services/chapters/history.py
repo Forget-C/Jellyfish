@@ -335,6 +335,9 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
             or task.result['chapter_id'] != (chapter.id if chapter else None)
             or (not chapter and values['id'] != draft_id)):
         raise HTTPException(409, '草稿分析归属不符')
+    if task.input_snapshot.get('chapter_batch'):
+        from app.services.chapters.batch_basis import require_batch_basis
+        await require_batch_basis(db, task, lock=True)
     inputs = task.input_snapshot['agent_input']
     reading = task.result.get('identity_reading') or {}
     uses_facts = inputs.get('facts_only') or inputs.get('outline_only')
