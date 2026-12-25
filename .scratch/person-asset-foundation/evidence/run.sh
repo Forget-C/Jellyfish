@@ -37,7 +37,7 @@ for script in "$@"; do
   sed -E -i.bak 's/port: [0-9]+, apiPort: [0-9]+/port: 28142, apiPort: 29142/g' "$file"
   grep -q 'port: 28142, apiPort: 29142' "$file"
   echo "$script"
-  if env -i S05A_NO_GENERATION="$manual" HOME="$HOME" PATH="$PATH" LANG=en_US.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+  if env -i CANVAS_BROWSER_MYSQL_STARTUP_MS=120000 S05A_NO_GENERATION="$manual" HOME="$HOME" PATH="$PATH" LANG=en_US.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
      CANVAS_TEST_PYTHON="$CANVAS_TEST_PYTHON" PORTRAIT_OLD_TREE="$out/$old" \
      CANVAS_BROWSER_DATABASE_URL="mysql+aiomysql://root:check42@127.0.0.1:$port/$name" \
      JELLYFISH_BROWSER_OUTPUT="$out/$script" XDG_CACHE_HOME="$out/$script/cache" \
