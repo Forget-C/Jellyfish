@@ -96,6 +96,12 @@ try {
       button('确认补交').click({timeout: 4000}),
     ])
     assert.equal(response.status(), status, await response.text())
+    if (status !== 200) {
+      // 响应到达后仍需等页面展示失败、解除提交锁，才能切换下一轮受控权限。
+      const modal = page.getByRole('dialog', { name: '恢复原交付', exact: true })
+      await modal.getByRole('alert').waitFor({ timeout: 5000 })
+      await modal.getByRole('button', { name: '确认补交' }).and(page.locator(':enabled:not(.ant-btn-loading)')).waitFor({ timeout: 5000 })
+    }
     return (await response.json()).data
   }
   await send(controls, { subject: ['default', 'admin'], unavailable_actions: ['update'] })
