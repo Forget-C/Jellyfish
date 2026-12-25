@@ -10,6 +10,7 @@ from app.models.studio_projects import Chapter, ChapterHistory
 from app.schemas.studio.story_identities import StoryDetails
 from app.schemas.studio.story_evidence import ChapterCitation, SourceWrite
 from app.services.chapters.explanations import storyboard_explanations
+from app.services.chapters.project_relations import matches_decision
 from app.services.chapters.revision import locate_quote, sentence_context
 from app.services.studio.story_evidence import change_source, report
 from app.services.studio.story_identities import ProjectStoryGraph
@@ -47,11 +48,12 @@ def _target(content, owner):
                  if row['owner'] == owner and not row.get('needs_review')), None)
 
 
-def _relation(state, owner, start, end):
+def _relation(state, owner, start, end, relation):
     """仅跟踪原关系及两端，不把附近同名实体或邻接关系当作原依据。"""
     for row in state.get('relations', []):
         if (row['source'] == owner and (row['start'], row['end']) == (start, end)
-                and not row.get('needs_review') and not row.get('pending_review')):
+                and not row.get('needs_review') and not row.get('pending_review')
+                and matches_decision(row, relation.receipt)):
             other = _target({'understanding': state}, row['target'])
             if other:
                 return (other, *(row.get(key) for key in ('target', 'code', 'scope', 'restriction', 'qualifiers', 'period')))
@@ -69,7 +71,7 @@ def _meaning(content, owner, start, end, relation, fact):
     anchor = next((a for a in [person, *person.get('aliases', [])]
                    if (a['start'], a['end']) == (start, end) and not a.get('needs_review')), None)
     if relation:
-        basis = _relation(state, owner, start, end)
+        basis = _relation(state, owner, start, end, relation)
     elif anchor and anchor['excerpt'] == text[start:end]:
         if fact and fact.field not in ('identity', 'aliases'):
             value = person['name'] if fact.field == 'display_name' else (person.get('attributes') or {}).get(fact.field)
@@ -100,16 +102,18 @@ async def _withdraw(graph, target, source, relation):
     kind = 'relation' if relation else 'identity'
     subject = UUID(relation.relation_id if relation else target)
     current = await report(graph, kind, subject)
-    fact = next((f for f in current.items if f.id == source.fact_id), None)
-    if not fact:
-        # 项目已换成新的事实，原决定只留作历史。
-        return
-    ref = next((r for group in fact.groups for r in group.sources if str(r.request_id) == source.request_id), None)
-    if not ref:
-        raise HTTPException(409, '无法核实原出处，未保存章节')
-    if ref not in fact.withdrawn:
-        await change_source(graph, kind, subject, SourceWrite(
-            request_id=uuid4(), source=ref, fact_id=fact.id, withdrawn=True, expected_count=len(fact.changes)))
+    # 章节关系的同一原决定也支持职务、日期等限定。逐项撤回该出处，保留其他独立组。
+    for fact in current.items:
+        if not relation and fact.id != source.fact_id:
+            continue
+        ref = next((r for group in fact.groups for r in group.sources if str(r.request_id) == source.request_id), None)
+        if not ref:
+            if fact.id == source.fact_id:
+                raise HTTPException(409, '无法核实原出处，未保存章节')
+            continue
+        if ref not in fact.withdrawn:
+            await change_source(graph, kind, subject, SourceWrite(
+                request_id=uuid4(), source=ref, fact_id=fact.id, withdrawn=True, expected_count=len(fact.changes)))
 
 
 async def maintain_sources(db, record, project_id):

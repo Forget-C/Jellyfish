@@ -48,6 +48,15 @@ def test_period_clues(relation):
             connect(a, team, 6, 9)
             connect(b, team, 4, 8)
         else:
+            # 有更短的同期路径，但中间身份失去最后一份支持，不能挤掉仍成立的三段路径。
+            lost = create('旧队', 'group')
+            connect(a, lost, 4, 9)
+            connect(b, lost, 4, 9)
+            url = PEOPLE.replace('story-identities', 'story-evidence/identity/') + lost
+            facts = client.get(url).raise_for_status().json()['data']['items']
+            identity = next(row for row in facts if row['field'] == 'identity')
+            client.post(url + '/source', json=dict(request_id=str(uuid4()), expected_count=0,
+                withdrawn=True, fact_id=identity['id'], source=identity['groups'][0]['sources'][0])).raise_for_status()
             connect(a, b, 1, 3, 'partner')
             connect(a, team, None, None)
             connect(b, team, 4, 8)
