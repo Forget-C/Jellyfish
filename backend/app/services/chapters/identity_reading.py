@@ -595,10 +595,10 @@ def reconsider(budget, ask, inputs, spans, roster):
     return dict(reading, rounds_used=rounds_used(budget), end_reason=reason, corrections=history)
 
 
-def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownership_review=False):
+def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownership_review=False, instructions_suffix=""):
     """共用受控查证和计量。只有全文身份阶段可携带项目查证工具。"""
     evidence = Evidence(inputs)
-    watch = Exploration() if method == 'chapter-outline' or ownership_review else None
+    watch = Exploration() if method in ('chapter-outline', 'script-batch') or ownership_review else None
 
     @tool(args_schema=SearchArgs)
     def search_source(query: str = '', reference: str = '', offset: int = 0) -> dict:
@@ -617,7 +617,7 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
         return result
 
     skill = skill_catalog(Path(__file__).with_name('skills'))[method]
-    instructions = skill.instructions()
+    instructions = skill.instructions() + instructions_suffix
     if method == 'identity-reading' and previous_rows(inputs):
         instructions += '\n' + 'previous 是旧自动判断，仅供核对。confirmed 是人工确认，冲突时保留原值并报告疑问。重读全文及结尾，不沿用旧归属。通读后核实旧判断不成立才可在 withdrawn 列 previous（旧清单序号从 1 起）、unit、excerpt、reason。分批、遗漏、未定或人工决定不可撤回。'
     system = SystemMessage(content=instructions)
@@ -652,8 +652,9 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
                     raise DirectingOutputError('补查无进展，请核对原文依据后再继续')
         response = llm.invoke([system, *request.messages], tools=active, evidence=evidence if watch else None,
                               semantic=bool(submissions and submissions.correcting)
-                              or (ownership_review and len(request.messages) == 1),
-                              identity_round=correcting and len(request.messages) == 1)
+                              or (ownership_review and len(request.messages) == 1)
+                              or (method == 'script-batch' and correcting and len(request.messages) == 1),
+                              identity_round=method != 'script-batch' and correcting and len(request.messages) == 1)
         if len(response.tool_calls) > 1 and any(c['name'] in ('submit_references', 'submit_facts') for c in response.tool_calls):
             raise DirectingOutputError('候选需按顺序递交')
         expected = 'tool_calls' if response.tool_calls else 'stop'
@@ -672,7 +673,7 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
 
     def ask(data):
         nonlocal active, correcting
-        correcting = "correction" in data
+        correcting = "correction" in data or (method == 'script-batch' and 'feedback' in data)
         active = schemas[:1] if data.get("batch") else schemas
         before = len(clues.checks) if clues else 0
         result = agent.invoke({'messages': [message(data)]})['messages'][-1].text

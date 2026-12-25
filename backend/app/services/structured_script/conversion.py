@@ -54,7 +54,7 @@ def _end_of_layer(rows, index, end):
     return end
 
 
-def _available_rows(inputs, rows, start, end):
+def _available_rows(inputs, rows, start, end, format_waits):
     """场内疑问按行暂停。场头本身未定时，不假设后续仍在同一叙事层。"""
     checks = list(_participants(inputs, start, end))
     ready, waits = [], []
@@ -76,7 +76,7 @@ def _available_rows(inputs, rows, start, end):
         for ref, pending in blockers:
             waits.append(dict(start=left, end=paused_until, structural=structural,
                               reference=ref, retainable=pending and not structural, excerpt=inputs.raw_text[left:paused_until]))
-    if waits:
+    if waits or format_waits:
         # 若场内全部内容等待，不能为该场交付一个空壳。
         populated = {row.scene_id for row in ready if row.kind != 'scene'}
         ready = [row for row in ready if row.scene_id in populated]
@@ -130,7 +130,7 @@ def _bind(item, span, refs, members, role=None):
                     detail['modes'] = ['voice']
 
 
-def convert_script(inputs, llm):
+def convert_script(inputs, llm, progress):
     """按获准范围转换完整场次，拒绝把未识别行当作已转换。"""
     if inputs.script_resume:
         return (*_resume(**deepcopy(inputs.script_resume)), None)
@@ -145,13 +145,13 @@ def convert_script(inputs, llm):
     if rows and all(row.kind == 'note' for row in rows):
         raise DirectingOutputError('仅有说明，请补写剧情或手动编写')
     if any(row.issue == 'unrecognized' for row in rows):
-        rows = novel_rows(llm, inputs, rows)
+        rows = novel_rows(llm, inputs, rows, progress)
     rows, format_waits = shot_content(rows)
     repairs = [dict(field=key, original=value.original_span[0], corrected=value.span[0], excerpt=value.evidence.quote)
                for row in rows for key, value in row.fields.items()
                if key == 'location' and value.original_span and value.original_span[0] != value.span[0]]
     complete = rows
-    rows, refs, waits = _available_rows(inputs, rows, start, end)
+    rows, refs, waits = _available_rows(inputs, rows, start, end, format_waits)
     rows, boundary_waits = _pending_boundaries(inputs, rows, refs)
     waits.extend(boundary_waits)
     waits.extend(format_waits)

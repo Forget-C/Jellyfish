@@ -517,6 +517,7 @@ class AnalysisResult(BaseModel):
     """可按原文位置逐处核对的自动分类。"""
     rewrite_report: dict | None = Field(None, exclude_if=lambda value: value is None)
     semantic_report: dict | None = Field(None, exclude_if=lambda value: value is None)
+    script_batches: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     script_repairs: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     script_waits: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     script_deferred: dict | None = Field(None, exclude_if=lambda value: value is None)

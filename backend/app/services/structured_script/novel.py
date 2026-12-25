@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.services.structured_script.guidance import GuidanceDecision, conversion_guidance, decisions_for
 from app.schemas.structured_script import ContinuityKind
 from app.services.directing.errors import DirectingOutputError
+from app.services.directing.task_budget import BudgetExceeded
 from app.services.structured_script.declared import TableRule, ReuseRule, has_repeated_table
 from app.services.structured_script.mixed import apply_tables
 from app.services.structured_script.structure import locate_field
@@ -59,7 +60,7 @@ class Arrangement(BaseModel):
     tables: list[TableRule | ReuseRule] = Field(default_factory=list)
 
 
-def _arrange(llm, inputs, rows):
+def _arrange(llm, inputs, rows, *, batched=False, feedback=None):
     start, end = inputs.authorized[0]
     data = dict(start=start, raw_text=inputs.raw_text[start:end],
                 novel=[row.line.evidence.quote for row in rows if row.kind == 'unknown'],
@@ -103,12 +104,25 @@ def _arrange(llm, inputs, rows):
               '同一事件多次呈现时只在首次呈现登记条件。闪回、梦境等局部状态不自动延续至现实。'
               '尊重原有场头。无场头时依次考虑明显叙事跳时、主要地点变化、行动结束、新的独立情境，'
               '新场首项才标 boundary。连续追逐穿过多地仍一场，进出、镜位、情绪、字数不单独拆场。只返回 JSON：')
-    reply = llm.invoke([SystemMessage(content=prompt + json.dumps(Arrangement.model_json_schema())),
-                        HumanMessage(content=json.dumps(data, ensure_ascii=False))])
-    if reply.response_metadata.get('finish_reason') == 'length' or reply.tool_calls or reply.invalid_tool_calls:
-        raise DirectingOutputError('小说分场结果不完整，请核对原文范围')
+    instruction = prompt + json.dumps(Arrangement.model_json_schema())
+    if batched:
+        from app.services.chapters.outline import outline_facts
+        events, relations = outline_facts(inputs)
+        data['facts'] = [{k: row[k] for k in ('start', 'end', 'excerpt', 'nature', 'layer', 'status') if k in row}
+                         for row in [*events, *relations] if start <= row['start'] < row['end'] <= end]
+        if feedback:
+            data['feedback'] = feedback
+        from app.services.chapters.identity_reading import reading_agent
+        _, _, ask = reading_agent(llm, inputs, 'script-batch', instructions_suffix='\n' + instruction)
+        content = ask(data)
+    else:
+        reply = llm.invoke([SystemMessage(content=instruction),
+                            HumanMessage(content=json.dumps(data, ensure_ascii=False))])
+        if reply.response_metadata.get('finish_reason') == 'length' or reply.tool_calls or reply.invalid_tool_calls:
+            raise DirectingOutputError('小说分场结果不完整，请核对原文范围')
+        content = reply.text
     try:
-        return Arrangement.model_validate_json(reply.text)
+        return Arrangement.model_validate_json(content)
     except ValueError as error:
         raise DirectingOutputError('请核对小说分场格式与内容类型') from error
 
@@ -183,7 +197,10 @@ def _context(part, line, previous):
         if quote:
             if not quote.strip() or part.excerpt.count(quote) != 1:
                 raise DirectingOutputError('请核对本处属性出处：' + quote)
-            yield key, _slice(line, part.excerpt.index(quote), quote)
+            offset = part.excerpt.index(quote)
+            if key in ('knowledge', 'restriction') and part.excerpt[:offset].endswith(('没有', '未', '不', '并非', '没')):
+                raise DirectingOutputError('认知或揭示限制遗漏原处否定')
+            yield key, _slice(line, offset, quote)
     for key in ('location', 'time', 'storyline', 'layer'):
         quote = getattr(part, key)
         if not quote:
@@ -249,25 +266,134 @@ def _continuity(index, parts, lines, raw):
                    start=start, end=end, excerpt=quote)
 
 
-def novel_rows(llm, inputs, rows):
-    """明确长场仅对未编号正文分批取字，先保留整场结构，批次不参与分场。"""
-    positions = [i for i, row in enumerate(rows) if row.issue == 'unrecognized']
-    if (len(positions) <= 16 or not rows[0].scene_id or len({row.scene_id for row in rows}) > 1
-            or has_repeated_table(inputs.raw_text, inputs.authorized)):
-        return _convert(llm, inputs, rows)
-    result = []
+def _batches(inputs, rows):
+    """按明示独立场界分开，连续剧情和跨场要求保持共同语境。长场只分批读未编号正文。"""
+    # 无场头的开篇、跨场原稿要求和同一事件的不同呈现需合读。明确的独立情境始终单独核对。
+    novel = {row.scene_id for row in rows if row.issue == 'unrecognized'}
+    together = (None in novel or len(novel) < 2 or any('requirement' in row.fields for row in rows)
+                or has_repeated_table(inputs.raw_text, inputs.authorized))
+    cuts = []
+    for i, row in enumerate(rows):
+        if i and row.kind == 'scene':
+            heading = row.fields.get('heading')
+            independent = heading and heading.evidence.quote.startswith('独立情境')
+            if independent or (not together and row.scene_id in novel):
+                cuts.append(i)
     start = 0
-    for end in [*positions[16::16], len(rows)]:
-        batch = rows[start:end]
-        scope = [[batch[0].line.span[0], batch[-1].line.span[1]]]
-        result.extend(_convert(llm, inputs.model_copy(update={'authorized': scope}), batch))
+    for end in [*cuts, len(rows)]:
+        group = rows[start:end]
+        positions = [i for i, row in enumerate(group) if row.issue == 'unrecognized']
+        span = [group[0].line.span[0], group[-1].line.span[1]]
+        if (group[0].scene_id and len({row.scene_id for row in group}) == 1
+                and len(positions) > 16 and not has_repeated_table(inputs.raw_text, [span])):
+            cursor = 0
+            for stop in [*positions[16::16], len(group)]:
+                yield group[cursor:stop]
+                cursor = stop
+        else:
+            yield group
         start = end
+
+
+def novel_rows(llm, inputs, rows, progress):
+    """只向每批提供当前原文与适用建议，不转发前场输出。"""
+    batches = list(_batches(inputs, rows))
+    if len(batches) == 1:
+        return _convert(inputs, rows, _arrange(llm, inputs, rows))
+    result = []
+    for batch in batches:
+        start, end = batch[0].line.span[0], batch[-1].line.span[1]
+        record = dict(start=start, end=end, state='verified')
+        progress.append(record)
+        if not any(row.issue == 'unrecognized' for row in batch):
+            result.extend(batch)
+            continue
+        scope = [[start, end]]
+        local = inputs.model_copy(update={'authorized': scope})
+        try:
+            result.extend(_checked_batch(llm, local, batch, record))
+        except BudgetExceeded:
+            raise
+        except DirectingOutputError as error:
+            state = 'no_progress' if '无进展' in str(error) else 'blocked'
+            record.update(state=state, remaining=str(error))
+            result.extend(replace(row, issue=state) if row.issue == 'unrecognized' else row for row in batch)
     return result
 
 
-def _convert(llm, inputs, rows):
+def _retry_table(llm, inputs, rows, plan, record, issue):
+    """只重拆一处连续且有实际重复列的异常区，复验本批其余声明与正文。"""
+    for index, rule in enumerate(plan.tables):
+        try:
+            apply_tables(inputs, rows, plan.tables[:index+1])
+        except DirectingOutputError:
+            break
+    else:
+        raise DirectingOutputError(issue)
+    affected = [r for r in rows if rule.start <= r.line.span[0] and r.line.span[1] <= rule.end]
+    span = [rule.start, rule.end]
+    if (not affected or affected[0].line.span[0] != rule.start or affected[-1].line.span[1] != rule.end
+            or any(r.issue != 'unrecognized' for r in affected) or not has_repeated_table(inputs.raw_text, [span])):
+        raise DirectingOutputError(issue)
+    feedback = dict(start=rule.start, end=rule.end, issue=issue)
+    record['feedback'] = feedback
+    local = inputs.model_copy(update={'authorized': [span]})
+    patch = _arrange(llm, local, affected, batched=True, feedback=feedback)
+    record['patch'] = patch.model_dump(exclude_defaults=True)
+    if patch.parts or len(patch.tables) != 1 or [patch.tables[0].start, patch.tables[0].end] != span:
+        raise DirectingOutputError('重拆范围与原表格不符')
+    tables = [*plan.tables[:index], *patch.tables, *plan.tables[index+1:]]
+    result = _convert(inputs, rows, Arrangement(parts=plan.parts, tables=tables))
+    record['state'] = 'repaired'
+    return result
+
+
+def _checked_batch(llm, inputs, rows, record):
+    """整批先核验。仅在首尾可明确对齐时重做中间一行，随后复验整批。"""
+    plan = _arrange(llm, inputs, rows, batched=True)
+    try:
+        return _convert(inputs, rows, plan)
+    except DirectingOutputError as error:
+        issue = str(error)
+    source = [row for row in rows if row.issue == 'unrecognized']
+    record['first'] = plan.model_dump(exclude_defaults=True)
+    if plan.tables:
+        return _retry_table(llm, inputs, rows, plan, record, issue)
+    quotes = [row.line.evidence.quote for row in source]
+    excerpts = [part.excerpt for part in plan.parts]
+    offset = len(quotes) - len(excerpts)
+    gaps = [i for i in range(len(source)) if offset in (0, 1)
+            and quotes[:i] == excerpts[:i] and quotes[i+1:] == excerpts[i+1-offset:]]
+    if len(gaps) != 1:
+        raise DirectingOutputError(issue)
+    index, = gaps
+    row = source[index]
+    start, end = row.line.span
+    feedback = dict(start=start, end=end, issue=issue)
+    record['feedback'] = feedback
+    local = inputs.model_copy(update={'authorized': [[start, end]]})
+    prefix, suffix = plan.parts[:index], plan.parts[index+1-offset:]
+    if any(part.continuity or part.event for part in [*prefix, *suffix]):
+        raise DirectingOutputError('请核对缺项影响的连续性与共同事件')
+    try:
+        patch = _arrange(llm, local, [row], batched=True, feedback=feedback)
+        record['patch'] = patch.model_dump(exclude_defaults=True)
+        _convert(local, [row], patch)
+        if any(part.boundary or part.event or part.continuity for part in patch.parts) or patch.tables:
+            raise DirectingOutputError('不能通过补缺改变场界、引用其他内容或引入新格式')
+        result = _convert(inputs, rows, Arrangement(parts=[*prefix, *patch.parts, *suffix]))
+    except BudgetExceeded:
+        raise
+    except DirectingOutputError as error:
+        record.update(state='no_progress' if str(error) == issue else 'repair_rejected', remaining=str(error))
+        retained = [replace(item, issue=record['state']) if item is row else item for item in rows]
+        return _convert(inputs, retained, Arrangement(parts=[*prefix, *suffix]))
+    record['state'] = 'repaired'
+    return result
+
+
+def _convert(inputs, rows, plan):
     """按行核验完整覆盖，重复句使用累计偏移量定位。"""
-    plan = _arrange(llm, inputs, rows)
     rows = apply_tables(inputs, rows, plan.tables)
     guidance = list(conversion_guidance(inputs))
     parts = iter(plan.parts)
