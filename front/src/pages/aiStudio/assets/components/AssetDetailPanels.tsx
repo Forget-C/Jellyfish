@@ -2,7 +2,7 @@ import { ActorPhotoRemovalDialog } from './ActorPhotoRemovalDialog'
 import { useUiText } from '../../../../uiText'
 import { useSearchParams } from 'react-router-dom'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Button, Dropdown, Image, Input, Modal, Tag, Tooltip, Tabs } from 'antd'
+import { Button, Checkbox, Dropdown, Image, Input, Modal, Tag, Tooltip, Tabs } from 'antd'
 import { AppstoreOutlined, CheckCircleOutlined, EditOutlined, EyeOutlined, PictureOutlined, StarOutlined } from '@ant-design/icons'
 import { ASSET_FIELDS, type AssetFacts, type StructuredAssetType } from './AssetFactsFields'
 import { ResourceImage } from './ResourceImage'
@@ -58,6 +58,8 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onPro
   const uiText = useUiText()
   const [selectedId, setSelectedId] = useState<number>()
   const [removal, setRemoval] = useState<Picture>()
+  const [batch, setBatch] = useState<Picture[]>()
+  const closeGallery = () => { setBatch(undefined); setGallery(undefined) }
   const [gallery, setGallery] = useState<string>()
   // 下载失败仅影响本次可选范围，不改写已保存的主图或角度默认图。
   const [unavailable, setUnavailable] = useState<Set<string>>(new Set())
@@ -81,6 +83,11 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onPro
   const sorted = (angle: string) => images.filter(image => (image.view_angle ?? 'FRONT') === angle).sort((a, b) => Number(!!b.is_view_default) - Number(!!a.is_view_default) || b.id - a.id)
   const card = (image: Picture, index: number, label: string) => <div key={image.id} className="actor-picture-card">
     <ResourceImage caption={actorName && [actorName, label, image.is_primary && uiText("主图"), image.is_view_default && uiText("视角默认")].filter(Boolean).join(' · ')} src={buildFileDownloadUrl(image.file_id!)!} alt={uiText("{{label}}图片 {{value2}}", { label, value2: index + 1 })} />
+    {batch ? <Checkbox checked={batch.some(item => item.id === image.id)}
+      aria-label={uiText('选择档案照 {{id}}', { id: image.id })}
+      onChange={event => setBatch(event.target.checked ? [...batch, image] : batch.filter(item => item.id !== image.id))}>
+      #{image.id} · {label}
+    </Checkbox> : <>
     <div className="actor-picture-actions">{image.is_primary && <Tag>{uiText("主图")}</Tag>}{image.is_view_default && <Tag>{uiText("视角默认")}</Tag>}
       {image.view_angle !== 'UNKNOWN' && !image.is_view_default && <Tooltip title={uiText("设为{{label}}默认图", { label })}><Button type="text" size="small" aria-label={uiText("设为{{label}}默认图 {{id}}", { label, id: image.id })} icon={<CheckCircleOutlined />} loading={savingViewDefault === image.id} disabled={primaryDisabled} onClick={() => void onViewDefault(image)} /></Tooltip>}
       {!image.is_primary && <Tooltip title={uiText("设为主图")}><Button type="text" size="small" aria-label={uiText("设为主图{{label}}图片 {{value2}}", { label, value2: index + 1 })} icon={<StarOutlined />} disabled={primaryDisabled} onClick={async () => { if (await onPrimary(image)) setSelectedId(image.id) }} /></Tooltip>}
@@ -94,6 +101,7 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onPro
     </Dropdown>}
     {type === 'actor' && onPhotoRemoved && <Button block danger size="small" disabled={primaryDisabled}
       aria-label={uiText("移除档案照 {{id}}", { id: image.id })} onClick={() => setRemoval(image)}>{uiText("移除档案照")}</Button>}
+    </>}
   </div>
   const other = [...new Set(images.map(image => image.view_angle ?? 'FRONT'))].filter(angle => !views.some(([value]) => value === angle))
   const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: ({ UNKNOWN: '角度未定', RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[value] ?? value }))]
@@ -119,11 +127,15 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onPro
     {selected && <AssetImageParameters type={type} key={`${assetId}:${selected.id}:${selected.file_id}`} assetId={assetId} imageId={selected.id} />}
     <div className="actor-task-summary">{views.map(([angle, label]) => <div key={angle} role="status">{status(angle) && <><span>{uiText(label)}：</span>{status(angle)}</>}</div>)}</div>
     {<div className="actor-generate-action"><Button type="primary" disabled={disabled} onClick={onGenerate}>{uiText("生成图片")}</Button></div>}
-    <Modal title={<span className="break-all">{actorName && actorName + ' · '}{uiText("图片集合")}</span>} open={!!gallery} width={900} onCancel={() => setGallery(undefined)} footer={<Button aria-label={uiText("关闭")} onClick={() => setGallery(undefined)}>{uiText("关闭")}</Button>}>
-      <Tabs activeKey={gallery} onChange={setGallery} items={available.map(({ value, label }) => ({ key: value, label: uiText(label), children: <>
+    <Modal title={<span className="break-all">{actorName && actorName + ' · '}{uiText("图片集合")}</span>} open={!!gallery} width={900} onCancel={closeGallery} footer={<Button aria-label={uiText("关闭")} onClick={closeGallery}>{uiText("关闭")}</Button>}>
+      {type === 'actor' && (batch ? <>
+        <Button onClick={() => setBatch(undefined)}>{uiText('退出批量')}</Button>
+        <div className="actor-gallery">{ordered.map((image, index) => card(image, index, angleLabel(image.view_angle ?? 'FRONT')))}</div>
+      </> : <Button disabled={primaryDisabled} onClick={() => setBatch([])}>{uiText('批量操作')}</Button>)}
+      {!batch && <Tabs activeKey={gallery} onChange={setGallery} items={available.map(({ value, label }) => ({ key: value, label: uiText(label), children: <>
         <div className="actor-gallery">{sorted(value).map((image, index) => card(image, index, uiText(label)))}</div>
         {candidates(value)}
-      </> }))} />
+      </> }))} />}
     </Modal>
     {removal && <ActorPhotoRemovalDialog entityId={assetId} photo={removal} onClose={() => setRemoval(undefined)}
       onRemoved={() => { setRemoval(undefined); setGallery(undefined); onPhotoRemoved?.() }} />}
