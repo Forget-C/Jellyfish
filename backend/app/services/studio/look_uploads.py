@@ -4,6 +4,7 @@ from hashlib import sha256
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from fastapi import HTTPException, UploadFile
+from app.services.studio.person_receipts import claim_person_request
 from sqlalchemy import select
 
 from app.core.tenant_access import TenantAsyncSession
@@ -62,8 +63,11 @@ async def confirm_uploads(db: TenantAsyncSession, character_id: str, batch: Conf
     role = await require_character(db, character_id, write=True)
     fingerprint = sha256(batch.model_dump_json().encode()).hexdigest()
     request_id = str(batch.request_id)
+    _, replay = await claim_person_request(db, request_id, "look", character_id, fingerprint)
     look = await db.scalar(select(CharacterLook).where(
         CharacterLook.character_id == role.id, CharacterLook.request_id == request_id))
+    if replay and not look:
+        raise HTTPException(409, "原套已不可用，请重新核对")
     if not look:
         look = CharacterLook(id=str(uuid4()), character_id=role.id, name=batch.name,
                              request_id=request_id, fingerprint=fingerprint)
