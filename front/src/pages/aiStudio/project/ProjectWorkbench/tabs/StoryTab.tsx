@@ -1,3 +1,4 @@
+import { SavedSource } from '../../../chapter/components/SavedSource'
 import { useLocation } from 'react-router-dom'
 import { useStoryNavigation } from './useStoryNavigation'
 import { StoryRemoval } from './StoryRemoval'
@@ -181,6 +182,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
   return <>
     <ProjectContentToolbar>
       <h1 className="app-page-title">{t('故事资料')}</h1>
+      <SavedSource projectId={projectId} />
       <StoryQueue projectId={projectId} definitions={definitions} choose={choose} results={results} denied={deny}
         review={review} refresh={() => refreshReviews(n => n + 1)} />
       <StoryUndo projectId={projectId} disabled={dirty || saving || !results} refresh={() => search({})} />

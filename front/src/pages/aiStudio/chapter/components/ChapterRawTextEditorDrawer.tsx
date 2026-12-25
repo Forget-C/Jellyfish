@@ -1,3 +1,4 @@
+import { SavedSource } from './SavedSource'
 import { ChapterOutline } from './ChapterOutline'
 import {
   readChapterDraft, legacyNewDrafts, canResumeDraft, legacyChapter, hasLegacyChapter,
@@ -2684,6 +2685,7 @@ function ChapterEditor({
               onClick={() => { setUnderstanding(false); switchPane('body') }}>{uiText("编辑原文")}</Button>
             <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("故事理解")}</Button>
+            {understanding && <SavedSource projectId={projectId} />}
             {!understanding && returnIssue && <Button onClick={() => {
               setUnderstanding(true)
               switchPane('explanations')
