@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.services.story_facts.coverage import Selection
 from app.services.story_facts.source_units import source_units
 from app.services.structured_script.locations import authorized_ranges, locate_script_sources
-from app.services.structured_script.structure import ScriptRow, column_field
+from app.services.structured_script.structure import ScriptRow, column_field, script_structure
 
 
 Separator = Literal['~', '｜', '|', ';', '；', '\t', '¦', '·']
@@ -19,7 +19,7 @@ class TableRule(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     start: int
     end: int
-    title: str = Field(pattern=r'^[^\w\s]$')
+    title: str = Field(pattern=r'^(?:[^\w\s]|场头[：:])$')
     separator: Separator
     columns: dict[str, Literal['shot_number', 'speaker', 'dialogue', 'action', 'duration',
                                'movement', 'camera', 'screen_text', 'requirement', 'performance']]
@@ -81,13 +81,13 @@ def declared_rows(source, rule, *, allowed):
         fields = {}
         kind, issue = 'unknown', None
         cells = text.split(rule.separator)
-        if text.startswith(rule.title) and len(cells) == 1 and text[1:].strip():
+        if text.startswith(rule.title) and len(cells) == 1 and text[len(rule.title):].strip():
             scene = columns = None
             if index + 1 in headers:
                 scene = item.unit
                 order += 1
                 kind = 'scene'
-                fields['heading'] = Selection(item.unit, text[1:], 1)
+                fields['heading'] = Selection(item.unit, text[len(rule.title):], len(rule.title))
             else:
                 issue = 'missing_header'
         elif scene and index in headers:
@@ -118,7 +118,7 @@ def declared_rows(source, rule, *, allowed):
             for line, (fields, *meta) in zip(origins, parsed)]
 
 
-def has_repeated_table(source, allowed):
+def has_repeated_table(source, allowed, *, include_known=False):
     """仅在同一授权片段重复出现列分隔时提供局部规则工具。"""
     for left, right in authorized_ranges(source, allowed):
         lines = [line for line in source[left:right].splitlines() if line.strip()]
@@ -130,7 +130,10 @@ def has_repeated_table(source, allowed):
                     continue
                 if (marker, count) in seen:
                     return True
-                if index and re.match(r'[^\w\s].+', lines[index-1]):
+                if include_known and index and re.match(r'场头[：:].+', lines[index-1]) and marker in '|｜\t' and all(
+                        map(column_field, line.split(marker))):
+                    seen.add((marker, count))
+                elif index and re.match(r'[^\w\s].+', lines[index-1]):
                     labels = line.split(marker)
                     if all(re.fullmatch(r'[\w ]{1,32}', label) for label in labels) and (
                             marker not in '|｜\t' or not all(map(column_field, labels))):
@@ -146,7 +149,11 @@ def table_feedback(source, rule, *, allowed, review, repair=None):
         for start, end in authorized_ranges(source, allowed):
             visible[start:end] = source[start:end]
         text = ''.join(visible)
-        if repair is None:
+        if rule is None:
+            if repair is not None:
+                return dict(issue='invalid_rule')
+            rows = script_structure(text, allowed=allowed)
+        elif repair is None:
             rows = review.split(text, rule, allowed=allowed)
         else:
             rows = review.repair(text, repair, rule, allowed=allowed)
@@ -154,7 +161,7 @@ def table_feedback(source, rule, *, allowed, review, repair=None):
         return dict(issue='invalid_rule', locations=[e['loc'] for e in exc.errors()])
     except ValueError as exc:
         return dict(issue=str(exc))
-    return dict(rows=[dict(span=row.line.span, kind=row.kind, issue=row.issue,
+    return dict(rows=[dict(span=row.line.span, kind=row.kind, issue=row.issue, scene=row.scene_order,
                            fields={key: dict(quote=value.evidence.quote, span=value.span)
                                    for key, value in row.fields.items()}) for row in rows])
 

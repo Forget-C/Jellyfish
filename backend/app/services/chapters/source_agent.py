@@ -141,12 +141,12 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     search_source.handle_validation_error = denied
 
     tools = [search_source] if inputs.classification_only else [load_source_method, search_source, *events.tools()]
-    if has_repeated_table(inputs.raw_text, evidence.spans):
+    if has_repeated_table(inputs.raw_text, evidence.spans, include_known=True):
         review = TableReview()
 
         @tool
-        def split_script_table(rule: TableRule | ReuseRule, repair: int | None = None) -> dict:
-            """仅核对陌生重复表格。start/end 为获准整行半开区间，title、note 为场头和附注前缀，columns 从原表头映射到字段。
+        def split_script_table(rule: TableRule | ReuseRule | None = None, repair: int | None = None) -> dict:
+            """只读核对表格。省略 rule 按已有列名和场头取字。陌生重复表格可声明 rule。start/end 为获准整行半开区间，title、note 为场头和附注前缀，columns 从原表头映射到字段。
             后续回合可仅用 reuse 指向已核实样本起点并指定 start/end。局部重拆传完整新规则与 repair 原批起点，只限未归属整行。"""
             llm.tool()
             return table_feedback(inputs.raw_text, rule, allowed=evidence.spans, review=review, repair=repair)
