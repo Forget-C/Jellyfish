@@ -210,6 +210,8 @@ async def update_entity_image(
     if entity_type_norm == "actor" and (update_data.get("is_primary") or update_data.get("is_view_default")):
         await _check_actor_choice(db, obj, body)
         await checked_asset_file_id(db, entity_type_norm, parent.project_id, obj.file_id)
+    if entity_type_norm == "actor" and obj.file_id and update_data.get("file_id", obj.file_id) != obj.file_id:
+        raise HTTPException(409, "已入档原件不能替换或清空，请先核对移除范围")
     if update_data.get("file_id") is not None:
         update_data["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, update_data["file_id"])
     if obj.file_id and "file_id" in update_data and update_data["file_id"] != obj.file_id:

@@ -160,6 +160,11 @@ try {
     return task
   }
   const queued = await readTask()
+  for (const file_id of [null, front.file_id]) {
+    const denied = await other.request.patch(images(local) + '/' + alternative.id, { data: { file_id } })
+    assert.equal(denied.status(), 409, await denied.text())
+  }
+  assert.deepEqual(await rows(local), remaining)
   const taskList = await send(tasks)
   const usage = await send(studio + '/files/' + alternative.file_id)
   assert.equal(usage.usage_count, 3)
