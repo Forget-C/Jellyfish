@@ -34,6 +34,7 @@ class ChapterImpact(BaseModel):
     title: str
     history_id: int
     owner: str
+    project_identity_id: str | None = None
     target: str
     name: str
     original: str
@@ -56,7 +57,7 @@ async def impact_person(graph, target):
         return None
 
 
-def _row(chapter, record, scope, local, target, original, current, question, adopted=True):
+def _row(chapter, record, scope, local, target, original, current, question, adopted=True, person_id=None):
     text = record.content['raw_text']
     excerpt = local.get('excerpt', '')
     start = local.get('start')
@@ -65,7 +66,7 @@ def _row(chapter, record, scope, local, target, original, current, question, ado
         excerpt = ''
     return ChapterImpact(
         scope=scope, chapter_id=chapter.id, index=chapter.index, title=chapter.title, history_id=record.id,
-        owner=local.get('owner') or local['id'], name=local['name'], target=target,
+        project_identity_id=person_id or target, owner=local.get('owner') or local['id'], name=local['name'], target=target,
         original=original, current=current, question=question, adopted=adopted,
         excerpt=excerpt, start=start, source_version=sha256(text.encode()).hexdigest())
 
@@ -89,7 +90,7 @@ async def _linked(graph, chapter, record, scope, local, link, person):
                 continue
             current = f'{role.name} · {role.stage} · {role.evidence}' if role else '原阶段不可用'
             yield _row(chapter, record, scope, stage, stage['project_role_id'], stage['scope'], current,
-                       '核对故事角色阶段与适用范围')
+                       '核对故事角色阶段与适用范围', person_id=target)
 
 
 async def chapter_impacts(db, project_id):
@@ -101,7 +102,7 @@ async def chapter_impacts(db, project_id):
         Chapter.project_id == project_id).options(
             load_only(Chapter.id, Chapter.title, Chapter.index, Chapter.project_id, Chapter.draft_instance_id)).order_by(Chapter.index)
     limits = source_limits(os.getenv('JELLYFISH_SOURCE_LIMITS', '{}'))
-    people, changed = {}, {}
+    people, changed = {}, defaultdict(dict)
     names = defaultdict(set)
     rows, candidates = [], []
     for chapter, history_id in await db.execute(stmt):
@@ -128,19 +129,21 @@ async def chapter_impacts(db, project_id):
                 impacts = [row async for row in _linked(graph, chapter, record, scope, local, link, people[target])]
                 if impacts:
                     rows.extend(impacts)
-                    changed[target] = impacts[0].current
+                    for impact in impacts:
+                        changed[target][impact.target] = impact.current
                     names[local['name']].add(target)
                     if people[target]:
                         names[people[target].attributes['display_name']].add(target)
-                    continue
-            candidates.append((chapter, history_id, scope, local, target))
-    for chapter, history_id, scope, local, target in candidates:
+            candidates.append((chapter, history_id, scope, local, target, {row.target for row in impacts} if link else set()))
+    for chapter, history_id, scope, local, target, adopted in candidates:
         keys = [target] if target in changed else [] if target else sorted(names[local['name']])
         if not keys:
             continue
         record = await db.get(ChapterHistory, history_id)
         if record:
             for key in keys:
-                rows.append(_row(chapter, record, scope, local, key, local.get('reason') or local['name'],
-                                 changed[key], '同一身份，未采用变化项' if target else '仅同名，未确认对应', False))
+                for subject, current in changed[key].items():
+                    if subject not in adopted:
+                        rows.append(_row(chapter, record, scope, local, subject, local.get('reason') or local['name'],
+                                         current, '同一身份，未采用变化项' if target else '仅同名，未确认对应', False, key))
     return rows

@@ -21,13 +21,16 @@ def selected_reading(task):
         item = found.get(key)
         if not item or item.get('needs_review'):
             continue
-        if key in selected:
-            result[key] = item
-            selected.remove(key)
-        roles = {r['id']: r for r in item.get('roles', []) if r['id'] in selected}
-        if roles:
-            result.setdefault(key, dict(old, roles=[roles.get(r['id'], r) for r in old['roles']]))
-            selected.difference_update(roles)
+        original = old.get('roles', [])
+        requested = selected.intersection(role['id'] for role in original)
+        if key not in selected and not requested:
+            continue
+        roles = {role['id']: role for role in item.get('roles', [])
+                 if role['id'] in requested and not role.get('needs_review')}
+        result[key] = dict(item if key in selected else old,
+                           roles=[roles.get(role['id'], role) for role in original])
+        selected.discard(key)
+        selected.difference_update(roles)
     return {} if selected else result
 
 

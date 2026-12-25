@@ -17,7 +17,7 @@ async def batch_dependencies(db, chapter, questions):
         target = row['target']
         link = next((item for item in links if item['owner'] == row['owner'] or any(
             stage['project_role_id'] == target for stage in item.get('role_matches', []))), None)
-        person_id = (link or {}).get('project_identity_id', target)
+        person_id = row.get('project_identity_id') or (link or {}).get('project_identity_id', target)
         person = await impact_person(graph, person_id)
         evidence = []
         if person:

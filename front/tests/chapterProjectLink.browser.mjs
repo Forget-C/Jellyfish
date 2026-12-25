@@ -183,6 +183,7 @@ try {
       [late.title, '青年', true], [title, '林先生', false],
     ])
     assert.match(changes[0].current, /林家手稿修订/)
+    assert.equal(changes[1].target, link.project_role_id)
     assert.equal(changes[0].original, '初遇')
     assert.deepEqual(await send(impacts + other), [])
     assert.deepEqual((await send(late.path)).understanding.project_matches[0].role_matches[0], link)

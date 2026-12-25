@@ -23,6 +23,9 @@ const identities = names.map((name, i) => ({
   name, excerpt: name, unit: 1, reason: '姓名和职业明示',
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
+if (process.argv.includes('--change-role')) identities[0].roles = [
+  { name: '工程师', scope: '见面前', reason: '原文明示', unit: 1, excerpt: '工程师林渡' },
+]
 const raw_text = identities.map(row => row.attributes.identification + row.name).join('和') + (publishBatch ? '见面，大家叫他林工。' : '见面。')
 const otherText = batch ? raw_text.replace('见面', '散场') : raw_text
 const outlineEnv = journeyBatch ? (await import('./chapter-single-fixture.mjs')).singleEnv : {}
@@ -37,6 +40,7 @@ const { api, studio, origin, browser, device, cleanup } = await chapterDeliveryR
     CHAPTER_IDENTITY_TEST: takeover || recheck || restricted ? '1' : '',
     CANVAS_BATCH_LIMIT: outage ? 'outage' : single ? 'single' : shared ? 'shared' : '',
     JELLYFISH_SOURCE_LIMITS: JSON.stringify(last ? { operation: { requests: 3 } } : shared ? { operation: { requests: 2 } } : {}),
+    CANVAS_CHANGE_ROLE: process.argv.includes('--change-role') ? '1' : '',
     CANVAS_BROWSER_BATCH_REVIEW: batch ? '1' : '', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: outlineEnv.CANVAS_BROWSER_ANALYSIS || JSON.stringify({ identities }) },
 })
 async function verifyBatchTakeover({
@@ -399,7 +403,12 @@ async function journey() {
   assert.equal((await accepted).status(), 201)
   await button('取消分析').waitFor({ state: 'hidden', timeout: 20000 })
   const { task_id } = (await (await accepted).json()).data
-  const completed = await send(api + '/api/v1/film/tasks/' + task_id + '/result')
+  const resultUrl = api + '/api/v1/film/tasks/' + task_id + '/result'
+  let completed = await send(resultUrl)
+  for (let i = 0; i < 100 && ['queued', 'running'].includes(completed.status); i++) {
+    await page.waitForTimeout(200)
+    completed = await send(resultUrl)
+  }
   assert.equal(completed.status, 'succeeded')
   assert.deepEqual(await matches(), [targets[0].id, targets[2].id].sort())
   if (publishBatch && (await send(path)).understanding_unsaved) {
@@ -729,6 +738,11 @@ async function journey() {
             const saved = await send(path)
             assert.match(JSON.stringify(saved.understanding.identity_reading), /见面章新判断/)
             assert.deepEqual(await send(studio + '/chapters/similar'), second)
+            if (process.argv.includes('--change-role')) {
+              const roles = before.understanding.identity_reading.identities[0].roles
+              assert.equal(roles.length, 1)
+              assert.deepEqual(saved.understanding.identity_reading.identities[0].roles, roles)
+            }
             assert.deepEqual(saved.understanding.project_matches, before.understanding.project_matches)
             assert.deepEqual(saved.understanding.identity_reading.identities.slice(1),
               before.understanding.identity_reading.identities.slice(1))
@@ -754,7 +768,11 @@ async function journey() {
             const decide = project.getByRole('dialog', { name: '采用称谓' })
             const adopt = async () => {
               if (!await review.isVisible()) await reviewButton.click()
-              await review.getByRole('button', { name: '采用称谓' }).click({ timeout: 4000 })
+              const detail = review.getByRole('button', { name: '查看明细' })
+              const aliasAction = review.getByRole('button', { name: '采用称谓' })
+              await detail.or(aliasAction).first().waitFor({ timeout: 5000 })
+              if (await detail.isVisible()) await detail.click()
+              await aliasAction.click({ timeout: 4000 })
               await decide.getByRole('textbox').fill('原文明确称谓')
             }
             await adopt()
