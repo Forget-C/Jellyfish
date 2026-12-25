@@ -7,6 +7,10 @@ import type { CandidateReference } from './CandidateReference';
  * 已有制作角色可作出处，未保存的试验只提供本次外貌文字。
  */
 export type ProjectAppearanceCandidateRequest = {
+    /**
+     * 仅用于在原范围续做，不代替一次请求身份
+     */
+    creation_id?: (string | null);
     appearance: string;
     source_actor_id?: (string | null);
     actor_features?: string;

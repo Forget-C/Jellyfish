@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ApiResponse_CandidateBatchRead_ } from '../models/ApiResponse_CandidateBatchRead_';
+import type { ApiResponse_list_CandidateRound__ } from '../models/ApiResponse_list_CandidateRound__';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { AppearanceAssistanceRequest } from '../models/AppearanceAssistanceRequest';
 import type { AppearanceCandidateRequest } from '../models/AppearanceCandidateRequest';
@@ -112,6 +113,33 @@ export class StudioGenerationTasksService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * List Candidate Rounds
+     * 按发起次序从新到旧找回本人可读的候选批次。省略项目时仅查库。
+     * @returns ApiResponse_list_CandidateRound__ Successful Response
+     * @throws ApiError
+     */
+    public static listCandidateRounds({
+        creationId,
+        projectId,
+    }: {
+        creationId: string,
+        projectId?: (string | null),
+    }): CancelablePromise<ApiResponse_list_CandidateRound__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/generation-tasks/appearance-candidates/{creation_id}/rounds',
+            path: {
+                'creation_id': creationId,
+            },
+            query: {
+                'project_id': projectId,
+            },
             errors: {
                 422: `Validation Error`,
             },

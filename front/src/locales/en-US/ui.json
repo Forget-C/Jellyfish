@@ -2217,6 +2217,8 @@
   "已采用至演员「{{name}}」": "Adopted by actor “{{name}}”",
   "无法在当前项目找回这项候选任务": "This candidate task is unavailable in this project.",
   "任务仅保留已提交的内容，无法恢复未提交的输入。": "Tasks retain submitted content only. Unsubmitted changes cannot be recovered.",
+  "第 {{number}} 批": "Batch {{number}}",
+  "{{count}} 张": "{{count}} images",
   "找回已提交的候选": "Find submitted candidates",
   "资产库暂无候选任务": "No candidate tasks in this library yet.",
   "无法在资产库找回这项候选任务": "This candidate task is unavailable in the asset library.",

@@ -10,5 +10,7 @@ export type CandidateBatchRead = {
     task_id: string;
     status: TaskStatus;
     reused?: boolean;
+    creation_id: string;
+    batch_id: string;
     task_ids: Array<string>;
 };

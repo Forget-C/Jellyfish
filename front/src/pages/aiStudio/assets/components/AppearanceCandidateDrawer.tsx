@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Button, Image, Input, Space, Spin } from 'antd'
-import { FilmService, StudioGenerationTasksService, StudioProjectsService, type CandidateReference, type TaskResultRead } from '../../../../services/generated'
+import { FilmService, StudioGenerationTasksService, StudioProjectsService, type CandidateReference, type CandidateRound, type TaskResultRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { DrawerDiscardDialog } from '../../../../components/layout/DrawerDiscardDialog'
@@ -45,6 +45,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
   const [draft, setDraft] = useState<string>()
   const [taskIds, setTaskIds] = useState<string[]>(initialTaskId ? [initialTaskId] : [])
   const [results, setResults] = useState<Record<string, TaskResultRead>>({})
+  const [rounds, setRounds] = useState<CandidateRound[]>([])
   const taskId = taskIds[0]
   const result = results[taskId]
   const [error, setError] = useState('')
@@ -104,18 +105,34 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
     return () => { active = false; timers.forEach(timer => window.clearTimeout(timer)) }
   }, [projectId, taskIds, t])
 
+  // 从历史中的任一任务重开整批，仍定位到原批次。旧任务缺少分组时保持单项查看。
+  const creationId: string | undefined = basis?.creation_id
+  useEffect(() => {
+    if (!creationId) return
+    const request = StudioGenerationTasksService.listCandidateRounds({ creationId, projectId })
+    request.then(({ data }) => {
+      if (request.isCancelled || !data) return
+      const active = data.find(round => round.task_ids.includes(taskId))
+      if (!active) return
+      setRounds(data)
+      if (active.task_ids.length > taskIds.length) setTaskIds(active.task_ids)
+    }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
+    return () => request.cancel()
+  }, [creationId, projectId, taskId, taskIds.length])
+
   const submit = async () => {
     if (locked.current || !plan.valid) return
     locked.current = true
     setBusy(true)
     setError('')
     try {
-      const requestBody = { appearance: appearance.trim(), source_character_id: character?.id, source_actor_id: actor?.id, ...confirmed, references,
+      const requestBody = { creation_id: creationId, appearance: appearance.trim(), source_character_id: character?.id, source_actor_id: actor?.id, ...confirmed, references,
         views: plan.views, expected_model_id: plan.model?.model_id, expected_model_name: plan.model?.model_name }
       const { data } = projectId
         ? await StudioGenerationTasksService.submitAppearanceCandidate({ projectId, requestBody })
         : await StudioGenerationTasksService.submitLibraryAppearanceCandidate({ requestBody })
       if (!data) throw new Error(t('未收到任务编号'))
+      setRounds([])
       setResults({})
       setSelected('')
       adoption.clearSelection()
@@ -192,12 +209,28 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
       {editing && <CandidateViews plan={plan} prompt={prompt} disabled={busy} />}
       {edited && taskId && <p>{t('外貌要求有未提交的修改，不影响原任务。')}</p>}
       {editing && <p>{t('仅生成候选，选图确认后才创建演员。')}</p>}
-      {!taskId && !busy && <CandidateHistory projectId={projectId} onOpen={id => {
+      {!busy && (!taskId || step === 'select' && !selected && !edited && !adoption.dirty) &&
+        <CandidateHistory key={taskId} projectId={projectId} onOpen={id => {
         setError('')
         if (!edited) setDraft(undefined)
+        setRounds([])
+        setResults({})
         setTaskIds([id])
         setStep('select')
       }} />}
+      {step === 'select' && rounds.length > 1 && <Space wrap>
+        {rounds.map((round, index) => {
+          const active = round.task_ids.includes(taskId)
+          return <Button key={round.batch_id} aria-expanded={active} type={active ? 'primary' : 'default'}
+            disabled={active || !!selected} onClick={() => {
+              setError('')
+              setResults({})
+              setTaskIds(round.task_ids)
+            }}>
+            {t('第 {{number}} 批', { number: rounds.length - index })} · {t('{{count}} 张', { count: round.task_ids.length })}
+          </Button>
+        })}
+      </Space>}
       {step === 'select' && <p>{t('任务仅保留已提交的内容，无法恢复未提交的输入。')}</p>}
       {error && <Alert type="error" message={error} />}
       {!editing && taskIds.map(id => {

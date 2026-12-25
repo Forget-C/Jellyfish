@@ -132,6 +132,8 @@ class GenerationSubmitRequest(BaseModel):
 class CandidateView(BaseModel):
     """一项明确请求的视角，按用户提交顺序定位，与供应商返回先后无关。"""
 
+    creation_id: str
+    submitted_ns: int
     batch_id: str
     position: int
     total: int

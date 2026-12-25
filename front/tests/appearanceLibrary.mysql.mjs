@@ -136,7 +136,14 @@ try {
   const second = (await (await next).json()).data.task_id
   await page.getByText('已归档，待采用', { exact: true }).waitFor()
   const secondUrl = tasks + '/' + second + '/result'
-  const secondId = (await send(secondUrl)).outputs[0].file_id
+  const secondResult = await send(secondUrl)
+  const secondId = secondResult.outputs[0].file_id
+  const creation = result.metadata.appearance_candidate.creation_id
+  assert.match(creation, /^[a-f0-9]{32}$/)
+  assert.equal(secondResult.metadata.appearance_candidate.creation_id, creation)
+  const rounds = studio + '/generation-tasks/appearance-candidates/' + creation + '/rounds'
+  assert.deepEqual((await send(rounds)).map(row => row.task_ids), [[second], [task_id]])
+  console.log({ creation, first: task_id, second })
   const secondFile = studio + '/files/' + secondId
   const secondBytes = await (await page.request.get(secondFile + '/download')).body()
   assert.notDeepEqual(bytes, secondBytes)
@@ -149,6 +156,7 @@ try {
     assert.ok([403, 404].includes(r.status()), url + ' ' + r.status())
   }
   await send(controls, { subject: artist })
+  await deniedRead(rounds)
   await deniedRead(file + '/download')
   await deniedRead(secondFile + '/download')
   assert.deepEqual((await send(actors)).items, [])

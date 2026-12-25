@@ -101,6 +101,7 @@ export type { ApiResponse_ImageGenerationOptionsRead_ } from './models/ApiRespon
 export type { ApiResponse_LabChatSnapshot_ } from './models/ApiResponse_LabChatSnapshot_';
 export type { ApiResponse_LabModels_ } from './models/ApiResponse_LabModels_';
 export type { ApiResponse_list_BorrowedLookRead__ } from './models/ApiResponse_list_BorrowedLookRead__';
+export type { ApiResponse_list_CandidateRound__ } from './models/ApiResponse_list_CandidateRound__';
 export type { ApiResponse_list_CanvasBatchEntry__ } from './models/ApiResponse_list_CanvasBatchEntry__';
 export type { ApiResponse_list_CanvasCheckProduct__ } from './models/ApiResponse_list_CanvasCheckProduct__';
 export type { ApiResponse_list_CanvasCheckReportRead__ } from './models/ApiResponse_list_CanvasCheckReportRead__';
@@ -240,6 +241,7 @@ export type { CandidateQuery } from './models/CandidateQuery';
 export type { CandidateReference } from './models/CandidateReference';
 export type { CandidateResults } from './models/CandidateResults';
 export type { CandidateRevision } from './models/CandidateRevision';
+export type { CandidateRound } from './models/CandidateRound';
 export type { CandidateSave } from './models/CandidateSave';
 export type { CanvasAssistantApprovalAudit } from './models/CanvasAssistantApprovalAudit';
 export type { CanvasAssistantApprovalSetting } from './models/CanvasAssistantApprovalSetting';

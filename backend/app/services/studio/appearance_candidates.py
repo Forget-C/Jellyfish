@@ -1,11 +1,13 @@
 """外貌文字直接进入统一图片生成任务。"""
 
+from time import time_ns
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import HTTPException
 
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from app.core.contracts.generation import (
     CandidateActor, CandidateView, GenerationCommand, GenerationDelivery, GenerationModality, GenerationOperation, GenerationSubmitRequest,
@@ -15,6 +17,8 @@ from app.core.contracts.media import ImageMediaInput, MediaReference
 from app.core.integrations.image_capabilities import resolve_image_mode
 from app.services.llm.manage import get_image_generation_options
 from app.core.tenant_access import TenantAsyncSession
+from app.models.task import Task
+from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.models.studio_assets import Actor
 from app.models.studio_asset_images import ActorImage
 from app.services.studio.project_access import require_project
@@ -32,7 +36,40 @@ _VIEWS = {"FRONT": "正面", "LEFT": "侧面", "TOP": "俯视", "BACK": "背面"
 class CandidateBatchRead(TaskCreatedRead):
     """保留首项回执，另按确认顺序返回每张图的独立统一任务。"""
 
+    creation_id: str
+    batch_id: str
     task_ids: list[str]
+
+
+class CandidateRound(BaseModel):
+    """一批按用户确认顺序排列的可读任务，不在分组接口返回提示词或文件。"""
+
+    batch_id: str
+    task_ids: list[str]
+
+
+async def candidate_rounds(
+    db: TenantAsyncSession, project_id: str | None, creation_id: str,
+) -> list[CandidateRound]:
+    """分组不授权。只从当前范围、本人任务中按逐项读权限找回，排除已失效目标。"""
+    principal = db.access.principal
+    view = Task.input_snapshot["candidate_view"]
+    rows = (await db.execute(select(*TARGET_COLUMNS, view.label("view")).where(
+        Task.initiator_user_id == principal.user.user_id,
+        Task.project_id == project_id,
+        Task.target_type == ("appearance_candidate" if project_id is not None else "library_appearance_candidate"),
+        Task.target_id == (project_id if project_id is not None else principal.membership.tenant_id),
+        view["creation_id"].as_string() == creation_id,
+    ))).all()
+    reads = await task_reads(db, rows)
+    # MySQL 中任务时间可能只精确到秒。按受理时同批共享的时间排序，批内保持请求位置。
+    batches: dict[str, list[str]] = {}
+    for row in sorted(rows, key=lambda r: (-r.view["submitted_ns"], r.view["batch_id"], r.view["position"])):
+        if reads.get(row.id) == TaskRead.PRIVATE and row.view["creation_id"] == creation_id:
+            batches.setdefault(row.view["batch_id"], []).append(row.id)
+    if not batches:
+        raise HTTPException(404, "找不到对应的候选任务")
+    return [CandidateRound(batch_id=key, task_ids=ids) for key, ids in batches.items()]
 
 
 class CandidateReference(BaseModel, extra="forbid"):
@@ -46,6 +83,7 @@ class CandidateReference(BaseModel, extra="forbid"):
 class AppearanceCandidateRequest(BaseModel, extra="forbid", str_strip_whitespace=True):
     """首图只需要外貌要求，模型沿用租户默认图片模型。"""
 
+    creation_id: str | None = Field(default=None, pattern="^[a-f0-9]{32}$", description="仅用于在原范围续做，不代替一次请求身份")
     appearance: str = Field(min_length=1, max_length=8000)
     source_actor_id: str | None = Field(default=None, min_length=1, max_length=64)
     actor_features: str = Field(default="", max_length=8000)
@@ -112,6 +150,9 @@ async def submit_appearance_candidate(
                   kind=GenerationTargetKind.library_appearance_candidate,
                   entity_id=db.access.principal.membership.tenant_id,
               ))
+    if body.creation_id:
+        await candidate_rounds(db, project_id, body.creation_id)
+    creation_id = body.creation_id or uuid4().hex
     actor = await _reference_actor(db, project_id, body)
     options = await get_image_generation_options(db)
     if ((body.expected_model_id and body.expected_model_id != options.model_id)
@@ -126,13 +167,16 @@ async def submit_appearance_candidate(
         raise HTTPException(422, f"当前模型最多支持 {rule.max_outputs} 张，请减少数量")
     # 在同一业务事务内受理整组，任何一项预检失败时都不发布任务。
     batch_id = uuid4().hex
+    submitted_ns = time_ns()
     submitter = GenerationSubmitter(entity_gate=GenerationEntityGate())
     accepted = []
     for position, angle in enumerate(body.views, 1):
-        view = CandidateView(batch_id=batch_id, position=position, total=total, angle=angle)
+        view = CandidateView(creation_id=creation_id, submitted_ns=submitted_ns, batch_id=batch_id,
+                             position=position, total=total, angle=angle)
         command = _view_command(body, target, options.model_id, view, actor)
         accepted.append(await submitter.submit_async(db, command))
-    return CandidateBatchRead(task_id=accepted[0].task_id, status=accepted[0].status,
+    return CandidateBatchRead(creation_id=creation_id, batch_id=batch_id,
+                              task_id=accepted[0].task_id, status=accepted[0].status,
                               task_ids=[item.task_id for item in accepted])
 
 
@@ -143,7 +187,7 @@ def _view_command(body: AppearanceCandidateRequest, target: GenerationTarget,
         modality=GenerationModality.image, operation=GenerationOperation.image_generation,
         delivery=GenerationDelivery.async_polling,
         target=target, candidate_actor=actor, candidate_appearance=body.appearance,
-        candidate_view=view if view.total > 1 or view.angle != "UNKNOWN" else None,
+        candidate_view=view,
         candidate_purposes=[ref.purpose for ref in body.references],
         source_character_id=body.source_character_id if isinstance(body, ProjectAppearanceCandidateRequest) else None,
         request=GenerationSubmitRequest(

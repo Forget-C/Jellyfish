@@ -8,15 +8,18 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, status
+from fastapi import APIRouter, Depends, Header, Path, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.generation import GenerationCommand, GenerationDelivery, GenerationModality, GenerationOperation, GenerationSubmitRequest, GenerationTarget, GenerationTargetKind
 from app.api.tenant import get_tenant_db
-from app.schemas.common import ApiResponse, created_response
+from app.schemas.common import ApiResponse, created_response, success_response
 from app.schemas.task import TaskCreatedRead
 from app.services.studio.appearance_assistance import AppearanceAssistanceRequest, submit_assistance
-from app.services.studio.appearance_candidates import AppearanceCandidateRequest, CandidateBatchRead, ProjectAppearanceCandidateRequest, submit_appearance_candidate
+from app.services.studio.appearance_candidates import (
+    AppearanceCandidateRequest, CandidateBatchRead, CandidateRound, ProjectAppearanceCandidateRequest,
+    candidate_rounds, submit_appearance_candidate,
+)
 from app.services.studio.asset_image_tasks import submit_asset_image_task
 
 router = APIRouter()
@@ -96,6 +99,15 @@ async def submit_asset_image_generation_task(
         target=GenerationTarget(kind=GenerationTargetKind.asset_image_slot, entity_id=asset_id, slot_id=str(slot_id), asset_type=asset_type),
         body=body, request_id=idempotency_key,
     )
+
+
+@router.get("/appearance-candidates/{creation_id}/rounds", operation_id="list_candidate_rounds")
+async def list_candidate_rounds(
+    creation_id: Annotated[str, Path(pattern="^[a-f0-9]{32}$")], project_id: str | None = None,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[CandidateRound]]:
+    """按发起次序从新到旧找回本人可读的候选批次。省略项目时仅查库。"""
+    return success_response(await candidate_rounds(db, project_id, creation_id))
 
 
 @router.post(

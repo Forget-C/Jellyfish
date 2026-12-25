@@ -445,9 +445,13 @@ class TaskQueries:
             for row in basis:
                 source = sources.get(row.source_id)
                 available = source and source.project_id == row.project_id and source.created_at <= row.created_at
+                view = dict(row.candidate_view or {})
+                creation = view.pop("creation_id", None)
+                view.pop("submitted_ns", None)
                 results[row.id].metadata = {"appearance_candidate": {
+                    **({"creation_id": creation, "batch_id": view["batch_id"]} if creation else {}),
                     **({"actor": row.candidate_actor} if row.candidate_actor else {}),
-                    **({"view": row.candidate_view} if row.candidate_view else {}),
+                    **({"view": view} if view and (view["total"] > 1 or view["angle"] != "UNKNOWN") else {}),
                     "source_character_id": row.source_id, "source_character_name": source.name if available else None,
                     "project_id": row.project_id, "appearance": row.appearance or row.prompt,
                     "execution_prompt": row.prompt, "model_name": row.model_name,
