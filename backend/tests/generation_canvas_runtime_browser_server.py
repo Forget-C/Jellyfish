@@ -151,6 +151,14 @@ class ControlledModel:
             if control.get('organization_sources') and 'script_text' in json.loads(messages[1].content):
                 return AIMessage(content=self._respond(messages, **options).content)
             control.setdefault('analysis_calls', []).append(messages[1].content)
+            if expected := os.getenv('CANVAS_BROWSER_EXPECT_SOURCE'):
+                # 只对实际收到约定正文或相同顺序的原文单元提供受控判断。
+                payload = json.loads(messages[1].content)
+                if 'raw_text' in payload:
+                    if payload['raw_text'] != expected:
+                        raise ValueError('Unexpected chapter text')
+                elif [row['text'] for row in payload.get('units', [])] != list(filter(None, expected.splitlines())):
+                    raise ValueError('Unexpected chapter units')
             if os.getenv('CANVAS_BROWSER_ANALYSIS_TIMEOUT') and len(control['analysis_calls']) == 1:
                 from httpx import ReadTimeout
                 raise ReadTimeout('controlled analysis timeout')
