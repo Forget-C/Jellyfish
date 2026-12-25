@@ -111,7 +111,7 @@ async def create_image_source(db, *, entity_type, request):
     if request.source_id and not rows:
         raise HTTPException(422, "来源没有有效图片")
     if not request.source_id:
-        for image in request.images:
+        for position, image in enumerate(request.images, 1):
             try:
                 if entity_type == "actor":
                     await checked_new_asset_file_id(db, entity_type, request.project_id, image.file_id)
@@ -122,10 +122,13 @@ async def create_image_source(db, *, entity_type, request):
                 if request.project_id and not await db.scalar(select(FileUsage.id).where(
                         FileUsage.file_id == image.file_id, FileUsage.project_id == request.project_id).limit(1)):
                     raise HTTPException(422, "上传图片不属于当前项目")
-            except HTTPException:
+            except HTTPException as exc:
                 previous = await read_retry(db, spec, entity_type, request.id, fingerprint)
                 if previous is not None:
                     return previous
+                if entity_type == "actor" and len(request.images) > 1:
+                    # 仅回显本次提交中的位置，不能暴露其他范围的文件信息。
+                    raise HTTPException(exc.status_code, f"档案照 {position} 无法采用，本次未建档。{exc.detail}") from exc
                 raise
     # 相同请求可能在来源或文件锁上等待，取得锁后必须读取前一事务的结果。
     previous = await read_retry(db, spec, entity_type, request.id, fingerprint)

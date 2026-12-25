@@ -2212,6 +2212,7 @@
   "确认创建演员": "Confirm actor creation",
   "演员姓名": "Actor name",
   "外貌补充信息（可选）": "Additional appearance details (optional)",
+  "档案照 {{number}}": "Profile photo {{number}}",
   "已选 {{count}} 张照片，共同创建一位演员。": "Create one actor with all {{count}} selected photos.",
   "设为视角默认图": "Set as default for this angle",
   "这张照片将作为演员主图。指定视角后，也会作为该视角的默认图。": "This will be the primary photo and the default for the selected angle, if specified.",

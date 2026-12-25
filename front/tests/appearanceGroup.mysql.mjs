@@ -1,4 +1,5 @@
 // 样本 E/G：同次创建跨批选图，按实际提交核实建档成员和重放。
+import { appearanceSelection } from './appearance-selection.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -17,44 +18,12 @@ try {
   await page.goto(origin + '/projects/' + project.id + '?tab=actors')
   await button('新建').first().click()
   await page.getByRole('button', { name: /^智能创建/ }).click()
-  const submit = async (text, angles) => {
-    await page.getByRole('textbox', { name: '外貌要求' }).fill(text)
-    for (const [index, angle] of angles.entries()) {
-      if (index) await button('增加一张').click()
-      if (angle) {
-        await page.getByRole('combobox', { name: '视角 ' + (index + 1) }).click()
-        await page.locator('.ant-select-item-option:visible').getByText(angle, { exact: true }).click()
-      }
-    }
-    const pending = page.waitForResponse(r => r.url().endsWith('/appearance-candidates') && r.request().method() === 'POST')
-    await button('生成候选').click()
-    const response = await pending
-    assert.equal(response.status(), 201, await response.text())
-    const { data } = await response.json()
-    const photos = []
-    for (const task of data.task_ids) {
-      await status(task).getByText('已归档，待采用').waitFor({ timeout: 15000 })
-      const { outputs } = await send(api + '/api/v1/film/tasks/' + task + '/result')
-      const file = outputs[0].file_id
-      const original = await page.request.get(studio + '/files/' + file + '/download')
-      assert.equal(original.status(), 200)
-      console.log({ task, file, width: (await original.body()).readUInt32BE(16) })
-      photos.push({ task, file })
-    }
-    return photos
-  }
-  const status = task => page.getByRole('status').filter({ hasText: task })
+  const { submit, status, choose } = appearanceSelection({ page, api, studio, send, button })
   const [front, spare] = await submit('卷发', ['正面', '背面'])
   await button('继续调整').click()
   const [side, alternate] = await submit('短发', ['侧面', '正面'])
   await button('继续调整').click()
   const [unknown] = await submit('浅发', [null])
-  const choose = async (number, photo) => {
-    const batch = page.getByRole('button', { name: new RegExp('^第 ' + number + ' 批') })
-    if (await batch.isEnabled()) await batch.click()
-    await status(photo.task).getByRole('button', { name: '选用这张图片' }).click({ timeout: 5000 })
-    await button('确认创建演员').waitFor()
-  }
   await choose(1, front)
   await page.getByRole('textbox', { name: '演员姓名' }).fill('江涛')
   await page.getByRole('textbox', { name: '外貌补充信息（可选）' }).fill('眉尾短痣')

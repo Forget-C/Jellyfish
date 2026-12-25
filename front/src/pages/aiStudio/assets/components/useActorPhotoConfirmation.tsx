@@ -77,18 +77,20 @@ export function useActorPhotoConfirmation({ projectId, photos, onCreated, onClos
       maxLength={8000} value={supplement} disabled={busy || created} onChange={event => setSupplement(event.target.value)} /></label>
   </>
   const photoFields = (fileId: string) => {
-    const angle = images.find(image => image.file_id === fileId)?.view_angle
+    const position = images.findIndex(image => image.file_id === fileId)
+    const angle = images[position]?.view_angle
     if (!angle) return null
     const index = first.get(angle)
     const disabled = busy || created
     return <Space wrap>
+      {images.length > 1 && <Tag>{t('档案照 {{number}}', { number: position + 1 })}</Tag>}
       <span>{t('档案照视角')} <Select aria-label={t('档案照视角')} value={angle} className="min-w-28"
-        onChange={value => setAngles({ ...angles, [fileId]: value })} disabled={disabled}
+        onChange={value => { setError(''); setAngles({ ...angles, [fileId]: value }) }} disabled={disabled}
         options={Object.entries(viewNames).map(([value, label]) => ({ value, label: t(label) }))} /></span>
       {fileId === primaryId ? <Tag>{t('主图')}</Tag> :
         <Button disabled={disabled} onClick={() => setPrimary(fileId)}>{t('设为主图')}</Button>}
       {index !== undefined && (images[index].file_id === fileId ? <Tag>{t('视角默认图')}</Tag> :
-        <Button disabled={disabled} onClick={() => setDefaults({ ...defaults, [angle]: fileId })}>{t('设为视角默认图')}</Button>)}
+        <Button disabled={disabled} onClick={() => { setError(''); setDefaults({ ...defaults, [angle]: fileId }) }}>{t('设为视角默认图')}</Button>)}
       {photos.length === 1 && <span>{t('这张照片将作为演员主图。指定视角后，也会作为该视角的默认图。')}</span>}
     </Space>
   }
