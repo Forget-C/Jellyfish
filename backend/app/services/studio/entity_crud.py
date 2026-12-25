@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.models.studio import Actor, Character, Chapter, Project, PromptTemplate
 from app.services.common import entity_already_exists, entity_not_found
+from app.services.studio.entity_images import require_image_writable
 from app.services.studio.entity_specs import DEFAULT_VIEW_ANGLES, LINK_MODEL_BY_ENTITY, entity_spec, normalize_entity_type
 from app.services.studio.entity_thumbnails import actor_portrait_summary, resolve_thumbnails, role_covers
 from app.services.studio.project_access import allows_project
@@ -201,6 +202,8 @@ async def create_entity(
     if entity_type_norm == "character":
         # 建档身份由客户端分配。在项目锁内核对原始请求，重试只读当前资料，绝不重设选角。
         await require_project(db, data["project_id"], "create", lock=True)
+        if adopt_reference is not None:
+            require_image_writable(entity_type_norm)
         fingerprint = sha256(json.dumps(parsed.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
         existing = await db.get(Character, data["id"], with_for_update=True, populate_existing=True)
         if existing is not None:
