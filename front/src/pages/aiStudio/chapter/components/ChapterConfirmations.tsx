@@ -41,6 +41,8 @@ type Option = {
   confirmed: boolean
   retained: boolean
   project_ids?: string[]
+  project_role_id?: string
+  role_decision?: string
 }
 
 /** 只有服务端依据本章当前资料返回的选择键可随草稿保存。 */
@@ -63,11 +65,11 @@ export function ChapterConfirmations({ projectId, disabled, draft, stage, previe
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const pending = draft?.changes.selections
-  const link = async (key: string, person: StoryIdentity) => {
+  const link = async (key: string, person: StoryIdentity, roleId?: string) => {
     setBusy(true)
     setError('')
     try {
-      const changes = { edits: {}, project_matches: { [key]: person.id } }
+      const changes = { edits: {}, project_matches: { [key]: roleId ?? person.id } }
       const { evidence, confirmation } = await preview(changes)
       if (!confirmation || evidence[0]?.project_revision !== person.revision) {
         throw new Error(t('项目身份已变化，请重新查找'))
@@ -191,7 +193,8 @@ export function ChapterConfirmations({ projectId, disabled, draft, stage, previe
               <p>{t('项目更新')} · {t(row.retained ? '仅保留本章' : row.project_ids.length ? '尚未提交更新' : '未关联')}</p>
               {projectId && <ProjectIdentityLink projectId={projectId} target={row.project_ids[0]}
                 disabled={disabled || busy || !!draft || !!selected.length || !!decisions.length}
-                confirm={person => link(row.key, person)} />}
+                stage={row.kind === 'role' ? { id: row.project_role_id, decision: row.role_decision } : undefined}
+                confirm={(person, roleId) => link(row.key, person, roleId)} />}
             </>}
             {row.retained && <p>{t('仅保留本章')}</p>}
             <p>#{row.start + 1}「{row.excerpt}」 {row.reason} {row.evidence.map(cite => '「' + cite.excerpt + '」').join(' ')}</p>

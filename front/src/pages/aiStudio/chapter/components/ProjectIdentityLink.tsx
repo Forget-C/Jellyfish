@@ -1,21 +1,23 @@
 import { Alert, Button, Input, Radio, Space } from 'antd'
 import { useState } from 'react'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
-import { StudioStoryIdentitiesService as story, type CandidatePage, type StoryIdentity } from '../../../../services/generated'
+import { StudioStoryIdentitiesService as story, type CandidatePage, type StoryIdentity, type StoryRole } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import catalog from '../../storyFields.json'
 
 /** 按需读取项目资料。只提交手选的稳定编号，不用称谓反推当前所指。 */
-export function ProjectIdentityLink({ projectId, target, disabled, confirm }: {
+export function ProjectIdentityLink({ projectId, target, stage, disabled, confirm }: {
   projectId: string
   target?: string
+  stage?: { id?: string; decision?: string }
   disabled: boolean
-  confirm: (person: StoryIdentity) => Promise<void>
+  confirm: (person: StoryIdentity, roleId?: string) => Promise<void>
 }) {
   const t = useUiText()
   const [name, setName] = useState('')
   const [page, setPage] = useState<CandidatePage>()
   const [chosen, setChosen] = useState<StoryIdentity>()
+  const [roleId, setRoleId] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const describe = ({ attributes, id }: StoryIdentity) => [
@@ -25,6 +27,7 @@ export function ProjectIdentityLink({ projectId, target, disabled, confirm }: {
   const search = async (cursor?: string) => {
     setBusy(true)
     setPage(undefined)
+    setRoleId(undefined)
     setChosen(undefined)
     setError('')
     try {
@@ -43,10 +46,30 @@ export function ProjectIdentityLink({ projectId, target, disabled, confirm }: {
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
+  const roles = chosen?.roles?.filter(role => role.identity_id === target && role.confirmation === 'confirmed') ?? []
+  const current = roles.find(role => role.id === stage?.id && role.decision_id === stage?.decision)
+  const describeRole = (role: StoryRole) => [
+    role.name, role.stage, role.identification, role.plot_scope, role.traits?.join('、'), role.evidence,
+  ].filter(Boolean).join(' · ')
   return <Space direction="vertical">
     {target ? <>
       <Button disabled={disabled} loading={busy} onClick={() => void search()}>{t('查看关联身份')}</Button>
-      {chosen && <span>{describe(chosen)}</span>}
+      {chosen && <>
+        <span>{describe(chosen)}</span>
+        {!stage && <span>{t(chosen.roles?.length ? '阶段未定' : '隐含默认角色')}</span>}
+        {stage && (stage.id ? <span>{current
+          ? t('已关联故事角色') + ' · ' + describeRole(current)
+          : t('项目对应需要重新核对')}</span> : <>
+          <span>{t('阶段未定')}</span>
+          <Radio.Group disabled={disabled || busy} value={roleId} onChange={event => setRoleId(event.target.value)}>
+            <Space direction="vertical">{roles.map(role =>
+              <Radio key={role.id} value={role.id}>{describeRole(role)}</Radio>)}</Space>
+          </Radio.Group>
+          {roleId && <Button disabled={disabled || busy} onClick={() => void confirm(chosen, roleId)}>
+            {t('确认角色关联到草稿')}
+          </Button>}
+        </>)}
+      </>}
     </> : <>
       <Space wrap>
         <Input disabled={disabled || busy} placeholder={t('姓名或称谓')} value={name}
