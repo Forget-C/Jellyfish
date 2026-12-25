@@ -934,7 +934,7 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
         task = await db.get(Task, body.draft_analysis.task_id)
         if task and task.project_id == obj.project_id and (task.input_snapshot or {}).get('chapter_batch'):
             from app.services.chapters.batch_review import save_request
-            if ('basis_version' not in task.input_snapshot['chapter_batch']
+            if (obj.understanding_unsaved or 'basis_version' not in task.input_snapshot['chapter_batch']
                     or fingerprint(body) != fingerprint(save_request(task))):
                 raise HTTPException(409, '请按原批次单独保存本章')
     update = chapter_update_values(body)

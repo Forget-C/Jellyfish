@@ -280,6 +280,10 @@ async function journey() {
   const completed = await send(api + '/api/v1/film/tasks/' + task_id + '/result')
   assert.equal(completed.status, 'succeeded')
   assert.deepEqual(await matches(), [targets[0].id, targets[2].id].sort())
+  if (publishBatch && (await send(path)).understanding_unsaved) {
+    await button('保存').click()
+    await page.getByText('章节已保存').waitFor()
+  }
   const preview = () => send(path + '/identity-preview', { role_changes: { edits: {}, selections: [] } })
   const subject = studio + story + '/story-evidence/identity/' + targets[1].id
   const identity = (await send(subject)).items.find(row => row.field === 'identity')
@@ -561,6 +565,7 @@ async function journey() {
           if (publishBatch) {
             await list.getByText(/共同依据.*2 章/).waitFor({ timeout: 3000 })
             assert.match(await list.innerText(), /章内结果.*见面章新判断.*林工/)
+            assert.ok(rows.find(row => row.questions[0].chapter_id === 'recommend').draft_id, await list.innerText())
             const applied = project.waitForResponse(r => r.url().endsWith('/chapters/recommend') && r.request().method() === 'PATCH')
             await list.getByRole('button', { name: '正式保存见面' }).click({ timeout: 3000 })
             assert.equal((await applied).status(), 200, (await applied).ok() ? '' : await (await applied).text())
