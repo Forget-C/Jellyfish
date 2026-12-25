@@ -193,6 +193,12 @@ class ControlledModel:
                         raise ValueError('Unexpected outline sources')
                 elif [row['text'] for row in payload.get('units', [])] != list(filter(None, expected.splitlines())):
                     raise ValueError('Unexpected chapter units')
+            if queries := revised.get('IDENTITY_CLUES'):
+                if len(messages) == 2:
+                    return AIMessage(content='', tool_calls=[dict(
+                        id='lookup', name='identity_clues', args=dict(queries=json.loads(queries)))],
+                        response_metadata={'finish_reason': 'tool_calls'})
+                control['identity_feedback'] = json.loads(messages[-1].content)
             if conflicts := os.getenv('CANVAS_BROWSER_EXPLANATION_CONFLICTS'):
                 payload = json.loads(messages[1].content)
                 questions = [json.loads(conflicts)[note['text']] for note in payload['explanations']]
