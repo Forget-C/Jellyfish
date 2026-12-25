@@ -6,6 +6,7 @@
     "chapter-counterevidence": { "file": "chapterCounterevidence.browser.mjs", "ports": [15142, 18142], "timeoutMs": 180000 },
     "chapter-downstream-questions": { "file": "chapterDownstreamQuestions.browser.mjs", "ports": [15129, 18129], "timeoutMs": 180000 },
     "chapter-handoff": { "file": "chapterHandoff.browser.mjs", "ports": [15146, 18146], "timeoutMs": 180000 },
+    "chapter-identity-revision": { "file": "chapterIdentityRevision.browser.mjs", "ports": [31608, 32608], "timeoutMs": 180000 },
     "chapter-identity-split": { "file": "chapterIdentitySplit.browser.mjs", "ports": [15135, 18135], "timeoutMs": 180000 },
     "chapter-identity-update": { "file": "chapterIdentityUpdate.browser.mjs", "ports": [15141, 18141], "timeoutMs": 180000 },
     "chapter-independent-classification": { "file": "chapterIndependentClassification.browser.mjs", "ports": [15107, 18107], "timeoutMs": 180000 },
