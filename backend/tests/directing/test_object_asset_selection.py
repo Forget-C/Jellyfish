@@ -1,5 +1,6 @@
 """对象选用的公开接口验证项目独立对象与人物身份。"""
 import pytest
+from tests.test_project_cover_api import PNG
 
 from app.models.directing import Sequence
 from tests.directing.test_api import client_for
@@ -52,7 +53,7 @@ async def test_extraction_does_not_create_resources_and_only_project_objects_can
 async def test_character_is_explicitly_created_and_reference_main_is_independent(tmp_path, monkeypatch):
     from app.core import storage
     async def download(**kwargs):
-        return b'independent actor bytes'
+        return PNG
     async def upload(**kwargs):
         return None
     monkeypatch.setattr(storage, 'download_file', download)
