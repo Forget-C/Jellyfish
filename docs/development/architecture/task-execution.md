@@ -55,6 +55,10 @@ Vidu 的 `created`、`queueing`、`processing` 均属于远端处理中，继续
 
 受理时在同一事务内创建独立统一任务，回执 `task_id` 保留首项，`task_ids` 按确认顺序列出全部任务。多图或明确角度的任务在 `metadata.appearance_candidate.view` 投影本次提交的 `batch_id`、从 1 开始的 `position`、`total` 及 `angle`。每项按自己的任务编号和输出序号取图，先归档的图片可立即查看。批次编号仅供核对，不能授予读取或写入资格。
 
+普通候选与指定演员补图可通过 `POST /studio/generation-tasks/appearance-tasks/{task_id}/retry` 重试单张图片。仅原发起人可对提交明确被拒（`generation_rejected`）或远端明确失败（`provider_failed` 且远端状态为 `failed`）的无输出终态发起。局改仍从原件核对入口办理。受理与执行重新核权，冻结的模型、原件、提示词、视角、位置与实际目标保持不变。受理未知、在途、取消、已成功或归档失败均不能走此入口。
+
+同一失败任务只允许一个重试后继，重复请求返回同一回执。若后继也明确失败，需对该后继重新确认。后继以 `retry_of_task_id` 指向原任务，原任务结果在获准时通过 `metadata.appearance_candidate.retry_task_id` 给出后继。原生成回执仍列首次受理的任务。创建区重开批次时包含重试记录，查看或选择不触发重发。
+
 智能创建可主动提取基础外貌或优化外貌提示词。项目与资产库分别向 `/studio/generation-tasks/projects/{project_id}/appearance-assistance` 和 `/studio/generation-tasks/library/appearance-assistance` 提交 POST 请求，以 `action` 指定 `extract` 或 `optimize`，`text` 仅包含外貌要求框内的文字。每次操作创建独立的 `text_chat` 任务，目标分别为 `appearance_text` 和 `library_appearance_text`，按与候选相同的创建范围核权。Worker 使用冻结的默认文字模型配置，要求支持非流式文字输入输出。获准的发起人可读取 `result.text`。使用建议只替换当前编辑中的外貌要求，生成候选需另行确认。直接生图不检查文字模型。
 
 从制作角色选角发起时，项目请求可带 `source_character_id`。受理时核对项目读取资格、角色编号和实际项目。该编号只记录出处，未保存角色仅提交确认的文字。结果中的 `metadata.appearance_candidate.source_character_name` 来自当前可回查的同项目角色。角色移除后不再显示跳转，原项目任务与归档原件仍可独立使用。生成不保存角色或更改选角。

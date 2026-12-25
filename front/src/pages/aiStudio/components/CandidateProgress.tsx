@@ -1,32 +1,71 @@
-import type { TaskOutputRead, TaskResultRead } from '../../../services/generated'
+import { useState } from 'react'
+import { Alert, Button } from 'antd'
+import { apiErrorMessage } from '../../../services/apiErrorMessage'
+import { StudioGenerationTasksService, type TaskOutputRead, type TaskResultRead } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 
 /** 每个请求位置独立核对。任务终态不能证明外部执行、归档或原目标交付均已成功。 */
-export function CandidateProgress({ result, output }: { result: TaskResultRead; output?: TaskOutputRead }) {
+export function CandidateProgress({ result, output, onRetry }: {
+  result: TaskResultRead
+  output?: TaskOutputRead
+  onRetry?: (id: string) => void
+}) {
   const t = useUiText()
   const basis = result.metadata?.appearance_candidate
   if (!basis) return null
+  const rejected = result.error_code === 'generation_rejected'
+  const canRetry = result.status === 'failed' && !output && !basis.edit_source &&
+    (rejected || result.error_code === 'provider_failed' && basis.external_status === 'failed')
   const generated = output || result.stage === 'saving' || basis.external_status === 'succeeded'
   const unknown = t('无法核实')
   const pending = t('未进入')
   const external = generated ? t('已受理并生成')
+    : rejected ? t('提供方已拒绝')
     : result.status === 'queued' ? pending
     : basis.external_status === 'failed' ? t('已受理，生成失败')
     : basis.external_status === 'accepted' ? t('已受理，生成结果待核实')
     : t('受理与产出无法核实')
   const archive = output ? (output.deleted ? t('已归档，原件不可用') : t('已归档'))
     : generated ? (result.status === 'failed' ? t('失败') : result.status === 'running' ? t('归档中') : unknown)
-    : result.status === 'queued' || result.status === 'running' || basis.external_status === 'failed' ? pending : unknown
+    : rejected || result.status === 'queued' || result.status === 'running' || basis.external_status === 'failed' ? pending : unknown
   const delivery = !basis.portrait_actor_id ? t('无需写入')
     : !output ? pending
     : output.delivery_status === 'published' ? t('已补入原演员档案')
     : output.delivery_status === 'conflicted' ? t('写入冲突') : unknown
   return <div className="text-sm [overflow-wrap:anywhere]">
     <p className="flex flex-wrap gap-x-3"><span>{t('外部执行')} · {external}</span><span>{t('文件归档')} · {archive}</span></p>
+    {result.retry_of_task_id && <p>{t('重试来源')} · {result.retry_of_task_id}</p>}
     {output && <p>{t('输出')} #{output.ordinal + 1} · {output.file_id}</p>}
     <p>{t('原目标')} · <span>{delivery}</span></p>
     {output && !output.deleted && basis.portrait_actor_id && output.delivery_status !== 'published' &&
       <p>{t('已归档，尚未补入原演员档案')}</p>}
     {(!output || output.deleted) && <p>{t('后续采用')} · {output ? unknown : pending}</p>}
+    {basis.retry_task_id ? <p>{t('重试任务')} · {basis.retry_task_id}</p>
+      : canRetry && <RetryPhoto key={result.task_id} taskId={result.task_id} onRetry={onRetry} />}
   </div>
+}
+
+function RetryPhoto({ taskId, onRetry }: { taskId: string; onRetry?: (id: string) => void }) {
+  const t = useUiText()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [child, setChild] = useState('')
+  const submit = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const { data } = await StudioGenerationTasksService.retryAppearanceTask({ taskId })
+      if (!data) throw new Error(t('未收到重试回执，请查回原任务。'))
+      setChild(data.task_id)
+      onRetry?.(data.task_id)
+    } catch (cause) {
+      setError(apiErrorMessage(cause))
+    } finally { setBusy(false) }
+  }
+  if (child) return <p>{t('重试任务')} · {child}</p>
+  return <>
+    <p>{t('沿用原参数和目标，重新生成一张，可能产生费用。')}</p>
+    <Button loading={busy} onClick={submit}>{t('仅重试这一张')}</Button>
+    {error && <Alert message={error} type="warning" />}
+  </>
 }

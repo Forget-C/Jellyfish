@@ -119,6 +119,28 @@ export class StudioGenerationTasksService {
         });
     }
     /**
+     * Retry Appearance Task
+     * 仅重试原任务对应的单张失败图片，重复调用查回同一后继任务。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static retryAppearanceTask({
+        taskId,
+    }: {
+        taskId: string,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-tasks/appearance-tasks/{task_id}/retry',
+            path: {
+                'task_id': taskId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Submit Actor Portrait
      * 明确给当前项目或库的指定演员追加档案照。每个视角归档后独立交付，不预建位置。
      * @returns ApiResponse_CandidateBatchRead_ Successful Response

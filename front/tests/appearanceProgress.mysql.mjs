@@ -43,6 +43,8 @@ try {
   console.log({ front, side, status: failed.status, error: failed.error_code, outputs: early.outputs })
   assert.equal(failed.status, 'failed')
   assert.deepEqual(failed.outputs, [])
+  assert.equal((await page.request.post(studio + '/generation-tasks/appearance-tasks/' + front + '/retry')).status(), 409)
+  assert.equal(await row(front).getByRole('button', { name: '仅重试这一张' }).count(), 0)
   await row(front).getByText('外部执行 · 已受理并生成').waitFor({ timeout: 5000 })
   await row(front).getByText('文件归档 · 失败').waitFor({ timeout: 5000 })
   assert.equal(await row(front).getByRole('button', { name: '选用这张图片' }).count(), 0)

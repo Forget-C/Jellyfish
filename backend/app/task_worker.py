@@ -445,8 +445,17 @@ class TaskWorker:
                 await verify_media()
                 cfg = await restore_media_config(self.sessions, task)
                 provider = bind_media_provider(cfg, client=self.client)
-                result = (await provider.invoke(inp, external_task_id=task_id) if tracks_external_id
-                          else await provider.invoke(inp))
+                try:
+                    result = (await provider.invoke(inp, external_task_id=task_id) if tracks_external_id
+                              else await provider.invoke(inp))
+                except httpx.HTTPStatusError as error:
+                    # 仅生成提交本身的明确拒绝可授权重试。取材、下载和归档的 HTTP 错误不在此列。
+                    status = error.response.status_code
+                    if task.target_type in {"appearance_candidate", "library_appearance_candidate", "actor_portrait"} and (
+                            status in {400, 401, 403, 404, 405, 413, 415, 422}):
+                        await self._fail(task_id, "generation_rejected", self._error_message(error))
+                        return
+                    raise
                 if isinstance(result, RemoteTaskReference):
                     async with self.sessions() as db:
                         if result.omni and task.target_type == "canvas_node":

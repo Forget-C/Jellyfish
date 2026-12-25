@@ -1567,12 +1567,17 @@ async def lifespan(_app):
                     return httpx.Response(400, json={'error': {'message': 'controlled image failure'}})
                 views = os.environ.get('CANDIDATE_VIEWS') == '1'
                 front = payload.get('prompt', '').endswith('视角：正面')
+                back = os.getenv('CANDIDATE_PARTIAL') and payload.get('prompt', '').endswith('视角：背面')
+                if back and sum(
+                    call['body'].get('prompt') == payload['prompt'] for call in control['media_calls']
+                ) == 1:
+                    return httpx.Response(400, json={'error': {'message': 'controlled back refusal'}})
                 while control['media_hold'] and (not views or front):
                     await asyncio.sleep(.02)
                 result = BytesIO()
                 look = '雪夜' in payload.get('prompt', '')
                 if views:
-                    Image.new('RGB', (91 if front else 92, 96), 'navy' if front else 'teal').save(result, 'PNG')
+                    Image.new('RGB', (91 if front else 93 if back else 92, 96), 'navy' if front else 'teal').save(result, 'PNG')
                 elif os.environ.get('LOOK_ANGLE_FIXTURE') == '1':
                     ordinal = len(control['media_calls'])
                     Image.new('RGB', (80 + ordinal, 96), (0, ordinal * 40, 80)).save(result, 'PNG')
@@ -1748,7 +1753,7 @@ async def prepare():
                     await db.flush()
                 db.add(Model(id=image_model, name='kling-v3' if cutover else 'gpt-image-1',
                              provider_id='local-image' if cutover else provider_id, category='image',
-                             capability_profile={'image_modes': {'text_to_image': {'max_outputs': 2},
+                             capability_profile={'image_modes': {'text_to_image': {'max_outputs': 3 if os.getenv('CANDIDATE_PARTIAL') else 2},
                                                                   'edit': {'max_outputs': 1}}}
                              if os.getenv('CANDIDATE_VIEWS') == '1' else None))
                 await db.flush()

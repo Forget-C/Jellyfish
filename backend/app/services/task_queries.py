@@ -445,6 +445,11 @@ class TaskQueries:
                 TaskEvent.task_id.in_(missing), TaskEvent.type == TASK_STATUS_EVENT,
                 TaskEvent.payload["stage"].as_string() == "saving",
             ))) if missing else set()
+            retries = (await self.db.execute(select(*TARGET_COLUMNS, Task.retry_of_task_id).where(
+                Task.retry_of_task_id.in_(missing),
+            ))).all() if missing else []
+            retry_reads = await task_reads(self.db, retries) if retries else {}
+            children = {item.retry_of_task_id: item.id for item in retries if retry_reads.get(item.id) == TaskRead.PRIVATE}
             candidate_inputs: dict[str, list] = {}
             for item in await self.db.execute(select(TaskInput.task_id, TaskInput.ordinal, TaskInput.file_id).where(
                     TaskInput.task_id.in_(candidate_ids), TaskInput.role_path == "references").order_by(TaskInput.ordinal)):
@@ -495,6 +500,7 @@ class TaskQueries:
                     external = "accepted"
                 results[row.id].metadata = {"appearance_candidate": {
                     **({"external_status": external} if external else {}),
+                    **({"retry_task_id": children[row.id]} if row.id in children else {}),
                     **portrait,
                     **({"direction": direction, "model_id": row.model_id} if direction else {}),
                     **({"edit_source": edit_source} if edit_source else {}),

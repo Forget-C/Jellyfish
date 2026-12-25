@@ -55,7 +55,7 @@ async def candidate_rounds(
     """分组不授权。只从当前范围、本人任务中按逐项读权限找回，排除已失效目标。"""
     principal = db.access.principal
     view = Task.input_snapshot["candidate_view"]
-    rows = (await db.execute(select(*TARGET_COLUMNS, view.label("view")).where(
+    rows = (await db.execute(select(*TARGET_COLUMNS, Task.retry_of_task_id, view.label("view")).where(
         Task.initiator_user_id == principal.user.user_id,
         Task.project_id == project_id,
         Task.target_type == ("appearance_candidate" if project_id is not None else "library_appearance_candidate"),
@@ -65,7 +65,9 @@ async def candidate_rounds(
     reads = await task_reads(db, rows)
     # MySQL 中任务时间可能只精确到秒。按受理时同批共享的时间排序，批内保持请求位置。
     batches: dict[str, list[str]] = {}
-    for row in sorted(rows, key=lambda r: (-r.view["submitted_ns"], r.view["batch_id"], r.view["position"])):
+    for row in sorted(rows, key=lambda r: (
+            -r.view["submitted_ns"], r.view["batch_id"], r.view["position"],
+            bool(r.retry_of_task_id), r.created_at, r.id)):
         if reads.get(row.id) == TaskRead.PRIVATE and row.view["creation_id"] == creation_id:
             batches.setdefault(row.view["batch_id"], []).append(row.id)
     if not batches:

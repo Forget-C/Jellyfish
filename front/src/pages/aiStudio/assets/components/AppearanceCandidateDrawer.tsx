@@ -266,7 +266,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
   ]
   const shownTasks = confirming ? chosen.map(photo => photo.taskId) : taskIds
   const source = results[shownTasks[0]]?.metadata?.appearance_candidate
-  const count = editing ? plan.views.length : shownTasks.length
+  const count = editing ? plan.views.length : confirming ? shownTasks.length : source?.view?.total ?? 1
   const submitLabel = portrait ? t('生成并补入档案') : t('生成候选')
   return <>
   <ResourceEditorFrame id={id} className="resource-upload-drawer" open drawer drawerWidth={720}
@@ -339,7 +339,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
               setError('')
               openBatch(round.task_ids)
             }}>
-            {t('第 {{number}} 批', { number: rounds.length - index })} · {t('{{count}} 张', { count: round.task_ids.length })}
+            {t('第 {{number}} 批', { number: rounds.length - index })} · {round.task_ids.length === 1 ? t('{{count}} 张', { count: 1 }) : t('{{count}} 项任务', { count: round.task_ids.length })}
           </Button>
         })}
       </Space>}
@@ -370,7 +370,9 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
             <strong>{t('任务执行记录')}</strong>
             <p>{t('任务编号')} · {id}</p>
             {submission && <>
-              <CandidateProgress result={item} output={output} />
+              <CandidateProgress result={item} output={output} onRetry={child => {
+                setTaskIds(current => !current.includes(id) || current.includes(child) ? current : [...current, child])
+              }} />
               <PortraitChanges changes={submission.portrait_changes} />
               {submission.edit_source?.task_id && <p>{t('原图任务')} · {submission.edit_source.task_id}</p>}
               {submission.edit_source?.image_id && <p>{t('原图')} · #{submission.edit_source.image_id}</p>}
@@ -406,7 +408,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
               <Button disabled={adoption.busy} onClick={() => selectPhoto(photo.key)}>{t('取消选择')}</Button>}
           </section> : item && !['running', 'queued'].includes(item.status)
             ? <><Alert type="warning" message={item.error || t('暂无可用图片')} />
-              {item.status === 'failed' && submission?.edit_source && <Button onClick={() => {
+              {item.status === 'failed' && (item.error_code === 'generation_rejected' || item.error_code === 'provider_failed') && submission?.edit_source && <Button onClick={() => {
                 setError('')
                 setEdit({ source: submission.edit_source, initial: submission.execution_prompt })
               }}>{t('核对原图并重试局改')}</Button>}</>

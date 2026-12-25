@@ -1,4 +1,11 @@
 {
+  "仅重试这一张": "Retry this image only",
+  "沿用原参数和目标，重新生成一张，可能产生费用。": "Generate one image with the original settings and destination. Charges may apply.",
+  "提供方已拒绝": "Provider rejected the request",
+  "重试来源": "Retry of",
+  "重试任务": "Retry task",
+  "未收到重试回执，请查回原任务。": "No retry receipt received. Check the original task.",
+  "{{count}} 项任务": "{{count}} tasks",
   "未收到选角回执。保持人选不变再次保存，可核对原操作和当前选角。": "No casting receipt received. Save the same choice again to check the original action and current cast.",
   "未收到采用回执。请核对演员档案，保持内容和目标不变再次确认可找回原结果。": "No adoption receipt received. Check the actor profile. Confirm the same details and target again to recover the original result.",
   "外部执行": "Provider execution",
