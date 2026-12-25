@@ -3,16 +3,21 @@ import { Alert, Button, Input, Select, Space, Tag } from 'antd'
 import { StudioEntitiesService } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
+import { CandidateActorPicker, type AppendTarget } from './CandidateActorPicker'
 import { viewNames } from './CandidateViews'
 
 /** 候选与已有图共用确认内容和建档回执，刷新失败只重试重读。 */
-export function useActorPhotoConfirmation({ projectId, photos, onCreated, onClose }: {
+export function useActorPhotoConfirmation({ projectId, photos, onCreated, onAppended, onClose }: {
   projectId?: string
-  photos: { fileId: string; viewAngle: string }[]
+  photos: { fileId: string; viewAngle: string; taskId?: string; ordinal?: number }[]
+  onAppended?: (id: string) => void | Promise<unknown>
   onCreated: (id: string) => void | Promise<unknown>
   onClose: () => void
 }) {
   const t = useUiText()
+  const [appending, setAppending] = useState(false)
+  const [target, setTarget] = useState<AppendTarget>()
+  const pending = useRef<{ input: string; id: string } | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [name, setName] = useState('')
@@ -28,7 +33,7 @@ export function useActorPhotoConfirmation({ projectId, photos, onCreated, onClos
     if (view_angle === 'UNKNOWN') return
     const previous = first.get(view_angle)
     if (previous === undefined) first.set(view_angle, index)
-    else if (defaults[view_angle] === file_id) {
+    else if (!appending && defaults[view_angle] === file_id) {
       const original = images[previous]
       images[previous] = images[index]
       images[index] = original
@@ -39,12 +44,31 @@ export function useActorPhotoConfirmation({ projectId, photos, onCreated, onClos
   const saving = useRef(false)
 
   const confirm = async () => {
-    if (saving.current || !name.trim() || !primaryId) return
+    if (saving.current || !primaryId || (appending ? !target : !name.trim())) return
     saving.current = true
     setBusy(true)
     setError('')
     let saved = created
     try {
+      if (appending && onAppended && target) {
+        if (!created) {
+          const selected = images.map((image, i) => ({
+            ...image, task_id: photos[i].taskId!, ordinal: photos[i].ordinal!,
+          }))
+          const input = JSON.stringify([target.id, projectId, selected])
+          if (pending.current?.input !== input) pending.current = { input, id: crypto.randomUUID() }
+          await StudioEntitiesService.adoptCandidatePhotos({
+            entityId: target.id, requestBody: {
+              request_id: pending.current.id, project_id: projectId ?? null, images: selected,
+            },
+          })
+          saved = true
+          setCreated(true)
+        }
+        await onAppended(target.id)
+        onClose()
+        return
+      }
       if (!created) {
         await StudioEntitiesService.createImageSourceEntityApiV1StudioEntitiesEntityTypeImageSourcePost({
           entityType: 'actor',
@@ -60,21 +84,29 @@ export function useActorPhotoConfirmation({ projectId, photos, onCreated, onClos
       await onCreated(requestId)
       onClose()
     } catch (cause) {
-      setError((saved ? t('资源已创建，列表刷新失败；重试不会重复创建。') : '') + apiErrorMessage(cause))
+      const message = appending ? t('已补入档案，请重试刷新。') : t('资源已创建，列表刷新失败；重试不会重复创建。')
+      setError((saved ? message : '') + apiErrorMessage(cause))
     } finally {
       saving.current = false
       setBusy(false)
     }
   }
-  const action = <Button aria-label={created ? t('重试刷新') : t('确认创建演员')} type="primary" loading={busy} disabled={!name.trim() || !primaryId} onClick={confirm}>
-    {created ? t('重试刷新') : t('确认创建演员')}
-  </Button>
+  const actionLabel = created ? t('重试刷新') : appending ? t('确认补入档案') : t('确认创建演员')
+  const action = <Button aria-label={actionLabel} type="primary" loading={busy}
+    disabled={!primaryId || (appending ? !target : !name.trim())} onClick={confirm}>{actionLabel}</Button>
   const fields = primaryId && <>
     {error && <Alert type="error" message={error} />}
-    <label>{t('演员姓名')}<Input aria-label={t('演员姓名')} maxLength={255} value={name}
-      disabled={busy || created} onChange={event => setName(event.target.value)} /></label>
-    <label>{t('外貌补充信息（可选）')}<Input.TextArea aria-label={t('外貌补充信息（可选）')} rows={2}
-      maxLength={8000} value={supplement} disabled={busy || created} onChange={event => setSupplement(event.target.value)} /></label>
+    {onAppended && <Space wrap>
+      <Button disabled={busy || created || !appending} onClick={() => { setAppending(false); setTarget(undefined); setError('') }}>{t('创建新演员')}</Button>
+      <Button disabled={busy || created || appending} onClick={() => { setAppending(true); setError('') }}>{t('补入已有档案')}</Button>
+    </Space>}
+    {appending ? <CandidateActorPicker projectId={projectId} disabled={busy || created} value={target}
+      onChange={actor => { setTarget(actor); setError('') }} /> : <>
+      <label>{t('演员姓名')}<Input aria-label={t('演员姓名')} maxLength={255} value={name}
+        disabled={busy || created} onChange={event => setName(event.target.value)} /></label>
+      <label>{t('外貌补充信息（可选）')}<Input.TextArea aria-label={t('外貌补充信息（可选）')} rows={2}
+        maxLength={8000} value={supplement} disabled={busy || created} onChange={event => setSupplement(event.target.value)} /></label>
+    </>}
   </>
   const photoFields = (fileId: string) => {
     const position = images.findIndex(image => image.file_id === fileId)
@@ -87,19 +119,29 @@ export function useActorPhotoConfirmation({ projectId, photos, onCreated, onClos
       <span>{t('档案照视角')} <Select aria-label={t('档案照视角')} value={angle} className="min-w-28"
         onChange={value => { setError(''); setAngles({ ...angles, [fileId]: value }) }} disabled={disabled}
         options={Object.entries(viewNames).map(([value, label]) => ({ value, label: t(label) }))} /></span>
-      {fileId === primaryId ? <Tag>{t('主图')}</Tag> :
-        <Button disabled={disabled} onClick={() => setPrimary(fileId)}>{t('设为主图')}</Button>}
-      {index !== undefined && (images[index].file_id === fileId ? <Tag>{t('视角默认图')}</Tag> :
-        <Button disabled={disabled} onClick={() => { setError(''); setDefaults({ ...defaults, [angle]: fileId }) }}>{t('设为视角默认图')}</Button>)}
-      {photos.length === 1 && <span>{t('这张照片将作为演员主图。指定视角后，也会作为该视角的默认图。')}</span>}
+      {appending ? target && <>
+        {position === 0 && !target.photos.some(row => row.is_primary && row.file_id) && <Tag>{t('补为主图')}</Tag>}
+        {position === index && !target.photos.some(row => row.view_angle === angle && row.is_view_default && row.file_id) &&
+          <Tag>{t('补为视角默认图')}</Tag>}
+      </> : <>
+        {fileId === primaryId ? <Tag>{t('主图')}</Tag> :
+          <Button disabled={disabled} onClick={() => setPrimary(fileId)}>{t('设为主图')}</Button>}
+        {index !== undefined && (images[index].file_id === fileId ? <Tag>{t('视角默认图')}</Tag> :
+          <Button disabled={disabled} onClick={() => { setError(''); setDefaults({ ...defaults, [angle]: fileId }) }}>{t('设为视角默认图')}</Button>)}
+        {photos.length === 1 && <span>{t('这张照片将作为演员主图。指定视角后，也会作为该视角的默认图。')}</span>}
+      </>}
     </Space>
   }
   const clearSelection = (fileId?: string) => {
     setError('')
+    if (!fileId || photos.length <= 1) {
+      setAppending(false)
+      setTarget(undefined)
+    }
     if (!fileId || primary === fileId) setPrimary('')
     setAngles(Object.fromEntries(Object.entries(angles).filter(([id]) => fileId && id !== fileId)))
     setDefaults(Object.fromEntries(Object.entries(defaults).filter(([, id]) => fileId && id !== fileId)))
   }
-  const dirty = !created && (!!name || !!supplement || !!primary || Object.keys(angles).length > 0 || photos.length > 1)
-  return { action, fields, photoFields, busy, created, dirty, clearSelection }
+  const dirty = !created && (!!target || !!name || !!supplement || !!primary || Object.keys(angles).length > 0 || photos.length > 1)
+  return { appending, action, fields, photoFields, busy, created, dirty, clearSelection }
 }

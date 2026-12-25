@@ -20,12 +20,13 @@ import { ResourceEditorFrame } from './ResourceEditorFrame'
 type Step = 'edit' | 'select' | 'confirm'
 
 /** 关闭抽屉只停止查看，已受理的候选由统一任务继续执行。 */
-export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, character, onClose, onCreated }: {
+export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, character, onClose, onCreated, onAppended }: {
   projectId?: string
   initialTaskId?: string
   actor?: TrialActor
   character?: CandidateCharacter
   onClose: () => void
+  onAppended?: (id: string) => void | Promise<unknown>
   onCreated: (id: string) => void | Promise<unknown>
 }) {
   const id = useId()
@@ -171,7 +172,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
   const complete = chosen.length === selected.length
   const adoption = useActorPhotoConfirmation({
     projectId, photos: complete ? chosen : [],
-    onCreated, onClose,
+    onCreated, onClose, onAppended: onAppended ?? onCreated,
   })
   const selectPhoto = (key: string) => {
     const cancel = selected.includes(key)
@@ -274,7 +275,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
       {step === 'select' && <CandidateComparison photos={photos} pair={pair} onChange={setPair}
         selected={selected} onSelect={selectPhoto} />}
       {confirming && adoption.fields}
-      {selected.length > 1 && !editing && <p>{t('已选 {{count}} 张照片，共同创建一位演员。', { count: selected.length })}</p>}
+      {selected.length > 1 && !editing && !adoption.appending && <p>{t('已选 {{count}} 张照片，共同创建一位演员。', { count: selected.length })}</p>}
       {!editing && shownTasks.map(id => {
         const item = results[id]
         const output = item?.outputs?.[0]

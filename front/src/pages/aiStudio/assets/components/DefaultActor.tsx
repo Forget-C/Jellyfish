@@ -161,7 +161,7 @@ export function DefaultActor({ characterStyle, characterDescription, onManage, o
     {creating && <AppearanceCandidateDrawer projectId={projectId}
       character={{ id: characterId, name: characterName, description: characterDescription ?? '',
         style: characterStyle, actor: current?.id === actorId && !current?.failed ? current : undefined }}
-      onCreated={() => setCreated(true)} onClose={() => setCreating(false)} />}
+      onAppended={() => setCreating(false)} onCreated={() => setCreated(true)} onClose={() => setCreating(false)} />}
     {created && <Alert type="info" message={t('演员已创建，请在选角时另行选择。')} />}
     <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}

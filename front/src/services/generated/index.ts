@@ -12,6 +12,7 @@ export type { AcceptanceRequirement } from './models/AcceptanceRequirement';
 export type { AcceptanceRequirementEdit } from './models/AcceptanceRequirementEdit';
 export type { ActorCreate } from './models/ActorCreate';
 export type { ActorImageParametersRead } from './models/ActorImageParametersRead';
+export type { ActorImageRead } from './models/ActorImageRead';
 export type { ActorPhotoRemoval } from './models/ActorPhotoRemoval';
 export type { ActorUpdate } from './models/ActorUpdate';
 export type { AddCanvasCardTarget } from './models/AddCanvasCardTarget';
@@ -100,6 +101,7 @@ export type { ApiResponse_ImageContentCard_ } from './models/ApiResponse_ImageCo
 export type { ApiResponse_ImageGenerationOptionsRead_ } from './models/ApiResponse_ImageGenerationOptionsRead_';
 export type { ApiResponse_LabChatSnapshot_ } from './models/ApiResponse_LabChatSnapshot_';
 export type { ApiResponse_LabModels_ } from './models/ApiResponse_LabModels_';
+export type { ApiResponse_list_ActorImageRead__ } from './models/ApiResponse_list_ActorImageRead__';
 export type { ApiResponse_list_BorrowedLookRead__ } from './models/ApiResponse_list_BorrowedLookRead__';
 export type { ApiResponse_list_CandidateRound__ } from './models/ApiResponse_list_CandidateRound__';
 export type { ApiResponse_list_CanvasBatchEntry__ } from './models/ApiResponse_list_CanvasBatchEntry__';
@@ -233,10 +235,12 @@ export type { Body_update_project_with_cover_upload_api_v1_studio_projects__proj
 export type { Body_upload_file_api_api_v1_studio_files_upload_post } from './models/Body_upload_file_api_api_v1_studio_files_upload_post';
 export type { BorrowedLookRead } from './models/BorrowedLookRead';
 export type { BorrowLookImage } from './models/BorrowLookImage';
+export type { CandidateAdoption } from './models/CandidateAdoption';
 export type { CandidateBatch } from './models/CandidateBatch';
 export type { CandidateBatchRead } from './models/CandidateBatchRead';
 export type { CandidateEdit } from './models/CandidateEdit';
 export type { CandidatePage } from './models/CandidatePage';
+export type { CandidatePhoto } from './models/CandidatePhoto';
 export type { CandidateQuery } from './models/CandidateQuery';
 export type { CandidateReference } from './models/CandidateReference';
 export type { CandidateResults } from './models/CandidateResults';

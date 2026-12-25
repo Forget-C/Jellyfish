@@ -1,4 +1,12 @@
 {
+  "搜索演员": "Search actors",
+  "创建新演员": "Create a new actor",
+  "没有可选演员": "No actors available",
+  "补入已有档案": "Add to an existing profile",
+  "已补入档案，请重试刷新。": "Photos added. Please refresh again.",
+  "补为主图": "Fill missing primary photo",
+  "补为视角默认图": "Fill missing default for this view",
+  "补入演员「{{name}}」，仅补空缺，保留已有主图和视角默认图。": "Add to {{name}}. Existing primary and default photos will be kept.",
   "外貌": "Appearance",
   "角色要求": "Role requirements",
   "造型": "Look",

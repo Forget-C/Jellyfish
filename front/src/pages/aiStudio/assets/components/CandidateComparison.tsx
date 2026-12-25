@@ -16,7 +16,7 @@ export function candidatePhoto(item: TaskResultRead | undefined, rounds: Candida
   const view = item.metadata?.appearance_candidate?.view
   return {
     key: [item.task_id, output.ordinal, output.file_id].join(':'),
-    taskId: item.task_id, fileId: output.file_id,
+    taskId: item.task_id, ordinal: output.ordinal, fileId: output.file_id,
     batch: index < 0 ? undefined : rounds.length - index,
     position: view?.position ?? 1,
     viewAngle: Object.keys(viewNames).includes(view?.angle) ? String(view.angle) : 'UNKNOWN',

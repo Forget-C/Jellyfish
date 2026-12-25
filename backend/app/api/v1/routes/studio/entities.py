@@ -15,11 +15,11 @@ from app.schemas.studio.entity_existence import (
     EntityNameExistenceCheckRequest,
     EntityNameExistenceCheckResponse,
 )
-from app.schemas.studio.cast_images import ActorPhotoRemoval
+from app.schemas.studio.cast_images import ActorImageRead, ActorPhotoRemoval
 from app.schemas.studio.cast import ActorCreate, ActorUpdate, CastRemoval, CharacterCreate, CharacterUpdate
 from app.schemas.studio.profile_images import ProfileImageChoice, ReviewedProfileImage
 from app.schemas.studio.assets import CharacterImageRead
-from app.schemas.studio.image_sources import ImageSourceRequest
+from app.schemas.studio.image_sources import CandidateAdoption, ImageSourceRequest
 from app.schemas.studio.assets import SceneCreate, SceneUpdate, PropCreate, PropUpdate, CostumeCreate, CostumeUpdate
 from app.schemas.task import TaskCreatedRead
 from app.services.one_shot_agents import AssetAnalysisRequest
@@ -96,6 +96,16 @@ async def create_image_source_entity(
 ):
     from app.services.studio.image_sources import create_image_source
     return created_response(await create_image_source(db, entity_type=entity_type, request=body))
+
+
+@router.post("/actor/{entity_id}/candidate-photos", operation_id="adopt_candidate_photos",
+             status_code=status.HTTP_201_CREATED)
+async def adopt_candidate_photos(
+    entity_id: str, body: CandidateAdoption, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[ActorImageRead]]:
+    """将同范围候选整组补入指定演员，仅补空缺选择。同一请求重放只读原成员。"""
+    from app.services.studio import candidate_adoption
+    return created_response(await candidate_adoption.adopt_candidate_photos(db, entity_id, body))
 
 
 class LibraryCopyRequest(BaseModel):
