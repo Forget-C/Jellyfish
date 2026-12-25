@@ -50,7 +50,7 @@ export type Resource = AssetFacts & { tags?: string[]; default_actor_id?: string
 type Props = {
   drawer?: boolean; inline?: boolean; fullDetails?: boolean; renderToolbar?: (children: ReactNode) => ReactNode
   open: boolean; kind: ResourceKind; projectId?: string; assetId?: string; initialPage?: 'editor' | 'publish'
-  seed?: { name?: string; description?: string; visual_style?: '现实' | '动漫'; style?: string }
+  seed?: { actorId?: string; name?: string; description?: string; visual_style?: '现实' | '动漫'; style?: string }
   onClose: () => void; onSaved?: (resource: Resource) => void | Promise<void>
   onMainImageSaved?: () => void
   objectKind?: 'character' | 'scene' | 'prop'
@@ -73,6 +73,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const initialOptions = useRef({ seed, defaultVisualStyle, getDefaultStyle })
   initialOptions.current = { seed, defaultVisualStyle, getDefaultStyle }
   const serverTasks = useTaskUiStore(state => state.serverItems)
+  const [creatingRole, setCreatingRole] = useState(false)
   const [draftActor, setDraftActor] = useState<string | null>(null)
   const [resource, setResource] = useState<Resource>()
   const [openingDetails, setOpeningDetails] = useState(false)
@@ -219,7 +220,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     return () => { active = false }
   }, [fullDetail, open, projectId, kind, assetId, modelRetry])
   const serialized = JSON.stringify(payload)
-  const dirty = !resource && !!draftActor || openingDetails && !resource?.details_editable || !!baseline && serialized !== baseline
+  const creatingWithActor = kind === 'character' && !resource && !!draftActor
+  const dirty = creatingWithActor || openingDetails && !resource?.details_editable || !!baseline && serialized !== baseline
 
   useEffect(() => {
     if (!open) return
@@ -228,7 +230,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     const { seed, defaultVisualStyle, getDefaultStyle } = initialOptions.current
     setBusy(true); lock.current = true; setLoadFailed(false); setFollowupPending(false)
     draftId.current = crypto.randomUUID()
-    setDraftActor(null)
+    setCreatingRole(false)
+    setDraftActor(kind === 'character' && !assetId ? seed?.actorId ?? null : null)
     normalGenerationConfig.current = {}
     setGenerationLook(undefined)
     setBatchActor(null)
@@ -335,6 +338,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const draftHost = useWorkspaceDraftStatus()
   useWorkspaceDraft({ name: `${labels[kind]}档案`, dirty: (open && dirty),
     busy: open && (busy || generating || analysisBusy), save,
+    saveBlockedReason: creatingWithActor ? uiText("请返回角色设定确认创建并选用，或解除待选演员。") : undefined,
     discard: () => {
       if (!baseline) return
       setDraftActor(null)
@@ -851,7 +855,10 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={open} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}</>}
       escapeToParent={page !== 'editor' && (!fullDetail || page === 'publish')}
       backLabel={fullDetail && page !== 'publish' || page === 'editor' ? uiText("返回") : uiText("返回对象")} onClose={fullDetail && page !== 'publish' ? () => { if (busy || generating || analysisBusy || dirty) setCloseRequested(true); else void closeEditor() } : close} actionsRef={setReferenceToolbar}
-      actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{uiText("保存设定")}</Button>)}{resource?.project_id && (resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button> : <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => { setPublishName(resource.name); setPage('publish') }}>{uiText("进入资产库")}</Button>)}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
+      actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
+        {kind === 'actor' && resource?.project_id && <Button disabled={selectionDisabled}
+          onClick={() => setCreatingRole(true)}>{uiText("用此演员新建制作角色")}</Button>}
+        {resource?.project_id && (resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button> : <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => { setPublishName(resource.name); setPage('publish') }}>{uiText("进入资产库")}</Button>)}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
         <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || !images.some(image => image.file_id)} onClick={() => void publish()}>{uiText("确认入库")}</Button>
       </> : (page === 'adopt' ? <>
         {!isDrawer && <Button onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
@@ -928,7 +935,11 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         if (page === 'publish') { setProfileAdded(true); setError('') }
         await reloadImages(assetId)
       }} />}
+    {open && creatingRole && kind === 'actor' && resource?.project_id && <ResourceEditorDrawer
+      key={resource.id} open kind="character" projectId={resource.project_id}
+      seed={{ name: resource.name, actorId: resource.id }} onClose={() => setCreatingRole(false)} />}
     {open && <AssetDetailLeaveGuard navigationManaged={draftHost.managed} dirty={dirty || lookState.dirty} busy={busy || generating || lookState.busy} detecting={analysisBusy} canCancelDetection={analysisBusy && !analysisCancelling} cancellingDetection={analysisCancelling} partialSave={false}
+      saveAction={creatingWithActor ? uiText("创建并选用后离开") : undefined}
       closeRequested={closeRequested} onContinue={() => setCloseRequested(false)} onClose={closeEditor} save={saveBeforeLeaving} cancelDetection={() => analysisCancel.current()} />}
   </>
 }
