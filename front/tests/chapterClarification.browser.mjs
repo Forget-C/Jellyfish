@@ -414,7 +414,10 @@ for (const variant of verifySource ? ['连续'] : basis ? ['漏判断'] : layout
       await checkSavedLayouts(device, url, text, summary, ending)
       assert.deepEqual(await read(path), current)
     }
-    if (verifySource) assert.equal((await read(lookup)).action, '听清')
+    if (verifySource) {
+      assert.equal((await read(lookup.replace('event=6', 'event=5'))).action, '听清')
+      assert.equal((await read(lookup)).action, '不相信')
+    }
     if (continuous) await restoreHistory({ fresh, read, path, controls, first, current, receipt, check, lookup })
     if (verifySource) assert.equal((await read(lookup)).action, '没有听见')
     assert.equal((await read(controls)).analysis_calls.length, calls.length)
@@ -439,7 +442,7 @@ async function restoreHistory({ fresh, read, path, controls, first, current, rec
     const prior = fresh.getByRole('textbox', { name: '记录 · 章节原文' })
     assert.equal(await prior.inputValue(), raw)
     assert.equal(await prior.isEditable(), false)
-    if (verifySource) assert.equal((await read(lookup)).action, '听清')
+    if (verifySource) assert.equal((await read(lookup)).action, '不相信')
   }
   const permission = read_only => read(controls, { subject: ['default', 'admin'], read_only })
   await compare()
@@ -461,7 +464,7 @@ async function restoreHistory({ fresh, read, path, controls, first, current, rec
     await fresh.getByText(first.summary, { exact: true }).first().waitFor()
     assert.deepEqual(await read(path), current)
     assert.deepEqual(await history(), records)
-    if (verifySource) assert.equal((await read(lookup)).action, '听清')
+    if (verifySource) assert.equal((await read(lookup)).action, '不相信')
     if (!save) {
       await check?.(current, '仍不相信')
       await button('放弃草稿').click()
