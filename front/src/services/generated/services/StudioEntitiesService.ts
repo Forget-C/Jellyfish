@@ -86,7 +86,7 @@ export class StudioEntitiesService {
     }
     /**
      * Set Character Default Actor
-     * 指定或解除本项目演员，不修改角色设定、照片或来源。
+     * 指定或解除本项目演员，不修改角色设定、照片或来源。携带 request_id 重试只确认原操作，当前人选以角色详情为准。
      * @returns ApiResponse_NoneType_ Successful Response
      * @throws ApiError
      */
@@ -494,7 +494,7 @@ export class StudioEntitiesService {
     }
     /**
      * 统一创建实体图片
-     * 追加演员档案照仅补空缺主图和视角默认图，传入选择标记不覆盖已有选择。
+     * 追加演员档案照仅补空缺主图和视角默认图，传入选择标记不覆盖已有选择。演员可传 request_id（UUID），原样重试只读原成员。
      * @returns ApiResponse_dict_str__Any__ Successful Response
      * @throws ApiError
      */
@@ -517,7 +517,7 @@ export class StudioEntitiesService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
-                409: `角色档案照已停写`,
+                409: `角色档案照已停写、提交内容已改变或原成员已移除`,
                 422: `Validation Error`,
             },
         });

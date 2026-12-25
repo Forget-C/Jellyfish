@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 
 from fastapi import HTTPException
+from app.services.studio.person_receipts import claim_person_request
 from sqlalchemy import select
 
 from app.models.studio import FileItem, FileUsage
@@ -69,6 +70,10 @@ async def create_image_source(db, *, entity_type, request):
     elif request.primary_file_id and sum(image.file_id == request.primary_file_id for image in request.images) != 1:
         raise HTTPException(422, "请选择一张已上传的档案照作为主图")
     fingerprint = sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    if entity_type == "actor":
+        _, replay = await claim_person_request(db, f"actor:{request.id}", "image-source", payload)
+        if replay:
+            return await get_entity(db, entity_type=entity_type, entity_id=request.id)
     previous = await read_retry(db, spec, entity_type, request.id, fingerprint)
     if previous is not None:
         return previous

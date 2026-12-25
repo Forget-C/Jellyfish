@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from uuid import UUID
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, status
@@ -57,6 +58,7 @@ async def add_profile_image(
 class DefaultActorRequest(BaseModel):
     """明确传 null 解除选角，省略字段不生效。"""
 
+    request_id: UUID | None = Field(None, description="同一次提交重试时沿用，改动内容请重新分配")
     actor_id: str | None = Field(..., min_length=1, max_length=64)
     expected_actor_id: str | None = Field(..., min_length=1, max_length=64, description="编辑前的选角，null 表示未选角")
 
@@ -65,7 +67,7 @@ class DefaultActorRequest(BaseModel):
 async def set_character_default_actor(
     entity_id: str, body: DefaultActorRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
-    """指定或解除本项目演员，不修改角色设定、照片或来源。"""
+    """指定或解除本项目演员，不修改角色设定、照片或来源。携带 request_id 重试只确认原操作，当前人选以角色详情为准。"""
     from app.services.studio.entity_crud import set_default_actor
     await set_default_actor(db, entity_id, **body.model_dump(exclude_unset=True))
     return empty_response()
@@ -278,8 +280,8 @@ async def list_entity_images(
     response_model=ApiResponse[dict[str, Any]],
     status_code=status.HTTP_201_CREATED,
     summary="统一创建实体图片",
-    description="追加演员档案照仅补空缺主图和视角默认图，传入选择标记不覆盖已有选择。",
-    responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写"}},
+    description="追加演员档案照仅补空缺主图和视角默认图，传入选择标记不覆盖已有选择。演员可传 request_id（UUID），原样重试只读原成员。",
+    responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写、提交内容已改变或原成员已移除"}},
 )
 async def create_entity_image(
     entity_type: str,

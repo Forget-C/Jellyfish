@@ -6,6 +6,7 @@ from typing import Any
 
 from anyio import to_thread
 from fastapi import HTTPException
+from app.services.studio.person_receipts import claim_person_request
 
 from app.core.contracts.storage import StorageFailure
 from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
@@ -103,6 +104,15 @@ async def create_entity_image(
         raise HTTPException(422, "角度未定的档案照不能设为视角默认图")
     if parsed.get("file_id") is not None:
         parsed["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, parsed["file_id"])
+    request_id = parsed.pop("request_id", None)
+    receipt = None
+    if entity_type_norm == "actor" and request_id:
+        receipt, replay = await claim_person_request(db, str(request_id), "portrait", entity_id, parsed)
+        if replay:
+            member = await db.get(spec.image_model, receipt.member_id)
+            if member is None or member.actor_id != entity_id or member.file_id != parsed["file_id"]:
+                raise HTTPException(409, "原档案照已移除或变更，请重新核对")
+            return spec.image_read_model.model_validate(member).model_dump()
     if entity_type_norm == "actor":
         # 追加只补空缺，改选须单独提交预览时看到的原选择。
         parsed.update(is_primary=False, is_view_default=False)
@@ -110,6 +120,8 @@ async def create_entity_image(
     db.add(obj)
     await db.flush()
     await db.refresh(obj)
+    if receipt is not None:
+        receipt.member_id = obj.id
 
     await maintain_primary_image(db, spec, entity_id, obj)
     await maintain_view_defaults(db, spec, entity_id, obj)
