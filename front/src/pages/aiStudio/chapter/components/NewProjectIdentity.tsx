@@ -1,7 +1,8 @@
 import { Alert, Button, Checkbox, Modal, Space } from 'antd'
 import { useState } from 'react'
-import { StudioChaptersService, type DependentProposal, type IdentityProposal } from '../../../../services/generated'
+import { StudioChaptersService, type DependentProposal, type UpdateReceipt, type IdentityProposal } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import { publishUpdates } from './chapterProjectUpdates'
 import catalog from '../../storyFields.json'
 
 /** 新建始终从已保存身份开始，不接收编辑器中的临时值。 */
@@ -16,12 +17,16 @@ export function NewProjectIdentity({ chapterId, projectId, disabled, refresh }: 
   const [removed, setRemoved] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
-  const [created, setCreated] = useState<string>()
+  const [independent, separate] = useState<string[]>([])
+  const [receipt, setReceipt] = useState<UpdateReceipt>()
+  const [pending, setPending] = useState('')
+  const [labels, setLabels] = useState<string[]>([])
   const picked = rows?.filter(row => selected[row.token]) ?? []
   const open = async () => {
     setBusy(true)
     setError(false)
-    setCreated(undefined)
+    setReceipt(undefined)
+    separate([])
     setRemoved('')
     select({})
     choose([])
@@ -43,31 +48,63 @@ export function NewProjectIdentity({ chapterId, projectId, disabled, refresh }: 
       setRemoved('')
     } else {
       delete next[row.token]
+      separate(independent.filter(token => token !== row.token))
       choose(dependent.filter(token => !options.some(item => item.token === token && item.requires.includes(row.owner))))
       setRemoved(row.name)
     }
     select(next)
   }
-  const submit = async () => {
-    if (!picked.length || busy || disabled || created) return
+  const confirm = async (result: UpdateReceipt) => {
+    setPending('')
+    setReceipt(result)
+    setError(false)
+    if (result.results.some(row => row.applied)) await refresh()
+  }
+  const verify = async () => {
     setBusy(true)
     try {
-      const identities = picked.map(({ token }) => ({ token, selected: selected[token] }))
-      const { data } = await StudioChaptersService.createIdentityGroup({
-        chapterId, projectId, requestBody: { identities, dependent },
-      })
-      setCreated(picked.map(row => row.name + ' · ' + data?.[row.owner]).join('、'))
-      await refresh()
+      const { data } = await StudioChaptersService.chapterUpdateReceipt({ chapterId, projectId, requestId: pending })
+      if (data) await confirm(data)
     } catch { setError(true) }
     finally { setBusy(false) }
   }
+  const submit = async () => {
+    if (!picked.length || busy || disabled || receipt || pending) return
+    setBusy(true)
+    const requestId = crypto.randomUUID()
+    setPending(requestId)
+    try {
+      const single = picked.filter(row => independent.includes(row.token))
+      const joined = picked.filter(row => !independent.includes(row.token))
+      const parts = single.map(row => [row])
+      if (joined.length) parts.push(joined)
+      const groups = parts.map(part => ({
+        identities: part.map(({ token }) => ({ token, selected: selected[token] })),
+        dependent: part === joined ? dependent : [],
+      }))
+      setLabels(parts.map(part => part.map(row => row.name).join('、')))
+      await confirm(await publishUpdates(chapterId, projectId, { request_id: requestId, groups }))
+    } catch { setError(true) }
+    finally { setBusy(false) }
+  }
+  const complete = receipt?.results.every(result => result.applied)
   return <>
-    <Button loading={busy} disabled={disabled} onClick={() => void open()}>{t('新建项目身份')}</Button>
+    <Button loading={busy} disabled={disabled} onClick={() => { if (pending) { setRows([]); void verify() } else void open() }}>{t('新建项目身份')}</Button>
     <Modal title={t('新建项目身份')} open={!!rows} onCancel={() => !busy && setRows(undefined)}
       okText={t('确认新建并关联')} onOk={() => void submit()} confirmLoading={busy}
-      okButtonProps={{ disabled: !picked.length || picked.length > 10 || disabled || error || !!created }}>
+      okButtonProps={{ disabled: !picked.length || picked.length > 10 || disabled || error || !!receipt || !!pending }}>
       {error && <Alert type="error" message={t('未能确认结果，请重新核对当前建议与权限')} />}
-      {created ? <Alert type="success" message={t('已新建并关联') + ' · ' + created} /> : rows?.length ? <>
+      {pending && !busy && <Button onClick={() => void verify()}>{t('核实原请求')} · {pending}</Button>}
+      {receipt ? <>
+        <p>{t('正式章史')} #{receipt.history_id} · {t('当前章史')} #{receipt.current_history_id}</p>
+        {complete && <Alert type="success" message={t('已新建并关联')} />}
+        {receipt.results.map((row, index) => <p key={index}>
+          {labels[index]} · {row.applied ? t('已生效') : t('未生效') + ' · ' + t(row.reason ?? '')}
+          {Object.entries(row.created ?? {}).map(([owner, target]) => <span key={owner}> · {target}
+            {receipt.current_matches[owner] !== target && t('（当前关联已变化）')}</span>)}
+        </p>)}
+        {!complete && <Button onClick={() => void open()}>{t('重新核对未生效项')}</Button>}
+      </> : rows?.length ? <>
         <p>{t('只使用正式章稿，每组最多十个身份，姓名和主类型随身份建立，其他内容请逐项选择。同名也会另建。')}</p>
         {removed && <Alert type="info" message={removed + t('已取消，依赖该身份的称谓、属性、角色和关系一并移出')} />}
         <Space direction="vertical">
@@ -75,6 +112,11 @@ export function NewProjectIdentity({ chapterId, projectId, disabled, refresh }: 
             <Checkbox disabled={busy} checked={!!selected[row.token]} onChange={event => toggle(row, event.target.checked)}>
               {t('新建身份')} · {row.name} · {t(catalog.kinds[row.kind as keyof typeof catalog.kinds] ?? '待定')} {row.category} · #{row.start + 1}「{row.excerpt}」
             </Checkbox>
+            {selected[row.token] && <Checkbox checked={independent.includes(row.token)}
+              disabled={busy || options.some(item => dependent.includes(item.token) && item.requires.includes(row.owner))}
+              onChange={event => separate(event.target.checked ? [...independent, row.token] : independent.filter(token => token !== row.token))}>
+              {t('独立提交')} · {row.name}
+            </Checkbox>}
             {selected[row.token] && <Checkbox.Group<number> value={selected[row.token]} disabled={busy}
               onChange={values => select({ ...selected, [row.token]: values })}>
               <Space direction="vertical">
@@ -90,7 +132,7 @@ export function NewProjectIdentity({ chapterId, projectId, disabled, refresh }: 
           <Checkbox.Group<string> disabled={busy} value={dependent} onChange={choose}>
             <Space direction="vertical">
               {options.map(item => <Checkbox key={item.token} value={item.token}
-                disabled={busy || item.requires.some(key => !picked.some(row => row.owner === key))}>
+                disabled={busy || item.requires.some(key => !picked.some(row => row.owner === key && !independent.includes(row.token)))}>
                 {t(item.action === '采用关系' ? '关系' : '故事角色')} · {item.label} · {Object.values(item.conditions).join('、')} · #{item.start + 1}「{item.excerpt}」
               </Checkbox>)}
             </Space>

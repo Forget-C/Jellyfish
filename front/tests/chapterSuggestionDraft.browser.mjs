@@ -158,6 +158,7 @@ try {
     await send(submit, { token: (await send(inbox))[0].token, action: '暂缓', reason: '另一入口重新暂缓' })
     await button('保存并更新项目').click()
     await page.getByText('章节已保存，部分项目更新需重新核对').waitFor()
+    await page.getByText(/林工 · 未生效.*重新核对/).waitFor()
     const savedHistory = await send(path + '/history')
     assert.equal((await send(path)).title, '交接晚班')
     assert.deepEqual(await send(people), initial)

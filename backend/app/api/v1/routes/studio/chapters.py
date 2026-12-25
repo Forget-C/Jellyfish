@@ -21,7 +21,7 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
-from app.services.chapters import analysis_batches
+from app.services.chapters import analysis_batches, project_updates
 from app.services.chapters import fact_use, project_impacts, history, identity_group, identity_outline, new_project_identity, project_differences, storyboard_duplicates, storyboard_undo
 from app.services.common import (
     entity_not_found,
@@ -225,6 +225,35 @@ async def create_identity_group(
     if chapter.project_id != project_id or not await allows_story(db, project_id, "read") or not await allows_story(db, project_id, "update"):
         raise HTTPException(403, "无权处理此建议")
     return success_response(await identity_group.create(db, chapter, choice))
+
+
+async def _update_scope(db, chapter_id, project_id, *, write=False):
+    await require_project(db, project_id, "read", lock=True)
+    chapter = await require_chapter(db, chapter_id, "update" if write else "read", lock=True)
+    if (chapter.project_id != project_id or not await allows_story(db, project_id, "read")
+            or (write and not await allows_story(db, project_id, "update"))):
+        raise HTTPException(403, "无权核对项目更新")
+    return chapter
+
+
+@router.post("/{chapter_id}/project-updates", operation_id="publish_chapter_updates")
+async def publish_chapter_updates(
+    chapter_id: str, project_id: str, body: project_updates.ProjectUpdates,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[project_updates.UpdateReceipt]:
+    """按请求识别原提交，分别确认独立项与依赖组。"""
+    chapter = await _update_scope(db, chapter_id, project_id, write=True)
+    return success_response(await project_updates.receipt(db, chapter, body.request_id, body))
+
+
+@router.get("/{chapter_id}/project-updates/{request_id}", operation_id="chapter_update_receipt")
+async def chapter_update_receipt(
+    chapter_id: str, project_id: str, request_id: UUID,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[project_updates.UpdateReceipt]:
+    """核实原提交及当前章史，不再次执行更新。"""
+    chapter = await _update_scope(db, chapter_id, project_id)
+    return success_response(await project_updates.receipt(db, chapter, request_id))
 
 
 @router.get("/{chapter_id}/project-differences", operation_id="chapter_project_differences")
