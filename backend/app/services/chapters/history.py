@@ -652,7 +652,7 @@ async def _adopt_script(db, chapter, script):
             raise HTTPException(409, '剧本候选或正式依据已变化，请重新核对')
         require_task_initiator(db, task)
         if task.result.get('script_waits'):
-            raise HTTPException(409, '请先核对剧本候选中标出的原稿格式或指代，再正式采用')
+            raise HTTPException(409, '请先核对剧本候选中标出的原稿格式、场界或指代，再正式采用')
     return dict(script, origin='converted', source_text=source)
 
 

@@ -1,4 +1,9 @@
 {
+  "地点起点已按本句唯一原文修正": "Location offset corrected using the only matching text in this sentence",
+  "核对场界原文": "Check the source at this boundary",
+  "只补入此段，不重新分析或正式采用": "Resume only this section without reanalysis or adoption",
+  "留在本场并续做": "Resume in the same scene",
+  "另起一场并续做": "Resume in a new scene",
   "转换未完成。仅展示可独立使用的内容，核对后由你决定是否重新生成。": "Conversion is incomplete. Only independent content is shown. Review the outstanding questions before choosing whether to regenerate.",
   "场界与后续叙事层次待核对": "Check scene boundaries and the subsequent narrative layer",
   "参与者未定，暂停此项": "Item paused until the participant is clear",

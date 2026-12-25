@@ -1,5 +1,7 @@
 """从已分场原稿取字。场内引用只由有效的逐处指代建立。"""
+from copy import deepcopy
 from dataclasses import replace
+from itertools import groupby
 from uuid import uuid4
 
 from app.schemas.structured_script import SCRIPT_CONTEXT, ScriptDraft
@@ -35,12 +37,26 @@ def _participants(inputs, start, end):
         yield ref, bool(usable)
 
 
+def _end_of_layer(rows, index, end):
+    """仅明示独立情境或回到现实的场头解除等待，普通换场仍可能延续同一层次。"""
+    for i in range(index + 1, len(rows)):
+        row = rows[i]
+        if row.kind == 'scene' and (heading := row.fields.get('heading')):
+            label = heading.evidence.quote.split()[0].rstrip('：:，,。')
+            if label in ('回到现实', '返回现实', '现实', '独立情境'):
+                return rows[i - 1].line.span[1]
+    return end
+
+
 def _available_rows(inputs, rows, start, end):
     """场内疑问按行暂停。场头本身未定时，不假设后续仍在同一叙事层。"""
     checks = list(_participants(inputs, start, end))
     ready, waits = [], []
-    for row in rows:
+    paused_until = start
+    for index, row in enumerate(rows):
         left, right = row.line.span
+        if left < paused_until:
+            continue
         # 照录原话不需要推定话中所指，只有说话人的不确定性会改变这条对白。
         first, last = row.fields['speaker'].span if row.kind == 'dialogue' and 'speaker' in row.fields else (left, right)
         blockers = [ref for ref, usable in checks if not usable and ref['start'] < last and ref['end'] > first]
@@ -48,11 +64,10 @@ def _available_rows(inputs, rows, start, end):
             ready.append(row)
             continue
         structural = row.kind == 'scene'
+        paused_until = _end_of_layer(rows, index, end) if structural else right
         for ref in blockers:
-            waits.append(dict(start=left, end=end if structural else right, structural=structural,
-                              reference=ref, excerpt=inputs.raw_text[left:end if structural else right]))
-        if structural:
-            break
+            waits.append(dict(start=left, end=paused_until, structural=structural,
+                              reference=ref, excerpt=inputs.raw_text[left:paused_until]))
     if waits:
         # 若场内全部内容等待，不能为该场交付一个空壳。
         populated = {row.scene_id for row in ready if row.kind != 'scene'}
@@ -91,6 +106,8 @@ def _content(row, refs, members):
 
 def convert_script(inputs, llm):
     """按获准范围转换完整场次，拒绝把未识别行当作已转换。"""
+    if inputs.script_resume:
+        return _resume(**deepcopy(inputs.script_resume))
     start, end = inputs.authorized[0]
     text = inputs.raw_text
     for row in inputs.classifications:
@@ -104,11 +121,17 @@ def convert_script(inputs, llm):
     if any(row.issue == 'unrecognized' for row in rows):
         rows = novel_rows(llm, inputs, rows)
     rows, format_waits = shot_content(rows)
+    repairs = [dict(field=key, original=value.original_span[0], corrected=value.span[0], excerpt=value.evidence.quote)
+               for row in rows for key, value in row.fields.items()
+               if key == 'location' and value.original_span and value.original_span[0] != value.span[0]]
     rows, refs, waits = _available_rows(inputs, rows, start, end)
+    rows, boundary_waits = _pending_boundaries(inputs, rows, refs)
+    waits.extend(boundary_waits)
     waits.extend(format_waits)
     if waits and not rows:
-        return None, waits
-    return _candidate(inputs, rows, refs, start, end), waits
+        return None, waits, repairs
+    refs = [ref for ref in refs if not any(w['start'] <= ref['start'] < w['end'] for w in boundary_waits)]
+    return _candidate(inputs, rows, refs, start, end), waits, repairs
 
 
 def _candidate(inputs, rows, refs, start, end):
@@ -163,3 +186,50 @@ def _candidate(inputs, rows, refs, start, end):
              or note['start'] < end and note['end'] > start]
     return ScriptDraft(scenes=scenes, conversion=dict(task_id='', basis_version=inputs.script_basis,
                        start=start, end=end, explanations=notes, references=refs, links=links)).model_dump()
+
+
+def _pending_boundaries(inputs, rows, refs):
+    """争议从本项暂停到本场末尾，明确的下一场不受影响。保留逐字核验后的片段供人工选择。"""
+    ready, waits = [], []
+    for _, group in groupby(rows, key=lambda r: r.scene_id):
+        scene = list(group)
+        index = next((i for i, r in enumerate(scene) if r.boundary_question), None)
+        if index is None:
+            ready.extend(scene)
+            continue
+        tail = scene[index:]
+        start, end = tail[0].line.span[0], tail[-1].line.span[1]
+        issue = dict(start=start, end=end, excerpt=inputs.raw_text[start:end], structural=True,
+                     boundary_question=tail[0].boundary_question)
+        waits.append(issue)
+        if not any(r.kind not in ('scene', 'note') for r in scene[:index]):
+            issue.update(start=scene[0].line.span[0], excerpt=inputs.raw_text[scene[0].line.span[0]:end])
+            continue
+        ready.extend(scene[:index])
+        issue['after'] = len({row.scene_id for row in ready}) - 1
+        if not any(r.boundary_question for r in tail[1:]) and any(r.kind != 'note' for r in tail):
+            local = [ref for ref in refs if start <= ref['start'] < end]
+            issue['segment'] = _candidate(inputs, tail, local, start, end)
+    return ready, waits
+
+
+def _resume(candidate, waits, repairs, decision):
+    """仅拼回已核对片段，稳定的场次、内容标识和其他未决项保持原样。"""
+    wait = next(w for w in waits if w['start'] == decision['start'] and w.get('segment'))
+    segment = wait['segment']
+    addition, = segment['scenes']
+    index = wait['after']
+    waits.remove(wait)
+    if decision['placement'] == 'split':
+        candidate['scenes'].insert(index + 1, addition)
+        for other in waits:
+            if other.get('after', -1) > index:
+                other['after'] += 1
+    else:
+        scene = candidate['scenes'][index]
+        scene['items'].extend(addition['items'])
+        scene['participants'].extend(addition['participants'])
+    for key in ('links', 'references'):
+        candidate['conversion'][key].extend(segment['conversion'][key])
+        candidate['conversion'][key].sort(key=lambda row: row['start'])
+    return ScriptDraft.model_validate(candidate).model_dump(), waits, repairs

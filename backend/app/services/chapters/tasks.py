@@ -277,6 +277,13 @@ def _select_scope(inputs, body):
     inputs.suggestion = body.suggestion
 
 
+class ScriptBoundaryDecision(BaseModel, extra='forbid'):
+    """对指定候选中的一处场界作决定。"""
+    task_id: str
+    start: int = Field(strict=True, ge=0)
+    placement: Literal['continue', 'split']
+
+
 class SourceAnalysisRequest(TaskRetryRequest):
     """重新分析必须显式选择范围，位置按保存版本的 Unicode 码点计数。"""
     project_id: str | None = Field(None, description="仅供核对已有章节归属，不可切换项目")
@@ -285,6 +292,7 @@ class SourceAnalysisRequest(TaskRetryRequest):
     interactive: bool = False
     decision: SourceDecision | None = None
     fact_target: FactTarget | None = None
+    boundary: ScriptBoundaryDecision | None = None
     scope: Literal[*get_args(AnalysisScope), 'script'] = 'first'
     spans: list[SourceSpan] = []
     basis_version: str | None = None
@@ -298,6 +306,8 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     from app.services.one_shot_tasks import find_one_shot_request
 
     chapter = await _lock_task_chapter(db, chapter_id)
+    if body.boundary and (body.scope != 'script' or body.decision or body.followup and body.followup.intent == 'retry'):
+        raise HTTPException(422, '仅剧本候选可核对场界')
     if body.fact_target and body.scope != 'story_facts':
         raise HTTPException(422, '仅剧情事实可指定事实目标')
     if 'project_id' in body.model_fields_set and body.project_id != chapter.project_id:
@@ -335,6 +345,8 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
                 or len(inputs.authorized) != 1):
             raise HTTPException(409, '请先保存全文身份并选择连续的剧本转换范围')
         inputs.script_basis = body.basis_version
+        if body.boundary:
+            inputs.script_resume = await _boundary_source(db, chapter, inputs, body.boundary)
         inputs.prior = previous_references(state)
     if inputs.facts_only or inputs.outline_only:
         require_fact_sources(inputs, body.fact_target, chapter.project_id, clue_project)
@@ -486,3 +498,22 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         request_payload=body.model_dump(mode='json', exclude_defaults=True) if body.followup or body.scope != 'first' else None,
         metadata=owner, reject_active=True,
         title=ANALYSIS_TITLES.get(body.scope, '重新分析'))
+
+
+async def _boundary_source(db, chapter, inputs, decision):
+    """只接受当前依据、相同授权范围的本章交付，正文及待处理片段均从任务取回。"""
+    task = await db.get(Task, decision.task_id)
+    if (not task or task.target_removed or task.status != 'succeeded'
+            or (task.target_type, task.target_id, task.project_id) != ('chapter_analysis', chapter.id, chapter.project_id)):
+        raise HTTPException(409, '剧本候选不可用')
+    require_task_initiator(db, task)
+    result = task.result or {}
+    candidate = result.get('script_candidate') or {}
+    proof = candidate.get('conversion') or {}
+    waits = result.get('script_waits') or []
+    if (proof.get('basis_version') != inputs.script_basis
+            or [[proof.get('start'), proof.get('end')]] != inputs.authorized
+            or not any(w['start'] == decision.start and w.get('segment') for w in waits)):
+        raise HTTPException(409, '剧本候选或等待范围已变化，请重新核对')
+    return dict(candidate=candidate, waits=waits, repairs=result.get('script_repairs', []),
+                decision=decision.model_dump())

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.services.directing.errors import DirectingOutputError
 from app.services.structured_script.declared import TableRule, ReuseRule, has_repeated_table
 from app.services.structured_script.mixed import apply_tables
+from app.services.structured_script.structure import locate_field
 
 
 class Passage(BaseModel):
@@ -18,6 +19,8 @@ class Passage(BaseModel):
     excerpt: str = Field(pattern=r'\S')
     kind: Literal['action', 'description', 'note', 'dialogue', 'sound', 'screen_text']
     boundary: Literal['时间变化', '主要地点变化', '行动结束', '独立情境'] | None = None
+    boundary_question: str = Field(default='', max_length=300)
+    location_start: int | None = Field(default=None, ge=0)
     category: str = ''
     source: str = ''
     carrier: str = ''
@@ -67,6 +70,7 @@ def _arrange(llm, inputs, rows):
               '只在首处用 event_excerpt 摘录共同事件本身，不含某个视点的独有信息。'
               '不同事件即使写法相同也不共用。每次从本段摘录视点 viewpoint、信息范围 knowledge、'
               '揭示限制 restriction，不得复制其他视点知道的内容。'
+              '本句内地点可用 location_start 提交绝对字符起点。若本句开始是否另起一场不确定，用 boundary_question 说明两种归属，不自行改场。'
               '尊重原有场头。无场头时依次考虑明显叙事跳时、主要地点变化、行动结束、新的独立情境，'
               '新场首项才标 boundary。连续追逐穿过多地仍一场，进出、镜位、情绪、字数不单独拆场。只返回 JSON：')
     reply = llm.invoke([SystemMessage(content=prompt + json.dumps(Arrangement.model_json_schema())),
@@ -81,7 +85,7 @@ def _arrange(llm, inputs, rows):
 
 def _slice(line, offset, quote):
     start = line.span[0] + offset
-    return replace(line, span=(start, start + len(quote)),
+    return replace(line, span=(start, start + len(quote)), original_span=None,
                    evidence=replace(line.evidence, quote=quote, offset=line.evidence.offset + offset))
 
 
@@ -212,15 +216,17 @@ def _convert(llm, inputs, rows):
             # 交叉叙事按呈现次序保留各段，回到同一条线也不将中间的场次挪走。
             switched = storyline and part.storyline and part.storyline != storyline
             storyline = part.storyline
-            if not row.scene_id and (part.boundary or switched):
+            if not part.boundary_question and not row.scene_id and (part.boundary or switched):
                 scene = f'novel:{line.span[0]}'
             fields = _fields(part, line)
             fields.update(_context(part, line, previous))
+            if part.location_start is not None:
+                fields['location'] = locate_field(line, fields.get('location'), part.location_start)
             if part.event is not None or part.event_excerpt:
                 fields['event'] = _event(part, line, len(previous) + 1, events)
             previous.append(line)
             result.append(replace(row, line=line, fields=fields, kind=part.kind,
-                                  issue=None, scene_id=row.scene_id or scene))
+                                  issue=None, scene_id=row.scene_id or scene, boundary_question=part.boundary_question.strip()))
             cursor += len(part.excerpt)
     if next(parts, None):
         raise DirectingOutputError('小说分场超出原文范围')

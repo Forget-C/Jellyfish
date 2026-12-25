@@ -80,7 +80,8 @@ function retainsReferenceBasis(before: SourceIdentity[], after: SourceIdentity[]
   })
 }
 
-type ScriptWait = SourceSpan & { format_issue?: string; structural: boolean; excerpt: string; reference: NonNullable<AutomaticReading['references']>[number] }
+type ScriptRepair = { original: number; corrected: number; excerpt: string }
+type ScriptWait = SourceSpan & { boundary_question?: string; segment?: ScriptDraft; format_issue?: string; structural: boolean; excerpt: string; reference?: NonNullable<AutomaticReading['references']>[number] }
 type DraftReading = { referenceTask?: boolean; reading?: AutomaticReading; id: string; source?: string; completed?: string; latest?: string }
 type CheckBasis = { taskId: string; raw: string; notes: SourceExplanation[] }
 type RepairReceipt = { id: string; instructions: string; requestId: string }
@@ -537,6 +538,7 @@ function ChapterEditor({
   const preparationTask = useRef<string>()
   const [preparationError, setPreparationError] = useState<string>()
   const [previewScript, setPreviewScript] = useState(false)
+  const [scriptRepairs, setScriptRepairs] = useState<ScriptRepair[]>([])
   const [scriptWaits, setScriptWaits] = useState<ScriptWait[]>([])
   const [scriptCandidate, setScriptCandidate] = useState<ScriptDraft>()
   const [preparing, setPreparing] = useState(false)
@@ -1077,10 +1079,11 @@ function ChapterEditor({
           onSucceeded: async result => {
             const reading = result as AutomaticReading & FactReceipt & {
               classification_progress?: ClassificationReceipt; project_id?: string; chapter_id?: string
-              script_waits?: ScriptWait[]; script_candidate?: ScriptDraft
+              script_repairs?: ScriptRepair[]; script_waits?: ScriptWait[]; script_candidate?: ScriptDraft
               applied: boolean; classifications: SourceClassification[]
             }
             if (reading.script_candidate || reading.script_waits?.length) {
+              setScriptRepairs(reading.script_repairs ?? [])
               setScriptWaits(reading.script_waits ?? [])
               setScriptCandidate(reading.script_candidate)
               setPreviewScript(true)
@@ -1160,7 +1163,7 @@ function ChapterEditor({
   const admission = useToolAdmission()
   const confirmAnalysisModel = useModelConfirmation()
   const [analysisSuggestion, setAnalysisSuggestion] = useState(local?.analysisSuggestion ?? '')
-  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans' | 'fact_target'>
+  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans' | 'fact_target' | 'boundary'>
   const [reviewAnalysis, setReviewAnalysis] = useState<AnalysisOptions>()
   const submitAnalysis = (options: AnalysisOptions = {}) => {
     // 无法仅凭文字判断建议是否冲突。先让创作者对照已有决定，再授权实际请求。
@@ -1171,6 +1174,12 @@ function ChapterEditor({
       return
     }
     void startAnalysis(options)
+  }
+  const resumeBoundary = (start: number, placement: 'continue' | 'split') => {
+    const proof = scriptCandidate?.conversion
+    if (!proof) return
+    submitAnalysis({ scope: 'script', spans: [{ start: proof.start, end: proof.end }],
+      boundary: { start, placement, task_id: proof.task_id } })
   }
   const startAnalysis = async (options: AnalysisOptions) => {
     if (!canWrite()) return
@@ -2859,7 +2868,23 @@ function ChapterEditor({
             <section className="chapter-source-card" aria-label={uiText('剧本候选')}>
               <strong>{uiText('剧本候选')}</strong>
               {scriptWaits.length > 0 && <p>{uiText('转换未完成。仅展示可独立使用的内容，核对后由你决定是否重新生成。')}</p>}
-              {scriptWaits.map(({ reference, structural, excerpt, start, end, format_issue }) => format_issue ?
+              {scriptRepairs.map(({ original, corrected, excerpt }) => <p key={corrected}>
+                {uiText('地点起点已按本句唯一原文修正')} · {excerpt} · {original} → {corrected}
+              </p>)}
+              {scriptWaits.map(({ reference, structural, excerpt, start, end, boundary_question, segment }) => boundary_question ?
+                <article key={start}>
+                  <strong>{uiText('场界与后续叙事层次待核对')} [{start},{end})</strong>
+                  <p>{boundary_question}</p>
+                  <blockquote style={{ whiteSpace: 'pre-wrap', maxHeight: '15vh', overflowY: 'auto' }}>{excerpt}</blockquote>
+                  <Button disabled={sourceSlice(rawText, { start, end }) !== excerpt}
+                    onClick={() => selectInRaw({ start, end })}>{uiText('核对场界原文')}</Button>
+                  {segment && scriptCandidate?.conversion && <fieldset disabled={actionsLoading || analysisBusy || !!conflict ||
+                    hasUnsavedChanges || !ownership.editable || scriptCandidate.conversion.basis_version !== base?.basis_version}>
+                    <legend>{uiText('只补入此段，不重新分析或正式采用')}</legend>
+                    <Button onClick={() => resumeBoundary(start, 'continue')}>{uiText('留在本场并续做')}</Button>
+                    <Button onClick={() => resumeBoundary(start, 'split')}>{uiText('另起一场并续做')}</Button>
+                  </fieldset>}
+                </article> : !reference ?
                 <article key={start}>
                   <strong>{uiText('原稿格式待核对')} [{start},{end})</strong>
                   <blockquote>{excerpt}</blockquote>
