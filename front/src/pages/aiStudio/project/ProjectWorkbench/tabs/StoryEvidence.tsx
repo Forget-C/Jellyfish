@@ -11,8 +11,8 @@ import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { AliasContext } from './StoryAliases'
 import { statements, type Definitions } from './StoryAttributes'
 
-const fields: Record<string, string> = {
-  share: '已知份额', name: '联系名称', role: '双方作用', source_role: '起点作用', target_role: '终点作用',
+export const fields: Record<string, string> = {
+  aliases: '称谓', share: '已知份额', name: '联系名称', role: '双方作用', source_role: '起点作用', target_role: '终点作用',
   position: '职务', start_year: '剧情开始年', end_year: '剧情结束年', condition: '叙事条件',
   identity: '身份成立', display_name: '显示名称', kind: '类型', semantic: '关系', term: '原始称呼', kinship_type: '亲属细节', scope: '适用范围',
 }
@@ -133,7 +133,7 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
             const citation = ref.kind !== 'relation' && report?.citations?.[ref.request_id]
             const withdrawn = fact.withdrawn?.some(item => item.kind === ref.kind && item.request_id === ref.request_id)
             return <details key={ref.kind + ref.request_id}>
-              <summary className="story-source">{ref.request_id}{withdrawn && ' · ' + t('已撤回')}</summary>
+              <summary className="story-source">{ref.kind === 'setting' && t('独立项目设定') + ' · '}{ref.request_id}{withdrawn && ' · ' + t('已撤回')}</summary>
               {citation ? <p>{t('第')} {citation.chapter_index} {t('章')} · #{citation.start + 1}「{citation.sentence}」</p>
                 : (ref.kind === 'chapter' || (fact.origin === 'chapter' && ref.request_id === fact.decision_id)) && <p>{t('原章出处暂不可读')}</p>}
               <Button disabled={dirty || reviewing} onClick={() => void toggleSource(ref, !withdrawn)}>
