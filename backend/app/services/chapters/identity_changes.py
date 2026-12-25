@@ -150,6 +150,8 @@ def apply_changes(update, chapter=None, preview=False):
             assign_origins(state, old, new, moved)
             conflicts = []
         else:
+            if len([row for row in state.get('project_matches', []) if row['owner'] in (old, new)]) > 1:
+                raise HTTPException(422, '两个身份各有项目关联，请先核对项目对应再合并')
             conflicts = merge_conflicts(state, source, target)
             groups = state.get('story_roles', {})
             roles = [role for item in (target, source)
