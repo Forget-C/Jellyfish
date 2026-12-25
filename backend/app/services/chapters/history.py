@@ -325,7 +325,7 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
     if not task or task.target_removed or task.target_type != 'chapter_draft_analysis' or task.status != 'succeeded':
         raise HTTPException(409, '草稿分析不可用')
     # 升级前任务不能凭历史成功状态取得当前使用资格。
-    if task.is_legacy or not task.result or not task.input_snapshot.get('agent_input'):
+    if task.is_legacy or not task.result or not task.input_snapshot.get('agent_input') or task.input_snapshot['agent_input'].get('script_basis'):
         raise HTTPException(409, '草稿分析不可用')
     draft_id = str(receipt['draft_id'])
     project_id = values.get('project_id', chapter.project_id if chapter else None)
@@ -656,7 +656,7 @@ def _check_pending_participants(script, original):
         raise HTTPException(422, '请核对未决项缺口及删减决定。')
 
 
-async def _adopt_script(db, chapter, script, update):
+async def _adopt_script(db, chapter, script, update, *, creation=None):
     """转换依据只允许沿用已采用记录，或使用本章当前版本的真实任务交付。"""
     from app.services.task_service import require_task_initiator
 
@@ -686,13 +686,18 @@ async def _adopt_script(db, chapter, script, update):
     else:
         task = await db.get(Task, proof['task_id'])
         if (not task or task.target_removed or task.status != 'succeeded'
-                or task.target_type != 'chapter_analysis'):
+                or task.target_type != ('chapter_draft_analysis' if creation else 'chapter_analysis')):
             raise HTTPException(409, '剧本候选不可用')
         key = 'script_deferred' if proof.get('pending_participants') else 'script_candidate'
         original = (task.result or {}).get(key) or {}
-        if (task.target_id != chapter.id or task.project_id != chapter.project_id or combined
-                or proof['basis_version'] != ChapterRead.model_validate(chapter).basis_version
-                or original.get('conversion') != proof):
+        if creation:
+            owner = task.input_snapshot['task_public_metadata']
+            matches = (creation.draft_analysis and not owner.get('chapter_id')
+                       and owner['draft_id'] == chapter.id and proof['basis_version'] == creation.draft_analysis.task_id)
+        else:
+            matches = (task.target_id == chapter.id and not combined
+                       and proof['basis_version'] == ChapterRead.model_validate(chapter).basis_version)
+        if not matches or task.project_id != chapter.project_id or original.get('conversion') != proof:
             raise HTTPException(409, '剧本候选或正式依据已变化，请重新核对')
         require_task_initiator(db, task)
         if key == 'script_candidate' and task.result.get('script_waits'):
@@ -963,6 +968,12 @@ async def create(db, body, readable_project=None):
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
     if outline := (values["understanding"] or {}).get("outline"):
         values["summary"] = formal_summary(outline)
+    if script := values.pop('structured_script', None):
+        from app.services.structured_script.recipients import validate_recipients
+
+        validate_recipients(script)
+        check_script_participants(script, values['understanding'] or {})
+        values['structured_script'] = await _adopt_script(db, Chapter(**values), script, {}, creation=body)
     try:
         obj = await create_and_refresh(db, Chapter(**values, draft_instance_id=uuid4().hex))
     except IntegrityError as exc:

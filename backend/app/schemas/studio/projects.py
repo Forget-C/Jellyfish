@@ -179,6 +179,7 @@ class ChapterOutlineEdit(BaseModel):
 
 
 class ChapterCreate(ChapterBase):
+    structured_script: ScriptDraft | None = None
     project_instance_id: str | None = Field(None, description="打开新建稿时核实的项目实例")
     role_changes: RoleChanges | None = None
     outline_edit: ChapterOutlineEdit | None = None

@@ -10,7 +10,7 @@ export function participantLabel(member: ScriptParticipant, index: number) {
 
 /** 不按姓名或角色去重，内容仅引用场内编号。 */
 export function ScriptParticipants({ chapter, objects = [], scene, update, disabled, reading }: {
-  chapter?: ChapterRead
+  chapter?: Pick<ChapterRead, 'raw_text' | 'source_identities' | 'source_classifications' | 'understanding'>
   objects?: ScriptObject[]
   scene: ScriptDraft['scenes'][number]
   update: (value: ScriptDraft['scenes'][number]) => void

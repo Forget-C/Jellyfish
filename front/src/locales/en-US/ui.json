@@ -1,4 +1,11 @@
 {
+  "本机剧本依据与当前新建稿不同": "The script basis differs from this chapter draft",
+  "原文或理解已变化，剧本保留原有内容。请核对起稿依据或先创建章节。": "The source or story analysis has changed. Review the basis for your unchanged script or create the chapter first.",
+  "当前剧本缺少有效依据或含空场，暂不能采用。": "The script needs a valid source and non-empty scenes before adoption.",
+  "确认后将原文、有效理解和当前剧本一并保存并采用。": "Confirm to save the source and valid story analysis and adopt this script together.",
+  "只创建章节，保留本机剧本": "Create chapter only and keep script on this device",
+  "完成创建": "Finish creating",
+  "创建方式与原文 → 故事理解与核对 → 生成与编辑剧本 → 完成创建": "Choose and edit source → Review story → Generate and edit script → Finish creating",
   "仅放弃剧本修改": "Discard script edits only",
   "清除本机剧本修改。保留原文、故事理解、生成建议及所有正式内容。": "Remove local script edits. Keep the source, story analysis, generation guidance and all saved content.",
   "确认放弃剧本修改": "Discard script edits",

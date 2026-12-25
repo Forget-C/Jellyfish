@@ -155,7 +155,7 @@ function SceneItems({ scene, update, disabled, reading, objects, focus, scenes, 
 
 export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, hasSource, disabled, prepare, semantic }: {
   semantic?: SemanticControl
-  chapter?: ChapterRead
+  chapter?: Pick<ChapterRead, 'raw_text' | 'source_identities' | 'source_classifications' | 'understanding'>
   draft?: ScriptDraft
   adopted?: AdoptedScript | null
   editing: boolean

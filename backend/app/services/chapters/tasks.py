@@ -443,7 +443,7 @@ class DraftAnalysisRequest(TaskRetryRequest):
     chapter_id: str | None = None
     suggestion: str = Field(default='', max_length=2000)
     fact_target: FactTarget | None = None
-    scope: AnalysisScope = 'first'
+    scope: Literal[*get_args(AnalysisScope), 'script'] = 'first'
     spans: list[SourceSpan] = []
     previous_task_id: str | None = None
     draft_id: UUID
@@ -505,6 +505,17 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         old = previous.input_snapshot['agent_input']
         if any(old[key] != getattr(inputs, key) for key in ('raw_text', 'identities', 'explanations', 'decisions')):
             raise HTTPException(409, '草稿分析归属或依据不符')
+    if body.scope == 'script':
+        from app.services.chapters.reference_reading import previous_references
+        state = previous.result if previous else {}
+        if (chapter or not state.get('identity_reading', {}).get('complete')
+                or len(inputs.authorized) != 1 or state.get('classifications') != inputs.classifications):
+            raise HTTPException(409, '请先核对新建稿的全文身份与剧本转换范围')
+        # 新建稿没有正式章节版本，以提交时仍须共同采用的分析任务为依据。
+        inputs.script_basis = previous.id
+        inputs.prior = previous_references(state)
+        for key in ('events', 'relations', 'fact_waits'):
+            inputs.prior[key] = state.get(key, [])
     if inputs.facts_only or inputs.outline_only:
         from app.services.chapters.story_analysis import draft_fact_basis, fact_basis
         if previous:
