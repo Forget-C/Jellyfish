@@ -41,7 +41,8 @@ export function AssetFields({ type, name, onName, facts, onFacts, description, o
 }
 
 /** 默认主图、手动预览与主图身份分离；全部图片操作集中在多视角集合中。 */
-export function AssetPictures({ onProfile, onLooks, type, assetId, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
+export function AssetPictures({ portraitUpload, onProfile, onLooks, type, assetId, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
+  portraitUpload?: ReactNode
   onProfile: () => void
   onLooks: () => void; type: StructuredAssetType | 'character'; assetId: string; images: Picture[]; disabled: boolean; primaryDisabled: boolean
   emptyMessage?: string
@@ -85,6 +86,7 @@ export function AssetPictures({ onProfile, onLooks, type, assetId, images: membe
   const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: ({ RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[value] ?? value }))]
   return <div className="actor-pictures">
     <div className="actor-picture-heading"><h2>{type === 'character' ? uiText("档案照") : uiText("图片")}</h2>
+      {portraitUpload}
       {type === 'character' && assetId && <Button size="small" disabled={primaryDisabled} onClick={onProfile}>{uiText("从参考图补选")}</Button>}
       {type === 'character' && assetId && <Button onClick={onLooks}>{uiText("定妆照")}</Button>}
       {hasUnavailable && selected && <span>{uiText("部分档案照不可用")} {retry}</span>}

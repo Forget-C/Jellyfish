@@ -22,6 +22,7 @@ import { ResourceImage } from './ResourceImage'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
 import { AssetGenerationDialog } from './AssetGenerationDialog'
 import { ProfileImageDialog, type ProfileSelection } from './ProfileImageDialog'
+import { ActorPortraitUpload } from './ActorPortraitUpload'
 import { CharacterLooks } from './CharacterLooks'
 import { views, AssetFields, AssetPictures, AssetDetailLayout, CharacterFields } from './AssetDetailPanels'
 import { DefaultActor } from './DefaultActor'
@@ -810,6 +811,10 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     disabled={detailsLocked || busy || generating || analysisBusy || loadFailed} onAnalysis={resource && !detailsLocked ? () => { if (kind !== 'actor' || analysisCompleted || analysisError) setAnalysisOpen(true); else setAnalysisRequest(value => value + 1) } : undefined} analysisBusy={analysisBusy} analysisCancelling={analysisCancelling} analysisCompleted={analysisCompleted} analysisError={analysisError} onCancelAnalysis={() => void analysisCancel.current()}  styles={<>{actorTags}{detailStyles}</>} />)
   const selectionDisabled = dirty || busy || generating || analysisBusy || loadFailed
   const detailPictures = <AssetPictures onProfile={() => resource && setProfile({ id: resource.id })} onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={selectionDisabled}
+    portraitUpload={kind === 'actor' && resource && resource.id === assetId && <ActorPortraitUpload
+      actorId={resource.id} projectId={resource.project_id} name={resource.name} views={views}
+      disabled={busy || generating || analysisBusy || loadFailed}
+      onSaved={() => { onMainImageSaved?.(); void reloadImages(resource.id) }} />}
     emptyMessage={kind !== 'character' ? undefined : !resource || imageError || loadFailed ? '' : generating || activeTasks.length ? uiText("档案照生成中，请等待") : uiText("暂无档案照，请补充图片")}
     onPrimary={setPrimary} onEdit={image => {
       if (generationLook) {
