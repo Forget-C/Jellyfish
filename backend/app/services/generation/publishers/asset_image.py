@@ -17,6 +17,12 @@ class AssetImagePublisher(GenerationResultPublisher):
 
     async def publish_terminal(self, db, *, snapshot, artifacts) -> None:
         """候选模式只归档结果，用户在图片历史中明确采用后才修改槽位。"""
+        target = snapshot.canonical_target
+        if target.asset_type == "character" and not target.look_angle:
+            self._require_target(snapshot)
+            for artifact in artifacts:
+                self._mark_skipped(artifact, "character_profile_retired")
+            return
         if isinstance(snapshot.operation_input, ImageGenerationOperationInput) and snapshot.operation_input.save_as_candidate:
             self._require_target(snapshot)
             for artifact in artifacts:

@@ -166,6 +166,8 @@ class GenerationEntityGate:
                 asset_type=target.asset_type,
             )
             if exists:
+                from app.services.studio.entity_images import require_image_writable
+                require_image_writable(target.asset_type)
                 if getattr(command.request.operation_input, "save_as_candidate", False):
                     raise HTTPException(422, "对象生成直接新增图片，不支持新的候选生成")
                 spec = entity_spec(target.asset_type)
