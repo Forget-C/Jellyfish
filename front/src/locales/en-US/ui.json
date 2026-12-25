@@ -1,4 +1,7 @@
 {
+  "章节序号请输入 1 至 2147483647 的整数，或留空自动排序": "Enter a chapter number from 1 to 2147483647, or leave blank to continue automatically.",
+  "章节序号": "Chapter number",
+  "自动接续": "Continue automatically",
   "第 {{index}} 章": "Chapter {{index}}",
   "已处理": "Reviewed",
   "确认决定": "Confirm decision",
