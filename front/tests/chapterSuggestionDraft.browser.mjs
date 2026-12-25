@@ -2,12 +2,16 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-suggestion-draft-', port: 35821, apiPort: 38821,
+  prefix: 'chapter-suggestion-draft-', port: 35829, apiPort: 38829,
   env: { CANVAS_TEST_CONTEXT: '1', CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const page = await device()
   page.setDefaultTimeout(10000)
+  const analysis = []
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().includes('/analysis/tasks')) analysis.push(request.url())
+  })
   const { send } = storyboardRequests(page, api + '/test/runtime-controls')
   const project_id = 'canvas-project'
   const url = origin + '/projects/' + project_id + '?tab=chapters'
@@ -118,6 +122,73 @@ try {
   await button('章节建议').click()
   await page.getByText(/另行核对/).first().waitFor()
   assert.equal(await page.getByText(/是否仍在工厂/).count(), 0)
+
+  const submit = path + '/suggestion-decisions?project_id=' + project_id
+  const stale = await page.request.post(submit, { data: {
+    token: (await send(inbox))[0].token, action: '采用称谓', reason: '旧章稿', expected_basis_version: '0'.repeat(64),
+  } })
+  assert.equal(stale.status(), 409)
+  assert.deepEqual(await send(people), initial)
+
+  await page.goto(url)
+  await button(/晚班 · 编辑章节/).click()
+  await field('章节名称').fill('')
+  await button('故事理解').click()
+  await open()
+  await button('查看明细').click()
+  await check('建议更新 林工').check()
+  await button('预览选中更新').click()
+  const previewDialog = page.getByRole('dialog', { name: '本次项目更新' })
+  await previewDialog.getByText(/林工/).first().waitFor()
+  assert.ok(!(await previewDialog.innerText()).includes('小张'))
+  await previewDialog.getByRole('textbox').fill('本章称呼有原文依据')
+  await button('保存并更新项目').click()
+  await page.getByText('未确认章节保存，未提交项目更新').waitFor()
+  assert.equal((await send(path)).title, '晚班')
+  assert.deepEqual(await send(people), initial)
+  assert.equal(await field('章节名称').inputValue(), '')
+  await field('章节名称').fill('交接晚班')
+  await button('故事理解').click()
+  await open()
+  await button('查看明细').click()
+  assert.ok(await check('建议更新 林工').isChecked())
+  await button('预览选中更新').click()
+  await previewDialog.getByRole('textbox').fill('本章称呼有原文依据')
+  if (process.argv.includes('--conflict')) {
+    await send(submit, { token: (await send(inbox))[0].token, action: '暂缓', reason: '另一入口重新暂缓' })
+    await button('保存并更新项目').click()
+    await page.getByText('章节已保存，部分项目更新需重新核对').waitFor()
+    const savedHistory = await send(path + '/history')
+    assert.equal((await send(path)).title, '交接晚班')
+    assert.deepEqual(await send(people), initial)
+    assert.equal((await send(inbox))[0].decision_reason, '另一入口重新暂缓')
+    await page.reload()
+    await open()
+    await button('查看明细').click()
+    await page.getByText('依据已变，请重新核对此项').waitFor()
+    await check('建议更新 林工').check()
+    await button('预览选中更新').click()
+    await previewDialog.getByRole('textbox').fill('核实本章原句')
+    await button('仅更新项目').click()
+    await page.getByText('章节已保存，项目已更新').waitFor()
+    assert.deepEqual(await send(path + '/history'), savedHistory)
+  } else {
+    await button('保存并更新项目').click()
+    await page.getByText('章节已保存，项目已更新').waitFor()
+  }
+  assert.equal((await send(path)).title, '交接晚班')
+  assert.equal((await send(inbox))[0].decision, '采用称谓')
+  const evidence = await send(studio + '/projects/' + project_id + '/story-evidence/identity/' + engineer.id)
+  const alias = evidence.items.find(row => row.value === '林工')
+  assert.equal(alias.origin, 'chapter')
+  assert.equal(evidence.citations[alias.decision_id].sentence, raw_text)
+  await page.goto(origin + '/projects/' + project_id + '?tab=story')
+  await button(/林先生.*车间工程师/).click()
+  await page.getByText('身份事实依据', { exact: true }).click()
+  await page.getByLabel('核对事实').selectOption(alias.id)
+  await page.locator('.story-evidence summary.story-source').first().click()
+  await page.getByText(/第 2 章.*林工遇到路人。/).waitFor()
+  assert.deepEqual(analysis, [])
 } finally {
   await cleanup()
 }

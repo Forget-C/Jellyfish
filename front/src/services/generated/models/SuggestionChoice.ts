@@ -8,6 +8,7 @@ import type { AdditionalSource } from './AdditionalSource';
  */
 export type SuggestionChoice = {
     token: string;
+    expected_basis_version?: (string | null);
     action: '采用属性' | '新建故事角色' | '更新故事角色' | '采用关系' | '采用称谓' | '仅保留本章' | '暂缓' | '拒绝本次' | '明确排除' | '修订决定';
     reason: string;
     additional?: Array<AdditionalSource>;

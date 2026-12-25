@@ -12,6 +12,7 @@ from app.core.story_attributes import attributes
 from app.core.story_relations import relations
 from app.models.story_evidence import StoryChapterSource, StoryEvidence, SuggestionDecision
 from app.models.studio_projects import Chapter, ChapterHistory
+from app.schemas.studio.projects import ChapterRead
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceGroup
 from app.schemas.studio.story_identities import AliasCondition, StoryDetails, StoryWrite
 from app.schemas.studio.story_relations import DirectQuery
@@ -36,6 +37,7 @@ class SuggestionChoice(BaseModel):
     """只能处理刚核对过的具体建议。"""
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     token: str = Field(pattern='^[0-9a-f]{64}$')
+    expected_basis_version: str | None = Field(None, pattern='^[0-9a-f]{64}$')
     action: Literal['采用属性', '新建故事角色', '更新故事角色', '采用关系', '采用称谓', '仅保留本章', '暂缓', '拒绝本次', '明确排除', '修订决定']
     reason: str = Field(min_length=1, max_length=255)
     additional: list[AdditionalSource] = Field(default_factory=list, max_length=31)
@@ -290,6 +292,8 @@ async def _decisions(db, project_id, items):
 
 async def decide(db, chapter, choice):
     """在项目锁下重读正式建议，防止旧核对页替换他人决定。"""
+    if choice.expected_basis_version and choice.expected_basis_version != ChapterRead.model_validate(chapter).basis_version:
+        raise HTTPException(409, '正式章稿已变，请重新核对')
     items = await differences(db, chapter)
     item = next((row for row in items if row.token == choice.token and row.kind != '一致'), None)
     if not item:

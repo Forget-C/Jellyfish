@@ -2127,7 +2127,7 @@ function ChapterEditor({
   const saveDisabled = analysisBusy || actionsLoading || (!!conflict && !pending) || (!hasUnsavedChanges && !base?.understanding_unsaved)
   const saveLabel = uiText(pending && !saving ? "核实保存结果" : "保存")
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
-  const handleSave = async (confirmed = false, sourceOnly = false): Promise<boolean> => {
+  const handleSave = async (confirmed = false, sourceOnly = false, onReceipt?: (saved: ChapterRead) => void): Promise<boolean> => {
     if (!canWrite() || !chapterId || actionsLoading || canvasCount === undefined) return false
     if (analysisBusy || (conflict && !pending) || !base) return false
     if (!hasUnsavedChanges && !base.understanding_unsaved) return true
@@ -2193,7 +2193,7 @@ function ChapterEditor({
         setRelationDrafts([])
         setOutlineDraft(undefined)
         acceptBaseline(result, continued)
-        setProjectChoices([])
+        if (!onReceipt) setProjectChoices([])
         setUndoChange(undefined)
         setAnalysisId(undefined)
         setDraftReading(undefined)
@@ -2213,7 +2213,8 @@ function ChapterEditor({
         message.success(uiText("原文与理解已保存，{{remaining}}未保存", { remaining: remaining.join(currentLanguage() === 'en-US' ? ', ' : '、') }))
         return false
       }
-      message.success(uiText("章节已保存"))
+      if (onReceipt) onReceipt(result)
+      else message.success(uiText("章节已保存"))
       return true
     } catch (cause) {
       if (pending) {
@@ -2711,7 +2712,13 @@ function ChapterEditor({
             {understanding && <ChapterImpacts projectId={projectId} localChapter={needsDraft ? chapterId : undefined} />}
             {understanding && ownership.editable && <ChapterSuggestionDraft chapterId={chapterId} raw={rawText}
               identities={comparedIdentities} automatic={currentReadingForReview?.identity_reading?.identities}
-              choices={projectChoices} disabled={actionsLoading || !!pending || !!conflict}
+              choices={projectChoices} impact={impact} saved={base} canWrite={canWrite}
+              save={!saveDisabled ? async () => {
+                let receipt: ChapterRead | undefined
+                await handleSave(true, false, result => { receipt = result })
+                return receipt
+              } : undefined}
+              disabled={actionsLoading || !!pending || !!conflict}
               change={next => { if (canWrite()) setProjectChoices(next) }} />}
             {understanding && ownership.editable && chapterId && <NewProjectIdentity chapterId={chapterId} projectId={projectId}
               disabled={actionsLoading || !!pending || !!conflict} refresh={async () => {
