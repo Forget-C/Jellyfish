@@ -35,6 +35,10 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
   const [failed, setFailed] = useState(false)
   const { options } = useProjectStyleOptions()
   const [photos, setPhotos] = useState<PhotoSelection>({ selected: [], retained: [], display: [] })
+  const missingAngles = new Set<string>(photos.selected.map(row => row.view_angle))
+  missingAngles.delete('UNKNOWN')
+  for (const row of photos.retained) if (row.is_view_default) missingAngles.delete(row.view_angle)
+  for (const item of photos.display) if (item.position === 'view_default') missingAngles.delete(item.view_angle)
   const photoChanged = !!(photos.selected.length || photos.display.length)
   const [preview, setPreview] = useState<Change[]>()
   const [feedback, setFeedback] = useState('')
@@ -186,10 +190,13 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
       {!!photos.selected.length && <>
         <strong>{t('追加档案照')} · {photos.selected.length}</strong>
         <p>{photos.selected.map(row => '#' + row.id).join('、')}</p>
+        {!photos.retained.some(row => row.is_primary) && !photos.display.some(item => item.position === 'primary') &&
+          <div>{t('自动补缺')} · {t('主图')}</div>}
+        {[...missingAngles].map(view => <div key={view}>{t('自动补缺')} · {t(photoAngles[view] ?? view)} · {t('视角默认')}</div>)}
         {photos.retained.map(row => <div key={row.id}>{t('保留档案照')} · #{row.id}</div>)}
       </>}
       {photos.display.map(item => <div key={item.position + item.id}>
-        {t(photoAngles[item.view_angle] ?? item.view_angle)} · {item.position === 'primary' ? t('设为主图') : t('设为视角默认')} · {item.previous_id ? '#' + item.previous_id : '—'} → #{item.id}
+        {t(photoAngles[item.view_angle] ?? item.view_angle)} · {item.position === 'primary' ? t('设为主图') : t('设为视角默认')} · {item.previous_id ? '#' + item.previous_id : '—'} → {item.appended && t('追加档案照') + ' '}#{item.id}
       </div>)}
       {preview.map(({ key, label, before, value }) => <TextComparison key={key} title={label} compact
         beforeLabel={beforeLabel} afterLabel={t('更新后') + ' · ' + target.name}

@@ -63,18 +63,22 @@ export function ActorPhotoComparison({ selection, onSelection, beforeId, afterId
   const after = usePhotos(afterId)
   const [angle, setAngle] = useState('')
   const choices = new Set([...(before ?? []), ...(after ?? [])].map(row => row.view_angle ?? 'UNKNOWN'))
-  function displayOption(row: Photo, position: ActorDisplayChoice['position']) {
+  function displayOption(row: Photo, position: ActorDisplayChoice['position'], appended: boolean) {
     const primary = position === 'primary'
     const { id, file_id, view_angle } = row
     if (!file_id || !view_angle || (!primary && view_angle === 'UNKNOWN')) return null
     const previous = before?.find(item => primary ? item.is_primary : item.is_view_default && item.view_angle === view_angle)
     if (previous?.id === id) return null
     const matches = (item: ActorDisplayChoice) => item.position === position && (primary || item.view_angle === view_angle)
-    return <Checkbox disabled={!row.url} checked={selection.display.some(item => matches(item) && item.id === id)}
+    return <Checkbox disabled={!row.url || !before} checked={selection.display.some(item => matches(item) && item.id === id)}
       onChange={event => {
         const display = selection.display.filter(item => !matches(item))
-        if (event.target.checked) display.push({ position, id, file_id, view_angle, previous_id: previous?.id ?? null })
-        onSelection({ ...selection, display })
+        if (event.target.checked) display.push({ appended, position, id, file_id, view_angle, previous_id: previous?.id ?? null })
+        const add = appended && event.target.checked && !selection.selected.some(item => item.id === id)
+        onSelection({ ...selection, display, ...(add && {
+          retained: profileSnapshot(before ?? []),
+          selected: [...selection.selected, ...profileSnapshot([row])],
+        }) })
       }}>{primary ? t('设为主图') : t('设为视角默认')} #{id}</Checkbox>
   }
   function side(id: string, photos: typeof before, other: typeof before) {
@@ -89,11 +93,13 @@ export function ActorPhotoComparison({ selection, onSelection, beforeId, afterId
         return <figure key={row.id}>
           {row.url && <Image src={row.url} alt={name + ' #' + row.id} />}
           <figcaption>
-            {id === beforeId && <>{displayOption(row, 'primary')}{displayOption(row, 'view_default')}</>}
+            {displayOption(row, 'primary', id === afterId)}
+            {displayOption(row, 'view_default', id === afterId)}
             {id === afterId && <Checkbox disabled={!row.url || !before}
               checked={selection.selected.some(item => item.id === row.id)}
               onChange={event => onSelection({
                 ...selection,
+                display: selection.display.filter(item => !item.appended || item.id !== row.id),
                 retained: profileSnapshot(before ?? []),
                 selected: event.target.checked ? [...selection.selected, ...profileSnapshot([row])]
                   : selection.selected.filter(item => item.id !== row.id),

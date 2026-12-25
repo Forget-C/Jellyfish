@@ -115,7 +115,7 @@ async def update_actor_library_copy(db: AsyncSession, entity_id: str, body: Acto
         async with AsyncExitStack() as cleanup:
             if body.append_images:
                 await _append_photos(db, source, target, body, cleanup)
-            if body.display_choices:
+            elif body.display_choices:
                 await _update_display_choices(db, target, body.display_choices)
             await require_asset_scope(db, project.project_id, "update")
             await require_asset_scope(db, None, library_action)
@@ -128,7 +128,7 @@ async def update_actor_library_copy(db: AsyncSession, entity_id: str, body: Acto
 
 async def _append_photos(db, source, target, body, cleanup):
     """仅在双方锁内按预览追加，保留全部目标成员。"""
-    from app.services.studio.entity_images import require_image_writable
+    from app.services.studio.entity_images import maintain_primary_image, maintain_view_defaults, require_image_writable
     from app.services.studio.image_sources import source_images, check_reviewed_images, copy_images
 
     require_image_writable("actor")
@@ -136,13 +136,20 @@ async def _append_photos(db, source, target, body, cleanup):
     check_reviewed_images(await source_images(db, spec, target.id), body.retained_images)
     selected = check_reviewed_images(await source_images(db, spec, source.id), body.append_images, partial=True)
     try:
-        await copy_images(db, source_rows=selected, target_spec=spec, target_id=target.id,
-                          project_id=target.project_id, actor_source=source, append_cleanup=cleanup)
+        appended = await copy_images(db, source_rows=selected, target_spec=spec, target_id=target.id,
+                                     project_id=target.project_id, actor_source=source, append_cleanup=cleanup)
     except StorageFailure as exc:
         raise HTTPException(503, "图片复制中断，请重新核对原图") from exc
 
+    # 先核对用户看到的旧位置，最后仅为没有明确选择的位置补缺。
+    if body.display_choices:
+        await _update_display_choices(db, target, body.display_choices, appended)
+        await db.flush()
+    await maintain_primary_image(db, spec, target.id)
+    await maintain_view_defaults(db, spec, target.id, angles={row.view_angle for row in selected})
 
-async def _update_display_choices(db, target, choices):
+
+async def _update_display_choices(db, target, choices, appended=None):
     """在目标演员锁内仅核对并更改指定位置。文件摘要不参与成员匹配。"""
     from app.services.studio.entity_images import checked_asset_file_id, require_image_writable
     from app.services.studio.image_sources import source_images
@@ -151,8 +158,14 @@ async def _update_display_choices(db, target, choices):
     rows = await source_images(db, entity_spec("actor"), target.id)
     members = {row.id: row for row in rows}
     for choice in choices:
-        selected = members.get(choice.id)
-        if not selected or (selected.file_id, selected.view_angle) != (choice.file_id, choice.view_angle):
+        if choice.appended:
+            # 来源快照已由请求校验及锁内重读核实，只接受本次生成的对应副本。
+            selected = (appended or {}).get(choice.id)
+        else:
+            selected = members.get(choice.id)
+            if selected and (selected.file_id, selected.view_angle) != (choice.file_id, choice.view_angle):
+                selected = None
+        if not selected:
             raise HTTPException(409, "档案照已变化，请重新核对")
         primary = choice.position == "primary"
         field = "is_primary" if primary else "is_view_default"

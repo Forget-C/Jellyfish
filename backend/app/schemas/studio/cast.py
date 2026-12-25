@@ -226,10 +226,11 @@ class CastRemoval(BaseModel):
 
 
 class ActorDisplayChoice(BaseModel):
-    """单独核对目标已有成员和即将替换的显示位置。"""
+    """核对目标已有成员或本次追加的来源成员和即将替换的显示位置。"""
 
     model_config = ConfigDict(extra="forbid")
     position: Literal["primary", "view_default"]
+    appended: bool = Field(False, strict=True, description="选用本次追加的来源成员，确认后指向其新副本")
     previous_id: int | None = Field(gt=0, strict=True)
     id: int = Field(gt=0, strict=True)
     file_id: str = Field(min_length=1, max_length=64)
@@ -259,6 +260,10 @@ class ActorLibraryUpdate(BaseModel):
         if any(row.copy_primary is not None or row.copy_view_default is not None
                for row in self.append_images + (self.retained_images or [])):
             raise ValueError("追加不能指定默认图")
+        dependencies = {(row.id, row.file_id, row.view_angle) for row in self.append_images}
+        if any(row.appended and (row.id, row.file_id, row.view_angle) not in dependencies
+               for row in self.display_choices):
+            raise ValueError("请一起确认默认图所需的档案照")
         positions = [None if row.position == "primary" else row.view_angle for row in self.display_choices]
         if "UNKNOWN" in positions or len(set(positions)) != len(positions):
             raise ValueError("请为主图和每个明确视角分别选择一张档案照")

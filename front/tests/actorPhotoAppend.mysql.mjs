@@ -92,7 +92,7 @@ try {
   const pull = '从导入来源更新项目'
   async function preview(actor, action, source, retained) {
     await open(actor, action)
-    for (const row of source) await region.getByRole('figure').filter({ hasText: row.file_id }).getByRole('checkbox').check({ timeout: 5000 })
+    for (const row of source) await region.getByRole('figure').filter({ hasText: row.file_id }).getByRole('checkbox', { name: '追加档案照 #' + row.id, exact: true }).check({ timeout: 5000 })
     await button('预览更新').click()
     await page.getByText('追加档案照 · ' + source.length, { exact: true }).waitFor()
     for (const row of retained) await page.getByText('保留档案照 · #' + row.id, { exact: true }).waitFor()
@@ -131,6 +131,7 @@ try {
     return added
   }
   await preview(local, push, [side, other], [copy])
+  await page.getByText('自动补缺 · 侧面 · 视角默认', { exact: true }).waitFor({ timeout: 5000 })
   await button('取消预览').click()
   assert.deepEqual(await snapshot(), saved)
   await button('预览更新').click()
@@ -163,6 +164,7 @@ try {
   await remove(imported, newSide)
   await remove(imported, third)
   await preview(imported, pull, [copy], [])
+  await page.getByText('自动补缺 · 主图', { exact: true }).waitFor({ timeout: 5000 })
   await confirm()
   await verify(imported, [], [copy])
   assert.deepEqual(await send(tasks), before)
