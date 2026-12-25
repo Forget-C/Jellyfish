@@ -38,6 +38,10 @@ export type ActorUpdate = {
      */
     hair?: (string | null);
     /**
+     * 更新长期参考时必须提供原列表，原先为空时传 []
+     */
+    expected_references?: Array<AssetPromptReference>;
+    /**
      * 更新文字、标签或风格时逐字段提供对应原值，不含图片参考和详情开放标记
      */
     expected_settings?: Record<string, (string | Array<string> | null)>;
@@ -50,3 +54,4 @@ export type ActorUpdate = {
     style?: (ProjectStyle | null);
     visual_style?: (ProjectVisualStyle | null);
 };
+

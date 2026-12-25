@@ -40,7 +40,7 @@ try {
   const file_id = (await file.json()).data.id
   const photo = await send(actorUrl + '/images', { file_id, view_angle: 'FRONT' })
   const borrowed = await role('仅借图')
-  await send(borrowed, { references: [{ role: 'identity', source_kind: 'actor', source_id: actor.id,
+  await send(borrowed, { expected_references: [], references: [{ role: 'identity', source_kind: 'actor', source_id: actor.id,
     source_image_id: photo.id, file_id, view_angle: 'FRONT' }] }, 'PATCH')
   const looks = trial + '/looks'
   const costume = await image('工装', 'gold')

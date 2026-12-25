@@ -81,7 +81,7 @@ try {
   const initial = await send(original)
   const add = () => send(images, { file_id: fileId, view_angle: 'FRONT' })
   const review = async url => url + '?review=' + (await send(url + '/removal')).review
-  const write = photo => client.request.patch(role, { data: { references: [{
+  const write = photo => client.request.patch(role, { data: { expected_references: [], references: [{
     source_kind: 'actor', source_id, source_image_id: photo.id, file_id: fileId, view_angle: 'FRONT', role: 'identity',
   }] } })
   async function compete(order, save, remove) {
@@ -108,7 +108,7 @@ try {
     assert.equal((await send(original)).usage_count, initial.usage_count + (kept ? 2 : 0))
     await verify()
     if (kept) {
-      await other(role, { references: [] }, 'PATCH')
+      await other(role, { expected_references: (await send(role)).references, references: [] }, 'PATCH')
       assert.equal((await page.request.delete(await review(images + '/' + photo.id))).status(), 200)
     }
   }
@@ -128,7 +128,7 @@ try {
   const references = [{ role: 'identity', source_kind: 'actor', source_id: (await send(shared)).id,
     source_image_id: member.id, file_id, view_angle: 'FRONT' }]
   const visible = await create('character', '周宁')
-  await other(visible, { references }, 'PATCH')
+  await other(visible, { expected_references: [], references }, 'PATCH')
   const restricted = await project('受限项目')
   const hidden = await create('character', '受限角色', restricted.id)
   const hiddenLooks = hidden + '/looks'

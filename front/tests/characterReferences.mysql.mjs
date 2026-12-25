@@ -118,7 +118,7 @@ try {
     await page.locator('.asset-reference-item img[src*="' + photo.file_id + '"]').waitFor()
     await check([reference])
     const outside = { ...reference, source_id: (await send(other)).id, file_id: foreign.file_id, source_image_id: foreign.id }
-    await assert.rejects(send(url, { references: [outside] }, 'PATCH'), /^AssertionError.*400/)
+    await assert.rejects(send(url, { expected_references: [reference], references: [outside] }, 'PATCH'), /^AssertionError.*400/)
     await check([reference])
   }
   const protectedPhotoPath = library + '/images/' + photo.id

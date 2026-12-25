@@ -118,7 +118,7 @@ try {
   const client = await device({ viewport: { width: 1280, height: 800 } })
   const extra = { role: 'style', source_kind: 'actor', source_id: local.id, source_image_id: a.id,
     file_id: a.file_id, view_angle: a.view_angle }
-  const changed = await client.request.patch(entity, { data: { references: [...role.references, extra] } })
+  const changed = await client.request.patch(entity, { data: { expected_references: role.references, references: [...role.references, extra] } })
   assert.ok(changed.ok(), await changed.text())
   const confirm = async (panel, status) => {
     const result = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes(role.id + '?review='))

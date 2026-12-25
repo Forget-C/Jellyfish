@@ -56,7 +56,7 @@ try {
   const otherId = await project()
   const other = await create('actor', '江涛', otherId)
   const foreign = await add(other, 'blue', 'FRONT', otherId)
-  await send(library, { references: [{ file_id: main.file_id, role: 'style' }] }, 'PATCH')
+  await send(library, { expected_references: [], references: [{ file_id: main.file_id, role: 'style' }] }, 'PATCH')
   const libraryBefore = await send(library)
   const sourceBefore = await send(library + '/images')
   const ownership = (await send(studio + '/files/' + photo.file_id)).usages
@@ -140,7 +140,7 @@ try {
     { ...reference, source_image_id: main.id },
     { ...reference, view_angle: 'LEFT' },
   ]) {
-    await assert.rejects(send(url, { references: [invalid] }, 'PATCH'), /^AssertionError.*400/)
+    await assert.rejects(send(url, { expected_references: [reference, costume], references: [invalid] }, 'PATCH'), /^AssertionError.*400/)
     await check([reference, costume])
   }
   const protectedPhotoPath = library + '/images/' + photo.id

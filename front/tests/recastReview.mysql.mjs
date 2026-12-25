@@ -55,7 +55,7 @@ try {
   }
   const references = [await reference('costume', '大衣', 'orange'), await reference('prop', '眼镜', 'lime')]
   await editLook(send, looks + '/' + work.id, { references })
-  await send(role, { references }, 'PATCH')
+  await send(role, { expected_references: [], references }, 'PATCH')
   const read = async () => {
     assert.deepEqual((await send(role)).references, references)
     return Promise.all([looks, other, role + '/images', studio + '/chapters/' + chapter.id].map(url => send(url)))

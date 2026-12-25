@@ -90,7 +90,7 @@ try {
   assert.equal((await peer.request.delete(base + '/images/' + c, { data: last })).status(), 409)
   await send(base, changes([]), 'PATCH')
   const fileId = saved.images.find(item => item.id === c).file_id
-  await send(entity, { references: [{ file_id: fileId, role: 'identity' }] }, 'PATCH')
+  await send(entity, { expected_references: [], references: [{ file_id: fileId, role: 'identity' }] }, 'PATCH')
   assert.equal((await page.request.delete(fileUrl(c))).status(), 409)
   await remove(c, 409)
   await check([c], c, [c])
@@ -114,7 +114,7 @@ try {
   }
   await confirm(409)
   await page.getByText(/长期参考.*林渡/).waitFor()
-  await send(entity, { references: [] }, 'PATCH')
+  await send(entity, { expected_references: (await send(entity)).references, references: [] }, 'PATCH')
   const media = output + '/media'
   await rename(media, media + '-away')
   try {

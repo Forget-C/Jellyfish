@@ -53,6 +53,9 @@ class ActorCreate(ActorFields, ActorBase):
 class ActorUpdate(ActorFields):
     """局部更新演员设定，区分未传与显式清空。"""
 
+    expected_references: list[AssetPromptReference] = Field(
+        default_factory=list, description="更新长期参考时必须提供原列表，原先为空时传 []",
+    )
     expected_settings: dict[str, str | list[str] | None] = Field(
         default_factory=dict, description="更新文字、标签或风格时逐字段提供对应原值，不含图片参考和详情开放标记",
     )
@@ -134,6 +137,9 @@ class CharacterCreate(CharacterBase):
 class CharacterUpdate(BaseModel):
     """更新角色自身设定和明确参考，拒绝未知分类字段。"""
 
+    expected_references: list[AssetPromptReference] = Field(
+        default_factory=list, description="更新长期参考时必须提供原列表，原先为空时传 []",
+    )
     expected_settings: dict[str, str | list[str] | None] = Field(
         default_factory=dict, description="更新文字、标签或风格时逐字段提供对应原值，不含图片参考和详情开放标记",
     )
