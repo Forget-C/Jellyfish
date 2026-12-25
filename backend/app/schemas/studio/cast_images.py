@@ -70,3 +70,21 @@ class ActorImageUpdate(BaseModel):
     def _validate_overrides(cls, value):
         """图片级设置仅允许调整展示方式。"""
         return validate_display_overrides(value)
+
+
+class AngleSelection(BaseModel):
+    """用户操作时看到的原件和两个视角的默认成员。"""
+
+    model_config = ConfigDict(extra="forbid")
+    file_id: str
+    view_angle: ActorViewAngle
+    source_default: int | None = Field(strict=True)
+    target_default: int | None = Field(strict=True)
+
+
+class ActorAngleCorrection(BaseModel):
+    """校正只接受当前开放的明确视角，历史值仍可作为来源。"""
+
+    model_config = ConfigDict(extra="forbid")
+    view_angle: Literal["FRONT", "LEFT", "TOP", "BACK"]
+    expected: AngleSelection
