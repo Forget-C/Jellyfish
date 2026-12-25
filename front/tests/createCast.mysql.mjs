@@ -4,7 +4,7 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
 const { studio, origin, device, cleanup } = await storyRuntime({
-  prefix: 'jellyfish-create-cast-', port: 15105, apiPort: 18105,
+  prefix: 'jellyfish-create-cast-', port: 28111, apiPort: 29111,
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -45,9 +45,9 @@ try {
     await button('随建档保存').click()
     await button('默认演员 · ' + (to === '解除选角' ? '未选角' : to)).waitFor()
   }
-  const submit = async status => {
+  const submit = async (status, action = '创建并选用') => {
     const result = page.waitForResponse(r => r.url().endsWith('/entities/character') && r.request().method() === 'POST')
-    await button('保存设定').click()
+    await button(action).click()
     const response = await result
     assert.equal(response.status(), status, await response.text())
     return (await response.json()).data
@@ -58,6 +58,14 @@ try {
     if (name === '新建制作角色') await button('放弃修改并离开').click()
     await panel.waitFor({ state: 'hidden' })
   }
+  await page.goto(origin + '/projects/' + id + '?tab=actors')
+  await button(a.name).click()
+  await button('用此演员新建制作角色').click({ timeout: 5000 })
+  const draft = page.getByRole('dialog', { name: '新建制作角色', exact: true })
+  await draft.getByRole('button', { name: '默认演员 · ' + a.name }).waitFor()
+  assert.equal(await draft.getByRole('textbox', { name: '名称', exact: true }).inputValue(), a.name)
+  await back('新建制作角色')
+  assert.equal((await list()).length, 1)
   const writes = []
   page.on('request', r => {
     if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(r.method())) writes.push([r.method(), new URL(r.url()).pathname])
@@ -71,7 +79,7 @@ try {
   await choose('未选角', a.name)
   await choose(a.name, b.name)
   await choose(b.name, '解除选角')
-  const blank = await submit(201)
+  const blank = await submit(201, '保存设定')
   assert.equal((await send(roles + '/' + blank.id)).default_actor_id, null)
   await back(blank.name)
   await open()
