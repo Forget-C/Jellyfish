@@ -35,6 +35,8 @@ try {
   assert.equal((await post({ token: first.token, selected: [1, 1] })).status(), 422)
   assert.equal((await post({ token: first.token, selected: [-1] })).status(), 422)
   const dialog = page.getByRole('dialog', { name: '新建项目身份' })
+  const expand = () => dialog.getByRole('button', { name: '查看明细' }).click()
+  await expand()
   await dialog.getByText(/林先生.*人物/).first().waitFor()
   const personChoice = dialog.getByRole('checkbox', { name: /新建身份 · 林先生/ })
   await personChoice.check()

@@ -2728,7 +2728,7 @@ function ChapterEditor({
                 if (sameAnalysisSource(base, latest)) setBase(latest)
                 else setConflict(latest)
               }} />}
-            {understanding && chapterId && <ChapterDeletion chapterId={chapterId} title={chapterTitle}
+            {understanding && ownership.editable && chapterId && <ChapterDeletion canWrite={canWrite} chapterId={chapterId} title={chapterTitle}
               disabled={hasUnsavedChanges || saving || !!pending || analysisBusy || !!conflict}
               done={() => { onSaved?.({}); onClose() }} />}
             {understanding && chapterId && <ChapterProjectDifferences key={chapterId + base?.basis_version} chapterId={chapterId}

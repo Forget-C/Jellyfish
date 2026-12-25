@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { StudioChaptersService, type DependentProposal, type UpdateReceipt, type IdentityProposal } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { publishUpdates } from './chapterProjectUpdates'
+import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
 import catalog from '../../storyFields.json'
 
 /** 新建始终从已保存身份开始，不接收编辑器中的临时值。 */
@@ -107,8 +108,10 @@ export function NewProjectIdentity({ chapterId, projectId, disabled, refresh }: 
       </> : rows?.length ? <>
         <p>{t('只使用正式章稿，每组最多十个身份，姓名和主类型随身份建立，其他内容请逐项选择。同名也会另建。')}</p>
         {removed && <Alert type="info" message={removed + t('已取消，依赖该身份的称谓、属性、角色和关系一并移出')} />}
-        <Space direction="vertical">
-          {rows.map(row => <div key={row.token}>
+        {!!options.length && <p>{t('先选择所需身份。只勾选可跨章使用的资料，整组一起提交。')}</p>}
+        <StoryReviewItems items={[...rows, ...options]} title={item => 'name' in item ? item.name : item.label}
+          summary={t('新建身份') + ' ' + picked.length + ' / ' + rows.length + ' · ' + t('故事角色') + ' / ' + t('关系') + ' ' + dependent.length + ' / ' + options.length}>
+          {row => 'name' in row ? <div key={row.token}>
             <Checkbox disabled={busy} checked={!!selected[row.token]} onChange={event => toggle(row, event.target.checked)}>
               {t('新建身份')} · {row.name} · {t(catalog.kinds[row.kind as keyof typeof catalog.kinds] ?? '待定')} {row.category} · #{row.start + 1}「{row.excerpt}」
             </Checkbox>
@@ -125,19 +128,14 @@ export function NewProjectIdentity({ chapterId, projectId, disabled, refresh }: 
                 </Checkbox>)}
               </Space>
             </Checkbox.Group>}
-          </div>)}
-        </Space>
-        {!!options.length && <>
-          <p>{t('先选择所需身份。只勾选可跨章使用的资料，整组一起提交。')}</p>
-          <Checkbox.Group<string> disabled={busy} value={dependent} onChange={choose}>
-            <Space direction="vertical">
-              {options.map(item => <Checkbox key={item.token} value={item.token}
-                disabled={busy || item.requires.some(key => !picked.some(row => row.owner === key && !independent.includes(row.token)))}>
-                {t(item.action === '采用关系' ? '关系' : '故事角色')} · {item.label} · {Object.values(item.conditions).join('、')} · #{item.start + 1}「{item.excerpt}」
-              </Checkbox>)}
-            </Space>
-          </Checkbox.Group>
-        </>}
+          </div> : <div key={row.token}>
+            <Checkbox checked={dependent.includes(row.token)}
+              onChange={event => choose(event.target.checked ? [...dependent, row.token] : dependent.filter(token => token !== row.token))}
+              disabled={busy || row.requires.some(key => !picked.some(person => person.owner === key && !independent.includes(person.token)))}>
+              {t(row.action === '采用关系' ? '关系' : '故事角色')} · {row.label} · {Object.values(row.conditions).join('、')} · #{row.start + 1}「{row.excerpt}」
+            </Checkbox>
+          </div>}
+        </StoryReviewItems>
       </> : !error && t('暂无可新建的正式身份')}
     </Modal>
   </>
