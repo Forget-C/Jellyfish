@@ -1,4 +1,8 @@
 {
+  "本项目已有以下直接导入的演员": "Actors already imported into this project",
+  "查看已有演员": "View existing actor",
+  "再次导入": "Import again",
+  "本项目已有该演员的副本，请查看已有演员或确认再次导入。": "This actor has already been imported. Review an existing actor or confirm another import.",
   "当前项目": "the current project",
   "衍生演员": "Derive actor",
   "确认衍生": "Create derived actor",

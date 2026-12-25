@@ -1,4 +1,4 @@
-import { ActorCopyPhotos, ActorCopyReview, useActorCopyReview } from './ActorCopyReview'
+import { ExistingImports, ActorCopyPhotos, ActorCopyReview, useActorCopyReview } from './ActorCopyReview'
 import { useUiText } from '../../../../uiText'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Empty, Image, Input, Pagination, Segmented, Skeleton, Tag, Button } from 'antd'
@@ -28,7 +28,7 @@ type Props = {
   casting?: CastingTarget
   mode: 'import' | 'select' | 'same-name'; projectId: string; kind: ResourceKind; objectName?: string
   assetId?: string | null; disabled?: boolean; onClose: () => void
-  onConfirm: (choice: ResourceChoice, name: string, requestId: string, actorFields?: ActorCopyFields, photos?: ReviewedProfileImage[]) => Promise<ResourceSelectionResult>
+  onConfirm: (choice: ResourceChoice, name: string, requestId: string, actorFields?: ActorCopyFields, photos?: ReviewedProfileImage[], reimport?: boolean) => Promise<ResourceSelectionResult>
 }
 
 /** One drawer session owns querying and selection; callers own resource creation and scene binding. */
@@ -80,16 +80,41 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, projectName,
       .finally(() => { if (current) setPicturesLoading(false) })
     return () => { current = false }
   }, [kind, selected, pictureRetry])
+  const [copies, setCopies] = useState<ResourceChoice[]>()
+  const [repeat, setRepeat] = useState(false)
+  const [copyError, setCopyError] = useState('')
+  useEffect(() => {
+    if (!actorImport || !selected) return
+    let current = true
+    setCopies(undefined)
+    setCopyError('')
+    setRepeat(false)
+    const load = async () => {
+      const items: ResourceChoice[] = []
+      for (let index = 1; current; index++) {
+        const { data } = await StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
+          entityType: 'actor', projectId, importedActorId: selected.id, page: index, pageSize: 100,
+        })
+        if (!data?.items.length) break
+        items.push(...data.items as ResourceChoice[])
+        if (items.length >= data.pagination.total) break
+      }
+      if (current) setCopies(items)
+    }
+    void load().catch(cause => { if (current) setCopyError(apiErrorMessage(cause)) })
+    return () => { current = false }
+  }, [actorImport, selected, projectId, retry])
+  const checkCopies = actorImport && (!copies || (!!copies.length && !repeat))
   const reviewActor = actorImport && selected && !picturesLoading && !pictureError
   const review = useActorCopyReview(reviewActor && (selected.origin === 'created' || selected.details_editable) ? selected : undefined, reviewActor ? pictures : [])
-  const blocked = disabled || !selected || loading || selected.source === 'library' && !created && (!copyName.trim() || picturesLoading || !!pictureError || (actorImport ? !review.valid || !projectName : !pictures.length))
+  const blocked = checkCopies || disabled || !selected || loading || selected.source === 'library' && !created && (!copyName.trim() || picturesLoading || !!pictureError || (actorImport ? !review.valid || !projectName : !pictures.length))
   const content = useRef<HTMLDivElement>(null)
   const submit = async () => {
     if (lock.current || blocked || !selected) return false
     lock.current = true; setPending(true); setError('')
     try {
       const result = await onConfirm(selected, copyName.trim(), requestId.current,
-        reviewActor ? review.selected : undefined, reviewActor && review.photos.length ? review.photos : undefined)
+        reviewActor ? review.selected : undefined, reviewActor && review.photos.length ? review.photos : undefined, actorImport && repeat || undefined)
       if (result.created) setCreated(true)
       if (result.complete) { accepted.current = true; return true }
       content.current?.scrollTo({ top: 0 })
@@ -125,14 +150,16 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, projectName,
           title={<span title={row.name}>{row.name}</span>} imageUrl={resolveAssetUrl(row.thumbnail)} imageAlt={row.name}
           imageFit={kind === 'scene' ? 'cover' : 'contain'} enablePreview={false}
           selection={{ label: uiText("选择{{name}}", { name: row.name }), selected: selected?.id === row.id && selected.source === row.source, disabled: pending || created,
-            onSelect: () => { if (selected?.id === row.id && selected.source === row.source) return; review.reset(); setSelected(row); setCopyName(row.name); setPictures([]); setPicturesLoading(true); setPictureError(''); requestId.current = crypto.randomUUID() } }}
+            onSelect: () => { if (selected?.id === row.id && selected.source === row.source) return; review.reset(); setCopies(undefined); setSelected(row); setCopyName(row.name); setPictures([]); setPicturesLoading(true); setPictureError(''); requestId.current = crypto.randomUUID() } }}
           extra={<><Tag>{row.source === 'project' ? uiText("项目资源") : uiText("资产库")}</Tag>{selected?.id === row.id && selected.source === row.source && <CheckCircleFilled aria-label={uiText("已选中")} />}</>}
           meta={<><ResourceCardMetadata asset={row} /><div className="project-resource-description" title={row.description ?? undefined}>{row.description?.trim() || uiText("未填写简介")}</div></>}
         />)}</div>
         {total > 12 && <Pagination size="small" current={page} pageSize={12} total={total} showSizeChanger={false} onChange={setPage} disabled={pending || created} />}
       </> : !error && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sameName ? uiText("未找到同名资源") : source === 'library' ? importing ? query ? uiText("未找到匹配的资产") : uiText("资产库暂无可导入资产") : uiText("未找到匹配的资产库资源") : uiText("未找到匹配的项目资源")} />}
       {selected && <section className="resource-import-selection"><strong>{uiText("已选资源：")}{selected.name}</strong><p>{selected.description || uiText("未填写描述")}</p>
-        {selected.source === 'library' && <>{reviewActor ? <>
+        {checkCopies ? copyError ? <Alert type="error" message={copyError} action={<Button onClick={() => setRetry(value => value + 1)}>{uiText("重试来源")}</Button>} />
+          : copies ? <ExistingImports copies={copies} onRepeat={() => setRepeat(true)} /> : <Skeleton active />
+          : selected.source === 'library' && <>{reviewActor ? <>
           <p>{uiText("导入到「{{name}}」，外貌资料独立保存。", { name: projectName })}</p>
           <ActorCopyPhotos review={review} disabled={pending || created} previewOpen={previewOpen} onPreview={setPreviewOpen} />
           <ActorCopyReview review={review} name={copyName} projectId={projectId} disabled={pending || created} />

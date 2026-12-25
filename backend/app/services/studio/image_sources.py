@@ -15,7 +15,7 @@ from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.file_scope import project_private_file_ids
 from app.services.studio.entity_images import checked_asset_file_id, require_image_writable
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type, LINK_MODEL_BY_ENTITY
-from app.services.studio.entity_crud import flush_resource, get_entity
+from app.services.studio.entity_crud import direct_import_filter, flush_resource, get_entity
 from app.services.studio.files import require_available_file
 from app.services.studio.resource_image_copies import copy_image_file
 from app.utils.project_links import upsert_project_link
@@ -125,6 +125,10 @@ async def create_image_source(db, *, entity_type, request):
         raise HTTPException(422, "角色上传需要项目")
     require_image_writable(entity_type)
     payload = request.model_dump(mode="json")
+    if not request.reimport_actor:
+        del payload["reimport_actor"]
+    elif entity_type != "actor" or not request.source_id:
+        raise HTTPException(422, "仅从资产库导入演员时可确认再次导入")
     # 保持已有创建请求的指纹不变。
     for field in ("primary_file_id", "supplementary_info", "expected_actor_fields", "expected_profile_images"):
         if payload[field] is None:
@@ -200,6 +204,13 @@ async def create_image_source(db, *, entity_type, request):
     previous = await read_retry(db, spec, entity_type, request.id, fingerprint)
     if previous is not None:
         return previous
+    if entity_type == "actor" and request.source_id:
+        await require_asset_scope(db, request.project_id, "read")
+        # 已锁定来源，用当前读检查并发完成的首次导入。原请求重试在此之前返回。
+        if not request.reimport_actor and await db.scalar(select(spec.model.id).where(
+                spec.model.project_id == request.project_id, direct_import_filter(request.source_id)
+        ).limit(1).with_for_update()):
+            raise HTTPException(409, "本项目已有该演员的副本，请查看已有演员或确认再次导入。")
     target = spec.model(id=request.id, name=request.name, project_id=request.project_id,
         origin="library" if request.source_id else "upload", source_kind=entity_type if request.source_id else None,
         source_id=request.source_id, source_request_hash=fingerprint, **fields)

@@ -279,6 +279,7 @@ export class StudioEntitiesService {
         projectId,
         q,
         exactName,
+        importedActorId,
         source,
         hasCover,
         style,
@@ -301,6 +302,10 @@ export class StudioEntitiesService {
          * 按数据库名称规则匹配同名对象
          */
         exactName?: (string | null),
+        /**
+         * 仅查询项目从指定库演员直接导入的副本
+         */
+        importedActorId?: (string | null),
         /**
          * 卡片来源，多个值取并集
          */
@@ -332,6 +337,7 @@ export class StudioEntitiesService {
                 'project_id': projectId,
                 'q': q,
                 'exact_name': exactName,
+                'imported_actor_id': importedActorId,
                 'source': source,
                 'has_cover': hasCover,
                 'style': style,

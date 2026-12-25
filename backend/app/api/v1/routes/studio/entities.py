@@ -184,6 +184,7 @@ async def list_entities(
     project_id: str | None = Query(None, description="所属项目；不传时仅查询共享资产"),
     q: str | None = Query(None, description="关键字，过滤 name/description"),
     exact_name: str | None = Query(None, description="按数据库名称规则匹配同名对象"),
+    imported_actor_id: str | None = Query(None, description="仅查询项目从指定库演员直接导入的副本"),
     source: list[Literal["created", "library", "upload", "project", "role_conversion"]] | None = Query(
         None, description="卡片来源，多个值取并集",
     ),
@@ -201,6 +202,7 @@ async def list_entities(
         project_id=project_id,
         q=q,
         exact_name=exact_name,
+        imported_actor_id=imported_actor_id,
         source=source,
         has_cover=has_cover,
         style=style,

@@ -72,6 +72,11 @@ async def _filter_project_sources(db, rows: list[dict[str, Any]]) -> None:
                 row["source_character_id"] = None
 
 
+def direct_import_filter(source_id: str):
+    """只按库演员直接导入关系识别副本，目标项目由调用方限定。"""
+    return (Actor.origin == "library") & (Actor.source_kind == "actor") & (Actor.source_id == source_id)
+
+
 async def list_entities_paginated(
     db: AsyncSession,
     *,
@@ -85,6 +90,7 @@ async def list_entities_paginated(
     page_size: int,
     project_id: str | None = None,
     exact_name: str | None = None,
+    imported_actor_id: str | None = None,
     source: list[str] | None = None,
     has_cover: bool | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
@@ -93,6 +99,12 @@ async def list_entities_paginated(
     await require_asset_scope(db, project_id, "read")
     stmt = select(spec.model)
     stmt = stmt.where(spec.model.project_id == project_id)
+    if imported_actor_id is not None:
+        if entity_type_norm != "actor" or not project_id:
+            raise HTTPException(422, "查询直接导入副本需要指定项目和演员")
+        if not await db.scalar(select(Actor.id).where(Actor.id == imported_actor_id, Actor.project_id.is_(None))):
+            raise HTTPException(404, "请选择资产库中的对应资源")
+        stmt = stmt.where(direct_import_filter(imported_actor_id))
     if exact_name is not None:
         stmt = stmt.where(spec.model.name == exact_name.strip())
     stmt = apply_keyword_filter(stmt, q=q, fields=[spec.model.name, spec.model.description])

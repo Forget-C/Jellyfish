@@ -81,6 +81,7 @@ class StudioEntitiesService:
         page_size: int,
         project_id: str | None = None,
         exact_name: str | None = None,
+        imported_actor_id: str | None = None,
         source: list[str] | None = None,
         has_cover: bool | None = None,
     ) -> tuple[list[dict[str, object]], int]:
@@ -90,6 +91,7 @@ class StudioEntitiesService:
             project_id=project_id,
             q=q,
             exact_name=exact_name,
+            imported_actor_id=imported_actor_id,
             source=source,
             has_cover=has_cover,
             style=style,

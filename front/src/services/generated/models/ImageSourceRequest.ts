@@ -14,6 +14,10 @@ export type ImageSourceRequest = {
     project_id?: (string | null);
     source_id?: (string | null);
     /**
+     * 已有直接副本时明确再次导入独立演员
+     */
+    reimport_actor?: boolean;
+    /**
      * 导入已核对的演员外貌、标签和自身风格，未提供档案照核对信息时不复制图片
      */
     expected_actor_fields?: (ActorCopyFields | null);

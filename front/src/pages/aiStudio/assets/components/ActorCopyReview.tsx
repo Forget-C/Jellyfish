@@ -3,7 +3,7 @@ import { Alert, Button, Checkbox, Image, Radio } from 'antd'
 import { StudioEntitiesService, type ActorCopyFields } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { profileSnapshot, type ResourcePicture } from '../resourceImages'
-import { buildFileDownloadUrl } from '../utils'
+import { buildFileDownloadUrl, resolveAssetUrl } from '../utils'
 import { ASSET_FIELDS, type AssetFacts } from './AssetFactsFields'
 
 type Profile = AssetFacts & { name: string; tags?: string[] | null; visual_style?: string | null; style?: string | null }
@@ -56,6 +56,33 @@ export function useActorCopyReview(actor: Profile | undefined, pictures: Resourc
   }
 }
 
+export function ExistingImports({ copies, onRepeat }: { copies: (Profile & { id: string; thumbnail?: string | null })[]; onRepeat: () => void }) {
+  const t = useUiText()
+  const [visible, setVisible] = useState<string>()
+  return <div className="break-all">
+    <p>{t('本项目已有以下直接导入的演员')}</p>
+    {copies.map(copy => <div key={copy.id}>
+      <strong>{copy.name}</strong>
+      <Button type="link" onClick={() => setVisible(visible === copy.id ? undefined : copy.id)}>
+        {t(visible === copy.id ? '收起' : '查看已有演员')}
+      </Button>
+      {visible === copy.id && <>
+        {copy.thumbnail && <Image width={112} preview={false} src={resolveAssetUrl(copy.thumbnail)} alt={copy.name} />}
+        <ActorSummary actor={copy} />
+      </>}
+    </div>)}
+    <Button onClick={onRepeat}>{t('再次导入')}</Button>
+  </div>
+}
+
+function ActorSummary({ actor }: { actor: Profile }) {
+  const t = useUiText()
+  return <>
+    {fields(actor).map(item => <div key={item.key}>{t(item.label)} · <span>{item.value}</span></div>)}
+    <div>{actor.tags?.join(' · ')}</div><div>{actor.visual_style} {actor.style}</div>
+  </>
+}
+
 export function ActorCopyReview({ review, name, projectId, disabled }: {
   review: ReturnType<typeof useActorCopyReview>; name: string; projectId?: string; disabled: boolean
 }) {
@@ -88,8 +115,7 @@ export function ActorCopyReview({ review, name, projectId, disabled }: {
     {existing && <Alert type="warning" message={t('目标已有同名演员，请修改副本名称。')}
       action={<Button onClick={() => setShow(!show)}>{t(show ? '收起' : '查看同名演员')}</Button>}
       description={show && <div className="break-all"><strong>{existing.name}</strong>
-        {fields(existing).map(item => <div key={item.key}>{t(item.label)} · <span>{item.value}</span></div>)}
-        <div>{existing.tags?.join(' · ')}</div><div>{existing.visual_style} {existing.style}</div>
+        <ActorSummary actor={existing} />
       </div>} />}
   </>
 }

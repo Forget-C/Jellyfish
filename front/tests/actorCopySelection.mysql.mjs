@@ -165,6 +165,7 @@ try {
       const controls = api + '/test/runtime-controls'
       await send(controls, { unavailable_media_key: 'files/' + side.file_id + '.png' })
       await openImport()
+      await button('再次导入').click()
       await page.getByText('图片无法读取，不能复制').waitFor({ timeout: 5000 })
       assert.ok(await check(side).isDisabled())
       await count(3)
