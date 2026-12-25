@@ -6,7 +6,7 @@ const identities = names.map((name, i) => ({
   name, excerpt: name, unit: 1, reason: '姓名和职业明示',
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-recommend-', port: 35815, apiPort: 38815,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
@@ -58,6 +58,9 @@ try {
   await button('重新分析全文身份').click()
   assert.equal((await accepted).status(), 201)
   await button('取消分析').waitFor({ state: 'hidden', timeout: 20000 })
+  const { task_id } = (await (await accepted).json()).data
+  const completed = await send(api + '/api/v1/film/tasks/' + task_id + '/result')
+  assert.equal(completed.status, 'succeeded')
   assert.deepEqual(await matches(), [targets[0].id, targets[2].id].sort())
   const preview = () => send(path + '/identity-preview', { role_changes: { edits: {}, selections: [] } })
   const subject = studio + story + '/story-evidence/identity/' + targets[1].id
