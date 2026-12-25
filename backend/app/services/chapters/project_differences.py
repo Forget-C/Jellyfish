@@ -15,7 +15,7 @@ from app.models.studio_projects import Chapter, ChapterHistory
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceGroup
 from app.schemas.studio.story_identities import AliasCondition, StoryDetails, StoryWrite
 from app.schemas.studio.story_relations import DirectQuery
-from app.services.chapters import project_relations
+from app.services.chapters import project_relations, project_roles
 from app.services.chapters.legacy_facts import recover_facts
 from app.services.chapters.identity_clues import current_clues
 from app.services.chapters.project_recommendations import review_match
@@ -36,7 +36,7 @@ class SuggestionChoice(BaseModel):
     """只能处理刚核对过的具体建议。"""
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     token: str = Field(pattern='^[0-9a-f]{64}$')
-    action: Literal['采用关系', '采用称谓', '仅保留本章', '暂缓', '拒绝本次', '明确排除', '修订决定']
+    action: Literal['新建故事角色', '更新故事角色', '采用关系', '采用称谓', '仅保留本章', '暂缓', '拒绝本次', '明确排除', '修订决定']
     reason: str = Field(min_length=1, max_length=255)
     additional: list[AdditionalSource] = Field(default_factory=list, max_length=31)
     grouping: Literal['各章独立支持', '各章须合读'] | None = None
@@ -53,6 +53,7 @@ class ProjectDifference(BaseModel):
     kind: Literal['新增', '补充', '修正', '关联', '追加出处', '冲突', '一致']
     owner: str
     target: str
+    role: project_roles.ChapterRolePreview | None = None
     peer_id: str = ''
     semantic: str = ''
     name: str
@@ -149,7 +150,7 @@ async def _kinship(graph, row, linked):
         support=[edge.evidence for edge in precise])
 
 
-async def differences(db, chapter):
+async def differences(db, chapter, *, role_links=None):
     """按正式关联编号读目标。无效关联只提示重核，不猜测同名替代者。"""
     record = await db.scalar(select(ChapterHistory).where(
         ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
@@ -163,7 +164,8 @@ async def differences(db, chapter):
     people = {p['id']: p for p in state.get('identities', [])}
     if await current_clues(db, chapter.project_id, reading.get('project_checks', [])):
         people.update({p['id']: p for p in reading.get('identities', [])})
-    options = {o['owner']: o for o in assignment_options(state, record.content['raw_text'])
+    all_options = assignment_options(state, text)
+    options = {o['owner']: o for o in all_options
                if o['kind'] == 'identity'}
     graph = ProjectStoryGraph(db, chapter.project_id)
     rows, linked = [], {}
@@ -189,6 +191,16 @@ async def differences(db, chapter):
                 kind='关联', owner=option['owner'], target=target, name=option['name'],
                 field='identity', before=[], value=option['name'], start=option['start'],
                 excerpt=option['excerpt'], reason='关联目标需重新核实', impact='请先核对项目关联'))
+    for local in all_options:
+        if local['kind'] != 'role' or local['owner'] not in linked:
+            continue
+        if role_links is None:
+            role_links = {}
+        if 'by_identity' not in role_links:
+            role_links['by_identity'] = await project_roles.visible_links(db, chapter.project_id)
+        match = next(m for m in state['project_matches'] if m['owner'] == local['owner'])
+        values = project_roles.compare(linked[local['owner']], match, local, role_links['by_identity'])
+        rows.append(ProjectDifference(**values))
     seen = set()
     for row in state.get('relations', []):
         if text[row['start']:row['end']] != row['excerpt']:
@@ -218,9 +230,10 @@ async def project_suggestions(db, project_id):
     """只集中显示可读章节的正式建议，一致项留在章内。"""
     chapters = await db.scalars(select(Chapter).where(Chapter.project_id == project_id).order_by(Chapter.index))
     items = []
+    role_links = {}
     for chapter in chapters:
         if await allows_chapter(db, chapter, "read"):
-            items.extend(row for row in await differences(db, chapter) if row.kind != '一致' or row.decision in ('采用称谓', '采用关系'))
+            items.extend(row for row in await differences(db, chapter, role_links=role_links) if row.kind != '一致' or row.decision in ('采用称谓', '采用关系', '新建故事角色', '更新故事角色'))
     return items
 
 
@@ -235,6 +248,8 @@ def _scope(item):
 
 
 def _suggestion_basis(item):
+    if item.role:
+        return _key(_scope(item), item.chapter_id, item.owner, item.excerpt, item.role.local_id, item.role.traits)
     return _key(_scope(item), item.chapter_id, item.owner, item.excerpt)
 
 
@@ -265,7 +280,7 @@ async def _decisions(db, project_id, items):
     for item in items:
         prior = kept.get(_chapter_scope(item)) or local.get(_suggestion_basis(item))
         guard = shared.get(_scope(item))
-        item.token = _key(item.model_dump(), prior.id if prior else None, guard.id if guard else None)
+        item.token = _key(item.model_dump(exclude_none=True), prior.id if prior else None, guard.id if guard else None)
         if guard and guard.action == '明确排除':
             prior = guard
         if prior:
@@ -279,10 +294,12 @@ async def decide(db, chapter, choice):
     item = next((row for row in items if row.token == choice.token and row.kind != '一致'), None)
     if not item:
         raise HTTPException(409, '建议已变化，请重新核对')
-    if (choice.action == '修订决定') != (item.decision == '明确排除') or item.decision in ('拒绝本次', '仅保留本章', '采用称谓', '采用关系'):
+    if (choice.action == '修订决定') != (item.decision == '明确排除') or item.decision in ('拒绝本次', '仅保留本章', '采用称谓', '采用关系', '新建故事角色', '更新故事角色'):
         raise HTTPException(409, '此项已处理，请先核对已有决定')
     if bool(choice.grouping) != bool(choice.additional) or choice.additional and choice.action != '采用称谓':
         raise HTTPException(422, '请选择要一并采用的称谓和依据组')
+    if choice.action in ('新建故事角色', '更新故事角色'):
+        await project_roles.adopt(db, chapter, item, choice.action, await _source_position(db, chapter, item))
     if choice.action == '采用关系':
         await project_relations.adopt(db, item, await _source_position(db, chapter, item))
     if choice.action == '采用称谓':
