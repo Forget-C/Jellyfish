@@ -21,7 +21,7 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
-from app.services.chapters import fact_use, project_impacts, history, identity_outline, new_project_identity, project_differences, storyboard_duplicates, storyboard_undo
+from app.services.chapters import fact_use, project_impacts, history, identity_group, identity_outline, new_project_identity, project_differences, storyboard_duplicates, storyboard_undo
 from app.services.common import (
     entity_not_found,
 )
@@ -200,6 +200,30 @@ async def create_project_identity(
     if chapter.project_id != project_id or not await allows_story(db, project_id, "read") or not await allows_story(db, project_id, "update"):
         raise HTTPException(403, "无权处理此建议")
     return success_response(await new_project_identity.create(db, chapter, choice))
+
+
+@router.get("/{chapter_id}/identity-group", operation_id="identity_dependencies")
+async def identity_dependencies(
+    chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[identity_group.DependentProposal]]:
+    """读取新身份可一并确认的角色与关系。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    if not await allows_story(db, chapter.project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await identity_group.dependencies(db, chapter))
+
+
+@router.post("/{chapter_id}/identity-group", operation_id="create_identity_group")
+async def create_identity_group(
+    chapter_id: str, project_id: str, choice: identity_group.IdentityGroup,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[dict[str, str]]:
+    """同一事务中确认所选身份、角色与关系。"""
+    await require_project(db, project_id, "read", lock=True)
+    chapter = await require_chapter(db, chapter_id, "update", lock=True)
+    if chapter.project_id != project_id or not await allows_story(db, project_id, "read") or not await allows_story(db, project_id, "update"):
+        raise HTTPException(403, "无权处理此建议")
+    return success_response(await identity_group.create(db, chapter, choice))
 
 
 @router.get("/{chapter_id}/project-differences", operation_id="chapter_project_differences")
