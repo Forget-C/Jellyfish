@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ScriptContinuity } from './ScriptContinuity';
 import type { ScriptFact } from './ScriptFact';
 import type { ScriptLink } from './ScriptLink';
 /**
@@ -15,6 +16,7 @@ export type ScriptConversion = {
     explanations: Array<Record<string, any>>;
     references: Array<Record<string, any>>;
     links: Array<ScriptLink>;
+    continuity?: Array<ScriptContinuity>;
     events?: Array<ScriptFact>;
     relations?: Array<ScriptFact>;
     fact_waits?: Array<ScriptFact>;

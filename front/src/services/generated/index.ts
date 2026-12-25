@@ -747,6 +747,7 @@ export type { SceneShootingNote } from './models/SceneShootingNote';
 export type { SceneTaskEvidence } from './models/SceneTaskEvidence';
 export type { SceneUpdate } from './models/SceneUpdate';
 export type { ScriptBoundaryDecision } from './models/ScriptBoundaryDecision';
+export type { ScriptContinuity } from './models/ScriptContinuity';
 export type { ScriptConversion } from './models/ScriptConversion';
 export type { ScriptDraft } from './models/ScriptDraft';
 export type { ScriptFact } from './models/ScriptFact';

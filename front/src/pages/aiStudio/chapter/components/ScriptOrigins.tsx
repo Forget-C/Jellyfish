@@ -73,6 +73,16 @@ export function ScriptOrigins({ draft }: { draft: ScriptDraft }) {
     </Space>
     {selected && <>
       <p>{t('原文')} [{selected.start},{selected.end}) · {selected.excerpt}</p>
+      {conversion.continuity?.filter(row => row.target === selected.target).map((row, i) => {
+        const source = values.get(row.source)
+        const origin = links.findIndex(link => link.target === row.source && link.start <= row.start && link.end >= row.end)
+        return <div key={i}>
+          <Button type="link" disabled={!source || origin < 0} onClick={() => change(origin)}>
+            {source ? t('第 {{count}} 场', { count: source.order }) : t('待核对')} · {t(row.kind)} · {row.subject} · {row.excerpt}
+          </Button>
+          [{row.start},{row.end})
+        </div>
+      })}
       <FactOrigins conversion={conversion} target={selected.target} />
       <label>{t('原文位置')}
         <select value={index} onChange={event => change(Number(event.target.value))}>

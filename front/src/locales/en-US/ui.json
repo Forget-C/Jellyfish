@@ -1,4 +1,11 @@
 {
+  "伤势": "Injury",
+  "空间位置": "Spatial position",
+  "外观": "Appearance",
+  "未完动作": "Unfinished action",
+  "认知": "Knowledge",
+  "时间": "Time",
+  "前因": "Cause",
   "地点起点已按本句唯一原文修正": "Location offset corrected using the only matching text in this sentence",
   "核对场界原文": "Check the source at this boundary",
   "只补入此段，不重新分析或正式采用": "Resume only this section without reanalysis or adoption",

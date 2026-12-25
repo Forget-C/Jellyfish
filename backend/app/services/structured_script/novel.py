@@ -7,10 +7,20 @@ from typing import Literal
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.structured_script import ContinuityKind
 from app.services.directing.errors import DirectingOutputError
 from app.services.structured_script.declared import TableRule, ReuseRule, has_repeated_table
 from app.services.structured_script.mixed import apply_tables
 from app.services.structured_script.structure import locate_field
+
+
+class Continuation(BaseModel):
+    """通过原句序号区分重复动作，仅取明示的状态和对象。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    source: int = Field(ge=1)
+    kind: ContinuityKind
+    subject: str = Field(pattern=r'\S')
+    excerpt: str = Field(pattern=r'\S')
 
 
 class Passage(BaseModel):
@@ -37,6 +47,7 @@ class Passage(BaseModel):
     viewpoint: str = ''
     knowledge: str = ''
     restriction: str = ''
+    continuity: list[Continuation] = Field(default_factory=list)
 
 
 class Arrangement(BaseModel):
@@ -75,6 +86,10 @@ def _arrange(llm, inputs, rows):
               '不同事件即使写法相同也不共用。每次从本段摘录视点 viewpoint、信息范围 knowledge、'
               '揭示限制 restriction，不得复制其他视点知道的内容。'
               '本句内地点可用 location_start 提交绝对字符起点。若本句开始是否另起一场不确定，用 boundary_question 说明两种归属，不自行改场。'
+              '只在确需延续的项用 continuity 指向各个必要来源，source 为 parts 从 1 开始的动作序号。'
+              'excerpt 逐字摘取来源的对象与变化，subject 从摘录中取字。不要把上一场所有状态抄到下一场。'
+              '前因或共同必要条件必须有明确因果词，不能根据先后顺序补充。倒叙时只指向后文明确交代的原因或条件。'
+              '同一事件多次呈现时只在首次呈现登记条件。闪回、梦境等局部状态不自动延续至现实。'
               '尊重原有场头。无场头时依次考虑明显叙事跳时、主要地点变化、行动结束、新的独立情境，'
               '新场首项才标 boundary。连续追逐穿过多地仍一场，进出、镜位、情绪、字数不单独拆场。只返回 JSON：')
     reply = llm.invoke([SystemMessage(content=prompt + json.dumps(Arrangement.model_json_schema())),
@@ -183,6 +198,46 @@ def _event(part, line, order, events):
     return events[part.event]
 
 
+def _cause(text, start, end, kind, result, target):
+    """前提及结果要同属明示因果句。倒叙用共同事件原话核对结果。"""
+    left = max(text.rfind(stop, 0, start) for stop in '。！？\n') + 1
+    sentence = re.split('[。！？\n]', text[left:], maxsplit=1)[0]
+    before, after = sentence[:start-left], sentence[end-left:]
+    if kind == '必要条件':
+        marker = re.search('才', after) if '只有' in before else None
+    else:
+        marker = re.search('导致|所以|因此' if re.search('由于|因为', before) else '导致', after)
+    if marker:
+        effect = end + marker.end()
+        if effect <= target < left + len(sentence) or (result and result in after[marker.end():]):
+            return
+    raise DirectingOutputError('请核对明确的因果或共同条件依据')
+
+
+def _continuity(index, parts, lines, raw):
+    """全部取字后才解析倒叙。每项只保留明确要求，不按顺序求传递闭包。"""
+    part = parts[index]
+    for requirement in part.continuity:
+        if requirement.source > len(lines) or parts[requirement.source - 1] is part:
+            raise DirectingOutputError('请核对剧情连续性来源')
+        origin = lines[requirement.source - 1]
+        source = parts[requirement.source - 1]
+        quote = requirement.excerpt
+        if source.excerpt.count(quote) != 1 or requirement.subject not in quote:
+            raise DirectingOutputError('请核对剧情连续性对象和出处')
+        start = origin.span[0] + source.excerpt.index(quote)
+        end = start + len(quote)
+        if requirement.kind in ('必要条件', '前因'):
+            offset = lines[0].span[0]
+            text = raw[offset:lines[-1].span[1]]
+            _cause(text, start - offset, end - offset, requirement.kind,
+                   part.event_excerpt, lines[index].span[0] - offset)
+        elif source.layer and source.layer != part.layer and source.layer != '现实':
+            raise DirectingOutputError('请核对不同叙事层的状态承接')
+        yield dict(source=origin.span[0], kind=requirement.kind, subject=requirement.subject,
+                   start=start, end=end, excerpt=quote)
+
+
 def novel_rows(llm, inputs, rows):
     """明确长场仅对未编号正文分批取字，先保留整场结构，批次不参与分场。"""
     positions = [i for i, row in enumerate(rows) if row.issue == 'unrecognized']
@@ -208,6 +263,7 @@ def _convert(llm, inputs, rows):
     scene = 'opening'
     storyline = ''
     previous = []
+    dependencies = {}
     events = {}
     for row in rows:
         if row.kind != 'unknown' or row.issue != 'unrecognized':
@@ -232,12 +288,17 @@ def _convert(llm, inputs, rows):
                 fields['location'] = locate_field(line, fields.get('location'), part.location_start)
             if part.event is not None or part.event_excerpt:
                 fields['event'] = _event(part, line, len(previous) + 1, events)
+            if part.continuity:
+                dependencies[len(result)] = len(previous)
             previous.append(line)
             result.append(replace(row, line=line, fields=fields, kind=part.kind,
                                   issue=None, scene_id=row.scene_id or scene, boundary_question=part.boundary_question.strip()))
             cursor += len(part.excerpt)
     if next(parts, None):
         raise DirectingOutputError('小说分场超出原文范围')
+    for index, order in dependencies.items():
+        requirements = tuple(_continuity(order, plan.parts, previous, inputs.raw_text))
+        result[index] = replace(result[index], continuity=requirements)
     if not rows[0].scene_id and all(row.kind in ('note', 'scene') for row in result):
         raise DirectingOutputError('仅有背景或心理说明，请补写剧情或手动编写')
     return result

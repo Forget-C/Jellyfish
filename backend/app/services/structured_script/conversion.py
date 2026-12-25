@@ -207,8 +207,10 @@ def _candidate(inputs, rows, refs, start, end):
              or note['start'] < end and note['end'] > start]
     from app.services.structured_script.facts import script_facts
     facts = script_facts(inputs, rows, targets, scenes)
+    continuity = [dict(rule, source=targets[rule['source']], target=targets[row.line.span[0]])
+                  for row in rows for rule in row.continuity if rule['source'] in targets]
     return ScriptDraft(scenes=scenes, conversion=dict(task_id='', basis_version=inputs.script_basis,
-                       start=start, end=end, explanations=notes, references=refs, links=links, **facts)).model_dump()
+                       start=start, end=end, explanations=notes, references=refs, links=links, continuity=continuity, **facts)).model_dump()
 
 
 def _pending_boundaries(inputs, rows, refs):
@@ -252,8 +254,8 @@ def _resume(candidate, waits, repairs, decision):
         scene = candidate['scenes'][index]
         scene['items'].extend(addition['items'])
         scene['participants'].extend(addition['participants'])
-    for key in ('links', 'references'):
-        candidate['conversion'][key].extend(segment['conversion'][key])
+    for key in ('links', 'references', 'continuity'):
+        candidate['conversion'].setdefault(key, []).extend(segment['conversion'].get(key, []))
         candidate['conversion'][key].sort(key=lambda row: row['start'])
     for key in ('events', 'relations', 'fact_waits'):
         saved = candidate['conversion'].setdefault(key, [])

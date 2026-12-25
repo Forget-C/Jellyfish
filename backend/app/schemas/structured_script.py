@@ -110,6 +110,21 @@ class ScriptFact(BaseModel):
     fact: dict
 
 
+ContinuityKind = Literal['持有', '伤势', '空间位置', '外观', '未完动作', '认知', '时间', '前因', '必要条件']
+
+
+class ScriptContinuity(BaseModel):
+    """仅关联生效动作与需要该状态或前提的项，不按场序推断。"""
+    model_config = ConfigDict(extra='forbid')
+    source: str
+    target: str
+    kind: ContinuityKind
+    subject: str = Field(pattern=r'\S')
+    excerpt: str = Field(pattern=r'\S')
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+
+
 class ScriptConversion(BaseModel):
     """候选首次生成时的范围、解释和原始映射，采用前对照任务回执。"""
     model_config = ConfigDict(extra='forbid')
@@ -120,6 +135,7 @@ class ScriptConversion(BaseModel):
     explanations: list[dict]
     references: list[dict]
     links: list[ScriptLink]
+    continuity: Annotated[list[ScriptContinuity], Field(default_factory=list)]
     events: Annotated[list[ScriptFact], Field(default_factory=list)]
     relations: Annotated[list[ScriptFact], Field(default_factory=list)]
     fact_waits: Annotated[list[ScriptFact], Field(default_factory=list)]
