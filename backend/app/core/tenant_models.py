@@ -14,6 +14,7 @@ ROOTS = frozenset({
     "files",
     "generation_canvases",
     "model_settings",
+    "person_receipts",
     "projects",
     "prompt_templates",
     "props",

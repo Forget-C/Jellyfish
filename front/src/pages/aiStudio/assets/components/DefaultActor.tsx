@@ -71,6 +71,24 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
   }, [projectId, open, query, page])
   // 冲突后先拿到当前人选的姓名，才能让用户确认覆盖。
   const awaitingReview = conflict && expected !== null && (current?.id !== expected || current.failed)
+  const pending = useRef<{ input: string; id: string } | null>(null)
+  async function assign(entityId: string, actor_id: string | null, expected_actor_id: string | null) {
+    const input = JSON.stringify([entityId, actor_id, expected_actor_id])
+    const retry = pending.current?.input === input
+    if (!retry) pending.current = { input, id: crypto.randomUUID() }
+    await StudioEntitiesService.setCharacterDefaultActor({
+      entityId, requestBody: { actor_id, expected_actor_id, request_id: pending.current!.id },
+    })
+    // 上次成功后可能已经换角，旧回执不能作为当前人选展示。
+    if (retry) {
+      const { data } = await StudioEntitiesApi.get('character', entityId)
+      if (!data) throw new Error(t('加载失败'))
+      pending.current = null
+      return data.default_actor_id ?? null
+    }
+    pending.current = null
+    return actor_id
+  }
   const save = async () => {
     if (awaitingReview) return
     setSaving(true)
@@ -82,10 +100,10 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
         setOpen(false)
         return
       }
-      if (characterId) await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id, expected_actor_id: expected } })
+      const saved = characterId ? await assign(characterId, id, expected) : id
       if (characterId) onConfirmed?.()
-      onSaved(id)
-      setExpected(id)
+      onSaved(saved)
+      setExpected(saved)
       setConflict(false)
       if (!characterId || choiceRef.current === choice) setOpen(false)
     } catch (reason) {
@@ -112,6 +130,7 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
   const name = actorId ? current?.id === actorId ? current.name : '…' : t('未选角')
   return <>
     <Button block className="mb-2" disabled={disabled || !!actorId && current?.id !== actorId} onClick={() => {
+      pending.current = null
       setPage(1)
       setQuery('')
       setExpected(actorId)
@@ -178,11 +197,9 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
           onSaved(latest)
           throw new Error(t('当前选角已变化，请核对后重试。'))
         }
-        if (latest !== id) {
-          await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id, expected_actor_id: latest } })
-        }
+        const saved = latest === id ? id : await assign(characterId, id, latest)
         onConfirmed?.()
-        onSaved(id)
+        onSaved(saved)
       }} />}
   </>
 }

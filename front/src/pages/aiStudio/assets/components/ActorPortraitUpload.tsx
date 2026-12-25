@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Alert, Button, Image, Modal, Pagination, Radio, Space, Upload } from 'antd'
 import { type PaginatedData_FileRead_, StudioProjectsService, StudioEntitiesService, StudioFilesService } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -50,14 +50,18 @@ export function ActorPortraitUpload({ actorId, projectId, name, views, disabled,
       setError(apiErrorMessage(cause))
     } finally { setBusy(false) }
   }
+  const pending = useRef<{ input: string; id: string } | null>(null)
   async function confirm() {
     if (!fileId || busy || disabled) return
     setBusy(true)
     setError('')
     try {
+      const input = JSON.stringify([actorId, fileId, angle])
+      if (pending.current?.input !== input) pending.current = { input, id: crypto.randomUUID() }
       await StudioEntitiesService.createEntityImageApiV1StudioEntitiesEntityTypeEntityIdImagesPost({
-        entityType: 'actor', entityId: actorId, requestBody: { file_id: fileId, view_angle: angle },
+        entityType: 'actor', entityId: actorId, requestBody: { request_id: pending.current.id, file_id: fileId, view_angle: angle },
       })
+      pending.current = null
       setFileId(undefined)
       setProjectName('')
       setSourceName('')
@@ -74,7 +78,7 @@ export function ActorPortraitUpload({ actorId, projectId, name, views, disabled,
     <Button size="small" disabled={disabled || busy} onClick={() => void browse()}>{t('从已有文件选择')}</Button>
     <Modal open={!!choices || !!fileId || !!error} title={name + ' · ' + (projectName || t(projectId ? '项目专属' : '资产库'))}
       okText={t('确认加入档案')} okButtonProps={{ disabled: disabled || !fileId }} confirmLoading={busy}
-      onOk={confirm} onCancel={() => { if (!busy) { setError(''); setFileId(undefined); setChoices(undefined); setProjectName(''); setSourceName('') } }}>
+      onOk={confirm} onCancel={() => { if (!busy) { pending.current = null; setError(''); setFileId(undefined); setChoices(undefined); setProjectName(''); setSourceName('') } }}>
       <Space direction="vertical">
         {choices && <>
           <strong>{t('档案照')}</strong>
