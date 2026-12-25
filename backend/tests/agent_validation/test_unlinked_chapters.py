@@ -81,17 +81,23 @@ def _check_saved_sources(chapter_only):
                  action='仅保留本章', reason='此称呼仅用于本章')
             second = read(other + '/history')
         query = dict(name='林渡', project=True, chapter_indices=[1, 2])
+        def continue_page(request):
+            page = json.loads(request['messages'][-1]['content'])['results'][4]['project']
+            more = dict(query, page_size=1, cursor=page.get('next_cursor', 'missing'))
+            return lookup(more, dict(more, chapter_indices=[2]), dict(more, page_size=2))[0]
+
         replies.extend([lookup(query, dict(query, chapter_indices=[2], event=1),
                                dict(query, chapter_indices=[3]), dict(query, name='大门'),
                                dict(query, page_size=1), dict(query, full_text=True),
                                dict(query, event=1), dict(query, name='看向')),
+                        (continue_page, 'tool_calls'),
                         (json.dumps(dict(identities=[dict(unit=1, name='林渡', excerpt='林渡', reason='直接出现',
                                                          attributes=dict(kind='person'))])), 'stop')])
         task = execute(client, worker, client.post(base + '/drafts/analysis/tasks', json=dict(
             project_id='project', raw_text='林渡看向大门。', draft_id=str(uuid4()),
             scope='identity_reading', request_id=str(uuid4()))))
         assert task['status'] == 'succeeded', task
-        initial, feedback = [r['request'] for r in receipts[-2:]]
+        initial, feedback, continued = [r['request'] for r in receipts[-3:]]
         assert '阿旧' not in json.dumps(initial, ensure_ascii=False)
         assert '暗号' not in json.dumps(feedback, ensure_ascii=False)
         found, source, empty, missing, more, limited, invalid, by_action = json.loads(feedback['messages'][-1]['content'])['results']
@@ -105,6 +111,9 @@ def _check_saved_sources(chapter_only):
         assert missing['project']['status'] == '范围内无匹配'
         assert more['project']['status'] == '仍有剩余'
         assert more['project']['items'] == found['project']['items'][:1]
+        page, wrong, resized = json.loads(continued['messages'][-1]['content'])['results']
+        assert page['project'] == dict(status='完整', items=found['project']['items'][1:])
+        assert wrong['project'] == resized['project'] == dict(status='引用失效')
         assert limited['project'] == dict(status='读取受限', reason='超出正式出处的正文需另获授权')
         assert invalid['project'] == dict(status='查询失败')
         assert by_action['project']['items'] == found['project']['items'][:1]

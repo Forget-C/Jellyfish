@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.models.studio_projects import Chapter, ChapterHistory
 from app.services.studio.project_access import allows_chapter
 from app.services.chapters.identity_clues import current_clues
+from app.services.studio.story_search import cursor
 from app.services.chapters.legacy_facts import recover_facts
 from app.services.chapters.revision import check_outline
 from app.services.chapters.independent_relations import date_in_quote
@@ -302,28 +303,44 @@ async def search_saved(db, project_id, query, *, lock=False):
     stmt = select(Chapter).where(
         Chapter.project_id == project_id, Chapter.index.in_(query.chapter_indices)).order_by(Chapter.index)
     chapters = (await db.scalars(stmt.with_for_update() if lock else stmt)).all()
-    limit = query.page_size or 10
-    items = []
-    available = False
+    # 续页重新检查每一章，绑定整个已授权范围，避免换章或版本变化后发生错位。
+    basis = []
     for chapter in chapters:
-        if len(items) > limit:
-            break
         if chapter.project_id != project_id or not await allows_chapter(db, chapter, "read"):
             return dict(status='读取受限')
         revision, state = await _saved(db, chapter, lock)
+        basis.append((chapter.id, chapter.index, revision, state))
+    return _saved_page(project_id, query, basis)
+
+
+def _saved_page(project_id, query, basis):
+    """先核对续页条件，再在完整判断之间划页。"""
+    scope = [project_id, query.model_dump(exclude={'cursor'}), basis]
+    offset = 0
+    if query.cursor:
+        prefix = query.cursor.partition('-')[0]
+        if not prefix.isascii() or not prefix.isdigit() or query.cursor != cursor(scope, int(prefix)):
+            return dict(status='引用失效')
+        offset = int(prefix)
+    limit = offset + (query.page_size or 10)
+    items = []
+    available = False
+    for chapter_id, chapter_index, revision, state in basis:
+        if len(items) > limit:
+            break
         if state is None:
             continue
         if query.outline:
             if state.get('outline'):
                 available = True
                 if hit := _outline_hit(state, query.name):
-                    items.append(dict(chapter_id=chapter.id, chapter_index=chapter.index, revision=revision, **hit))
+                    items.append(dict(chapter_id=chapter_id, chapter_index=chapter_index, revision=revision, **hit))
             continue
         if query.item_evidence:
             available |= bool(state.get('events') or state.get('relations'))
             remaining = limit - len(items)
             evidence = islice(_item_evidence(state, query.name), remaining + 1)
-            items.extend(dict(chapter_id=chapter.id, chapter_index=chapter.index, revision=revision, **item)
+            items.extend(dict(chapter_id=chapter_id, chapter_index=chapter_index, revision=revision, **item)
                          for item in evidence)
             continue
         for index in range(len(state.get('events', []))):
@@ -335,7 +352,7 @@ async def search_saved(db, project_id, query, *, lock=False):
                 continue
             if query.name not in fact.sources[0].excerpt and not any(query.name in p.name for p in fact.participants):
                 continue
-            row = dict(chapter_id=chapter.id, chapter_index=chapter.index, event=index + 1,
+            row = dict(chapter_id=chapter_id, chapter_index=chapter_index, event=index + 1,
                        revision=revision, action=fact.action)
             if query.event:
                 return dict(status='完整', **row, source=_event_source(fact, state['events'][index]))
@@ -343,5 +360,5 @@ async def search_saved(db, project_id, query, *, lock=False):
             if len(items) > limit:
                 break
     if len(items) > limit:
-        return dict(status='仍有剩余', items=items[:-1])
-    return dict(status='完整' if items else '范围内无匹配' if available else '资料未建立', items=items)
+        return dict(status='仍有剩余', items=items[offset:limit], next_cursor=cursor(scope, limit))
+    return dict(status='完整' if items else '范围内无匹配' if available else '资料未建立', items=items[offset:])

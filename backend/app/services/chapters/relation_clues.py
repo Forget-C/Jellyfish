@@ -23,7 +23,7 @@ async def relation_clues(graph, query):
     if query.relation == 'direct':
         data['roles'] = {item.semantic: result.roles[item.semantic] for item in result.items}
     data['status'] = {'complete': '完整', 'no_match': '范围内无匹配',
-                      'limited': '仍有剩余', 'more': '仍有剩余'}[result.status]
+                      'limited': '触限', 'more': '仍有剩余'}[result.status]
     if query.relation == 'common' and query.simultaneous:
         data['items'] = [item for item in data['items'] if item['time_status'] != 'disjoint']
         keys = {start, peer, *(item['neighbor'] for item in data['items'])}
