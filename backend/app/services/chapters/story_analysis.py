@@ -14,7 +14,7 @@ from app.services.chapters.analysis_scope import covered
 from app.services.chapters.event_causes import check_causes, locate_causes
 from app.services.chapters.identity_reading import can_recheck, reading_agent
 from app.services.chapters.independent_relations import read_relations, review_ownership, same_relation_evidence
-from app.services.chapters.ownership_evidence import missing_handler, restore_owner, supplement_review
+from app.services.chapters.ownership_evidence import review_missing_transfer_participant, restore_owner, supplement_review
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_coverage import fact_stage, source_units
 from app.services.chapters.fact_references import (
@@ -366,7 +366,7 @@ def read_facts(llm, inputs):
                  for row in risks for ref in (row, *row.get('joint_sources', []), *row.get('event_links', []))}
         evidence.update(review_objects=sorted({row['target'] for row in risks}), review_spans=sorted(spans))
         review = reread(evidence)
-        if len(risks) == 1 and (partial := missing_handler(result, risks[0], review)):
+        if len(risks) == 1 and (partial := review_missing_transfer_participant(result, risks[0], review)):
             if llm.budget.recovering or can_recheck(llm.budget.report(), []):
                 extra = reread(dict(evidence, review_gap='补查交接经手者'))
                 review = supplement_review(partial, extra)

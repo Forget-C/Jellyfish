@@ -2,7 +2,7 @@
   "preflight": "preflight.mjs",
   "cases": {
     "chapter-batch-references": { "file": "chapterBatchReferences.browser.mjs", "ports": [15133, 18133], "timeoutMs": 180000 },
-    "chapter-clarification": { "file": "chapterClarification.browser.mjs", "ports": [35713, 38713, 35813, 38813, 35913, 38913, 36013, 39013, 36113, 39113, 36213, 39213, 36313, 39313, 36413, 39413, 36513, 39513], "timeoutMs": 1800000 },
+    "chapter-clarification": { "file": "chapterClarification.browser.mjs", "ports": [35713, 38713, 35813, 38813, 35913, 38913, 36013, 39013, 36113, 39113, 36213, 39213, 36313, 39313, 36413, 39413, 36513, 39513, 36613, 39613, 36713, 39713], "timeoutMs": 1800000 },
     "chapter-custody": { "file": "chapterCustody.browser.mjs", "ports": [35711, 38711], "timeoutMs": 1800000 },
     "chapter-employment-periods": { "file": "chapterEmploymentPeriods.browser.mjs", "ports": [31615, 32615], "timeoutMs": 300000 },
     "chapter-ending-revision": { "file": "chapterEndingRevision.browser.mjs", "ports": [31609, 32609], "timeoutMs": 300000 },

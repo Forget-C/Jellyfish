@@ -3,7 +3,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
 import { singleEnv, raw, events, outline, identities, claim } from './chapter-single-fixture.mjs'
 
-const variants = ['相信了', '不相信', '旁人', '先保存', '润色', '空结果', '漏判断', '连续', '检索']
+const variants = ['相信了', '不相信', '旁人', '先保存', '润色', '空结果', '漏判断', '连续', '检索', '拆句漏判断', '无关接收']
 const basis = process.argv.includes('--basis')
 const interleave = process.argv.includes('--interleave')
 if (interleave) assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:/)
@@ -13,34 +13,48 @@ for (const variant of basis ? ['漏判断'] : layouts || interleave ? ['检索']
   const offset = basis ? 1233 : interleave ? 1326 : layouts ? 918 : variants.indexOf(variant) * 100
   const other = variant === '旁人'
   const saved = variant === '先保存'
-  const failure = ['空结果', '漏判断'].includes(variant)
+  const unrelated = variant === '无关接收'
+  const split = unrelated || variant === '拆句漏判断'
+  const failure = ['空结果', '漏判断', '拆句漏判断'].includes(variant)
   const search = variant === '检索'
   const continuous = search || variant === '连续'
   const polish = continuous || failure || variant === '润色'
   const clues = ['工程师为何在车间外？', '林渡为何递交眼镜？']
   const wording = ['工程师为何留在外面？', '林渡为何递出这副眼镜？']
   const polished = outline.summary.replace('随即', '随后')
-  const verb = polish ? '不相信' : saved ? '相信了' : variant
+  const verb = polish || split ? '不相信' : saved ? '相信了' : variant
   const stance = verb === '相信了' ? '相信' : '不相信'
-  const ending = other ? '只有工程师听清了林渡的澄清。' : '但阿旧在离开前听清了林渡的澄清，' + verb + '眼镜属于工程师。'
-  const text = raw.slice(0, raw.indexOf(other ? '阿旧没有' : '随即')) + ending
+  const hearing = '阿旧听清了澄清。'
+  const belief = '阿旧仍不相信眼镜属于工程师。'
+  const ring = '阿旧听见铃声。'
+  const ending = split ? hearing + belief
+    : other ? '只有工程师听清了林渡的澄清。' : '但阿旧在离开前听清了林渡的澄清，' + verb + '眼镜属于工程师。'
+  const replaceFrom = other || split ? '阿旧没有' : '随即'
+  const text = raw.slice(0, raw.indexOf(replaceFrom)) + (unrelated ? ring : '') + ending
   const anchor = excerpt => ({ start: text.lastIndexOf(excerpt), excerpt })
-  const turn = (action, identity_id, role) => ({
-    ...anchor(ending), action, nature: '实际发生', layer: '现实', story_time: '待定', audience: '可见',
-    participants: [{ ...anchor(identities[identity_id].name), identity_id, role }],
-  })
-  const rows = events.slice(0, other ? 5 : 3)
-  if (!other) rows.push({ ...turn('澄清', 0, '原说话者'),
+  const turn = (action, identity_id, role, excerpt = ending) => {
+    const { name } = identities[identity_id]
+    const start = text.lastIndexOf(excerpt)
+    return {
+      start, excerpt, action, nature: '实际发生', layer: '现实', story_time: '待定', audience: '可见',
+      participants: [{ start: text.indexOf(name, start), excerpt: name, identity_id, role }],
+    }
+  }
+  const rows = events.slice(0, other || split ? 5 : 3)
+  if (!other && !split) rows.push({ ...turn('澄清', 0, '原说话者'),
     statement: { ...anchor('眼镜属于工程师'), scope: '现实', channel: '对话', stance: '肯定' } })
-  rows.push({ ...turn('听清', other ? 1 : 3, '听者'),
-    reception: { ...anchor('林渡的澄清'), channel: '直接', basis: anchor('听清') } })
-  if (!other) rows.push({ ...turn(verb, 3, '认知者'),
+  if (unrelated) rows.push({ ...turn('听见', 3, '听者', ring),
+    reception: { ...anchor('铃声'), channel: '直接', basis: anchor('听见') } })
+  rows.push({ ...turn('听清', other ? 1 : 3, '听者', split ? hearing : ending),
+    reception: { ...anchor(split ? '澄清' : '林渡的澄清'), channel: '直接', basis: anchor('听清') } })
+  const received = rows.length
+  if (!other) rows.push({ ...turn(verb, 3, '认知者', split ? belief : ending),
     cognition: { ...anchor('眼镜属于工程师'), scope: '现实', stance, basis: anchor(verb) } })
-  const conclusion = polish ? '但阿旧离开前虽听清了林渡的澄清，仍不相信眼镜属于工程师。' : ending
-  const summary = outline.summary.slice(0, outline.summary.indexOf(other ? '阿旧没有' : '随即')) + conclusion
-  const views = [outline.views[0], { ...outline.views[1], event: other ? 5 : 4, wording: other ? '林渡澄清' : '林渡的澄清' },
-    { event: other ? 6 : 5, field: 'reception', value: '直接', when: '待定', wording: '听清' }]
-  if (!other) views.push({ event: 6, field: 'cognition', value: stance, when: '待定', wording: verb })
+  const conclusion = polish && !split ? '但阿旧离开前虽听清了林渡的澄清，仍不相信眼镜属于工程师。' : ending
+  const summary = outline.summary.slice(0, outline.summary.indexOf(replaceFrom)) + conclusion
+  const views = [outline.views[0], other || split ? outline.views[1] : { ...outline.views[1], event: 4, wording: '林渡的澄清' },
+    { event: received, field: 'reception', value: '直接', when: '待定', wording: '听清' }]
+  if (!other) views.push({ event: received + 1, field: 'cognition', value: stance, when: '待定', wording: verb })
   const references = identities.flatMap(({ name, excerpt }, i) =>
     Array.from(text.matchAll(new RegExp(name, 'g')), (_, n) => ({
       excerpt: name, occurrence: n + 1, targets: [i], certainty: '已确定', role: '提及', reason: '原名', evidence: [excerpt],
@@ -49,6 +63,7 @@ for (const variant of basis ? ['漏判断'] : layouts || interleave ? ['检索']
     CLASSIFICATIONS: { classifications: text.match(/[^。]+。/g).map(excerpt => ({ excerpt, category: '剧情正文' })) },
     REFERENCES: references, FACTS: { events: rows, relations: [claim] }, OUTLINE: { ...outline, summary, views, items: saved ? outline.items : [] },
   }
+  if (unrelated) edited.OUTLINE.events = [1, 2, 3, 4, 5, 7, 8]
   if (failure) edited.OUTLINE = variant === '空结果' ? {} : { summary: '工程师在车间外。', events: [1] }
   const initial = polish ? { ...outline, items: clues.map((text, i) => ({ kind: '未决线索', text, events: [i + 1] })) } : outline
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
@@ -82,6 +97,7 @@ for (const variant of basis ? ['漏判断'] : layouts || interleave ? ['检索']
       console.log(name, task, result.status, result.result?.outline?.items?.map(i => [i.text, i.needs_review]))
       if (cancel || (failure && name === '生成大纲' && firstOutline)) {
         assert.equal(result.status, cancel ? 'cancelled' : 'failed', JSON.stringify(result))
+        if (!cancel && split) assert.ok(result.error.includes(belief), result.error)
         if (!cancel && variant === '漏判断') assert.ok(result.error.includes(ending), result.error)
         return
       }
@@ -366,10 +382,14 @@ for (const variant of basis ? ['漏判断'] : layouts || interleave ? ['检索']
     const active = u.outline.events
     assert.deepEqual(active.slice(0, 3), original.understanding.events.slice(0, 3))
     assert.deepEqual(u.relations, original.understanding.relations)
-    assert.deepEqual(prompt.events, active)
+    if (unrelated) {
+      assert.equal(u.events[5].reception.excerpt, '铃声')
+      assert.deepEqual(prompt.events, u.events)
+      assert.deepEqual(active, u.events.filter((_, i) => i !== 5))
+    } else assert.deepEqual(prompt.events, active)
     if (saved) {
       for (const event of active) assert.ok(u.events.some(row => JSON.stringify(row) === JSON.stringify(event)))
-    } else assert.deepEqual(active, u.events)
+    } else if (!unrelated) assert.deepEqual(active, u.events)
     assert.deepEqual(u.outline.relations, u.relations)
     const ids = Object.fromEntries(u.identity_reading.identities.map(row => [row.name, row.id]))
     assert.deepEqual(active[1].transfer, { ended: ids.林渡, started: ids.阿旧, item: ids.眼镜 })

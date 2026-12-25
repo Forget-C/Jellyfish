@@ -292,7 +292,7 @@ def preserve_wording(previous, replacements, scope):
 
 
 def check_updated_reception(previous, events, cited):
-    """旧概述涉及误认时，同一人同处的接收和后续认知不能从更新中一起略去。"""
+    """旧概述涉及误认时，同一人的接收与相关认知须共同引用。"""
     def subjects(event, role):
         return {p['identity_id'] for p in event.get('participants', []) if p.get('identity_id')
                 and role in (p['role'], *p.get('additional_roles', []))}
@@ -302,15 +302,29 @@ def check_updated_reception(previous, events, cited):
                 for person in subjects(event, '认知者')}
     if not mistaken:
         return
-    heard = {(event['start'], event['excerpt'], person): event for event in events if event.get('reception')
-             for person in subjects(event, '听者') & mistaken}
+    heard = [(event, subjects(event, '听者') & mistaken) for event in events if event.get('reception')]
     for event in events:
         if not event.get('cognition'):
             continue
-        for person in subjects(event, '认知者') & mistaken:
-            reception = heard.get((event['start'], event['excerpt'], person))
-            if reception and (reception not in cited or event not in cited):
-                raise DirectingOutputError(f"请核对概述中「{event['excerpt'][:80]}」的接收与认知变化")
+        people = subjects(event, '认知者') & mistaken
+        for reception, listeners in heard:
+            if people & listeners and related_reception(reception, event, events):
+                if reception not in cited or event not in cited:
+                    raise DirectingOutputError(f"请核对概述中「{event['excerpt'][:80]}」的接收与认知变化")
+
+
+def related_reception(heard, belief, events):
+    """跨句只沿用相同的内容引文，或由接收引文指向陈述动作、陈述内容对应认知的链路。"""
+    if (heard['start'], heard['excerpt']) == (belief['start'], belief['excerpt']):
+        return True
+    if heard['start'] > belief['start'] or heard['layer'] != belief['layer']:
+        return False
+    received = heard['reception']['excerpt']
+    content = belief['cognition']['excerpt']
+    return received == content or any(
+        row.get('statement') and row['layer'] == heard['layer'] and row['start'] <= heard['start']
+        and row['action'] in received and row['statement']['excerpt'] == content
+        for row in events)
 
 
 def read_outline(llm, inputs):
