@@ -55,7 +55,7 @@ def _verified_view(related, claim, events):
     return None
 
 
-def missing_handler(result, risk, reply):
+def review_missing_transfer_participant(result, risk, reply):
     """只在同一已核交接的独立物主与经手者不同，且仅收到另句误认时补查。"""
     try:
         review = Findings.model_validate_json(reply)
