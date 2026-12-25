@@ -15,6 +15,7 @@ from sqlalchemy import case, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
+from app.core.contracts.asset_prompts import AssetPromptReference
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.models.studio import Actor, Character, Chapter, Project, PromptTemplate
 from app.services.common import entity_already_exists, entity_not_found
@@ -245,7 +246,8 @@ async def create_entity(
                 raise HTTPException(status_code=400, detail="Chapter does not belong to the same project")
 
     from app.services.studio.resource_references import validate_resource_references
-    await validate_resource_references(db, entity_type_norm, link_project_id, data.get("references", []), saving=True)
+    await validate_resource_references(db, entity_type_norm, link_project_id, data.get("references", []),
+                                       saving=True, saved_references=())
     await _check_template(db, entity_type_norm, data.get("prompt_template_id"))
     obj = spec.model(**data)
     db.add(obj)
@@ -331,6 +333,7 @@ async def update_entity(
     update_data = spec.update_model.model_validate(body).model_dump(exclude_unset=True)
     # 原值只用于并发核对，不计入图片来源对象的可编辑字段。
     expected = update_data.pop("expected_settings", {}) if person else {}
+    original = update_data.pop("expected_references", None)
     opening = update_data.pop("details_editable", None)
     can_open = bool(getattr(obj, "source_character_id", None)) or obj.origin == "upload"
     if opening is not None and (opening is not True or not can_open):
@@ -346,7 +349,13 @@ async def update_entity(
     if obj.origin == "created" and any(key in update_data and update_data[key] is None for key in ("style", "visual_style")):
         raise HTTPException(422, "设定创建对象需要保留风格")
     if person:
-        # 与写入共用行锁。参考和开放详情各有独立确认，不纳入文字比较。
+        # 参考与文字独立核对。旧数据可能省略空属性，按公开读模型比较。
+        if ("references" in update_data) != (original is not None):
+            raise HTTPException(422, "更新长期参考时请提供原列表")
+        if original is not None:
+            saved = [AssetPromptReference.model_validate(row) for row in obj.references or ()]
+            if saved != [AssetPromptReference.model_validate(row) for row in original]:
+                raise HTTPException(409, "长期参考已变化，请重新核对")
         keys = update_data.keys() - {"references", "view_count", "prompt_template_id"}
         if expected.keys() != keys:
             raise HTTPException(422, "请逐项提供本次修改设定的原值")

@@ -79,7 +79,7 @@ async def test_active_task_blocks_delete_but_history_survives_delete_request():
 
 
 @pytest.mark.asyncio
-async def test_business_adoption_rejects_deleted_and_wrong_media():
+async def test_business_adoption_rejects_deleted_and_wrong_media(monkeypatch):
     """资产采用仍校验媒体、删除保护与 CAS；场次采用由 directing 回归验证。"""
     from types import SimpleNamespace
     from app.core.contracts.generation import GenerationTarget
@@ -88,6 +88,19 @@ async def test_business_adoption_rejects_deleted_and_wrong_media():
     from app.models.studio import Actor
     from app.services.studio import entity_images
     from app.services.generation.publishers import AssetImagePublisher
+    from app.services.studio.actor_photo_removal import inspect_photo
+    from tests.test_generation_canvas_check_reference_media import solid_png
+
+    files = {}
+
+    async def store(*, key, data, **kwargs):
+        files[key] = data.read()
+
+    async def read(*, key, max_bytes):
+        return files[key][:max_bytes]
+
+    monkeypatch.setattr("app.core.storage.upload_file", store)
+    monkeypatch.setattr("app.core.storage.download_file", read)
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
@@ -95,7 +108,8 @@ async def test_business_adoption_rejects_deleted_and_wrong_media():
     sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine).session
     try:
         async with sessions() as db:
-            file = FileItem(id="usable", type="image", name="test", storage_key="usable")
+            png = solid_png((255, 0, 0))
+            file = await upload_file(db, file=UploadFile(filename="usable.png", file=BytesIO(png), size=len(png)))
             wrong = FileItem(id="wrong", type="video", name="wrong", storage_key="wrong")
             db.add_all([file, wrong, Actor(id="actor", name="actor", style="realistic")])
             await db.flush()
@@ -116,7 +130,13 @@ async def test_business_adoption_rejects_deleted_and_wrong_media():
             with pytest.raises(HTTPException) as error:
                 await delete_file(db, file_id=file.id)
             assert error.value.status_code == 409
-            await adopt(None)
+            with pytest.raises(HTTPException) as error:
+                await adopt(None)
+            assert error.value.status_code == 409
+            scope = await inspect_photo(db, "actor", slot["id"])
+            await entity_images.delete_entity_image(db, entity_type="actor", entity_id="actor",
+                                                    image_id=slot["id"], review=scope.review)
+            slot = await entity_images.create_entity_image(db, entity_type="actor", entity_id="actor", body={})
             await delete_file(db, file_id=file.id)
             with pytest.raises(HTTPException) as error:
                 await adopt(file.id)

@@ -67,7 +67,7 @@ try {
   const member = target + '/images/' + second
   const file = studio + '/files/' + source.file_id
   const ref = { file_id: source.file_id, role: 'identity' }
-  const patch = references => peer.request.patch(owner, { data: { references } })
+  const patch = async references => peer.request.patch(owner, { data: { expected_references: (await send(owner)).references, references } })
   const expect = async (request, status, message) => {
     const response = await request
     assert.equal(response.status(), status, await response.text())

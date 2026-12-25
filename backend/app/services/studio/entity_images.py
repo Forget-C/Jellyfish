@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from anyio import to_thread
 from fastapi import HTTPException
 from app.services.studio.person_receipts import claim_person_request
 
-from app.core.contracts.storage import StorageFailure
-from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
+from app.services.studio.image_upload import require_readable_image
 
 from app.services.studio.asset_access import require_asset_image, require_asset_scope
 from pydantic import ValidationError
@@ -63,15 +61,7 @@ async def checked_asset_file_id(db, kind, project_id, file_id):
     """归档类型来自扩展名。演员入档还须核对实际文件和可读图片内容。"""
     item = await require_asset_image(db, project_id, file_id)
     if kind == "actor":
-        try:
-            data = await db.access.storage.download_file(key=item.storage_key, max_bytes=MAX_IMAGE_BYTES + 1)
-        except StorageFailure as exc:
-            raise HTTPException(409, "档案照不可用，请重新核对") from exc
-        if len(data) > MAX_IMAGE_BYTES:
-            raise HTTPException(413, "档案照不能超过 20 MB")
-        if item.size_bytes is not None and len(data) != item.size_bytes:
-            raise HTTPException(409, "档案照不完整，请重新核对")
-        await to_thread.run_sync(image_format, data, "档案照")
+        await require_readable_image(db.access.storage, item, "档案照")
     return item.id
 
 
@@ -210,6 +200,8 @@ async def update_entity_image(
     if entity_type_norm == "actor" and (update_data.get("is_primary") or update_data.get("is_view_default")):
         await _check_actor_choice(db, obj, body)
         await checked_asset_file_id(db, entity_type_norm, parent.project_id, obj.file_id)
+    if entity_type_norm == "actor" and obj.file_id and update_data.get("file_id", obj.file_id) != obj.file_id:
+        raise HTTPException(409, "已入档原件不能替换或清空，请先核对移除范围")
     if update_data.get("file_id") is not None:
         update_data["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, update_data["file_id"])
     if obj.file_id and "file_id" in update_data and update_data["file_id"] != obj.file_id:
@@ -319,8 +311,17 @@ async def maintain_view_defaults(db, spec, entity_id, image=None, *, angles=None
     if image is not None and image.file_id in available and image.is_view_default:
         defaults[image.view_angle] = image
     for row in rows:
-        if row.file_id in available:
-            defaults.setdefault(row.view_angle, row)
+        if row.file_id not in available or row.view_angle in defaults or row.view_angle == "UNKNOWN":
+            continue
+        if spec.id_field == "actor_id":
+            actor = await db.get(spec.model, entity_id)
+            try:
+                await checked_asset_file_id(db, "actor", actor.project_id, row.file_id)
+            except HTTPException as error:
+                if error.status_code not in (403, 404, 409, 410, 413, 422):
+                    raise
+                continue
+        defaults[row.view_angle] = row
     # 未定档案照可以是主图，但没有可供取用的默认视角。
     defaults.pop("UNKNOWN", None)
     for row in rows:

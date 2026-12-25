@@ -98,7 +98,7 @@ async def test_uploaded_details_open_once_and_participate_in_generation(client, 
     assert created.status_code == 201, created.text
     identity = path + "/editable-upload"
     assert (await client.patch(identity, json={"supplementary_info": "未确认"})).status_code == 403
-    rejected = await client.patch(identity, json={"details_editable": True, "references": [{"file_id": "missing", "role": "design"}]})
+    rejected = await client.patch(identity, json={**({"expected_references": []} if kind == "actor" else {}), "details_editable": True, "references": [{"file_id": "missing", "role": "design"}]})
     assert rejected.status_code in {400, 404, 422}
     assert (await client.get(identity)).json()["data"]["details_editable"] is False
     fields = {"details_editable": True, "name": "开放对象", "supplementary_info": "保持窗边自然光", "style": "国漫", "visual_style": "动漫"}
@@ -513,7 +513,7 @@ async def test_saved_reference_blocks_file_deletion_until_last_owner_releases(cl
 @pytest.mark.asyncio
 async def test_retired_profile_preserves_uploaded_reference(client):
     await client.post("/api/v1/studio/projects", json={"id": "p", "name": "项目", "style": "真人都市"})
-    upload = await client.post("/api/v1/studio/files/upload", files={"file": ("face.png", b"face", "image/png")})
+    upload = await client.post("/api/v1/studio/files/upload", files={"file": ("face.png", PNG, "image/png")})
     ref = {"file_id": upload.json()["data"]["id"], "role": "identity"}
     path = "/api/v1/studio/entities/character"
     created = await client.post(path, json={"id": "r", "name": "林渡", "project_id": "p", "references": [ref]})

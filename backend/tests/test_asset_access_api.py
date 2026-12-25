@@ -116,7 +116,7 @@ async def test_file_only_selection_cannot_turn_private_source_into_library_or_ot
     assert (await client.post(path + lib + "/images", json={"file_id": file_id})).status_code == 403
     assert (await client.post(path + dst + "/images", json={"file_id": file_id})).status_code == 403
     for ref in (raw, {**raw, "source_kind": "actor", "source_id": src, "source_image_id": attached.json()["data"]["id"]}):
-        assert (await client.patch(path + dst, json={"references": [ref]})).status_code in (400, 403)
+        assert (await client.patch(path + dst, json={"expected_references": [], "references": [ref]})).status_code in (400, 403)
     assert (await client.get(path + dst)).json()["data"]["references"] == []
     shared = (await upload(client, content=portrait_bytes())).json()["data"]["id"]
     image = await client.post(path + lib + "/images", json={"file_id": shared})
@@ -125,10 +125,10 @@ async def test_file_only_selection_cannot_turn_private_source_into_library_or_ot
     members.operate.add(target)
     legal = {"file_id": shared, "role": "identity", "source_kind": "actor", "source_id": lib,
              "source_image_id": image.json()["data"]["id"]}
-    assert (await client.patch(path + dst, json={"references": [legal]})).status_code == 200
+    assert (await client.patch(path + dst, json={"expected_references": [], "references": [legal]})).status_code == 200
     links = (await client.get("project-assets/actor")).json()["data"]
     assert links["pagination"]["total"] == 1
     assert links["items"][0]["project_id"] == target
-    assert (await client.patch(path + dst, json={"references": [{**legal, "source_id": src, "source_image_id": attached.json()["data"]["id"]}]})).status_code == 400
-    assert (await client.patch(path + dst, json={"references": [raw]})).status_code == 404
+    assert (await client.patch(path + dst, json={"expected_references": [legal], "references": [{**legal, "source_id": src, "source_image_id": attached.json()["data"]["id"]}]})).status_code == 400
+    assert (await client.patch(path + dst, json={"expected_references": [legal], "references": [raw]})).status_code == 404
     assert (await client.get(path + dst)).json()["data"]["references"][0]["file_id"] == shared

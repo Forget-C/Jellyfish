@@ -32,7 +32,7 @@
 08.3	C	../issues/08-primary-and-angle.md	7bb626566	portraitSelections	通过	预览、放大与切换备选不触发保存。追加同角度图片时原选择保持，已有明确使用仍可按原成员和文件核实。
 08.4	C	../issues/08-primary-and-angle.md	7bb626566	portraitSelections	通过	没有图片、文件不可用、无权或成员不属于目标演员时不能指定。失败提示靠近相应图片，重新读取保留有效选择。
 09.1	C	../issues/09-correct-angle.md	4f9f5da06	portraitSelections	通过	从图片旁把未定改为明确角度，再将误标图片从原视角移到另一视角。只变更所选演员的成员，历史角度仍可辨认。
-09.2	C	../issues/09-correct-angle.md	4f9f5da06	portraitSelections	通过	原视角默认移出且仍有图时仅从原视角补选，已空时不留失效默认。目标视角有默认则保留，缺默认才补选。
+09.2	C	../issues/09-correct-angle.md	4f9f5da06	portraitSelections + personReview	通过	原视角默认移出且仍有图时仅从原视角补选，已空时不留失效默认。目标视角有默认则保留，缺默认才补选。
 09.3	C	../issues/09-correct-angle.md	4f9f5da06	portraitSelections	通过	校正兼任主图的成员不更换主图文件。比对前后成员、原件内容、既有选用与已受理任务依据，无静默替图或重新生成。
 09.4	C	../issues/09-correct-angle.md	4f9f5da06	portraitSelections	通过	取景范围可用文字说明，无第二套景别默认。来源或选择已变化时要求重核，不将角度放宽到其他资产类型。
 10.1	B、D	../issues/10-assign-actor.md	4f5ce954c	defaultActor	通过	从角色确认一名默认演员，重开即见当前人选和管理入口。只浏览、借图、试妆、取消或单独引入资源不建立出演关系。
@@ -58,7 +58,7 @@
 15.1	B、C、H	../issues/15-explicit-references.md	a53b89eba	explicitReferences	通过	预览、临时借图、勾选和取消不建立正式参考、选角、导入副本或新归属。无演员角色也可明确保存长期参考。
 15.2	B、C、H	../issues/15-explicit-references.md	a53b89eba	explicitReferences	通过	明确保存两张不同用途的图，重开可核对实际成员、文件、用途和可信来源。上传图不伪造来源，不复制整份档案或参考链。
 15.3	B、C、H	../issues/15-explicit-references.md	a53b89eba	explicitReferences	通过	参考没有自己的主图、视角默认或角色相册，不因保存就自动加入每次生成。保存参考不连带提交其他设定草稿。
-15.4	B、C、H	../issues/15-explicit-references.md	a53b89eba	explicitReferences	通过	逐处解除只释放对应使用。重读 S12a 中保留的其他使用及原件。过期、错配、无权来源不能写入，已有正式关系不被失败请求清空。
+15.4	B、C、H	../issues/15-explicit-references.md	a53b89eba	explicitReferences + personReview	通过	逐处解除只释放对应使用。重读 S12a 中保留的其他使用及原件。过期、错配、无权来源不能写入，已有正式关系不被失败请求清空。
 16.1	E	../issues/16-existing-looks.md	834a8ebe6	existingLooks	通过	未选角角色可以通过已有上传路径建套，正式可用套有有效成员，不要求先指定演员或创建角色档案照。
 16.2	E	../issues/16-existing-looks.md	834a8ebe6	existingLooks	通过	分别切换两套造型，按套重读同角度多图、不同视角、主图及默认选择。档案和套内图片预览操作一致，明确当前角色、套别和成员。
 16.3	E	../issues/16-existing-looks.md	834a8ebe6	existingLooks	通过	已有套内图片可记录不同演员或未知来源。比对上传和重开结果，不以角色默认人选推断实际演员，不因试妆而建立选角。
@@ -94,7 +94,7 @@
 24.1	C、H	../issues/24-remove-member.md	07ecf6f3b	actorPhotoRemoval	通过	移除前显示受影响的可见选图、长期参考和在途依赖。仍有必要使用时阻止破坏性移除，不因缺少查看权而放行或泄露隐藏详情。
 24.2	C、H	../issues/24-remove-member.md	07ecf6f3b	actorPhotoRemoval	通过	移除可移除的主图只从该演员有效图补选，角度默认仅在原角度内补选。无合格图时不保留失效指向，末图按实际影响确认。
 24.3	C、H	../issues/24-remove-member.md	07ecf6f3b	actorPhotoRemoval	通过	解除本成员后，未受影响成员、其他使用和已明确选图保持。重开检查 S12a 归属、可读原件及可见用途，不触发永久删除。
-24.4	C、H	../issues/24-remove-member.md	07ecf6f3b	actorPhotoRemoval	通过	取消或确认范围变化时未发生额外解除。活动任务受保护，不为移除自动取消任务。
+24.4	C、H	../issues/24-remove-member.md	07ecf6f3b	actorPhotoRemoval + personReview	通过	取消或确认范围变化时未发生额外解除。活动任务受保护，不为移除自动取消任务。
 25.1	C、G	../issues/25-batch-selection.md	799c38605	actorPhotoBatch	通过	常态点击图片用于预览。进入批量模式才出现勾选与适用操作，能分辨目标演员、所选图片与受限成员。
 25.2	C、G	../issues/25-batch-selection.md	799c38605	actorPhotoBatch	通过	分别验证复用或管理及移除的确认范围。仅对选中的合法成员生效，受保护的图片不能通过批量操作绕过单项核对。
 25.3	C、G	../issues/25-batch-selection.md	799c38605	actorPhotoBatch	通过	提交前有成员失效或出现新引用时说明受影响项，不能静默改选其他图。保留已独立成功的结果并核对仍在使用的原件。
@@ -124,7 +124,7 @@
 31.3	A、C、D	../issues/31-receipt-replay.md	655c89e88	personReplay	通过	原成功后再换角、移除成员或删除原对象，旧回执只用于核实获准的原结果，不改回人选、不创建第二份档案、不恢复已移除成员。
 31.4	A、C、D	../issues/31-receipt-replay.md	655c89e88	personReplay	通过	重放时重新核实当前资格。对照主动另建与重复提交的区别，检查公开列表、实际图片、文件用途及任务，未产生重复使用或外发。
 32.1	A、B、H	../issues/32-access-boundaries.md	92b0ccda8	personAccess	通过	以同名和可构造的同号资料核对项目与库的读取、下载、编辑和选择。项目默认人选必须属于本项目，有权浏览库不等于可直接指定库演员。
-32.2	A、B、H	../issues/32-access-boundaries.md	92b0ccda8	personAccess	通过	交叉提交角色、演员、套别、图片成员和文件。错误归属、无权来源、缺失原件或非图片须拒绝，不能仅凭可下载或已看过预览就建立使用。
+32.2	A、B、H	../issues/32-access-boundaries.md	92b0ccda8	personAccess + personReview	通过	交叉提交角色、演员、套别、图片成员和文件。错误归属、无权来源、缺失原件或非图片须拒绝，不能仅凭可下载或已看过预览就建立使用。
 32.3	A、B、H	../issues/32-access-boundaries.md	92b0ccda8	personAccess	通过	只读主体能查看获准的正式资料，不能修改、取得他人私有输入或据任务分组重放。未采用的无项目候选不因位于同租户而自动共享。
 32.4	A、B、H	../issues/32-access-boundaries.md	92b0ccda8	personAccess	通过	核对服务拒绝、页面提示及另一范围数据不变。使用详情、受阻原因和返回结果不泄露隐藏项目、文件或任务信息。受控主体不抵算真实多账号。
 33.1	G、H	../issues/33-access-withdrawal.md	6e4a13cf2	personRevocation	通过	预览获准资料后撤销项目操作或来源使用资格，提交及重试时不能新增图片、参考或选角，既已生效的合法结果与消耗事实按权保留。
@@ -161,7 +161,7 @@
 40.4	A、B、D、E、G	../issues/40-journeys.md	e8f06882c	personJourney	通过	记录重开后的公开资料、实际图片及前后请求。普通筹备操作未增加模型或媒体调用，没有隐式导入或故事内容变动。不得用直接写库或各票不相干的片段拼接连续结果。
 41.1	A～G	../issues/41-layouts.md	045fd55fe	personLayouts	通过	1920×1080、1440×900、1366×768、1024×768、1024×440、390×844、375×768、767×800、768×800、683×384 分别搭配雾蓝微渐变、雾蓝纯色及中英文，逐项列出 40 组结果。
 41.2	A～G	../issues/41-layouts.md	045fd55fe	personLayouts	通过	每组从项目与库列表进入，核对演员和制作角色详情、档案照、基础选角、明确参考、返回及离开保护。宽屏并列、窄屏切换、矮屏滚动时均能辨认当前目标和执行主要操作。
-41.3	A～G	../issues/41-layouts.md	045fd55fe	personLayouts + localeResources.test.mjs	失败	代表性组合补验长名称、多图、空态、缺图、加载、失败、无权及冲突。检查提示不持续挤占编辑空间，关键动作无需悬停，无异常遮挡或多层大型抽屉。
+41.3	A～G	../issues/41-layouts.md	045fd55fe	personLayouts + localeResources.test.mjs + draftConflicts --english	通过	代表性组合补验长名称、多图、空态、缺图、加载、失败、无权及冲突。检查提示不持续挤占编辑空间，关键动作无需悬停，无异常遮挡或多层大型抽屉。
 41.4	A～G	../issues/41-layouts.md	045fd55fe	personLayouts	通过	核对键盘、鼠标、触控、焦点与位置恢复，区分模拟触摸和实体设备。记录实际入口与复验，未进入不计通过，故障竞争不要求重复四十遍。
 42.1	A～H	../issues/42-acceptance.md	本票	README	通过	逐项对应 74 条用户故事、42 张票及其验收条件，列出样本 A～H、六类隔离补验、40 种布局及触控方式。记录版本、主体、初态、实际到达位置、公开重读、首验、修正和复验，仅复用未受影响的同条件证据。
 42.2	A～H	../issues/42-acceptance.md	本票	README	通过	逐项区分通过、失败、受阻、未进入、缺证和待联验。错绑、越权、静默替图、漏保护或误删、重复生效、旧目标复活、普通操作额外生成都不能放行。没有执行的路径不填零调用。

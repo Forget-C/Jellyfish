@@ -169,8 +169,8 @@ async def test_mcp_reuses_generated_first_frame_across_free_canvases(runtime, ge
         queued = await invoke(mcp, 'canvas_submit_run', canvas_ref=ref, command={
             'request_id': 'render-before-removal', 'preview_token': again['preview_token'],
         })
-        entities = '/api/v1/studio/entities/character'
-        created = await http.post(entities, json={'id': 'role', 'project_id': runtime.project_id, 'name': '角色'})
+        entities = '/api/v1/studio/entities/prop'
+        created = await http.post(entities, json={'id': 'role', 'project_id': runtime.project_id, 'name': '道具'})
         assert created.status_code == 201, created.text
         added = await http.post(entities + '/role/images', json={'file_id': image['file_id'], 'view_angle': 'FRONT'})
         assert added.status_code == 201, added.text

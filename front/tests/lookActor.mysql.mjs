@@ -52,7 +52,7 @@ try {
   })
   const reference = { role: 'identity', source_kind: 'actor', source_id: library.id,
     source_image_id: member.id, file_id: member.file_id, view_angle: 'FRONT' }
-  await send(role, { references: [reference] }, 'PATCH')
+  await send(role, { expected_references: [], references: [reference] }, 'PATCH')
   for (const actor of [foreign, library]) {
     await assert.rejects(record(dinner, actor.id), /^AssertionError.*422/)
   }

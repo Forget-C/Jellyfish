@@ -5,6 +5,10 @@ import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import type { ResourcePicture } from '../resourceImages'
 
+export function matchesPhoto(data: ActorPhotoRemoval | undefined | null, photo: ResourcePicture): data is ActorPhotoRemoval {
+  return !!data && data.file_id === photo.file_id && data.view_angle === photo.view_angle
+}
+
 export function ActorPhotoRemovalDialog({ entityId, photo, onClose, onRemoved }: {
   entityId: string; photo: ResourcePicture; onClose: () => void; onRemoved: () => void
 }) {
@@ -17,7 +21,7 @@ export function ActorPhotoRemovalDialog({ entityId, photo, onClose, onRemoved }:
     let active = true
     StudioEntitiesService.inspectActorPhotoRemoval({ entityId, imageId }).then(({ data }) => {
       if (!active) return
-      if (data && data.file_id === photo.file_id && data.view_angle === photo.view_angle) setScope(data)
+      if (matchesPhoto(data, photo)) setScope(data)
       else setError(t('档案照已变化，请重新打开'))
     }).catch(reason => { if (active) setError(apiErrorMessage(reason)) })
     return () => { active = false }

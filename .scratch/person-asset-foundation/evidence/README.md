@@ -78,3 +78,15 @@ S05a.2 可据 A、B、C、E、H 重建项目与库对象、档案成员、默认
 - OpenAPI 字节一致。生成客户端严格比较失败，938 个文件中 779 个生成结果多一个末尾换行，基线为 935 个中 774 个。新增 5 个涉及 PreferredLookChoice、ActorUpdate、ActorPhotoRemoval、CharacterUpdate、ApiResponse_ActorPhotoRemoval_。无路径或其他字节差异。
 - 后端 MySQL 8.0.39 与 MinIO 隔离首验，唯一迁移头 f14156a3b76e，空库升级、退一步至 3ea8191c814b、再升级及 2 条系统种子成功，Pylint 10/10。首轮库名前缀不匹配场次检查且未启用存储专项，场次 11 项失败，跳过不计通过。改用 jellyfish_check_directing_ 前缀和 JELLYFISH_TEST_STORAGE=1 重跑。test_business_adoption_rejects_deleted_and_wrong_media 单独复现 409，测试准备了记录但没有可读原件。
 - 后端两轮全量均已有异常，汇总时尚未结束。首轮和纠正环境后的日志目录分别为本机 /private/tmp/jelly-s05a1-back91 下的 check.IfoEgX 和 check.nXp5r2。前端宿主机单测日志为 /private/tmp/s05a1-front.KoCIcm/unit-host.log。完整失败清单与修复后复验须另外记录。
+
+## 审查修复复验
+
+上文为截至 19dd3a231 的首验。故事表和条件表将 US58、41.3 由首验失败更新为复验通过，限定样本合计 74 条故事、169 项条件通过。以下追加修复和复验，不改变原 S05a。分项按实际运行的代码记录，工作树运行后提交时用对应提交标识，不把后续变更视为已在此前运行。日志见[旅程表](runs.tsv)追加行，均为合成数据、独立 MySQL、文件目录及浏览器缓存。英文复验命令为 `S05A_ENGLISH=1 bash .scratch/person-asset-foundation/evidence/run.sh draftConflicts`，其余用相同入口传脚本名。
+
+- 24.4　personReview 首次清空末图返回 200。cb1c65f0b 限制已入档原件变更。80f46ac6b 版 personReview、actorPhotoRemoval 经两个客户端分别验证末张主图、在途输入的清空与替换均为 409，原成员和任务保持，允许的移除保留下载原件。活动任务由受控夹具暂停，未向模型发送。
+- 15.4、32.2　首次提交原列表被旧契约拒绝 422，增加校验后，另一窗口在 A 上新增 B 成功，旧窗口解除 A 请求 409，缺原值 422，重读仍为 A、B，B 的两处使用未丢。随后解除 B，使其原件不可读，再选曾返回 200，修复后 409，A 保留，B 仍只用于档案。旧条目的省略字段按公开模型默认值核对，其他资产不要求原列表。
+- 09.2　原先补选到缺失原件的成员 3，修复后补选可用成员 4。继续移走 4 后原视角留空。portraitSelections 首轮菜单只显示角度，修复后核对原视角补选或留空、目标保留或新增默认图，兼任主图及已固定引用保持，过期校正被拒。
+- 25、41.3、US58　批量摘要首验超时。英文异常及批量焦点复验经过见[票 41](../issues/41-layouts.md#审查修复复验)。恢复、冲突、缺图和批量核对专项已通过，未覆盖超长列表或实体触控。此前四十格的范围与版本仍按原表。
+- 613a65def 关联调用方补验中，actingRoles、actorPhotoRemoval、characterRemoval、explicitReferences 遇端口冲突，另库复验通过。lookRemoval 和 characterReferences 仍向角色档案写图，409 中断。accb345cf 改由演员持图，保留角色旧入口拒写及参考保护，均通过。其余通过项及日志见旅程表。lookDeletionRace 的旧生成交错未复跑。旧角色模板保留草稿渲染、模板标识及版本断言，新建槽位 409，未向该目标投递任务。
+- 9d559a30d 前端 typecheck 和 lint:check 通过，14 项存量、零新增。85dc4b555 英文资源 2 项通过。隔离应用导出 OpenAPI 后重生成 938 个客户端文件，按仓库惯例去掉新增 5 个末尾空行，严格比较仍有 779 处仅差一个末尾 LF，归一后路径和内容一致。git diff --check 通过。演员直接提交只读 description 属既有路径，ActorFields 和分类更新校验在基线相同，本次未修该 500。
+- 后端首轮中断，纠正环境后按编号汇总。613a65def 独立分片实跑 384 个不同编号，其中 381 通过，另复用 2312 个未受影响的通过项。Pylint 10/10。使用可读 PNG、演员导入与选角更新数据库业务造样，画布测试以项目道具建立文件私有使用，任务文件测试改用真实上传及核对移除。新增默认核对使运行配置测试下载替身因不接受 max_bytes 抛 TypeError，8a9cb4cf0 用两份可解码原件并支持限长下载，该文件 5 项均通过。按编号合计 **2694 通过、2 失败**，无跳过，不代表单次全量运行。余下章节 test_late_organization_rechecks_each_member[replace] 任务编号不一致、MySQL test_saved_asset_reference_delete_race 大写文件编号释放上传保留返回 404 而非 409，在 cb16c5b4a 均复现。汇总底表见本机 /private/tmp/jelly-s05a1-back91/coverage.tsv，底表截至 613a65def，最后一项修复单独计入。

@@ -460,7 +460,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       if (resource) {
         const diff = personChanges(comparison, serialized)
         const update = kind === 'actor' || kind === 'character'
-          ? { ...diff.changes, expected_settings: diff.original, ...(!lasting && diff.reselect ? { references } : {}) }
+          ? { ...diff.changes, expected_settings: diff.original, ...(!lasting && diff.reselect ? { references, expected_references: JSON.parse(comparison).references ?? [] } : {}) }
           : payload
         response = await StudioEntitiesApi.update(kind, resource.id, {
           ...update, ...(openingDetails ? { details_editable: true } : {}),
@@ -857,7 +857,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     lock.current = true
     setBusy(true)
     try {
-      const response = await StudioEntitiesApi.update(kind, resource.id, { references: items })
+      const response = await StudioEntitiesApi.update(kind, resource.id, { references: items, expected_references: references })
       if (epoch !== loadEpoch.current) return
       if (!response.data) throw new Error(uiText("对象保存失败"))
       const saved = response.data as Resource

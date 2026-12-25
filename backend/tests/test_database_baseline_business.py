@@ -18,6 +18,7 @@ from app.main import app
 from app.services.directing.batch import BatchService
 from app.services.directing.production import ProductionService
 from app.task_worker import TaskWorker
+from tests.test_generation_canvas_check_reference_media import solid_png
 from tests.directing.samples import design_sample, plan_sample
 from tests.services.test_task_mysql import isolated_database_url
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
@@ -27,7 +28,7 @@ STUDIO = '/api/v1/studio'
 FILM = '/api/v1/film'
 LLM = '/api/v1/llm'
 STORY = '哥哥提出借钱，弟弟回避。两人回到屋里。'
-IMAGE = b'generated image'
+IMAGE = solid_png((100, 160, 225))
 VIDEO = b'generated video'
 
 
@@ -142,8 +143,8 @@ class DirectingModel:
         return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
 
 
-async def publish_character(client, project_id, suffix, source_file_id):
-    """Import an independent project role and publish its main image."""
+async def publish_actor(client, project_id, suffix, source_file_id):
+    """Import an independent project actor and publish its main image."""
     actors = STUDIO + '/entities/actor'
     characters = STUDIO + '/entities/character'
     actor_id, character_id = 'actor-' + suffix, 'role-' + suffix
@@ -153,20 +154,24 @@ async def publish_character(client, project_id, suffix, source_file_id):
     upload = await data(client.post(STUDIO + '/files/upload', files={'file': ('image.png', IMAGE, 'image/png')}), 201)
     source_file_id = upload['id']
     await data(client.post(f'{actors}/{actor_id}/images', json={'file_id': source_file_id, 'view_angle': 'FRONT'}), 201)
-    role = await data(client.post(characters + '/image-source', json={
-        'id': character_id, 'name': '项目角色', 'source_id': actor_id, 'project_id': project_id,
+    imported_id = 'project-' + suffix
+    source = {'id': imported_id, 'name': '项目演员', 'source_id': actor_id, 'project_id': project_id}
+    assert (await client.post(characters + '/image-source', json=source)).status_code == 409
+    actor = await data(client.post(actors + '/image-source', json=source), 201)
+    assert actor['origin'] == 'library' and actor['created_at']
+    assert actor['visual_style'] is None and actor['style'] is None
+    role = await data(client.post(characters, json={
+        'id': character_id, 'project_id': project_id, 'name': '项目角色', 'default_actor_id': imported_id,
     }), 201)
-    assert role['origin'] == 'library' and role['created_at']
-    assert role['visual_style'] is None and role['style'] is None
-    role_images = await data(client.get(f'{characters}/{character_id}/images'))
-    primary = role_images['items'][0]
+    assert role['default_actor_id'] == imported_id
+    assert not (await data(client.get(f'{characters}/{character_id}/images')))['items']
+    primary = (await data(client.get(f'{actors}/{imported_id}/images')))['items'][0]
     assert primary['is_primary'] and primary['file_id'] != source_file_id
-    published = await data(client.post(f'{characters}/{character_id}/publish-to-library', json={
-        'name': f'入库角色 {suffix[:8]}',
-        'expected_profile_images': [{key: row[key] for key in ("id", "file_id", "view_angle", "is_primary", "is_view_default")} for row in role_images['items']],
+    published = await data(client.post(f'{actors}/{imported_id}/publish-to-library', json={
+        'name': f'入库演员 {suffix[:8]}',
     }), 201)
     assert published['origin'] == 'project' and published['created_at']
-    assert (published['source_kind'], published['source_id']) == ('character', role['id'])
+    assert (published['source_kind'], published['source_id']) == ('actor', imported_id)
     images = await data(client.get(f"{actors}/{published['id']}/images"))
     assert images['items'][0]['is_primary']
     assert images['items'][0]['file_id'] not in {primary['file_id'], source_file_id}
@@ -303,7 +308,7 @@ async def test_new_project_reads_current_canvas_assets_and_production(baseline_c
             file_path = f'{STUDIO}/files/{file_id}'
             assert (await client.get(file_path + '/download')).content == IMAGE
             assert (await client.delete(file_path)).status_code == 409
-            reference = await publish_character(client, project_id, suffix, file_id)
+            reference = await publish_actor(client, project_id, suffix, file_id)
             assert (await client.get(f'{STUDIO}/files/{reference}/download')).content == IMAGE
             monkeypatch.setattr('app.services.directing.media.probe_duration', lambda _: 5000)
             await check_production(client, sessions, worker, project_id, sequence_id, text_id, video_id, reference)
@@ -349,7 +354,7 @@ async def test_saved_asset_reference_delete_race(baseline_client, image_storage)
 async def test_saved_asset_reference_scope_and_atomic_replace(baseline_client, image_storage):
     client, _ = baseline_client
     async def upload(name):
-        row = await data(client.post(STUDIO + '/files/upload', files={'file': (name, b'image', 'image/png')}), 201)
+        row = await data(client.post(STUDIO + '/files/upload', files={'file': (name, IMAGE, 'image/png')}), 201)
         return row['id']
     first, second = await upload('old.png'), await upload('new.png')
     url = STUDIO + '/files/'
@@ -367,7 +372,7 @@ async def test_saved_asset_reference_scope_and_atomic_replace(baseline_client, i
     assert denied.status_code == 409
     message = denied.json()['message']
     assert '6 个对象' in message and all(p in message for p in projects[:2])
-    assert (await client.get(url + first + '/download')).content == b'image'
+    assert (await client.get(url + first + '/download')).content == IMAGE
     new_refs = [{'role': 'design', 'file_id': second}]
     failed = await client.patch(paths[0], json={'references': [*new_refs, {'role': 'design', 'file_id': 'missing'}]})
     assert failed.status_code == 404
@@ -382,7 +387,7 @@ async def test_saved_asset_reference_scope_and_atomic_replace(baseline_client, i
             scope = await data(client.get(path + '/removal'))
             params = {'review': scope['review']}
         await data(client.delete(path, params=params))
-    assert (await client.get(url + first + '/download')).content == b'image'
+    assert (await client.get(url + first + '/download')).content == IMAGE
     await data(client.delete(url + first))
 
 @pytest.mark.asyncio

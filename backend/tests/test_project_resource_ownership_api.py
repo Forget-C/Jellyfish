@@ -149,10 +149,12 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
             reference = {"file_id": copied_file, "source_kind": kind, "source_id": copy["id"],
                          "role": "identity" if kind == "actor" else "design", "source_image_id": copied_images.json()["data"]["items"][0]["id"], "view_angle": "FRONT"}
             wrong_purpose = await client.patch(f"/api/v1/studio/entities/{kind}/private-actor", json={
+                **({"expected_references": []} if kind == "actor" else {}),
                 "references": [{**reference, "role": "costume" if kind != "costume" else "identity"}],
             })
             assert wrong_purpose.status_code == 400
             saved_reference = await client.patch(f"/api/v1/studio/entities/{kind}/private-actor", json={
+                **({"expected_references": []} if kind == "actor" else {}),
                 "references": [reference],
             })
             assert saved_reference.status_code == 200, saved_reference.text
@@ -311,7 +313,7 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                     picture = await client.post(f"/api/v1/studio/entities/{source_kind}/{source_id}/images", json={"file_id": file_id})
                     assert picture.status_code == 201
                     role_references.append({"file_id": file_id, "role": source_kind, "source_kind": source_kind, "source_id": source_id, "source_image_id": picture.json()["data"]["id"]})
-                configured = await client.patch("/api/v1/studio/entities/character/role-a", json={"references": role_references})
+                configured = await client.patch("/api/v1/studio/entities/character/role-a", json={"expected_references": [], "references": role_references})
                 assert configured.status_code == 200, configured.text
                 role_render = await client.post(
                     f"/api/v1/studio/generation-prompts/assets/character/role-a/slots/{member['id']}/render", json={})

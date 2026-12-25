@@ -139,7 +139,7 @@ try {
   await remove(first, 200)
   await row(first).waitFor({ state: 'hidden' })
   const references = [{ file_id: second.file_id, role: 'identity' }]
-  await send(path, { references }, 'PATCH')
+  await send(path, { expected_references: [], references }, 'PATCH')
   await remove(second, 409)
   await page.getByText(/长期参考.*林渡/).waitFor()
   await openLooks()

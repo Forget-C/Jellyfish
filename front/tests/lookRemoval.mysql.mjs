@@ -55,7 +55,11 @@ try {
   await send(base + '/uploads', { images: [front(spare)] })
   await remove(spare)
   await check([a, b, c, d], a, [a, d])
-  const profile = await send(entity + '/images', { file_id: saved.images.find(i => i.id === a).file_id, view_angle: 'FRONT' })
+  const actor = await send(studio + '/entities/actor', {
+    id: crypto.randomUUID(), project_id: project.id, name: '林渡的演员',
+  })
+  const portraits = studio + '/entities/actor/' + actor.id + '/images'
+  const profile = await send(portraits, { file_id: saved.images.find(i => i.id === a).file_id, view_angle: 'FRONT' })
   const select = await page.request.put(base + '/images/' + b + '/selection/view-default')
   assert.ok(select.ok())
   await remove(e, 404)
@@ -71,7 +75,8 @@ try {
     assert.deepEqual(await result.body(), files[ids.indexOf(id)].buffer)
   }
   await download(a)
-  assert.equal((await send(entity + '/images')).items[0].id, profile.id)
+  assert.deepEqual((await send(entity + '/images')).items, [])
+  assert.equal((await send(portraits)).items.find(row => row.file_id === profile.file_id).id, profile.id)
   const usages = (await send(fileUrl(a))).usages
   assert.deepEqual(usages.map(item => item.usage_kind), ['generation_upload'])
   await send(base + '/images/' + c + '/selection/primary', undefined, 'PUT')
@@ -90,7 +95,7 @@ try {
   assert.equal((await peer.request.delete(base + '/images/' + c, { data: last })).status(), 409)
   await send(base, changes([]), 'PATCH')
   const fileId = saved.images.find(item => item.id === c).file_id
-  await send(entity, { references: [{ file_id: fileId, role: 'identity' }] }, 'PATCH')
+  await send(entity, { expected_references: [], references: [{ file_id: fileId, role: 'identity' }] }, 'PATCH')
   assert.equal((await page.request.delete(fileUrl(c))).status(), 409)
   await remove(c, 409)
   await check([c], c, [c])
@@ -114,7 +119,7 @@ try {
   }
   await confirm(409)
   await page.getByText(/长期参考.*林渡/).waitFor()
-  await send(entity, { references: [] }, 'PATCH')
+  await send(entity, { expected_references: (await send(entity)).references, references: [] }, 'PATCH')
   const media = output + '/media'
   await rename(media, media + '-away')
   try {

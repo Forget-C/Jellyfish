@@ -130,7 +130,7 @@ try {
   await open()
   assert.deepEqual((await send(url)).references, [reference, costume])
   for (const mismatch of [{ view_angle: 'LEFT' }, { source_image_id: first.id }, { file_id: first.file_id }, { role: 'style' }]) {
-    const response = await page.request.patch(url, { data: { references: [{ ...reference, ...mismatch }] } })
+    const response = await page.request.patch(url, { data: { expected_references: [reference, costume], references: [{ ...reference, ...mismatch }] } })
     assert.equal(response.status(), 400, await response.text())
   }
   assert.deepEqual((await send(url)).references, [reference, costume])
