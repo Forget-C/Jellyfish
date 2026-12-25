@@ -167,7 +167,7 @@ export function ScriptChecklist(props: ChecklistSource & { draft: ScriptDraft })
     jump(true)
   }
   return <div>
-    <Button aria-expanded={open} onClick={() => { toggle(!open); jump(false) }}>
+    <Button id={focus ? 'script-checklist' : undefined} aria-expanded={open} onClick={() => { toggle(!open); jump(false) }}>
       {t('核对清单')} · {draft.scenes.length} {t('场')}
     </Button>
     {open && <section aria-label={t('剧本核对清单')}>

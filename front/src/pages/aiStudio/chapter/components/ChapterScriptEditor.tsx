@@ -3,14 +3,14 @@ import { ScriptRemoval } from './ScriptRemoval'
 import { joinScenes, splitItem, splitScene } from './scriptCuts'
 import type { SemanticControl } from './ScriptSemantic'
 import { ScriptOrigins } from './ScriptOrigins'
-import { useState } from 'react'
+import { type MutableRefObject, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Button, Dropdown, Input, Space } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { ItemParticipation } from './ItemParticipation'
 import { ScriptParticipants } from './ScriptParticipants'
 import type { ChapterRead, AdoptedScript, ScriptDraft, ScriptItem_Input as ScriptItem } from '../../../../services/generated'
-import { itemFields, scriptKinds } from './scriptItems'
+import { itemFields, pendingScriptTargets, scriptKinds } from './scriptItems'
 
 const kinds = Object.keys(scriptKinds) as Array<ScriptItem['kind']>
 const sceneFields = {
@@ -153,7 +153,10 @@ function SceneItems({ scene, update, disabled, reading, objects, focus, scenes, 
   </>
 }
 
-export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, hasSource, disabled, prepare, semantic }: {
+export type ScriptCursor = { id: string; start: number; end: number }
+
+export function ChapterScriptEditor({ cursor, chapter, draft, adopted, editing, change, hasSource, disabled, prepare, semantic }: {
+  cursor: MutableRefObject<ScriptCursor | undefined>
   semantic?: SemanticControl
   chapter?: Pick<ChapterRead, 'raw_text' | 'source_identities' | 'source_classifications' | 'understanding'>
   draft?: ScriptDraft
@@ -201,7 +204,39 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
   }
   const update = (scene: ScriptDraft['scenes'][number]) =>
     edit({ scenes: draft.scenes.map(row => row.id === scene.id ? scene : row) })
-  return <div>
+  const pending = pendingScriptTargets(draft).size
+  return <div className="chapter-script-editor" onBlur={event => {
+    const field = event.target
+    if ((field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && field.id.startsWith('script-')) {
+      cursor.current = { id: field.id, start: field.selectionStart ?? 0, end: field.selectionEnd ?? 0 }
+    }
+  }}>
+    {!!scenes.length && <nav className="chapter-script-nav" aria-label={t('场次导航')}>
+      <select aria-label={t('场次导航')} value="" onChange={event => {
+        const id = event.target.value
+        if (event.target.selectedOptions[0].dataset.tools) return document.getElementById('script-tools')?.focus()
+        if (reading) document.getElementById('reading-' + id)?.focus()
+        else focus(id)
+      }}>
+        <option value="" disabled>{t('场次导航')} · {scenes.length}</option>
+        {scenes.map((scene, index) => <option key={scene.id} value={scene.id}>
+          {t('第 {{count}} 场', { count: index + 1 })} · {scene.heading || t('待定')}
+        </option>)}
+        <option data-tools="true" value="tools">{t('返回剧本工具')}</option>
+      </select>
+      {draft.conversion && <Button onClick={() => document.getElementById('script-checklist')?.focus()}>
+        {t('逐处出处')}{pending > 0 && ' · ' + t('待核对 {{count}}', { count: pending })}
+      </Button>}
+      <Button onClick={() => {
+        const saved = cursor.current
+        if (!saved) return focus(scenes[0].id)
+        flushSync(() => setReading(false))
+        const field = document.getElementById(saved.id)
+        if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return focus(scenes[0].id)
+        field.setSelectionRange(saved.start, saved.end)
+        field.focus()
+      }}>{t('返回编辑位置')}</Button>
+    </nav>}
     {adopted && <Button onClick={prepare} disabled={disabled}>{t('生成剧本')}</Button>}
     <strong>{editing ? t('仅本机草稿') : t('当前正式剧本')}</strong> · <span>{draft.conversion ? t('原稿转换') : t('人工创作')}</span>
     {editing && draft.conversion && <p>{t('保存即采用本机剧本及所列正式原文、解释与身份依据。')}</p>}
@@ -231,7 +266,7 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
     {reading ? <div className="chapter-script-reading">
       {notes && <div>{t('全章叙事说明')} · {notes}</div>}
       {requirements && <div>{t('全章明确要求')} · {requirements}</div>}
-      {scenes.map((scene, index) => <section key={scene.id}>
+      {scenes.map((scene, index) => <section id={`reading-${scene.id}`} tabIndex={-1} key={scene.id}>
         <h3>{t('第 {{count}} 场', { count: index + 1 })} · {scene.heading || t('待定')}</h3>
         {(Object.keys(sceneFields) as Array<keyof typeof sceneFields>).map(key =>
           scene[key] && <div key={key}>{t(sceneFields[key])} · {scene[key]}</div>)}

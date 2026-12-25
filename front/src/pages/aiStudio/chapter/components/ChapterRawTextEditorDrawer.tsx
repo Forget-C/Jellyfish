@@ -6,7 +6,7 @@ import type { SemanticReport, SemanticControl } from './ScriptSemantic'
 import { scriptKinds } from './scriptItems'
 import { ScriptOrigins } from './ScriptOrigins'
 import { ScriptPreparation } from './ScriptPreparation'
-import { ChapterScriptEditor } from './ChapterScriptEditor'
+import { ChapterScriptEditor, type ScriptCursor } from './ChapterScriptEditor'
 import { ScriptGuidanceEditor } from './ScriptGuidanceEditor'
 import type { ScriptGuidance, ScriptDraft } from '../../../../services/generated'
 import { ChapterOutline } from './ChapterOutline'
@@ -592,6 +592,7 @@ function ChapterEditor({
       } else if (!request.scriptOnly) setGuidance(undefined)
     }
   }, [])
+  const scriptCursor = useRef<ScriptCursor>()
   // 区域偏好不产生未保存稿。定向进入原文时跳过上次区域。
   const [area, setArea] = useState<'source' | 'story' | 'script'>(() => {
     if (sourceTask || params.has('sourceStart') || params.has('sourceEnd')) return 'source'
@@ -2728,7 +2729,7 @@ function ChapterEditor({
             </p>)}
         </div>
       </Modal>
-      <ResourceEditorFrame id={drawerId} open={open} drawer className="chapter-editor-drawer" onBodyReady={setDrawerBody}
+      <ResourceEditorFrame id={drawerId} open={open} drawer className={area === 'script' ? 'chapter-editor-drawer chapter-script-active' : 'chapter-editor-drawer'} onBodyReady={setDrawerBody}
         title={creating ? uiText("新建章节") : savedTitle ? uiText("编辑章节 · {{savedTitle}}", { savedTitle }) : uiText("编辑章节")}
         titleExtra={!!canvasCount && <span className="chapter-editor-title-note">{uiText("修改原文不会同步已有画布")}</span>}
         backLabel={uiText("返回")} onClose={checkOpen ? () => setCheckOpen(false) : simplifyOpen ? () => setSimplifyOpen(false) : historyOpen ? () => { if (!saving) setHistoryOpen(false) } : handleRequestClose}
@@ -3018,7 +3019,7 @@ function ChapterEditor({
               onClick={() => { setUnderstanding(false); switchPane('body') }}>{uiText("编辑原文")}</Button>
             <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("故事理解")}</Button>
-            <Button aria-pressed={area === 'script'} type={area === 'script' ? 'primary' : 'text'}
+            <Button id="script-tools" aria-pressed={area === 'script'} type={area === 'script' ? 'primary' : 'text'}
               onClick={() => setArea('script')}>{uiText('剧本')}</Button>
             {area === 'source' && returnIssue && <Button onClick={() => {
               setUnderstanding(true)
@@ -3167,7 +3168,7 @@ function ChapterEditor({
             basis={rewriteBasis} locate={selectInRaw}
             apply={next => { if (canWrite()) { setScript(next); closeRewrite(); setSaveError('') } }}
             submit={rewrite => void startAnalysis({ scope: 'script', rewrite })} />}
-          {area === 'script' ? <ChapterScriptEditor semantic={semantic} chapter={scriptChapter} draft={script ?? adoptedScript ?? undefined}
+          {area === 'script' ? <ChapterScriptEditor cursor={scriptCursor} semantic={semantic} chapter={scriptChapter} draft={script ?? adoptedScript ?? undefined}
             adopted={adoptedScript} editing={!!script || !!restore} disabled={!!restore || editingLocked || !!conflict}
             change={next => { if (!restore && canWrite()) {
               setSaveError('')

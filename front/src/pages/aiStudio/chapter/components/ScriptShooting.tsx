@@ -1,3 +1,4 @@
+import { pendingScriptTargets } from './scriptItems'
 import { Button, Modal } from 'antd'
 import { useEffect, useState } from 'react'
 import { StudioChaptersService, type ChapterRead } from '../../../../services/generated'
@@ -41,11 +42,7 @@ export function ScriptShooting({ chapter, dirty, disabled, save, canvases }: {
   }, [chapter.id, chapter.basis_version, checking, dirty, plans, canvases, t])
 
   if (!script) return null
-  const waits = new Set([
-    ...script.conversion?.pending_participants?.map(row => row.target) ?? [],
-    ...script.conversion?.fact_waits?.flatMap(row => row.targets) ?? [],
-    ...script.recipient_edits?.flatMap(row => row.pending) ?? [],
-  ])
+  const waits = pendingScriptTargets(script)
   const proceed = () => {
     setError('')
     if (dirty) save(() => setChecking(true))

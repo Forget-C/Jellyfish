@@ -1,4 +1,4 @@
-import type { ScriptItem_Input as ScriptItem } from '../../../../services/generated'
+import type { ScriptDraft, ScriptItem_Input as ScriptItem } from '../../../../services/generated'
 
 export const roles = { speaker: '说话人', addressee: '说话对象', listener: '实际听见者', source: '声源' }
 export const modes = {
@@ -53,4 +53,13 @@ export function validLocalItem(item: ScriptItem) {
     && (item.attributes === undefined || (!!item.attributes && typeof item.attributes === 'object'
       && !Array.isArray(item.attributes) && Object.entries(item.attributes).every(([key, value]) =>
         Object.prototype.hasOwnProperty.call(itemFields(item.kind), key) && typeof value === 'string')))
+}
+
+// 导航与拍摄准备按受影响的内容项统计，多处未决共指一项时只计一次。
+export function pendingScriptTargets(script: ScriptDraft) {
+  return new Set([
+    ...script.conversion?.pending_participants?.map(row => row.target) ?? [],
+    ...script.conversion?.fact_waits?.flatMap(row => row.targets) ?? [],
+    ...script.recipient_edits?.flatMap(row => row.pending) ?? [],
+  ])
 }
