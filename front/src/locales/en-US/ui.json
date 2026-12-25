@@ -102,6 +102,8 @@
   "暂无定妆照": "No looks yet",
   "请输入套名": "Enter a look name",
   "请上传定妆照图片": "Upload an image for this look",
+  "管理{{name}}的档案照": "Manage photos for {{name}}",
+  "重新读取选角": "Reload casting",
   "默认演员 · {{name}}": "Default actor · {{name}}",
   "未选角": "Uncast",
   "随建档保存": "Save with character",

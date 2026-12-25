@@ -83,6 +83,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const initialOptions = useRef({ seed, defaultVisualStyle, getDefaultStyle })
   initialOptions.current = { seed, defaultVisualStyle, getDefaultStyle }
   const serverTasks = useTaskUiStore(state => state.serverItems)
+  const [managedActor, setManagedActor] = useState<string>()
+  const [castUnavailable, setCastUnavailable] = useState(false)
   const [actingRole, setActingRole] = useState<string>()
   const [creatingRole, setCreatingRole] = useState(false)
   const [draftActor, setDraftActor] = useState<string | null>(null)
@@ -324,6 +326,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     setRecoverable([])
     setCreatingRole(false)
     setActingRole(undefined)
+    setManagedActor(undefined)
+    setCastUnavailable(false)
     setDraftActor(kind === 'character' && !assetId ? seed?.actorId ?? null : null)
     normalGenerationConfig.current = {}
     setGenerationLook(undefined)
@@ -962,16 +966,33 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const analysis = <ResourceAnalysis key={`${kind}:${resource?.id}`} request={analysisRequest} kind={kind === 'character' ? 'actor' : kind} id={resource?.id ?? ''} name={name} facts={facts} supplement={description} disabled={busy || generating}
     onApply={(nextFacts, nextDescription) => { setFacts(nextFacts); setDescription(nextDescription) }} onState={onAnalysisState} />
   const detailStyles = detailsLocked ? <div className="grid grid-cols-2 gap-3"><label>{uiText("视觉风格")}<Input disabled value={(resource as Resource & { visual_style?: string })?.visual_style ?? ''} placeholder={uiText("未提供")} /></label><label>{uiText("视频风格")}<Input disabled value={(resource as Resource & { style?: string })?.style ?? ''} placeholder={uiText("未提供")} /></label></div> : imageBased ? <div className="grid grid-cols-2 gap-3"><label>{uiText("视觉风格")}<Input disabled placeholder={uiText("未提供")} /></label><label>{uiText("视频风格")}<Input disabled placeholder={uiText("未提供")} /></label></div> : <ProjectVisualStyleAndStyleFields layout="horizontal" disabled={detailsLocked || imageBased || busy || generating || analysisBusy || loadFailed} visual_style={visualStyle} style={style} options={options} onChange={next => { setVisualStyle(next.visual_style); setStyle(next.style) }} />
+  // 返回只同步选角，不用服务端文字覆盖正在编辑的角色设定。
+  const refreshCast = async () => {
+    if (!resource) return
+    const epoch = loadEpoch.current
+    setCastUnavailable(true)
+    setManagedActor(undefined)
+    try {
+      const { data } = await StudioEntitiesApi.get('character', resource.id)
+      if (epoch !== loadEpoch.current || !data || data.project_id !== resource.project_id || savedResource.current?.id !== resource.id) return
+      const next = { ...savedResource.current, default_actor_id: data.default_actor_id ?? null }
+      savedResource.current = next
+      setResource(next)
+      setCastUnavailable(false)
+    } catch { /* 无法核对人选时不再展示旧档案。 */ }
+  }
   const detailFields = (kind === 'character' ? <CharacterFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} name={name} onName={setName} description={description} onDescription={setDescription} disabled={busy || generating || analysisBusy || loadFailed} styles={<>
     {!assetId && !resource && projectId && <DefaultActor projectId={projectId} actorId={draftActor}
       disabled={busy || generating || loadFailed} onSaved={setDraftActor} />}
-    {resource?.project_id && (!assetId || resource.id === assetId) && <DefaultActor key={resource.id} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
+    {resource?.project_id && (!assetId || resource.id === assetId) && (castUnavailable ?
+      <Button onClick={refreshCast}>{uiText('重新读取选角')}</Button> :
+      <DefaultActor onManage={setManagedActor} key={resource.id} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
       disabled={busy || loadFailed} onConfirmed={() => recordSave(uiText("选角"))} onSaved={actorId => {
         if (savedResource.current?.id !== resource.id) return
         const next = { ...savedResource.current, default_actor_id: actorId }
         setResource(next)
         savedResource.current = next
-      }} />}
+      }} />)}
     {detailStyles}
   </>} /> : <AssetFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} type={kind} name={name} onName={setName} facts={facts} onFacts={setFacts} description={description} onDescription={setDescription}
     disabled={detailsLocked || busy || generating || analysisBusy || loadFailed} onAnalysis={resource && !detailsLocked ? () => { if (kind !== 'actor' || analysisCompleted || analysisError) setAnalysisOpen(true); else setAnalysisRequest(value => value + 1) } : undefined} analysisBusy={analysisBusy} analysisCancelling={analysisCancelling} analysisCompleted={analysisCompleted} analysisError={analysisError} onCancelAnalysis={() => void analysisCancel.current()}  styles={<>{actorTags}{detailStyles}</>} />)
@@ -1106,6 +1127,9 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         if (page === 'publish') { setProfileAdded(true); setError('') }
         await reloadImages(assetId)
       }} />}
+    {open && managedActor && kind === 'character' && resource?.project_id && <ResourceEditorDrawer
+      key={managedActor} open drawer kind="actor" projectId={resource.project_id} assetId={managedActor}
+      onClose={refreshCast} />}
     {open && actingRole && kind === 'actor' && resource?.project_id && <ResourceEditorDrawer
       key={actingRole} open drawer kind="character" projectId={resource.project_id} assetId={actingRole}
       onClose={() => setActingRole(undefined)} />}
