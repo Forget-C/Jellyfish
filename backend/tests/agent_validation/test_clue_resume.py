@@ -13,6 +13,15 @@ from .test_mysql_budget import measured
 
 
 def test_resume_reordered_clues():
+    resume_clues(withdrawn=False)
+
+
+def test_revoked_clue_takeover():
+    """第一批短编号送达后撤权，恢复不能按旧短编号再发出详情。"""
+    resume_clues(withdrawn=True)
+
+
+def resume_clues(*, withdrawn):
     queries = [dict(name=name, project=True) for name in ('林渡', '江涛')]
 
     def expand(request):
@@ -40,9 +49,17 @@ def test_resume_reordered_clues():
         saved = client.patch(CHAPTER, json=dict(raw_text='林渡见到江涛。', expected_basis_version=version))
         body = dict(request_id=str(uuid4()), scope='identity_reading',
                     basis_version=saved.raise_for_status().json()['data']['basis_version'])
+        before = client.get(CHAPTER).raise_for_status().json()['data']
         accepted = client.post(CHAPTER + '/analysis/tasks', json=body).raise_for_status()
         assert launch(interrupt='return-2').wait(timeout=45) == 81
         assert len(receipts) == 2
+        if withdrawn:
+            task = execute(client, launch(interrupt='withdrawn'), accepted)
+            assert task['error_code'] == 'task_access_denied', task
+            assert len(receipts) == 2
+            assert '白队成员' not in json.dumps(task, ensure_ascii=False)
+            assert client.get(CHAPTER).raise_for_status().json()['data'] == before
+            return
         task = execute(client, launch(), accepted)
         assert task['status'] == 'succeeded', task.get('error')
         assert len(receipts) == 3

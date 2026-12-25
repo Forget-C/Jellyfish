@@ -9,6 +9,7 @@ from uuid import UUID, uuid5
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
 from app.api.tenant import get_tenant_db
@@ -79,6 +80,10 @@ async def list_chapters(
     if last_index is not None:
         stmt = stmt.where(Chapter.index <= last_index)
     stmt = apply_keyword_filter(stmt, q=q, fields=[Chapter.title, Chapter.summary])
+    # 先核对单章资格，避免检索总数和分页位置暴露已失权的章节。
+    candidates = await db.scalars(stmt.options(load_only(Chapter.id, Chapter.project_id)))
+    visible = [chapter.id for chapter in candidates if await allows_chapter(db, chapter, "read")]
+    stmt = stmt.where(Chapter.id.in_(visible))
     stmt = apply_order(
         stmt,
         model=Chapter,

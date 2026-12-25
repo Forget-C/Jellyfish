@@ -3,7 +3,8 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 const last = process.argv.includes('--last-slot')
 const race = last || process.argv.includes('--race')
-const publishBatch = process.argv.includes('--publish-batch')
+const restricted = process.argv.includes('--restricted-batch')
+const publishBatch = restricted || process.argv.includes('--publish-batch')
 const takeover = process.argv.includes('--takeover-batch')
 const retryBatch = process.argv.includes('--retry-batch')
 const pauseBatch = process.argv.includes('--pause-batch')
@@ -21,12 +22,12 @@ const identities = names.map((name, i) => ({
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
 const layouts = process.argv.includes('--collab-layouts')
-const port = layouts ? 36261 : race ? 35856 : publishBatch ? 35849 : takeover ? 35848 : retryBatch ? 35847
+const port = restricted ? 35857 : layouts ? 36261 : race ? 35856 : publishBatch ? 35849 : takeover ? 35848 : retryBatch ? 35847
   : pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815
 const { api, studio, origin, browser, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-recommend-', port, apiPort: port + 3000,
   env: {
-    CHAPTER_IDENTITY_TEST: takeover || recheck ? '1' : '',
+    CHAPTER_IDENTITY_TEST: takeover || recheck || restricted ? '1' : '',
     CANVAS_BATCH_LIMIT: outage ? 'outage' : single ? 'single' : shared ? 'shared' : '',
     JELLYFISH_SOURCE_LIMITS: JSON.stringify(last ? { operation: { requests: 3 } } : shared ? { operation: { requests: 2 } } : {}),
     CANVAS_BROWSER_BATCH_REVIEW: batch ? '1' : '', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
@@ -47,6 +48,15 @@ async function verifyBatchTakeover({
   await click(page, '继续编辑')
   await click(page, '旧章影响')
   await local.getByRole('button', { name: '停止整批' }).waitFor()
+  // 接管前先撤回本章读权，另一章仍可进入，原窗口的本机核对不能授权新页。
+  await adjust({ subject: ['default', 'admin'], denied_chapter: 'recommend' })
+  const locked = await page.context().newPage()
+  await locked.goto(origin + story + '?tab=chapters')
+  await locked.getByRole('button', { name: /同名 · 编辑章节/ }).waitFor({ timeout: 6000 })
+  assert.equal(await locked.getByRole('button', { name: /见面 · 编辑章节/ }).count(), 0)
+  assert.equal((await locked.request.get(path)).status(), 403)
+  await locked.close()
+  await adjust({ subject: ['default', 'admin'] })
   const next = await page.context().newPage()
   await next.goto(origin + story + '?tab=chapters')
   await click(next, /见面 · 编辑章节/)
@@ -674,6 +684,25 @@ async function journey() {
             await list.getByText(/共同依据.*2 章/).waitFor({ timeout: 3000 })
             assert.match(await list.innerText(), /章内结果.*见面章新判断.*林工/)
             assert.ok(rows.find(row => row.questions[0].chapter_id === 'recommend').draft_id, await list.innerText())
+            if (restricted) {
+              // 撤回单章资格后，原窗口仍有旧按钮也不能越权保存。
+              await adjust({ subject: ['default', 'admin'], denied_chapter: 'recommend' })
+              const rejected = project.waitForResponse(r => r.url().endsWith('/chapters/recommend') && r.request().method() === 'PATCH')
+              await list.getByRole('button', { name: '正式保存见面' }).click({ timeout: 3000 })
+              assert.equal((await rejected).status(), 403)
+              const fresh = await device()
+              const read = storyboardRequests(fresh).send
+              const allowed = await read(endpoint)
+              assert.equal(allowed.length, 1)
+              assert.equal(allowed[0].questions[0].chapter_id, 'similar')
+              assert.doesNotMatch(JSON.stringify(allowed), /见面章新判断/)
+              await adjust({ subject: ['default', 'admin'] })
+              assert.deepEqual(await read(path), before)
+              assert.deepEqual(await read(studio + '/chapters/similar'), second)
+              assert.equal((await (await fresh.request.get(api + '/test/runtime-controls')).json()).analysis_calls.length,
+                controls.analysis_calls.length)
+              return
+            }
             const applied = project.waitForResponse(r => r.url().endsWith('/chapters/recommend') && r.request().method() === 'PATCH')
             await list.getByRole('button', { name: '正式保存见面' }).click({ timeout: 3000 })
             assert.equal((await applied).status(), 200, (await applied).ok() ? '' : await (await applied).text())
