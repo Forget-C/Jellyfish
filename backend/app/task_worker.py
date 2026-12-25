@@ -683,8 +683,8 @@ class TaskWorker:
         if task.kind == "canvas_check":
             await self._canvas_check(task)
             return
-        if task.target_type == "canvas_node":
-            await self._canvas_text(task)
+        if task.target_type in {"canvas_node", "appearance_text", "library_appearance_text"}:
+            await self._generated_text(task)
             return
         stopped = Event()
         interactive = (task.kind == 'directing_storyboard' and
@@ -1912,7 +1912,7 @@ class TaskWorker:
         reply = await model.ainvoke(messages)
         return parse_product_video(observation, reply.content, sequence)
 
-    async def _canvas_text(self, task: Task) -> None:
+    async def _generated_text(self, task: Task) -> None:
         """Deliver an incremental stream or publish one full result from the admitted mode."""
         response_mode = task.input_snapshot['execution_config'].get('text_response_mode')
         streaming = response_mode == 'streaming' if response_mode else None

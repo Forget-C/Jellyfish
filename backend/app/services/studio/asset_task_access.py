@@ -76,12 +76,12 @@ async def verified_task_project(db: TenantAsyncSession, task_id: str, project_id
         raise HTTPException(404, "Task not found")
     if row.target_removed:
         raise HTTPException(404 if action == "read" else 409, "任务原目标已删除")
-    if row.target_type == "library_appearance_candidate":
+    if row.target_type in {"library_appearance_candidate", "library_appearance_text"}:
         if project_id is not None:
             raise HTTPException(404, "Task not found")
         await require_library_candidate(db, row.target_id, action)
         return None
-    if row.target_type == "appearance_candidate":
+    if row.target_type in {"appearance_candidate", "appearance_text"}:
         if not project_id or row.target_id != project_id:
             raise HTTPException(404, "Task not found")
         await require_asset_scope(db, project_id, "create" if action == "execute" else "read")

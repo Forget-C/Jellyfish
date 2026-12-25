@@ -1,0 +1,87 @@
+import { useEffect, useState } from 'react'
+import { Alert, Button, Input, Space } from 'antd'
+import { FilmService, StudioGenerationTasksService, type AppearanceAssistanceRequest } from '../../../../services/generated'
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { useUiText } from '../../../../uiText'
+
+type Action = AppearanceAssistanceRequest['action']
+
+/** 建议与实际外貌输入分开保留，仅显式使用才替换输入。离开时停止查看，后台任务仍可查。 */
+export function CandidateAssistance({ projectId, appearance, disabled, onApply }: {
+  projectId?: string
+  appearance: string
+  disabled: boolean
+  onApply: (value: string) => void
+}) {
+  const t = useUiText()
+  const [pending, setPending] = useState<Action>()
+  const [taskId, setTaskId] = useState('')
+  const [source, setSource] = useState('')
+  const [suggestion, setSuggestion] = useState<string>()
+  const [error, setError] = useState('')
+  const extractFailed = t('提取基础外貌失败')
+  const optimizeFailed = t('优化提示词失败')
+  const ask = async (action: Action) => {
+    setPending(action)
+    setSource(appearance)
+    setError('')
+    const requestBody = { text: appearance.trim(), action }
+    try {
+      const { data } = projectId
+        ? await StudioGenerationTasksService.submitProjectAppearanceAssistance({ projectId, requestBody })
+        : await StudioGenerationTasksService.submitLibraryAppearanceAssistance({ requestBody })
+      if (!data) throw new Error(t('未收到任务编号'))
+      setTaskId(data.task_id)
+    } catch (cause) {
+      setError((action === 'extract' ? extractFailed : optimizeFailed) + ' · ' + apiErrorMessage(cause))
+      setPending(undefined)
+    }
+  }
+  useEffect(() => {
+    if (!taskId || !pending) return
+    let active = true
+    let timer: number | undefined
+    const read = async () => {
+      try {
+        const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
+        if (!active) return
+        if (data?.status === 'running' || data?.status === 'queued') {
+          timer = window.setTimeout(read, 1000)
+          return
+        }
+        const text = data?.result?.text
+        if (data?.status === 'succeeded' && typeof text === 'string' && text.trim()) setSuggestion(text.trim())
+        else setError(pending === 'extract' ? extractFailed : optimizeFailed)
+      } catch {
+        if (!active) return
+        setError(t('文字建议暂时无法读取，请在任务历史核实后再操作。'))
+      }
+      setTaskId('')
+      setPending(undefined)
+    }
+    void read()
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [taskId, pending, extractFailed, optimizeFailed, t])
+
+  const blocked = disabled || !!pending || !appearance.trim() || suggestion !== undefined
+  return <>
+    <Space wrap>
+      <Button loading={pending === 'extract'} disabled={blocked} onClick={() => ask('extract')}>{t('提取基础外貌')}</Button>
+      <Button loading={pending === 'optimize'} disabled={blocked} onClick={() => ask('optimize')}>{t('优化提示词')}</Button>
+      <span>{t('仅发送上方外貌要求，每次单独调用文字模型。')}</span>
+    </Space>
+    {error && <Alert type="warning" message={error} />}
+    {suggestion !== undefined && <>
+      <label>{t('文字建议')}
+        <Input.TextArea aria-label={t('文字建议')} value={suggestion} autoSize={{ minRows: 2, maxRows: 6 }}
+          disabled={disabled} showCount maxLength={8000} onChange={event => setSuggestion(event.target.value)} />
+      </label>
+      {source !== appearance && <Alert type="warning" message={t('原输入已变化，使用建议会替换当前外貌要求。')} />}
+      <Space wrap>
+        <Button disabled={disabled || !suggestion.trim() || suggestion.length > 8000}
+          onClick={() => { onApply(suggestion.trim()); setSuggestion(undefined) }}>{t('使用建议')}</Button>
+        <Button disabled={disabled} onClick={() => setSuggestion(undefined)}>{t('放弃建议')}</Button>
+      </Space>
+    </>}
+  </>
+}

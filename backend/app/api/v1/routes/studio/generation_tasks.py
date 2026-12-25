@@ -15,6 +15,7 @@ from app.core.contracts.generation import GenerationCommand, GenerationDelivery,
 from app.api.tenant import get_tenant_db
 from app.schemas.common import ApiResponse, created_response
 from app.schemas.task import TaskCreatedRead
+from app.services.studio.appearance_assistance import AppearanceAssistanceRequest, submit_assistance
 from app.services.studio.appearance_candidates import AppearanceCandidateRequest, ProjectAppearanceCandidateRequest, submit_appearance_candidate
 from app.services.studio.asset_image_tasks import submit_asset_image_task
 
@@ -123,3 +124,27 @@ async def create_library_candidate(
 ) -> ApiResponse[TaskCreatedRead]:
     """在当前租户资产库生成私有候选，不接受客户端指定归属。"""
     return created_response(await submit_appearance_candidate(db, None, body))
+
+
+@router.post(
+    "/projects/{project_id}/appearance-assistance", status_code=status.HTTP_201_CREATED,
+    operation_id="submit_project_appearance_assistance",
+)
+async def project_assistance(
+    project_id: str, body: AppearanceAssistanceRequest,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """在当前项目内主动请求一次外貌文字建议。"""
+    return created_response(await submit_assistance(db, project_id, body))
+
+
+@router.post(
+    "/library/appearance-assistance", status_code=status.HTTP_201_CREATED,
+    operation_id="submit_library_appearance_assistance",
+)
+async def library_assistance(
+    body: AppearanceAssistanceRequest,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """仅在获准的资产库创建范围请求私有文字建议。"""
+    return created_response(await submit_assistance(db, None, body))

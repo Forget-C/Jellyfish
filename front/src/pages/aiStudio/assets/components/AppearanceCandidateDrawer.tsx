@@ -9,6 +9,7 @@ import { CandidateDestinations } from '../../components/CandidateDestinations'
 import { useActorPhotoConfirmation } from './useActorPhotoConfirmation'
 import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
 import { CandidateDirection, candidatePrompt, portraitTemplate, type CandidateCharacter, type Direction } from './CandidateDirection'
+import { CandidateAssistance } from './CandidateAssistance'
 import { CandidateHistory } from './CandidateHistory'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
 
@@ -164,6 +165,8 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
         <Input.TextArea aria-label={t('外貌要求')} maxLength={8000} rows={editing ? 5 : 2}
           value={editing ? appearance : baseline} readOnly={!editing} disabled={busy}
           onChange={event => setDraft(event.target.value)} /></label>}
+      {editing && <CandidateAssistance projectId={projectId} appearance={appearance}
+        disabled={busy || !!projectId && !project} onApply={setDraft} />}
       {editing && <CandidateDirection character={character} projectStyle={projectStyle} value={direction}
         disabled={busy || !!projectId && !project} onChange={setOverrides} />}
       {!confirming && (editing || basis) && <label>{t('最终提示词')}

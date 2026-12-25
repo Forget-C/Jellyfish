@@ -45,6 +45,8 @@ Vidu 的 `created`、`queueing`、`processing` 均属于远端处理中，继续
 
 智能创建按入口提供可编辑的角色、项目或资产库默认风格及外貌模板。项目和库均以 `appearance` 记录外貌要求，可另传演员基础特征 `actor_features`、角色表现要求 `performance`、风格 `style`、外貌模板正文 `portrait_template` 和本次建议 `suggestion`。按此顺序将非空内容拼入最终提示词。演员特征由用户主动取用，服务端不从当前档案或模板补写内容。继续调整时沿用原外貌要求，重新给出入口建议，不自动带入上次试验的妆造或发色。
 
+智能创建可主动提取基础外貌或优化外貌提示词。项目与资产库分别向 `/studio/generation-tasks/projects/{project_id}/appearance-assistance` 和 `/studio/generation-tasks/library/appearance-assistance` 提交 POST 请求，以 `action` 指定 `extract` 或 `optimize`，`text` 仅包含外貌要求框内的文字。每次操作创建独立的 `text_chat` 任务，目标分别为 `appearance_text` 和 `library_appearance_text`，按与候选相同的创建范围核权。Worker 使用冻结的默认文字模型配置，要求支持非流式文字输入输出。获准的发起人可读取 `result.text`。使用建议只替换当前编辑中的外貌要求，生成候选需另行确认。直接生图不检查文字模型。
+
 从制作角色选角发起时，项目请求可带 `source_character_id`。受理时核对项目读取资格、角色编号和实际项目。该编号只记录出处，未保存角色仅提交确认的文字。结果中的 `metadata.appearance_candidate.source_character_name` 来自当前可回查的同项目角色。角色移除后不再显示跳转，原项目任务与归档原件仍可独立使用。生成不保存角色或更改选角。
 
 资产库外貌候选经 `POST /studio/generation-tasks/library/appearance-candidates` 受理。目标类型为 `library_appearance_candidate`，目标编号取自当前主体的租户，项目为空。受理和执行分别核对库管理、创建及执行资格。任务输入、回查与操作仍归原发起人。未采用的库输出只允许原发起人和本租户获准的管理员读取，正式演员成员按库访问规则读取。项目和库候选的输入与输出保留任务使用依据，执行结束后仍在文件锁内阻止删除。

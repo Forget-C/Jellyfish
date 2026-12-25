@@ -204,6 +204,7 @@ export type { ApiResponse_Union_str__NoneType__ } from './models/ApiResponse_Uni
 export type { ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__ } from './models/ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__';
 export type { ApiResponse_UUID_ } from './models/ApiResponse_UUID_';
 export type { ApiResponse_VideoGenerationOptionsRead_ } from './models/ApiResponse_VideoGenerationOptionsRead_';
+export type { AppearanceAssistanceRequest } from './models/AppearanceAssistanceRequest';
 export type { AppearanceCandidateRequest } from './models/AppearanceCandidateRequest';
 export type { ArrangeCanvasCards } from './models/ArrangeCanvasCards';
 export type { ArtifactAnswer } from './models/ArtifactAnswer';

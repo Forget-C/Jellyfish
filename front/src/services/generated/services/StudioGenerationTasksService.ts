@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
+import type { AppearanceAssistanceRequest } from '../models/AppearanceAssistanceRequest';
 import type { AppearanceCandidateRequest } from '../models/AppearanceCandidateRequest';
 import type { GenerationSubmitRequest } from '../models/GenerationSubmitRequest';
 import type { ProjectAppearanceCandidateRequest } from '../models/ProjectAppearanceCandidateRequest';
@@ -155,6 +156,53 @@ export class StudioGenerationTasksService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/generation-tasks/library/appearance-candidates',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Project Assistance
+     * 在当前项目内主动请求一次外貌文字建议。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static submitProjectAppearanceAssistance({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: AppearanceAssistanceRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-tasks/projects/{project_id}/appearance-assistance',
+            path: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Library Assistance
+     * 仅在获准的资产库创建范围请求私有文字建议。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static submitLibraryAppearanceAssistance({
+        requestBody,
+    }: {
+        requestBody: AppearanceAssistanceRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-tasks/library/appearance-assistance',
             body: requestBody,
             mediaType: 'application/json',
             errors: {

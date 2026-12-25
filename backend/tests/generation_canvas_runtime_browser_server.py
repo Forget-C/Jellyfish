@@ -1493,7 +1493,8 @@ def controlled_model(**params):
 
 @asynccontextmanager
 async def lifespan(_app):
-    worker_module.build_langchain_chat = controlled_model
+    if not (portrait_fixture and os.getenv("PORTRAIT_TEXT_HTTP")):
+        worker_module.build_langchain_chat = controlled_model
     from app.services.directing import storyboard_confirmation_feedback
     storyboard_confirmation_feedback.build_langchain_chat = lambda **_: ConfirmationFeedbackProvider()
     original_script = worker_module.generate_script_result
@@ -1551,6 +1552,15 @@ async def lifespan(_app):
                     return httpx.Response(200, json={'data': [job]})
                 assert request.method == 'POST' and request.url.host == 'fixture.test'
                 payload = json.loads(request.content)
+                if os.getenv("PORTRAIT_TEXT_HTTP") and request.url.path.endswith("/chat/completions"):
+                    control["calls"].append(payload)
+                    if control["fail_next"]:
+                        control["fail_next"] = False
+                        return httpx.Response(400, json={"error": {"message": "controlled text failure"}})
+                    extract = "提取基础外貌" in payload["messages"][0]["content"]
+                    message = {"role": "assistant", "content": "清瘦，短发" if extract else "清瘦，利落短发"}
+                    return httpx.Response(200, json={"id": "controlled", "model": payload["model"],
+                        "choices": [{"index": 0, "message": message, "finish_reason": "stop"}]})
                 control['media_calls'].append({'path': request.url.path, 'body': payload})
                 if control['media_fail_next']:
                     control['media_fail_next'] = False
