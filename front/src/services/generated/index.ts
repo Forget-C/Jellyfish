@@ -26,6 +26,7 @@ export type { AnalysisFollowup } from './models/AnalysisFollowup';
 export type { ApiResponse_Abandonment_ } from './models/ApiResponse_Abandonment_';
 export type { ApiResponse_ActorPhotoRemoval_ } from './models/ApiResponse_ActorPhotoRemoval_';
 export type { ApiResponse_bool_ } from './models/ApiResponse_bool_';
+export type { ApiResponse_CandidateBatchRead_ } from './models/ApiResponse_CandidateBatchRead_';
 export type { ApiResponse_CandidateResults_ } from './models/ApiResponse_CandidateResults_';
 export type { ApiResponse_CanvasAssistantApprovalSetting_ } from './models/ApiResponse_CanvasAssistantApprovalSetting_';
 export type { ApiResponse_CanvasAssistantGenerationRead_ } from './models/ApiResponse_CanvasAssistantGenerationRead_';
@@ -232,6 +233,7 @@ export type { Body_upload_file_api_api_v1_studio_files_upload_post } from './mod
 export type { BorrowedLookRead } from './models/BorrowedLookRead';
 export type { BorrowLookImage } from './models/BorrowLookImage';
 export type { CandidateBatch } from './models/CandidateBatch';
+export type { CandidateBatchRead } from './models/CandidateBatchRead';
 export type { CandidateEdit } from './models/CandidateEdit';
 export type { CandidatePage } from './models/CandidatePage';
 export type { CandidateQuery } from './models/CandidateQuery';

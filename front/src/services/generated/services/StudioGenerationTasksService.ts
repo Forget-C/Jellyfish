@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ApiResponse_CandidateBatchRead_ } from '../models/ApiResponse_CandidateBatchRead_';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { AppearanceAssistanceRequest } from '../models/AppearanceAssistanceRequest';
 import type { AppearanceCandidateRequest } from '../models/AppearanceCandidateRequest';
@@ -119,7 +120,7 @@ export class StudioGenerationTasksService {
     /**
      * Create Project Candidate
      * 在项目范围生成待挑选的图片，不预建演员或图片成员。
-     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @returns ApiResponse_CandidateBatchRead_ Successful Response
      * @throws ApiError
      */
     public static submitAppearanceCandidate({
@@ -128,7 +129,7 @@ export class StudioGenerationTasksService {
     }: {
         projectId: string,
         requestBody: ProjectAppearanceCandidateRequest,
-    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+    }): CancelablePromise<ApiResponse_CandidateBatchRead_> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/generation-tasks/projects/{project_id}/appearance-candidates',
@@ -145,14 +146,14 @@ export class StudioGenerationTasksService {
     /**
      * Create Library Candidate
      * 在当前租户资产库生成私有候选，不接受客户端指定归属。
-     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @returns ApiResponse_CandidateBatchRead_ Successful Response
      * @throws ApiError
      */
     public static submitLibraryAppearanceCandidate({
         requestBody,
     }: {
         requestBody: AppearanceCandidateRequest,
-    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+    }): CancelablePromise<ApiResponse_CandidateBatchRead_> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/generation-tasks/library/appearance-candidates',

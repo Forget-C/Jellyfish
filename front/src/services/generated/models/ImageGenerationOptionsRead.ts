@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ImageModeDeclaration } from './ImageModeDeclaration';
 /**
  * 当前默认图片模型对应的关键帧规格选项。
  */
@@ -18,6 +19,7 @@ export type ImageGenerationOptionsRead = {
      * 默认图片模型名称
      */
     model_name: string;
+    effective_image_modes?: Record<string, ImageModeDeclaration>;
     /**
      * 当前模型支持的目标比例
      */
@@ -31,4 +33,3 @@ export type ImageGenerationOptionsRead = {
      */
     ratio_size_profiles?: Record<string, Record<string, string>>;
 };
-

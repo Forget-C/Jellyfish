@@ -47,6 +47,10 @@ Vidu 的 `created`、`queueing`、`processing` 均属于远端处理中，继续
 
 项目与库候选请求可传有序的 `references` 列表，每项包含 `file_id` 和 `purpose`。外貌、角色要求、造型、服装道具和其他参考依次对应 `appearance`、`role`、`look`、`costume_prop`、`other`。提示词末尾按从 1 开始的序号逐项列明用途。文件通过 `task_inputs` 的 `references` 关系和从零开始的顺序保存，快照独立保留对应用途。提交时核对范围并读取原件，Worker 取材时复核原文件。发起人从 `metadata.appearance_candidate.references` 按原顺序回查。预览、排序和移除不建立正式成员。
 
+智能创建通过 `GET /llm/image-generation-options` 的 `effective_image_modes` 核对默认模型在纯文字和带参考图时的有效上限。项目和库候选请求的 `expected_model_id`、`expected_model_name` 与预览一致，默认模型变更时拒绝该次提交。候选使用 1:1 目标比例，有序的 `views` 每项对应一次独立单图请求，允许重复视角。默认一项 `UNKNOWN` 不追加视角提示，`FRONT`、`LEFT`、`TOP`、`BACK` 分别追加正面、侧面、俯视、背面。发送前显示请求次数与各自的最终提示词，整组按当前模式的图片上限预检。
+
+受理时在同一事务内创建独立统一任务，回执 `task_id` 保留首项，`task_ids` 按确认顺序列出全部任务。多图或明确角度的任务在 `metadata.appearance_candidate.view` 投影本次提交的 `batch_id`、从 1 开始的 `position`、`total` 及 `angle`。每项按自己的任务编号和输出序号取图，先归档的图片可立即查看。批次编号仅供核对，不能授予读取或写入资格。
+
 智能创建可主动提取基础外貌或优化外貌提示词。项目与资产库分别向 `/studio/generation-tasks/projects/{project_id}/appearance-assistance` 和 `/studio/generation-tasks/library/appearance-assistance` 提交 POST 请求，以 `action` 指定 `extract` 或 `optimize`，`text` 仅包含外貌要求框内的文字。每次操作创建独立的 `text_chat` 任务，目标分别为 `appearance_text` 和 `library_appearance_text`，按与候选相同的创建范围核权。Worker 使用冻结的默认文字模型配置，要求支持非流式文字输入输出。获准的发起人可读取 `result.text`。使用建议只替换当前编辑中的外貌要求，生成候选需另行确认。直接生图不检查文字模型。
 
 从制作角色选角发起时，项目请求可带 `source_character_id`。受理时核对项目读取资格、角色编号和实际项目。该编号只记录出处，未保存角色仅提交确认的文字。结果中的 `metadata.appearance_candidate.source_character_name` 来自当前可回查的同项目角色。角色移除后不再显示跳转，原项目任务与归档原件仍可独立使用。生成不保存角色或更改选角。

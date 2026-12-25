@@ -129,6 +129,15 @@ class GenerationSubmitRequest(BaseModel):
         return self
 
 
+class CandidateView(BaseModel):
+    """一项明确请求的视角，按用户提交顺序定位，与供应商返回先后无关。"""
+
+    batch_id: str
+    position: int
+    total: int
+    angle: Literal["UNKNOWN", "FRONT", "LEFT", "TOP", "BACK"]
+
+
 class GenerationCommand(BaseModel):
     """Binder 交给 Submitter 的完整内部命令。"""
 
@@ -141,6 +150,7 @@ class GenerationCommand(BaseModel):
     request: GenerationSubmitRequest
     source_character_id: str | None = None
     candidate_appearance: str | None = None
+    candidate_view: CandidateView | None = None
     candidate_purposes: list[str] = Field(default_factory=list)
 
 

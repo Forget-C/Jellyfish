@@ -532,7 +532,10 @@ async def get_image_generation_options(
     ratio_size_profiles = capability.ratio_size_profiles or DEFAULT_VIDEO_REFERENCE_RATIO_SIZE_MAP
     supported_ratios = sorted(capability.supported_ratios or ratio_size_profiles.keys())
 
+    operation = model_operation_capabilities(model, provider, "image_generation")
+    available = operation.features.remote_task or operation.features.direct_result
     return ImageGenerationOptionsRead(
+        effective_image_modes=operation.image_modes if available else {},
         provider=provider_key,
         model_id=model.id,
         model_name=model.name,

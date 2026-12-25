@@ -1565,11 +1565,15 @@ async def lifespan(_app):
                 if control['media_fail_next']:
                     control['media_fail_next'] = False
                     return httpx.Response(400, json={'error': {'message': 'controlled image failure'}})
-                while control['media_hold']:
+                views = os.environ.get('CANDIDATE_VIEWS') == '1'
+                front = payload.get('prompt', '').endswith('视角：正面')
+                while control['media_hold'] and (not views or front):
                     await asyncio.sleep(.02)
                 result = BytesIO()
                 look = '雪夜' in payload.get('prompt', '')
-                if os.environ.get('LOOK_ANGLE_FIXTURE') == '1':
+                if views:
+                    Image.new('RGB', (91 if front else 92, 96), 'navy' if front else 'teal').save(result, 'PNG')
+                elif os.environ.get('LOOK_ANGLE_FIXTURE') == '1':
                     ordinal = len(control['media_calls'])
                     Image.new('RGB', (80 + ordinal, 96), (0, ordinal * 40, 80)).save(result, 'PNG')
                 else:
@@ -1743,7 +1747,10 @@ async def prepare():
                                     api_key='fixture', base_url='https://fixture.test/v1'))
                     await db.flush()
                 db.add(Model(id=image_model, name='kling-v3' if cutover else 'gpt-image-1',
-                             provider_id='local-image' if cutover else provider_id, category='image'))
+                             provider_id='local-image' if cutover else provider_id, category='image',
+                             capability_profile={'image_modes': {'text_to_image': {'max_outputs': 2},
+                                                                  'edit': {'max_outputs': 1}}}
+                             if os.getenv('CANDIDATE_VIEWS') == '1' else None))
                 await db.flush()
             if os.environ.get('CANVAS_BROWSER_STORYBOARD_SCOPE') == '1':
                 db.add(Provider(tenant_id="default", id='scope-browser-vidu', provider_key='vidu', name='Scope video', api_key='fixture', base_url='https://fixture.test/v1'))

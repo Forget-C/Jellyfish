@@ -184,6 +184,7 @@ class ImageGenerationOptionsRead(BaseModel):
     provider: str = Field(..., description="供应商稳定键")
     model_id: str = Field(..., description="默认图片模型 ID")
     model_name: str = Field(..., description="默认图片模型名称")
+    effective_image_modes: dict[ImageOperationMode, ImageModeDeclaration] = Field(default_factory=dict)
     supported_ratios: list[str] = Field(default_factory=list, description="当前模型支持的目标比例")
     default_resolution_profile: str = Field(..., description="当前模型默认分辨率档位")
     ratio_size_profiles: dict[str, dict[str, str]] = Field(

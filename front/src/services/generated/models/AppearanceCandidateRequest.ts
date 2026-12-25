@@ -14,4 +14,10 @@ export type AppearanceCandidateRequest = {
     portrait_template?: string;
     suggestion?: string;
     references?: Array<CandidateReference>;
+    /**
+     * 按确认顺序每项独立请求一张，不自动补齐视角
+     */
+    views?: Array<'UNKNOWN' | 'FRONT' | 'LEFT' | 'TOP' | 'BACK'>;
+    expected_model_id?: (string | null);
+    expected_model_name?: (string | null);
 };

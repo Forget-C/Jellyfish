@@ -428,6 +428,7 @@ class TaskQueries:
                     TaskInput.task_id.in_(candidate_ids), TaskInput.role_path == "references").order_by(TaskInput.ordinal)):
                 candidate_inputs.setdefault(item.task_id, []).append(item)
             basis = (await self.db.execute(select(
+                Task.input_snapshot["candidate_view"].label("candidate_view"),
                 Task.input_snapshot["candidate_purposes"].label("purposes"),
                 Task.id, Task.project_id, Task.input_snapshot["execution_prompt"].as_string().label("prompt"),
                 Task.input_snapshot["model_name"].as_string().label("model_name"),
@@ -444,6 +445,7 @@ class TaskQueries:
                 source = sources.get(row.source_id)
                 available = source and source.project_id == row.project_id and source.created_at <= row.created_at
                 results[row.id].metadata = {"appearance_candidate": {
+                    **({"view": row.candidate_view} if row.candidate_view else {}),
                     "source_character_id": row.source_id, "source_character_name": source.name if available else None,
                     "project_id": row.project_id, "appearance": row.appearance or row.prompt,
                     "execution_prompt": row.prompt, "model_name": row.model_name,
