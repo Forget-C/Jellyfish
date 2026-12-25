@@ -58,7 +58,7 @@ if (items) singleEnv.CANVAS_BROWSER_REVISION = JSON.stringify({ text: question, 
 const handoff = items || third || verifySource || process.argv.includes('--handoff')
 const identityOutline = process.argv.includes('--identity-outline')
 const projectOutline = process.argv.includes('--project-outline')
-const suffix = identityOutline ? 417 : items ? 407 : projectOutline ? 404 : third ? 401 : verifySource ? 202 : handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
+const suffix = process.argv.includes('--relations') ? 426 : identityOutline ? 417 : items ? 407 : projectOutline ? 404 : third ? 401 : verifySource ? 202 : handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-single-', port: 35600 + suffix, apiPort: 38600 + suffix,
   env: { ...singleEnv,
@@ -238,6 +238,10 @@ try {
   assert.equal((await read(tasks)).items.length, 5)
   assert.deepEqual(writes, [...Array(5).fill('/api/v1/studio/chapters/drafts/analysis/tasks'), '/api/v1/studio/chapters'])
   assert.equal((await read(controls)).analysis_calls.length, retryOwner ? 7 : 6)
+  if (process.argv.includes('--relations')) {
+    const { checkRelations } = await import('./chapterRelationSuggestions.browser.mjs')
+    await checkRelations({ device, origin, studio, read, chapter })
+  }
   if (identityOutline) {
     const { checkIdentityOutline } = await import('./identityOutline.browser.mjs')
     await checkIdentityOutline({ device, origin, studio, read, chapter, analyze, page, url })
