@@ -1,3 +1,4 @@
+import { useAppearanceRequest } from './useAppearanceRequest'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Input, Space } from 'antd'
 import { FilmService, StudioGenerationTasksService, type AppearanceAssistanceRequest } from '../../../../services/generated'
@@ -21,19 +22,22 @@ export function CandidateAssistance({ projectId, appearance, disabled, onApply }
   const [error, setError] = useState('')
   const extractFailed = t('提取基础外貌失败')
   const optimizeFailed = t('优化提示词失败')
+  const request = useAppearanceRequest()
   const ask = async (action: Action) => {
     setPending(action)
     setSource(appearance)
     setError('')
     const requestBody = { text: appearance.trim(), action }
     try {
+      const { idempotencyKey, accepted } = request.begin(projectId, requestBody)
       const { data } = projectId
-        ? await StudioGenerationTasksService.submitProjectAppearanceAssistance({ projectId, requestBody })
-        : await StudioGenerationTasksService.submitLibraryAppearanceAssistance({ requestBody })
-      if (!data) throw new Error(t('未收到任务编号'))
+        ? await StudioGenerationTasksService.submitProjectAppearanceAssistance({ projectId, requestBody, idempotencyKey })
+        : await StudioGenerationTasksService.submitLibraryAppearanceAssistance({ requestBody, idempotencyKey })
+      if (!data?.task_id) throw new Error(request.missing)
+      accepted()
       setTaskId(data.task_id)
     } catch (cause) {
-      setError((action === 'extract' ? extractFailed : optimizeFailed) + ' · ' + apiErrorMessage(cause))
+      setError(request.uncertain(cause) ? request.missing : (action === 'extract' ? extractFailed : optimizeFailed) + ' · ' + apiErrorMessage(cause))
       setPending(undefined)
     }
   }

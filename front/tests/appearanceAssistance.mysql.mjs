@@ -37,6 +37,15 @@ try {
     const receipt = await submitted
     assert.equal(receipt.status(), 201, await receipt.text())
     textTasks.push((await receipt.json()).data.task_id)
+    const key = receipt.request().headers()['idempotency-key']
+    assert.ok(key)
+    const replay = await page.request.post(receipt.url(), {
+      data: receipt.request().postDataJSON(), headers: { 'Idempotency-Key': key },
+    })
+    assert.equal(replay.status(), 201, await replay.text())
+    const { data } = await replay.json()
+    assert.ok(data.reused)
+    assert.equal(data.task_id, textTasks.at(-1))
   }
   await assist('提取基础外貌')
   await suggestion.waitFor({ timeout: 12000 })

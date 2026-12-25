@@ -1,3 +1,4 @@
+import { useAppearanceRequest } from './useAppearanceRequest'
 import { useAppearanceDraft } from './useAppearanceDraft'
 import { CandidateProgress } from '../../components/CandidateProgress'
 import { PortraitChanges } from './PortraitChanges'
@@ -154,6 +155,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
     setError('')
     setEdit({ source: { task_id: photo.taskId, ordinal: photo.ordinal, file_id: photo.fileId }, initial: '' })
   }
+  const request = useAppearanceRequest()
   const submit = async (change?: AppearanceCandidateRequest) => {
     if (locked.current || (change ? !portrait && !creationId : !plan.valid)) return
     locked.current = true
@@ -162,12 +164,14 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
     try {
       const requestBody = change ? { ...change, creation_id: creationId } : { creation_id: creationId, appearance: appearance.trim(), source_character_id: character?.id, source_actor_id: actor?.id, ...confirmed, references,
         views: plan.views, expected_model_id: plan.model?.model_id, expected_model_name: plan.model?.model_name }
+      const { idempotencyKey, accepted } = request.begin(projectId, portrait && actor?.id, requestBody)
       const { data } = portrait && actor
-        ? await StudioGenerationTasksService.submitActorPortrait({ actorId: actor.id, projectId, requestBody })
+        ? await StudioGenerationTasksService.submitActorPortrait({ actorId: actor.id, projectId, requestBody, idempotencyKey })
         : projectId
-        ? await StudioGenerationTasksService.submitAppearanceCandidate({ projectId, requestBody })
-        : await StudioGenerationTasksService.submitLibraryAppearanceCandidate({ requestBody })
-      if (!data) throw new Error(t('未收到任务编号'))
+        ? await StudioGenerationTasksService.submitAppearanceCandidate({ projectId, requestBody, idempotencyKey })
+        : await StudioGenerationTasksService.submitLibraryAppearanceCandidate({ requestBody, idempotencyKey })
+      if (!data?.task_id) throw new Error(request.missing)
+      accepted()
       setRounds([])
       setEdit(undefined)
       if (change && !portrait) {
@@ -181,7 +185,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
       openBatch(data.task_ids)
       setStep('select')
     } catch (cause) {
-      setError(!change && references.length && [403, 404, 409, 410, 422].includes((cause as { status?: number }).status ?? 0)
+      setError(request.uncertain(cause) ? request.missing : !change && references.length && [403, 404, 409, 410, 422].includes((cause as { status?: number }).status ?? 0)
         ? apiErrorMessage(cause) + ' · ' + t('请核对参考用途和数量，失效图片请重新选择。')
         : apiErrorMessage(cause))
     } finally { locked.current = false; setBusy(false) }

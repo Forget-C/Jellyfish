@@ -29,7 +29,8 @@ try {
   await button('生成候选').click()
   const response = await submission
   assert.equal(response.status(), 201, await response.text())
-  const { data: { task_id } } = await response.json()
+  const { data: originalReceipt } = await response.json()
+  const { task_id } = originalReceipt
   await page.getByText('已归档，待采用', { exact: true }).waitFor()
   const tasks = api + '/api/v1/film/tasks'
   const resultUrl = tasks + '/' + task_id + '/result'
@@ -76,6 +77,14 @@ try {
   await reopen()
   const endpoint = studio + '/generation-tasks/library/appearance-candidates'
   const owner = ['default', 'admin']
+  const key = response.request().headers()['idempotency-key']
+  assert.ok(key)
+  const replay = () => page.request.post(endpoint, {
+    data: response.request().postDataJSON(), headers: { 'Idempotency-Key': key },
+  })
+  const previous = await replay()
+  assert.equal(previous.status(), 201, await previous.text())
+  assert.deepEqual((await previous.json()).data, { ...originalReceipt, reused: true, status: 'succeeded' })
   const visible = async () => (await send(studio + '/files')).items.some(row => row.id === fileId)
   const checkOriginal = async () => {
     assert.equal(await visible(), true)
@@ -88,6 +97,7 @@ try {
     assert.equal((await page.request.post(endpoint, { data: { appearance } })).status(), 403)
   }
   await send(controls, { subject: ['default', 'library-manager'] })
+  assert.equal((await replay()).status(), 409)
   await checkOriginal()
   assert.deepEqual((await send(tasks)).items, [])
   assert.equal((await page.request.get(resultUrl)).status(), 404)

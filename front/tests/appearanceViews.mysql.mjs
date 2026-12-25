@@ -24,6 +24,7 @@ try {
   await page.getByText(/gpt-image-1.*目标比例 1:1.*1 次请求/).waitFor({ timeout: 4500 })
   await button('增加一张').click()
   for (const [i, name] of ['正面', '侧面'].entries()) {
+    await page.locator('.ant-select-item-option:visible').first().waitFor({ state: 'hidden' })
     await page.getByRole('combobox', { name: '视角 ' + (i + 1) }).click()
     await page.locator('.ant-select-item-option:visible').getByText(name, { exact: true }).click()
   }
@@ -91,6 +92,14 @@ try {
     console.log({ project: project.id, task: task_ids[i], file: output.file_id, view: basis.view })
   }
   await read(1, early)
+  // 第二项已归档、第一项仍运行时，重放按原顺序找回整组。
+  const key = response.request().headers()['idempotency-key']
+  assert.ok(key)
+  const replay = await page.request.post(endpoint, {
+    data: response.request().postDataJSON(), headers: { 'Idempotency-Key': key },
+  })
+  assert.equal(replay.status(), 201, await replay.text())
+  assert.deepEqual((await replay.json()).data, { ...(await response.json()).data, reused: true, status: 'running' })
   await send(controls, { media_hold: false })
   await row(0).getByText('已归档，待采用').waitFor({ timeout: 12000 })
   await read(0, await result(0))

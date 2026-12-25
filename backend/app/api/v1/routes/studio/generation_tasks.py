@@ -105,9 +105,10 @@ async def submit_asset_image_generation_task(
 async def submit_actor_portrait(
     actor_id: str, body: AppearanceCandidateRequest, project_id: str | None = None,
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    idempotency_key: RequestIdentity = None,
 ) -> ApiResponse[CandidateBatchRead]:
     """明确给当前项目或库的指定演员追加档案照。每个视角归档后独立交付，不预建位置。"""
-    return created_response(await submit_appearance_candidate(db, project_id, body, portrait_actor_id=actor_id))
+    return created_response(await submit_appearance_candidate(db, project_id, body, portrait_actor_id=actor_id, request_id=idempotency_key))
 
 
 @router.get("/appearance-candidates/{creation_id}/rounds", operation_id="list_candidate_rounds")
@@ -128,9 +129,10 @@ async def list_candidate_rounds(
 async def create_project_candidate(
     project_id: str, body: ProjectAppearanceCandidateRequest,
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    idempotency_key: RequestIdentity = None,
 ) -> ApiResponse[CandidateBatchRead]:
     """在项目范围生成待挑选的图片，不预建演员或图片成员。"""
-    return created_response(await submit_appearance_candidate(db, project_id, body))
+    return created_response(await submit_appearance_candidate(db, project_id, body, request_id=idempotency_key))
 
 
 @router.post(
@@ -142,9 +144,10 @@ async def create_project_candidate(
 async def create_library_candidate(
     body: AppearanceCandidateRequest,
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    idempotency_key: RequestIdentity = None,
 ) -> ApiResponse[CandidateBatchRead]:
     """在当前租户资产库生成私有候选，不接受客户端指定归属。"""
-    return created_response(await submit_appearance_candidate(db, None, body))
+    return created_response(await submit_appearance_candidate(db, None, body, request_id=idempotency_key))
 
 
 @router.post(
@@ -154,9 +157,10 @@ async def create_library_candidate(
 async def project_assistance(
     project_id: str, body: AppearanceAssistanceRequest,
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    idempotency_key: RequestIdentity = None,
 ) -> ApiResponse[TaskCreatedRead]:
     """在当前项目内主动请求一次外貌文字建议。"""
-    return created_response(await submit_assistance(db, project_id, body))
+    return created_response(await submit_assistance(db, project_id, body, request_id=idempotency_key))
 
 
 @router.post(
@@ -166,6 +170,7 @@ async def project_assistance(
 async def library_assistance(
     body: AppearanceAssistanceRequest,
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    idempotency_key: RequestIdentity = None,
 ) -> ApiResponse[TaskCreatedRead]:
     """仅在获准的资产库创建范围请求私有文字建议。"""
-    return created_response(await submit_assistance(db, None, body))
+    return created_response(await submit_assistance(db, None, body, request_id=idempotency_key))

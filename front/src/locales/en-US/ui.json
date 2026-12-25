@@ -2281,6 +2281,7 @@
   "外貌候选": "Appearance candidate",
   "暂无可用图片": "No image available",
   "等待生成和归档": "Waiting for generation and archiving",
+  "未收到提交回执。可保持本次内容再次提交以找回原任务，或先查看任务历史。": "No receipt received. Submit the same details again to retrieve the task, or check task history first.",
   "未收到任务编号": "No task ID received",
   "上传图片创建": "Create by uploading images",
   "上传失败，原文件已保留。请选择文件重试。": "Upload failed. The original file was retained. Select a file to retry.",

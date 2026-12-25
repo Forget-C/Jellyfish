@@ -21,6 +21,7 @@ from app.models.task import Task, TaskOutput
 from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.models.studio_assets import Actor
 from app.models.studio_asset_images import ActorImage
+from app.services.studio.appearance_receipts import appearance_receipt
 from app.services.studio.project_access import require_project
 from app.schemas.task import TaskCreatedRead
 from app.services.generation.gate import GenerationEntityGate
@@ -166,7 +167,8 @@ async def _edit_request(db, body: AppearanceCandidateRequest, rounds: list[Candi
 
 
 async def submit_appearance_candidate(
-    db: TenantAsyncSession, project_id: str | None, body: AppearanceCandidateRequest, *, portrait_actor_id: str | None = None,
+    db: TenantAsyncSession, project_id: str | None, body: AppearanceCandidateRequest, *,
+    portrait_actor_id: str | None = None, request_id: str | None = None,
 ) -> CandidateBatchRead:
     """库目标取自当前可信租户，项目目标独立核实项目资格。"""
     target = (GenerationTarget(kind=GenerationTargetKind.appearance_candidate, entity_id=project_id)
@@ -180,6 +182,16 @@ async def submit_appearance_candidate(
         target = GenerationTarget(kind=GenerationTargetKind.actor_portrait, entity_id=portrait_actor_id)
     elif isinstance(body.edit_source, PortraitEditSource):
         raise HTTPException(422, "请从原演员档案修改照片")
+    receipt, rows = await appearance_receipt(db, request_id, project_id, target.kind.value, target.entity_id, body)
+    if rows:
+        ordered = sorted(rows, key=lambda row: row.view["position"])
+        first = ordered[0]
+        if len(ordered) != first.view["total"]:
+            raise HTTPException(409, "原批次不完整，请查看任务历史")
+        return CandidateBatchRead(
+            creation_id=first.view["creation_id"], batch_id=first.view["batch_id"],
+            task_id=first.id, status=first.status, reused=True, task_ids=[row.id for row in ordered],
+        )
     rounds = await candidate_rounds(db, project_id, body.creation_id) if body.creation_id else []
     if body.edit_source:
         body = await _edit_request(db, body, rounds)
@@ -210,7 +222,7 @@ async def submit_appearance_candidate(
                              submitted_ns=submitted_ns, batch_id=batch_id,
                              position=position, total=total, angle=angle)
         command = _view_command(body, target, options.model_id, view, actor)
-        accepted.append(await submitter.submit_async(db, command))
+        accepted.append(await submitter.submit_async(db, command, receipt=receipt))
     return CandidateBatchRead(creation_id=creation_id, batch_id=batch_id,
                               task_id=accepted[0].task_id, status=accepted[0].status,
                               task_ids=[item.task_id for item in accepted])

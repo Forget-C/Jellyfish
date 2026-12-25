@@ -1,3 +1,4 @@
+import { useAppearanceRequest } from './useAppearanceRequest'
 import { useRef, useState } from 'react'
 import './assetGeneration.css'
 import { Alert, Button, Input, Modal, Space } from 'antd'
@@ -138,24 +139,30 @@ function RegenerationPreview({ preview, onClose, onCreated }: {
   const { model, valid, warning } = useCandidateViews(references.length)
   const changed = mode === 'original' && model && (model.model_id !== basis.model_id || model.model_name !== basis.model_name)
   const editable = mode === 'latest' && !body.edit_source
+  const request = useAppearanceRequest()
   const submit = async () => {
     if (lock.current || !model || !valid || changed) return
     lock.current = true
     setBusy(true)
+    let submitted = false
+    setError('')
     try {
       await prepare(taskId, 'original')
       const requestBody = {
         ...body, appearance: body.appearance.trim(), actor_features: body.actor_features.trim(), performance: body.performance.trim(),
         expected_model_id: model.model_id, expected_model_name: model.model_name,
       }
+      const { idempotencyKey, accepted } = request.begin(projectId, portraitId, requestBody)
+      submitted = true
       const { data } = portraitId
-        ? await StudioGenerationTasksService.submitActorPortrait({ actorId: portraitId, projectId, requestBody })
-        : projectId ? await StudioGenerationTasksService.submitAppearanceCandidate({ projectId, requestBody })
-        : await StudioGenerationTasksService.submitLibraryAppearanceCandidate({ requestBody })
-      if (!data) throw new Error(t('未收到任务编号'))
+        ? await StudioGenerationTasksService.submitActorPortrait({ actorId: portraitId, projectId, requestBody, idempotencyKey })
+        : projectId ? await StudioGenerationTasksService.submitAppearanceCandidate({ projectId, requestBody, idempotencyKey })
+        : await StudioGenerationTasksService.submitLibraryAppearanceCandidate({ requestBody, idempotencyKey })
+      if (!data?.task_id) throw new Error(request.missing)
+      accepted()
       onCreated(data.task_id)
     } catch (cause) {
-      setError(apiErrorMessage(cause) + ' · ' + t('请核对参考用途和数量，失效图片请重新选择。'))
+      setError(submitted && request.uncertain(cause) ? request.missing : apiErrorMessage(cause) + ' · ' + t('请核对参考用途和数量，失效图片请重新选择。'))
     } finally { lock.current = false; setBusy(false) }
   }
   return <Modal open centered title={t('新任务预览')} zIndex={1500} width={660} className="asset-generation-dialog"
@@ -165,7 +172,7 @@ function RegenerationPreview({ preview, onClose, onCreated }: {
       {(changed || warning || error) && <Alert type="warning" message={changed ? t('图片模型已更改，请重新核对模型和参数') : warning || error} />}
       <Space wrap>
         <Button disabled={busy} onClick={onClose}>{t('取消')}</Button>
-        <Button type="primary" loading={busy} disabled={!!changed || !valid || !body.appearance.trim() || !!error}
+        <Button type="primary" loading={busy} disabled={!!changed || !valid || !body.appearance.trim()}
           onClick={submit}>{t('确认生成新任务')}</Button>
       </Space>
     </>}>

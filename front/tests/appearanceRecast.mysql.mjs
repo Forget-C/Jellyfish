@@ -136,6 +136,9 @@ try {
   await preview.getByText(prompt, { exact: true }).waitFor({ timeout: 4000 })
   assert.equal((await send(controls)).media_calls.length, 1)
   const repeat = name => dialog.getByRole('button', { name, exact: true }).click({ timeout: 4000 })
+  const originalKey = response.request().headers()['idempotency-key']
+  assert.ok(originalKey)
+  const keys = new Set([originalKey])
   const confirm = async status => {
     const receipt = page.waitForResponse(r => r.url().includes('/actor-portraits/') && r.request().method() === 'POST')
     await preview.getByRole('button', { name: '确认生成新任务' }).click()
@@ -143,6 +146,15 @@ try {
     assert.equal(submission.status(), status, await submission.text())
     if (status !== 201) return
     const id = (await submission.json()).data.task_id
+    const key = submission.request().headers()['idempotency-key']
+    assert.ok(key && !keys.has(key))
+    keys.add(key)
+    const replay = await page.request.post(submission.url(), {
+      data: submission.request().postDataJSON(), headers: { 'Idempotency-Key': key },
+    })
+    assert.equal(replay.status(), 201, await replay.text())
+    assert.equal((await replay.json()).data.task_id, id)
+    assert.equal((await replay.json()).data.reused, true)
     await dialog.getByText('已提交新任务 · ' + id).waitFor({timeout: 4000})
     const get = () => send(api + '/api/v1/film/tasks/' + id + '/result')
     for (let i = 0; i < 100 && (await get()).status !== 'succeeded'; i++) await page.waitForTimeout(150)

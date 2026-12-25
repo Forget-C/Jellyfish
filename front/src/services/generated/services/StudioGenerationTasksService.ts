@@ -128,16 +128,21 @@ export class StudioGenerationTasksService {
         actorId,
         requestBody,
         projectId,
+        idempotencyKey,
     }: {
         actorId: string,
         requestBody: AppearanceCandidateRequest,
         projectId?: (string | null),
+        idempotencyKey?: (string | null),
     }): CancelablePromise<ApiResponse_CandidateBatchRead_> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/generation-tasks/actor-portraits/{actor_id}',
             path: {
                 'actor_id': actorId,
+            },
+            headers: {
+                'Idempotency-Key': idempotencyKey,
             },
             query: {
                 'project_id': projectId,
@@ -185,15 +190,20 @@ export class StudioGenerationTasksService {
     public static submitAppearanceCandidate({
         projectId,
         requestBody,
+        idempotencyKey,
     }: {
         projectId: string,
         requestBody: ProjectAppearanceCandidateRequest,
+        idempotencyKey?: (string | null),
     }): CancelablePromise<ApiResponse_CandidateBatchRead_> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/generation-tasks/projects/{project_id}/appearance-candidates',
             path: {
                 'project_id': projectId,
+            },
+            headers: {
+                'Idempotency-Key': idempotencyKey,
             },
             body: requestBody,
             mediaType: 'application/json',
@@ -210,12 +220,17 @@ export class StudioGenerationTasksService {
      */
     public static submitLibraryAppearanceCandidate({
         requestBody,
+        idempotencyKey,
     }: {
         requestBody: AppearanceCandidateRequest,
+        idempotencyKey?: (string | null),
     }): CancelablePromise<ApiResponse_CandidateBatchRead_> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/generation-tasks/library/appearance-candidates',
+            headers: {
+                'Idempotency-Key': idempotencyKey,
+            },
             body: requestBody,
             mediaType: 'application/json',
             errors: {
@@ -232,15 +247,20 @@ export class StudioGenerationTasksService {
     public static submitProjectAppearanceAssistance({
         projectId,
         requestBody,
+        idempotencyKey,
     }: {
         projectId: string,
         requestBody: AppearanceAssistanceRequest,
+        idempotencyKey?: (string | null),
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/generation-tasks/projects/{project_id}/appearance-assistance',
             path: {
                 'project_id': projectId,
+            },
+            headers: {
+                'Idempotency-Key': idempotencyKey,
             },
             body: requestBody,
             mediaType: 'application/json',
@@ -257,12 +277,17 @@ export class StudioGenerationTasksService {
      */
     public static submitLibraryAppearanceAssistance({
         requestBody,
+        idempotencyKey,
     }: {
         requestBody: AppearanceAssistanceRequest,
+        idempotencyKey?: (string | null),
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/generation-tasks/library/appearance-assistance',
+            headers: {
+                'Idempotency-Key': idempotencyKey,
+            },
             body: requestBody,
             mediaType: 'application/json',
             errors: {
