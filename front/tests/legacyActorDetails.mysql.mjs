@@ -1,3 +1,4 @@
+import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -9,6 +10,7 @@ const { api, studio, origin, device, cleanup } = await storyRuntime({
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const { send } = storyboardRequests(page, api + '/test/runtime-controls')
+  const tasks = await send(api + '/api/v1/film/tasks')
   const actors = studio + '/entities/actor'
   const actor = actors + '/legacy-upload'
   await page.setContent('<body style="background:orange;font-size:40px">正面</body>')
@@ -101,4 +103,32 @@ try {
   assert.equal((await send(actor)).details_editable, true)
   assert.equal((await send(actor)).supplementary_info, '确认后绿痣')
   assert.deepEqual(await (await page.request.get(studio + '/files/' + file_id + '/download')).body(), buffer)
+
+  const converted = actors + '/legacy-converted'
+  await send(converted + '/images', { file_id, view_angle: 'FRONT', is_primary: true })
+  const images = async path => (await send(path + '/images')).items
+  const cast = await send(actors, { id: crypto.randomUUID(), name: '现任演员', project_id: project.id })
+  await reopen('转化旧档')
+  await page.getByText('从角色转化 · 详情只读', { exact: true }).waitFor()
+  await pending.waitFor()
+  await button('添加详情').click()
+  await button('继续编辑').click()
+  assert.equal((await send(converted)).details_editable, false)
+  await page.reload()
+  await pending.waitFor()
+  const original = await send(converted)
+  assert.equal(original.source_character_id, 'legacy-role')
+  const oldImages = await images(converted)
+  const castImages = await images(actors + '/' + cast.id)
+  await send(role, { name: '林渡改名', description: '已改写的设定' }, 'PATCH')
+  await assignActor(send, role, cast.id)
+  await reopen('转化旧档')
+  await pending.waitFor()
+  assert.equal((await page.request.patch(converted, { data: { hair: '不应生效' } })).status(), 403)
+  assert.deepEqual(await send(converted), original)
+  assert.deepEqual(await images(converted), oldImages)
+  assert.deepEqual(await images(actors + '/' + cast.id), castImages)
+  assert.equal((await send(role)).default_actor_id, cast.id)
+  assert.equal((await send(role)).description, '已改写的设定')
+  assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
 } finally { await cleanup() }

@@ -1598,6 +1598,8 @@ async def prepare():
         await db.flush()
         if os.getenv("CANVAS_TEST_LEGACY_ACTOR"):
             from app.models.studio_assets import Actor
+            db.add(Actor(tenant_id="default", id="legacy-converted", origin="project",
+                         source_kind="character", source_id="legacy-role", name="转化旧档"))
             db.add(Actor(tenant_id="default", id="legacy-upload", origin="upload",
                          name="上传旧档", supplementary_info="旧档蓝痣", age_appearance="四十七岁"))
         if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS"):
