@@ -7,6 +7,7 @@
  */
 export type ScriptItem = {
     id: string;
-    kind: string;
+    kind: 'action' | 'dialogue' | 'description' | 'sound' | 'screen_text' | 'transition' | 'note';
     text: string;
+    attributes?: Record<string, string>;
 };

@@ -370,3 +370,12 @@
   text-align: start;
   padding: 3px 6px;
 }
+
+.chapter-script-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  column-gap: 12px;
+}
+
+.chapter-script-reading { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chapter-script-reading article { margin-block: 12px; }

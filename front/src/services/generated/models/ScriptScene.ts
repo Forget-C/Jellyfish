@@ -8,6 +8,15 @@ import type { ScriptItem } from './ScriptItem';
  */
 export type ScriptScene = {
     id: string;
-    heading: string;
+    heading?: string;
+    source_number?: string;
+    title?: string;
+    location?: string;
+    interior_exterior?: string;
+    time_of_day?: string;
+    story_time?: string;
+    narrative_form?: string;
+    notes?: string;
+    requirements?: string;
     items: Array<ScriptItem>;
 };

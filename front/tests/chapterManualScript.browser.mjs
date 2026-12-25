@@ -120,6 +120,91 @@ try {
   assert.equal(history[0].raw_text, setting)
   assert.equal(history[0].structured_script.source_text, setting)
   assert.equal(history[1].structured_script.scenes[0].items[0].text, '林渡合上伞。')
+  const edit = name => reader.getByRole('textbox', { name, exact: true })
+  const click = name => reader.getByRole('button', { name, exact: true }).click()
+  await edit('全章叙事说明').fill('回忆中的雨夜')
+  await edit('全章明确要求').fill('不揭示来客身份')
+  await click('保存')
+  await reader.getByText('当前正式剧本', { exact: true }).waitFor()
+  await reader.getByText('场头与本场要求', { exact: true }).click()
+  const fields = {
+    原稿场号: '12A', 标题: '候车', 地点: '车站、门外', 内外景: '内转外', 时段: '夜至晨',
+    剧情时间: '前一天', 叙事形式: '闪回', 本场叙事说明: '独自候车', 本场明确要求: '收伞后再开伞',
+  }
+  for (const [label, value] of Object.entries(fields)) await edit(label).fill(value)
+  await click('编辑原文')
+  await click('剧本')
+  await reader.reload()
+  await reader.getByText('场头与本场要求', { exact: true }).click()
+  for (const [label, value] of Object.entries(fields)) assert.equal(await edit(label).inputValue(), value)
+  assert.equal(await edit('全章叙事说明').inputValue(), '回忆中的雨夜')
+  assert.equal(await edit('全章明确要求').inputValue(), '不揭示来客身份')
+  await click('保存')
+  await reader.getByText('当前正式剧本', { exact: true }).waitFor()
+  const saved = (await read(path)).structured_script
+  assert.equal(saved.scenes[0].id, scene.id)
+  assert.equal(saved.scenes[0].items[0].id, scene.items[0].id)
+  const writes05 = []
+  reader.on('request', request => {
+    if (request.url().includes('/api/') && request.method() !== 'GET') writes05.push(request.url())
+  })
+  const detail = async (kind, values) => {
+    await reader.getByText(kind + '详情', { exact: true }).last().click()
+    for (const [label, value] of Object.entries(values)) await edit(label).last().fill(value)
+  }
+  await detail('动作', { 主体: '林渡', 涉及对象: '伞', 关键变化位置: '伞柄' })
+  const append = async (kind, text, values) => {
+    await click('添加' + kind)
+    await edit(kind).last().fill(text)
+    if (values) await detail(kind, values)
+  }
+  await append('动作', '他走到门边。')
+  await append('对白', '谁？', { 说话人: '林渡', 说话对象: '来客', 表达方式: '低声', 原稿表演提示: '迟疑' })
+  await append('对白', '请进。')
+  await click('在第 3 项后插入')
+  await reader.getByRole('menuitem', { name: '声音', exact: true }).click()
+  await edit('声音').fill('敲门声')
+  await detail('声音', { 声源: '门', 空间关系: '来自门外', 局部地点: '门外', 局部时间: '黎明' })
+  await append('描述', '站台空无一人。', { 描述对象: '站台', 描述范围: '仅近处' })
+  await append('画面文字', '  03:09  ', { 文字载体: '时刻表' })
+  await append('转场', '淡出', { 关联位置: '时刻表后' })
+  await append('叙事说明', '听见敲门', { 说明类别: '情境', 作用范围: '本段', 必要背景: '值班' })
+  await click('插入空场')
+  await reader.getByText('场头与本场要求', { exact: true }).last().click()
+  await edit('原稿场号').last().fill('12A')
+  await reader.getByRole('button', { name: '添加声音', exact: true }).last().click()
+  await edit('声音').last().fill('铃响')
+  await reader.reload()
+  await click('阅读剧本')
+  const lines = ['林渡打开伞。', '他走到门边。', '谁？', '敲门声', '请进。', '站台空无一人。', '  03:09  ', '淡出', '听见敲门', '铃响']
+  assert.deepEqual(await reader.getByRole('article').locator('p').allTextContents(), lines)
+  await click('编辑剧本')
+  assert.equal(await edit('声音').first().inputValue(), '敲门声')
+  await click('保存')
+  await reader.getByText('当前正式剧本', { exact: true }).waitFor()
+  assert.deepEqual(writes05, [origin + '/api/v1/studio/chapters/' + id])
+  const result = (await read(path)).structured_script
+  const [first, second] = result.scenes
+  assert.notEqual(first.id, second.id)
+  assert.equal(first.source_number, '12A')
+  assert.equal(second.source_number, '12A')
+  assert.equal(second.heading, '')
+  assert.deepEqual(result.scenes.flatMap(row => row.items.map(item => item.text)), lines)
+  assert.equal(first.items[0].id, scene.items[0].id)
+  assert.deepEqual(first.items[3].attributes, { source: '门', space: '来自门外', location: '门外', time: '黎明' })
+  assert.equal(first.items[2].attributes.performance, '迟疑')
+  assert.equal(first.items[5].attributes.scope, '仅近处')
+  assert.equal(first.items[6].attributes.carrier, '时刻表')
+  assert.equal(first.items[7].attributes.position, '时刻表后')
+  assert.equal(first.items[8].attributes.background, '值班')
+  for (const invalid of [{ kind: 'other' }, { attributes: { carrier: '越界字段' } }]) {
+    const rejected = await reader.request.patch(path, { data: {
+      expected_basis_version: (await read(path)).basis_version,
+      structured_script: { scenes: [{ ...first, items: [{ ...first.items[0], ...invalid }] }] },
+    } })
+    assert.equal(rejected.status(), 422)
+  }
+  assert.deepEqual((await read(path)).structured_script, result)
 } finally {
   await cleanup()
 }

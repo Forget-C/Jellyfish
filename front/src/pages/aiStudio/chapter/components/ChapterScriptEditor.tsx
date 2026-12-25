@@ -1,7 +1,67 @@
 import { useState } from 'react'
-import { Button, Input, Space } from 'antd'
+import { Button, Dropdown, Input, Space } from 'antd'
 import { useUiText } from '../../../../uiText'
-import type { AdoptedScript, ScriptDraft } from '../../../../services/generated'
+import type { AdoptedScript, ScriptDraft, ScriptItem, ScriptScene } from '../../../../services/generated'
+import { itemFields, scriptKinds } from './scriptItems'
+
+const kinds = Object.keys(scriptKinds) as Array<ScriptItem['kind']>
+const sceneFields = {
+  source_number: '原稿场号', title: '标题', location: '地点', interior_exterior: '内外景',
+  time_of_day: '时段', story_time: '剧情时间', narrative_form: '叙事形式',
+  notes: '本场叙事说明', requirements: '本场明确要求',
+} as const
+
+function SceneItems({ scene, update, disabled, reading }: {
+  scene: ScriptScene
+  update: (scene: ScriptScene) => void
+  disabled: boolean
+  reading: boolean
+}) {
+  const t = useUiText()
+  const insert = (kind: ScriptItem['kind'], at: number) => {
+    const items = [...scene.items]
+    items.splice(at, 0, { id: crypto.randomUUID(), kind, text: '' })
+    update({ ...scene, items })
+  }
+  return <>
+    {scene.items.map((item, index) => {
+      const label = t(scriptKinds[item.kind])
+      const fields = Object.entries(itemFields(item.kind))
+      const change = (patch: Partial<ScriptItem>) => update({
+        ...scene, items: scene.items.map(row => row.id === item.id ? { ...row, ...patch } : row),
+      })
+      if (reading) return <article key={item.id}>
+        <strong>{label}</strong>
+        {fields.map(([key, name]) => item.attributes?.[key] &&
+          <div key={key}>{t(name)} · {item.attributes[key]}</div>)}
+        <p>{item.text}</p>
+      </article>
+      return <div key={item.id}>
+        <label className="chapter-editor-field">{label}
+          <Input.TextArea autoSize value={item.text} readOnly={disabled} onChange={event => change({ text: event.target.value })} />
+        </label>
+        <details>
+          <summary>{t('{{kind}}详情', { kind: label })}</summary>
+          <div className="chapter-script-fields">
+            {fields.map(([key, name]) => <label key={key} className="chapter-editor-field">{t(name)}
+              <Input.TextArea autoSize readOnly={disabled} value={item.attributes?.[key]}
+                onChange={event => change({ attributes: { ...item.attributes, [key]: event.target.value } })} />
+            </label>)}
+          </div>
+        </details>
+        <Dropdown trigger={['click']} disabled={disabled} menu={{
+          items: kinds.map(kind => ({ key: kind, label: t(scriptKinds[kind]), onClick: () => insert(kind, index + 1) })),
+        }}>
+          <Button type="link" size="small">{t('在第 {{count}} 项后插入', { count: index + 1 })}</Button>
+        </Dropdown>
+      </div>
+    })}
+    {!reading && <Space wrap>{kinds.map(kind =>
+      <Button key={kind} disabled={disabled} onClick={() => insert(kind, scene.items.length)}>
+        {t('添加{{kind}}', { kind: t(scriptKinds[kind]) })}
+      </Button>)}</Space>}
+  </>
+}
 
 export function ChapterScriptEditor({ draft, adopted, editing, change, hasSource, disabled, prepare }: {
   draft?: ScriptDraft
@@ -13,6 +73,7 @@ export function ChapterScriptEditor({ draft, adopted, editing, change, hasSource
   prepare: () => void
 }) {
   const t = useUiText()
+  const [reading, setReading] = useState(false)
   const [manual, setManual] = useState(false)
   if (!draft) return <div>
     <p>{t('推荐先完善并分析原文，再生成剧本并局部调整。')}</p>
@@ -25,8 +86,11 @@ export function ChapterScriptEditor({ draft, adopted, editing, change, hasSource
     </Space>
   </div>
 
+  // 正式稿带有服务端记录的来源和依据，只提交可编辑字段。
+  const { notes, requirements, scenes } = draft
+  const edit = (patch: Partial<ScriptDraft>) => change({ notes, requirements, scenes, ...patch })
   const update = (scene: ScriptDraft['scenes'][number]) =>
-    change({ scenes: draft.scenes.map(row => row.id === scene.id ? scene : row) })
+    edit({ scenes: draft.scenes.map(row => row.id === scene.id ? scene : row) })
   return <div>
     <strong>{editing ? t('仅本机草稿') : t('当前正式剧本')}</strong> · <span>{t('人工创作')}</span>
     {adopted && <details open>
@@ -34,24 +98,45 @@ export function ChapterScriptEditor({ draft, adopted, editing, change, hasSource
       <p style={{ whiteSpace: 'pre-wrap', maxHeight: '8em', overflow: 'auto' }}>{adopted.source_text}</p>
     </details>}
     <p>{t('修改只影响剧本和采用它的下游，不会回写原文、故事理解或项目资料。')}</p>
-    {draft.scenes.map((scene, index) => <section key={scene.id}>
-      <h3>{t('第 {{count}} 场', { count: index + 1 })}</h3>
-      <label className="chapter-editor-field">{t('场头')}
-        <Input value={scene.heading} readOnly={disabled} onChange={event => update({ ...scene, heading: event.target.value })} />
+    <Button onClick={() => setReading(!reading)}>{reading ? t('编辑剧本') : t('阅读剧本')}</Button>
+    {reading ? <div className="chapter-script-reading">
+      {notes && <div>{t('全章叙事说明')} · {notes}</div>}
+      {requirements && <div>{t('全章明确要求')} · {requirements}</div>}
+      {scenes.map((scene, index) => <section key={scene.id}>
+        <h3>{t('第 {{count}} 场', { count: index + 1 })} · {scene.heading || t('待定')}</h3>
+        {(Object.keys(sceneFields) as Array<keyof typeof sceneFields>).map(key =>
+          scene[key] && <div key={key}>{t(sceneFields[key])} · {scene[key]}</div>)}
+        <SceneItems scene={scene} disabled reading update={update} />
+      </section>)}
+    </div> : <>
+      <label className="chapter-editor-field">{t('全章叙事说明')}
+        <Input.TextArea autoSize value={notes} readOnly={disabled} onChange={event => edit({ notes: event.target.value })} />
       </label>
-      {scene.items.map(item => <label key={item.id} className="chapter-editor-field">{t('动作')}
-        <Input.TextArea autoSize value={item.text} readOnly={disabled} onChange={event => update({
-          ...scene, items: scene.items.map(row => row.id === item.id ? { ...row, text: event.target.value } : row),
-        })} />
-      </label>)}
-      <Button disabled={disabled} onClick={() => update({ ...scene,
-        items: [...scene.items, { id: crypto.randomUUID(), kind: 'action', text: '' }],
-      })}>{t('添加动作')}</Button>
-      {!scene.items.some(item => item.text.trim()) &&
-        <Button disabled={disabled} onClick={() => change({ scenes: draft.scenes.filter(row => row.id !== scene.id) })}>{t('移除空场')}</Button>}
-    </section>)}
-    <Button disabled={disabled} onClick={() => change({
-      scenes: [...draft.scenes, { id: crypto.randomUUID(), heading: '', items: [] }],
-    })}>{t('插入空场')}</Button>
+      <label className="chapter-editor-field">{t('全章明确要求')}
+        <Input.TextArea autoSize value={requirements} readOnly={disabled} onChange={event => edit({ requirements: event.target.value })} />
+      </label>
+      {draft.scenes.map((scene, index) => <section key={scene.id}>
+        <h3>{t('第 {{count}} 场', { count: index + 1 })}</h3>
+        <label className="chapter-editor-field">{t('场头')}
+          <Input value={scene.heading} readOnly={disabled} onChange={event => update({ ...scene, heading: event.target.value })} />
+        </label>
+        <details>
+          <summary>{t('场头与本场要求')}</summary>
+          <div className="chapter-script-fields">
+            {(Object.keys(sceneFields) as Array<keyof typeof sceneFields>).map(key =>
+              <label key={key} className="chapter-editor-field">{t(sceneFields[key])}
+                <Input.TextArea autoSize placeholder={t('待定')} readOnly={disabled} value={scene[key]}
+                  onChange={event => update({ ...scene, [key]: event.target.value })} />
+              </label>)}
+          </div>
+        </details>
+        <SceneItems scene={scene} update={update} disabled={disabled} reading={false} />
+        {!scene.items.some(item => item.text.trim()) &&
+          <Button disabled={disabled} onClick={() => edit({ scenes: draft.scenes.filter(row => row.id !== scene.id) })}>{t('移除空场')}</Button>}
+      </section>)}
+      <Button disabled={disabled} onClick={() => edit({
+        scenes: [...draft.scenes, { id: crypto.randomUUID(), heading: '', items: [] }],
+      })}>{t('插入空场')}</Button>
+    </>}
   </div>
 }

@@ -1,3 +1,4 @@
+import { validLocalItem } from './scriptItems'
 import { readWorkDraft, writeWorkDraft } from '../../../../store/workDraft'
 import { useIdentityStore } from '../../../../store/useCurrentUser'
 import type { SourceIdentity, SourceClassification, SourceExplanation } from '../../../../services/generated'
@@ -15,9 +16,13 @@ export function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) =>
     }
     if (typeof draft?.title === 'string' && typeof draft.raw === 'string' && typeof draft.condensed === 'string'
       && (draft.script === undefined || (Array.isArray(draft.script?.scenes)
+        && [draft.script.notes, draft.script.requirements].every(value => value === undefined || typeof value === 'string')
         && draft.script.scenes.every((scene: NonNullable<LocalChapter['script']>['scenes'][number]) =>
-          typeof scene?.id === 'string' && typeof scene.heading === 'string' && Array.isArray(scene.items)
-          && scene.items.every(item => typeof item?.id === 'string' && item.kind === 'action' && typeof item.text === 'string'))))
+          typeof scene?.id === 'string' && Array.isArray(scene.items)
+          && [scene.heading, scene.source_number, scene.title, scene.location, scene.interior_exterior, scene.time_of_day,
+            scene.story_time, scene.narrative_form, scene.notes, scene.requirements].every(value =>
+            value === undefined || typeof value === 'string')
+          && scene.items.every(validLocalItem))))
       && (draft.idea === undefined || typeof draft.idea === 'string')
       && (draft.fromIdea === undefined || typeof draft.fromIdea === 'boolean')
       && (draft.identities === undefined || (Array.isArray(draft.identities)

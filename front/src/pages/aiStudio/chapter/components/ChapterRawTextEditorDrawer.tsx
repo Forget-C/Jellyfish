@@ -2162,8 +2162,8 @@ function ChapterEditor({
         setSaveError(uiText('请至少添加一场，再保存剧本。'))
         return false
       }
-      if (script.scenes.some(scene => !scene.heading.trim() || !scene.items.length || scene.items.some(item => !item.text.trim()))) {
-        setSaveError(uiText('请补齐或移除空场。每场需要场头和有效内容。'))
+      if (script.scenes.some(scene => !scene.items.length || scene.items.some(item => !item.text.trim()))) {
+        setSaveError(uiText('请补齐或移除空场。每场需要有效内容。'))
         return false
       }
     }
@@ -2597,7 +2597,10 @@ function ChapterEditor({
               try {
                 await navigator.clipboard.writeText([chapterTitle, idea, ideaWork.suggestion, rawText, condensedText,
                   ...explanations.map(note => note.text), ...Object.values(intent),
-                  ...script?.scenes.flatMap(scene => [scene.heading, ...scene.items.map(item => item.text)]) ?? [],
+                  script?.notes, script?.requirements,
+                  ...script?.scenes.flatMap(scene => [scene.heading, scene.source_number, scene.title, scene.location,
+                    scene.interior_exterior, scene.time_of_day, scene.story_time, scene.narrative_form, scene.notes, scene.requirements,
+                    ...scene.items.flatMap(item => [item.text, ...Object.values(item.attributes ?? {})])]) ?? [],
                   outlineDraft?.summary, ...(outlineDraft?.items ?? []).map(item => item.text),
                   ...[...unsubmitted.values(), ...relationDrafts].map(note => note.reason),
                   ...(ideaWork.candidates ?? []).map(item => item.edited ?? item.text)].filter(Boolean).join('\n\n'))
@@ -2825,7 +2828,9 @@ function ChapterEditor({
             adopted={base?.structured_script} editing={!!script} disabled={!ownership.editable || actionsLoading || !!conflict}
             change={next => { if (canWrite()) {
               setSaveError('')
-              setScript(JSON.stringify(next.scenes) === JSON.stringify(base?.structured_script?.scenes) ? undefined : next)
+              const saved = base?.structured_script
+              setScript(saved && saved.notes === next.notes && saved.requirements === next.requirements &&
+                JSON.stringify(next.scenes) === JSON.stringify(saved.scenes) ? undefined : next)
             } }} hasSource={!!rawText.trim()}
             prepare={() => { setPreparing(!!rawText.trim()); setUnderstanding(!!rawText.trim()); switchPane(rawText.trim() ? 'explanations' : 'body') }} /> : <>
           {preparing && understanding && <ScriptPreparation error={preparationError} suggestion={analysisSuggestion} raw={rawText} version={rawVersion}
