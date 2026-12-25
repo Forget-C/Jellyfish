@@ -53,8 +53,8 @@ function usePhotos(id: string) {
 
 export type PhotoSelection = { display: ActorDisplayChoice[]; selected: ReturnType<typeof profileSnapshot>; retained: ReturnType<typeof profileSnapshot> }
 
-export function ActorPhotoComparison({ selection, onSelection, beforeId, afterId, beforeLabel, afterLabel, previewOpen, onPreview }: {
-  selection: PhotoSelection; onSelection: (next: PhotoSelection) => void
+export function ActorPhotoComparison({ selection, retry, onSelection, beforeId, afterId, beforeLabel, afterLabel, previewOpen, onPreview }: {
+  retry?: PhotoSelection; selection: PhotoSelection; onSelection: (next: PhotoSelection) => void
   beforeId: string; afterId: string; beforeLabel: string; afterLabel: string
   previewOpen: boolean; onPreview: (open: boolean) => void
 }) {
@@ -62,6 +62,32 @@ export function ActorPhotoComparison({ selection, onSelection, beforeId, afterId
   const before = usePhotos(beforeId)
   const after = usePhotos(afterId)
   const [angle, setAngle] = useState('')
+  const [invalid, setInvalid] = useState<string[]>([])
+  // 重读后仅恢复成员、文件、角度和原位置仍一致的决定。失效的关联项须重新勾选。
+  useEffect(() => {
+    if (!retry || before === undefined || after === undefined) return
+    const rejected: string[] = []
+    const selected = retry.selected.filter(item => {
+      const row = after?.find(photo => photo.id === item.id)
+      if (before && row?.url && row.file_id === item.file_id && row.view_angle === item.view_angle &&
+        !!row.is_primary === item.is_primary && !!row.is_view_default === item.is_view_default) return true
+      rejected.push(t('追加档案照') + ' #' + item.id + ' · ' + t(photoAngles[item.view_angle] ?? item.view_angle) +
+        ' → ' + (row?.view_angle ? t(photoAngles[row.view_angle] ?? row.view_angle) : '—'))
+      return false
+    })
+    const display = retry.display.filter(item => {
+      const primary = item.position === 'primary'
+      const previous = before?.find(row => primary ? row.is_primary : row.is_view_default && row.view_angle === item.view_angle)
+      const valid = item.appended ? selected.some(row => row.id === item.id) :
+        before?.some(row => row.url && row.id === item.id && row.file_id === item.file_id && row.view_angle === item.view_angle)
+      if (valid && (previous?.id ?? null) === item.previous_id) return true
+      rejected.push(t(primary ? '设为主图' : '设为视角默认') + ' #' + item.id + ' · ' +
+        (item.previous_id ? '#' + item.previous_id : '—') + ' → ' + (previous ? '#' + previous.id : '—'))
+      return false
+    })
+    setInvalid(rejected)
+    onSelection({ selected, display, retained: profileSnapshot(before ?? []) })
+  }, [retry, before, after, onSelection, t])
   const choices = new Set([...(before ?? []), ...(after ?? [])].map(row => row.view_angle ?? 'UNKNOWN'))
   function displayOption(row: Photo, position: ActorDisplayChoice['position'], appended: boolean) {
     const primary = position === 'primary'
@@ -114,8 +140,10 @@ export function ActorPhotoComparison({ selection, onSelection, beforeId, afterId
       })}
     </div> }
   }
-  if (before?.length === 0 && after?.length === 0) return null
+  if (retry) return <p>{t('加载中')}</p>
+  if (!invalid.length && before?.length === 0 && after?.length === 0) return null
   return <>
+    {!!invalid.length && <p role="alert">{t('上次选择')} · {invalid.join('、')}</p>}
     <select aria-label={t('全部视角')} value={angle} onChange={event => setAngle(event.target.value)}>
       <option value="">{t('全部视角')}</option>
       {[...choices].map(view => <option key={view} value={view}>{t(photoAngles[view] ?? view)}</option>)}

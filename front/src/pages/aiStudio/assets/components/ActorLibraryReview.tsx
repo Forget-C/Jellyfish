@@ -34,6 +34,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
   const [pair, setPair] = useState<[Resource, Resource]>()
   const [failed, setFailed] = useState(false)
   const { options } = useProjectStyleOptions()
+  const [checkingPhotos, setCheckingPhotos] = useState(false)
   const [photos, setPhotos] = useState<PhotoSelection>({ selected: [], retained: [], display: [] })
   const missingAngles = new Set<string>(photos.selected.map(row => row.view_angle))
   missingAngles.delete('UNKNOWN')
@@ -43,7 +44,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
   const [preview, setPreview] = useState<Change[]>()
   const [feedback, setFeedback] = useState('')
   const [done, setDone] = useState(false)
-  const [retry, setRetry] = useState<{ scope: string; changes: Change[] }>()
+  const [retry, setRetry] = useState<{ scope: string; changes: Change[]; photos?: PhotoSelection }>()
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   useEffect(() => {
     let active = true
@@ -178,8 +179,10 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
         ? success : t('更新已提交，请重新核对当前资料'))
     } catch (error) {
       // 仅明确拒绝的提交可重新预览。重读时重新验证双方关系、权限与草稿归属。
-      if (error instanceof ApiError && error.request.method === 'POST' && error.status === 409 && !photoChanged) {
-        setRetry({ scope, changes })
+      if (error instanceof ApiError && error.request.method === 'POST' && error.status === 409) {
+        setRetry({ scope, changes, photos: photoChanged ? photos : undefined })
+        setCheckingPhotos(photoChanged)
+        setPhotos({ selected: [], retained: [], display: [] })
         setRequestId(crypto.randomUUID())
         setPair(undefined)
         setScope('')
@@ -206,7 +209,8 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
     {!retry && !!changed.length && <Alert type="warning" message={t('资料已变化，请重新核对') + ' · ' + changed.join('、')} />}
     {!!unreadable.length && <Alert type="warning" message={t('资料不可读') + ' · ' + unreadable.join('、')} />}
     {!!same.length && <p>{t('两侧内容相同')} · {same.join('、')}</p>}
-    <div hidden={!!preview}><ActorPhotoComparison selection={photos} onSelection={setPhotos} beforeId={targetId} afterId={sourceId} beforeLabel={beforeLabel} afterLabel={afterLabel}
+    <div hidden={!!preview}><ActorPhotoComparison selection={photos} retry={checkingPhotos ? retry?.photos : undefined}
+      onSelection={next => { setPhotos(next); setCheckingPhotos(false) }} beforeId={targetId} afterId={sourceId} beforeLabel={beforeLabel} afterLabel={afterLabel}
       previewOpen={previewOpen} onPreview={onPreview} /></div>
     {!groups.length && !preview && photoChanged &&
       <Button onClick={() => setPreview([])}>{t('预览更新')}</Button>}
@@ -259,6 +263,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
             [...new Set(input.split('\n').map(tag => tag.trim()).filter(Boolean))]
           if (JSON.stringify(value) !== JSON.stringify(target[key])) changes.push({ key, choice, action: actions[choice], label, before: display(target[key]), value })
         }
+        if (checkingPhotos) return setFeedback(t('加载中'))
         if (errors.length || (!changes.length && !photoChanged)) setFeedback(errors.join(' / ') || t('没有选中变化'))
         else { setFeedback(''); setPreview(changes) }
       }} /></div>}

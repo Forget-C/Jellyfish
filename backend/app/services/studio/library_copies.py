@@ -133,7 +133,14 @@ async def _append_photos(db, source, target, body, cleanup):
 
     require_image_writable("actor")
     spec = entity_spec("actor")
-    check_reviewed_images(await source_images(db, spec, target.id), body.retained_images)
+    # 未出现在预览中的其他视角补图不会改变本轮补缺。主图和已核对的成员仍需逐一匹配。
+    retained = {row.id for row in body.retained_images}
+    angles = {row.view_angle for row in body.append_images}
+    current = await source_images(db, spec, target.id)
+    check_reviewed_images(
+        [row for row in current if row.id in retained or row.is_primary or row.view_angle in angles],
+        body.retained_images,
+    )
     selected = check_reviewed_images(await source_images(db, spec, source.id), body.append_images, partial=True)
     try:
         appended = await copy_images(db, source_rows=selected, target_spec=spec, target_id=target.id,
