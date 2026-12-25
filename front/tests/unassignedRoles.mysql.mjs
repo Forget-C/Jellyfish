@@ -26,8 +26,8 @@ try {
     return (await response.json()).data
   }
   const reopen = async name => {
-    await editor(name).getByRole('button', { name: '返回', exact: true }).click()
-    await editor(name).waitFor({ state: 'hidden' })
+    await button('返回').click()
+    await button(name).waitFor()
     await page.reload()
     await button(name).click()
     await page.locator('input[value="' + name + '"]').waitFor()
@@ -35,7 +35,8 @@ try {
   const entities = studio + '/entities/'
   const role = async id => {
     const list = async () => (await send(entities + 'character?project_id=' + id)).items
-    await page.goto(origin + '/projects/' + id + '?tab=roles')
+    await page.goto(origin + '/projects/' + id + '?tab=actors')
+    await page.getByRole('link', { name: '制作角色', exact: true }).click()
     await start('新建制作角色')
     await field('名称').fill('  ')
     await button('保存设定').click()
@@ -48,20 +49,26 @@ try {
     assert.deepEqual(await list(), [])
     await start('新建制作角色')
     await field('名称').fill('青年林渡')
-    const requirements = '二十岁上下，身形瘦削。'
-
     const saved = await save('character', 'POST')
     assert.equal(saved.project_id, id)
     const url = entities + 'character/' + saved.id
     assert.deepEqual((await send(url + '/images')).items, [])
+    await editor('青年林渡').getByText('制作角色', { exact: true }).waitFor()
     await reopen('青年林渡')
     await button('默认演员 · 未选角').waitFor()
     assert.equal(await field('角色设定').inputValue(), '')
-    await field('角色设定').clear()
+    assert.deepEqual(await send(url + '/looks'), [])
+    await button('定妆照').click()
+    await page.getByText('暂无定妆照', { exact: true }).waitFor()
+    await button('返回档案照').click()
     assert.match(await field('角色设定').getAttribute('placeholder') ?? '', /外貌.*造型要求/)
-    await field('角色设定').fill('离家十年的船长。' + requirements)
+    const requirements = '二十岁上下，身形瘦削。'
+    await field('角色设定').fill(requirements)
     await save('character', 'PATCH')
+    await reopen('青年林渡')
+    assert.equal(await field('角色设定').inputValue(), requirements)
     assert.equal((await list()).length, 1)
+    assert.deepEqual((await send(entities + 'actor?project_id=' + id)).items, [])
     return url
   }
 
@@ -85,8 +92,42 @@ try {
   assert.deepEqual((await send(identities(empty))).items, [])
   const second = await role(existing)
   assert.notEqual(first, second)
+  const search = page.getByLabel('搜索项目资源', { exact: true })
+  await button('返回').click()
+  const filtered = page.waitForResponse(r => new URL(r.url()).searchParams.get('q') === '青年')
+  await search.fill('青年')
+  await search.press('Enter')
+  await filtered
+  await button('青年林渡').click()
+  await field('名称').fill('青年船长')
+  await save('character', 'PATCH')
+  await button('返回').click()
+  await button('青年船长').waitFor()
+  assert.equal(await search.inputValue(), '青年')
+  assert.equal((await send(first)).name, '青年林渡')
+  assert.equal((await send(second)).name, '青年船长')
+  const move = await page.request.patch(second, { data: { project_id: empty, name: '越界' } })
+  assert.equal(move.status(), 422)
+  assert.equal((await send(second)).project_id, existing)
+  assert.equal((await send(second)).name, '青年船长')
+  const otherActor = await send(entities + 'actor', {
+    id: crypto.randomUUID(), project_id: empty, name: '江涛',
+  })
+  const cast = await page.request.put(second + '/default-actor', {
+    data: { actor_id: otherActor.id, expected_actor_id: null },
+  })
+  assert.equal(cast.status(), 422)
+  assert.equal((await send(second)).default_actor_id, null)
   assert.deepEqual(await story(), before)
-  assert.deepEqual(writes, [entities + 'character', first, entities + 'character', second]
+  await page.goto(origin + '/assets')
+  await page.getByRole('tab', { name: /演员$/ }).click()
+  assert.equal(await page.getByRole('tab', { name: /角色/ }).count(), 0)
+  assert.equal(await button('新建制作角色').count(), 0)
+  const libraryRole = await page.request.post(entities + 'character', {
+    data: { id: crypto.randomUUID(), name: '青年林渡', project_id: null },
+  })
+  assert.equal(libraryRole.status(), 422)
+  assert.deepEqual(writes, [entities + 'character', first, entities + 'character', second, second]
     .map(url => new URL(url).pathname))
 } finally {
   await cleanup()

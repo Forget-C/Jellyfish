@@ -17,7 +17,7 @@ try {
   const page = await browser.newPage({ timezoneId: 'Asia/Shanghai', viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
   page.setDefaultTimeout(10000)
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
-  for(const [kind,tab,label] of [['actor','actors','演员'],['character','roles','角色'],['scene','scenes','场所'],['prop','props','道具'],['costume','costumes','服装']]) {
+  for(const [kind,tab,label] of [['actor','actors','演员'],['character','roles','制作角色'],['scene','scenes','场所'],['prop','props','道具'],['costume','costumes','服装']]) {
     const assets=[{id:'one',name:`${label}长名称测试`,description:'真实简介',thumbnail:'/api/cover'}, {id:'missing',name:`无图${label}`}, {id:'new',name:`新增${label}`},{id:'broken',name:`失效${label}`,thumbnail:'/api/broken'}]
     for (const asset of assets) Object.assign(asset, {project_id: 'resources', visual_style: '现实', style: '真人都市', references: []})
     assets[0].references = Array.from({length:6}, (_, i) => ({file_id:'pic', role:'design', view_angle:['FRONT','LEFT','BACK','TOP','RIGHT','DETAIL'][i], source_kind:kind, source_id:'one'}))
