@@ -48,9 +48,21 @@ def check_reviewed_images(images, expected, *, partial=False):
         selected = {row.id for row in expected}
         images = [row for row in images if row.id in selected]
     current = [ReviewedProfileImage.model_validate(row) for row in images]
-    if sorted(current, key=lambda row: row.id) != sorted(expected, key=lambda row: row.id):
+    snapshots = [row.model_copy(update={"copy_primary": None, "copy_view_default": None}) for row in expected]
+    if sorted(current, key=lambda row: row.id) != sorted(snapshots, key=lambda row: row.id):
         raise HTTPException(409, "档案照已变化，请重新核对")
-    return images
+    if expected == snapshots:
+        return images
+    # 副本选择只附在已核实的成员上，不能引用未选图，也不改写来源 ORM 实例。
+    if not partial or any(row.copy_primary is None or row.copy_view_default is None for row in expected):
+        raise HTTPException(422, "请完整核对演员副本的主图与视角默认图")
+    angles = {row.view_angle for row in expected if row.view_angle != "UNKNOWN"}
+    defaults = [row.view_angle for row in expected if row.copy_view_default]
+    if sum(row.copy_primary for row in expected) != 1 or len(defaults) != len(angles) or set(defaults) != angles:
+        raise HTTPException(422, "请选择一张主图，并为每个明确视角选择一张对应默认图")
+    choices = {row.id: row for row in expected}
+    return [row.model_copy(update={"is_primary": choices[row.id].copy_primary,
+                                   "is_view_default": choices[row.id].copy_view_default}) for row in current]
 
 
 async def copy_images(db, *, source_rows, target_spec, target_id, project_id=None, actor_source=None):
@@ -97,6 +109,10 @@ async def create_image_source(db, *, entity_type, request):
     for field in ("primary_file_id", "supplementary_info", "expected_actor_fields", "expected_profile_images"):
         if payload[field] is None:
             del payload[field]
+    for member in payload.get("expected_profile_images", []):
+        for key in ("copy_primary", "copy_view_default"):
+            if member[key] is None:
+                del member[key]
     photos = request.expected_profile_images
     if photos is not None and (entity_type != "actor" or not request.source_id):
         raise HTTPException(422, "仅从资产库导入演员时可核对档案照")

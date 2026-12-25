@@ -5,7 +5,7 @@ import { storyboardRequests } from './browser-runtime.mjs'
 
 process.env.S05A_NO_GENERATION = '1'
 const { api, studio, origin, device, cleanup } = await storyRuntime({
-  prefix: 's05a2_t08-', port: 38408, apiPort: 39408, env: { CHAPTER_IDENTITY_TEST: '1' },
+  prefix: 's05a2_t09-', port: 38409, apiPort: 39409, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -14,8 +14,8 @@ try {
     id: crypto.randomUUID(), name: '选图项目', style: '真人都市',
   })
   const actors = studio + '/entities/actor'
-  for (const publish of [true, false]) {
-    const name = publish ? '甲演员' : '乙演员'
+  for (const [publish, adjust] of [[true, false], [false, false], [true, true], [false, true]]) {
+    const name = (publish ? '甲演员' : '乙演员') + (adjust ? '调整' : '保留')
     const create = project_id => send(actors, { id: crypto.randomUUID(), name, project_id, age_appearance: publish ? undefined : '青年' })
     const local = await create(publish ? project.id : null)
     const images = actor => actors + '/' + actor.id + '/images'
@@ -55,6 +55,13 @@ try {
     const unknown = await add('yellow')
     assert.equal(unknown.view_angle, 'UNKNOWN')
     const file = row => studio + '/files/' + row.file_id
+    const split = publish !== adjust
+    if (split) {
+      const update = await page.request.patch(images(local) + '/' + other.id, { data: {
+        is_primary: true, expected_choice: { file_id: other.file_id, view_angle: other.view_angle, primary: front.id },
+      } })
+      assert.equal(update.status(), 200, await update.text())
+    }
     const sources = await rows(local)
     const details = () => Promise.all(sources.map(row => send(file(row))))
     const usage = await details()
@@ -74,6 +81,12 @@ try {
     await count(4)
     await page.getByText('有效档案照 4 张').waitFor({ timeout: 3000 })
     const check = row => page.getByRole('checkbox', { name: '复制档案照 ' + row.id, exact: true })
+    const primary = row => page.getByRole('radio', { name: '副本主图 ' + row.id, exact: true })
+    const angle = row => page.getByRole('radio', { name: '副本视角默认 ' + row.id, exact: true })
+    assert.ok(await primary(split ? other : front).isChecked({ timeout: 3000 }))
+    assert.ok(await angle(front).isChecked())
+    assert.ok(await angle(side).isChecked())
+    assert.equal(await angle(unknown).count(), 0)
     for (const row of sources) {
       assert.ok(await check(row).isChecked())
       await check(row).uncheck()
@@ -97,6 +110,32 @@ try {
     for (const row of chosen) await check(row).check()
     assert.ok(!await check(side).isChecked())
     await count(3)
+    if (adjust) {
+      await check(front).uncheck()
+      assert.ok(await primary(other).isChecked() && await angle(other).isChecked())
+      assert.ok(await primary(front).isDisabled() && await angle(front).isDisabled())
+      await check(front).check()
+      await primary(unknown).check()
+      assert.ok(await angle(front).isChecked())
+      await angle(other).check()
+      assert.ok(await primary(unknown).isChecked())
+      const url = actors + (publish ? '/' + local.id + '/publish-to-library' : '/image-source')
+      const snapshot = sources.filter(row => row.id !== side.id).map(({ id, file_id, view_angle, is_primary, is_view_default }) => ({
+        id, file_id, view_angle, is_primary, is_view_default, copy_primary: id === unknown.id, copy_view_default: id === other.id,
+      }))
+      for (const [changes, status] of [
+        [{ id: side.id }, 409], [{ id: 999999 }, 409], [{ view_angle: 'LEFT' }, 409],
+        [{ copy_primary: true }, 422], [{ copy_view_default: true }, 422],
+      ]) {
+        const data = { name, expected_actor_fields: {}, expected_profile_images: snapshot.map(row => row.id === front.id ? { ...row, ...changes } : row) }
+        if (!publish) Object.assign(data, { id: crypto.randomUUID(), project_id: project.id, source_id: local.id })
+        const denied = await page.request.post(url, { data })
+        assert.equal(denied.status(), status, await denied.text())
+      }
+      await check(side).check()
+      chosen.push(side)
+      assert.ok(await angle(side).isChecked() && await angle(other).isChecked() && await primary(unknown).isChecked())
+    }
     const response = page.waitForResponse(r => r.url().endsWith(publish ? '/publish-to-library' : '/actor/image-source') && r.request().method() === 'POST')
     await confirm.click()
     const result = await response
@@ -113,12 +152,16 @@ try {
       assert.ok(src && !matched.has(src.id))
       matched.add(src.id)
       assert.equal(row.view_angle, src.view_angle)
+      assert.equal(row.is_primary, src.id === (adjust ? unknown : split ? other : front).id)
+      assert.equal(row.is_view_default, src.id === side.id || src.id === (adjust ? other : front).id)
+      console.log(name, src.id, row.id, row.file_id, row.is_primary, row.is_view_default)
       assert.ok(!originals.has(row.file_id))
       const detail = await send(file(row))
       assert.ok(detail.asset_locations.some(loc => loc.asset_id === copy.id && loc.image_id === row.id))
     }
     assert.deepEqual(await details(), usage)
-    if (!publish) {
+    assert.deepEqual(await rows(local), sources)
+    if (!publish && !adjust) {
       const controls = api + '/test/runtime-controls'
       await send(controls, { unavailable_media_key: 'files/' + side.file_id + '.png' })
       await openImport()

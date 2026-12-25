@@ -90,7 +90,7 @@ try {
   const result = await response
   assert.ok(result.ok(), await result.text())
   const body = result.request().postDataJSON()
-  assert.deepEqual(body.expected_profile_images, [member])
+  assert.deepEqual(body.expected_profile_images, [{ ...member, copy_primary: true, copy_view_default: true }])
   const copy = (await result.json()).data
   assert.equal(copy.project_id, project.id)
   assert.equal(copy.source_id, local.id)

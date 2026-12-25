@@ -32,3 +32,5 @@ class ReviewedProfileImage(BaseModel):
     view_angle: ActorViewAngle
     is_primary: bool
     is_view_default: bool
+    copy_primary: bool | None = Field(None, strict=True, description="本成员是否为演员副本主图")
+    copy_view_default: bool | None = Field(None, strict=True, description="本成员是否为演员副本该视角默认图")

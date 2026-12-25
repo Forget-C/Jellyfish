@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Checkbox, Image } from 'antd'
+import { Alert, Button, Checkbox, Image, Radio } from 'antd'
 import { StudioEntitiesService, type ActorCopyFields } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { profileSnapshot, type ResourcePicture } from '../resourceImages'
@@ -23,7 +23,16 @@ export function useActorCopyReview(actor: Profile | undefined, pictures: Resourc
   const [unavailable, setUnavailable] = useState<number[]>([])
   const members = profileSnapshot(pictures)
   const validPhotos = members.filter(row => !unavailable.includes(row.id))
-  const photos = validPhotos.filter(row => !excluded.includes(row.id))
+  const [primary, setPrimary] = useState<number>()
+  const [byAngle, setByAngle] = useState<Record<string, number>>({})
+  const included = validPhotos.filter(row => !excluded.includes(row.id))
+  // 先采用仍在范围内的手选，再保留来源选择，缺失时按成员编号补缺。
+  const cover = included.find(row => row.id === primary) ?? included.find(row => row.is_primary) ?? included[0]
+  const photos = included.map(row => {
+    const peers = included.filter(item => item.view_angle === row.view_angle)
+    const choice = peers.find(item => item.id === byAngle[row.view_angle]) ?? peers.find(item => item.is_view_default) ?? peers[0]
+    return { ...row, copy_primary: row.id === cover.id, copy_view_default: row.view_angle !== 'UNKNOWN' && row.id === choice.id }
+  })
   const [omitted, setOmitted] = useState(defaults)
   const appearance = fields(actor)
   const chosen = appearance.filter(({ key }) => !omitted.includes(key))
@@ -40,10 +49,10 @@ export function useActorCopyReview(actor: Profile | undefined, pictures: Resourc
   ]
   return {
     selected, valid: !!chosen.length || photos.length > 0, items, omitted, setOmitted,
-    members, photos, unavailable, validCount: validPhotos.length,
+    members, photos, setPrimary, setByAngle, unavailable, validCount: validPhotos.length,
     markUnavailable: (id: number) => setUnavailable(prev => prev.includes(id) ? prev : [...prev, id]),
     togglePhoto: (id: number) => setExcluded(prev => prev.includes(id) ? prev.filter(key => key !== id) : [...prev, id]),
-    reset: () => { setOmitted(defaults); setExcluded([]); setUnavailable([]) },
+    reset: () => { setOmitted(defaults); setExcluded([]); setUnavailable([]); setPrimary(undefined); setByAngle({}) },
   }
 }
 
@@ -97,15 +106,20 @@ export function ActorCopyPhotos({ review, disabled, publish, previewOpen, onPrev
     <Image.PreviewGroup preview={{ visible: previewOpen, onVisibleChange: onPreview }}>
       <div className="resource-import-pictures">{review.members.map(row => {
         const unavailable = review.unavailable.includes(row.id)
+        const photo = review.photos.find(item => item.id === row.id)
         return <figure key={row.id}>
           <Image src={buildFileDownloadUrl(row.file_id)} alt={t(publish ? '入库图片 {{id}}' : '来源图片 {{id}}', { id: row.id })}
             preview={!unavailable} onError={() => review.markUnavailable(row.id)} />
           <figcaption>
             <Checkbox aria-label={t('复制档案照 {{id}}', { id: row.id })} disabled={disabled || unavailable}
-              checked={review.photos.some(item => item.id === row.id)} onChange={() => review.togglePhoto(row.id)}>
+              checked={!!photo} onChange={() => review.togglePhoto(row.id)}>
               {t(angles[row.view_angle] ?? row.view_angle)}
             </Checkbox>
-            {row.is_primary && t(' · 主图')}{row.is_view_default && t(' · 视角默认')}
+            <div><Radio aria-label={t('副本主图 {{id}}', { id: row.id })} disabled={disabled || !photo}
+              checked={!!photo?.copy_primary} onChange={() => review.setPrimary(row.id)}>{t('主图')}</Radio></div>
+            {row.view_angle !== 'UNKNOWN' && <div><Radio aria-label={t('副本视角默认 {{id}}', { id: row.id })}
+              disabled={disabled || !photo} checked={!!photo?.copy_view_default}
+              onChange={() => review.setByAngle(prev => ({ ...prev, [row.view_angle]: row.id }))}>{t('视角默认')}</Radio></div>}
             {unavailable && <div>{t('图片无法读取，不能复制')}</div>}
           </figcaption>
         </figure>
