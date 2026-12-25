@@ -6,9 +6,12 @@ import { useUiText } from '../../../../uiText'
 import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
 import catalog from '../../storyFields.json'
 
-const resolved = (item: ProjectDifference) => ['拒绝本次', '明确排除', '仅保留本章', '采用关系', '采用称谓', '采用属性'].includes(item.decision ?? '')
+const published = (item: ProjectDifference) => ['采用关系', '采用称谓', '采用属性', '新建故事角色', '更新故事角色'].includes(item.decision ?? '')
+const resolved = (item: ProjectDifference) => published(item) || ['拒绝本次', '明确排除', '仅保留本章'].includes(item.decision ?? '')
 const changed = (item: ProjectDifference) => !resolved(item) && !['一致', '追加出处'].includes(item.kind)
 const consequences = {
+  新建故事角色: '仅新建所选阶段，不改写其他章节或制作资料',
+  更新故事角色: '仅为该阶段补充特征，保留已有资料和出处',
   采用属性: '只补充所选属性，保留其他值和正式章稿出处',
   采用关系: '确认该关系长期或跨章适用，将按所示方向和范围加入项目。临时作用请仅保留本章',
   采用称谓: '将本条称谓和适用条件加入项目，保留正式章稿出处。失去支持时暂停采用',
@@ -19,9 +22,11 @@ const consequences = {
   修订决定: '撤销项目排除，按各章当前依据和原有决定重新核对',
 }
 function actions(item: ProjectDifference): SuggestionChoice['action'][] {
-  if (item.kind === '一致' || (item.decision === '采用称谓' || item.decision === '采用关系' || item.decision === '采用属性') || item.decision === '拒绝本次' || item.decision === '仅保留本章') return []
+  if (item.kind === '一致' || published(item) || item.decision === '拒绝本次' || item.decision === '仅保留本章') return []
   if (item.decision === '明确排除') return ['修订决定']
   const options: SuggestionChoice['action'][] = ['仅保留本章', '暂缓', '拒绝本次', '明确排除']
+  if (item.role && item.kind === '新增') options.unshift('新建故事角色')
+  if (item.role && item.kind === '补充') options.unshift('更新故事角色')
   if (['新增', '补充'].includes(item.kind) && item.field in catalog.fields && item.field !== 'category') options.unshift('采用属性')
   if (item.kind === '新增' && item.field === 'relation') options.unshift('采用关系')
   if (item.kind === '补充' && item.field === 'aliases' && item.value === item.excerpt) options.unshift('采用称谓')
@@ -70,7 +75,7 @@ export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDiff
   const groups = sameAliases(changes)
   const same = items.filter(item => !changed(item) && !resolved(item))
   const done = items.filter(resolved)
-  const labels: Record<string, string> = { aliases: '称谓', kind: '主类型', identity: '身份', relation: '关系' }
+  const labels: Record<string, string> = { role: '故事角色', aliases: '称谓', kind: '主类型', identity: '身份', relation: '关系' }
   const title = (item: ProjectDifference) => [item.name, t(item.kind),
     t(catalog.fields[item.field as keyof typeof catalog.fields]?.label ?? labels[item.field] ?? item.field)].join(' · ')
   const render = (item: ProjectDifference) => <article key={JSON.stringify(item)} style={{ overflowWrap: 'anywhere' }}>
@@ -86,10 +91,11 @@ export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDiff
       state={{ before: item.before.join('、'), after: item.value }} />
     <p>{t('第')} {item.chapter_index} {t('章')} · {t('本章出处')} · #{item.start + 1}「{item.excerpt}」</p>
     <p>{t('适用条件')} · {Object.values(item.conditions ?? {}).join('、') || t('未注明')}</p>
+    {item.role && <p>{t('阶段特征')} · {item.role.traits.join('、') || t('暂无')}</p>}
     <p>{t('项目依据')} · {item.support?.join('、') || t('暂无')}</p>
     <p>{t('反证')} · {item.against?.join('、') || t('暂无')}</p>
     <p>{t('影响')} · {t(item.impact)}</p>
-    {item.decision && <p>{t((item.decision === '采用称谓' || item.decision === '采用关系' || item.decision === '采用属性') ? '已正式更新' : item.decision)} · {item.decision_reason} · {t(item.decision === '明确排除' ? '整个项目' : item.decision === '仅保留本章' ? '本章同一依据' : '本章本轮')}</p>}
+    {item.decision && <p>{t(published(item) ? '已正式更新' : item.decision)} · {item.decision_reason} · {t(item.decision === '明确排除' ? '整个项目' : item.decision === '仅保留本章' ? '本章同一依据' : '本章本轮')}</p>}
     <Space wrap>{actions(item).map(action => <Button key={action} onClick={() => {
       choose({ item, action }); setReason(''); setError(false)
     }}>{t(action)}</Button>)}</Space>
@@ -103,6 +109,13 @@ export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDiff
     <Modal open={!!choice} title={choice && t(choice.action)} onCancel={() => !saving && choose(undefined)}
       onOk={() => void submit()} confirmLoading={saving} okButtonProps={{ disabled: !reason.trim() }} okText={t('确认决定')}>
       <p>{choice?.item.name} · {choice?.item.value} · {choice && t(consequences[choice.action])}</p>
+      {choice?.item.role && <>
+        <p>{t('已有值')} · {choice.item.before.join('、')}</p>
+        <p>{t('适用条件')} · {choice.item.conditions?.scope} · {choice.item.role.traits.join('、')}</p>
+        <p>{t('本章出处')} · {choice.item.excerpt}</p>
+        <strong>{t('可读章节关联（保持原状）')}</strong>
+        {choice.item.role.links.map(link => <p key={link}>{link}</p>)}
+      </>}
       {choice?.group && <>
         <strong>{t(choice.grouping!)} · {t('请排除项目回传、大纲复述和循环转引')}</strong>
         {choice.group.map(row => <p key={row.token}>{t('第')} {row.chapter_index} {t('章')} · {row.sentence}</p>)}

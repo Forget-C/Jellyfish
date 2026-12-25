@@ -413,6 +413,7 @@ export type { ChapterRecord } from './models/ChapterRecord';
 export type { ChapterRelationDecision } from './models/ChapterRelationDecision';
 export type { ChapterRepairBasis } from './models/ChapterRepairBasis';
 export type { ChapterRepairRequest } from './models/ChapterRepairRequest';
+export type { ChapterRolePreview } from './models/ChapterRolePreview';
 export type { ChapterSave } from './models/ChapterSave';
 export type { ChapterSceneTarget } from './models/ChapterSceneTarget';
 export type { ChapterSequences } from './models/ChapterSequences';
