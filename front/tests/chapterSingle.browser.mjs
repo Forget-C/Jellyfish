@@ -47,8 +47,9 @@ if (review) {
   submission.readings = [{ ...quote(4), state: 'checked' }]
 }
 
-const handoff = process.argv.includes('--handoff')
-const suffix = handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
+const third = process.argv.includes('--third')
+const handoff = third || process.argv.includes('--handoff')
+const suffix = third ? 401 : handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-single-', port: 35600 + suffix, apiPort: 38600 + suffix,
   env: { ...singleEnv,
@@ -72,6 +73,14 @@ try {
   page.on('request', record)
   const url = origin + '/projects/canvas-project?tab=chapters'
   await enterUnderstanding({ page, url, index: 1, title: '车间', raw })
+  if (third) {
+    const number = page.getByLabel('章节序号', { exact: true })
+    await number.fill('0')
+    await page.getByRole('button', { name: '创建并继续' }).click()
+    await page.getByText(/章节序号请输入/).first().waitFor()
+    await number.fill('3')
+    assert.deepEqual((await send(studio + '/projects/canvas-project/story-identities')).items, [])
+  }
   const button = name => page.getByRole('button', { name, exact: true })
   const analyze = async (name, expected = 'succeeded') => {
     if (!await button(name).isVisible()) await button('分析设置').click()
@@ -249,6 +258,7 @@ try {
     await reopened.getByRole('button', { name: '故事理解', exact: true }).click()
     const get = storyboardRequests(reopened, controls).send
     const latest = await get(path)
+
     const records = await get(path + '/history')
     assert.equal(records.length, 3)
     assert.deepEqual(records[2], original[0])
@@ -263,6 +273,43 @@ try {
     assert.equal(latest.raw_text, raw)
     assert.equal((await get(controls)).analysis_calls.length, 6)
     assert.ok(writes.slice(6).every(route => route === new URL(path).pathname || route.endsWith('/identity-preview')))
+    if (third) {
+      assert.equal(latest.index, 3)
+      assert.equal(latest.project_id, 'canvas-project')
+      assert.equal((await get(studio + '/chapters?project_id=canvas-project')).items.length, 1)
+      assert.deepEqual((await get(studio + '/projects/canvas-project/story-identities')).items, [])
+      const project_id = crypto.randomUUID()
+      await get(studio + '/projects', { id: project_id, name: '旧项目', style: '真人都市' })
+      await assert.rejects(get(path, { project_id, title: '无效移动' }, 'PATCH'), /422.*章节不能更换项目/)
+      assert.deepEqual(await get(path), latest)
+      const restored = await get(path, { restore_record_id: records[2].id }, 'PATCH')
+      assert.equal(restored.project_id, 'canvas-project')
+      assert.equal(restored.index, 3)
+      assert.deepEqual(restored.understanding, records[2].understanding)
+
+      const old = await get(studio + '/chapters', { id: crypto.randomUUID(), project_id, index: 1,
+        title: '灯下', raw_text: '灯下站着工程师。', condensed_text: '工程师站着。', summary: '旧摘要' })
+      await get(studio + '/entities/character', { id: crypto.randomUUID(), project_id, name: '工程师' })
+      const snapshot = async () => Promise.all([
+        '/chapters/' + old.id, '/chapters/' + old.id + '/history', '/entities/character?project_id=' + project_id,
+        '/projects/' + project_id + '/story-identities',
+      ].map(route => get(studio + route)))
+      const before = await snapshot()
+      assert.equal(before[0].summary, '旧摘要')
+      assert.ok(!before[0].understanding?.outline)
+      assert.equal(before[2].items.length, 1)
+      assert.deepEqual(before[3].items, [])
+      const legacy = await device()
+      await legacy.goto(origin + '/projects/' + project_id + '?tab=chapters')
+      await legacy.getByRole('button', { name: /灯下 · 编辑章节/ }).click()
+      await legacy.getByRole('button', { name: '故事理解', exact: true }).click()
+      assert.equal(await legacy.getByLabel('章节原文', { exact: true }).inputValue(), old.raw_text)
+      assert.equal(await legacy.getByLabel('章节序号', { exact: true }).count(), 0)
+      assert.equal(await legacy.getByRole('button', { name: /更换项目|移动到项目/ }).count(), 0)
+      assert.deepEqual(await snapshot(), before)
+      assert.equal((await get(tasks)).items.length, 5)
+      assert.equal((await get(controls)).analysis_calls.length, 6)
+    }
     console.log('交接', id, latest.basis_version, records.map(row => [row.id, row.saved_at]))
   }
   if (compare) {
