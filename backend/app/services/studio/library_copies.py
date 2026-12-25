@@ -30,17 +30,15 @@ async def publish_to_library(
         raise HTTPException(400, "共享资产无需再次入库")
     await require_asset_scope(db, source.project_id, "update")
     await require_asset_scope(db, None, "create")
-    target_type = "actor" if entity_type == "character" else entity_type
-    target_spec = entity_spec(target_type)
+    if entity_type == "character":
+        raise HTTPException(409, "制作角色不能直接入库，请从项目演员入库")
     if source.library_copy_id:
-        return await get_entity(db, entity_type=target_type, entity_id=source.library_copy_id)
-    if entity_type == "character" and expected_profile_images is None:
-        raise HTTPException(422, "请先核对档案照后再入库")
+        return await get_entity(db, entity_type=entity_type, entity_id=source.library_copy_id)
     copy_name = (name if name is not None else source.name).strip()
     if not copy_name:
         raise HTTPException(422, "副本名称不能为空")
-    duplicate = await db.scalar(select(target_spec.model.id).where(
-        target_spec.model.project_id.is_(None), target_spec.model.name == copy_name,
+    duplicate = await db.scalar(select(spec.model.id).where(
+        spec.model.project_id.is_(None), spec.model.name == copy_name,
     ))
     if duplicate:
         raise HTTPException(409, "资产库中已存在同名对象，请修改副本名称")
@@ -52,19 +50,19 @@ async def publish_to_library(
         fields = reviewed_actor_fields(source, expected_actor_fields, with_photos=bool(expected_profile_images))
     images = [] if expected_actor_fields is not None and expected_profile_images is None else await source_images(db, spec, source.id)
     if expected_profile_images is not None:
-        if entity_type not in {"actor", "character"}:
-            raise HTTPException(422, "仅人物入库支持核对档案照")
-        images = check_reviewed_images(images, expected_profile_images, partial=entity_type == "actor")
+        if entity_type != "actor":
+            raise HTTPException(422, "仅演员入库支持核对档案照")
+        images = check_reviewed_images(images, expected_profile_images, partial=True)
     if not images and not fields:
         raise HTTPException(422, "入库前需要至少一张有效图片")
-    target = target_spec.model(id=uuid4().hex, name=copy_name, project_id=None,
+    target = spec.model(id=uuid4().hex, name=copy_name, project_id=None,
                                origin="project", source_kind=entity_type, source_id=source.id,
                                details_editable=bool(fields), **fields)
     db.add(target)
     await flush_resource(db)
     try:
         if images:
-            await copy_images(db, source_rows=images, target_spec=target_spec, target_id=target.id, actor_source=source if entity_type == "actor" else None)
+            await copy_images(db, source_rows=images, target_spec=spec, target_id=target.id, actor_source=source if entity_type == "actor" else None)
     except StorageFailure as exc:
         raise HTTPException(503, "图片复制中断，请核对原图后重试入库") from exc
     # 复制期间可能失去项目操作资格，最后再回写原对象。
@@ -73,4 +71,4 @@ async def publish_to_library(
     source.library_copy_id = target.id
     await db.flush()
     await db.refresh(target)
-    return await get_entity(db, entity_type=target_type, entity_id=target.id)
+    return await get_entity(db, entity_type=entity_type, entity_id=target.id)

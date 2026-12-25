@@ -112,13 +112,13 @@ async def create_image_source_entity(
 
 
 class LibraryCopyRequest(BaseModel):
-    """独立入库时可指定副本名称，人物预览后提交已核对的档案照。"""
+    """独立入库时可指定副本名称，演员预览后提交已核对的档案照。"""
 
     expected_actor_fields: ActorCopyFields | None = Field(
         None, description="提交项目演员已选外貌、标签和自身风格的保存原值。"
     )
     expected_profile_images: list[ReviewedProfileImage] | None = Field(
-        None, description="演员或角色入库时提交已核对的档案照。找回已有副本可省略。"
+        None, description="项目演员入库时提交已核对的档案照。找回已有副本可省略。"
     )
 
     name: str | None = Field(None, min_length=1, max_length=255)
@@ -143,6 +143,7 @@ async def adopt_entity_reference_main(
 
 
 @router.post("/{entity_type}/{entity_id}/publish-to-library", response_model=ApiResponse[dict[str, Any]],
+             responses={409: {"model": ApiResponse[None], "description": "制作角色直接入库已停用或副本核对冲突"}},
              status_code=status.HTTP_201_CREATED, summary="将项目对象独立复制到资产库")
 async def publish_entity_to_library(
     entity_type: str, entity_id: str, body: LibraryCopyRequest,

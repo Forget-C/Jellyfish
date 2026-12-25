@@ -12,7 +12,7 @@ from app.dependencies import get_db
 from app.main import app
 from tests.test_generation_canvas_check_reference_media import solid_png
 from app.core import storage
-from app.models.studio import CharacterImage, FileItem
+from app.models.studio import Actor, Character, CharacterImage, FileItem
 from app.models.llm import Model, Provider, ModelCategoryKey
 
 
@@ -305,10 +305,10 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 })
                 assert role.status_code == 201, role.text
                 missing = await client.post("/api/v1/studio/entities/character/role-a/publish-to-library", json={})
-                assert missing.status_code == 422, missing.text
+                assert missing.status_code == 409, missing.text
                 role_image = await client.post("/api/v1/studio/entities/character/role-a/images", json={"file_id": file_id})
                 assert role_image.status_code == 409, role_image.text
-                # 独立 SQLite 回归保留切换前已有成员的历史读取与入库覆盖。
+                # 独立 SQLite 回归保留切换前已有成员的历史读取与停写覆盖。
                 async with sessions() as session:
                     session.add(CharacterImage(character_id="role-a", file_id=file_id,
                                                is_primary=True, is_view_default=True))
@@ -325,10 +325,17 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 converted = await client.post("/api/v1/studio/entities/CHARACTER/role-a/publish-to-library", json={
                     "expected_profile_images": [{key: member[key] for key in ("id", "file_id", "view_angle", "is_primary", "is_view_default")}],
                 })
-                assert converted.status_code == 201, converted.text
-                actor_id = converted.json()["data"]["id"]
-                assert converted.json()["data"]["source_id"] == "role-a"
-                assert converted.json()["data"]["origin"] == "project"
+                assert converted.status_code == 409, converted.text
+                # 历史转化演员仍可独立维护，旧请求也不能找回或覆盖它。
+                actor_id = "legacy-actor"
+                async with sessions() as session:
+                    session.add(Actor(id=actor_id, name="历史演员", origin="project",
+                                      source_kind="character", source_id="role-a"))
+                    await session.flush()
+                    (await session.get(Character, "role-a")).library_copy_id = actor_id
+                    await session.commit()
+                replay = await client.post("/api/v1/studio/entities/character/role-a/publish-to-library", json={})
+                assert replay.status_code == 409, replay.text
                 rejected = await client.patch(f"/api/v1/studio/entities/actor/{actor_id}", json={"hair": "新发型"})
                 assert rejected.status_code == 403, rejected.text
                 public_upload = await client.post("/api/v1/studio/files/upload", files={

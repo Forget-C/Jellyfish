@@ -5,7 +5,7 @@
 import type { ActorCopyFields } from './ActorCopyFields';
 import type { ReviewedProfileImage } from './ReviewedProfileImage';
 /**
- * 独立入库时可指定副本名称，人物预览后提交已核对的档案照。
+ * 独立入库时可指定副本名称，演员预览后提交已核对的档案照。
  */
 export type LibraryCopyRequest = {
     /**
@@ -13,7 +13,7 @@ export type LibraryCopyRequest = {
      */
     expected_actor_fields?: (ActorCopyFields | null);
     /**
-     * 演员或角色入库时提交已核对的档案照。找回已有副本可省略。
+     * 项目演员入库时提交已核对的档案照。找回已有副本可省略。
      */
     expected_profile_images?: (Array<ReviewedProfileImage> | null);
     name?: (string | null);

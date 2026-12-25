@@ -1136,6 +1136,13 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       }
       acceptedAngles.current.delete(angle as Angle)
       void generate([angle as Angle], editingGeneration) }}>{uiText("重试")}</Button>}</> : null }} onGenerate={() => openGeneration()} />
+  const libraryAction = resource?.project_id && (kind === 'character' ? (
+    resource.default_actor_id
+      ? <Button disabled={controlsBusy} onClick={() => setManagedActor(resource.default_actor_id!)}>{uiText('从默认演员入库')}</Button>
+      : <Button disabled={dirty || controlsBusy} href={`/projects/${encodeURIComponent(resource.project_id)}?tab=actors`}>{uiText('选择或新建项目演员入库')}</Button>
+  ) : resource.library_copy_id
+    ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button>
+    : actorCopy && fullDetail ? null : <Button disabled={dirty || controlsBusy} onClick={enterLibrary}>{uiText("进入资产库")}</Button>)
   const detailBody = <AssetDetailLayout compact={detailCompact} fields={<>
     {objectKind && onKindChange && !resource && <>
       <label>{uiText("资源类型")}
@@ -1168,8 +1175,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         {kind === 'actor' && actorActions.length > 0 && <Dropdown trigger={['click']} menu={{ items: actorActions }}>
           <Button disabled={controlsBusy}>{uiText('更多操作')}</Button>
         </Dropdown>}
-        {resource?.project_id && (resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button> : actorCopy ? null
-          : <Button disabled={dirty || controlsBusy} onClick={enterLibrary}>{uiText("进入资产库")}</Button>)}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
+        {libraryAction}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
         <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || (actorCopy ? !review.valid : !images.some(image => image.file_id))} onClick={() => void publish()}>{importedActor ? uiText('确认另建库演员') : uiText('确认入库')}</Button>
       </> : (page === 'adopt' ? <>
         {!isDrawer && <Button onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
@@ -1185,9 +1191,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       </>)}</Space>}>
       {(!fullDetail) && <p><Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : resource ? resource.project_id ? uiText("项目专属") : uiText("共享资产") : projectId ? uiText("项目专属") : uiText("共享资产")}</Tag></p>}
       {!fullDetail && resource?.project_id && page !== 'publish' && <Space wrap>
-        {resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button>
-          : <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => { setPublishName(resource.name); setPage('publish') }}>{uiText("进入资产库")}</Button>}
-        {dirty && <span>{uiText("保存设定后可进入资产库。")}</span>}
+        {libraryAction}
+        {kind !== 'character' && dirty && <span>{uiText("保存设定后可进入资产库。")}</span>}
       </Space>}
       {resource && page === 'editor' && Object.keys(conflicts).map(key => {
         const labels: Record<string, string> = { name: '名称', description: '角色设定', supplementary_info: '补充信息',

@@ -207,28 +207,30 @@ async def test_import_and_publish_copy_only_images(client_db, kind, monkeypatch)
         assert (await client.get(target)).json()["data"]["name"] == "新项目名"
     publish = f"/api/v1/studio/entities/{kind}/target/publish-to-library"
     reviewed = {}
-    if kind == "character":
-        for payload in ({}, {"expected_profile_images": None}):
-            assert (await client.post(publish, json=payload)).status_code == 422
-        assert (await client.post(publish, json={"expected_profile_images": []})).status_code == 409
+    if kind in {"character", "actor"}:
         reviewed = {"expected_profile_images": [
             {k: image[k] for k in ("id", "file_id", "view_angle", "is_primary", "is_view_default")}
             for image in images
         ]}
-        for damaged in (b"short", bytes(len(PNG))):
-            async def corrupt(*, key):
+        if kind == "character":
+            for payload in ({}, {"expected_profile_images": None}, {"expected_profile_images": []}, reviewed):
+                assert (await client.post(publish, json=payload)).status_code == 409
+            assert not (await client.get(target)).json()["data"]["library_copy_id"]
+            assert (await client.get(target + "/images")).json()["data"]["items"] == images
+            return
+        for damaged, status in ((b"short", 409), (bytes(len(PNG)), 422)):
+            async def corrupt(*, key, max_bytes=None):
                 return damaged
             with monkeypatch.context() as patch:
                 patch.setattr(storage, "download_file", corrupt)
-                assert (await client.post(publish, json=reviewed)).status_code == 503
-            assert not (await client.get("/api/v1/studio/entities/character/target")).json()["data"]["library_copy_id"]
+                response = await client.post(publish, json=reviewed)
+                assert response.status_code == status, response.text
+            assert not (await client.get(target)).json()["data"]["library_copy_id"]
     published = await client.post(publish, json={"name": "转化副本", **reviewed})
     assert published.status_code == 201, published.text
     library = published.json()["data"]
     assert library["origin"] == "project" and library["description"] == ""
     assert library["source_kind"] == kind and library["source_id"] == "target"
-    if kind == "character":
-        assert library["source_character_id"] == "target"
     replay = await client.post(f"/api/v1/studio/entities/{kind}/target/publish-to-library", json={"name": "转化副本"})
     assert replay.status_code == 201 and replay.json()["data"]["id"] == library["id"]
     library_images = (await client.get(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images")).json()["data"]["items"]
@@ -236,7 +238,7 @@ async def test_import_and_publish_copy_only_images(client_db, kind, monkeypatch)
     assert (await client.get(f"/api/v1/studio/files/{library_images[0]['file_id']}/download")).content == PNG
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images", json={"file_id": images[0]["file_id"], "view_angle": "BACK"})).status_code == 403
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images", json={"file_id": library_images[0]["file_id"], "view_angle": "BACK"})).status_code == 201
-    assert (await client.patch(f"/api/v1/studio/entities/{kind}/target", json={"description": "禁止"} if kind == "character" else {"supplementary_info": "禁止"})).status_code == 403
+    assert (await client.patch(f"/api/v1/studio/entities/{kind}/target", json={"supplementary_info": "禁止"})).status_code == 403
     path = f"/api/v1/studio/entities/{source_kind}/{library['id']}"
     params = {}
     if source_kind == "actor":

@@ -245,6 +245,7 @@ export class StudioEntitiesService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                409: `制作角色直接入库已停用或副本核对冲突`,
                 422: `Validation Error`,
             },
         });
