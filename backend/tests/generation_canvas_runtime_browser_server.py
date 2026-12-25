@@ -1670,6 +1670,21 @@ async def prepare():
         db.add(Provider(tenant_id='default', id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
                         base_url=assistant or 'https://fixture.test/v1'))
         await db.flush()
+        if os.getenv('CANVAS_TEST_ACTOR_HISTORY'):
+            from hashlib import sha256
+            from app.models.directing import Sequence
+            from app.models.studio_projects import Chapter
+            text = '林渡转身。'
+            version = sha256(text.encode()).hexdigest()
+            digest = sha256(f'{version}:0:{text}'.encode()).hexdigest()
+            db.add(Chapter(id='history-chapter', project_id=project_id, index=1, title='旧场次', raw_text=text))
+            await db.flush()
+            db.add(Sequence(id='history-scene', chapter_id='history-chapter', position=0, title='旧场次',
+                            source_start=0, source_end=len(text), source_text=text,
+                            source={'kind': 'chapter', 'reference': 'history-chapter', 'version': version},
+                            object_preparation={'revision': 1, 'source_digest': digest, 'source_version': version, 'objects': [
+                                {'id': 'lin', 'kind': 'character', 'name': '林渡', 'description': '青年',
+                                 'excerpt': text, 'span': {'start': 0, 'end': len(text)}}]}))
         if os.getenv("CANVAS_TEST_LEGACY_ACTOR"):
             from app.models.studio_assets import Actor
             db.add(Actor(tenant_id="default", id="legacy-converted", origin="project",
