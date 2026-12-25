@@ -111,9 +111,10 @@ try {
     assert.equal(await list.innerText(), expected)
     if (scope) {
       const select = name => list.getByRole('checkbox', { name })
-      await select(/见面.*林渡/).check({ timeout: 3000 })
+      const order = process.argv.includes('--reverse') ? [/同名.*林渡/, /见面.*林渡/] : [/见面.*林渡/, /同名.*林渡/]
+      await select(order[0]).check({ timeout: 3000 })
       await list.getByText(/已选 1 章 · 1 个问题/).waitFor()
-      await select(/同名.*林渡/).check()
+      await select(order[1]).check()
       await list.getByText(/已选 2 章 · 2 个问题/).waitFor()
       await list.getByRole('button', { name: '确认范围' }).click()
       assert.match(await list.innerText(), /预计 2 个任务/)
