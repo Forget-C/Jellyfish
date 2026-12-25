@@ -89,7 +89,9 @@ export function useProject(projectId: string | undefined) {
 }
 
 /** 按服务端分页读取章节；迟到响应不覆盖新查询，读取失败与空列表分别表达。 */
-export function useChapters(projectId: string | undefined, { page = 1, pageSize = 100, query = '' } = {}) {
+export function useChapters(projectId: string | undefined, {
+  page = 1, pageSize = 100, query = '', firstIndex, lastIndex,
+}: { page?: number; pageSize?: number; query?: string; firstIndex?: number; lastIndex?: number } = {}) {
   const uiText = useUiText()
   const [chapters, setChapters] = useState<Chapter[]>([])
   const [loading, setLoading] = useState(true)
@@ -113,7 +115,7 @@ export function useChapters(projectId: string | undefined, { page = 1, pageSize 
         setChapters(items.slice((page - 1) * pageSize, page * pageSize)); setTotal(items.length); setTotalKnown(true)
       } else {
         const res = await StudioChaptersService.listChaptersApiV1StudioChaptersGet({
-          projectId, page, pageSize, q: query || undefined,
+          projectId, page, pageSize, firstIndex, lastIndex, q: query || undefined,
         })
         if (!res.data) throw new Error(uiText("章节列表读取失败"))
         if (identity === request.current) {
@@ -126,7 +128,7 @@ export function useChapters(projectId: string | undefined, { page = 1, pageSize 
     } finally {
       if (identity === request.current) setLoading(false)
     }
-  }, [uiText, projectId, page, pageSize, query])
+  }, [uiText, projectId, page, pageSize, query, firstIndex, lastIndex])
 
   useEffect(() => {
     void load()

@@ -135,6 +135,7 @@ export type { ApiResponse_PaginatedData_ChapterRead__ } from './models/ApiRespon
 export type { ApiResponse_PaginatedData_dict_str__Any___ } from './models/ApiResponse_PaginatedData_dict_str__Any___';
 export type { ApiResponse_PaginatedData_FileRead__ } from './models/ApiResponse_PaginatedData_FileRead__';
 export type { ApiResponse_PaginatedData_ModelRead__ } from './models/ApiResponse_PaginatedData_ModelRead__';
+export type { ApiResponse_PaginatedData_OutlineMatch__ } from './models/ApiResponse_PaginatedData_OutlineMatch__';
 export type { ApiResponse_PaginatedData_ProjectRead__ } from './models/ApiResponse_PaginatedData_ProjectRead__';
 export type { ApiResponse_PaginatedData_PromptTemplateRead__ } from './models/ApiResponse_PaginatedData_PromptTemplateRead__';
 export type { ApiResponse_PaginatedData_PromptTemplateSummary__ } from './models/ApiResponse_PaginatedData_PromptTemplateSummary__';
@@ -630,6 +631,7 @@ export type { OrganizationReport } from './models/OrganizationReport';
 export type { OrganizationRequest } from './models/OrganizationRequest';
 export type { OrganizationUndo } from './models/OrganizationUndo';
 export type { OrganizationUndoItem } from './models/OrganizationUndoItem';
+export type { OutlineMatch } from './models/OutlineMatch';
 export type { OutputIdentity } from './models/OutputIdentity';
 export type { PaginatedData_Any_ } from './models/PaginatedData_Any_';
 export type { PaginatedData_CanvasSummary_ } from './models/PaginatedData_CanvasSummary_';
@@ -638,6 +640,7 @@ export type { PaginatedData_ChapterRead_ } from './models/PaginatedData_ChapterR
 export type { PaginatedData_dict_str__Any__ } from './models/PaginatedData_dict_str__Any__';
 export type { PaginatedData_FileRead_ } from './models/PaginatedData_FileRead_';
 export type { PaginatedData_ModelRead_ } from './models/PaginatedData_ModelRead_';
+export type { PaginatedData_OutlineMatch_ } from './models/PaginatedData_OutlineMatch_';
 export type { PaginatedData_ProjectRead_ } from './models/PaginatedData_ProjectRead_';
 export type { PaginatedData_PromptTemplateRead_ } from './models/PaginatedData_PromptTemplateRead_';
 export type { PaginatedData_PromptTemplateSummary_ } from './models/PaginatedData_PromptTemplateSummary_';

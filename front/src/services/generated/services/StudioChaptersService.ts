@@ -23,6 +23,7 @@ import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOptions_';
 import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models/ApiResponse_PaginatedData_ChapterCanvasSummary__';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
+import type { ApiResponse_PaginatedData_OutlineMatch__ } from '../models/ApiResponse_PaginatedData_OutlineMatch__';
 import type { ApiResponse_SyncPreview_ } from '../models/ApiResponse_SyncPreview_';
 import type { ApiResponse_SyncReceipt_ } from '../models/ApiResponse_SyncReceipt_';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
@@ -100,6 +101,8 @@ export class StudioChaptersService {
     public static listChaptersApiV1StudioChaptersGet({
         projectId,
         q,
+        firstIndex,
+        lastIndex,
         order,
         isDesc = false,
         page = 1,
@@ -113,6 +116,14 @@ export class StudioChaptersService {
          * 关键字，过滤 title/summary
          */
         q?: (string | null),
+        /**
+         * 起始章，含本章
+         */
+        firstIndex?: (number | null),
+        /**
+         * 结束章，含本章
+         */
+        lastIndex?: (number | null),
         /**
          * 排序字段
          */
@@ -130,6 +141,8 @@ export class StudioChaptersService {
             query: {
                 'project_id': projectId,
                 'q': q,
+                'first_index': firstIndex,
+                'last_index': lastIndex,
                 'order': order,
                 'is_desc': isDesc,
                 'page': page,
@@ -297,6 +310,49 @@ export class StudioChaptersService {
             url: '/api/v1/studio/chapters/{chapter_id}/project-differences',
             path: {
                 'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Identity Outline Chapters
+     * 按当前项目身份读取正式大纲中直接引用该身份的剧情。
+     * @returns ApiResponse_PaginatedData_OutlineMatch__ Successful Response
+     * @throws ApiError
+     */
+    public static identityOutlineChapters({
+        projectId,
+        identityId,
+        firstIndex,
+        lastIndex,
+        q,
+        page = 1,
+        pageSize = 10,
+    }: {
+        projectId: string,
+        identityId: string,
+        firstIndex?: (number | null),
+        lastIndex?: (number | null),
+        /**
+         * 章节标题或摘要
+         */
+        q?: (string | null),
+        page?: number,
+        pageSize?: number,
+    }): CancelablePromise<ApiResponse_PaginatedData_OutlineMatch__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/identity-outline',
+            query: {
+                'project_id': projectId,
+                'identity_id': identityId,
+                'first_index': firstIndex,
+                'last_index': lastIndex,
+                'q': q,
+                'page': page,
+                'page_size': pageSize,
             },
             errors: {
                 422: `Validation Error`,
