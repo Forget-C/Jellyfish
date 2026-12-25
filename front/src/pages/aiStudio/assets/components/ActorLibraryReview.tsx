@@ -42,6 +42,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
   for (const item of photos.display) if (item.position === 'view_default') missingAngles.delete(item.view_angle)
   const photoChanged = !!(photos.selected.length || photos.display.length)
   const [preview, setPreview] = useState<Change[]>()
+  const [unconfirmed, setUnconfirmed] = useState<ActorLibraryUpdate>()
   const [feedback, setFeedback] = useState('')
   const [done, setDone] = useState(false)
   const [retry, setRetry] = useState<{ scope: string; changes: Change[]; photos?: PhotoSelection }>()
@@ -155,16 +156,19 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
   async function submit(changes: Change[]) {
     const selected = (actor: Resource) => Object.fromEntries(changes.map(({ key }) => [key, actor[key]]))
     const clear = changes.filter(change => !display(change.value)).map(change => change.key)
-    const requestBody: ActorLibraryUpdate = {
+    const requestBody: ActorLibraryUpdate = unconfirmed ?? {
       request_id: requestId, target_id: targetId, expected_source: selected(source), expected_target: selected(target),
       values: Object.fromEntries(changes.filter(change => !clear.includes(change.key)).map(item => [item.key, item.value])),
       clear,
       ...(photos.display.length ? { display_choices: photos.display } : {}),
       ...(photos.selected.length ? { append_images: photos.selected, retained_images: photos.retained } : {}),
     }
+    let accepted = false
     setBusy(true)
     try {
       await StudioEntitiesService.updateActorLibraryCopy({ entityId: sourceId, requestBody })
+      accepted = true
+      setUnconfirmed(undefined)
       onUpdated()
       persist((drafts.get(scope) ?? restored).filter(entry => !changes.some(change =>
         change.key === entry.id && display(change.value) === entry.text)))
@@ -178,6 +182,12 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
         changes.every(({ key, value }) => JSON.stringify(current[key]) === JSON.stringify(value))
         ? success : t('更新已提交，请重新核对当前资料'))
     } catch (error) {
+      // 网络中断后只允许原样重送，保留提交标识和完整预览，避免重复补图。
+      if (!accepted && error instanceof TypeError) {
+        setUnconfirmed(requestBody)
+        return
+      }
+      setUnconfirmed(undefined)
       // 仅明确拒绝的提交可重新预览。重读时重新验证双方关系、权限与草稿归属。
       if (error instanceof ApiError && error.request.method === 'POST' && error.status === 409) {
         setRetry({ scope, changes, photos: photoChanged ? photos : undefined })
@@ -192,6 +202,8 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
       setBusy(false)
     }
   }
+  if (unconfirmed && preview) return <Alert type="warning" message={t('未收到更新回执，可按原内容重试')}
+    action={<Button loading={busy} onClick={() => void submit(preview)}>{t('重试更新')}</Button>} />
   if (failed) return <Alert type="warning" message={done ? t('更新已提交，重读失败') : t('无法确认更新结果，请返回重新核对资料及权限')} />
   if (done) return <Alert type="success" message={feedback || t('正在重读目标演员')} />
   return <div className="resource-editor-fields">

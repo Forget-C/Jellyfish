@@ -27,6 +27,8 @@
   "资料更新 · 项目到资产库": "Update from project to library",
   "已更新入库副本": "Library copy updated",
   "更新已提交，请重新核对当前资料": "Update submitted. Check the current details again.",
+  "未收到更新回执，可按原内容重试": "No confirmation received. You can retry the same update.",
+  "重试更新": "Retry update",
   "更新已提交，重读失败": "Update submitted. Could not reload the copy.",
   "无法确认更新结果，请返回重新核对资料及权限": "Could not verify the update. Go back and check the details and permissions.",
   "暂存失败，请勿关闭页面": "Draft storage failed. Keep this page open.",
