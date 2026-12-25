@@ -1,3 +1,4 @@
+import { ScriptShooting } from './ScriptShooting'
 import { ScriptBasis } from './ScriptBasis'
 import { ScriptUpstream } from './ScriptUpstream'
 import { ScriptRewritePanel, type RewriteReport } from './ScriptRewritePanel'
@@ -553,8 +554,8 @@ function ChapterEditor({
   const [loadError, setLoadError] = useState('')
   const [saveError, setSaveError] = useState('')
   const [retry, setRetry] = useState(0)
-  const [jointInput, setJointInput] = useState<string>()
-  const [confirmRaw, setConfirmRaw] = useState<{ raw: string; sourceOnly: boolean }>()
+  const [jointInput, setJointInput] = useState<{ input: string; afterSave?: () => void }>()
+  const [confirmRaw, setConfirmRaw] = useState<{ raw: string; sourceOnly: boolean; afterSave?: () => void }>()
   const [needsReview, setNeedsReview] = useState(false)
 
   const preparationTask = useRef<string>()
@@ -2334,7 +2335,7 @@ function ChapterEditor({
     script.scenes.some(scene => !scene.items.length || scene.items.some(item => !item.text.trim())))
   const saveLabel = uiText(pending && !saving ? "核实保存结果" : "保存")
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
-  const handleSave = async (confirmed = false, scope?: 'story' | 'script' | 'joint' | 'identities'): Promise<boolean> => {
+  const handleSave = async (confirmed = false, scope?: 'story' | 'script' | 'joint' | 'identities', afterSave?: () => void): Promise<boolean> => {
     const sourceOnly = scope === 'story'
     const scriptOnly = scope === 'script' || scope === 'identities'
     if (!canWrite() || !chapterId || actionsLoading || canvasCount === undefined) return false
@@ -2372,11 +2373,11 @@ function ChapterEditor({
     }
     if (!pending && !scope && script && (sourceChanged || base.understanding_unsaved)) {
       setSaveError('')
-      setJointInput(input)
+      setJointInput({ input, afterSave })
       return false
     }
     setJointInput(undefined)
-    if (!pending && !scriptOnly && impact && !confirmed) { setConfirmRaw({ raw: rawText, sourceOnly }); return false }
+    if (!pending && !scriptOnly && impact && !confirmed) { setConfirmRaw({ raw: rawText, sourceOnly, afterSave }); return false }
     setSaving(true); setSaveError('')
     try {
       if (pending) {
@@ -2478,6 +2479,7 @@ function ChapterEditor({
         return false
       }
       message.success(uiText("章节已保存"))
+      afterSave?.()
       return true
     } catch (cause) {
       if (pending) {
@@ -2982,7 +2984,7 @@ function ChapterEditor({
             ? <RevisionImpact reading={revision.reading} identities={identities} classifications={classifications} />
             : <span>{uiText(revision ? '预览失败' : '未完成')}</span>)}
           {saveError && <Alert type="error" showIcon message={saveError} />}
-          {script && !pending && jointInput === input && <Alert type="warning" showIcon
+          {script && !pending && jointInput?.input === input && <Alert type="warning" showIcon
             message={uiText('一并正式保存并采用剧本？')}
             description={<>
               <p>{[rawChanged && uiText('章节原文'),
@@ -2996,13 +2998,13 @@ function ChapterEditor({
               <Space wrap>
                 <Button onClick={() => setJointInput(undefined)}>{uiText('暂不一并保存')}</Button>
                 <Button type="primary" disabled={analysisBusy || actionsLoading || !!conflict}
-                  onClick={() => void handleSave(true, 'joint')}>{uiText('确认一并保存')}</Button>
+                  onClick={() => void handleSave(true, 'joint', jointInput.afterSave)}>{uiText('确认一并保存')}</Button>
               </Space>
             </>} />}
           {showRawConfirmation && <Alert type="warning" showIcon message={impact} action={<Space wrap>
             <Button disabled={saving} onClick={() => setConfirmRaw(undefined)}>{uiText("继续编辑")}</Button>
             <Button disabled={analysisBusy} aria-label={uiText("确认保存原文")} type="primary" loading={saving}
-              onClick={() => void handleSave(true, confirmRaw?.sourceOnly ? 'story' : undefined)}>{uiText("确认保存原文")}</Button>
+              onClick={() => void handleSave(true, confirmRaw?.sourceOnly ? 'story' : undefined, confirmRaw?.afterSave)}>{uiText("确认保存原文")}</Button>
           </Space>} style={{ marginBottom: 12 }} />}
           {needsReview && <Alert type="warning" message={uiText("原文已保存，已有画布保留创建时的原文。")} action={<Button onClick={() => onReviewCanvases && guard(onReviewCanvases)}>{uiText("查看本章画布")}</Button>} style={{ marginBottom: 12 }} />}
         </div>
@@ -3101,9 +3103,16 @@ function ChapterEditor({
             </Checkbox>}
           </Space>
           {changedDraftBasis && <Alert type="warning" message={uiText('原文或理解已变化，剧本保留原有内容。请核对起稿依据或先创建章节。')} />}
+          {area === 'script' && !restore && base?.structured_script && onReviewCanvases &&
+            <ScriptShooting chapter={base} dirty={hasUnsavedChanges || !!base.understanding_unsaved}
+              disabled={editingLocked || !!conflict || actionsLoading || analysisBusy || !!pending}
+              save={afterSave => void handleSave(false, undefined, afterSave)} canvases={onReviewCanvases} />}
           {area === 'script' && base && !restore && <ScriptBasis chapter={base}
             disabled={editingLocked || !!conflict || actionsLoading || hasUnsavedChanges || !!base.understanding_unsaved || analysisBusy}
-            confirm={() => void handleSave(false, 'identities')} />}
+            story={() => setArea('story')} confirm={() => void handleSave(false, 'identities')} />}
+          {area === 'script' && script && !restore && !pending && !sourceChanged && !base?.understanding_unsaved && chapterId &&
+            <Button disabled={editingLocked || analysisBusy || actionsLoading || !!conflict}
+              onClick={() => void handleSave(false, 'script')}>{uiText('保存剧本')}</Button>}
           {area === 'script' && script && <details>
             <summary>{uiText('保存剧本所用依据')}</summary>
             <p>{script.conversion ? uiText('保留转换时的原文、解释、指代和剧情事实。')

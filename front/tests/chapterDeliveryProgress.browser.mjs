@@ -192,6 +192,8 @@ try {
         page.getByText('正在创建画布…', { exact: true }).waitFor().then(() => 'progress'),
       ])
       assert.equal(destination, 'canvas')
+      assert.equal((await request(base)).has_shooting_plan, true)
+      assert.deepEqual(await request(base + '/storyboard-drafts' + query), [])
       assert.equal((await request(base + '/canvases' + query)).pagination.total, 1)
       continue
     }

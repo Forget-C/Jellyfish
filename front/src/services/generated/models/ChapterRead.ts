@@ -59,6 +59,10 @@ export type ChapterRead = {
      */
     next_canvas_name?: string;
     /**
+     * 章节详情是否有进行中或已交付的拍摄方案
+     */
+    has_shooting_plan?: (boolean | null);
+    /**
      * 已交付章节画布数
      */
     canvas_count?: (number | null);
