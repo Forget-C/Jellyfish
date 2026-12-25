@@ -75,18 +75,27 @@ async def derive_actor_images(db, spec, source, target, expected):
     await db.flush()
 
 
-async def copy_images(db, *, source_rows, target_spec, target_id, project_id=None, actor_source=None):
+async def copy_images(db, *, source_rows, target_spec, target_id, project_id=None, actor_source=None, append_cleanup=None):
     """每次新建独立文件，重试由已提交的目标对象判重，避免同号重建继承旧图。"""
     for index, image in enumerate(source_rows):
         if actor_source:
             await checked_asset_file_id(db, "actor", actor_source.project_id, image.file_id)
-        file = await copy_image_file(db, file_id=image.file_id, project_id=project_id)
+        file = await copy_image_file(db, file_id=image.file_id, project_id=project_id, cleanup=append_cleanup)
         if actor_source:
             # 项目文件名和标签可能包含库成员不可见的项目或任务信息。
             file.name = f"portrait-{file.id}"
             file.tags = []
-        _add_member(db, target_spec, target_id, file.id, source_rows, index)
+        if append_cleanup is not None:
+            db.add(target_spec.image_model(actor_id=target_id, file_id=file.id, view_angle=image.view_angle,
+                                           is_primary=False, is_view_default=False))
+        else:
+            _add_member(db, target_spec, target_id, file.id, source_rows, index)
     await db.flush()
+    if append_cleanup is not None:
+        # 已有成员优先，来源选择不能改变目标的显示安排。
+        from app.services.studio.entity_images import maintain_primary_image, maintain_view_defaults
+        await maintain_primary_image(db, target_spec, target_id)
+        await maintain_view_defaults(db, target_spec, target_id, angles={row.view_angle for row in source_rows})
 
 
 def _add_member(db, spec, target_id, file_id, rows, index):

@@ -654,7 +654,7 @@ export class StudioEntitiesService {
     }
     /**
      * Update Actor Library Copy
-     * 按双方核对过的演员字段更新直接入库或导入关系中的另一端，返回提交及目标标识。
+     * 按双方核对过的演员字段及所选追加照片更新直接入库或导入关系中的另一端，返回提交及目标标识。
      * @returns ApiResponse_dict_str__str__ Successful Response
      * @throws ApiError
      */

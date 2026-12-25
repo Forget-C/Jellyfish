@@ -234,12 +234,19 @@ class ActorLibraryUpdate(BaseModel):
     expected_target: ActorCopyFields
     values: ActorCopyFields
     clear: list[str] = Field(default_factory=list)
+    append_images: list[ReviewedProfileImage] = Field(default_factory=list)
+    retained_images: list[ReviewedProfileImage] | None = None
 
     @model_validator(mode="after")
     def _reviewed_fields(self) -> Self:
         values = self.values.model_dump(exclude_unset=True)
         keys = set(self.clear) | values.keys()
-        if not keys or len(keys) != len(self.clear) + len(values):
+        if bool(self.append_images) != (self.retained_images is not None):
+            raise ValueError("追加时请核对目标现有档案照")
+        if any(row.copy_primary is not None or row.copy_view_default is not None
+               for row in self.append_images + (self.retained_images or [])):
+            raise ValueError("追加不能指定默认图")
+        if (not keys and not self.append_images) or len(keys) != len(self.clear) + len(values):
             raise ValueError("请选择变化，清空项不能重复或同时赋值")
         if keys != self.expected_source.model_fields_set or keys != self.expected_target.model_fields_set:
             raise ValueError("请逐项核对双方原值")

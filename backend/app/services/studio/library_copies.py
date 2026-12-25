@@ -1,5 +1,6 @@
 """项目专属对象的独立入库副本。"""
 
+from contextlib import AsyncExitStack
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -111,9 +112,29 @@ async def update_actor_library_copy(db: AsyncSession, entity_id: str, body: Acto
         changes.update({key: empty.get(key) for key in body.clear})
         if any(getattr(target, key) == value for key, value in changes.items()):
             raise HTTPException(409, "请仅提交有变化的字段")
-        await require_asset_scope(db, project.project_id, "update")
-        await require_asset_scope(db, None, library_action)
-        for key, value in changes.items():
-            setattr(target, key, value)
-        await flush_resource(db)
+        async with AsyncExitStack() as cleanup:
+            if body.append_images:
+                await _append_photos(db, source, target, body, cleanup)
+            await require_asset_scope(db, project.project_id, "update")
+            await require_asset_scope(db, None, library_action)
+            for key, value in changes.items():
+                setattr(target, key, value)
+            await flush_resource(db)
+            cleanup.pop_all()
     return {"request_id": str(body.request_id), "target_id": target.id}
+
+
+async def _append_photos(db, source, target, body, cleanup):
+    """仅在双方锁内按预览追加，保留全部目标成员。"""
+    from app.services.studio.entity_images import require_image_writable
+    from app.services.studio.image_sources import source_images, check_reviewed_images, copy_images
+
+    require_image_writable("actor")
+    spec = entity_spec("actor")
+    check_reviewed_images(await source_images(db, spec, target.id), body.retained_images)
+    selected = check_reviewed_images(await source_images(db, spec, source.id), body.append_images, partial=True)
+    try:
+        await copy_images(db, source_rows=selected, target_spec=spec, target_id=target.id,
+                          project_id=target.project_id, actor_source=source, append_cleanup=cleanup)
+    except StorageFailure as exc:
+        raise HTTPException(503, "图片复制中断，请重新核对原图") from exc

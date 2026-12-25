@@ -1222,7 +1222,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     {dirty && <Alert message={uiText('未保存的修改仍留在编辑器。本次只核对已保存的资料。')} />}
     <ActorLibraryReview previewOpen={copyPreview} onPreview={setCopyPreview} onUpdated={() => recordSave(uiText('演员资料更新'))}
       onDraft={trackReview} drafts={reviewDrafts.current} key={resource.id + updatingCopy.libraryId + updatingCopy.reverse} projectActorId={resource.id} {...updatingCopy}
-      onProjectUpdated={latest => { reconcile(latest, pending()) }}
+      onProjectUpdated={latest => { reconcile(latest, pending()); void reloadImages(latest.id) }}
       busy={busy} setBusy={setBusy} />
   </ResourceEditorFrame>
   return <>

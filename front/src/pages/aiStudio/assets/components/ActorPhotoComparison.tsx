@@ -1,9 +1,9 @@
-import { Image } from 'antd'
+import { Checkbox, Image } from 'antd'
 import { useEffect, useState } from 'react'
 import { ResourceComparison } from '../../../../components/ResourceComparison'
 import { ApiError, StudioFilesService } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
-import { readResourceImages, type ResourcePicture } from '../resourceImages'
+import { profileSnapshot, readResourceImages, type ResourcePicture } from '../resourceImages'
 
 type Photo = ResourcePicture & { url?: string; digest?: string }
 const angles: Record<string, string> = { FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面', UNKNOWN: '角度未定' }
@@ -51,7 +51,10 @@ function usePhotos(id: string) {
   return photos
 }
 
-export function ActorPhotoComparison({ beforeId, afterId, beforeLabel, afterLabel, previewOpen, onPreview }: {
+export type PhotoSelection = { selected: ReturnType<typeof profileSnapshot>; retained: ReturnType<typeof profileSnapshot> }
+
+export function ActorPhotoComparison({ selection, onSelection, beforeId, afterId, beforeLabel, afterLabel, previewOpen, onPreview }: {
+  selection: PhotoSelection; onSelection: (next: PhotoSelection) => void
   beforeId: string; afterId: string; beforeLabel: string; afterLabel: string
   previewOpen: boolean; onPreview: (open: boolean) => void
 }) {
@@ -72,6 +75,13 @@ export function ActorPhotoComparison({ beforeId, afterId, beforeLabel, afterLabe
         return <figure key={row.id}>
           {row.url && <Image src={row.url} alt={name + ' #' + row.id} />}
           <figcaption>
+            {id === afterId && <Checkbox disabled={!row.url || !before}
+              checked={selection.selected.some(item => item.id === row.id)}
+              onChange={event => onSelection({
+                retained: profileSnapshot(before ?? []),
+                selected: event.target.checked ? [...selection.selected, ...profileSnapshot([row])]
+                  : selection.selected.filter(item => item.id !== row.id),
+              })}>{t('追加档案照')} #{row.id}</Checkbox>}
             <div>#{row.id} · {t(angles[view] ?? view)} {row.is_primary && t('主图')} {row.is_view_default && t('视角默认')}</div>
             <div>{row.file_id}</div>
             <div>{!row.url ? t('图片无法读取') : matches?.length
