@@ -1,7 +1,15 @@
 """视角默认图通过图片公开接口维护。"""
 import pytest
+from tests.test_project_cover_api import PNG
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
+
+
+@pytest.fixture(autouse=True)
+def stored_portrait(monkeypatch):
+    async def download(*, key, max_bytes=None):
+        return PNG[:max_bytes]
+    monkeypatch.setattr('app.core.storage.download_file', download)
 
 
 @pytest.mark.asyncio

@@ -85,6 +85,15 @@ try {
   assert.equal(rejected.status(), 422)
   assert.equal((await send(studio + '/files/' + tone.id)).usage_count, 0)
   assert.deepEqual(await rows(library), [])
+  const disguised = await page.request.post(studio + '/files/upload', { multipart: {
+    file: { name: 'tone.png', mimeType: 'image/png', buffer: audio },
+  } })
+  assert.ok(disguised.ok(), await disguised.text())
+  const { data: fake } = await disguised.json()
+  const invalidImage = await page.request.post(images(library), { data: { file_id: fake.id } })
+  assert.equal(invalidImage.status(), 422, await invalidImage.text())
+  assert.equal((await send(studio + '/files/' + fake.id)).usage_count, 0)
+  assert.deepEqual(await rows(library), [])
   const unknown = await portrait(library, 'blue', '角度未定', 'UNKNOWN')
   const change = await page.request.patch(images(library) + '/' + unknown.id, { data: { is_view_default: true } })
   assert.equal(change.status(), 422)

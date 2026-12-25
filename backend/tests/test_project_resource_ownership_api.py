@@ -10,6 +10,7 @@ from app.core.identity import SingleUserIdentityProvider
 from app.core.tenant_access import TenantAccess
 from app.dependencies import get_db
 from app.main import app
+from tests.test_generation_canvas_check_reference_media import solid_png
 from app.core import storage
 from app.models.llm import Model, Provider, ModelCategoryKey
 
@@ -22,8 +23,8 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
     async def upload(*, key, data, **_kwargs):
         stored[key] = data if isinstance(data, bytes) else data.read()
 
-    async def download(*, key):
-        return stored[key]
+    async def download(*, key, max_bytes=None):
+        return stored[key][:max_bytes]
 
     async def info(*, key):
         return storage.StoredFileInfo(key=key, url=f"http://test/{key}", size=len(stored[key]))
@@ -83,7 +84,7 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
             })
             assert forbidden.status_code == 400, forbidden.text
             uploaded = await client.post("/api/v1/studio/files/upload", files={
-                "file": ("original.png", b"independent image contents", "image/png"),
+                "file": ("original.png", solid_png((255, 0, 0)), "image/png"),
             })
             assert uploaded.status_code == 201, uploaded.text
             file_id = uploaded.json()["data"]["id"]
@@ -126,7 +127,7 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
             copied_file = copied_images.json()["data"]["items"][0]["file_id"]
             assert copied_file != file_id
             image_bytes = await client.get(f"/api/v1/studio/files/{copied_file}/download")
-            assert image_bytes.content == b"independent image contents"
+            assert image_bytes.content == solid_png((255, 0, 0))
             retry = await client.post(
                 f"/api/v1/studio/entities/{kind}/private-actor/publish-to-library",
                 json={"name": "入库副本"},
@@ -214,7 +215,7 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 })
             assert wrong_media.status_code == 403, wrong_media.text
             shared_upload = await client.post("/api/v1/studio/files/upload", files={
-                "file": ("shared.png", b"shared image contents", "image/png"),
+                "file": ("shared.png", solid_png((0, 255, 0)), "image/png"),
             })
             file_id = shared_upload.json()["data"]["id"]
             shared_image = await client.post(f"/api/v1/studio/entities/{kind}/shared-actor/images", json={"file_id": file_id})
@@ -263,7 +264,7 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 rejected = await client.patch(f"/api/v1/studio/entities/actor/{actor_id}", json={"hair": "新发型"})
                 assert rejected.status_code == 403, rejected.text
                 public_upload = await client.post("/api/v1/studio/files/upload", files={
-                    "file": ("public.png", b"actor image contents", "image/png"),
+                    "file": ("public.png", solid_png((0, 0, 255)), "image/png"),
                 })
                 file_id = public_upload.json()["data"]["id"]
                 rejected_image = await client.post(f"/api/v1/studio/entities/actor/{actor_id}/images", json={"file_id": file_id})
