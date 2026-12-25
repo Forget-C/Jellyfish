@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * 从项目演员采用已保存的五官特征，按双方原值核对。
+ * 从直接关联演员采用已保存的五官特征，按双方原值核对。
  */
 export type ActorLibraryUpdate = {
     request_id: string;

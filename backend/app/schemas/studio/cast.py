@@ -225,7 +225,7 @@ class CastRemoval(BaseModel):
 
 
 class ActorLibraryUpdate(BaseModel):
-    """从项目演员采用已保存的五官特征，按双方原值核对。"""
+    """从直接关联演员采用已保存的五官特征，按双方原值核对。"""
 
     model_config = ConfigDict(extra="forbid")
     request_id: UUID

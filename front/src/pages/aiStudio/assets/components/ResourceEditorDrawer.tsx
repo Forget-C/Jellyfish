@@ -53,7 +53,7 @@ function SavedReferenceImage({ fileId }: { fileId: string }) {
 }
 
 type GenerationState = { taskId?: string; status: string; error?: string; slotId?: number; candidate?: boolean; originalFile?: string }
-export type Resource = AssetFacts & { can_publish_actor?: boolean; can_derive_actor?: boolean; derived_from_id?: string; derived_from_name?: string; visual_style?: '现实' | '动漫' | null; style?: string | null; tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
+export type Resource = AssetFacts & { can_update_actor?: boolean; can_publish_actor?: boolean; can_derive_actor?: boolean; derived_from_id?: string; derived_from_name?: string; visual_style?: '现实' | '动漫' | null; style?: string | null; tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
 type Props = {
   forCasting?: boolean; drawer?: boolean; inline?: boolean; fullDetails?: boolean; renderToolbar?: (children: ReactNode) => ReactNode
   open: boolean; kind: ResourceKind; projectId?: string; assetId?: string; initialPage?: 'editor' | 'publish'
@@ -767,16 +767,28 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setPublishName(resource.name)
     setPage('publish')
   }
-  const [updatingCopy, setUpdatingCopy] = useState(false)
+  const [updatingCopy, setUpdatingCopy] = useState<{ libraryId: string; reverse: boolean }>()
   const [relation, setRelation] = useState<{ id: string; title: string }>()
   const viewActor = (key: string, id: string, label: string) => ({
     key, label, onClick: () => setRelation({ id, title: label }),
   })
   const importedActor = actorCopy && resource?.origin === 'library' && resource.source_kind === 'actor' && !!resource.source_id
+  const updateActions = (libraryId: string | null | undefined, imported: boolean) => {
+    if (!actorCopy || !resource?.project_id || forCasting || !libraryId) return []
+    return [
+      ...(resource.can_publish_actor ? [{
+        key: 'push-' + libraryId, label: imported ? uiText('更新导入来源') : uiText('更新入库副本'),
+        onClick: () => setUpdatingCopy({ libraryId, reverse: false }),
+      }] : []),
+      ...(resource.can_update_actor ? [{
+        key: 'pull-' + libraryId, label: imported ? uiText('从导入来源更新项目') : uiText('从入库副本更新项目'),
+        onClick: () => setUpdatingCopy({ libraryId, reverse: true }),
+      }] : []),
+    ]
+  }
   const actorActions = [
-    ...(actorCopy && !forCasting && resource?.can_publish_actor && resource.library_copy_id ? [{
-      key: 'update-copy', label: uiText('更新入库副本'), onClick: () => setUpdatingCopy(true),
-    }] : []),
+    ...updateActions(resource?.library_copy_id, false),
+    ...updateActions(importedActor ? resource?.source_id : undefined, true),
     ...(resource?.library_copy_id ? [viewActor('copy', resource.library_copy_id, uiText('查看直接入库副本'))] : []),
     ...(resource?.source_kind === 'actor' && resource.source_id && ['library', 'project'].includes(resource.origin ?? '')
       ? [viewActor('source', resource.source_id, resource.origin === 'library' ? uiText('查看导入来源') : uiText('查看入库来源'))] : []),
@@ -1170,11 +1182,12 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     <Alert type="info" message={busy ? uiText('正在核对资料') : error}
       action={!busy && <Button onClick={refreshCast}>{uiText('重新读取选角')}</Button>} />
   </ResourceEditorFrame>
-  if (open && updatingCopy && resource?.library_copy_id) return <ResourceEditorFrame
+  if (open && updatingCopy && resource) return <ResourceEditorFrame
     id={drawerId} open drawer={isDrawer} inline={inline} renderToolbar={renderToolbar}
-    title={uiText('资料更新 · 项目到资产库')} backLabel={uiText('返回编辑')} actions={null}
-    onClose={() => { if (!busy) setUpdatingCopy(false) }}>
-    <ActorLibraryReview key={resource.id} sourceId={resource.id} targetId={resource.library_copy_id}
+    title={updatingCopy.reverse ? uiText('资料更新 · 资产库到项目') : uiText('资料更新 · 项目到资产库')} backLabel={uiText('返回编辑')} actions={null}
+    onClose={() => { if (!busy) setUpdatingCopy(undefined) }}>
+    <ActorLibraryReview key={resource.id} projectActorId={resource.id} {...updatingCopy}
+      onProjectUpdated={latest => { reconcile(latest, pending()) }}
       busy={busy} setBusy={setBusy} />
   </ResourceEditorFrame>
   return <>

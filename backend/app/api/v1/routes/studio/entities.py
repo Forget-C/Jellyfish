@@ -372,6 +372,6 @@ async def delete_entity_image(
 async def update_actor_library_copy(
     entity_id: str, body: ActorLibraryUpdate, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[dict[str, str]]:
-    """以项目演员已保存的五官特征更新直接入库副本，返回提交及目标标识。"""
+    """以路径指定来源的已保存五官特征更新直接入库或导入关系中的另一端，返回提交及目标标识。"""
     from app.services.studio import library_copies
     return success_response(await library_copies.update_actor_library_copy(db, entity_id, body))

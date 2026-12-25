@@ -353,9 +353,8 @@ async def get_entity(
             if source and source.id == obj.derived_from_id and source.project_id == obj.project_id:
                 result.update(derived_from_id=source.id, derived_from_name=source.name)
     if entity_type_norm == "actor" and obj.project_id:
-        result["can_publish_actor"] = (
-            db.access.principal.membership.is_tenant_admin and await allows_project(db, obj.project_id, "update")
-        )
+        result["can_update_actor"] = await allows_project(db, obj.project_id, "update")
+        result["can_publish_actor"] = db.access.principal.membership.is_tenant_admin and result["can_update_actor"]
     await _filter_project_sources(db, [result])
     return result
 
