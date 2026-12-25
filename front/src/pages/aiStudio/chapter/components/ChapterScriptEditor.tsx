@@ -16,7 +16,33 @@ const sceneFields = {
   notes: '本场叙事说明', requirements: '本场明确要求',
 } as const
 
-function SceneItems({ scene, update, disabled, reading, objects, focus }: {
+type Scene = ScriptDraft['scenes'][number]
+
+/** 项与出处共用原标识。场内参与者独立编号，同名也不自动合并。 */
+function moveItem(scenes: Scene[], source: Scene, target: Scene, item: ScriptItem) {
+  const participants = [...target.participants ?? []]
+  const participation: NonNullable<ScriptItem['participation']> = {}
+  const participant_ids: string[] = []
+  for (const id of item.participant_ids ?? []) {
+    const member = source.participants?.find(row => row.id === id)
+    if (!member) return
+    const next = crypto.randomUUID()
+    participants.push({ ...member, id: next })
+    participant_ids.push(next)
+    if (item.participation?.[id]) participation[next] = item.participation[id]
+  }
+  return scenes.map(scene => {
+    if (scene.id === source.id) return { ...scene, items: source.items.filter(row => row.id !== item.id) }
+    if (scene.id === target.id) return {
+      ...scene, participants, items: [...scene.items, { ...item, participant_ids, participation }],
+    }
+    return scene
+  })
+}
+
+function SceneItems({ scene, update, disabled, reading, objects, focus, scenes, reorder }: {
+  scenes?: Scene[]
+  reorder?: (scenes: Scene[]) => void
   objects: NonNullable<ScriptDraft['objects']>
   focus?: (id: string) => void
   scene: ScriptDraft['scenes'][number]
@@ -25,6 +51,7 @@ function SceneItems({ scene, update, disabled, reading, objects, focus }: {
   reading: boolean
 }) {
   const t = useUiText()
+  const [moving, setMoving] = useState<{ id: string; to: string }>()
   const insert = (kind: ScriptItem['kind'], at: number) => {
     const items = [...scene.items]
     items.splice(at, 0, { id: crypto.randomUUID(), kind, text: '' })
@@ -33,6 +60,7 @@ function SceneItems({ scene, update, disabled, reading, objects, focus }: {
   return <>
     {scene.items.map((item, index) => {
       const label = t(scriptKinds[item.kind])
+      const target = moving?.id === item.id ? scenes?.find(row => row.id === moving.to) : undefined
       const fields = Object.entries(itemFields(item.kind))
       const change = (patch: Partial<ScriptItem>) => update({
         ...scene, items: scene.items.map(row => row.id === item.id ? { ...row, ...patch } : row),
@@ -64,6 +92,28 @@ function SceneItems({ scene, update, disabled, reading, objects, focus }: {
         }}>
           <Button type="link" size="small">{t('在第 {{count}} 项后插入', { count: index + 1 })}</Button>
         </Dropdown>
+        {scenes && scenes.length > 1 && <>
+          <label className="chapter-editor-field">{t('第 {{count}} 项移至', { count: index + 1 })}
+            <select disabled={disabled} value={target?.id ?? ''}
+              onChange={event => setMoving({ id: item.id, to: event.target.value })}>
+              <option value="">{t('选择本章其他场次')}</option>
+              {scenes.map((row, n) => row.id !== scene.id && <option key={row.id} value={row.id}>
+                {t('第 {{count}} 场', { count: n + 1 })} · {row.heading || t('待定')}
+              </option>)}
+            </select>
+          </label>
+          {target && <>
+            <p>{t('请核对新场的参与者、局部时空和原稿要求。引用的参与者会独立添加，同名也不合并。')}</p>
+            <p>{target.requirements} · {target.items[target.items.length - 1]?.text} → {item.text}</p>
+            <Button disabled={disabled} onClick={() => {
+              const next = moveItem(scenes, scene, target, item)
+              if (next) {
+                reorder?.(next)
+                setMoving(undefined)
+              }
+            }}>{t('确认移至场末')}</Button>
+          </>}
+        </>}
       </div>
     })}
     {!reading && <Space wrap>{kinds.map(kind =>
@@ -105,6 +155,16 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
   // 正式稿带有服务端记录的来源和依据，只提交可编辑字段。
   const { notes, requirements, scenes, objects = [] } = draft
   const edit = (patch: Partial<ScriptDraft>) => change({ notes, requirements, scenes, objects, conversion: draft.conversion, ...patch })
+  const insertScene = (at: number) => {
+    const next = [...scenes]
+    next.splice(at, 0, { id: crypto.randomUUID(), heading: '', items: [] })
+    edit({ scenes: next })
+  }
+  const moveScene = (from: number, to: number) => {
+    const next = [...scenes]
+    next.splice(to, 0, ...next.splice(from, 1))
+    edit({ scenes: next })
+  }
   const update = (scene: ScriptDraft['scenes'][number]) =>
     edit({ scenes: draft.scenes.map(row => row.id === scene.id ? scene : row) })
   return <div>
@@ -151,6 +211,11 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
       })}>{t('新增剧本对象')}</Button>
       {draft.scenes.map((scene, index) => <section key={scene.id}>
         <h3>{t('第 {{count}} 场', { count: index + 1 })}</h3>
+        <Space wrap>
+          <Button disabled={disabled} onClick={() => insertScene(index)}>{t('在本场前插入')}</Button>
+          <Button disabled={disabled || !index} onClick={() => moveScene(index, index - 1)}>{t('上移本场')}</Button>
+          <Button disabled={disabled || index === scenes.length - 1} onClick={() => moveScene(index, index + 1)}>{t('下移本场')}</Button>
+        </Space>
         <label className="chapter-editor-field">{t('场头')}
           <Input id={`script-${scene.id}`} value={scene.heading} readOnly={disabled} onChange={event => update({ ...scene, heading: event.target.value })} />
         </label>
@@ -165,13 +230,11 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
           </div>
         </details>
         <ScriptParticipants chapter={chapter} objects={objects} scene={scene} update={update} disabled={disabled} reading={false} />
-        <SceneItems scene={scene} objects={objects} update={update} disabled={disabled} reading={false} />
+        <SceneItems scenes={scenes} reorder={next => edit({ scenes: next })} scene={scene} objects={objects} update={update} disabled={disabled} reading={false} />
         {!scene.items.some(item => item.text.trim()) &&
           <Button disabled={disabled} onClick={() => edit({ scenes: draft.scenes.filter(row => row.id !== scene.id) })}>{t('移除空场')}</Button>}
       </section>)}
-      <Button disabled={disabled} onClick={() => edit({
-        scenes: [...draft.scenes, { id: crypto.randomUUID(), heading: '', items: [] }],
-      })}>{t('插入空场')}</Button>
+      <Button disabled={disabled} onClick={() => insertScene(scenes.length)}>{t('插入空场')}</Button>
     </>}
   </div>
 }
