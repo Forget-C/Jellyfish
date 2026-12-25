@@ -1321,6 +1321,9 @@ async def set_control(body: dict = Body(...)):
         # 暂停应答前等待当前领取轮次结束，避免随后提交的任务被这轮取走。不等待已启动的执行任务。
         async with worker_tick:
             control['pause_worker'] = body['pause_worker']
+    if portrait_fixture and body.get('hold_first_poll'):
+        control['late_worker_done'] = False
+        control['hold_poll_start'] = len(control['media_calls'])
     if portrait_fixture and 'hold_execution' in body:
         if control.get('hold_execution') != body['hold_execution']:
             control['execution_checks'] = 0
@@ -1332,6 +1335,7 @@ async def set_control(body: dict = Body(...)):
         control['read_only'] = body.get('read_only', False)
         control['membership_invalid'] = body.get('membership_invalid', False)
         control['denied_actions'] = body.get('denied_actions', [])
+        control['unavailable_actions'] = body.get('unavailable_actions', [])
     if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
         control['denied_story_project'] = body['denied_story_project']
     if os.getenv('STORY_ACCESS_TEST') and 'denied_production_project' in body:
@@ -1593,7 +1597,7 @@ async def lifespan(_app):
                     remote = request.url.params['task_ids']
                     call = {'poll': remote}
                     control['media_calls'].append(call)
-                    if control.get('hold_first_poll') and not any(c.get('held') for c in control['media_calls']):
+                    if control.get('hold_first_poll') and not any(c.get('held') for c in control['media_calls'][control.get('hold_poll_start', 0):]):
                         # 只延迟旧执行者的一次 HTTP 响应，新执行者仍能按同一远端号查询。
                         call['held'] = True
                         while control['hold_first_poll']:
@@ -1928,7 +1932,7 @@ if __name__ == '__main__':
                 return principal
 
         from app.api.permissions import get_permission_policy
-        from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+        from app.core.permissions import PermissionUnavailable, ProjectAccess, ProjectPermissionPolicy
 
         class BrowserPolicy(ProjectPermissionPolicy):
             async def allows(self, principal, action, resource):
@@ -1938,6 +1942,9 @@ if __name__ == '__main__':
                     async with asyncio.timeout(60):
                         while resource.resource_id == control.get("hold_execution") and control["execution_checks"] > control["allow_checks"]:
                             await asyncio.sleep(.05)
+                if action in control.get("unavailable_actions", []):
+                    control['unavailable_checks'] = control.get('unavailable_checks', 0) + 1
+                    raise PermissionUnavailable
                 if action in control.get("denied_actions", []):
                     return False
                 return await super().allows(principal, action, resource)

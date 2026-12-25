@@ -94,6 +94,8 @@ try {
     assert.equal(response.status(), status, await response.text())
     return (await response.json()).data
   }
+  await send(controls, { subject: ['default', 'admin'], unavailable_actions: ['update'] })
+  await restore(503)
   await send(controls, { subject: ['default', 'admin'], denied_actions: ['update'] })
   await restore(403)
   await send(controls, { subject: ['default', 'admin'], denied_actions: ['execute'] })
@@ -167,6 +169,8 @@ try {
     assert.equal(response.status(), status, await response.text())
     return response.request().postDataJSON()
   }
+  await send(controls, { subject: ['default', 'admin'], unavailable_actions: ['update'] })
+  await confirm(503)
   await send(controls, { subject: ['default', 'admin'], denied_actions: ['update'] })
   await confirm(403)
   await send(controls, { subject: ['default', 'admin'] })

@@ -199,6 +199,30 @@ try {
   await update({ subject })
   assert.deepEqual((await update()).media_calls, media)
   assert.deepEqual((await read(tasks + '?project_id=' + project.id)).items.map(t => t.task_id).sort(), [queued, accepted].sort())
+  // 样本 Q。新 Worker 仍需原发起人的演员更新资格，旧 HTTP 返回时权限已恢复。
+  await update({ hold_first_poll: true })
+  const { id: revoked } = await submit(tab, true)
+  await until(async () => (await update()).media_calls.filter(c => c.held).length === 2)
+  const paused = await read(result(revoked))
+  assert.equal(paused.metadata.appearance_candidate.external_status, 'accepted')
+  const sent = (await update()).media_calls
+  assert.equal(sent.at(-1).poll, sent.at(-2).submit)
+  await update({ subject, unavailable_actions: ['execute'], restart_worker: 'takeover' })
+  await until(async () => (await update()).unavailable_checks >= 2)
+  assert.equal((await read(result(revoked))).status, 'running')
+  assert.deepEqual((await update()).media_calls, sent)
+  await update({ subject, denied_actions: ['update'] })
+  await until(async () => (await read(result(revoked))).status === 'failed')
+  const stopped = await read(result(revoked))
+  assert.equal(stopped.error_code, 'task_access_denied')
+  assert.deepEqual(stopped.outputs, [])
+  await update({ subject, hold_first_poll: false })
+  await until(async () => (await update()).late_worker_done)
+  const late = (await update()).media_calls
+  assert.deepEqual(late, [...sent.slice(0, -1), { ...sent.at(-1), returned: true }])
+  assert.deepEqual(await read(images), corrected)
+  assert.equal((await read(result(revoked))).error_code, 'task_access_denied')
+  record({ revoked, actor: actor.id, rejected: stopped.error_code, late: late.slice(-2) })
 } finally {
   await next.cleanup()
 }
