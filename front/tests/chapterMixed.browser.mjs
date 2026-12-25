@@ -61,6 +61,16 @@ try {
       if (raw === continuous) expected = expression
       else assert.deepEqual(expression, expected)
       for (const link of candidate.conversion.links) assert.equal(raw.slice(link.start, link.end), link.excerpt)
+      if (raw === divided) {
+        await page.getByRole('button', { name: /核对清单/ }).click()
+        const list = page.getByRole('region', { name: '剧本核对清单' })
+        await list.getByRole('button', { name: /^表达顺序/ }).click()
+        await list.getByText('风穿过第20道门。', { exact: true }).click()
+        await list.getByRole('button', { name: '定位剧本内容' }).click()
+        assert.ok(await page.evaluate(() => document.activeElement.textContent.includes('风穿过第20道门。')))
+        await button('返回核对位置').click()
+        assert.ok(await list.getByRole('button', { name: '定位剧本内容' }).evaluate(el => el === document.activeElement))
+      }
       console.log(title, id, candidate.conversion.task_id)
       await button('返回原文核对').click()
       continue
@@ -81,6 +91,14 @@ try {
     if (raw === broken) {
       assert.deepEqual(result.script_waits.map(w => w.excerpt), ['缺~列'])
       await page.getByText('缺~列', { exact: true }).waitFor()
+      await page.getByRole('button', { name: /核对清单/ }).click()
+      const list = page.getByRole('region', { name: '剧本核对清单' })
+      await list.getByRole('button', { name: /^原文覆盖/ }).click()
+      await list.getByRole('button', { name: /处理失败.*缺~列/ }).click({ timeout: 2500 })
+      await list.getByText('缺~列', { exact: true }).last().waitFor()
+      await list.getByRole('button', { name: '定位待处理项' }).click()
+      assert.ok(await page.evaluate(() => document.activeElement.textContent.includes('原稿格式待核对')))
+      await button('返回核对位置').click()
       const denied = await page.request.patch(studio + '/chapters/' + id, { data: {
         expected_basis_version: before.basis_version, structured_script: candidate,
       } })

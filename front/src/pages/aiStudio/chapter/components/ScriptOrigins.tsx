@@ -1,3 +1,4 @@
+import { ScriptChecklist, type ChecklistSource } from './ScriptChecklist'
 import type { AutomaticReading } from './ReferenceReader'
 import type { ScriptConversion } from '../../../../services/generated'
 import { Button, Space } from 'antd'
@@ -40,7 +41,7 @@ function FactOrigins({ conversion, target }: { conversion: ScriptConversion; tar
 }
 
 /** 两个方向使用同一组半开区间。重文按位置区分，手改后的字段保留旧出处。 */
-export function ScriptOrigins({ draft }: { draft: ScriptDraft }) {
+export function ScriptOrigins({ draft, ...source }: { draft: ScriptDraft } & ChecklistSource) {
   const t = useUiText()
   const [index, choose] = useState(0)
   const [reverse, show] = useState(false)
@@ -60,6 +61,7 @@ export function ScriptOrigins({ draft }: { draft: ScriptDraft }) {
       && values.get(link.target)?.fields.event === link.excerpt).length : 0
   const change = (next: number) => { choose(next); show(false) }
   return <section className="chapter-source-card chapter-script-origins" aria-label={t('逐处出处')}>
+    <ScriptChecklist draft={draft} {...source} />
     <strong>{t('原稿范围')} [{start},{end})</strong>
     {explanations.map((note, i) => <p key={i}>{t('有效解释')} · {note.text}</p>)}
     <Space wrap>

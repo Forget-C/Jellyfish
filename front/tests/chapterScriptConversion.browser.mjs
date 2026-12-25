@@ -65,6 +65,19 @@ try {
   console.log(id, candidate.conversion.task_id, candidate.conversion.links.length)
   const preview = page.getByRole('region', { name: '剧本候选' })
   await preview.getByText('还要 3.5 元。', { exact: true }).first().waitFor({ timeout: 3000 })
+  const review = preview.getByRole('button', { name: /核对清单/ })
+  await review.click({ timeout: 2500 })
+  const list = preview.getByRole('region', { name: '剧本核对清单' })
+  for (const group of ['场界及结构', '表达顺序', '原文覆盖', '引用与定位', '逐字差异', '人工变化', '语义待查']) {
+    await list.getByRole('button', { name: new RegExp('^' + group) }).waitFor()
+  }
+  await list.getByRole('button', { name: /^原文覆盖/ }).click()
+  await list.getByText('林渡转身。', { exact: true }).click()
+  await list.getByText('动作：林渡转身。', { exact: true }).waitFor()
+  await list.getByRole('button', { name: '定位剧本内容' }).click()
+  assert.equal(await page.evaluate(() => document.activeElement.textContent.includes('林渡转身。')), true)
+  await button('返回核对位置').click()
+  await review.click()
   await button('查看动作出处').click()
   await preview.getByText('原文 [14,19) · 林渡转身。', { exact: true }).waitFor()
   await button('从原处查看剧本').click()
@@ -92,6 +105,29 @@ try {
   assert.deepEqual(saved.structured_script.conversion, candidate.conversion)
   assert.deepEqual(saved.structured_script.scenes, candidate.scenes)
   assert.deepEqual(saved.understanding, before.understanding)
+  const writes = []
+  page.on('request', request => { if (request.method() === 'POST') writes.push(request.url()) })
+  await page.getByRole('button', { name: /核对清单/ }).click()
+  const savedList = page.getByRole('region', { name: '剧本核对清单' })
+  await savedList.getByRole('button', { name: /^场界及结构 · 1$/ }).waitFor({ timeout: 2500 })
+  for (const [index, place] of ['码头', '车间'].entries()) {
+    await page.locator('summary').filter({ hasText: index ? '对白详情' : '动作详情' }).click()
+    await field('局部地点').nth(index).fill(place)
+  }
+  await savedList.getByRole('button', { name: /^语义待查/ }).click()
+  await savedList.getByRole('button', { name: /同名出现在不同地点，请核对时空.*林渡.*码头.*车间/ }).waitFor()
+  await dialogue(page).fill('还要 35 元。')
+  await page.getByRole('group', { name: '第 1 项参与方式' }).getByRole('combobox').first().selectOption('')
+  await savedList.getByRole('button', { name: /^引用与定位/ }).click()
+  await savedList.getByText(/参与者引用缺失或不符/).first().waitFor({ timeout: 2500 })
+  await savedList.getByRole('button', { name: /^逐字差异 · 1$/ }).click()
+  await savedList.getByText('还要 35 元。', { exact: true }).click()
+  await savedList.getByText('林渡（低声）：还要 3.5 元。', { exact: true }).waitFor()
+  await savedList.getByRole('button', { name: '定位剧本内容' }).click()
+  assert.ok(await dialogue(page).evaluate(el => document.activeElement === el))
+  await button('返回核对位置').click()
+  assert.equal(await dialogue(page).inputValue(), '还要 35 元。')
+  assert.equal(writes.length, 0)
   const reader = await device()
   await reader.goto(url)
   await reader.getByRole('button', { name: /车间 · 编辑章节/ }).click()
@@ -101,6 +137,37 @@ try {
   await reader.getByText(/原文 .* · 还要 3.5 元。/).waitFor()
   await reader.getByText('原稿范围 [0,' + raw.length + ')', { exact: true }).waitFor()
   console.log('跨设备重读通过', saved.structured_script.origin)
+
+  const extra = raw + '\n旧城建在山上。\n页码一。\n动作：雨落。'
+  const partial = await send(studio + '/chapters', { id: 'source-scope', index: 3, project_id: 'canvas-project', title: '分段', raw_text: extra,
+    source_classifications: ['旧城建在山上。', '页码一。'].map((excerpt, i) => ({
+      id: 'context-' + i, start: extra.indexOf(excerpt), end: extra.indexOf(excerpt) + excerpt.length, excerpt,
+      category: i ? '文档信息' : '背景设定', exclude: i ? ['场次划分'] : [],
+    })) })
+  await page.goto(url)
+  await button(/分段 · 编辑章节/).click()
+  await button('剧本').click()
+  await button('生成剧本').click()
+  for (const label of ['授权补查全文身份', '授权补查指代']) {
+    await analyzeChapter(page, { id: partial.id, api, send }, label)
+  }
+  const savePartial = page.waitForResponse(r => r.url().endsWith('/chapters/' + partial.id) && r.request().method() === 'PATCH')
+  await button('保存').click()
+  assert.ok((await savePartial).ok())
+  await page.goto(url)
+  await button(/分段 · 编辑章节/).click()
+  if (!await source.isVisible()) await button('编辑原文').click()
+  await source.evaluate((el, end) => { el.focus(); el.setSelectionRange(0, end) }, raw.length)
+  await button('剧本').click()
+  await button('生成剧本').click()
+  await page.getByLabel('转换范围').selectOption('selection')
+  await analyzeChapter(page, { id: partial.id, api, send }, '按原稿生成候选')
+  await review.click()
+  await list.getByRole('button', { name: /^原文覆盖/ }).click()
+  for (const name of [/仅留故事层.*旧城建在山上/, /有意排除.*页码一/, /未开始.*雨落/]) {
+    await list.getByRole('button', { name }).click()
+  }
+  console.log('部分范围通过', partial.id)
 } finally {
   await cleanup()
 }

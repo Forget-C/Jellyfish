@@ -108,7 +108,8 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
   return <div>
     <strong>{editing ? t('仅本机草稿') : t('当前正式剧本')}</strong> · <span>{draft.conversion ? t('原稿转换') : t('人工创作')}</span>
     {editing && draft.conversion && <p>{t('保存即采用本机剧本及所列正式原文、解释与身份依据。')}</p>}
-    <ScriptOrigins draft={draft} />
+    <ScriptOrigins draft={draft} focus={focus} raw={adopted?.source_text ?? chapter?.raw_text ?? ''}
+      classifications={chapter?.source_classifications} />
     {adopted && <details open>
       <summary>{t('正式剧本采用的原文或设定')}</summary>
       <p style={{ whiteSpace: 'pre-wrap', maxHeight: '8em', overflow: 'auto' }}>{adopted.source_text}</p>
@@ -148,7 +149,7 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
       {draft.scenes.map((scene, index) => <section key={scene.id}>
         <h3>{t('第 {{count}} 场', { count: index + 1 })}</h3>
         <label className="chapter-editor-field">{t('场头')}
-          <Input value={scene.heading} readOnly={disabled} onChange={event => update({ ...scene, heading: event.target.value })} />
+          <Input id={`script-${scene.id}`} value={scene.heading} readOnly={disabled} onChange={event => update({ ...scene, heading: event.target.value })} />
         </label>
         <details>
           <summary>{t('场头与本场要求')}</summary>

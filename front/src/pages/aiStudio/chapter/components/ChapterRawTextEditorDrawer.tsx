@@ -2871,8 +2871,8 @@ function ChapterEditor({
               {scriptRepairs.map(({ original, corrected, excerpt }) => <p key={corrected}>
                 {uiText('地点起点已按本句唯一原文修正')} · {excerpt} · {original} → {corrected}
               </p>)}
-              {scriptWaits.map(({ reference, structural, excerpt, start, end, boundary_question, segment }) => boundary_question ?
-                <article key={start}>
+              {scriptWaits.map(({ reference, structural, excerpt, start, end, boundary_question, segment }, index) => boundary_question ?
+                <article tabIndex={-1} id={`wait-${index}`} key={start}>
                   <strong>{uiText('场界与后续叙事层次待核对')} [{start},{end})</strong>
                   <p>{boundary_question}</p>
                   <blockquote style={{ whiteSpace: 'pre-wrap', maxHeight: '15vh', overflowY: 'auto' }}>{excerpt}</blockquote>
@@ -2885,20 +2885,20 @@ function ChapterEditor({
                     <Button onClick={() => resumeBoundary(start, 'split')}>{uiText('另起一场并续做')}</Button>
                   </fieldset>}
                 </article> : !reference ?
-                <article key={start}>
+                <article tabIndex={-1} id={`wait-${index}`} key={start}>
                   <strong>{uiText('原稿格式待核对')} [{start},{end})</strong>
                   <blockquote>{excerpt}</blockquote>
                 </article> :
-                <article key={start + '-' + reference.start + '-' + reference.end}>
+                <article tabIndex={-1} id={`wait-${index}`} key={start + '-' + reference.start + '-' + reference.end}>
                   <strong>{structural ? uiText('场界与后续叙事层次待核对') : uiText('参与者未定，暂停此项')} [{start},{end})</strong>
                   <blockquote style={{ whiteSpace: 'pre-wrap', maxHeight: '15vh', overflowY: 'auto' }}>{excerpt}</blockquote>
                   <p>{uiText(reference.certainty ?? '待核对')} · {reference.reason}</p>
                   <ReferenceReader raw={rawText} identities={identities} reading={base?.understanding} focus={reference} />
                 </article>)}
-              {scriptCandidate?.scenes.map((scene, index) => <article key={scene.id}>
+              {scriptCandidate?.scenes.map((scene, index) => <article key={scene.id} id={`candidate-${scene.id}`} tabIndex={-1}>
                 <h3>{uiText('第 {{count}} 场', { count: index + 1 })}
                   {scene.source_number && ' · ' + scene.source_number}{scene.heading && ' · ' + scene.heading}</h3>
-                {scene.items.map(item => <p key={item.id}>
+                {scene.items.map(item => <p key={item.id} id={`candidate-${item.id}`} tabIndex={-1}>
                   <small>{uiText(scriptKinds[item.kind])} · </small>
                   <strong>{item.attributes?.speaker}{item.attributes?.performance}</strong>
                   <span>{item.text}</span>
@@ -2906,7 +2906,8 @@ function ChapterEditor({
                     .map(person => <small key={person.id}> · {person.name}</small>)}
                 </p>)}
               </article>)}
-              {scriptCandidate && <ScriptOrigins draft={scriptCandidate} />}
+              {scriptCandidate && <ScriptOrigins draft={scriptCandidate} raw={rawText} waits={scriptWaits}
+                classifications={classifications} locateSource={selectInRaw} />}
               <Space wrap>
                 {scriptCandidate && <Button type="primary" disabled={actionsLoading || analysisBusy || !!conflict || hasUnsavedChanges ||
                   !ownership.editable || !!base?.structured_script || scriptCandidate.conversion?.basis_version !== base?.basis_version}
