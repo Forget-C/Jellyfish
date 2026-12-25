@@ -101,7 +101,8 @@ export function ResourceImageSourceDrawer({ kind, projectId, onClose, onCreated,
             const index = rows.findIndex(row => row.id === file.uid), row = rows[index]
             if (!row) return node
             return <div className="resource-upload-item">{node}<div className="resource-upload-item-controls">
-              {actor && row.fileId && <span>{uiText('文件已归档，待确认加入演员档案')}</span>}
+              {actor && row.error && <Tag color="error">{uiText('上传失败')}</Tag>}
+              {actor && row.fileId && <span>{uiText(accepted.current ? '已加入演员档案' : '文件已归档，待确认加入演员档案')}</span>}
               {row === selected && <Tag>{uiText("主图")}</Tag>}
               {actor && row !== selected && <Button size="small" disabled={busy || accepted.current} onClick={() => setPrimary(row.id)}>{uiText("设为主图")}</Button>}
               {!actor && projectUpload && index > 0 && <Button size="small" disabled={busy || accepted.current} onClick={() => setRows(current => [row, ...current.filter(item => item.id !== row.id)])}>{uiText("设为主图")}</Button>}
