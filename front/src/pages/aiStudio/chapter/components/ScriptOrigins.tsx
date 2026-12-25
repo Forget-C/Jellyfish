@@ -1,3 +1,5 @@
+import type { AutomaticReading } from './ReferenceReader'
+import type { ScriptConversion } from '../../../../services/generated'
 import { Button, Space } from 'antd'
 import { useState } from 'react'
 import type { ScriptDraft } from '../../../../services/generated'
@@ -7,6 +9,34 @@ import { contextFields, scriptKinds } from './scriptItems'
 const fieldNames: Record<string, string> = {
   ...contextFields, source: '声源', carrier: '文字载体', category: '说明类别',
   ...scriptKinds, heading: '场头', scene_number: '原稿场号', speaker: '说话人', performance: '原稿表演提示',
+}
+
+/** 只读转换时的依据，不从最新故事资料反推已保存的剧本。 */
+function FactOrigins({ conversion, target }: { conversion: ScriptConversion; target: string }) {
+  const t = useUiText()
+  const names = new Map<string, string>()
+  for (const ref of conversion.references) {
+    if (ref.targets?.length === 1 && !names.has(ref.targets[0])) names.set(ref.targets[0], ref.excerpt)
+  }
+  const includes = (row: { targets: string[] }) => row.targets.includes(target)
+  return <>
+    {conversion.events?.filter(includes).map(({ fact, targets }, i) => {
+      const event = fact as NonNullable<AutomaticReading['events']>[number]
+      const { transfer, participants } = event
+      const name = (id: string) => participants.find(p => p.identity_id === id)?.name ?? names.get(id)
+      return <p key={i}>{t('剧情事实')} [{event.start},{event.end}) · {event.action} · {event.excerpt}
+        <br />{participants.map(p => p.name + ' · ' + p.role).join(' / ')}
+        {transfer && <><br />{name(transfer.item)} · {name(transfer.ended)}{t('结束持有')} · {name(transfer.started)}{t('开始持有')}</>}
+        {event.cognition && <> · {event.cognition.stance} · {event.cognition.excerpt}</>}
+        {event.reception && <> · {event.reception.basis.excerpt} · {event.reception.excerpt}</>}
+        {targets.length > 1 && <><br />{t('同一事件 · {{count}} 次呈现', { count: targets.length })}</>}
+      </p>
+    })}
+    {conversion.relations?.filter(includes).map(({ fact }, i) =>
+      <p key={i}>[{fact.start},{fact.end}) · {names.get(fact.source)} · {fact.forward} · {names.get(fact.target)} · {fact.excerpt}</p>)}
+    {conversion.fact_waits?.filter(includes).map(({ fact }, i) =>
+      <p key={i}>{t('待核对')} · {fact.need} · {fact.excerpt} · {fact.reason}</p>)}
+  </>
 }
 
 /** 两个方向使用同一组半开区间。重文按位置区分，手改后的字段保留旧出处。 */
@@ -43,6 +73,7 @@ export function ScriptOrigins({ draft }: { draft: ScriptDraft }) {
     </Space>
     {selected && <>
       <p>{t('原文')} [{selected.start},{selected.end}) · {selected.excerpt}</p>
+      <FactOrigins conversion={conversion} target={selected.target} />
       <label>{t('原文位置')}
         <select value={index} onChange={event => change(Number(event.target.value))}>
           {links.map((link, i) => <option key={i} value={i}>[{link.start},{link.end}) · {link.excerpt}</option>)}

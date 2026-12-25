@@ -103,6 +103,13 @@ class ScriptLink(BaseModel):
     excerpt: str
 
 
+class ScriptFact(BaseModel):
+    """一次事实可在多项呈现，保留本次采用的上游判断和出处。"""
+    model_config = ConfigDict(extra='forbid')
+    targets: list[str] = Field(min_length=1)
+    fact: dict
+
+
 class ScriptConversion(BaseModel):
     """候选首次生成时的范围、解释和原始映射，采用前对照任务回执。"""
     model_config = ConfigDict(extra='forbid')
@@ -113,6 +120,9 @@ class ScriptConversion(BaseModel):
     explanations: list[dict]
     references: list[dict]
     links: list[ScriptLink]
+    events: Annotated[list[ScriptFact], Field(default_factory=list)]
+    relations: Annotated[list[ScriptFact], Field(default_factory=list)]
+    fact_waits: Annotated[list[ScriptFact], Field(default_factory=list)]
 
 
 class ScriptDraft(BaseModel):

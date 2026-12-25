@@ -749,6 +749,7 @@ export type { SceneUpdate } from './models/SceneUpdate';
 export type { ScriptBoundaryDecision } from './models/ScriptBoundaryDecision';
 export type { ScriptConversion } from './models/ScriptConversion';
 export type { ScriptDraft } from './models/ScriptDraft';
+export type { ScriptFact } from './models/ScriptFact';
 export type { ScriptItem } from './models/ScriptItem';
 export type { ScriptLink } from './models/ScriptLink';
 export type { ScriptObject } from './models/ScriptObject';

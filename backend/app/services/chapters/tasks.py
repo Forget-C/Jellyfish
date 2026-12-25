@@ -348,6 +348,8 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
         if body.boundary:
             inputs.script_resume = await _boundary_source(db, chapter, inputs, body.boundary)
         inputs.prior = previous_references(state)
+        for key in ('events', 'relations', 'fact_waits'):
+            inputs.prior[key] = state.get(key, [])
     if inputs.facts_only or inputs.outline_only:
         require_fact_sources(inputs, body.fact_target, chapter.project_id, clue_project)
     first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')

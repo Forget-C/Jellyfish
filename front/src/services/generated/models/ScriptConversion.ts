@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ScriptFact } from './ScriptFact';
 import type { ScriptLink } from './ScriptLink';
 /**
  * 候选首次生成时的范围、解释和原始映射，采用前对照任务回执。
@@ -14,4 +15,7 @@ export type ScriptConversion = {
     explanations: Array<Record<string, any>>;
     references: Array<Record<string, any>>;
     links: Array<ScriptLink>;
+    events?: Array<ScriptFact>;
+    relations?: Array<ScriptFact>;
+    fact_waits?: Array<ScriptFact>;
 };

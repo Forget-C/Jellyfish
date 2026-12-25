@@ -205,8 +205,10 @@ def _candidate(inputs, rows, refs, start, end):
                           start=left, end=right, excerpt=text[left:right]))
     notes = [note for note in inputs.explanations if note.get('start') is None
              or note['start'] < end and note['end'] > start]
+    from app.services.structured_script.facts import script_facts
+    facts = script_facts(inputs, rows, targets, scenes)
     return ScriptDraft(scenes=scenes, conversion=dict(task_id='', basis_version=inputs.script_basis,
-                       start=start, end=end, explanations=notes, references=refs, links=links)).model_dump()
+                       start=start, end=end, explanations=notes, references=refs, links=links, **facts)).model_dump()
 
 
 def _pending_boundaries(inputs, rows, refs):
@@ -253,4 +255,13 @@ def _resume(candidate, waits, repairs, decision):
     for key in ('links', 'references'):
         candidate['conversion'][key].extend(segment['conversion'][key])
         candidate['conversion'][key].sort(key=lambda row: row['start'])
+    for key in ('events', 'relations', 'fact_waits'):
+        saved = candidate['conversion'].setdefault(key, [])
+        for source in segment['conversion'].get(key, []):
+            prior = next((row for row in saved if row['fact'] == source['fact']), None)
+            if prior:
+                prior['targets'].extend(source['targets'])
+            else:
+                saved.append(source)
+        saved.sort(key=lambda row: row['fact']['start'])
     return ScriptDraft.model_validate(candidate).model_dump(), waits, repairs
