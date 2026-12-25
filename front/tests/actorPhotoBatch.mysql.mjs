@@ -31,6 +31,8 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   const tasks = api + '/api/v1/film/tasks'
   const before = await send(tasks)
+  const identities = studio + '/projects/' + project.id + '/story-identities'
+  const originalIdentities = await send(identities)
   const originals = new Map()
   async function add(color, label, actor = local) {
     await reopen(actor)
@@ -134,6 +136,19 @@ try {
   await reopen(library)
   assert.deepEqual(await rows(library), [])
   await reopen(local)
+  const age = page.getByRole('textbox', { name: '外观年龄' })
+  await age.fill('二十岁')
+  await button('查看多角度图片').click()
+  await button('批量操作').click()
+  await pick(front)
+  await reopen(local)
+  await button('恢复本机草稿').click({ timeout: 6000 })
+  await page.locator('input[value="二十岁"]').waitFor({ timeout: 6000 })
+  assert.equal(await age.inputValue(), '二十岁')
+  await button('查看多角度图片').click()
+  await button('批量操作').click()
+  assert.equal(await page.getByRole('checkbox', { checked: true }).count(), 0)
+  assert.deepEqual(await send(identities), originalIdentities)
   assert.deepEqual(await rows(local), current.filter(item => item.id !== b.id))
   assert.deepEqual((await send(studio + '/entities/character/' + role.id)).references, role.references)
   for (const photo of [front, alternative, a, b, last]) {
