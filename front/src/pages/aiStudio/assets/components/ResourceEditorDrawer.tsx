@@ -390,6 +390,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setAnalysisOpen(false)
     setReferenceNames({}); setBaseline(''); setName(''); setDescription(''); setFacts({}); setReferences([]);
     setSavedActions([])
+    setUpdatingCopy(undefined)
     setResource(undefined); savedResource.current = undefined; setImages([]); setCandidates([]); setEditingImage(undefined); setTasks({}); setGeneration({}); setEditingGeneration({}); setEditingAngles(['FRONT']); setShowPreview(false); setSelectedAngles(['FRONT']); setPage(initialPage); setError(''); setCloseRequested(false)
     const initialVisual = seed?.visual_style ?? defaultVisualStyle as '现实' | '动漫'
     const initial = { name: seed?.name ?? '', description: seed?.description ?? '', visualStyle: initialVisual as '现实' | '动漫' | null,
@@ -1186,7 +1187,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     id={drawerId} open drawer={isDrawer} inline={inline} renderToolbar={renderToolbar}
     title={updatingCopy.reverse ? uiText('资料更新 · 资产库到项目') : uiText('资料更新 · 项目到资产库')} backLabel={uiText('返回编辑')} actions={null}
     onClose={() => { if (!busy) setUpdatingCopy(undefined) }}>
-    <ActorLibraryReview key={resource.id} projectActorId={resource.id} {...updatingCopy}
+    <ActorLibraryReview key={resource.id + updatingCopy.libraryId + updatingCopy.reverse} projectActorId={resource.id} {...updatingCopy}
       onProjectUpdated={latest => { reconcile(latest, pending()) }}
       busy={busy} setBusy={setBusy} />
   </ResourceEditorFrame>

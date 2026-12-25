@@ -66,6 +66,9 @@ export function ActorLibraryReview({ projectActorId, libraryId, reverse, onProje
   if (done) return <Alert type="success" message={feedback || t('正在重读目标演员')} />
   return <div className="resource-editor-fields">
     <p>{afterLabel} → {beforeLabel}</p>
+    <p>{project.library_copy_id === libraryId
+      ? t('此库演员由项目演员入库。本次只更新箭头指向的演员。')
+      : t('项目演员由此库演员导入。本次只更新箭头指向的演员。')}</p>
     <p>{t('仅核对已保存的五官特征，名称及其他资料保持不变。')}</p>
     {before === after || !after.trim() ? <>
       <TextComparison {...{ title, beforeLabel, afterLabel }} state={{ before, after }} />

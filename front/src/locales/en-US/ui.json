@@ -10,6 +10,8 @@
   "另建库演员": "Create a separate library actor",
   "确认另建库演员": "Confirm separate library actor",
   "另建后独立维护，不会修改原库演员。如需修正原档，请返回并查看导入来源。": "The new actor is independent. The original library actor will stay unchanged. To correct the original, go back and view the import source.",
+  "项目演员由此库演员导入。本次只更新箭头指向的演员。": "The project actor was imported from this library actor. Only the actor the arrow points to will change.",
+  "此库演员由项目演员入库。本次只更新箭头指向的演员。": "This library actor was published from the project actor. Only the actor the arrow points to will change.",
   "更新导入来源": "Update import source",
   "从导入来源更新项目": "Update project from import source",
   "从入库副本更新项目": "Update project from library copy",
