@@ -93,3 +93,15 @@ class StoryChapterSource(Base):
     owner: Mapped[str] = mapped_column(String(255))
     start: Mapped[int]
     end: Mapped[int]
+
+
+class ChapterUpdateReceipt(Base):
+    """保留一次可选项目更新各组的原始结果，读取时另核对当前章史。"""
+    __tablename__ = "chapter_update_receipts"
+
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    chapter_id: Mapped[str] = mapped_column(String(64))
+    initiator_user_id: Mapped[str] = mapped_column(String(64))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    result: Mapped[dict] = mapped_column(JSON)

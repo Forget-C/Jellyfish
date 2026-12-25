@@ -38,6 +38,7 @@ import type { ApiResponse_Union_CanvasSaved__NoneType__ } from '../models/ApiRes
 import type { ApiResponse_Union_ChapterRead__NoneType__ } from '../models/ApiResponse_Union_ChapterRead__NoneType__';
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 import type { ApiResponse_Union_str__NoneType__ } from '../models/ApiResponse_Union_str__NoneType__';
+import type { ApiResponse_UpdateReceipt_ } from '../models/ApiResponse_UpdateReceipt_';
 import type { BatchRequest } from '../models/BatchRequest';
 import type { BatchVideoModel } from '../models/BatchVideoModel';
 import type { CandidateRevision } from '../models/CandidateRevision';
@@ -59,6 +60,7 @@ import type { GenerationRequest } from '../models/GenerationRequest';
 import type { IdentityGroup } from '../models/IdentityGroup';
 import type { ObjectBatch } from '../models/ObjectBatch';
 import type { OrganizationRequest } from '../models/OrganizationRequest';
+import type { ProjectUpdates } from '../models/ProjectUpdates';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
 import type { SourceAnalysisRequest } from '../models/SourceAnalysisRequest';
 import type { StopGeneration } from '../models/StopGeneration';
@@ -404,6 +406,67 @@ export class StudioChaptersService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Publish Chapter Updates
+     * 按请求识别原提交，分别确认独立项与依赖组。
+     * @returns ApiResponse_UpdateReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static publishChapterUpdates({
+        chapterId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        projectId: string,
+        requestBody: ProjectUpdates,
+    }): CancelablePromise<ApiResponse_UpdateReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/project-updates',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter Update Receipt
+     * 核实原提交及当前章史，不再次执行更新。
+     * @returns ApiResponse_UpdateReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterUpdateReceipt({
+        chapterId,
+        requestId,
+        projectId,
+    }: {
+        chapterId: string,
+        requestId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_UpdateReceipt_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/project-updates/{request_id}',
+            path: {
+                'chapter_id': chapterId,
+                'request_id': requestId,
+            },
+            query: {
+                'project_id': projectId,
+            },
             errors: {
                 422: `Validation Error`,
             },

@@ -4,6 +4,7 @@ import { TextComparison } from '../../../../components/TextComparison'
 import { StudioChaptersService, type ChapterRead, type ProjectDifference, type SourceIdentity } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
+import { publishUpdates } from './chapterProjectUpdates'
 import type { IdentityReading } from './IdentityReading'
 
 export type DraftChoice = {
@@ -41,11 +42,13 @@ export function ChapterSuggestionDraft({ chapterId, raw, identities, automatic, 
   const [failed, setFailed] = useState(false)
   const [preview, setPreview] = useState(false)
   const [reason, setReason] = useState('')
+  const [outcomes, setOutcomes] = useState<string[]>([])
   const [result, setResult] = useState<'done' | 'review' | 'unsaved'>()
   const open = async () => {
     setLoading(true)
     setFailed(false)
     setResult(undefined)
+    setOutcomes([])
     setReason('')
     try {
       setFormal(chapterId ? (await StudioChaptersService.chapterProjectDifferences({ chapterId })).data ?? [] : [])
@@ -92,17 +95,24 @@ export function ChapterSuggestionDraft({ chapterId, raw, identities, automatic, 
       if (!chapter) { setResult('unsaved'); return }
       // 保存与可选更新分别生效。章节版本及预览时核对的建议在项目锁内一并重验。
       const applied = new Set<string>()
-      for (const item of updates) {
+      const requestId = crypto.randomUUID()
+      try {
+        const receipt = await publishUpdates(chapter.id, chapter.project_id, {
+          request_id: requestId,
+          groups: updates.map(item => ({
+            token: item.token!, expected_basis_version: chapter.basis_version, action: '采用称谓' as const, reason,
+          })),
+        })
         if (!canWrite()) return
-        try {
-          await StudioChaptersService.decideSuggestion({
-            projectId: chapter.project_id, chapterId: chapter.id,
-            requestBody: { token: item.token!, expected_basis_version: chapter.basis_version, action: '采用称谓', reason },
-          })
-          applied.add(item.token!)
-        } catch { break }
+        setOutcomes(receipt.results.map((row, index) => {
+          const item = updates[index]
+          if (row.applied) applied.add(item.token!)
+          return item.value + ' · ' + (row.applied ? t('已生效') : t('未生效') + ' · ' + t(row.reason ?? ''))
+        }))
+      } catch {
+        if (!canWrite()) return
+        setOutcomes([t('请先核实原请求') + ' · ' + requestId])
       }
-      if (!canWrite()) return
       change(choices.filter(choice => !selected.some(row => key(row) === key(choice) && applied.has(row.current!.token!))))
       setResult(applied.size === updates.length ? 'done' : 'review')
     } finally { setLoading(false) }
@@ -110,6 +120,7 @@ export function ChapterSuggestionDraft({ chapterId, raw, identities, automatic, 
   return <>
     {result === 'done' && <Alert type="success" message={t('章节已保存，项目已更新')} />}
     {result === 'review' && <Alert type="warning" message={t('章节已保存，部分项目更新需重新核对')} />}
+    {outcomes.map((line, index) => <p key={index}>{line}</p>)}
     {result === 'unsaved' && <Alert type="warning" message={t('未确认章节保存，未提交项目更新')} />}
     <Button disabled={disabled} loading={loading} onClick={() => void open()}>{t('试算项目建议')}</Button>
     {failed && <Alert type="warning" message={t('重试核对项目资料')} />}
