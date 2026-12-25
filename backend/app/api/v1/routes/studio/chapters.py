@@ -147,6 +147,18 @@ async def chapter_save_receipt(chapter_id: str, request_id: str,
     return success_response(result)
 
 
+@router.get("/{chapter_id}/outline-changes", operation_id="chapter_outline_changes")
+async def chapter_outline_changes(
+    chapter_id: str, project_id: str,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[dict]:
+    """从项目大纲追查最新正式保存的事件与变化依据。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    if chapter.project_id != project_id or not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await fact_use.outline_changes(db, chapter))
+
+
 @router.get("/saved-source", operation_id="saved_chapter_source")
 async def saved_chapter_source(
     project_id: str, chapter_index: int = Query(ge=1), event: int = Query(ge=1),

@@ -9,6 +9,7 @@ from app.models.studio_projects import Chapter, ChapterHistory
 from app.services.studio.project_access import allows_chapter
 from app.services.chapters.identity_clues import current_clues
 from app.services.chapters.legacy_facts import recover_facts
+from app.services.chapters.revision import check_outline
 from app.services.chapters.independent_relations import date_in_quote
 
 
@@ -175,6 +176,35 @@ async def _saved(db, chapter, lock=False):
         return None, {}
     state = await _current_state(db, chapter, record.content.get('understanding'), record.content['raw_text'])
     return record.id, state
+
+
+async def outline_changes(db, chapter):
+    """逐项核对正式大纲所引的原判断。失效位置留空，概述和待采用建议均不作为依据。"""
+    revision, state = await _saved(db, chapter)
+    outline = (state or {}).get('outline')
+    if not outline:
+        return None
+
+    identities = [*state.get('identities', []), *(state.get('identity_reading') or {}).get('identities', [])]
+    names = {person['id']: person['name'] for person in identities if not person.get('needs_review')}
+
+    def source(key, row):
+        checked = check_outline(dict(state, outline={key: [row]}))
+        if checked.get('needs_review'):
+            return None
+        if key == 'relations':
+            if row['source'] not in names or row['target'] not in names:
+                return None
+            return dict(row, source_name=names[row['source']], target_name=names[row['target']])
+        return row
+
+    def section(row):
+        return {key: [source(key, item) for item in row.get(key, [])]
+                for key in ('events', 'relations')}
+
+    items = [dict(section(item), kind=item['kind'], text=None if item.get('needs_review') else item['text'])
+             for item in outline.get('items', [])]
+    return dict(section(outline), revision=revision, items=items)
 
 
 async def read_use(db, chapter, use, index, purpose, person):
