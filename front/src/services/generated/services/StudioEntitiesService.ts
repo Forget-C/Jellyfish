@@ -491,6 +491,7 @@ export class StudioEntitiesService {
     }
     /**
      * 统一更新实体图片
+     * 仅演员档案照可单独校正 view_angle 为 FRONT、LEFT、TOP 或 BACK。同时提交 expected 对象，含原 file_id、原 view_angle、原视角默认成员 ID source_default 和目标视角默认成员 ID target_default，缺默认用 null。原件或选择变化返回 409。
      * @returns ApiResponse_dict_str__Any__ Successful Response
      * @throws ApiError
      */

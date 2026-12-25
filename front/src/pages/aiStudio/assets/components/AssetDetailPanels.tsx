@@ -1,7 +1,7 @@
 import { useUiText } from '../../../../uiText'
 import { useSearchParams } from 'react-router-dom'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Button, Image, Input, Modal, Tag, Tooltip, Tabs } from 'antd'
+import { Button, Dropdown, Image, Input, Modal, Tag, Tooltip, Tabs } from 'antd'
 import { AppstoreOutlined, CheckCircleOutlined, EditOutlined, EyeOutlined, PictureOutlined, StarOutlined } from '@ant-design/icons'
 import { ASSET_FIELDS, type AssetFacts, type StructuredAssetType } from './AssetFactsFields'
 import { ResourceImage } from './ResourceImage'
@@ -41,13 +41,14 @@ export function AssetFields({ type, name, onName, facts, onFacts, description, o
 }
 
 /** 默认主图、手动预览与主图身份分离；全部图片操作集中在多视角集合中。 */
-export function AssetPictures({ actorName, portraitUpload, onProfile, onLooks, type, assetId, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
+export function AssetPictures({ actorName, portraitUpload, onProfile, onLooks, type, assetId, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onCorrectAngle, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
   actorName?: string
   portraitUpload?: ReactNode
   onProfile: () => void
   onLooks: () => void; type: StructuredAssetType | 'character'; assetId: string; images: Picture[]; disabled: boolean; primaryDisabled: boolean
   emptyMessage?: string
   savingViewDefault?: number
+  onCorrectAngle: (image: Picture, angle: string) => Promise<boolean>
   onViewDefault: (image: Picture) => Promise<void>
   onPrimary: (image: Picture) => Promise<boolean>; onEdit: (image: Picture) => void
   candidates: (angle: string) => ReactNode; feedback: ReactNode; status: (angle: string) => ReactNode; onGenerate: () => void
@@ -82,6 +83,12 @@ export function AssetPictures({ actorName, portraitUpload, onProfile, onLooks, t
       {!image.is_primary && <Tooltip title={uiText("设为主图")}><Button type="text" size="small" aria-label={uiText("设为主图{{label}}图片 {{value2}}", { label, value2: index + 1 })} icon={<StarOutlined />} disabled={primaryDisabled} onClick={async () => { if (await onPrimary(image)) setSelectedId(image.id) }} /></Tooltip>}
       {image.view_angle !== 'UNKNOWN' && <Tooltip title={uiText("局部修改")}><Button type="text" size="small" aria-label={uiText("局部修改{{label}}图片 {{value2}}", { label, value2: index + 1 })} icon={<EditOutlined />} disabled={disabled} onClick={() => { setGallery(undefined); onEdit(image) }} /></Tooltip>}
     </div>
+    {type === 'actor' && <Dropdown disabled={primaryDisabled} trigger={['click']} menu={{
+      items: views.filter(([value]) => value !== image.view_angle).map(([key, text]) => ({ key, label: uiText(text) })),
+      onClick: async ({ key }) => { if (await onCorrectAngle(image, key)) setGallery(key) },
+    }}>
+      <Button block size="small" aria-label={uiText("校正视角 {{id}}", { id: image.id })}>{uiText("校正视角")}</Button>
+    </Dropdown>}
   </div>
   const other = [...new Set(images.map(image => image.view_angle ?? 'FRONT'))].filter(angle => !views.some(([value]) => value === angle))
   const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: ({ UNKNOWN: '角度未定', RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[value] ?? value }))]
