@@ -53,15 +53,15 @@ async def removal_scope(db, kind, obj):
     scope = [kind, obj.id, obj.project_id, obj.name, obj.created_at, obj.updated_at,
              obj.references, actor_id, actor.name if actor else None, images]
     blockers = await _blockers(db, kind, obj)
-    count = len(images)
-    if kind == "actor":
-        files = [file_id for _, file_id, _ in images if file_id]
-        count = len(files)
-        if await active_photo_files(db, files):
-            blockers.append("原件仍被在途任务使用，请等待任务结束")
-        scope.extend([roles, blockers])
+    files = [file_id for _, file_id, _ in images if file_id]
+    count = len(files)
+    if kind == "character":
+        files.extend(ref["file_id"] for ref in obj.references or [])
+    if await active_photo_files(db, files):
+        blockers.append("原件仍被在途任务使用，请等待任务结束")
+    scope.extend([roles, [look.model_dump() for look in looks], blockers])
     review = sha256(json.dumps(scope, default=str, sort_keys=True).encode()).hexdigest()
-    return CastRemoval(roles=roles, looks=looks, image_count=count, name=obj.name,
+    return CastRemoval(references=obj.references or [], roles=roles, looks=looks, image_count=count, name=obj.name,
                        default_actor=actor.name if actor else None, review=review,
                        blockers=blockers)
 

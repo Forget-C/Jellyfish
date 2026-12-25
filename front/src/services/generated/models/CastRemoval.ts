@@ -2,11 +2,13 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AssetPromptReference } from './AssetPromptReference';
 import type { RemovalLook } from './RemovalLook';
 /**
  * 删除项影响按实际归属列出。
  */
 export type CastRemoval = {
+    references: Array<AssetPromptReference>;
     roles: Array<string>;
     looks: Array<RemovalLook>;
     name: string;
