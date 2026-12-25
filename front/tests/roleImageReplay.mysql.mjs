@@ -1,6 +1,7 @@
 // 将 6c772c412 导出至 PORTRAIT_OLD_TREE，沿用票 37 的同库重启夹具。旧树只在切换前启动。
 import assert from 'node:assert/strict'
 import { storyboardRequests } from './browser-runtime.mjs'
+import { migratePortraitFixture } from './portraitCutover.mjs'
 import { storyRuntime } from './story-runtime.mjs'
 
 process.env.S05A_NO_GENERATION = '1'
@@ -47,6 +48,7 @@ try {
   assert.deepEqual(original[3], buffer)
 } finally { await first.cleanup() }
 
+migratePortraitFixture()
 const next = await start('resume')
 try {
   const replay = await submit(next)

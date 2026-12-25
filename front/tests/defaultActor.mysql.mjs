@@ -84,9 +84,11 @@ try {
   }
   const save = async expected => {
     await page.getByText('请选择有效的本项目演员', { exact: true }).waitFor({ state: 'hidden', timeout: 3000 })
-    const response = page.waitForResponse(r => r.url().endsWith('/default-actor') && r.request().method() === 'PUT')
-    await button('保存选角').click({ timeout: 4000 })
-    assert.ok((await response).ok())
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/default-actor') && r.request().method() === 'PUT'),
+      button('保存选角').click(),
+    ])
+    assert.ok(response.ok(), await response.text())
     const saved = await send(role(first))
     assert.equal(saved.default_actor_id, expected)
     assert.equal(saved.description, '二十二岁')
@@ -154,14 +156,12 @@ try {
     await button('默认演员 · 未选角').waitFor()
   }
   await openThird()
-  await button('生成图片').click()
-  await button('添加参考图片').click()
-  await page.getByRole('menuitem', { name: '选择参考主体' }).click()
+  await button('选择参考主体').click()
   await button('选择参考资源 江涛').click()
+  await page.getByRole('button', { name: '正面 #' + photo.id }).click()
   await button('查看已选').click()
-  await button('应用参考').click()
-  await page.locator('.asset-reference-item img[src*="' + photo.file_id + '"]').waitFor()
-  await button('取消').click()
+  await page.locator('.reference-picture-grid img[src*="' + photo.file_id + '"]').waitFor()
+  await button('返回表单').click()
   await checkUncast()
   assert.deepEqual((await send(original)).usages, uses)
   await openThird()

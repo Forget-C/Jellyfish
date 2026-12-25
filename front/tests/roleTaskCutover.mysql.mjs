@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { storyboardRequests } from './browser-runtime.mjs'
 import { assignActor } from './lookConfirmations.mjs'
+import { migratePortraitFixture } from './portraitCutover.mjs'
 import { storyRuntime } from './story-runtime.mjs'
 
 const old = await import(process.env.PORTRAIT_OLD_TREE + '/front/tests/story-runtime.mjs')
@@ -83,6 +84,7 @@ try {
   console.log('original provider', (await control()).media_calls)
   await cleanup()
 }
+migratePortraitFixture()
 const current = await start('resume')
 try {
   const { send: read, page: tab, control: update } = current
