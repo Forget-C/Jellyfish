@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding } from './chapter-entry.mjs'
 
-const withdrawal = process.argv.includes('--withdrawal')
+const sourceRace = process.argv.includes('--source-race')
+const withdrawal = sourceRace || process.argv.includes('--withdrawal')
 const renewal = '2024年1月7日林渡重新担任甲厂顾问，至2024年1月9日离职。'
 const uncertain = '另有未注明基准的记录，三天后林渡任甲厂讲师。'
 const first = '回到2024年1月1日，林渡开始担任甲厂顾问，连续任职至首次离职。'
@@ -31,7 +32,7 @@ const relations = [
 ]
 const summary = '林渡在甲厂两度担任顾问，1月4日离职，7日复任，9日再次离职。'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-periods-', port: withdrawal ? 35832 : 31615, apiPort: withdrawal ? 38832 : 32615,
+  prefix: 'chapter-periods-', port: sourceRace ? 35953 : withdrawal ? 35832 : 31615, apiPort: sourceRace ? 38953 : withdrawal ? 38832 : 32615,
   env: { CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: lines.map(excerpt => ({ excerpt, category: '剧情正文' })) }),
