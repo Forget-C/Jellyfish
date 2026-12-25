@@ -40,6 +40,7 @@
   "记录实际演员": "Record performer",
   "本次演员 · {{name}}": "Performer for this batch · {{name}}",
   "确认选择": "Confirm selection",
+  "实际演员未记录": "Performer not recorded",
   "实际演员 · {{name}}": "Performer · {{name}}",
   "确认记录": "Confirm performer",
   "记录后保留当时的演员信息，不会更改默认选角。": "This saves the performer's current details and leaves the default casting unchanged.",
