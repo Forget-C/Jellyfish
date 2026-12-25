@@ -13,6 +13,7 @@ from app.core.contracts.task import TERMINAL_TASK_STATUSES
 from app.services.studio.resource_references import require_no_saved_references
 from app.services.studio.task_retirement import asset_task_condition
 from app.schemas.studio.cast import CastRemoval, RemovalLook
+from app.services.studio.actor_photo_removal import active_photo_files
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.entity_specs import entity_spec
 
@@ -51,10 +52,18 @@ async def removal_scope(db, kind, obj):
     images = [tuple(row) for row in members]
     scope = [kind, obj.id, obj.project_id, obj.name, obj.created_at, obj.updated_at,
              obj.references, actor_id, actor.name if actor else None, images]
+    blockers = await _blockers(db, kind, obj)
+    count = len(images)
+    if kind == "actor":
+        files = [file_id for _, file_id, _ in images if file_id]
+        count = len(files)
+        if await active_photo_files(db, files):
+            blockers.append("原件仍被在途任务使用，请等待任务结束")
+        scope.extend([roles, blockers])
     review = sha256(json.dumps(scope, default=str, sort_keys=True).encode()).hexdigest()
-    return CastRemoval(roles=roles, looks=looks, image_count=len(images), name=obj.name,
+    return CastRemoval(roles=roles, looks=looks, image_count=count, name=obj.name,
                        default_actor=actor.name if actor else None, review=review,
-                       blockers=await _blockers(db, kind, obj))
+                       blockers=blockers)
 
 
 async def _blockers(db, kind, obj):
