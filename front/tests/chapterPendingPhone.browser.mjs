@@ -3,6 +3,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { createChapter } from './chapter-entry.mjs'
 
 import { raw as original, classifications as base, identities, mentions, references as known, events as actions } from './chapter-reference-manuscript.mjs'
+const challenge = process.argv.includes('--challenge')
 const raw = original.replace('西侧的他拿走', '他拿走')
 const lines = raw.split('\n').filter(Boolean)
 const classifications = base.map((row, i) => ({ ...row, excerpt: lines[i] }))
@@ -19,11 +20,14 @@ for (const row of events.slice(4)) for (const p of row.participants) p.start -= 
 const relations = [{ start, excerpt, code: 'owns', source: 1, target: 3, scope: '拿走时' }]
 const waits = ['行动', '关系'].map(need => ({ start, excerpt, need, anchor: { start, excerpt: '他' } }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-phone-', port: 31607, apiPort: 32607,
+  prefix: 'chapter-phone-', port: challenge ? 31617 : 31607, apiPort: challenge ? 32617 : 32607,
   env: { CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities, comparisons: [{ unit: 13, left: 1, right: 2, excerpt: '东侧黑衣林渡和西侧白衣林舟都在场', basis: '明确不同', reason: '同时分处东西' }] }),
     CANVAS_BROWSER_MENTIONS: JSON.stringify(mentions), CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events: events.filter(row => row.action !== '拿走'), waits }),
+    CANVAS_BROWSER_RECHECK_REFERENCES: JSON.stringify([...references.slice(0, -1), {
+      ...references.at(-1), targets: [0], certainty: '已确定', reason: '承接前句挥手者', evidence: ['东侧的他挥手'],
+    }]),
     CANVAS_BROWSER_OWNER_REVIEW: JSON.stringify({ findings: [
       { claim: relations[0], kind: '客观归属', reason: '自己的手机，所指已明确', counter: [] },
     ] }),
@@ -111,6 +115,14 @@ try {
   await review.getByRole('button', { name: '核对此处指代' }).click()
   const result = page.getByRole('complementary', { name: '理解结果' })
   await result.getByLabel('仅此处指向').selectOption({ label: '林舟' })
+  if (challenge) {
+    await result.getByText(/指向与排除/).click()
+    await result.getByLabel('排除林渡').check()
+    await result.getByLabel('补充解释').fill('挥手和拿手机分别由两人完成')
+    await result.getByText('重新开放').click()
+    await page.locator('.ant-popconfirm').getByRole('button', { name: /取.*消/ }).click()
+    assert.deepEqual((await send(path)).understanding, saved)
+  }
   assert.match(await result.innerText(), /影响当前选段/)
   assert.match(await result.innerText(), /核对选段 · 173 · 关系/)
   await button('返回判断').click()
@@ -155,6 +167,34 @@ try {
   const latest = (await send(path + '/history'))[0].understanding
   assert.deepEqual(latest.events, final.events)
   assert.deepEqual(latest.relations, final.relations)
+  if (challenge) {
+    assert.deepEqual(manual[0].excluded, [roster[0].id])
+    assert.equal(manual[0].reason, '挥手和拿手机分别由两人完成')
+    await open()
+    await button('故事理解').click()
+    await button('故事身份').click()
+    const challengeResult = await analyze('逐处指代')
+    const audit = await calls()
+    assert.equal(audit.length, 7)
+    assert.deepEqual(audit.at(-1).units.map(row => row.text), lines)
+    assert.equal(audit.at(-1).identities[0].name, '林渡')
+    assert.deepEqual(challengeResult.references.map(row => row.start), refs.references.filter(row => row.start !== start).map(row => row.start))
+    await page.context().close()
+    page = await device()
+    track(page)
+    await open()
+    assert.equal(await editor().inputValue(), raw)
+    await button('故事理解').click()
+    await button('故事身份').click()
+    await button('展开指代注解').click()
+    await button('他【林舟】').waitFor({ timeout: 5000 })
+    assert.deepEqual(await calls(), audit)
+    const after = await send(path)
+    assert.deepEqual(after.source_identities.flatMap(i => i.references ?? []), manual)
+    assert.deepEqual(after.understanding.source_mentions, final.source_mentions)
+    assert.deepEqual(after.understanding.events, final.events)
+    assert.deepEqual(after.understanding.relations, final.relations)
+  }
   console.log('Chapter', id)
 } finally {
   await cleanup()
