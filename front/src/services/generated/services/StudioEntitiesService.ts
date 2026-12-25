@@ -59,7 +59,7 @@ export class StudioEntitiesService {
     }
     /**
      * Add Profile Image
-     * 将明确选定的图片补入档案，已有主图和视角默认图保持不变。
+     * 旧补选入口已停写。请维护演员档案照、保存长期参考或管理定妆照。
      * @returns ApiResponse_CharacterImageRead_ Successful Response
      * @throws ApiError
      */
@@ -79,6 +79,7 @@ export class StudioEntitiesService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                409: `角色档案照已停写`,
                 422: `Validation Error`,
             },
         });
@@ -512,6 +513,7 @@ export class StudioEntitiesService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                409: `角色档案照已停写`,
                 422: `Validation Error`,
             },
         });
@@ -544,7 +546,7 @@ export class StudioEntitiesService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
-                409: `来源仍被长期参考使用，请先更换或解除参考`,
+                409: `角色档案照已停写或来源仍被长期参考使用，请先更换或解除参考`,
                 422: `Validation Error`,
             },
         });
@@ -580,7 +582,7 @@ export class StudioEntitiesService {
                 'review': review,
             },
             errors: {
-                409: `存在依赖或档案照移除范围未经核对`,
+                409: `角色档案照已停写、存在依赖或档案照移除范围未经核对`,
                 422: `Validation Error`,
             },
         });
