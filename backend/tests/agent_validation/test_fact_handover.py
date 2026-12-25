@@ -220,13 +220,7 @@ def test_variants(case, expected):
             assert [r['period'] for r in relations[1:]] == [dict(change=c, when='次日') for c in ('ended', 'started')]
 
 
-@pytest.mark.parametrize('error', ['source', 'target', 'both', 'cross', 'pending', 'restore'])
-def test_first_batch_and_review_are_separate(error):
-    """V1 原文不变。合法端点只证明结构完整，必须另查正向依据。"""
-    from app.services.chapters.ownership_evidence import restore_owner
-    from app.services.chapters.story_analysis import FactBatches
-    from app.services.directing.errors import DirectingOutputError
-
+def handover_basis(wrong):
     basis = inputs(True)
     raw = basis.raw_text
     basis.authorized = [[0, len(raw)]]
@@ -241,7 +235,45 @@ def test_first_batch_and_review_are_separate(error):
     def event(line):
         return dict(start=raw.index(line), excerpt=line, nature='实际发生', layer='现实', story_time='待定', audience='可见')
 
-    body, review = original(event, ids, True)
+    return basis, ids, *original(event, ids, wrong)
+
+
+@pytest.mark.parametrize('case', ['linked', 'missing', 'unrelated', 'qualified', 'prior'])
+def test_mistaken_owner_needs_independent_counterevidence(case):
+    from app.services.chapters.ownership_evidence import restore_owner
+    from app.services.chapters.story_analysis import FactBatches
+
+    basis, ids, body, review = handover_basis(False)
+    owner, = body['relations']
+    if case == 'qualified':
+        owner['restriction'] = '仅限旧事'
+    if case == 'prior':
+        basis.prior['relations'] = [dict(owner, end=22, restriction='', decision=dict(reason='创作者待核对'))]
+    batches = FactBatches(basis)
+    first = batches.submit(json.dumps(body))
+    assert any(q['need'] == '核实真实归属' for q in first.stages[0]['questions'])
+    proof = dict(start=8, excerpt=basis.raw_text[8:22])
+    if case == 'unrelated':
+        proof = dict(start=0, excerpt=basis.raw_text[:8])
+    review['findings'].append(dict(
+        claim=dict(start=22, excerpt=basis.raw_text[22:34], source=ids['林渡'], target=ids['眼镜'],
+                   code='owns', scope='现实'),
+        kind='误认', reason='阿旧误以为', counter=[] if case == 'missing' else [proof]))
+    result = restore_owner(batches, json.dumps(review))
+    assert any(q['need'] == '核实真实归属' for q in result.stages[0]['questions']) == (case != 'linked')
+    assert result.events[1].cognition.truth is False
+    assert [r['source'] for r in result.relations] == [ids['工程师']]
+
+
+@pytest.mark.parametrize('error', ['source', 'target', 'both', 'cross', 'pending', 'restore'])
+def test_first_batch_and_review_are_separate(error):
+    """V1 原文不变。合法端点只证明结构完整，必须另查正向依据。"""
+    from app.services.chapters.ownership_evidence import restore_owner
+    from app.services.chapters.story_analysis import FactBatches
+    from app.services.directing.errors import DirectingOutputError
+
+    basis, ids, body, review = handover_basis(True)
+    raw = basis.raw_text
     batches = FactBatches(basis)
     link, = body['relations'][0]['event_links']
     if error in ('source', 'both'):
@@ -350,3 +382,31 @@ def test_direction_alone_cannot_override_a_following_result(suffix):
     assert result.stages[0]['complete'] == (not suffix)
     if suffix:
         assert result.stages[0]['questions'] == [dict(start=5, excerpt='递给阿旧', need='核对交接结果')]
+
+
+@pytest.mark.parametrize('ending,second,accepted', [
+    ('接住了', 'a', True), ('未接住', 'a', False),
+    ('接住了', 'b', False), ('接住了', None, False),
+])
+def test_repeated_recipient_requires_same_reference(ending, second, accepted):
+    """第二分句中的同名接收者必须另有同一身份依据。"""
+    from app.services.chapters.story_analysis import FactBatches
+    from .test_chapter_relations import chapter
+
+    raw = '林渡把铜表递给阿旧，阿旧' + ending + '。'
+    basis = chapter(raw)
+    for key, start in [('a', 7), ('b', 10)]:
+        if key == 'a' or second == 'b':
+            basis.identities.append(dict(id=key, name='阿旧', start=start, end=start + 2,
+                                         excerpt='阿旧', attributes=dict(kind='person')))
+    if second == 'a':
+        basis.identities[-1]['aliases'] = [dict(start=10, end=12, excerpt='阿旧')]
+    event = dict(start=0, excerpt=raw, action='递给', nature='实际发生', layer='现实',
+                 story_time='待定', audience='可见', outcome=dict(start=10, excerpt=raw[10:-1]),
+                 participants=[dict(start=p['start'], excerpt=p['name'], identity_id=p['id'], role=role)
+                               for p, role in zip(basis.identities, ['递交者', '被递交物', '接收方'])],
+                 transfer=dict(giver=0, item=3, recipient=7))
+    result = FactBatches(basis).submit(json.dumps(dict(events=[event])))
+    delivery, = result.events
+    assert bool(delivery.transfer) == accepted
+    assert result.stages[0]['complete'] == accepted
