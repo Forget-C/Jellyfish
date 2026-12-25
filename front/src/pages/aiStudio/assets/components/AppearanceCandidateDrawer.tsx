@@ -71,7 +71,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
   }
   const prompt = [candidatePrompt(appearance, confirmed), ...referencePrompt(references)].join('\n')
   const [pair, setPair] = useState<Comparison>({})
-  const [selected, setSelected] = useState('')
+  const [selected, setSelected] = useState<string[]>([])
   useEffect(() => {
     if (!projectId) return
     const request = StudioProjectsService.getProjectApiV1StudioProjectsProjectIdGet({ projectId })
@@ -132,7 +132,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
 
   // 只跨批保留仍在对比或已选的原输出，其余结果回到该批时重新核权读取。
   const openBatch = (ids: string[]) => {
-    const keep = [pair.left, pair.right, selected]
+    const keep = [pair.left, pair.right, ...selected]
     setResults(current => Object.fromEntries(Object.entries(current).filter(([, result]) => {
       const photo = candidatePhoto(result, rounds)
       return photo && keep.includes(photo.key)
@@ -166,15 +166,17 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
     } finally { locked.current = false; setBusy(false) }
   }
   const photos = Object.values(results).flatMap(item => candidatePhoto(item, rounds) ?? [])
-  const chosen = photos.find(photo => photo.key === selected)
+  const chosen = selected.flatMap(key => photos.find(photo => photo.key === key) ?? [])
+  // 重读失败时不能将未取回的选项从本次确认中静默删去。
+  const complete = chosen.length === selected.length
   const adoption = useActorPhotoConfirmation({
-    projectId, fileId: chosen?.fileId ?? '',
+    projectId, photos: complete ? chosen : [],
     onCreated, onClose,
   })
   const selectPhoto = (key: string) => {
-    adoption.clearSelection()
-    const cancel = selected === key
-    setSelected(cancel ? '' : key)
+    const cancel = selected.includes(key)
+    if (cancel) adoption.clearSelection(photos.find(photo => photo.key === key)?.fileId)
+    setSelected(cancel ? selected.filter(id => id !== key) : [...selected, key])
     setStep(cancel ? 'select' : 'confirm')
     setError('')
   }
@@ -188,9 +190,9 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
   const steps: [Step, string, boolean][] = [
     ['edit', t('外貌要求'), !!taskId && !basis && !error],
     ['select', t('生成与选择'), !taskId],
-    ['confirm', t('核对建档'), !chosen],
+    ['confirm', t('核对建档'), !chosen.length || !complete],
   ]
-  const shownTasks = confirming && chosen ? [chosen.taskId] : taskIds
+  const shownTasks = confirming ? chosen.map(photo => photo.taskId) : taskIds
   const source = results[shownTasks[0]]?.metadata?.appearance_candidate
   const count = editing ? plan.views.length : shownTasks.length
   return <ResourceEditorFrame id={id} className="resource-upload-drawer" open drawer drawerWidth={720}
@@ -236,7 +238,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
       {editing && <CandidateViews plan={plan} prompt={prompt} disabled={busy} />}
       {edited && taskId && <p>{t('外貌要求有未提交的修改，不影响原任务。')}</p>}
       {editing && <p>{t('仅生成候选，选图确认后才创建演员。')}</p>}
-      {!busy && (!taskId || step === 'select' && !selected && !edited && !adoption.dirty) &&
+      {!busy && (!taskId || step === 'select' && !selected.length && !edited && !adoption.dirty) &&
         <CandidateHistory key={taskId} projectId={projectId} onOpen={id => {
         setError('')
         if (!edited) setDraft(undefined)
@@ -271,11 +273,13 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
       </section>}
       {step === 'select' && <CandidateComparison photos={photos} pair={pair} onChange={setPair}
         selected={selected} onSelect={selectPhoto} />}
+      {confirming && adoption.fields}
+      {selected.length > 1 && !editing && <p>{t('已选 {{count}} 张照片，共同创建一位演员。', { count: selected.length })}</p>}
       {!editing && shownTasks.map(id => {
         const item = results[id]
         const output = item?.outputs?.[0]
         const photo = candidatePhoto(item, rounds)
-        if (confirming && photo?.key !== selected) return null
+        if (confirming && (!photo || !selected.includes(photo.key))) return null
         const submission = item?.metadata?.appearance_candidate
         const view = submission?.view
         return <div key={id} role="status" className="grid min-w-0 gap-3">
@@ -298,9 +302,10 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
               <Button disabled={Object.values(pair).includes(photo.key)} onClick={() => setPair({ ...pair, left: photo.key })}>{t('放到左侧')}</Button>
               <Button disabled={Object.values(pair).includes(photo.key)} onClick={() => setPair({ ...pair, right: photo.key })}>{t('放到右侧')}</Button>
             </Space>}
+            {confirming && adoption.photoFields(photo.fileId)}
             {adoption.created ? <p>{t('已加入演员档案')}</p> : <CandidateDestinations key={output.file_id} fileId={output.file_id}>
               <Button disabled={adoption.busy} onClick={() => selectPhoto(photo.key)}>
-                {selected === photo.key ? t('取消选择') : t('选用这张图片')}
+                {selected.includes(photo.key) ? t('取消选择') : t('选用这张图片')}
               </Button>
             </CandidateDestinations>}
           </section> : item && !['running', 'queued'].includes(item.status)
@@ -308,8 +313,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
             : !error && <><Spin size="small" /> {t('等待生成和归档')}</>}
         </div>
       })}
-      {step === 'select' && !selected && basis && <Button disabled={busy} onClick={() => setStep('edit')}>{t('继续调整')}</Button>}
-      {confirming && adoption.fields}
+      {step === 'select' && !selected.length && basis && <Button disabled={busy} onClick={() => setStep('edit')}>{t('继续调整')}</Button>}
     </div>
   </ResourceEditorFrame>
 }

@@ -50,7 +50,7 @@ function ExistingActorPhotoDrawer({ projectId, onClose, onCreated }: {
   const t = useUiText()
   const id = useId()
   const [fileId, setFileId] = useState('')
-  const adoption = useActorPhotoConfirmation({ projectId, fileId, onCreated, onClose })
+  const adoption = useActorPhotoConfirmation({ projectId, photos: fileId ? [{ fileId, viewAngle: 'UNKNOWN' }] : [], onCreated, onClose })
   return <ResourceEditorFrame id={id} className="resource-upload-drawer" open drawer drawerWidth={720}
     title={t('从已有文件选择')} backLabel={t('返回')} onClose={() => { if (!adoption.busy) onClose() }}
     actions={fileId ? adoption.action : null}>
@@ -64,6 +64,7 @@ function ExistingActorPhotoDrawer({ projectId, onClose, onCreated }: {
           setFileId('')
         }}>{t('取消选择')}</Button>}
         {adoption.fields}
+        {adoption.photoFields(fileId)}
       </> : <FileLibraryImagePicker projectId={projectId} currentScopeOnly onSelect={setFileId} disabled={false} />}
     </div>
   </ResourceEditorFrame>

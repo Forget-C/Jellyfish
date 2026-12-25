@@ -19,6 +19,7 @@ export function candidatePhoto(item: TaskResultRead | undefined, rounds: Candida
     taskId: item.task_id, fileId: output.file_id,
     batch: index < 0 ? undefined : rounds.length - index,
     position: view?.position ?? 1,
+    viewAngle: Object.keys(viewNames).includes(view?.angle) ? String(view.angle) : 'UNKNOWN',
     angle: viewNames[view?.angle as keyof typeof viewNames] ?? '角度未定',
   }
 }
@@ -32,7 +33,7 @@ export function CandidateCaption({ photo }: { photo: Photo }) {
 
 export function CandidateComparison({ photos, pair, onChange, selected, onSelect }: {
   photos: Photo[]
-  selected: string
+  selected: string[]
   onSelect: (key: string) => void
   pair: Comparison
   onChange: (value: Comparison) => void
@@ -55,8 +56,8 @@ export function CandidateComparison({ photos, pair, onChange, selected, onSelect
             <CandidateCaption photo={photo} />
             <Button aria-label={t('放大')} onClick={() => setPreview(side)}>{t('放大')}</Button>
             <CandidateDestinations fileId={photo.fileId}>
-              <Button className="!px-1" type={selected === photo.key ? 'primary' : 'default'} aria-pressed={selected === photo.key}
-                onClick={() => onSelect(photo.key)}>{selected === photo.key ? t('取消选用') : t('选用此图')}</Button>
+              <Button className="!px-1" type={selected.includes(photo.key) ? 'primary' : 'default'} aria-pressed={selected.includes(photo.key)}
+                onClick={() => onSelect(photo.key)}>{selected.includes(photo.key) ? t('取消选用') : t('选用此图')}</Button>
             </CandidateDestinations>
             <Button type="text" onClick={() => onChange({ ...pair, [side]: undefined })}>{t('移出对比')}</Button>
           </div> : <p>{t('从任一批次放入候选')}</p>}

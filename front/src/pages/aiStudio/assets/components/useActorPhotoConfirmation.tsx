@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react'
-import { Alert, Button, Input, Select } from 'antd'
+import { Alert, Button, Input, Select, Space, Tag } from 'antd'
 import { StudioEntitiesService } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
+import { viewNames } from './CandidateViews'
 
 /** 候选与已有图共用确认内容和建档回执，刷新失败只重试重读。 */
-export function useActorPhotoConfirmation({ projectId, fileId, onCreated, onClose }: {
+export function useActorPhotoConfirmation({ projectId, photos, onCreated, onClose }: {
   projectId?: string
-  fileId: string
+  photos: { fileId: string; viewAngle: string }[]
   onCreated: (id: string) => void | Promise<unknown>
   onClose: () => void
 }) {
@@ -16,13 +17,29 @@ export function useActorPhotoConfirmation({ projectId, fileId, onCreated, onClos
   const [error, setError] = useState('')
   const [name, setName] = useState('')
   const [supplement, setSupplement] = useState('')
-  const [angle, setAngle] = useState('UNKNOWN')
+  const [angles, setAngles] = useState<Record<string, string>>({})
+  const [primary, setPrimary] = useState('')
+  const [defaults, setDefaults] = useState<Record<string, string>>({})
+  const primaryId = photos.find(photo => photo.fileId === primary)?.fileId ?? photos[0]?.fileId
+  const images = photos.map(({ fileId, viewAngle }) => ({ file_id: fileId, view_angle: angles[fileId] ?? viewAngle }))
+  // 建档契约取同角度的首张为默认。仅在用户指定时交换该角度内的顺序。
+  const first = new Map<string, number>()
+  images.forEach(({ file_id, view_angle }, index) => {
+    if (view_angle === 'UNKNOWN') return
+    const previous = first.get(view_angle)
+    if (previous === undefined) first.set(view_angle, index)
+    else if (defaults[view_angle] === file_id) {
+      const original = images[previous]
+      images[previous] = images[index]
+      images[index] = original
+    }
+  })
   const [created, setCreated] = useState(false)
   const [requestId] = useState(() => crypto.randomUUID())
   const saving = useRef(false)
 
   const confirm = async () => {
-    if (saving.current || !name.trim() || !fileId) return
+    if (saving.current || !name.trim() || !primaryId) return
     saving.current = true
     setBusy(true)
     setError('')
@@ -34,7 +51,7 @@ export function useActorPhotoConfirmation({ projectId, fileId, onCreated, onClos
           requestBody: {
             id: requestId, project_id: projectId, name: name.trim(),
             supplementary_info: supplement.trim() || undefined,
-            images: [{ file_id: fileId, view_angle: angle }], primary_file_id: fileId,
+            images, primary_file_id: primaryId,
           },
         })
         saved = true
@@ -49,26 +66,38 @@ export function useActorPhotoConfirmation({ projectId, fileId, onCreated, onClos
       setBusy(false)
     }
   }
-  const action = <Button aria-label={created ? t('重试刷新') : t('确认创建演员')} type="primary" loading={busy} disabled={!name.trim() || !fileId} onClick={confirm}>
+  const action = <Button aria-label={created ? t('重试刷新') : t('确认创建演员')} type="primary" loading={busy} disabled={!name.trim() || !primaryId} onClick={confirm}>
     {created ? t('重试刷新') : t('确认创建演员')}
   </Button>
-  const fields = fileId && <>
+  const fields = primaryId && <>
     {error && <Alert type="error" message={error} />}
     <label>{t('演员姓名')}<Input aria-label={t('演员姓名')} maxLength={255} value={name}
       disabled={busy || created} onChange={event => setName(event.target.value)} /></label>
     <label>{t('外貌补充信息（可选）')}<Input.TextArea aria-label={t('外貌补充信息（可选）')} rows={2}
       maxLength={8000} value={supplement} disabled={busy || created} onChange={event => setSupplement(event.target.value)} /></label>
-    <div>{t('档案照视角')}<Select aria-label={t('档案照视角')} value={angle} onChange={setAngle}
-      disabled={busy || created} options={[
-        { value: 'UNKNOWN', label: t('角度未定') }, { value: 'FRONT', label: t('正面') },
-        { value: 'LEFT', label: t('侧面') }, { value: 'TOP', label: t('俯视') }, { value: 'BACK', label: t('背面') },
-      ]} /></div>
-    <p>{t('这张照片将作为演员主图。指定视角后，也会作为该视角的默认图。')}</p>
   </>
-  const clearSelection = () => {
-    setError('')
-    setAngle('UNKNOWN')
+  const photoFields = (fileId: string) => {
+    const angle = images.find(image => image.file_id === fileId)?.view_angle
+    if (!angle) return null
+    const index = first.get(angle)
+    const disabled = busy || created
+    return <Space wrap>
+      <span>{t('档案照视角')} <Select aria-label={t('档案照视角')} value={angle} className="min-w-28"
+        onChange={value => setAngles({ ...angles, [fileId]: value })} disabled={disabled}
+        options={Object.entries(viewNames).map(([value, label]) => ({ value, label: t(label) }))} /></span>
+      {fileId === primaryId ? <Tag>{t('主图')}</Tag> :
+        <Button disabled={disabled} onClick={() => setPrimary(fileId)}>{t('设为主图')}</Button>}
+      {index !== undefined && (images[index].file_id === fileId ? <Tag>{t('视角默认图')}</Tag> :
+        <Button disabled={disabled} onClick={() => setDefaults({ ...defaults, [angle]: fileId })}>{t('设为视角默认图')}</Button>)}
+      {photos.length === 1 && <span>{t('这张照片将作为演员主图。指定视角后，也会作为该视角的默认图。')}</span>}
+    </Space>
   }
-  const dirty = !created && (!!name || !!supplement || angle !== 'UNKNOWN')
-  return { action, fields, busy, created, dirty, clearSelection }
+  const clearSelection = (fileId?: string) => {
+    setError('')
+    if (!fileId || primary === fileId) setPrimary('')
+    setAngles(Object.fromEntries(Object.entries(angles).filter(([id]) => fileId && id !== fileId)))
+    setDefaults(Object.fromEntries(Object.entries(defaults).filter(([, id]) => fileId && id !== fileId)))
+  }
+  const dirty = !created && (!!name || !!supplement || !!primary || Object.keys(angles).length > 0 || photos.length > 1)
+  return { action, fields, photoFields, busy, created, dirty, clearSelection }
 }

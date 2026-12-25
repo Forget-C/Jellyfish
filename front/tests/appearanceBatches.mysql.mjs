@@ -132,6 +132,7 @@ try {
   await zoom('右侧', late)
   await button('核对建档').click()
   await checkChosen(firstShown)
+  await compare('左侧').getByRole('button', { name: '取消选用' }).click()
   await select('右侧')
   await checkChosen(late)
   await button('取消选择').click()
