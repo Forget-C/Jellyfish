@@ -4,7 +4,7 @@ import { PlusOutlined, ReloadOutlined, CloseOutlined } from '@ant-design/icons'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { InputRef } from 'antd'
 import { Alert, Button, Collapse, Input, Image, Checkbox, Tag, Space, Tabs, Modal, Select, Dropdown, Tooltip, message } from 'antd'
-import { StudioCharacterLooksService, LlmService, FilmService, StudioProjectsService, StudioEntitiesService, StudioGenerationPromptsService, type AssetViewAngle, type CharacterLookRead, type LookTaskRead, type DraftAssetPromptRenderBody, type RenderedPromptSnapshot, type AssetPromptReference, type AssetImagePromptRenderBody, type TaskOutputHistoryRead } from '../../../../services/generated'
+import { ApiError, StudioCharacterLooksService, LlmService, FilmService, StudioProjectsService, StudioEntitiesService, StudioGenerationPromptsService, type AssetViewAngle, type CharacterLookRead, type LookTaskRead, type DraftAssetPromptRenderBody, type RenderedPromptSnapshot, type AssetPromptReference, type AssetImagePromptRenderBody, type TaskOutputHistoryRead } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { ProjectVisualStyleAndStyleFields } from '../../project/ProjectVisualStyleAndStyleFields'
 import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
@@ -283,7 +283,12 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       setBaseline(JSON.stringify(assetId && !savedResource.current?.details_editable && (savedResource.current?.source_character_id || savedResource.current?.origin && savedResource.current.origin !== 'created') ? { name: initial.name.trim() } : { name: initial.name.trim(), ...(kind === 'character' ? { description: initial.description }
         : { ...initial.facts, supplementary_info: initial.description }), ...(kind === 'actor' ? { tags: initial.tags } : {}), visual_style: initial.visualStyle, style: initial.style, references: initial.references }))
     }
-    void load().catch(() => { if (active) { setLoadFailed(true); setError(uiText("读取对象失败，输入已保留，请重试")) } })
+    void load().catch(reason => {
+      if (!active) return
+      setLoadFailed(true)
+      setError(kind === 'actor' && reason instanceof ApiError && reason.status === 403
+        ? uiText("无权查看演员档案") : uiText("读取对象失败，输入已保留，请重试"))
+    })
       .finally(() => { if (active) { setBusy(false); lock.current = false } })
     return () => { active = false; loadEpoch.current = epoch + 1 }
   }, [uiText, open, assetId, kind, initialPage, projectId, loadRetry])
@@ -361,7 +366,13 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     try {
       const rows = await readResourceImages(kind, id)
       if (epoch === loadEpoch.current && savedResource.current?.id === id) { setImages(rows); setImageError('') }
-    } catch { if (epoch === loadEpoch.current && savedResource.current?.id === id) setImageError(uiText("读取图片失败，档案输入已保留")) }
+    } catch (reason) {
+      if (epoch !== loadEpoch.current || savedResource.current?.id !== id) return
+      if (kind === 'actor' && reason instanceof ApiError && [403, 404].includes(reason.status)) {
+        setImages([])
+        setImageError(reason.status === 403 ? uiText("无权查看演员档案") : uiText("档案照不可用，请重新选择图片"))
+      } else setImageError(uiText("读取图片失败，档案输入已保留"))
+    }
   }, [uiText, kind])
   useEffect(() => { if (open && resource?.id) void reloadImages(resource.id) }, [open, resource?.id, reloadImages])
   useEffect(() => {
@@ -855,12 +866,12 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   </>} /> : <AssetFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} type={kind} name={name} onName={setName} facts={facts} onFacts={setFacts} description={description} onDescription={setDescription}
     disabled={detailsLocked || busy || generating || analysisBusy || loadFailed} onAnalysis={resource && !detailsLocked ? () => { if (kind !== 'actor' || analysisCompleted || analysisError) setAnalysisOpen(true); else setAnalysisRequest(value => value + 1) } : undefined} analysisBusy={analysisBusy} analysisCancelling={analysisCancelling} analysisCompleted={analysisCompleted} analysisError={analysisError} onCancelAnalysis={() => void analysisCancel.current()}  styles={<>{actorTags}{detailStyles}</>} />)
   const controlsBusy = busy || generating || analysisBusy || loadFailed
-  const detailPictures = <AssetPictures onProfile={() => resource && setProfile({ id: resource.id })} onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onCorrectAngle={correctAngle} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={blockImageChoice || controlsBusy}
+  const detailPictures = <AssetPictures actorName={kind === 'actor' ? resource?.name : undefined} onProfile={() => resource && setProfile({ id: resource.id })} onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onCorrectAngle={correctAngle} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={blockImageChoice || controlsBusy}
     portraitUpload={kind === 'actor' && resource && resource.id === assetId && <ActorPortraitUpload
       actorId={resource.id} projectId={resource.project_id} name={resource.name} views={views}
       disabled={busy || generating || analysisBusy || loadFailed}
       onSaved={() => { recordSave(uiText("档案照")); onMainImageSaved?.(); void reloadImages(resource.id) }} />}
-    emptyMessage={kind !== 'character' ? undefined : !resource || imageError || loadFailed ? '' : generating || activeTasks.length ? uiText("档案照生成中，请等待") : uiText("暂无档案照，请补充图片")}
+    emptyMessage={kind === 'actor' ? (!resource || imageError || loadFailed ? '' : uiText('暂无档案照，请补充图片')) : kind !== 'character' ? undefined : !resource || imageError || loadFailed ? '' : generating || activeTasks.length ? uiText("档案照生成中，请等待") : uiText("暂无档案照，请补充图片")}
     onPrimary={setPrimary} onEdit={image => {
       if (generationLook) {
         setGenerationLook(undefined)

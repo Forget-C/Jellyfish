@@ -1,4 +1,7 @@
 {
+  "{{count}} 张档案照": "{{count}} portraits",
+  "无权查看演员档案": "You do not have access to this actor profile.",
+  "图数未知": "Count unavailable",
   "校正视角": "Correct angle",
   "校正视角 {{id}}": "Correct angle {{id}}",
   "视角校正未能确认，请核对原图和视角默认图": "Could not confirm the correction. Check the original and both default images.",
