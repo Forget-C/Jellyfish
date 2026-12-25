@@ -100,7 +100,11 @@ async function verifyBatchAccess({
   await adjust({ subject: admin })
   assert.deepEqual(await send(path), before)
   assert.deepEqual(await send(studio + '/chapters/similar'), second)
-  console.log('已核对受理后变更、工具前撤权、在途撤权、独立交付与回执隔离')
+  await send(studio + '/projects', { id: 'different', name: '其他项目', style: '真人都市' })
+  const other = endpoint.replace('canvas-project', 'different')
+  assert.deepEqual(await send(other), [])
+  assert.equal((await page.request.post(other, { data: body })).status(), 403)
+  assert.deepEqual(await send(other), [])
 }
 
 async function journey() {
