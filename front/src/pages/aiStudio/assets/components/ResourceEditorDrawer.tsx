@@ -220,7 +220,8 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     return () => { active = false }
   }, [fullDetail, open, projectId, kind, assetId, modelRetry])
   const serialized = JSON.stringify(payload)
-  const dirty = !resource && !!draftActor || openingDetails && !resource?.details_editable || !!baseline && serialized !== baseline
+  const creatingWithActor = kind === 'character' && !resource && !!draftActor
+  const dirty = creatingWithActor || openingDetails && !resource?.details_editable || !!baseline && serialized !== baseline
 
   useEffect(() => {
     if (!open) return
@@ -337,6 +338,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const draftHost = useWorkspaceDraftStatus()
   useWorkspaceDraft({ name: `${labels[kind]}档案`, dirty: (open && dirty),
     busy: open && (busy || generating || analysisBusy), save,
+    saveBlockedReason: creatingWithActor ? uiText("请返回角色设定确认创建并选用，或解除待选演员。") : undefined,
     discard: () => {
       if (!baseline) return
       setDraftActor(null)
@@ -852,7 +854,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={open} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}</>}
       escapeToParent={page !== 'editor' && (!fullDetail || page === 'publish')}
       backLabel={fullDetail && page !== 'publish' || page === 'editor' ? uiText("返回") : uiText("返回对象")} onClose={fullDetail && page !== 'publish' ? () => { if (busy || generating || analysisBusy || dirty) setCloseRequested(true); else void closeEditor() } : close} actionsRef={setReferenceToolbar}
-      actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{kind === 'character' && !resource && draftActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
+      actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
         {kind === 'actor' && resource?.project_id && <Button disabled={selectionDisabled}
           onClick={() => setCreatingRole(true)}>{uiText("用此演员新建制作角色")}</Button>}
         {resource?.project_id && (resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button> : <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => { setPublishName(resource.name); setPage('publish') }}>{uiText("进入资产库")}</Button>)}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
@@ -936,6 +938,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       key={resource.id} open kind="character" projectId={resource.project_id}
       seed={{ name: resource.name, actorId: resource.id }} onClose={() => setCreatingRole(false)} />}
     {open && <AssetDetailLeaveGuard navigationManaged={draftHost.managed} dirty={dirty || lookState.dirty} busy={busy || generating || lookState.busy} detecting={analysisBusy} canCancelDetection={analysisBusy && !analysisCancelling} cancellingDetection={analysisCancelling} partialSave={false}
+      saveAction={creatingWithActor ? uiText("创建并选用后离开") : undefined}
       closeRequested={closeRequested} onContinue={() => setCloseRequested(false)} onClose={closeEditor} save={saveBeforeLeaving} cancelDetection={() => analysisCancel.current()} />}
   </>
 }

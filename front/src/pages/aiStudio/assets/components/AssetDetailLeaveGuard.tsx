@@ -13,19 +13,20 @@ type Props = {
   detecting: boolean
   canCancelDetection: boolean
   cancellingDetection: boolean
+  saveAction?: string
   partialSave: boolean
   save: () => Promise<boolean>
   cancelDetection: () => Promise<boolean>
 }
 
 /** 独立资产详情注册路由保护，内嵌档案继续由工作台统一管理。 */
-function AssetLeaveDialog({ closeRequested = false, onContinue, onClose, dirty, busy, detecting, canCancelDetection, cancellingDetection, partialSave, save, cancelDetection, blocker }: Props & { blocker?: Blocker }) {
+function AssetLeaveDialog({ closeRequested = false, onContinue, onClose, dirty, busy, detecting, canCancelDetection, cancellingDetection, partialSave, saveAction, save, cancelDetection, blocker }: Props & { blocker?: Blocker }) {
   const uiText = useUiText()
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const lock = useRef(false)
   const continueButton = useRef<HTMLButtonElement>(null)
-  const saveLabel = partialSave && !dirty ? uiText("重试视角准备并离开") : uiText("保存并离开")
+  const saveLabel = saveAction ?? (partialSave && !dirty ? uiText("重试视角准备并离开") : uiText("保存并离开"))
   const stay = () => {
     if (lock.current || busy) return
     setError('')
