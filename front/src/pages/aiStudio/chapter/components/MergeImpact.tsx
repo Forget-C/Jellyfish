@@ -63,10 +63,15 @@ export function MergeImpact({ impact, reading: original, splitTarget, locate }: 
       if (item.owner === person.id) add(item, t('项目对应'), item.project_identity_id)
     }
     const summary = reading?.summaries?.[person.id]
-    for (const i of summary?.events ?? []) {
-      const event = reading?.events?.[i]
-      if (event) add(event, t('剧情事件'), event.action)
-    }
+    // 自动身份可能没有摘要。已定位的参与者按身份编号展示，避免把同名者的行动并入预览。
+    reading?.events?.forEach((event, index) => {
+      const participants = event.participants.filter(row => row.identity_id === person.id)
+      if (participants.length) {
+        add(event, t('剧情事件'), event.action, event.needs_review || participants.some(row => row.identity_id && row.needs_review))
+      } else if (summary?.events?.includes(index) && event.participants.every(row => !row.identity_id)) {
+        add(event, t('剧情事件'), event.action)
+      }
+    })
     for (const i of Object.values(summary?.features ?? {}).flat()) {
       const feature = reading?.features?.[i]
       if (feature) add(feature, t('特征'), feature.detail)

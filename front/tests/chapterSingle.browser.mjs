@@ -39,6 +39,8 @@ const outline = { summary: '工程师在车间外，林渡把工程师的眼镜�
     { event: 5, field: 'statement', value: '对话', when: '待定', wording: '林渡澄清' }],
   items: [{ kind: '关键行动', text: '林渡把工程师的眼镜交给阿旧，阿旧接住了。', events: [2] }] }
 
+const resume = process.argv.includes('--resume')
+const compare = resume || process.argv.includes('--continuous')
 const review = process.argv.includes('--review')
 const submission = { events, relations: [claim] }
 if (review) {
@@ -49,7 +51,7 @@ if (review) {
 }
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-single-', port: review ? 35616 : 35601, apiPort: review ? 38616 : 38601,
+  prefix: 'chapter-single-', port: compare ? 35623 : review ? 35616 : 35601, apiPort: compare ? 38623 : review ? 38616 : 38601,
   env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1',
     CANVAS_BROWSER_EXPECT_SOURCE: raw,
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: lines.map(excerpt => ({ excerpt, category: '剧情正文' })) }),
@@ -62,6 +64,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     ] }), CANVAS_BROWSER_OUTLINE: JSON.stringify(review ? { summary: '工程师在车间外。', events: [1] } : outline) },
 })
 try {
+  const started = performance.now()
   const page = await device()
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
@@ -129,6 +132,22 @@ try {
   assert.equal(speech.participants[0].identity_id, ids.林渡)
   for (const row of [belief, leaving, unheard].filter(Boolean)) assert.equal(row.participants[0].identity_id, ids.阿旧)
   assert.ok(facts.events.every(row => !row.reception))
+  if (resume) {
+    assert.equal(facts.budget.task.used.requests, 2)
+    assert.equal(facts.budget.task.limits.requests, 8)
+    assert.equal((await send(controls)).analysis_calls.length, 5)
+    const interrupted = performance.now()
+    await page.reload()
+    await button(/新建章节/).click()
+    await button('续写 · 车间').click()
+    assert.equal(await page.getByRole('textbox', { name: '章节原文', exact: true }).inputValue(), raw)
+    await button('故事理解').click()
+    await button('剧情事实').click()
+    await button('眼镜 · 林渡结束持有 · 阿旧开始持有').waitFor()
+    assert.deepEqual((await send(studio + '/chapters?project_id=canvas-project')).items, [])
+    assert.equal((await send(controls)).analysis_calls.length, 5)
+    console.log('恢复等待毫秒', Math.round(performance.now() - interrupted))
+  }
   let generated
   if (review) {
     assert.deepEqual(speech.participants.map(p => p.identity_id), [ids.林渡, ids.工程师])
@@ -194,6 +213,11 @@ try {
   assert.equal((await read(tasks)).items.length, 5)
   assert.deepEqual(writes, [...Array(5).fill('/api/v1/studio/chapters/drafts/analysis/tasks'), '/api/v1/studio/chapters'])
   assert.equal((await read(controls)).analysis_calls.length, 6)
+  if (compare) {
+    assert.equal((await read(studio + '/chapters/' + id + '/history')).length, 1)
+    console.log('入口到重读毫秒', Math.round(performance.now() - started))
+    console.log('正式理解', JSON.stringify(chapter.understanding))
+  }
   console.log('正式重读', id, chapter.basis_version)
 } finally {
   await cleanup()
