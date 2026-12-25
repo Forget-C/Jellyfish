@@ -1,4 +1,13 @@
 {
+  "原补图演员已不可用": "The original actor is unavailable",
+  "提交后变化，补图目标仍为原演员": "Changes since submission. Delivery stays with the original actor.",
+  "演员外貌已变化": "Actor appearance changed",
+  "主图已变化": "Primary photo changed",
+  "视角默认图已变化": "Default photo changed",
+  "当前人选": "Current cast",
+  "未选用演员": "No actor selected",
+  "角色文字已变化": "Character description changed",
+  "已清空": "Cleared",
   "直接补图": "Add generated photos",
   "生成并补入档案": "Generate and add to profile",
   "演员补图": "Actor photo generation",

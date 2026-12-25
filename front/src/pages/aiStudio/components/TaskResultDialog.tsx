@@ -1,3 +1,4 @@
+import { PortraitChanges } from '../assets/components/PortraitChanges'
 import { portraitViewNames } from '../assets/components/CandidateViews'
 import { CandidateReferences } from '../assets/components/CandidateReferences'
 import { CandidateDestinations } from './CandidateDestinations'
@@ -161,6 +162,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
           ratio: candidate.target_ratio, count: candidate.count,
         })}</Descriptions.Item>
       </Descriptions> : null}
+      <PortraitChanges changes={candidate?.portrait_changes} />
       {candidate?.references && <CandidateReferences value={candidate.references} />}
       {result.error ? <Alert className="mb-4" type="error" showIcon message={result.error} /> : null}
       {result.partial_result ? <section>

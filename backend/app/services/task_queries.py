@@ -440,6 +440,7 @@ class TaskQueries:
                     TaskInput.task_id.in_(candidate_ids), TaskInput.role_path == "references").order_by(TaskInput.ordinal)):
                 candidate_inputs.setdefault(item.task_id, []).append(item)
             basis = (await self.db.execute(select(
+                Task.input_snapshot["portrait_basis"].label("portrait_basis"),
                 Task.input_snapshot["candidate_actor"].label("candidate_actor"),
                 Task.input_snapshot["candidate_view"].label("candidate_view"),
                 Task.input_snapshot["candidate_purposes"].label("purposes"),
@@ -454,6 +455,8 @@ class TaskQueries:
             sources = {item.id: item for item in await self.db.execute(select(
                 Character.id, Character.project_id, Character.created_at, Character.name,
             ).where(Character.id.in_(source_ids)))} if source_ids else {}
+            from app.services.studio.portrait_comparison import portrait_changes
+            changes = await portrait_changes(self.db, basis)
             for row in basis:
                 source = sources.get(row.source_id)
                 available = source and source.project_id == row.project_id and source.created_at <= row.created_at
@@ -465,6 +468,8 @@ class TaskQueries:
                 if row.target_type == "actor_portrait":
                     from app.services.studio.portrait_delivery import portrait_request_id
                     portrait["portrait_actor_id"] = row.target_id
+                    if row.id in changes:
+                        portrait["portrait_changes"] = changes[row.id]
                     for output in results[row.id].outputs:
                         if output.delivery_status == "published":
                             portrait["portrait_request_id"] = str(portrait_request_id(row.id, output.ordinal))

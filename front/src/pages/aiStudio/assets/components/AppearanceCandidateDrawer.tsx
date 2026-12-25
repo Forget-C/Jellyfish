@@ -1,3 +1,4 @@
+import { PortraitChanges } from './PortraitChanges'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Button, Image, Input, Space, Spin } from 'antd'
 import { FilmService, StudioGenerationTasksService, StudioProjectsService, type CandidateReference, type CandidateEditSource, type PortraitEditSource, type AppearanceCandidateRequest, type CandidateRound, type TaskResultRead } from '../../../../services/generated'
@@ -315,6 +316,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
             <strong>{t('任务执行记录')}</strong>
             <p>{t('任务编号')} · {id}</p>
             {submission && <>
+              <PortraitChanges changes={submission.portrait_changes} />
               {submission.edit_source?.task_id && <p>{t('原图任务')} · {submission.edit_source.task_id}</p>}
               {submission.edit_source?.image_id && <p>{t('原图')} · #{submission.edit_source.image_id}</p>}
               <p>{submission.model_name} · {t('目标比例')} {submission.target_ratio} {view && <>· {view.position}/{view.total} · {t(portraitViewNames[view.angle as keyof typeof portraitViewNames])}</>}</p>

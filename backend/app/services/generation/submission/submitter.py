@@ -122,6 +122,9 @@ class GenerationSubmitter:
             spec = entity_spec("actor" if command.target.kind == GenerationTargetKind.actor_portrait else command.target.asset_type)
             asset = await db.get(spec.model, command.target.entity_id)
             project_id = asset.project_id
+            if target_type == "actor_portrait":
+                from app.services.studio.portrait_comparison import portrait_basis
+                data["portrait_basis"] = await portrait_basis(db, asset)
         else:
             source = (await resolve_task_sources(db, [SimpleNamespace(
                 id="submission", target_type=target_type, target_id=target_id,

@@ -29,10 +29,15 @@ async def portrait_input_available(db, task):
     actor = await original_actor(db, task)
     if actor is None:
         return False
+    return await _edit_member_available(db, task, actor, lock=False)
+
+
+async def _edit_member_available(db, task, actor, *, lock):
+    """局改必须仍对应原成员、文件和角度，切换主图及默认项不影响交付。"""
     source = task.input_snapshot["candidate_view"].get("edit_source")
     if not source:
         return True
-    photo = await db.get(ActorImage, source["image_id"], populate_existing=True)
+    photo = await db.get(ActorImage, source["image_id"], populate_existing=True, with_for_update=lock)
     return (photo is not None and photo.actor_id == actor.id
             and photo.file_id == source["file_id"] and photo.view_angle == source["view_angle"])
 
@@ -45,6 +50,10 @@ async def publish_portrait(db, task, output):
     if actor is None:
         output.delivery_status = "conflicted"
         output.delivery_reason = "portrait_target_unavailable"
+        return
+    if not await _edit_member_available(db, task, actor, lock=True):
+        output.delivery_status = "conflicted"
+        output.delivery_reason = "portrait_source_unavailable"
         return
     try:
         async with db.begin_nested():
