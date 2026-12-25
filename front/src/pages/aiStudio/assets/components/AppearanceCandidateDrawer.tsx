@@ -182,6 +182,15 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
     setStep(cancel ? 'select' : 'confirm')
     setError('')
   }
+  const addReference = (fileId: string) => {
+    // 仅明确选定的原件进入编辑区，保留当前要求、比较图和建档选择。
+    if (!references.some(item => item.file_id === fileId)) {
+      setReferences([...references, { file_id: fileId, purpose: 'appearance' }])
+    }
+    setDraft(appearance)
+    setStep('edit')
+    setError('')
+  }
   const leave = () => {
     if (busy || adoption.busy || discardOpen) return
     if (edited || adoption.dirty) setDiscardOpen(true)
@@ -274,7 +283,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
         </div>
       </section>}
       {step === 'select' && <CandidateComparison photos={photos} pair={pair} onChange={setPair}
-        selected={selected} onSelect={selectPhoto} />}
+        selected={selected} onSelect={selectPhoto} onReference={basis ? addReference : undefined} />}
       {confirming && adoption.fields}
       {selected.length > 1 && !editing && !adoption.appending && <p>{t('已选 {{count}} 张照片，共同创建一位演员。', { count: selected.length })}</p>}
       {!editing && shownTasks.map(id => {
@@ -301,6 +310,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
               preview={{ open: preview === output.file_id, onOpenChange: open => setPreview(open ? output.file_id : '') }} />
             <div><Button onClick={() => setPreview(output.file_id)}>{t('查看大图')}</Button></div>
             {!confirming && <Space wrap>
+              <Button disabled={!basis} onClick={() => addReference(photo.fileId)}>{t('用作参考')}</Button>
               <Button disabled={Object.values(pair).includes(photo.key)} onClick={() => setPair({ ...pair, left: photo.key })}>{t('放到左侧')}</Button>
               <Button disabled={Object.values(pair).includes(photo.key)} onClick={() => setPair({ ...pair, right: photo.key })}>{t('放到右侧')}</Button>
             </Space>}

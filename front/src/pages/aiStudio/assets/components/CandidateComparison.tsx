@@ -31,10 +31,11 @@ export function CandidateCaption({ photo }: { photo: Photo }) {
   return <span>{photo.batch && t('第 {{number}} 批', { number: photo.batch }) + ' · '}#{photo.position} · {t(photo.angle)}</span>
 }
 
-export function CandidateComparison({ photos, pair, onChange, selected, onSelect }: {
+export function CandidateComparison({ photos, pair, onChange, selected, onSelect, onReference }: {
   photos: Photo[]
   selected: string[]
   onSelect: (key: string) => void
+  onReference?: (fileId: string) => void
   pair: Comparison
   onChange: (value: Comparison) => void
 }) {
@@ -55,6 +56,7 @@ export function CandidateComparison({ photos, pair, onChange, selected, onSelect
               preview={{ open: preview === side, onOpenChange: open => setPreview(open ? side : '') }} />
             <CandidateCaption photo={photo} />
             <Button aria-label={t('放大')} onClick={() => setPreview(side)}>{t('放大')}</Button>
+            <Button className="!px-1" disabled={!onReference} onClick={() => onReference?.(photo.fileId)}>{t('用作参考')}</Button>
             <CandidateDestinations fileId={photo.fileId}>
               {adopted => <Button className="!px-1" type={selected.includes(photo.key) ? 'primary' : 'default'} aria-pressed={selected.includes(photo.key)}
                 onClick={() => onSelect(photo.key)}>{selected.includes(photo.key) ? t('取消选用') : adopted ? t('另行采用') : t('选用此图')}</Button>}
