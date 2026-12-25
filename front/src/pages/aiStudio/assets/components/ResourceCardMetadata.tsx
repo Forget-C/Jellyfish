@@ -13,7 +13,6 @@ export function ResourceCardMetadata({ asset }: { asset?: { origin?: string | nu
   return <div className="resource-card-metadata"><Tag>{uiText(sourceLabel)}</Tag>{validDate ? <time dateTime={createdAt.toISOString()} aria-label={uiText("创建日期 {{createdDate}}", { createdDate })} title={uiText("创建时间：{{value1}}", { value1: createdAt.toLocaleString(currentLanguage()) })}>{createdDate}</time> : <span>{createdDate}</span>}</div>
 }
 
-
 export type ActorCardInfo = { portrait_count?: number; portrait_unavailable?: boolean; tags?: string[] | null }
 
 export function ActorCardSummary({ actor }: { actor: ActorCardInfo }) {
