@@ -2975,6 +2975,7 @@
   "参考名称": "Reference name",
   "参考图": "Reference image",
   "参考图上传失败": "Could not upload reference image",
+  "参考图不可用，请核对或重新选择": "Reference image unavailable. Check the source or select another image.",
   "参考图不可用": "Reference image unavailable",
   "参考图仅支持图片内容卡，请先另存为图片内容卡": "Only image content cards can supply reference images. Save the image as a content card first.",
   "参考图片": "Reference image",
