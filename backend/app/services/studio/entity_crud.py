@@ -455,6 +455,11 @@ async def delete_entity(
         from app.services.studio.resource_references import require_no_saved_references
         await require_no_saved_references(db, {"source_kind": entity_type, "source_id": obj.id}, label=f"来源对象「{obj.name}」")
     if obj.project_id is None:
+        if entity_type == "actor":
+            # 仅在库演员确认删除的事务内断开导入关系，保留项目档案的导入标记。
+            await db.execute(update(Actor).where(
+                Actor.project_id.is_not(None), direct_import_filter(obj.id),
+            ).values(source_id=None))
         # 删除独立副本后，原项目对象可再次明确入库。
         for kind in (("actor", "character") if entity_type == "actor" else (entity_type,)):
             model = entity_spec(kind).model
