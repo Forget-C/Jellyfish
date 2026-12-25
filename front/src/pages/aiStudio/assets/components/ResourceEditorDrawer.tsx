@@ -1,3 +1,5 @@
+import { personChanges, personDrafts, personDraftScope, type PersonDraft } from './personDraft'
+import { readWorkDraft, removeWorkDraft, writeWorkDraft } from '../../../../store/workDraft'
 import { useUiText } from '../../../../uiText'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PlusOutlined, ReloadOutlined, CloseOutlined } from '@ant-design/icons'
@@ -235,6 +237,79 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const creatingWithActor = kind === 'character' && !resource && !!draftActor
   const dirty = creatingWithActor || openingDetails && !resource?.details_editable || !!baseline && serialized !== baseline
 
+  const [draftScope, setDraftScope] = useState('')
+  const [recoverable, setRecoverable] = useState<PersonDraft[]>([])
+  const activeDraft = useRef('')
+  const clearDraft = () => {
+    if (!activeDraft.current) return
+    try { removeWorkDraft(activeDraft.current) }
+    catch { void message.warning(uiText('无法清理本机草稿')) }
+    activeDraft.current = ''
+  }
+  useEffect(() => {
+    if (!open || !baseline || !draftScope || loadFailed) return
+    if (!dirty) { clearDraft(); return }
+    const diff = personChanges(baseline, serialized)
+    if (!Object.keys(diff.changes).length && !creatingWithActor && !openingUnsaved) { clearDraft(); return }
+    activeDraft.current ||= draftScope + draftId.current
+    try {
+      writeWorkDraft(activeDraft.current, { ...diff, actorId: creatingWithActor ? draftActor : null, opening: openingUnsaved, updated: Date.now() })
+    } catch { void message.warning(uiText('无法暂存到本机，请及时保存')) }
+  }, [open, baseline, serialized, draftScope, loadFailed, dirty, creatingWithActor, draftActor, openingUnsaved, uiText])
+
+  const recover = async (entry: PersonDraft) => {
+    if (busy || lock.current || dirty) return
+    const epoch = loadEpoch.current
+    lock.current = true
+    setBusy(true)
+    try {
+      if (resource) {
+        const current = await StudioEntitiesApi.get(kind, resource.id)
+        if (!current.data || current.data.project_id !== resource.project_id) throw new Error()
+      }
+      const scope = await personDraftScope(kind, resource?.project_id ?? projectId, resource?.id)
+      if (epoch !== loadEpoch.current || scope !== draftScope) return
+      const draft: PersonDraft = readWorkDraft(entry.draftKey)
+      if (!draft || draft.updated !== entry.updated) throw new Error()
+      let actorId = draft.actorId
+      if (actorId) {
+        try {
+          const { data } = await StudioEntitiesApi.get('actor', actorId)
+          if (!data || data.project_id !== projectId) actorId = null
+        } catch (reason) {
+          if (!(reason instanceof ApiError && [403, 404].includes(reason.status))) throw reason
+          actorId = null
+        }
+      }
+      if (epoch !== loadEpoch.current) return
+      if (draft.actorId && !actorId) void message.warning(uiText('原待选演员已不可用，请重新选择'))
+      activeDraft.current = draft.draftKey
+      if (!assetId) {
+        draftId.current = draft.draftKey.slice(scope.length) as ReturnType<typeof crypto.randomUUID>
+        setDraftActor(actorId)
+      }
+      setOpeningDetails(draft.opening)
+      const fields = { ...JSON.parse(baseline), ...draft.changes }
+      setName(fields.name)
+      if (!imageBased || draft.opening) {
+        setDescription((kind === 'character' ? fields.description : fields.supplementary_info) ?? '')
+        setTags(fields.tags ?? [])
+        if (kind === 'actor') setFacts(pickAssetFacts('actor', fields))
+        setVisualStyle(fields.visual_style ?? visualStyle)
+        setStyle(fields.style ?? style)
+      }
+      setRecoverable(previous => previous.filter(item => item.draftKey !== draft.draftKey))
+    } catch {
+      if (epoch === loadEpoch.current) {
+        setRecoverable([])
+        setDraftScope('')
+        setError(uiText('暂时无法恢复本机草稿，请重新打开核实'))
+      }
+    } finally {
+      if (epoch === loadEpoch.current) { lock.current = false; setBusy(false) }
+    }
+  }
+
   useEffect(() => {
     if (!open) return
     let active = true
@@ -242,6 +317,9 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     const { seed, defaultVisualStyle, getDefaultStyle } = initialOptions.current
     setBusy(true); lock.current = true; setLoadFailed(false); setFollowupPending(false)
     draftId.current = crypto.randomUUID()
+    activeDraft.current = ''
+    setDraftScope('')
+    setRecoverable([])
     setCreatingRole(false)
     setDraftActor(kind === 'character' && !assetId ? seed?.actorId ?? null : null)
     normalGenerationConfig.current = {}
@@ -282,6 +360,19 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         initial.facts = kind === 'character' ? {} : pickAssetFacts(kind, value)
       }
       if (!active) return
+      if (initialPage === 'editor' && (kind === 'actor' || kind === 'character')) {
+        try {
+          const scope = await personDraftScope(kind, savedResource.current?.project_id ?? projectId, assetId)
+          if (!active) return
+          setRecoverable(personDrafts(scope))
+          setDraftScope(scope)
+        } catch (reason) {
+          if (!active) return
+          if (!(reason instanceof ApiError && reason.status === 403)) {
+            setError(uiText('暂时无法核实本机草稿，重新打开后可重试'))
+          }
+        }
+      }
       setTags(initial.tags)
       setReferences(initial.references)
       setPublishName(initial.name)
@@ -331,6 +422,14 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       }
       if (!response.data) throw new Error(uiText("对象保存失败"))
       const next = response.data as Resource
+      clearDraft()
+      if (!resource && draftScope) {
+        setDraftScope('')
+        setRecoverable([])
+        try {
+          setDraftScope(await personDraftScope(kind, next.project_id ?? undefined, next.id))
+        } catch { void message.warning(uiText('暂时无法核实本机草稿，重新打开后可重试')) }
+      }
       setResource(next); savedResource.current = next; setBaseline(serialized); setPage('editor')
       try { await onSaved?.(next); setFollowupPending(false) }
       catch { setFollowupPending(true); setError(uiText("对象已保存，但场次关联或列表刷新未完成；请重试保存，不会重复创建对象")); return false }
@@ -358,6 +457,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     busy: open && (busy || generating || analysisBusy), save,
     saveBlockedReason: creatingWithActor ? uiText("请返回角色设定确认创建并选用，或解除待选演员。") : undefined,
     discard: () => {
+      clearDraft()
       if (!baseline) return
       setDraftActor(null)
       const saved = JSON.parse(baseline)
@@ -940,6 +1040,10 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
           : <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => { setPublishName(resource.name); setPage('publish') }}>{uiText("进入资产库")}</Button>}
         {dirty && <span>{uiText("保存设定后可进入资产库。")}</span>}
       </Space>}
+      {!busy && !dirty && page === 'editor' && recoverable.map(entry =>
+        <Alert key={entry.draftKey} type="info" showIcon message={uiText('本机未保存的设定')}
+          description={[new Date(entry.updated).toLocaleString(), ...Object.values(entry.changes)].filter(Boolean).join(' · ')}
+          action={<Button onClick={() => void recover(entry)}>{uiText('恢复本机草稿')}</Button>} />)}
       {error && <Alert type="error" showIcon message={error} action={loadFailed && <Button onClick={() => setLoadRetry(value => value + 1)}>{uiText("重试读取对象")}</Button>} />}
       {fullDetail && page !== 'publish' ? detailBody : page === 'publish' ? <div className="resource-editor-fields"><h3>{uiText("进入资产库 · 独立副本")}</h3>
         <label>{uiText("副本名称")}<Input aria-label={uiText("副本名称")} maxLength={255} value={publishName} onChange={event => setPublishName(event.target.value)} /></label>
@@ -1000,7 +1104,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     {open && creatingRole && kind === 'actor' && resource?.project_id && <ResourceEditorDrawer
       key={resource.id} open kind="character" projectId={resource.project_id}
       seed={{ name: resource.name, actorId: resource.id }} onClose={() => setCreatingRole(false)} />}
-    {open && <AssetDetailLeaveGuard navigationManaged={draftHost.managed} dirty={dirty || lookState.dirty} busy={busy || generating || lookState.busy} detecting={analysisBusy} canCancelDetection={analysisBusy && !analysisCancelling} cancellingDetection={analysisCancelling} partialSave={false}
+    {open && <AssetDetailLeaveGuard onDiscard={clearDraft} navigationManaged={draftHost.managed} dirty={dirty || lookState.dirty} busy={busy || generating || lookState.busy} detecting={analysisBusy} canCancelDetection={analysisBusy && !analysisCancelling} cancellingDetection={analysisCancelling} partialSave={false}
       savedActions={savedActions}
       saveAction={creatingWithActor ? uiText("创建并选用后离开") : undefined}
       closeRequested={closeRequested} onContinue={() => setCloseRequested(false)} onClose={closeEditor} save={saveBeforeLeaving} cancelDetection={() => analysisCancel.current()} />}

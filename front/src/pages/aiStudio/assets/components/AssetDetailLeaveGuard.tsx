@@ -6,6 +6,7 @@ import { useBeforeUnload, useBlocker, type Blocker } from 'react-router-dom'
 type Props = {
   navigationManaged?: boolean
   closeRequested?: boolean
+  onDiscard?: () => void
   onContinue?: () => void
   onClose?: () => void | Promise<void>
   dirty: boolean
@@ -21,7 +22,7 @@ type Props = {
 }
 
 /** 独立资产详情注册路由保护，内嵌档案继续由工作台统一管理。 */
-function AssetLeaveDialog({ closeRequested = false, onContinue, onClose, dirty, busy, detecting, canCancelDetection, cancellingDetection, partialSave, savedActions, saveAction, save, cancelDetection, blocker }: Props & { blocker?: Blocker }) {
+function AssetLeaveDialog({ closeRequested = false, onContinue, onDiscard, onClose, dirty, busy, detecting, canCancelDetection, cancellingDetection, partialSave, savedActions, saveAction, save, cancelDetection, blocker }: Props & { blocker?: Blocker }) {
   const uiText = useUiText()
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -41,6 +42,7 @@ function AssetLeaveDialog({ closeRequested = false, onContinue, onClose, dirty, 
     setError('')
     try {
       if (saveFirst && !await save()) { setError(uiText("保存未完整完成，请处理页面提示后重试。")); return }
+      if (!saveFirst && dirty) onDiscard?.()
       if (blocker?.state === 'blocked') blocker.proceed()
       else await onClose?.()
     } catch { setError(uiText("保存失败，编辑内容已保留。")) }
