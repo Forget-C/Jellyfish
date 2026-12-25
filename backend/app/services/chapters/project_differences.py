@@ -17,7 +17,7 @@ from app.schemas.studio.projects import ChapterRead
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceGroup
 from app.schemas.studio.story_identities import AliasCondition, StoryDetails, StoryWrite
 from app.schemas.studio.story_relations import DirectQuery
-from app.services.chapters import project_relations, project_roles
+from app.services.chapters import project_counterevidence, project_relations, project_roles
 from app.services.chapters.legacy_facts import recover_facts
 from app.services.chapters.identity_clues import current_clues
 from app.services.chapters.project_recommendations import review_match
@@ -205,8 +205,22 @@ async def differences(db, chapter, *, role_links=None):
         values = project_roles.compare(linked[local['owner']], match, local, role_links['by_identity'])
         rows.append(ProjectDifference(**values))
     seen = set()
+    disputed = []
+    for row, first, second in project_counterevidence.candidates(record.content):
+        if row['source'] not in linked or row['target'] not in linked:
+            continue
+        async for edge in project_counterevidence.conflicts(graph, row, first, second):
+            disputed.append(row)
+            rows.append(ProjectDifference(
+                field='relation', kind='冲突', owner=row['source'], target=first, peer_id=second,
+                semantic=row['code'], name=linked[row['target']].attributes['display_name'],
+                value=row['excerpt'], start=row['start'], excerpt=row['excerpt'],
+                before=[edge['scope'], edge.get('share') or row['forward']],
+                conditions={'scope': row['scope'], 'relation': edge['id']},
+                support=[edge['evidence']], against=[row['excerpt']],
+                reason='同范围实质反证', impact='暂停该关系自动采用和遍历，独立行动及其他时期不变'))
     for row in state.get('relations', []):
-        if text[row['start']:row['end']] != row['excerpt']:
+        if row in disputed or text[row['start']:row['end']] != row['excerpt']:
             continue
         if row['code'] == 'unspecified_kin' and not row.get('needs_review') and not row.get('pending_review'):
             if kept := await _kinship(graph, row, linked):

@@ -4,10 +4,11 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 const reorganize = process.argv.includes('--reorganize')
 const correct = process.argv.includes('--correct')
-const revision = reorganize || correct || process.argv.includes('--revision')
+const repeat = process.argv.includes('--repeat')
+const revision = repeat || reorganize || correct || process.argv.includes('--revision')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   env: { STORY_ACCESS_TEST: '1' },
-  prefix: 'chapter-groups-', port: reorganize ? 35838 : correct ? 35837 : revision ? 35831 : 35823, apiPort: reorganize ? 38838 : correct ? 38837 : revision ? 38831 : 38823,
+  prefix: 'chapter-groups-', port: repeat ? 35862 : reorganize ? 35838 : correct ? 35837 : revision ? 35831 : 35823, apiPort: repeat ? 38862 : reorganize ? 38838 : correct ? 38837 : revision ? 38831 : 38823,
 })
 try {
   const page = await device()
@@ -32,7 +33,7 @@ try {
   const name = '林先生'
   for (const [index, title] of ['早班', '晚班', '夜班', '原句复述'].entries()) {
     const shift = index === 3 ? '早班' : title
-    const raw_text = name + '遇到路人。' + shift + '工友叫他老林。' + shift + '经理叫他小林。' + (correct ? '短发青年走进来。' : '')
+    const raw_text = name + '遇到路人。' + (repeat && !index ? '早班工友叫他老林。\n早班工友叫他老林。\n' : shift + '工友叫他老林。') + shift + '经理叫他小林。' + (correct ? '短发青年走进来。' : '')
     const source_identities = [name, '路人'].map((excerpt, i) => ({
       name: excerpt, id: 'local-' + i, source: 'manual', mentioned_only: false,
       start: raw_text.indexOf(excerpt), end: raw_text.indexOf(excerpt) + excerpt.length, excerpt,
@@ -242,6 +243,15 @@ try {
     await button('章节建议').click()
     await button('查看明细').click()
     await page.getByText(/第 3 章.*老林/).first().waitFor()
+  } else if (repeat) {
+    const { path, raw_text } = rows[0]
+    await send(path, { raw_text: raw_text.replace('早班工友叫他老林。\n', '') }, 'PATCH')
+    const report = await send(evidence)
+    const alias = report.items.find(row => row.value === '老林')
+    assert.equal(alias.withdrawn.length, 1)
+    assert.equal(alias.pending, false)
+    assert.equal(report.citations[alias.withdrawn[0].request_id], undefined)
+    assert.equal(report.items.find(row => row.value === '小林').withdrawn.length, 0)
   } else if (revision) {
     const { path, raw_text } = rows[0]
     await page.goto(origin + story + '?tab=chapters')

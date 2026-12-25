@@ -95,6 +95,16 @@ export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDiff
     <p>{t('项目依据')} · {item.support?.join('、') || t('暂无')}</p>
     <p>{t('反证')} · {item.against?.join('、') || t('暂无')}</p>
     <p>{t('影响')} · {t(item.impact)}</p>
+    {item.kind === '冲突' && <details>
+      <summary>{t('区分变化与反证')}</summary>
+      <dl>
+        <dt>{t('剧情变化')}</dt><dd>{t('前后时期分别成立，请核对起止时间。')}</dd>
+        <dt>{t('后文揭示')}</dt><dd>{t('对照新证据与当时视点，保留人物原有认知。')}</dd>
+        <dt>{t('分析错判')}</dt><dd>{t('回原章核对所指、对白和误认，修正错误判断。')}</dd>
+        <dt>{t('主动改设定')}</dt><dd>{t('请在项目中明确修订，保留原决定和理由。')}</dd>
+        <dt>{t('来源失效')}</dt><dd>{t('核对剩余支持。无权或暂时读不到原句不会撤回出处。')}</dd>
+      </dl>
+    </details>}
     {item.decision && <p>{t(published(item) ? '已正式更新' : item.decision)} · {item.decision_reason} · {t(item.decision === '明确排除' ? '整个项目' : item.decision === '仅保留本章' ? '本章同一依据' : '本章本轮')}</p>}
     <Space wrap>{actions(item).map(action => <Button key={action} onClick={() => {
       choose({ item, action }); setReason(''); setError(false)
