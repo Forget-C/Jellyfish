@@ -63,6 +63,7 @@ export function ActorPhotoBatch({ entityId, images, views, angleLabel, disabled,
   const allowed = (item: Item) => !item.message && !item.scope?.blockers.length
   const active = items.filter(item => allowed(item) && !item.skipped)
   const moving = active.map(item => item.photo)
+  const affectedDefaults = active.filter(({ photo, scope }) => angle ? photo.is_view_default : scope?.view_default).length
   const confirm = async () => {
     setBusy(true)
     // 先校正非默认图，空视角首次成功后用该成员作为后续请求的预期默认图。
@@ -94,7 +95,9 @@ export function ActorPhotoBatch({ entityId, images, views, angleLabel, disabled,
   }
   const detail = ({ photo, scope, message, skipped }: Item) => <div key={photo.id}>
     <p>#{photo.id} · {message ?? angleLabel(photo.view_angle ?? 'FRONT')}{skipped && ' · ' + t('跳过')}</p>
-    {angle && !message && !skipped && <p>{sourceImpact(photo, images, moving)} · {targetImpact(angle, images)}</p>}
+    {angle && !message && !skipped && <p>{sourceImpact(photo, images, moving)} · {targetImpact(angle, images)}
+      {!images.some(row => row.view_angle === angle && row.is_view_default) && ' · ' + t('按首张成功校正的图片补缺')}
+    </p>}
     {scope && <RemovalImpact scope={scope} />}
   </div>
   if (index !== undefined) {
@@ -123,13 +126,14 @@ export function ActorPhotoBatch({ entityId, images, views, angleLabel, disabled,
       <p>{t('已选 {{count}} 张，可执行 {{ready}} 张，受限 {{blocked}} 张', {
         count: items.filter(item => !item.skipped).length, ready: active.length, blocked: items.filter(item => !allowed(item)).length,
       })}</p>
-      <p>{angle ? t('校正为{{angle}}', { angle: angleLabel(angle) }) : t('只移除可移除的档案照，保留原件。')}</p>
-      {angle && active.length > 0 && items.length > 1 && <p>{targetImpact(angle, images)}
-        {!images.some(row => row.view_angle === angle && row.is_view_default) && ' · ' + t('按首张成功校正的图片补缺')}
-      </p>}
-      {items.length > 1 && !expanded && active.map(({ photo, scope }) => angle
-        ? photo.is_view_default && <p key={photo.id}>{angleLabel(photo.view_angle ?? 'FRONT')} · {sourceImpact(photo, images, moving)}</p>
-        : scope && (scope.primary || scope.view_default || scope.last) && <div key={photo.id}>#{photo.id}<RemovalImpact scope={scope} /></div>)}
+      <p>{angle ? t('校正为{{angle}}', { angle: angleLabel(angle) }) : t('只移除可移除的档案照，保留原件。')}
+        {items.length > 1 && active.length > 0 && <>
+          {angle && ' · ' + targetImpact(angle, images)}
+          {affectedDefaults > 0 && ' · ' + t('涉及 {{count}} 张默认图', { count: affectedDefaults })}
+          {active.some(item => item.scope?.primary) && ' · ' + t('涉及主图')}
+          {active.some(item => item.scope?.last) && ' · ' + t('最后一张可用档案照')}
+        </>}
+      </p>
     </>}
     <Space wrap>
       <Button disabled={busy} onClick={onExit}>{done ? t('完成') : t('取消')}</Button>

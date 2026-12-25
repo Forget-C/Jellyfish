@@ -16,6 +16,7 @@ from app.models.studio import FileItem, FileUsage
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type
 from app.services.studio.entity_images import maintain_primary_image, maintain_view_defaults, require_image_writable
 from app.services.studio.files import require_available_file
+from app.services.studio.person_receipts import claim_person_request
 from app.services.studio.resource_references import validate_resource_references
 
 
@@ -54,10 +55,12 @@ async def adopt_reference_main(db, *, entity_type, entity_id, reference):
         raise HTTPException(404, "对象不存在")
     await require_asset_scope(db, target.project_id, "update")
     require_image_writable(entity_type)
-    await validate_resource_references(db, entity_type, target.project_id, [reference])
+    entity_id = target.id
+    actor = entity_type == "actor"
+    await validate_resource_references(db, entity_type, target.project_id, [reference],
+                                       saving=actor, saved_references=[] if actor else None)
     copy_id = uuid5(NAMESPACE_URL, f"object-main:{entity_type}:{entity_id}:{reference['file_id']}").hex
-    file = await copy_image_file(db, file_id=reference["file_id"], copy_id=copy_id, project_id=target.project_id)
-    angle = reference.get("view_angle") or "FRONT"
+    angle = reference.get("view_angle") or ("UNKNOWN" if actor else "FRONT")
     if reference.get("source_kind"):
         source_spec = entity_spec(reference["source_kind"])
         query = select(source_spec.image_model.view_angle).where(
@@ -69,6 +72,20 @@ async def adopt_reference_main(db, *, entity_type, entity_id, reference):
         if reference.get("view_angle") is not None:
             query = query.where(source_spec.image_model.view_angle == reference["view_angle"])
         angle = await db.scalar(query.order_by(source_spec.image_model.is_primary.desc(), source_spec.image_model.id).limit(1))
+    receipt = None
+    if actor:
+        # 旧入口按目标和来源文件幂等。改选已有照片走带原值核对的选择入口。
+        receipt, replay = await claim_person_request(db, f"adopt:{copy_id}", entity_id, reference, angle)
+        if replay or await db.get(FileItem, copy_id) is not None:
+            member = await db.scalar(select(spec.image_model).where(
+                spec.image_model.actor_id == entity_id, spec.image_model.file_id == copy_id,
+                spec.image_model.view_angle == angle, spec.image_model.is_primary.is_(True),
+            ))
+            if member is None or (replay and member.id != receipt.member_id):
+                raise HTTPException(409, "档案照或主图已变化，请重新核对")
+            receipt.member_id = member.id
+            return spec.image_read_model.model_validate(member).model_dump()
+    file = await copy_image_file(db, file_id=reference["file_id"], copy_id=copy_id, project_id=target.project_id)
     image = await db.scalar(select(spec.image_model).where(
         getattr(spec.image_model, spec.id_field) == entity_id, spec.image_model.file_id == file.id,
         spec.image_model.view_angle == angle,
@@ -77,6 +94,8 @@ async def adopt_reference_main(db, *, entity_type, entity_id, reference):
         image = spec.image_model(**{spec.id_field: entity_id, "file_id": file.id, "view_angle": angle})
         db.add(image)
         await db.flush()
+    if receipt is not None:
+        receipt.member_id = image.id
     image.is_primary = True
     await maintain_primary_image(db, spec, entity_id, image)
     await maintain_view_defaults(db, spec, entity_id, image)

@@ -520,7 +520,7 @@ _Avoid_：人工备注、验收要求、检查通过决定
 
 ### 项目资源与资产
 
-以下人物术语采用[已确认、待实施的增量设计](docs/development/design/person-assets.md)。[当前资产图片管理](docs/development/architecture/asset-image-management.md)仍有角色档案照与角色转化演员。增量完成后这两个术语仅用于解释旧资料，分步退出边界见[替代说明](docs/development/design/person-asset-transition.md)。其他资产保留 [ADR 0007](docs/development/adr/0007-project-resource-ownership-and-library-copies.md)、[ADR 0008](docs/development/adr/0008-image-source-resources-and-project-imports.md) 的适用规则。
+以下人物术语采用[分阶段实施的人物资产设计](docs/development/design/person-assets.md)。[当前资产图片管理](docs/development/architecture/asset-image-management.md)自 S05a.1 起保留旧角色档案照只读。角色直接入库转化演员的完整替代归 S05a.2，分步退出边界见[替代说明](docs/development/design/person-asset-transition.md)。其他资产保留 [ADR 0007](docs/development/adr/0007-project-resource-ownership-and-library-copies.md)、[ADR 0008](docs/development/adr/0008-image-source-resources-and-project-imports.md) 的适用规则。
 
 **资产库**：
 保存同一**租户**内可跨项目复用的演员、场所、道具和服装的共享资产集合。项目角色独立归属各自项目。

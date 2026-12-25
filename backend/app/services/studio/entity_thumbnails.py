@@ -82,15 +82,19 @@ async def resolve_thumbnail_infos(
     }
 
 
+async def _visible_images(db):
+    return select(FileItem).where(
+        await file_condition(db), FileItem.type == "image", FileItem.deleted_at.is_(None),
+        FileItem.delete_requested_at.is_(None), FileItem.is_project_cover.is_(False),
+    ).subquery()
+
+
 async def actor_portrait_summary(db, actor_ids: list[str]) -> dict[str, dict[str, Any]]:
     """列表只统计有权读取且原件仍完整的成员。失效主图保留占位，不推选其他成员。"""
     summary = {key: {"portrait_count": 0, "thumbnail": "", "portrait_unavailable": False} for key in actor_ids}
     if not actor_ids:
         return summary
-    files = select(FileItem).where(
-        await file_condition(db), FileItem.type == "image", FileItem.deleted_at.is_(None),
-        FileItem.delete_requested_at.is_(None), FileItem.is_project_cover.is_(False),
-    ).subquery()
+    files = await _visible_images(db)
     stmt = select(ActorImage.actor_id, ActorImage.is_primary, files.c.id,
                   files.c.storage_key, files.c.size_bytes).outerjoin(files, files.c.id == ActorImage.file_id).where(
         ActorImage.actor_id.in_(actor_ids), ActorImage.file_id.is_not(None),
@@ -125,10 +129,7 @@ async def role_covers(db, roles):
     }
     cast = {role.id: role.default_actor_id for role in roles}
     # 按常用优先、其余按套别列表顺序。失效原件不改变正式套数。
-    files = select(FileItem).where(
-        await file_condition(db), FileItem.type == "image", FileItem.deleted_at.is_(None),
-        FileItem.delete_requested_at.is_(None), FileItem.is_project_cover.is_(False),
-    ).subquery()
+    files = await _visible_images(db)
     rows = await db.execute(select(CharacterLook, CharacterLookImage.actual_actor, files.c.id,
                                    files.c.storage_key, files.c.size_bytes)
         .join(CharacterLookImage, CharacterLookImage.look_id == CharacterLook.id)

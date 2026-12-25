@@ -295,6 +295,8 @@ async def maintain_view_defaults(db, spec, entity_id, image=None, *, angles=None
     model = spec.image_model
     owner = getattr(model, spec.id_field)
     query = select(model).where(owner == entity_id)
+    if angles is None and image is not None and spec.id_field == "actor_id":
+        angles = [image.view_angle]
     if angles:
         query = query.where(model.view_angle.in_(angles))
     rows = list(await db.scalars(query.order_by(model.created_at, model.id)))
@@ -303,14 +305,8 @@ async def maintain_view_defaults(db, spec, entity_id, image=None, *, angles=None
         FileItem.type == "image", FileItem.delete_requested_at.is_(None), FileItem.deleted_at.is_(None),
     )))
     defaults = {}
-    for row in rows:
-        if row.file_id not in available:
-            row.is_view_default = False
-        elif row.is_view_default:
-            defaults.setdefault(row.view_angle, row)
-    if image is not None and image.file_id in available and image.is_view_default:
-        defaults[image.view_angle] = image
-    for row in rows:
+    # 同一视角按明确选择、原默认、入档顺序依次核验，原件失效不能占位。
+    for row in sorted(rows, key=lambda item: (not item.is_view_default, item is not image and item.is_view_default)):
         if row.file_id not in available or row.view_angle in defaults or row.view_angle == "UNKNOWN":
             continue
         if spec.id_field == "actor_id":

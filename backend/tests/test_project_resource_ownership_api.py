@@ -12,7 +12,7 @@ from app.dependencies import get_db
 from app.main import app
 from tests.test_generation_canvas_check_reference_media import solid_png
 from app.core import storage
-from app.models.studio import CharacterImage
+from app.models.studio import CharacterImage, FileItem
 from app.models.llm import Model, Provider, ModelCategoryKey
 
 
@@ -204,6 +204,49 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
             assert adopted.json()["data"]["is_primary"] is True
             adopted_again = await client.post(f"/api/v1/studio/entities/{kind}/private-actor/adopt-reference-main", json={"reference": reference})
             assert adopted_again.json()["data"]["id"] == adopted.json()["data"]["id"]
+            if kind == "actor":
+                endpoint = "/api/v1/studio/entities/actor/private-actor/adopt-reference-main"
+                raw_reference = {"file_id": file_id, "role": "identity"}
+                direct = await client.post(endpoint, json={"reference": raw_reference})
+                assert direct.status_code == 200, direct.text
+                assert direct.json()["data"]["view_angle"] == "UNKNOWN"
+                assert not direct.json()["data"]["is_view_default"]
+                replay = await client.post(endpoint, json={"reference": reference})
+                assert replay.status_code == 409
+                photos = await client.get("/api/v1/studio/entities/actor/private-actor/images")
+                assert [row["id"] for row in photos.json()["data"]["items"] if row["is_primary"]] == [direct.json()["data"]["id"]]
+                fake = await client.post("/api/v1/studio/files/upload", files={
+                    "file": ("fake.png", b"not an image", "image/png"),
+                })
+                assert fake.status_code == 201, fake.text
+                rejected = await client.post(endpoint, json={"reference": {
+                    "file_id": fake.json()["data"]["id"], "role": "identity",
+                }})
+                assert rejected.status_code == 422, rejected.text
+                # 原默认的文件记录仍在，但内容已经损坏。同角度新成员应补缺。
+                gallery = "/api/v1/studio/entities/actor/private-actor/images"
+                left = await client.post(gallery, json={"view_angle": "LEFT", "file_id": file_id})
+                assert left.json()["data"]["is_view_default"]
+                async with sessions() as session:
+                    key = (await session.get(FileItem, file_id)).storage_key
+                original = stored[key]
+                stored[key] = bytes(len(original))
+                try:
+                    valid = await client.post(gallery, json={"view_angle": "LEFT", "file_id": direct.json()["data"]["file_id"]})
+                    assert valid.status_code == 201, valid.text
+                    current = (await client.get(gallery)).json()["data"]["items"]
+                    assert [row["id"] for row in current if row["view_angle"] == "LEFT"
+                            and row["is_view_default"]] == [valid.json()["data"]["id"]]
+                finally:
+                    stored[key] = original
+                member = f"{gallery}/{direct.json()['data']['id']}"
+                scope = await client.get(member + "/removal")
+                removed = await client.delete(member, params={"review": scope.json()["data"]["review"]})
+                assert removed.status_code == 200, removed.text
+                replay_removed = await client.post(endpoint, json={"reference": raw_reference})
+                assert replay_removed.status_code == 409
+                current = (await client.get(gallery)).json()["data"]["items"]
+                assert all(row["id"] != direct.json()["data"]["id"] for row in current)
             create_adopted = await client.post(f"/api/v1/studio/entities/{kind}", json={
                 "id": "adopted-at-create", "name": "仅创建并采用主体", "project_id": "project-a",
                 "references": [reference], "adopt_reference": reference,
