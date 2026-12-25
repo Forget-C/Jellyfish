@@ -11,6 +11,8 @@ const variants = { 写废稿: '林渡离开。', 写车间: raw.replace('3.5', '
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's07-creation-', port: 16745, apiPort: 17745,
   env: { CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({ idea: { variants } }), CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1',
+    CANVAS_BROWSER_REWRITE: JSON.stringify({ '': { changes: [{ index: 0, text: '林渡转过身来。' }] } }),
+    CANVAS_BROWSER_SEMANTIC: JSON.stringify({ targeted: [{ index: 0, finding: '等价转述' }] }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }), CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 console.log(output)
@@ -103,6 +105,47 @@ try {
     assert.equal((await list()).length, index + 1)
     console.log(title, chapter.id, chapter.structured_script.conversion.task_id)
     await page.waitForURL(url => url.searchParams.has('edit') || url.searchParams.has('canvases'))
+    if (process.argv.includes('--delivery')) {
+      const { checkPreparation } = await import('./script-handoff.mjs')
+      const path = studio + '/chapters/' + chapter.id
+      const reopen = async () => {
+        const fresh = await device()
+        await fresh.goto(url)
+        await fresh.getByRole('button', { name: new RegExp(title + ' · 编辑章节') }).click()
+        await fresh.getByRole('button', { name: '剧本', exact: true }).click()
+        return fresh
+      }
+      const fresh = await reopen()
+      const click = name => fresh.getByRole('button', { name, exact: true }).click({ timeout: 5000 })
+      const analyze = name => analyzeChapter(fresh, { api, id: chapter.id, send }, name)
+      await click(/核对清单/)
+      await click(/^语义待查/)
+      await analyze('授权定向核对')
+      await fresh.getByText(/等价转述.*林渡回身/).first().waitFor({ timeout: 4000 })
+      await click(/核对清单/)
+      await click('局部重做')
+      await fresh.getByRole('region', { name: '按现稿调整' }).getByLabel(/林渡回身/).check()
+      await analyze('按现稿生成候选')
+      for (const choice of ['采用此项', '预览所选修改', '应用所选到本机稿']) await click(choice)
+      assert.deepEqual(await send(path), chapter)
+      await click('保存')
+      await fresh.getByText('当前正式剧本', { exact: true }).waitFor({ timeout: 6000 })
+      await fresh.close()
+      const reader = await reopen()
+      const current = await send(path)
+      const [action, dialogue] = current.structured_script.scenes[0].items
+      const [initial, speech] = chapter.structured_script.scenes[0].items
+      assert.equal(action.text, '林渡转过身来。')
+      assert.equal(action.id, initial.id)
+      assert.deepEqual(action.participant_ids, initial.participant_ids)
+      assert.deepEqual(dialogue, speech)
+      assert.deepEqual(current.structured_script.conversion, chapter.structured_script.conversion)
+      assert.deepEqual(current.understanding, chapter.understanding)
+      assert.equal(current.raw_text, raw)
+      await checkPreparation(reader, send, path)
+      console.log('采用重做', title, chapter.id, action.revision.task_id)
+      await reader.close()
+    }
   }
   await page.goto(url)
   await button(/新建章节/).click()

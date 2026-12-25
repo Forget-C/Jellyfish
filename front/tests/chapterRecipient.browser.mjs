@@ -109,10 +109,19 @@ try {
   await page.getByText(/第 3 场.*交接未决.*阿旧拿钥匙开门/).first().waitFor({ timeout: 3000 })
   await page.getByText(/原判仅作出处/).first().waitFor({ timeout: 3000 })
   await button('编辑剧本').click()
+  if (process.argv.includes('--delivery')) {
+    const { checkPreparation } = await import('./script-handoff.mjs')
+    await checkPreparation(page, send, path, [lines[2]])
+    await open()
+  }
   await preview()
   await button('同步接收人与后场').click({ timeout: 2000 })
   await button('保存').click()
   await page.getByText('当前正式剧本', { exact: true }).waitFor({ timeout: 5000 })
+  if (process.argv.includes('--delivery')) {
+    const { checkPreparation } = await import('./script-handoff.mjs')
+    await checkPreparation(page, send, path)
+  }
   const synced = await send(path)
   const script = synced.structured_script
   assert.deepEqual(script.scenes[1], original.scenes[1])

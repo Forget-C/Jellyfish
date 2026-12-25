@@ -10,6 +10,7 @@ const parts = [
   { excerpt: '青年林渡向老年林渡招手。', kind: 'action' },
   { excerpt: '他对他说：“走。”，只有江涛听见。', kind: 'dialogue', speaker: '他', dialogue: '走。', addressee: '他', listener: '江涛' },
   { excerpt: '江涛仅出声回应。', kind: 'sound', source: '江涛', restriction: '仅出声' },
+  { excerpt: '江涛低声澄清来人不是父亲，只有观众听清。', kind: 'sound', source: '江涛', restriction: '只有观众听清' },
 ]
 const raw = parts.map(part => part.excerpt).join('')
 const invalid = [...parts, { excerpt: '灯灭。', kind: 'description' }]
@@ -29,7 +30,7 @@ for (const [role_index, excerpt] of ['青年林渡', '老年林渡'].entries()) 
   const base = { targets: [1], role_index, certainty: '已确定', role: '提及', reason: '青年叫老年离开', evidence: [excerpt.slice(0, 2)] }
   references.push({ ...base, excerpt: '林渡', occurrence: role_index + 3 }, { ...base, excerpt: '他', occurrence: role_index + 1 })
 }
-for (const occurrence of [2, 3]) references.push({ ...references[0], occurrence })
+for (const occurrence of [2, 3, 4]) references.push({ ...references[0], occurrence })
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-reveal-', port: 16723, apiPort: 17723,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
@@ -97,7 +98,13 @@ try {
     assert.equal(call.attributes.restriction, '只有江涛听见。')
     assert.equal(listener.identity_id, outside.identity_id)
     assert.deepEqual(response.participation[listener.id].modes, ['voice'])
+    const clarification = scene.items[7]
+    assert.equal(clarification.text, '江涛低声澄清来人不是父亲，只有观众听清。')
+    assert.equal(clarification.attributes.restriction, '只有观众听清')
+    assert.deepEqual(participants(clarification).map(p => p.identity_id), [outside.identity_id])
+    assert.deepEqual(Object.values(clarification.participation).map(row => row.roles), [['source']])
     await button('阅读剧本').click()
+    await page.getByText('揭示限制 · 只有观众听清', { exact: true }).waitFor({ timeout: 3000 })
     await page.getByText('揭示限制 · 观众仅听见敲门声，不露脸', { exact: true }).waitFor({ timeout: 3000 })
     await button('保存').click()
     await page.getByText('当前正式剧本', { exact: true }).waitFor()
