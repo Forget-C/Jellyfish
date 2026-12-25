@@ -7,6 +7,7 @@ import type { ScriptHeader } from './ScriptHeader';
 import type { ScriptParticipation } from './ScriptParticipation';
 import type { ScriptPiece } from './ScriptPiece';
 import type { ScriptRevision } from './ScriptRevision';
+import type { ScriptUpdate } from './ScriptUpdate';
 /**
  * 保留用户输入的空白和换行，只拒绝全空内容。
  */
@@ -15,6 +16,7 @@ export type ScriptItem_Input = {
     kind: 'action' | 'dialogue' | 'description' | 'sound' | 'screen_text' | 'transition' | 'note';
     text: string;
     piece?: (ScriptPiece | null);
+    upstream?: (ScriptUpdate | null);
     revision?: (ScriptRevision | null);
     insertion?: (ScriptAddition | null);
     joined?: Array<ScriptHeader>;

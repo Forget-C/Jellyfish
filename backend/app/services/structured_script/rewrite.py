@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
+from app.services.chapters.explanations import source_version
 from app.services.directing.errors import DirectingOutputError
 from app.services.structured_script.guidance import requested_replacement
 
@@ -52,7 +53,7 @@ def propose(llm, inputs):
     """从被冻结的本机项构建请求，返回项依据由服务端确定。"""
     request = inputs.rewrite
     # 上次的回执与出处只在本机核对，现稿请求不得附带发出原文。
-    private = {'__all__': {'scene': {'items': {'__all__': {'insertion', 'revision'}}}}}
+    private = {'__all__': {'scene': {'items': {'__all__': {'insertion', 'revision', 'upstream'}}}}}
     data = request.model_dump(mode='json', exclude_defaults=True, exclude={'targets': private, 'neighbors': private})
     targets = [item.id for row in request.targets for item in row.scene.items]
     if request.insertion:
@@ -75,7 +76,7 @@ def propose(llm, inputs):
     if (reply.response_metadata.get('finish_reason') == 'length' or reply.tool_calls or reply.invalid_tool_calls
             or len(indexes) != len(result.changes) or any(i >= len(targets) for i in indexes)):
         raise DirectingOutputError('剧本重做超出范围或答复不完整')
-    return dict(request=data, changes=[_proposal(inputs, targets[c.index], c.text) for c in result.changes],
+    return dict(request=data, source_version=source_version(inputs.raw_text), changes=[_proposal(inputs, targets[c.index], c.text) for c in result.changes],
                 expansion=result.expansion)
 
 
@@ -97,6 +98,18 @@ def _verify_item(item, key, report):
                  and (not request.get('insertion') or item.get('insertion')))
     if not valid:
         raise HTTPException(409, '局部重做的出处或候选已变化，请重新核对')
+
+
+def _verify_update(item, prior, reports, changed):
+    """原文重转沿用该次实际输入，手改或按现稿重做不得丢失已有出处。"""
+    expected = prior.get('upstream')
+    revision = item.get('revision')
+    if revision and revision != prior.get('revision') and revision['source'] and (changed or expected):
+        report = reports[revision['task_id']]
+        links = [link for link in report['request']['sources'] if link['target'] == item['id']]
+        expected = dict(task_id=revision['task_id'], source_version=report.get('source_version'), links=links)
+    if item.get('upstream') != expected:
+        raise HTTPException(409, '请保留本项采用的最新原文出处')
 
 
 async def verify_revisions(db, chapter, script, source):
@@ -127,3 +140,4 @@ async def verify_revisions(db, chapter, script, source):
             _verify_item(item, key, reports[task_id])
             if key == 'insertion' and source != chapter.raw_text:
                 raise HTTPException(409, '请先核对剧本与当前原文的差异')
+        _verify_update(item, prior, reports, source != chapter.raw_text)

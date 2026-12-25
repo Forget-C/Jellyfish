@@ -7840,5 +7840,18 @@
   "各项按出处列示。映射不代表语义正确。": "Entries are listed by source. A mapping does not verify meaning.",
   "暂无记录": "No entries",
   "回到原文核对用途": "Review usage in the source",
-  "引用变更可能影响动作归属、对白和后续衔接。": "Changes to references may affect actions, dialogue and continuity."
+  "引用变更可能影响动作归属、对白和后续衔接。": "Changes to references may affect actions, dialogue and continuity.",
+  "核对上游变化": "Review upstream changes",
+  "保留采用时的剧本和出处。同文不能证明原义未变，大范围改稿的间接影响需人工核对。": "The adopted script and its sources are preserved. Unchanged words can carry a different meaning. Review indirect effects of extensive edits manually.",
+  "本项采用的新出处": "New source adopted for this item",
+  "最新原文": "Latest source",
+  "版本变化，请重新核对": "Version changed. Review again.",
+  "指代变化或待核对": "Reference changed or needs review",
+  "原处已删除、改写或无法唯一定位": "Source removed, rewritten or ambiguous",
+  "位置变化": "Location changed",
+  "关联承接需核对": "Check related continuity",
+  "新增、改写或重复 · 尚未转换或待核对": "New, edited or repeated · Not yet converted or needs review",
+  "原处已变化。可指定一项用当前选段更新正文，旧依据和其他字段保留供核对。": "Source changed. Choose an item to update from the selection. Earlier sources and other fields remain available for review.",
+  "指定更新原项": "Choose an original item to update",
+  "不指定": "None"
 }

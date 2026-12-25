@@ -30,7 +30,7 @@ export function withPieces(draft: ScriptDraft): ScriptDraft {
 
 // 浏览器选择为 UTF-16，原文以码点计数。已改写的原句没有可靠的自动切点。
 export function splitItem(item: ScriptItem, offset: number, proof: ScriptDraft['conversion']) {
-  if (item.insertion) return
+  if (item.insertion || item.upstream) return
   const text = item.text.slice(0, offset)
   const rest = item.text.slice(offset)
   if (!text.trim() || !rest.trim() || /[\uD800-\uDBFF]$/.test(text)) return

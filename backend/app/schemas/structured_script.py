@@ -111,6 +111,13 @@ class ScriptAddition(BaseModel, extra='forbid'):
     link: ScriptLink
 
 
+class ScriptUpdate(BaseModel, extra='forbid'):
+    """跨稿更新只保留本项新采用的出处，不覆盖首次整稿回执。"""
+    task_id: str
+    source_version: str
+    links: list[ScriptLink] = Field(min_length=1)
+
+
 class ScriptItem(BaseModel):
     """保留用户输入的空白和换行，只拒绝全空内容。"""
     model_config = ConfigDict(extra='forbid')
@@ -118,6 +125,7 @@ class ScriptItem(BaseModel):
     kind: Literal['action', 'dialogue', 'description', 'sound', 'screen_text', 'transition', 'note']
     text: str = Field(pattern=r'\S')
     piece: ScriptPiece | None = None
+    upstream: Annotated[ScriptUpdate | None, Field(exclude_if=lambda value: value is None)] = None
     revision: Annotated[ScriptRevision | None, Field(exclude_if=lambda value: value is None)] = None
     insertion: Annotated[ScriptAddition | None, Field(exclude_if=lambda value: value is None)] = None
     joined: Annotated[list[ScriptHeader], Field(default_factory=list)]

@@ -1,3 +1,4 @@
+import { ScriptUpstream } from './ScriptUpstream'
 import { ScriptRewritePanel, type RewriteReport } from './ScriptRewritePanel'
 import type { SemanticReport, SemanticControl } from './ScriptSemantic'
 import { scriptKinds } from './scriptItems'
@@ -2913,7 +2914,10 @@ function ChapterEditor({
             disabled={!ownership.editable || actionsLoading || !!conflict}
             change={rows => { if (canWrite()) setGuidance(JSON.stringify(rows) === JSON.stringify((restore ?? base)?.script_guidance ?? []) ? undefined : rows) }}
             draft={script ?? base?.structured_script ?? undefined} raw={rawText} selection={selectedRaw?.span} />}
+          {area === 'script' && base?.structured_script && <ScriptUpstream original={base.structured_script.source_text}
+            raw={rawText} version={rawVersion} draft={script ?? base.structured_script} identities={identities} reading={reading} locate={span => { setArea('source'); selectInRaw(span) }} />}
           {area === 'script' && base && (script ?? base.structured_script) && <ScriptRewritePanel
+            original={base.structured_script?.source_text ?? rawText} version={rawVersion}
             draft={(script ?? base.structured_script)!} guidance={guidanceRows} once={once}
             raw={rawText} selection={selectedRaw?.span} report={rewriteReport} update={setRewriteReport}
             disabled={!ownership.editable || actionsLoading || analysisBusy || !!conflict || rawText !== base.raw_text}

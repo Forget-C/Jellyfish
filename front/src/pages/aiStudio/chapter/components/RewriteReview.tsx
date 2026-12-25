@@ -24,7 +24,8 @@ function linkedChanges(draft: ScriptDraft, changes: RewriteReport['changes'], id
   return changes.filter(change => linked.has(change.target))
 }
 
-export function RewriteReview({ report, draft, basis, apply, disabled, locate }: {
+export function RewriteReview({ changed, report, draft, basis, apply, disabled, locate }: {
+  changed: boolean
   report: RewriteReport
   draft: ScriptDraft
   basis: string
@@ -43,6 +44,7 @@ export function RewriteReview({ report, draft, basis, apply, disabled, locate }:
   const addition = request.insertion
   // 只按该次说话人字段的正式指代恢复引用。重复出现或缺少参与者时禁止猜测。
   const revise = (scene: Scene, item: ScriptItem, text: string): ScriptItem | undefined => {
+    if (changed || item.upstream) return { ...item, text }
     const speaker = request.sources?.find(link => link.target === item.id && link.field === 'speaker')
     if (!speaker || item.kind !== 'dialogue') return { ...item, text }
     const refs = initial.conversion?.references.filter(ref => ref.start >= speaker.start && ref.end <= speaker.end) ?? []
@@ -115,6 +117,10 @@ export function RewriteReview({ report, draft, basis, apply, disabled, locate }:
         if (!choice) return item
         const generated = changes.find(row => row.target === item.id)!.text
         return { ...revise(scene, item, choice.text)!,
+          upstream: request.selection && (changed || item.upstream) ? {
+            task_id: report.taskId, source_version: report.source_version,
+            links: request.sources!.filter(link => link.target === item.id),
+          } : item.upstream,
           revision: { task_id: report.taskId, generated, source: !!request.selection } }
       }) }
     })
@@ -129,7 +135,7 @@ export function RewriteReview({ report, draft, basis, apply, disabled, locate }:
       const item: ScriptItem | undefined = addition ? { id: target, kind: addition.kind, text: '' } : scene?.items.find(row => row.id === target)
       if (!item || !scene) return null
       const position = addition ? scene.items.findIndex(row => row.id === addition.after) + 2 : scene.items.indexOf(item) + 1
-      const before = links.filter(link => link.target === target)
+      const before = item.upstream?.links ?? links.filter(link => link.target === target)
       const after = request.sources?.filter(link => link.target === target) ?? before
       const origin = item.revision ? t(item.revision.source ? '从原文重新转换' : '按现稿调整')
         : !before.length ? t('人工创作') : before.some(link => link.field === item.kind && link.excerpt === item.text) ? t('原稿转换') : t('人工调整')

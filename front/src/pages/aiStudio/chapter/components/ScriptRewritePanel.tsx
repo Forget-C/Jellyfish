@@ -1,13 +1,15 @@
+import { compareScriptSource } from './ScriptUpstream'
 import { Button } from 'antd'
 import { useState } from 'react'
 import { RewriteReview } from './RewriteReview'
-import type { ScriptDraft, ScriptGuidance, ScriptRewrite, ScriptInsertion, SourceSpan } from '../../../../services/generated'
+import type { ScriptDraft, ScriptGuidance, ScriptLink, ScriptRewrite, ScriptInsertion, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { sourceSlice } from '../../directing/sourceSelection'
 import { withPieces } from './scriptCuts'
 import { itemFields, scriptKinds } from './scriptItems'
 
 export type RewriteReport = {
+  source_version: string
   taskId: string
   start?: { draft: ScriptDraft; basis: string }
   request: ScriptRewrite & { suggestion: string }
@@ -16,6 +18,8 @@ export type RewriteReport = {
 }
 
 type Props = {
+  original: string
+  version: string
   basis: string
   apply: (draft: ScriptDraft) => void
   locate: (link: SourceSpan) => void
@@ -31,10 +35,11 @@ type Props = {
 }
 
 /** 在本机按稳定标识裁剪，未选项和无关参与者不进入任务。 */
-export function ScriptRewritePanel({ apply, locate, basis, raw, selection, draft, disabled, submit, report, update, guidance, once }: Props) {
+export function ScriptRewritePanel({ original, version, apply, locate, basis, raw, selection, draft, disabled, submit, report, update, guidance, once }: Props) {
   const t = useUiText()
   const [open, show] = useState(false)
   const [fromSource, setFromSource] = useState(false)
+  const [replacement, replace] = useState('')
   const [selected, select] = useState<string[]>([])
   const [location, setLocation] = useState('')
   const [kind, setKind] = useState<ScriptInsertion['kind']>('action')
@@ -45,7 +50,19 @@ export function ScriptRewritePanel({ apply, locate, basis, raw, selection, draft
   }
   if (!open) return <Button aria-expanded={false} onClick={() => show(true)}>{t('局部重做')}</Button>
   // 只认本次选段与现存项的原文映射。重文、同名和手写正文不能推断引用。
-  const links = withPieces(draft).conversion?.links ?? []
+  const previous = withPieces(draft).conversion?.links ?? []
+  const { relocate } = compareScriptSource(original, raw)
+  const items = draft.scenes.flatMap(scene => scene.items)
+  const links = items.flatMap(item => {
+    if (item.upstream) return item.upstream.source_version === version ? item.upstream.links : []
+    const rows = previous.filter(link => link.target === item.id)
+    const shifted = rows.map(relocate)
+    return shifted.every((row): row is ScriptLink => row !== undefined) ? shifted : []
+  })
+  const missing = items.filter(item => !links.some(link => link.target === item.id)
+    && previous.some(link => link.target === item.id && link.field === item.kind))
+  const chosen = fromSource && selection ? missing.find(item => item.id === replacement) : undefined
+  if (chosen && selection) links.push({ target: chosen.id, field: chosen.kind, ...selection, excerpt: sourceSlice(raw, selection) })
   const matches = new Set(links.filter(link => selection && link.start < selection.end && selection.start < link.end)
     .map(link => link.target))
   const scenes = draft.scenes.map((scene, i) => ({ position: i + 1, scene }))
@@ -90,6 +107,7 @@ export function ScriptRewritePanel({ apply, locate, basis, raw, selection, draft
     <Button disabled={!fromSource && !selection} onClick={() => {
       const ids = scenes.flatMap(({ scene }) => scene.items.filter(item => matches.has(item.id)).map(item => item.id))
       choose(fromSource ? selected : ids.length === 1 ? ids : [])
+      replace('')
       setLocation('')
       setFromSource(!fromSource)
     }}>{fromSource ? t('按现稿调整') : t('从原文重新转换')}</Button>
@@ -97,6 +115,17 @@ export function ScriptRewritePanel({ apply, locate, basis, raw, selection, draft
     {fromSource && selection ? <>
       <p>{t('原文选段')} [{selection.start},{selection.end}) · {sourceSlice(raw, selection)}</p>
       <p>{t('仅发送所选项的全部出处与现稿对照。生成可能产生费用，不会自动覆盖手改。')}</p>
+      {!!missing.length && <>
+        <p>{t('原处已变化。可指定一项用当前选段更新正文，旧依据和其他字段保留供核对。')}</p>
+        <select aria-label={t('指定更新原项')} value={chosen?.id ?? ''} onChange={e => {
+          replace(e.target.value)
+          choose(e.target.value ? [e.target.value] : [])
+          setLocation('')
+        }}>
+          <option value="">{t('不指定')}</option>
+          {missing.map(item => <option key={item.id} value={item.id}>{t(scriptKinds[item.kind])} · {item.text}</option>)}
+        </select>
+      </>}
       {stale && <p role="alert">{t('出处已变化，请先核对原文。')}</p>}
     </> : <p>{t('只调整勾选项正文，沿用当前手改和参与者。不发送原文或解释。生成可能产生费用，仅供对照。')}</p>}
     {inserting ? <div>
@@ -148,7 +177,7 @@ export function ScriptRewritePanel({ apply, locate, basis, raw, selection, draft
             ?.items.find(item => item.id === report.request.insertion?.after)?.text ?? t('待核对') : t('场首')}
         <br />{t(scriptKinds[report.request.insertion.kind])} · {report.changes[0]?.text ?? t('未提出修改')}
       </p>}
-      <RewriteReview key={report.taskId} {...{ report, draft, basis, apply, disabled, locate }} />
+      <RewriteReview changed={original !== raw} key={report.taskId} {...{ report, draft, basis, apply, disabled, locate }} />
       {report.expansion && <div>
         <strong>{t('需要另行授权')}</strong> · {report.expansion}
         <p>{t('未扩大范围。如需继续，请重新勾选目标后再生成。')}</p>
