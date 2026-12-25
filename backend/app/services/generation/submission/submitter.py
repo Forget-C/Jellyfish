@@ -97,6 +97,9 @@ class GenerationSubmitter:
             mode = TaskExecutionMode.remote
         data, target_type, target_id, inputs = split_snapshot(snapshot)
         data.update(model_name=model_name, provider_key=provider_key)
+        if command.candidate_appearance is not None:
+            # 继续调整只带回外貌，不把本次建议当作下一次的外貌要求。
+            data["candidate_appearance"] = command.candidate_appearance
         if receipt is not None:
             data["asset_image_request"] = receipt
         kind = command.operation.value

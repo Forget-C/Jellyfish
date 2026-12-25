@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
+import { defaultPrompt } from './appearancePrompt.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
   prefix: 's05a3_t09-', port: 28309, apiPort: 29309,
@@ -96,7 +97,7 @@ try {
   assert.deepEqual((await send(studio + '/entities/actor?project_id=' + project.id)).items, [])
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
-  assert.deepEqual(media_calls.map(row => row.body.prompt), [appearance])
+  assert.deepEqual(media_calls.map(row => row.body.prompt), [defaultPrompt(appearance)])
   console.log({ project: project.id, task_id, file: file.id, media: media_calls.length, calls })
 } finally {
   await cleanup()

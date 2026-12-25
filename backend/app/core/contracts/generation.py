@@ -140,6 +140,7 @@ class GenerationCommand(BaseModel):
     target: GenerationTarget
     request: GenerationSubmitRequest
     source_character_id: str | None = None
+    candidate_appearance: str | None = None
 
 
 class FrozenGenerationConfig(BaseModel):

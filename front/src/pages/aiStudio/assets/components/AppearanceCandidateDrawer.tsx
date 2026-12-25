@@ -7,6 +7,8 @@ import { DrawerDiscardDialog } from '../../../../components/layout/DrawerDiscard
 import { buildFileDownloadUrl } from '../utils'
 import { CandidateDestinations } from '../../components/CandidateDestinations'
 import { useActorPhotoConfirmation } from './useActorPhotoConfirmation'
+import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
+import { CandidateDirection, candidatePrompt, portraitTemplate, type CandidateCharacter, type Direction } from './CandidateDirection'
 import { CandidateHistory } from './CandidateHistory'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
 
@@ -16,12 +18,15 @@ type Step = 'edit' | 'select' | 'confirm'
 export function AppearanceCandidateDrawer({ projectId, initialTaskId, character, onClose, onCreated }: {
   projectId?: string
   initialTaskId?: string
-  character?: { id?: string; name?: string; description: string }
+  character?: CandidateCharacter
   onClose: () => void
   onCreated: (id: string) => void | Promise<unknown>
 }) {
   const id = useId()
   const t = useUiText()
+  const { defaultVisualStyle, getDefaultStyle } = useProjectStyleOptions()
+  const [projectStyle, setProjectStyle] = useState('')
+  const [overrides, setOverrides] = useState<Direction>()
   const [project, setProject] = useState('')
   // 仅预填显式标注的外貌片段，其他设定由用户逐段选择。
   const fragments = character?.description.split(/[。；;！？!?\n]/).map(text => text.trim()).filter(Boolean) ?? []
@@ -42,12 +47,25 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
   const basis = result?.metadata?.appearance_candidate
   const baseline: string = taskId ? basis?.appearance ?? '' : prefill
   const appearance = draft ?? baseline
-  const edited = appearance !== baseline
+  const defaults = {
+    style: character?.style || (projectId ? projectStyle : [defaultVisualStyle, getDefaultStyle(defaultVisualStyle)].filter(Boolean).join(' · ')),
+    portrait_template: portraitTemplate, actor_features: '', performance: '', suggestion: '',
+  }
+  const direction = overrides ?? defaults
+  const edited = appearance !== baseline || (Object.keys(defaults) as (keyof Direction)[]).some(key => defaults[key] !== direction[key])
+  const confirmed = {
+    style: direction.style.trim(), portrait_template: direction.portrait_template.trim(),
+    actor_features: direction.actor_features.trim(), performance: direction.performance.trim(), suggestion: direction.suggestion.trim(),
+  }
+  const prompt = candidatePrompt(appearance, confirmed)
   const [selected, setSelected] = useState('')
   useEffect(() => {
     if (!projectId) return
     const request = StudioProjectsService.getProjectApiV1StudioProjectsProjectIdGet({ projectId })
-    request.then(({ data }) => setProject(data?.name ?? ''))
+    request.then(({ data }) => {
+      setProject(data?.name ?? '')
+      setProjectStyle([data?.visual_style, data?.style].filter(Boolean).join(' · '))
+    })
       .catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
   }, [projectId])
@@ -82,7 +100,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
     setBusy(true)
     setError('')
     try {
-      const requestBody = { appearance: appearance.trim(), source_character_id: character?.id }
+      const requestBody = { appearance: appearance.trim(), source_character_id: character?.id, ...confirmed }
       const { data } = projectId
         ? await StudioGenerationTasksService.submitAppearanceCandidate({ projectId, requestBody })
         : await StudioGenerationTasksService.submitLibraryAppearanceCandidate({ requestBody })
@@ -91,6 +109,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
       setSelected('')
       adoption.clearSelection()
       setDraft(undefined)
+      setOverrides(undefined)
       setTaskId(data.task_id)
       setStep('select')
     } catch (cause) {
@@ -117,7 +136,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
   return <ResourceEditorFrame id={id} className="resource-upload-drawer" open drawer drawerWidth={720}
     title={t('智能创建')} backLabel={t('返回')} onClose={leave}
     actions={confirming ? adoption.action : editing ?
-      <Button type="primary" loading={busy} disabled={!!projectId && !project || !appearance.trim()} onClick={submit}>{t('生成候选')}</Button> :
+      <Button aria-label={t('生成候选')} type="primary" loading={busy} disabled={!!projectId && !project || !appearance.trim()} onClick={submit}>{t('生成候选')}</Button> :
       <Button aria-label={t('关闭')} onClick={leave}>{t('关闭')}</Button>}>
     <DrawerDiscardDialog open={discardOpen} drawerId={id} onContinue={() => setDiscardOpen(false)} onDiscard={onClose} />
     <div className="resource-editor-fields resource-upload-form">
@@ -145,6 +164,12 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
         <Input.TextArea aria-label={t('外貌要求')} maxLength={8000} rows={editing ? 5 : 2}
           value={editing ? appearance : baseline} readOnly={!editing} disabled={busy}
           onChange={event => setDraft(event.target.value)} /></label>}
+      {editing && <CandidateDirection character={character} projectStyle={projectStyle} value={direction}
+        disabled={busy || !!projectId && !project} onChange={setOverrides} />}
+      {!confirming && (editing || basis) && <label>{t('最终提示词')}
+        <Input.TextArea aria-label={t('最终提示词')} value={editing ? prompt : basis?.execution_prompt}
+          readOnly autoSize={{ minRows: 2, maxRows: 6 }} />
+      </label>}
       {edited && taskId && <p>{t('外貌要求有未提交的修改，不影响原任务。')}</p>}
       {editing && <p>{t('仅生成候选，选图确认后才创建演员。')}</p>}
       {!taskId && !busy && <CandidateHistory projectId={projectId} onOpen={id => {

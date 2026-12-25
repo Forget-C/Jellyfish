@@ -7,5 +7,10 @@
  */
 export type ProjectAppearanceCandidateRequest = {
     appearance: string;
+    actor_features?: string;
+    performance?: string;
+    style?: string;
+    portrait_template?: string;
+    suggestion?: string;
     source_character_id?: (string | null);
 };

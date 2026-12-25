@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
+import { defaultPrompt } from './appearancePrompt.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
   prefix: 's05a3_t05-', port: 28305, apiPort: 29305,
@@ -122,7 +123,7 @@ try {
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.equal(media_calls.length, 1)
-  assert.equal(media_calls[0].body.prompt, appearance)
+  assert.equal(media_calls[0].body.prompt, defaultPrompt(appearance))
   console.log({ task_id, fileId, project: project.id, media: media_calls[0].body, calls })
   await openLibrary()
   await button('找回已提交的候选').click()
@@ -222,7 +223,7 @@ try {
   assert.equal((await send(secondUrl)).outputs[0].file_id, secondId)
   const recorded = await send(controls)
   assert.deepEqual(recorded.calls, [])
-  assert.deepEqual(recorded.media_calls.map(c => [c.body.prompt, c.body.n]), [[appearance, 1], [secondPrompt, 1]])
+  assert.deepEqual(recorded.media_calls.map(c => [c.body.prompt, c.body.n]), [[defaultPrompt(appearance), 1], [defaultPrompt(secondPrompt), 1]])
   console.log({ second, secondId, actor: actor.id, media: recorded.media_calls.length })
 } finally {
   await cleanup()

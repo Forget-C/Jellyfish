@@ -9,15 +9,15 @@ import { LibraryImportDrawer } from './ResourceCreateButton'
 import { readResourceImages } from '../resourceImages'
 import { buildFileDownloadUrl } from '../utils'
 
-type Actor = { id: string; name: string }
+type Actor = { id: string; name: string; description?: string }
 
-type ActorPickerProps = { characterDescription?: string; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
+type ActorPickerProps = { characterStyle?: string; characterDescription?: string; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
   | { actorId: string | null; batch?: boolean; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
   | { actorId: null; batch?: never; characterId?: never; characterName?: never; onSaved?: never; onRecord: (id: string) => Promise<void> }
 )
 
 /** 复用项目演员检索。补记定妆照时不提供导入、改选或解除默认选角。 */
-export function DefaultActor({ characterDescription, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
+export function DefaultActor({ characterStyle, characterDescription, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState(false)
@@ -159,7 +159,8 @@ export function DefaultActor({ characterDescription, onManage, onConfirmed, proj
       </>}
     </div>}
     {creating && <AppearanceCandidateDrawer projectId={projectId}
-      character={{ id: characterId, name: characterName, description: characterDescription ?? '' }}
+      character={{ id: characterId, name: characterName, description: characterDescription ?? '',
+        style: characterStyle, actor: current?.id === actorId && !current?.failed ? current : undefined }}
       onCreated={() => setCreated(true)} onClose={() => setCreating(false)} />}
     {created && <Alert type="info" message={t('演员已创建，请在选角时另行选择。')} />}
     <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}

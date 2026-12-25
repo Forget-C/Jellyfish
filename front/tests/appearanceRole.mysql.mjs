@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
+import { defaultPrompt } from './appearancePrompt.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
   prefix: 's05a3_t07-', port: 28307, apiPort: 29307,
@@ -37,7 +38,8 @@ try {
     await button('生成候选').click()
     const response = await pending
     assert.equal(response.status(), 201, await response.text())
-    assert.deepEqual(response.request().postDataJSON(), source ? { appearance: text, source_character_id: source } : { appearance: text })
+    const { appearance: submitted, source_character_id: sourceId } = response.request().postDataJSON()
+    assert.deepEqual([submitted, sourceId], [text, source])
     await page.getByText('已归档，待采用', { exact: true }).waitFor()
     const { data: { task_id } } = await response.json()
     const result = await send(tasks + '/' + task_id + '/result')
@@ -122,7 +124,7 @@ try {
   await send(controls, { subject: ['default', 'admin'] })
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
-  assert.deepEqual(media_calls.map(call => call.body.prompt), [saved.text, draft.text])
+  assert.deepEqual(media_calls.map(call => call.body.prompt), [defaultPrompt(saved.text), defaultPrompt(draft.text)])
   console.log({ project: project.id, role: role.id, saved, draft, media: media_calls.map(call => call.body), calls })
 } finally {
   await cleanup()

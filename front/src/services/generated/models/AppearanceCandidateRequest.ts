@@ -7,4 +7,9 @@
  */
 export type AppearanceCandidateRequest = {
     appearance: string;
+    actor_features?: string;
+    performance?: string;
+    style?: string;
+    portrait_template?: string;
+    suggestion?: string;
 };

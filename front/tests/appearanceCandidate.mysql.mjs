@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
+import { defaultPrompt } from './appearancePrompt.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
   prefix: 's05a3_t01-', port: 28301, apiPort: 29301,
@@ -176,7 +177,7 @@ try {
   assert.equal(media_calls.length, 1)
   assert.equal(media_calls[0].body.n, 1)
   assert.equal(media_calls[0].body.model, 'gpt-image-1')
-  assert.equal(media_calls[0].body.prompt, appearance)
+  assert.equal(media_calls[0].body.prompt, defaultPrompt(appearance))
   console.log({ project: project.id, task_id, file: detail.id, media: media_calls[0].body, calls })
 } finally {
   await cleanup()

@@ -427,6 +427,7 @@ class TaskQueries:
                 Task.id, Task.project_id, Task.input_snapshot["execution_prompt"].as_string().label("prompt"),
                 Task.input_snapshot["model_name"].as_string().label("model_name"),
                 Task.input_snapshot["operation_input"].label("parameters"),
+                Task.input_snapshot["candidate_appearance"].as_string().label("appearance"),
                 Task.input_snapshot["source_character_id"].as_string().label("source_id"), Task.created_at,
             ).where(Task.id.in_(candidate_ids)))).all()
             # 仅向可查看原输入的用户提示仍属于本项目、且在任务创建时已存在的角色。
@@ -439,7 +440,8 @@ class TaskQueries:
                 available = source and source.project_id == row.project_id and source.created_at <= row.created_at
                 results[row.id].metadata = {"appearance_candidate": {
                     "source_character_id": row.source_id, "source_character_name": source.name if available else None,
-                    "project_id": row.project_id, "appearance": row.prompt, "execution_prompt": row.prompt, "model_name": row.model_name,
+                    "project_id": row.project_id, "appearance": row.appearance or row.prompt,
+                    "execution_prompt": row.prompt, "model_name": row.model_name,
                     "target_ratio": row.parameters.get("target_ratio"), "count": row.parameters["count"],
                 }}
         for row in summaries:
