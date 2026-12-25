@@ -87,7 +87,7 @@ export function ProjectDifferenceReview({ items, refresh, onUnavailable }: {
   const render = (item: ProjectDifference) => <article key={JSON.stringify(item)} style={{ overflowWrap: 'anywhere' }}>
     {groups.has(item) && <fieldset>
       <legend>{t('多章同一称谓')} · {item.name} · {item.value} · {Object.values(item.conditions ?? {}).join('、')}</legend>
-      {groups.get(item)?.map(row => <p key={row.token}>{t('第')} {row.chapter_index} {t('章')} · {t('支持')} · {row.sentence}</p>)}
+      {groups.get(item)?.map(row => <p key={row.token}>{t('第 {{index}} 章', { index: row.chapter_index })} · {t('支持')} · {row.sentence}</p>)}
       <Space wrap>{(['各章独立支持', '各章须合读'] as const).map(grouping =>
         <Button key={grouping} onClick={() => {
           choose({ item, action: '采用称谓', grouping, group: groups.get(item) }); setReason(''); setError(false)
@@ -95,7 +95,7 @@ export function ProjectDifferenceReview({ items, refresh, onUnavailable }: {
     </fieldset>}
     <TextComparison title={title(item)} subject={t(item.reason)} beforeLabel={t('已有值')} afterLabel={t('本章发现')}
       state={{ before: item.before.join('、'), after: item.value }} />
-    <p>{t('第')} {item.chapter_index} {t('章')} · {t('本章出处')} · #{item.start + 1}「{item.excerpt}」</p>
+    <p>{t('第 {{index}} 章', { index: item.chapter_index })} · {t('本章出处')} · #{item.start + 1}「{item.excerpt}」</p>
     {item.chapter_id && item.project_id && item.excerpt && <ChapterSourceLink
       chapterId={item.chapter_id} projectId={item.project_id} onUnavailable={onUnavailable} start={item.start} excerpt={item.excerpt}
       judgment={[item.name, item.value, ...Object.values(item.conditions ?? {})].join(' · ')}
@@ -136,7 +136,7 @@ export function ProjectDifferenceReview({ items, refresh, onUnavailable }: {
       <p>{choice?.item.name} · {choice?.item.value} · {choice && t(consequences[choice.action])}</p>
       {choice?.action === '追加出处' && <>
         <p>{t('适用条件')} · {Object.values(choice.item.conditions ?? {}).join('、') || t('未注明')}</p>
-        <p>{t('第')} {choice.item.chapter_index} {t('章')} · {choice.item.sentence}</p>
+        <p>{t('第 {{index}} 章', { index: choice.item.chapter_index })} · {choice.item.sentence}</p>
         <strong>{t('请排除项目回传、大纲复述和循环转引')}</strong>
       </>}
       {choice?.item.role && <>
@@ -148,7 +148,7 @@ export function ProjectDifferenceReview({ items, refresh, onUnavailable }: {
       </>}
       {choice?.group && <>
         <strong>{t(choice.grouping!)} · {t('请排除项目回传、大纲复述和循环转引')}</strong>
-        {choice.group.map(row => <p key={row.token}>{t('第')} {row.chapter_index} {t('章')} · {row.sentence}</p>)}
+        {choice.group.map(row => <p key={row.token}>{t('第 {{index}} 章', { index: row.chapter_index })} · {row.sentence}</p>)}
       </>}
       <Input.TextArea aria-label={t('决定理由')} placeholder={t('决定理由')} maxLength={255} value={reason}
         disabled={saving} onChange={event => setReason(event.target.value)} />

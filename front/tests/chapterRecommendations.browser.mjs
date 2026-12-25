@@ -19,7 +19,7 @@ const identities = names.map((name, i) => ({
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
 const { api, studio, origin, browser, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-recommend-', port: publishBatch ? 35849 : takeover ? 35848 : retryBatch ? 35847 : pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: publishBatch ? 38849 : takeover ? 38848 : retryBatch ? 38847 : pauseBatch ? 38846 : recheck ? 38845 : metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
+  prefix: 'chapter-recommend-', port: process.argv.includes('--collab-layouts') ? 36261 : publishBatch ? 35849 : takeover ? 35848 : retryBatch ? 35847 : pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: process.argv.includes('--collab-layouts') ? 39261 : publishBatch ? 38849 : takeover ? 38848 : retryBatch ? 38847 : pauseBatch ? 38846 : recheck ? 38845 : metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
   env: {
     CHAPTER_IDENTITY_TEST: takeover || recheck ? '1' : '',
     CANVAS_BATCH_LIMIT: outage ? 'outage' : single ? 'single' : shared ? 'shared' : '',
@@ -436,6 +436,13 @@ async function journey() {
           return
         }
         if (pauseBatch) {
+          if (process.argv.includes('--collab-layouts')) {
+            const { batchLayouts } = await import('./chapterCollaborationLayouts.mjs')
+            await batchLayouts(device, origin + story)
+            assert.deepEqual(await send(path), before)
+            assert.deepEqual(await send(studio + '/chapters/similar'), second)
+            return
+          }
           await list.getByRole('button', { name: '停止整批' }).click({ timeout: 5000 })
           await list.getByText(/尚未发出请求/).first().waitFor({ timeout: 4000 })
           await project.reload()
