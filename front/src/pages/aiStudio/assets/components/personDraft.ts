@@ -1,0 +1,37 @@
+import { StudioEntitiesService } from '../../../../services/generated'
+import { loadCurrentUser } from '../../../../store/useCurrentUser'
+import { readWorkDraft, workDraftKeys, workDraftPrefix } from '../../../../store/workDraft'
+import type { AssetFacts } from './AssetFactsFields'
+
+type Fields = AssetFacts & {
+  name?: string; description?: string; tags?: string[]
+  visual_style?: '现实' | '动漫' | null; style?: string | null
+}
+export type PersonDraft = {
+  draftKey: string; changes: Fields; original: Fields
+  actorId: string | null; opening: boolean; updated: number
+}
+
+/** 重读档案后按实际归属核权。新建和并行编辑各自保有独立的操作编号。 */
+export async function personDraftScope(kind: string, projectId?: string, assetId?: string) {
+  const { data } = await StudioEntitiesService.checkPersonDraftAccess({ action: assetId ? 'update' : 'create', projectId })
+  const owner = await loadCurrentUser(true)
+  if (!owner) throw new Error()
+  return workDraftPrefix('person', owner, JSON.stringify([projectId ?? null, kind, assetId ?? null]), data)
+}
+
+export function personDrafts(scope: string): PersonDraft[] {
+  return workDraftKeys(scope).map(key => readWorkDraft(key) as PersonDraft).filter(Boolean)
+    .sort((a, b) => b.updated - a.updated)
+}
+
+/** 仅存设定中改过的字段和比较依据。长期参考、档案照与已确认人选独立生效。 */
+export function personChanges(baseline: string, serialized: string) {
+  const saved = JSON.parse(baseline)
+  const changed = Object.entries(JSON.parse(serialized)).filter(([key, value]) =>
+    key !== 'references' && JSON.stringify(value) !== JSON.stringify(saved[key]))
+  return {
+    changes: Object.fromEntries(changed) as Fields,
+    original: Object.fromEntries(changed.map(([key]) => [key, saved[key]])) as Fields,
+  }
+}

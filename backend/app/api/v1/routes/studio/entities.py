@@ -22,10 +22,26 @@ from app.schemas.studio.image_sources import ImageSourceRequest
 from app.schemas.studio.assets import SceneCreate, SceneUpdate, PropCreate, PropUpdate, CostumeCreate, CostumeUpdate
 from app.schemas.task import TaskCreatedRead
 from app.services.one_shot_agents import AssetAnalysisRequest
+from app.services.studio.asset_access import require_asset_scope
+from app.services.studio.project_access import require_project
 from app.services.studio.entities import StudioEntitiesService
 from app.core.contracts.asset_prompts import AssetPromptReference
 
 router = APIRouter()
+
+
+@router.get("/drafts/access", operation_id="check_person_draft_access")
+async def check_person_draft_access(
+    action: Literal["create", "update"], project_id: str | None = None,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[str | None]:
+    """核实人物草稿目标范围的读写资格，返回项目实例标识。已有档案仍需单独重读。"""
+    if project_id is None:
+        await require_asset_scope(db, None, action)
+        return success_response(None)
+    project = await require_project(db, project_id, "read")
+    await require_project(db, project_id, action)
+    return success_response(project.draft_instance_id)
 
 
 @router.post("/character/{entity_id}/profile-images", operation_id="choose_character_profile_image")
