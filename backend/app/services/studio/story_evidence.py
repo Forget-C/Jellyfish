@@ -94,7 +94,13 @@ async def read_evidence(graph: _ProjectReader, kind: Subject, subject_id: UUID) 
         StoryEvidence.fact_id.in_(by_id.keys()),
     ).order_by(StoryEvidence.request_id))
     for row in rows:
-        by_id[row.fact_id].groups.append(EvidenceGroup.model_validate(row.receipt))
+        fact = by_id[row.fact_id]
+        group = EvidenceGroup.model_validate(row.receipt)
+        # 共同采用时，首份决定只是合读组的一个成员，不能再单独支撑该事实。
+        if any(ref.kind == "chapter" for ref in group.sources) and group.sources[0] in fact.groups[0].sources:
+            fact.groups[0].sources.extend(group.sources[1:])
+        else:
+            fact.groups.append(group)
     changes = await graph.db.scalars(select(StorySourceChange.receipt).where(
         StorySourceChange.project_id == graph.project_id, StorySourceChange.fact_id.in_(by_id),
     ).order_by(StorySourceChange.sequence))

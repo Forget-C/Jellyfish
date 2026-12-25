@@ -24,10 +24,25 @@ function actions(item: ProjectDifference): SuggestionChoice['action'][] {
   return options
 }
 
+/** 同名不代表同一事实。只合并同一目标、字段、具体值和全部限定相同的正式称谓。 */
+function sameAliases(items: ProjectDifference[]) {
+  const groups = new Map<string, ProjectDifference[]>()
+  for (const item of items) {
+    if (item.decision || !actions(item).includes('采用称谓') || !item.sentence) continue
+    const key = JSON.stringify([item.target, item.field, item.value, Object.entries(item.conditions ?? {}).sort()])
+    const group = groups.get(key) ?? []
+    if (group.length < 32 && !group.some(other => other.chapter_id === item.chapter_id || other.sentence?.trim() === item.sentence?.trim())) {
+      group.push(item)
+      groups.set(key, group)
+    }
+  }
+  return new Map([...groups.values()].filter(rows => rows.length > 1).map(rows => [rows[0], rows]))
+}
+
 /** 两处可复用同一批已保存的具体值。收起一致项，不把查看当作提交。 */
 export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDifference[]; refresh: () => Promise<void> }) {
   const t = useUiText()
-  const [choice, choose] = useState<{ item: ProjectDifference; action: SuggestionChoice['action'] }>()
+  const [choice, choose] = useState<{ item: ProjectDifference; action: SuggestionChoice['action']; group?: ProjectDifference[]; grouping?: SuggestionChoice['grouping'] }>()
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(false)
@@ -37,7 +52,10 @@ export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDiff
     setSaving(true)
     try {
       await StudioChaptersService.decideSuggestion({
-        projectId: item.project_id!, chapterId: item.chapter_id!, requestBody: { token: item.token!, action, reason },
+        projectId: item.project_id!, chapterId: item.chapter_id!, requestBody: {
+          token: item.token!, action, reason, grouping: choice.grouping,
+          additional: choice.group?.slice(1).map(row => ({ chapter_id: row.chapter_id!, token: row.token! })),
+        },
       })
       await refresh()
       choose(undefined)
@@ -45,12 +63,21 @@ export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDiff
     finally { setSaving(false) }
   }
   const changes = items.filter(changed)
+  const groups = sameAliases(changes)
   const same = items.filter(item => !changed(item) && !resolved(item))
   const done = items.filter(resolved)
   const labels: Record<string, string> = { aliases: '称谓', kind: '主类型', identity: '身份', relation: '关系' }
   const title = (item: ProjectDifference) => [item.name, t(item.kind),
     t(catalog.fields[item.field as keyof typeof catalog.fields]?.label ?? labels[item.field] ?? item.field)].join(' · ')
   const render = (item: ProjectDifference) => <article key={JSON.stringify(item)} style={{ overflowWrap: 'anywhere' }}>
+    {groups.has(item) && <fieldset>
+      <legend>{t('多章同一称谓')} · {item.name} · {item.value} · {Object.values(item.conditions ?? {}).join('、')}</legend>
+      {groups.get(item)?.map(row => <p key={row.token}>{t('第')} {row.chapter_index} {t('章')} · {t('支持')} · {row.sentence}</p>)}
+      <Space wrap>{(['各章独立支持', '各章须合读'] as const).map(grouping =>
+        <Button key={grouping} onClick={() => {
+          choose({ item, action: '采用称谓', grouping, group: groups.get(item) }); setReason(''); setError(false)
+        }}>{t(grouping)}</Button>)}</Space>
+    </fieldset>}
     <TextComparison title={title(item)} subject={t(item.reason)} beforeLabel={t('已有值')} afterLabel={t('本章发现')}
       state={{ before: item.before.join('、'), after: item.value }} />
     <p>{t('第')} {item.chapter_index} {t('章')} · {t('本章出处')} · #{item.start + 1}「{item.excerpt}」</p>
@@ -72,6 +99,10 @@ export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDiff
     <Modal open={!!choice} title={choice && t(choice.action)} onCancel={() => !saving && choose(undefined)}
       onOk={() => void submit()} confirmLoading={saving} okButtonProps={{ disabled: !reason.trim() }} okText={t('确认决定')}>
       <p>{choice?.item.name} · {choice?.item.value} · {choice && t(consequences[choice.action])}</p>
+      {choice?.group && <>
+        <strong>{t(choice.grouping!)} · {t('请排除项目回传、大纲复述和循环转引')}</strong>
+        {choice.group.map(row => <p key={row.token}>{t('第')} {row.chapter_index} {t('章')} · {row.sentence}</p>)}
+      </>}
       <Input.TextArea aria-label={t('决定理由')} placeholder={t('决定理由')} maxLength={255} value={reason}
         disabled={saving} onChange={event => setReason(event.target.value)} />
       {error && <Alert type="error" message={t('未能确认结果，请重新核对当前建议与权限')} />}

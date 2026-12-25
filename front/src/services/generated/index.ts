@@ -16,6 +16,7 @@ export type { ActorPhotoRemoval } from './models/ActorPhotoRemoval';
 export type { ActorUpdate } from './models/ActorUpdate';
 export type { AddCanvasCardTarget } from './models/AddCanvasCardTarget';
 export type { AddCatalogCard } from './models/AddCatalogCard';
+export type { AdditionalSource } from './models/AdditionalSource';
 export type { AddModelCard } from './models/AddModelCard';
 export type { AddTextCard } from './models/AddTextCard';
 export type { AdoptedObject } from './models/AdoptedObject';

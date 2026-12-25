@@ -22,6 +22,7 @@ export type ProjectDifference = {
     start: number;
     excerpt: string;
     conditions?: Record<string, string>;
+    sentence?: string;
     support?: Array<string>;
     against?: Array<string>;
     reason: string;
