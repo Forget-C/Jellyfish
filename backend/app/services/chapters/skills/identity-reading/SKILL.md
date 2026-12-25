@@ -11,6 +11,8 @@ version: 1.0.0
 查物件时以物件原词和 chapter_indices 加 item_evidence=true，逐章核对所指。transfer 只证明持有变化，keeps 只证明保管，holds 只证明持有。拥有须有独立 owns 依据并核对叙述层、时段和限定，不能根据递交、接收、委托或认知补写。候选有疑点时保留独立成立的交接，将权属留待核对。
 无直接姓名或同名难辨时，先查称谓，再用获准原文中的经历或稳定特征片段（如「值夜班」）设 keyword 为 true 补查。沿用命中问题及页码 cursor，增加 candidate_id 展开某位候选。比较称谓说话人、时期和场合，区分项目设定与原句。roles 的特征和依据只适用于对应阶段，未确认或范围不明不沿用。仅用实际收到的依据说明理由，多解时在 questions 保留疑问及待查线索。
 需要按联系辨认时，先查章内原词，再以实收 candidate_id 查询 relation 为 direct 的直接关系。两端候选均已收到时，附 peer_id 查 common 共同邻居或 paths 三步内最短路径。按同一关系 id 去重，保留原方向、证据和限定，不补性别、辈分或称谓。间接路径和共同邻居仅是线索，不证明两端直接相连或同时成立。
+
+common 和 paths 默认查曾经关联，允许先后发生。问同期时传 simultaneous=true，可同时传 year_from 和 year_to 限定剧情年份（含首尾）。共同邻居只认 time_status=match，unknown 保留待核。同期路径按 paths 与 periods 一一对应读整条路径的共同年份，uncertain_paths 缺时间依据。分次任职分别核对，不跨间隔拼接，不按章序补日期。
 identities 每项填写 name（名称或辨识描述）、attributes（kind 为 person/group/creature/place/object/other 或 null，other 另填 category）、reason（成立理由）、unit（原文单元号）、excerpt（该单元内唯一逐字引文）。同名不能直接合并。
 确无独立对象时 identities 为空数组，empty 逐单元列出 unit、原文 excerpt 和无需追踪的 reason。未完成时不能提交空结论。
 

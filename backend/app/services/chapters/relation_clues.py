@@ -9,18 +9,25 @@ async def relation_clues(graph, query):
     start, peer = query.candidate_id, query.peer_id
     if not start or query.source_id or query.keyword or (not peer and query.relation != 'direct'):
         return dict(status='查询失败')
+    period = dict(simultaneous=query.simultaneous, year_from=query.year_from, year_to=query.year_to)
     if query.relation == 'direct':
         result = await graph.query_relations(DirectQuery(identity=start, peer=peer, limit=5, cursor=query.cursor))
     elif query.relation == 'common':
         result = await graph.common_neighbors(NeighborQuery(
-            left=NeighborSide(identity=start), right=NeighborSide(identity=peer), cursor=query.cursor))
+            left=NeighborSide(identity=start), right=NeighborSide(identity=peer), cursor=query.cursor, **period))
     elif query.cursor:
         return dict(status='查询失败')
     else:
-        result = await graph.paths(PathQuery(identity=start, peer=peer))
+        result = await graph.paths(PathQuery(identity=start, peer=peer, **period))
     data = result.model_dump(mode='json', exclude_none=True, exclude={'basis', 'roles'})
     if query.relation == 'direct':
         data['roles'] = {item.semantic: result.roles[item.semantic] for item in result.items}
     data['status'] = {'complete': '完整', 'no_match': '范围内无匹配',
                       'limited': '仍有剩余', 'more': '仍有剩余'}[result.status]
+    if query.relation == 'common' and query.simultaneous:
+        data['items'] = [item for item in data['items'] if item['time_status'] != 'disjoint']
+        keys = {start, peer, *(item['neighbor'] for item in data['items'])}
+        data['names'] = {key: value for key, value in data['names'].items() if key in keys}
+        if not data['items'] and result.status == 'complete':
+            data['status'] = '范围内无匹配'
     return dict(relation=query.relation, clue_only=query.relation != 'direct', **data)
