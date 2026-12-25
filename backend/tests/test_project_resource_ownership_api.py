@@ -302,7 +302,18 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 prompt = role_render.json()["data"]["execution_prompt"]
                 assert "角色原始设定" in prompt
                 assert "不应继承" not in prompt
-                assert all(purpose in prompt for purpose in ("身份参考", "服装参考", "道具参考"))
+                purposes = ("身份参考", "服装参考", "道具参考")
+                assert all(purpose not in prompt for purpose in purposes)
+                for result in (role_render, role_preview):
+                    assert not result.json()["data"]["recommended_media"]["references"]
+                explicit = await client.post(
+                    f"/api/v1/studio/generation-prompts/assets/character/role-a/slots/{role_image.json()['data']['id']}/render",
+                    json={"references": role_references},
+                )
+                assert explicit.status_code == 200, explicit.text
+                selected_prompt = explicit.json()["data"]["execution_prompt"]
+                assert "不应继承" not in selected_prompt
+                assert all(purpose in selected_prompt for purpose in purposes)
                 scope = await client.get(f"/api/v1/studio/entities/actor/{actor_id}/removal")
                 deleted_copy = await client.delete(f"/api/v1/studio/entities/ACTOR/{actor_id}",
                                                    params={"review": scope.json()["data"]["review"]})
