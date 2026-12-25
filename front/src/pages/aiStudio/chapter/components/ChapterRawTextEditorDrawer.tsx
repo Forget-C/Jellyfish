@@ -2710,7 +2710,7 @@ function ChapterEditor({
             <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("故事理解")}</Button>
             {understanding && <SavedSource projectId={projectId} />}
-            {understanding && <ChapterImpacts projectId={projectId} localChapter={needsDraft ? chapterId : undefined} />}
+            {understanding && <ChapterImpacts readOnly={!ownership.editable} projectId={projectId} localChapter={needsDraft ? chapterId : undefined} />}
             {understanding && ownership.editable && <ChapterSuggestionDraft chapterId={chapterId} raw={rawText}
               identities={comparedIdentities} automatic={currentReadingForReview?.identity_reading?.identities}
               choices={projectChoices} impact={impact} saved={base} canWrite={canWrite}

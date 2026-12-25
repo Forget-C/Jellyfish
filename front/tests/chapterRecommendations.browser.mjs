@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const publishBatch = process.argv.includes('--publish-batch')
+const takeover = process.argv.includes('--takeover-batch')
 const retryBatch = process.argv.includes('--retry-batch')
 const pauseBatch = process.argv.includes('--pause-batch')
 const recheck = process.argv.includes('--recheck')
@@ -17,14 +18,118 @@ const identities = names.map((name, i) => ({
   name, excerpt: name, unit: 1, reason: '姓名和职业明示',
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-recommend-', port: publishBatch ? 35849 : retryBatch ? 35847 : pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: publishBatch ? 38849 : retryBatch ? 38847 : pauseBatch ? 38846 : recheck ? 38845 : metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
+const { api, studio, origin, browser, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'chapter-recommend-', port: publishBatch ? 35849 : takeover ? 35848 : retryBatch ? 35847 : pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: publishBatch ? 38849 : takeover ? 38848 : retryBatch ? 38847 : pauseBatch ? 38846 : recheck ? 38845 : metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
   env: {
-    CHAPTER_IDENTITY_TEST: recheck ? '1' : '',
+    CHAPTER_IDENTITY_TEST: takeover || recheck ? '1' : '',
     CANVAS_BATCH_LIMIT: outage ? 'outage' : single ? 'single' : shared ? 'shared' : '',
     JELLYFISH_SOURCE_LIMITS: JSON.stringify(shared ? { operation: { requests: 2 } } : {}),
     CANVAS_BROWSER_BATCH_REVIEW: batch ? '1' : '', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
+async function verifyBatchTakeover({
+  page, project, story, open, button, trigger, list, local, first, endpoint, adjust, send, path, before, second,
+}) {
+  const doubt = tab => tab.getByRole('textbox', { name: '疑点 林渡', exact: true })
+  const click = (tab, name) => tab.getByRole('button', { name, exact: true }).click({ timeout: 6000 })
+  async function previewChoice(tab) {
+    await click(tab, '试算项目建议')
+    await click(tab.getByRole('dialog', { name: '试算项目建议' }), '查看明细')
+  }
+  await open()
+  await previewChoice(page)
+  await page.getByRole('checkbox', { name: '建议更新 陈明' }).check()
+  await doubt(page).fill('核实旧称')
+  await click(page, '继续编辑')
+  await click(page, '旧章影响')
+  await local.getByRole('button', { name: '停止整批' }).waitFor()
+  const next = await page.context().newPage()
+  await next.goto(origin + story + '?tab=chapters')
+  await click(next, /见面 · 编辑章节/)
+  await click(next, '接管编辑')
+  await click(next, '故事理解')
+  await previewChoice(next)
+  assert.equal(await doubt(next).inputValue(), '核实旧称')
+  assert.ok(await next.getByRole('checkbox', { name: '建议更新 陈明' }).isChecked())
+  await doubt(next).fill('新决定')
+  await click(next, '继续编辑')
+  await button('接管编辑').waitFor()
+  await click(page, '故事理解')
+  await click(page, '旧章影响')
+  await local.getByText(/见面 · 等待执行/).waitFor()
+  assert.equal(await local.getByRole('button', { name: '停止整批', disabled: false }).count(), 0)
+  await click(next, '旧章影响')
+  const panel = next.getByRole('dialog', { name: '旧章影响' })
+  await panel.getByText(/见面 · 等待执行/).waitFor()
+  const held = first.find(row => row.questions[0].chapter_id === 'recommend')
+  const receipt = api + '/api/v1/film/tasks/' + held.task_id + '/result'
+  const control = endpoint.replace('?', '/control?')
+  const stop = { batch_id: held.batch_id, revisions: { [held.task_id]: held.revision }, pause: true }
+  await adjust({ subject: ['default', 'other'] })
+  assert.deepEqual(await send(endpoint), [])
+  assert.equal((await page.request.get(receipt)).status(), 404)
+  assert.equal((await page.request.post(control, { data: stop })).status(), 404)
+  const other = await page.context().newPage()
+  await other.goto(origin + story + '?tab=chapters')
+  await click(other, /见面 · 编辑章节/)
+  await click(other, '故事理解')
+  await previewChoice(other)
+  assert.equal(await doubt(other).inputValue(), '')
+  await other.close()
+  await adjust({ subject: ['default', 'admin'], report_mode: 'hold-batch-result', pause_worker: false })
+  const controls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
+  for (let i = 0; i < 100 && !(await controls()).batch_waiting; i++) await page.waitForTimeout(150)
+  assert.equal((await controls()).batch_waiting, 'hold-batch-result')
+  await project.reload()
+  await trigger.click()
+  const chapter = list.locator('article').filter({ hasText: '见面 · 核对中' })
+  await click(chapter, '停止本章')
+  await chapter.getByText(/在途请求/).waitFor()
+  await adjust({ report_mode: '' })
+  await list.getByText(/同名 · 已完成/).waitFor({ timeout: 20000 })
+  const fresh = await device()
+  await fresh.goto(origin + story + '?tab=story')
+  await click(fresh, '旧章影响')
+  await fresh.getByText(/见面 · 已暂停/).waitFor()
+  await fresh.getByText(/同名 · 已完成/).waitFor()
+  const { send: read } = storyboardRequests(fresh)
+  const rows = await read(endpoint)
+  const paused = rows.find(row => row.task_id === held.task_id)
+  assert.equal(paused.stop, 'paused')
+  assert.deepEqual(paused.findings, [])
+  assert.equal(paused.chapter_usage.used.requests, 2)
+  assert.equal(paused.batch_usage.used.requests, 4)
+  assert.equal(paused.batch_usage.pending.requests, 0)
+  assert.equal((await controls()).analysis_calls.map(value => JSON.parse(value)).filter(row => row.review_questions).length, 4)
+  assert.deepEqual(await read(path), before)
+  assert.deepEqual(await read(studio + '/chapters/similar'), second)
+  assert.deepEqual(await read(receipt), await send(receipt))
+  await next.goto(origin + story + '?tab=chapters')
+  await click(next, /见面 · 编辑章节/)
+  await click(next, '故事理解')
+  await previewChoice(next)
+  assert.equal(await doubt(next).inputValue(), '新决定')
+
+  // 另一批的结果在旧章删除后才返回，同名、同章序的新稿不能继承旧关联。
+  await adjust({ report_mode: 'hold-batch-result' })
+  const [late] = await read(endpoint, { request_id: crypto.randomUUID(), questions: held.questions })
+  for (let i = 0; i < 100 && !(await controls()).batch_waiting; i++) await page.waitForTimeout(150)
+  assert.equal((await controls()).batch_waiting, 'hold-batch-result')
+  const plan = await read(path + '/deletion-preview')
+  await read(path + '/deletion', { token: plan.token, settings: [] })
+  await read(studio + '/chapters', {
+    id: 'new-recommend', project_id: 'canvas-project', title: '见面', index: 97, raw_text: '作者重写。',
+  })
+  const replacement = await read(studio + '/chapters/new-recommend')
+  await adjust({ report_mode: '' })
+  for (let i = 0; i < 100 && (await controls()).batch_waiting; i++) await page.waitForTimeout(150)
+  assert.ok(!(await controls()).batch_waiting)
+  assert.equal((await fresh.request.get(path)).status(), 404)
+  assert.deepEqual(await read(studio + '/chapters/new-recommend'), replacement)
+  const remaining = await read(endpoint)
+  assert.ok(!remaining.some(item => item.task_id === late.task_id))
+  assert.ok(remaining.some(item => item.status === 'succeeded' && item.batch_id === held.batch_id))
+}
+
 async function verifyBatchAccess({
   page, api, studio, story, send, create, adjust, targets, revised, list, endpoint, body, path, before, second,
 }) {
@@ -119,7 +224,12 @@ async function verifyBatchAccess({
 }
 
 async function journey() {
-  const page = await device()
+  const context = takeover && await browser.newContext()
+  if (context) {
+    context.setDefaultTimeout(12000)
+    await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  }
+  const page = context ? await context.newPage() : await device()
   const { send } = storyboardRequests(page)
   const story = '/projects/canvas-project'
   const people = studio + story + '/story-identities'
@@ -235,6 +345,7 @@ async function journey() {
           assert.ok((await page.request.post(api + '/test/runtime-controls', { data })).ok())
         }
         if (retryBatch) await adjust({ report_mode: 'fail-correction' })
+        if (takeover) await adjust({ pause_worker: true })
         if (pauseBatch) await adjust({ pause_worker: true })
         if (recheck) await adjust({ pause_worker: true })
         await start.click({ timeout: 4000 })
@@ -242,6 +353,9 @@ async function journey() {
         assert.equal(response.status(), 201)
         const body = response.request().postDataJSON()
         const first = (await response.json()).data
+        if (takeover) return verifyBatchTakeover({
+          page, project, story, open, button, trigger, list, local, first, endpoint, adjust, send, path, before, second,
+        })
         if (retryBatch) {
           await list.getByText(/同名 · 已完成/).waitFor({ timeout: 20000 })
           const rows = await send(endpoint)

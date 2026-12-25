@@ -8,18 +8,18 @@ import { ChapterBatchProgress } from './ChapterBatchProgress'
 import { ChapterBatchScope } from './ChapterBatchScope'
 import { chapterLocation } from '../../directing/chapterNavigation'
 
-type Props = { projectId: string; localChapter?: string }
+type Props = { projectId: string; localChapter?: string; readOnly?: boolean }
 
-export function ChapterImpacts({ projectId, localChapter }: Props) {
+export function ChapterImpacts({ projectId, localChapter, readOnly }: Props) {
   const t = useUiText()
   const [open, setOpen] = useState(false)
   return <>
     <Button onClick={() => setOpen(true)}>{t('旧章影响')}</Button>
-    {open && <ImpactList localChapter={localChapter} key={projectId} projectId={projectId} close={() => setOpen(false)} />}
+    {open && <ImpactList readOnly={readOnly} localChapter={localChapter} key={projectId} projectId={projectId} close={() => setOpen(false)} />}
   </>
 }
 
-function ImpactList({ projectId, close, localChapter }: Props & { close: () => void }) {
+function ImpactList({ projectId, close, localChapter, readOnly }: Props & { close: () => void }) {
   const t = useUiText()
   const navigate = useNavigate()
   const [items, setItems] = useState<ChapterImpact[]>()
@@ -49,7 +49,7 @@ function ImpactList({ projectId, close, localChapter }: Props & { close: () => v
           <h3>{t(adopted ? '实际采用 · 局部核对' : '可能相关 · 无需重做')}</h3>
           {rows.map(row => <article key={JSON.stringify([row.chapter_id, row.owner, row.target, row.question])}
             className="project-outline-chapter">
-            <Checkbox disabled={!row.scope.executable || !row.scope.characters}
+            <Checkbox disabled={readOnly || !row.scope.executable || !row.scope.characters}
               aria-label={[row.title, row.name, row.question].join(' · ')}
               checked={selected.includes(row)} onChange={event => setSelected(event.target.checked
                 ? [...selected, row] : selected.filter(item => item !== row))}>
@@ -66,8 +66,8 @@ function ImpactList({ projectId, close, localChapter }: Props & { close: () => v
           </article>)}
         </section>
       })}
-    <ChapterBatchProgress projectId={projectId} key={generation} />
-    {!!selected.length && <ChapterBatchScope started={() => { setSelected([]); reload(n => n + 1) }} localChapter={localChapter} projectId={projectId} selected={selected}
+    <ChapterBatchProgress readOnly={readOnly} projectId={projectId} key={generation} />
+    {!readOnly && !!selected.length && <ChapterBatchScope started={() => { setSelected([]); reload(n => n + 1) }} localChapter={localChapter} projectId={projectId} selected={selected}
       change={setSelected} edit={chapterId => {
         close()
         if (localChapter !== chapterId) navigate(chapterLocation(projectId) + '&' + new URLSearchParams({ edit: chapterId }))

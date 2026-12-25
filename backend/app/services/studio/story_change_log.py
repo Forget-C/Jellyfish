@@ -9,7 +9,7 @@ from app.models import StoryChange
 
 
 UNDO_LIMIT = 30
-UNDO_OPERATIONS = ("relations", "merge", "split", "roles")
+UNDO_OPERATIONS = ("relations", "merge", "split", "roles", "links")
 
 
 def undo_candidates(graph):
