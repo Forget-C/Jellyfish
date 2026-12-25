@@ -58,7 +58,7 @@ function profileSnapshot(images: Picture[]) {
 type GenerationState = { taskId?: string; status: string; error?: string; slotId?: number; candidate?: boolean; originalFile?: string }
 export type Resource = AssetFacts & { tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
 type Props = {
-  drawer?: boolean; inline?: boolean; fullDetails?: boolean; renderToolbar?: (children: ReactNode) => ReactNode
+  forCasting?: boolean; drawer?: boolean; inline?: boolean; fullDetails?: boolean; renderToolbar?: (children: ReactNode) => ReactNode
   open: boolean; kind: ResourceKind; projectId?: string; assetId?: string; initialPage?: 'editor' | 'publish'
   seed?: { actorId?: string; name?: string; description?: string; visual_style?: '现实' | '动漫'; style?: string }
   onClose: () => void; onSaved?: (resource: Resource) => void | Promise<void>
@@ -68,7 +68,7 @@ type Props = {
 }
 
 /** 新建和详情共用对象草稿，生成设置只保留在本次打开的编辑器内。 */
-export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onClose, onSaved, onMainImageSaved, objectKind, onKindChange, initialPage = 'editor', drawer, inline, fullDetails = false, renderToolbar }: Props) {
+export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetId, seed, onClose, onSaved, onMainImageSaved, objectKind, onKindChange, initialPage = 'editor', drawer, inline, fullDetails = false, renderToolbar }: Props) {
   const uiText = useUiText()
   const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 767px)').matches)
   useEffect(() => {
@@ -85,6 +85,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const serverTasks = useTaskUiStore(state => state.serverItems)
   const [managedActor, setManagedActor] = useState<string>()
   const [castUnavailable, setCastUnavailable] = useState(false)
+  const [actorEditor, setActorEditor] = useState<{ id?: string }>()
   const [actingRole, setActingRole] = useState<string>()
   const [creatingRole, setCreatingRole] = useState(false)
   const [draftActor, setDraftActor] = useState<string | null>(null)
@@ -324,6 +325,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     activeDraft.current = ''
     setDraftScope('')
     setRecoverable([])
+    setActorEditor(undefined)
     setCreatingRole(false)
     setActingRole(undefined)
     setManagedActor(undefined)
@@ -981,13 +983,18 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       setCastUnavailable(false)
     } catch { /* 无法核对人选时不再展示旧档案。 */ }
   }
+  const controlsBusy = busy || generating || analysisBusy || loadFailed
   const detailFields = (kind === 'character' ? <CharacterFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} name={name} onName={setName} description={description} onDescription={setDescription} disabled={busy || generating || analysisBusy || loadFailed} styles={<>
     {!assetId && !resource && projectId && <DefaultActor projectId={projectId} actorId={draftActor}
       disabled={busy || generating || loadFailed} onSaved={setDraftActor} />}
+    {!assetId && !resource && projectId && <>
+      <Button block disabled={controlsBusy} onClick={() => setActorEditor({})}>{uiText("新建项目演员并待选")}</Button>
+      {savedActions.includes(uiText("项目演员")) && <Alert type="info" message={uiText("演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。")} />}
+    </>}
     {resource?.project_id && (!assetId || resource.id === assetId) && (castUnavailable ?
       <Button onClick={refreshCast}>{uiText('重新读取选角')}</Button> :
       <DefaultActor onManage={setManagedActor} key={resource.id} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
-      disabled={busy || loadFailed} onConfirmed={() => recordSave(uiText("选角"))} onSaved={actorId => {
+      disabled={controlsBusy} onConfirmed={() => recordSave(uiText("选角"))} onSaved={actorId => {
         if (savedResource.current?.id !== resource.id) return
         const next = { ...savedResource.current, default_actor_id: actorId }
         setResource(next)
@@ -996,7 +1003,6 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     {detailStyles}
   </>} /> : <AssetFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} type={kind} name={name} onName={setName} facts={facts} onFacts={setFacts} description={description} onDescription={setDescription}
     disabled={detailsLocked || busy || generating || analysisBusy || loadFailed} onAnalysis={resource && !detailsLocked ? () => { if (kind !== 'actor' || analysisCompleted || analysisError) setAnalysisOpen(true); else setAnalysisRequest(value => value + 1) } : undefined} analysisBusy={analysisBusy} analysisCancelling={analysisCancelling} analysisCompleted={analysisCompleted} analysisError={analysisError} onCancelAnalysis={() => void analysisCancel.current()}  styles={<>{actorTags}{detailStyles}</>} />)
-  const controlsBusy = busy || generating || analysisBusy || loadFailed
   const detailPictures = <AssetPictures actorName={kind === 'actor' ? resource?.name : undefined} onPhotoRemoved={() => {
     if (resource) { onMainImageSaved?.(); void reloadImages(resource.id) }
   }} onProfile={() => resource && setProfile({ id: resource.id })} onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onCorrectAngle={correctAngle} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={blockImageChoice || controlsBusy}
@@ -1044,7 +1050,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       escapeToParent={page !== 'editor' && (!fullDetail || page === 'publish')}
       backLabel={fullDetail && page !== 'publish' || page === 'editor' ? uiText("返回") : uiText("返回对象")} onClose={fullDetail && page !== 'publish' ? () => { if (busy || generating || analysisBusy || dirty) setCloseRequested(true); else void closeEditor() } : close} actionsRef={setReferenceToolbar}
       actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
-        {kind === 'actor' && resource?.project_id && <Button disabled={dirty || controlsBusy}
+        {kind === 'actor' && !forCasting && resource?.project_id && <Button disabled={dirty || controlsBusy}
           onClick={() => setCreatingRole(true)}>{uiText("用此演员新建制作角色")}</Button>}
         {resource?.project_id && (resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button> : <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => { setPublishName(resource.name); setPage('publish') }}>{uiText("进入资产库")}</Button>)}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
         <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || !images.some(image => image.file_id)} onClick={() => void publish()}>{uiText("确认入库")}</Button>
@@ -1128,8 +1134,21 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         await reloadImages(assetId)
       }} />}
     {open && managedActor && kind === 'character' && resource?.project_id && <ResourceEditorDrawer
-      key={managedActor} open drawer kind="actor" projectId={resource.project_id} assetId={managedActor}
+      key={managedActor} open drawer forCasting kind="actor" projectId={resource.project_id} assetId={managedActor}
+      onMainImageSaved={() => recordSave(uiText('演员档案照'))}
       onClose={refreshCast} />}
+    {open && actorEditor && kind === 'character' && projectId && <ResourceEditorDrawer
+      open drawer forCasting kind="actor" projectId={projectId} assetId={actorEditor.id}
+      onSaved={actor => {
+        if (!actorEditor.id) {
+          setActorEditor({ id: actor.id })
+          recordSave(uiText("项目演员"))
+        }
+      }}
+      onClose={() => {
+        if (actorEditor.id) setDraftActor(actorEditor.id)
+        setActorEditor(undefined)
+      }} />}
     {open && actingRole && kind === 'actor' && resource?.project_id && <ResourceEditorDrawer
       key={actingRole} open drawer kind="character" projectId={resource.project_id} assetId={actingRole}
       onClose={() => setActingRole(undefined)} />}
