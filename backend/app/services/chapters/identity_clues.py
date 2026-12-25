@@ -15,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.permissions import PermissionUnavailable
 from app.models.studio import Chapter
 from app.schemas.studio.story_evidence import EvidenceQuery
+from app.schemas.studio.story_relations import Year
 from app.schemas.studio.story_search import CandidateQuery, StorySearchBatch
 from app.schemas.studio.story_identities import StoryIdentity
 from app.services.chapters.analysis_scope import covered
@@ -33,12 +34,16 @@ class Question(BaseModel):
     candidate_id: str | None = Field(None, min_length=1, max_length=64)
     relation: Literal["direct", "common", "paths"] | None = None
     peer_id: str | None = Field(None, min_length=1, max_length=64)
+    simultaneous: bool = False
+    year_from: Year | None = None
+    year_to: Year | None = None
     offset: int = Field(0, ge=0)
     source_id: str | None = Field(None, min_length=1, max_length=64)
     chapter_indices: list[Annotated[int, Field(ge=1, le=2147483647)]] | None = Field(None, min_length=1, max_length=5)
     event: int | None = Field(None, ge=1)
     page_size: int | None = Field(None, ge=1, le=10)
     full_text: bool = False
+    item_evidence: bool = False
     summary_index: int | None = Field(None, ge=1, le=2147483647)
     summary_line: int | None = Field(None, ge=1)
     cursor: str | None = Field(None, max_length=80)
@@ -102,10 +107,11 @@ async def project_matches(budget, project_id, query):
 
 async def lookup_project(db, project_id, query, *, lock=False):
     """查证和采用共用同一资料投影，采用时在写事务中重读。"""
-    if query.peer_id and not query.relation:
+    timed = query.simultaneous or query.year_from is not None or query.year_to is not None
+    if (timed and query.relation not in ('common', 'paths')) or (query.peer_id and not query.relation):
         return dict(status="查询失败")
     candidate_options = query.relation or query.source_id or query.cursor or query.keyword or query.candidate_id
-    if query.chapter_indices or query.event or query.page_size or query.full_text:
+    if query.chapter_indices or query.event or query.page_size or query.full_text or query.item_evidence:
         if candidate_options or query.summary_index or query.summary_line:
             return dict(status='查询失败')
         from app.services.chapters.fact_use import search_saved
@@ -304,7 +310,7 @@ class IdentityClues:
         """仅允许查证，不接受项目标识或修改范围。"""
         @tool(args_schema=Batch)
         def identity_clues(queries: list[Question]) -> dict:
-            """先查章内原词 name 的位置和候选。必要时 project=true 查候选条件及反证，keyword=true 按原词片段查经历或特征，candidate_id 展开同一查询页的指定候选，relation 查已见候选的 direct 直接关系、common 共同邻居、paths 有界路径，peer_id 指另一候选，cursor 续查，source_id 查所列出处，summary_index 查指定章摘要，summary_line 按 next_line 补取。chapter_indices 指定最多五章查正式事件，page_size 限制候选数，单章加 event 直达原句，序号从 1 开始。未查到不撤销依据，项目候选不自动关联。"""
+            """先查章内原词 name 的位置和候选。必要时 project=true 查候选条件及反证，keyword=true 按原词片段查经历或特征，candidate_id 展开同一查询页的指定候选，relation 查已见候选的 direct 直接关系、common 共同邻居、paths 有界路径，peer_id 指另一候选，common 和 paths 默认查曾经关联，simultaneous=true 查同期，可加 year_from 和 year_to 限定剧情年份，cursor 续查，source_id 查所列出处，summary_index 查指定章摘要，summary_line 按 next_line 补取。chapter_indices 指定最多五章查正式事件，page_size 限制候选数，item_evidence=true 按物件查独立交接与权属依据，单章加 event 直达原句，序号从 1 开始。未查到不撤销依据，项目候选不自动关联。"""
             return self.llm.identity_clues(queries, self._lookup)
 
         identity_clues.handle_validation_error = lambda _: json.dumps(dict(status="查询失败"), ensure_ascii=False)
