@@ -80,7 +80,17 @@ try {
   assert.deepEqual((await send(url)).references, [reference])
   const file = studio + '/files/' + photo.file_id
   const usage = (await send(file)).asset_locations
-  assert.equal(usage.length, 2)
+  assert.deepEqual(usage.map(row => [row.kind, row.asset_id, row.image_id, row.source_image_id, row.reference_role]), [
+    ['actor', local.id, photo.id, null, null],
+    ['character', role.id, null, photo.id, 'identity'],
+  ])
+  const download = async url => {
+    const response = await page.request.get(url + '/download')
+    assert.equal(response.status(), 200)
+    return response.body()
+  }
+  const original = await download(file)
+  assert.deepEqual(original, originals.get(photo.file_id))
   const change = async (member, action) => {
     await reopen()
     await button(member === side ? '预览侧面图片 ' + side.id : '预览正面图片 ' + photo.id).click()
@@ -108,8 +118,12 @@ try {
   await button('选择参考服装').click()
   await button('上传参考图').waitFor()
   const upload = page.waitForResponse(r => r.url().includes('/files/upload'))
-  const buffer = originals.get(side.file_id)
-  await page.locator('.resource-reference-page input[type=file]').setInputFiles({ name: 'blue.png', mimeType: 'image/png', buffer })
+  // 在合成对照图上添加橙色方块，不触发局部修改任务。
+  const buffer = execFileSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-vf',
+    'drawbox=x=0:y=0:w=32:h=32:color=orange:t=fill', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'],
+  { input: original })
+  assert.notDeepEqual(buffer, original)
+  await page.locator('.resource-reference-page input[type=file]').setInputFiles({ name: 'edited.png', mimeType: 'image/png', buffer })
   const uploaded = (await (await upload).json()).data.id
   const costume = { role: 'costume', file_id: uploaded, source_kind: null, source_id: null, source_image_id: null, view_angle: null }
   await save()
@@ -121,7 +135,9 @@ try {
   }
   assert.deepEqual((await send(url)).references, [reference, costume])
   assert.deepEqual((await send(file)).asset_locations, usage)
-  assert.deepEqual(await (await page.request.get(file + '/download')).body(), originals.get(photo.file_id))
+  assert.notEqual(uploaded, photo.file_id)
+  assert.deepEqual(await download(studio + '/files/' + uploaded), buffer)
+  assert.deepEqual(await download(file), original)
   assert.deepEqual(await send(tasks), before)
   assert.deepEqual(await send(identities), originalIdentities)
   console.log(project.id, reference, costume)
