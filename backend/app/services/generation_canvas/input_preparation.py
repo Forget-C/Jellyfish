@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from app.core.contracts.media import MediaReference, VideoMediaInput, VideoSubjectMediaReference
 from app.core.contracts.generation_canvas import DesignMediaOrigin, DesignTextPayload
-from app.schemas.generation_canvas import CanvasDiagnostic, CanvasResolvedOutput, ModelCard, NamedImagePayload, PromptReference
+from app.schemas.generation_canvas import CanvasDiagnostic, CanvasResolvedOutput, ModelCard, NamedImagePayload, NamedImageReferenceCard, PromptReference
 from app.services.generation_canvas.design_references import REFERENCE_DESIGN_TYPES
 from app.services.generation_canvas.output_resolution import identity_key, prompt_references
 
@@ -206,6 +206,7 @@ class PreparedInputs:
     media: list[CanvasResolvedOutput]
     video: VideoInputCompilation | None
     warnings: list[CanvasDiagnostic]
+    scene_image_sources: set[str]
 
 
 def prepare_inputs(context, card, candidates, model_outputs, *, capability=None) -> PreparedInputs:
@@ -228,4 +229,9 @@ def prepare_inputs(context, card, candidates, model_outputs, *, capability=None)
     used.extend(carried)
     media = [item for item in used if item.modality != 'text']
     video = build_video_inputs(effective_card, [item for item in media if item.available and item.file_id]) if card.type == 'model.video' else None
-    return PreparedInputs(effective_card, by_source, refs, used, media, video, warnings)
+    scene_image_sources = {
+        ref.source.card_id for ref, _ in refs
+        if ref.source.port_id == 'image' and isinstance(source := context.cards.get(ref.source.card_id), NamedImageReferenceCard)
+        and source.scene_object_source
+    }
+    return PreparedInputs(effective_card, by_source, refs, used, media, video, warnings, scene_image_sources)
