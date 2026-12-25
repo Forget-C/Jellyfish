@@ -1,3 +1,4 @@
+import type { SemanticReport, SemanticControl } from './ScriptSemantic'
 import { scriptKinds } from './scriptItems'
 import { ScriptOrigins } from './ScriptOrigins'
 import { ScriptPreparation } from './ScriptPreparation'
@@ -538,6 +539,7 @@ function ChapterEditor({
   const preparationTask = useRef<string>()
   const [preparationError, setPreparationError] = useState<string>()
   const [previewScript, setPreviewScript] = useState(false)
+  const [semanticReport, setSemanticReport] = useState<SemanticReport>()
   const [scriptRepairs, setScriptRepairs] = useState<ScriptRepair[]>([])
   const [scriptWaits, setScriptWaits] = useState<ScriptWait[]>([])
   const [scriptCandidate, setScriptCandidate] = useState<ScriptDraft>()
@@ -1079,8 +1081,14 @@ function ChapterEditor({
           onSucceeded: async result => {
             const reading = result as AutomaticReading & FactReceipt & {
               classification_progress?: ClassificationReceipt; project_id?: string; chapter_id?: string
+              semantic_report?: SemanticReport
               script_repairs?: ScriptRepair[]; script_waits?: ScriptWait[]; script_candidate?: ScriptDraft
               applied: boolean; classifications: SourceClassification[]
+            }
+            if (reading.semantic_report) {
+              setSemanticReport(reading.semantic_report)
+              setAnalysisId(undefined)
+              return
             }
             if (reading.script_candidate || reading.script_waits?.length) {
               setScriptRepairs(reading.script_repairs ?? [])
@@ -1163,7 +1171,7 @@ function ChapterEditor({
   const admission = useToolAdmission()
   const confirmAnalysisModel = useModelConfirmation()
   const [analysisSuggestion, setAnalysisSuggestion] = useState(local?.analysisSuggestion ?? '')
-  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans' | 'fact_target' | 'boundary'>
+  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans' | 'fact_target' | 'boundary' | 'semantic'>
   const [reviewAnalysis, setReviewAnalysis] = useState<AnalysisOptions>()
   const submitAnalysis = (options: AnalysisOptions = {}) => {
     // 无法仅凭文字判断建议是否冲突。先让创作者对照已有决定，再授权实际请求。
@@ -1185,15 +1193,16 @@ function ChapterEditor({
     if (!canWrite()) return
     setSubmittingAnalysis(true)
     try {
+      const formal = !!options.semantic || !hasUnsavedChanges
       const request = sourceTaskRequest('analysis', {
         analysisSource, analysisSuggestion, options, hasUnsavedChanges, receipt, version: base?.basis_version,
       })
       const request_id = request.id
       const id = creating ? draftId : draftReading?.id ?? request_id
       // 最近一次授权与可采用的成果分开。停止或失败后，前者可能没有交付成果。
-      let previous = creating || hasUnsavedChanges ? draftReading?.latest ?? receipt?.task_id : lastFormalAnalysis
+      let previous = creating || !formal ? draftReading?.latest ?? receipt?.task_id : lastFormalAnalysis
       const independent = options.scope && options.scope !== 'first'
-      if (independent && chapterId && !hasUnsavedChanges && !previous) {
+      if (independent && chapterId && formal && !previous) {
         // 重开正式章后仅查上次任务标识。仍在途时由受理端拒绝，不代为确认重复计费。
         const history = await FilmService.listTasksApiV1FilmTasksGet({
           projectId, targetType: 'chapter_analysis', targetId: chapterId, limit: 1,
@@ -1204,8 +1213,8 @@ function ChapterEditor({
       }
       const followup = independent && previous
         ? { task_id: previous, intent: 'reanalyze_with_new_budget' as const } : undefined
-      const send = (followup: SourceAnalysisRequest['followup']) => confirmAnalysisModel(xStoryboardModel => chapterId && !hasUnsavedChanges
-        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion: analysisSuggestion, ...options, basis_version: options.scope && base?.basis_version } })
+      const send = (followup: SourceAnalysisRequest['followup']) => confirmAnalysisModel(xStoryboardModel => chapterId && formal
+        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion: options.semantic ? undefined : analysisSuggestion, ...options, basis_version: options.scope && base?.basis_version } })
         : options.scope === 'script' ? Promise.reject(new Error(uiText('请先保存或放弃本机修改，再按正式原文准备剧本。')))
         : StudioChaptersService.analyzeChapterDraft({ xStoryboardModel, requestBody: {
           followup, previous_task_id: options.scope && options.scope !== 'full' ? receipt?.task_id : undefined,
@@ -1233,12 +1242,12 @@ function ChapterEditor({
           wording: outlineWording(outlineDraft ?? reading?.outline), suggestion: analysisSuggestion,
         } : undefined)
         acknowledgeRequest('analysis', request)
-        setAnalysisSuggestion(current => current === analysisSuggestion ? '' : current)
+        if (!options.semantic) setAnalysisSuggestion(current => current === analysisSuggestion ? '' : current)
       }
-      setDraftReading(hasUnsavedChanges || creating
+      if (!options.semantic) setDraftReading(hasUnsavedChanges || creating
         ? { ...(receipt ? draftReading : undefined), id, source: analysisSource, latest: data?.task_id }
         : undefined)
-      if (!creating && !hasUnsavedChanges) setLastFormalAnalysis(data?.task_id)
+      if (!creating && formal) setLastFormalAnalysis(data?.task_id)
       if (preparing && ['identity_reading', 'references', 'script'].includes(options.scope ?? '')) {
         setPreparationError(undefined)
         preparationTask.current = data?.task_id
@@ -2098,6 +2107,13 @@ function ChapterEditor({
     || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
   const remaining = [script && uiText('剧本'), chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
   const hasUnsavedChanges = hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
+  const semantic: SemanticControl = {
+    report: semanticReport,
+    submit: !base || !ownership.editable || actionsLoading || analysisBusy || conflict || rawText !== base.raw_text ||
+      (base.structured_script && base.structured_script.source_text !== rawText) ? undefined
+      : review => void startAnalysis({ scope: 'script', semantic: review, spans: review.mode === 'full'
+        ? [{ start: 0, end: Array.from(rawText).length }] : review.items.flatMap(row => row.spans) }),
+  }
   // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
   const review = useMemo(() => consistencyResult
     ? { taskId: reportId, basis: checkBasis, report: consistencyResult, decisions, intent } : undefined, [reportId, checkBasis, consistencyResult, decisions, intent])
@@ -2637,6 +2653,8 @@ function ChapterEditor({
                 message.success(uiText("已复制当前文字"))
               } catch { message.warning(uiText("复制失败，可选中正文手动复制")) }
             }}>{uiText("复制当前文字")}</Button>} />}
+          {area === 'script' && analysis.task && <Button disabled={!ownership.editable || analysis.task.cancelRequested}
+            onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>}
           {area !== 'script' && <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
             {creating && (consistencyBusy || repairBusy) &&
               <span role="status">{uiText(consistencyBusy ? '请等待原文一致性检查结束或取消后创建' : '请等待修复建议生成结束或取消后创建')}</span>}
@@ -2854,7 +2872,7 @@ function ChapterEditor({
               {uiText("显示分类标记")}
             </Checkbox>}
           </Space>
-          {area === 'script' ? <ChapterScriptEditor chapter={base} draft={script ?? base?.structured_script ?? undefined}
+          {area === 'script' ? <ChapterScriptEditor semantic={semantic} chapter={base} draft={script ?? base?.structured_script ?? undefined}
             adopted={base?.structured_script} editing={!!script} disabled={!ownership.editable || actionsLoading || !!conflict}
             change={next => { if (canWrite()) {
               setSaveError('')
@@ -2906,7 +2924,7 @@ function ChapterEditor({
                     .map(person => <small key={person.id}> · {person.name}</small>)}
                 </p>)}
               </article>)}
-              {scriptCandidate && <ScriptOrigins draft={scriptCandidate} raw={rawText} waits={scriptWaits}
+              {scriptCandidate && <ScriptOrigins semantic={semantic} draft={scriptCandidate} raw={rawText} waits={scriptWaits}
                 classifications={classifications} locateSource={selectInRaw} />}
               <Space wrap>
                 {scriptCandidate && <Button type="primary" disabled={actionsLoading || analysisBusy || !!conflict || hasUnsavedChanges ||

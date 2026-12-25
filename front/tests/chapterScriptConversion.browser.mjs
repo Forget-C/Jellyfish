@@ -9,12 +9,16 @@ const references = [1, 2].map(occurrence => ({
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-conversion-', port: 16714, apiPort: 17714,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_SEMANTIC: JSON.stringify({
+      targeted: [{ index: 1, finding: '含义变化' }],
+      full: [{ index: 1, finding: '等价转述' }, { index: 2, finding: '同文换人' }, { index: 3, finding: '无据新增' }],
+    }), CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 try {
   const page = await device()
-  const { send } = storyboardRequests(page)
+  const controls = api + '/test/runtime-controls'
+  const { send, headers } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
   const button = name => page.getByRole('button', { name, exact: true })
   const { id, open } = await enterUnderstanding({ page, url, index: 2, title: '车间', raw })
@@ -128,6 +132,45 @@ try {
   await button('返回核对位置').click()
   assert.equal(await dialogue(page).inputValue(), '还要 35 元。')
   assert.equal(writes.length, 0)
+  await savedList.getByRole('button', { name: /^语义待查/ }).click()
+  await button('授权定向核对').waitFor({ timeout: 2500 })
+  await savedList.getByRole('checkbox', { name: '有意人工调整' }).nth(2).check()
+  const report = await analyzeChapter(page, { id, api, send }, '授权定向核对')
+  assert.equal(report.applied, false)
+  assert.equal(report.budget.task.used.requests, 1)
+  const prompts = async () => (await send(controls)).analysis_calls.map(line => JSON.parse(line)).filter(row => row.semantic)
+  const [targeted] = await prompts()
+  assert.equal(targeted.semantic, 'targeted')
+  assert.ok(!JSON.stringify(targeted).includes('车间 夜'))
+  assert.equal(targeted.items[1].intentional, true)
+  assert.ok(targeted.items[1].sources.some(row => row.excerpt === '还要 3.5 元。'))
+  await savedList.getByText(/含义变化.*还要 35/).waitFor({ timeout: 2500 })
+  await savedList.getByText(/未答项.*林渡转身/).waitFor({ timeout: 2000 })
+  await button('考虑全篇核对').click()
+  await button('放弃全篇核对').click()
+  assert.equal((await prompts()).length, 1)
+  await savedList.getByText(/含义变化.*还要 35/).waitFor()
+  await dialogue(page).fill('还要 3.5 元。')
+  await field('说话人').fill('江涛')
+  await field('动作').fill('林渡转过身来。')
+  await button('添加动作').click()
+  await field('动作').last().fill('林渡掏出钥匙。')
+  assert.equal((await prompts()).length, 1)
+  await button('考虑全篇核对').click()
+  const complete = await analyzeChapter(page, { id, api, send }, '授权全篇核对')
+  assert.equal(complete.applied, false)
+  assert.equal((await prompts())[1].raw_text, raw)
+  for (const label of [/等价转述.*转过身来/, /同文换人.*江涛/, /无据新增.*掏出钥匙/]) {
+    await savedList.getByText(label).waitFor({ timeout: 2500 })
+  }
+  const spans = [{ start: 0, end: raw.length }]
+  const invalid = await page.request.post(studio + '/chapters/' + id + '/analysis/tasks', { headers: headers(), data: {
+    request_id: crypto.randomUUID(), basis_version: saved.basis_version, scope: 'script', spans,
+    semantic: { mode: 'targeted', items: [{ text: '错误范围', spans }] },
+  } })
+  assert.equal(invalid.status(), 422)
+  assert.equal((await prompts()).length, 2)
+  assert.deepEqual(await read(), saved)
   const reader = await device()
   await reader.goto(url)
   await reader.getByRole('button', { name: /车间 · 编辑章节/ }).click()

@@ -5,6 +5,7 @@
 import type { AnalysisFollowup } from './AnalysisFollowup';
 import type { FactTarget } from './FactTarget';
 import type { ScriptBoundaryDecision } from './ScriptBoundaryDecision';
+import type { ScriptReview } from './ScriptReview';
 import type { SourceDecision } from './SourceDecision';
 import type { SourceSpan } from './SourceSpan';
 /**
@@ -21,6 +22,7 @@ export type SourceAnalysisRequest = {
     interactive?: boolean;
     decision?: (SourceDecision | null);
     fact_target?: (FactTarget | null);
+    semantic?: (ScriptReview | null);
     boundary?: (ScriptBoundaryDecision | null);
     scope?: 'first' | 'update' | 'selection' | 'identity' | 'full' | 'classification' | 'identity_reading' | 'references' | 'story_facts' | 'outline' | 'script';
     spans?: Array<SourceSpan>;

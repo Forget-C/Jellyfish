@@ -47,6 +47,7 @@ const plans = Object.fromEntries(Object.values(cases).map(rows => [source(rows),
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-continuity-', port: 16725, apiPort: 17725,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+    CANVAS_BROWSER_SEMANTIC: JSON.stringify({ targeted: [{ index: 0, finding: '否定或条件变化' }] }),
     CANVAS_BROWSER_NOVEL: JSON.stringify(plans),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
@@ -104,6 +105,15 @@ try {
         ['必要条件', '按钮', second, first], ['必要条件', '钥匙', saved.scenes[1].items[1].id, first],
       ])
       assert.deepEqual(links.filter(l => l.field === 'event').map(l => [l.target, l.start]), [[first, 7], [third, 7]])
+      await open()
+      await page.getByRole('textbox', { name: '动作', exact: true }).first().fill('林渡不用转动钥匙也能开门。')
+      await button(/核对清单/).click()
+      await button(/^语义待查/).click()
+      const { semantic_report: report } = await analyzeChapter(page, { id, api, send }, '授权定向核对')
+      assert.ok(report.items[0].sources.some(s => s.excerpt === '按住按钮'))
+      assert.ok(report.items[0].sources.some(s => s.excerpt === '转动钥匙'))
+      await page.getByText(/否定或条件变化.*不用转动钥匙/).waitFor({ timeout: 3000 })
+      assert.deepEqual((await read()).structured_script, saved)
       continue
     }
     assert.deepEqual(continuity, [

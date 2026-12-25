@@ -1,3 +1,4 @@
+import { ScriptSemantic, type SemanticControl } from './ScriptSemantic'
 import { Button, Space } from 'antd'
 import { useRef, useState } from 'react'
 import type { ScriptDraft, SourceClassification } from '../../../../services/generated'
@@ -8,6 +9,7 @@ type Entry = { reason: string; span?: Span; target?: string; wait?: number; text
 const groups = ['场界及结构', '表达顺序', '原文覆盖', '引用与定位', '逐字差异', '人工变化', '语义待查'] as const
 type Group = typeof groups[number]
 export type ChecklistSource = {
+  semantic?: SemanticControl
   raw: string
   locateSource?: (span: Span) => void
   focus?: (id: string) => void
@@ -161,6 +163,11 @@ export function ScriptChecklist(props: ChecklistSource & { draft: ScriptDraft })
       </Button>)}</Space>
       {group === '原文覆盖' && <p>{t('各项按出处列示。映射不代表语义正确。')}</p>}
       {group === '引用与定位' && !!entries.length && <p>{t('引用变更可能影响动作归属、对白和后续衔接。')}</p>}
+      {group === '语义待查' && props.semantic && <ScriptSemantic draft={draft} raw={chars} control={props.semantic}
+        risks={new Set([...rows.values()].flat().flatMap(row => row.target && !['场头', '按原文顺序', '已映射', '尚未核对语义'].includes(row.reason) ? [row.target] : []))}
+        gaps={rows.get('原文覆盖')!.flatMap(row => row.span && !row.target &&
+          (row.reason.startsWith('未转换') || (row.reason.startsWith('无独立映射') && !/^(第|场|动作|对白|说明|场头|声音|转场)?[\s\p{P}]*$/u.test(row.text))) ? [row.span] : [])}
+        locate={id => focus ? focus(id) : document.getElementById('candidate-' + id)?.focus()} />}
       {!entries.length && <p>{t('暂无记录')}</p>}
       <div key={group} style={{ maxHeight: '22vh', overflowY: 'auto' }}>
         {entries.map(({ text, reason, span }, i) => <div key={i}>

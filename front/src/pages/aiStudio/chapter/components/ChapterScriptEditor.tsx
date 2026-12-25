@@ -1,3 +1,4 @@
+import type { SemanticControl } from './ScriptSemantic'
 import { ScriptOrigins } from './ScriptOrigins'
 import { useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -72,7 +73,8 @@ function SceneItems({ scene, update, disabled, reading, objects, focus }: {
   </>
 }
 
-export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, hasSource, disabled, prepare }: {
+export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, hasSource, disabled, prepare, semantic }: {
+  semantic?: SemanticControl
   chapter?: ChapterRead
   draft?: ScriptDraft
   adopted?: AdoptedScript | null
@@ -108,7 +110,7 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
   return <div>
     <strong>{editing ? t('仅本机草稿') : t('当前正式剧本')}</strong> · <span>{draft.conversion ? t('原稿转换') : t('人工创作')}</span>
     {editing && draft.conversion && <p>{t('保存即采用本机剧本及所列正式原文、解释与身份依据。')}</p>}
-    <ScriptOrigins draft={draft} focus={focus} raw={adopted?.source_text ?? chapter?.raw_text ?? ''}
+    <ScriptOrigins semantic={semantic} draft={draft} focus={focus} raw={adopted?.source_text ?? chapter?.raw_text ?? ''}
       classifications={chapter?.source_classifications} />
     {adopted && <details open>
       <summary>{t('正式剧本采用的原文或设定')}</summary>
