@@ -65,7 +65,8 @@ const identityOutline = process.argv.includes('--identity-outline')
 const projectOutline = process.argv.includes('--project-outline')
 const suffix = process.argv.includes('--replay') ? 454 : process.argv.includes('--collab-layouts') ? (process.argv.includes('--counter') ? 662 : 660) : process.argv.includes('--resolve') ? 436 : process.argv.includes('--counter') ? 435 : process.argv.includes('--receipts') ? 430 : process.argv.includes('--group') ? 428 : process.argv.includes('--relations') ? 426 : identityOutline ? 417 : items ? 407 : projectOutline ? 404 : third ? 401 : verifySource ? 202 : handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-single-', port: 35600 + suffix, apiPort: 38600 + suffix,
+  prefix: 'chapter-single-', port: process.argv.includes('--publication') ? 36258 : 35600 + suffix,
+  apiPort: process.argv.includes('--publication') ? 39258 : 38600 + suffix,
   env: { ...singleEnv,
     CANVAS_BROWSER_FACTS: JSON.stringify(submission),
     CANVAS_BROWSER_OUTLINE: JSON.stringify(review ? { summary: '工程师在车间外。', events: [1] } : outline) },
@@ -243,9 +244,14 @@ try {
   assert.equal((await read(tasks)).items.length, 5)
   assert.deepEqual(writes, [...Array(5).fill('/api/v1/studio/chapters/drafts/analysis/tasks'), '/api/v1/studio/chapters'])
   assert.equal((await read(controls)).analysis_calls.length, retryOwner ? 7 : 6)
-  if (process.argv.includes('--group')) {
+  if (process.argv.includes('--group') || process.argv.includes('--publication')) {
     const { checkGroup } = await import('./chapterGroup.browser.mjs')
     await checkGroup({ device, origin, studio, read, chapter, ids })
+  }
+  if (process.argv.includes('--publication')) {
+    const { checkPublication } = await import('./chapterPublication.browser.mjs')
+    await checkPublication({ device, origin, studio, read, chapter })
+    assert.equal((await read(controls)).analysis_calls.length, 6)
   }
   if (process.argv.includes('--relations')) {
     const { checkRelations } = await import('./chapterRelationSuggestions.browser.mjs')
