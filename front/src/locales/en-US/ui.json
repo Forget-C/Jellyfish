@@ -7858,5 +7858,14 @@
   "新增、改写或重复 · 尚未转换或待核对": "New, edited or repeated · Not yet converted or needs review",
   "原处已变化。可指定一项用当前选段更新正文，旧依据和其他字段保留供核对。": "Source changed. Choose an item to update from the selection. Earlier sources and other fields remain available for review.",
   "指定更新原项": "Choose an original item to update",
-  "不指定": "None"
+  "不指定": "None",
+  "一并正式保存并采用剧本？": "Save these changes together and adopt the script?",
+  "暂不一并保存": "Keep editing separately",
+  "确认一并保存": "Confirm joint save",
+  "只保存剧本": "Save only the script",
+  "剧本已保存，其他修改仍留在本机。": "Script saved. Other edits remain on this device.",
+  "保存剧本所用依据": "Basis for saving the script",
+  "章节大纲": "Chapter outline",
+  "保留转换时的原文、解释、指代和剧情事实。": "The source, notes, references and story facts used in conversion are retained.",
+  "人工创作，按保存范围采用正式原文或本次一并保存的原文。": "Manual script. Uses the saved source or the source you choose to save with it."
 }

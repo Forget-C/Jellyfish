@@ -656,13 +656,23 @@ def _check_pending_participants(script, original):
         raise HTTPException(422, '请核对未决项缺口及删减决定。')
 
 
-async def _adopt_script(db, chapter, script):
+async def _adopt_script(db, chapter, script, update):
     """转换依据只允许沿用已采用记录，或使用本章当前版本的真实任务交付。"""
     from app.services.task_service import require_task_initiator
 
     from app.services.structured_script.rewrite import verify_revisions
 
-    source = chapter.raw_text
+    confirmed = update.pop('confirm_script_basis', False)
+    source = update.get('raw_text', chapter.raw_text)
+    if not source or not source.strip():
+        raise HTTPException(422, '请先正式保存章节原文或故事设定，再保存剧本。')
+    if update.get('restore_record_id'):
+        raise HTTPException(422, '请先恢复章节，再确认剧本依据。')
+    combined = chapter.understanding_unsaved or any(key in update for key in (
+        'raw_text', 'source_identities', 'source_explanations', 'source_classifications',
+        'draft_analysis', 'role_changes', 'identity_changes', 'relation_decisions', 'outline_edit'))
+    if combined and not confirmed:
+        raise HTTPException(422, '请确认将原文与理解一并保存，或仅保存剧本。')
     proof = script.get('conversion')
     adopted = chapter.structured_script or {}
     if not proof:
@@ -680,7 +690,7 @@ async def _adopt_script(db, chapter, script):
             raise HTTPException(409, '剧本候选不可用')
         key = 'script_deferred' if proof.get('pending_participants') else 'script_candidate'
         original = (task.result or {}).get(key) or {}
-        if (task.target_id != chapter.id or task.project_id != chapter.project_id or chapter.understanding_unsaved
+        if (task.target_id != chapter.id or task.project_id != chapter.project_id or combined
                 or proof['basis_version'] != ChapterRead.model_validate(chapter).basis_version
                 or original.get('conversion') != proof):
             raise HTTPException(409, '剧本候选或正式依据已变化，请重新核对')
@@ -699,11 +709,9 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     if update.get('source_classifications') is None:
         update.pop('source_classifications', None)
     if script := update.pop('structured_script', None):
-        if not chapter.raw_text.strip():
-            raise HTTPException(422, '请先正式保存章节原文或故事设定，再保存剧本。')
-        if update.get('raw_text', chapter.raw_text) != chapter.raw_text or update.get('restore_record_id'):
-            raise HTTPException(422, '请先单独保存原文，再确认剧本依据。')
-        update['structured_script'] = await _adopt_script(db, chapter, script)
+        update['structured_script'] = await _adopt_script(db, chapter, script, update)
+    elif update.pop('confirm_script_basis', False):
+        raise HTTPException(422, '请提供一并保存的剧本。')
     previous = content(chapter)
     pending_reading = False
     initiators = []
