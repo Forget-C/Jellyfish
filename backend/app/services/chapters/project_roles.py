@@ -46,7 +46,8 @@ def compare(person, match, local, links):
     existing = next((r for r in person.roles if r.id == target and r.identity_id == person.id), None)
     kind, reason = '新增', '本章有明确阶段，请核对是否新建故事角色'
     if link:
-        if (not existing or link.get('name') != local['name'] or existing.confirmation != 'confirmed' or link.get('needs_review')
+        changed = link.get('needs_review') or link.get('name') != local['name']
+        if (changed or not existing or existing.confirmation != 'confirmed'
                 or existing.decision_id != link['role_decision'] or existing.plot_scope != local['scope']):
             kind, reason = '冲突', '关联角色或剧情范围已变化，请重新核对'
         elif set(local['traits']) <= set(existing.traits):
