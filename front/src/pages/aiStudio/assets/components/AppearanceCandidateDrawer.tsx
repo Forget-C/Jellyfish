@@ -134,12 +134,18 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, onClose, o
         <p>{t('任务编号')} · {taskId}</p>
         {output && !output.deleted ? <>
           <Image width={240} src={buildFileDownloadUrl(output.file_id)} alt={t('外貌候选')} />
-          {!projectId ? <CandidateDestinations key={output.file_id} fileId={output.file_id} /> : created ? <p>{t('已加入演员档案')}</p> : <CandidateDestinations key={output.file_id} fileId={output.file_id}>
+          {created ? <p>{t('已加入演员档案')}</p> : <CandidateDestinations key={output.file_id} fileId={output.file_id}>
             <Button disabled={busy} onClick={() => {
               setSelected(selected ? '' : output.file_id)
               setError('')
             }}>{selected ? t('取消选择') : t('选用这张图片')}</Button>
           </CandidateDestinations>}
+          {!selected && <Button disabled={busy} onClick={() => {
+            locked.current = false
+            setResult(undefined)
+            setTaskId('')
+            setError('')
+          }}>{t('继续调整')}</Button>}
         </> : result && !['running', 'queued'].includes(result.status)
           ? <Alert type="warning" message={result.error || t('暂无可用图片')} />
           : !error && <><Spin size="small" /> {t('等待生成和归档')}</>}

@@ -1,4 +1,4 @@
-// 样本 B 第一段。从资产库生成，正式采用前不向普通成员公开。
+// 样本 B。采用只公开获准的库成员，不连带公开候选或任务。
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -124,6 +124,106 @@ try {
   assert.equal(media_calls.length, 1)
   assert.equal(media_calls[0].body.prompt, appearance)
   console.log({ task_id, fileId, project: project.id, media: media_calls[0].body, calls })
+  await openLibrary()
+  await button('找回已提交的候选').click()
+  await page.getByRole('button', { name: new RegExp(task_id) }).click()
+  await button('继续调整').click({ timeout: 4000 })
+  const secondPrompt = '雪夜，方脸，短发'
+  await page.getByRole('textbox', { name: '外貌要求' }).fill(secondPrompt)
+  const next = page.waitForResponse(r => r.url().endsWith('/library/appearance-candidates') && r.request().method() === 'POST')
+  await button('生成候选').click()
+  const second = (await (await next).json()).data.task_id
+  await page.getByText('已归档，待采用', { exact: true }).waitFor()
+  const secondUrl = tasks + '/' + second + '/result'
+  const secondId = (await send(secondUrl)).outputs[0].file_id
+  const secondFile = studio + '/files/' + secondId
+  const secondBytes = await (await page.request.get(secondFile + '/download')).body()
+  assert.notDeepEqual(bytes, secondBytes)
+  await button('选用这张图片').click({ timeout: 4000 })
+  await button('取消选择').click()
+  const artist = ['default', 'artist']
+  const actors = studio + '/entities/actor'
+  const deniedRead = async url => {
+    const r = await page.request.get(url)
+    assert.ok([403, 404].includes(r.status()), url + ' ' + r.status())
+  }
+  await send(controls, { subject: artist })
+  await deniedRead(file + '/download')
+  await deniedRead(secondFile + '/download')
+  assert.deepEqual((await send(actors)).items, [])
+  await send(controls, { subject: owner })
+  await button('选用这张图片').click()
+  await page.getByRole('textbox', { name: '演员姓名' }).fill('江涛')
+  await page.getByRole('textbox', { name: '外貌补充信息（可选）' }).fill('短发')
+  await page.getByRole('combobox', { name: '档案照视角' }).click()
+  await page.locator('.ant-select-item-option').getByText('正面', { exact: true }).click()
+  const create = actors + '/image-source'
+  const saving = page.waitForResponse(r => r.url().endsWith('/entities/actor/image-source') && r.request().method() === 'POST')
+  await button('确认创建演员').click()
+  const saved = await saving
+  assert.equal(saved.status(), 201, await saved.text())
+  const actor = (await saved.json()).data
+  assert.equal(actor.origin, 'created')
+  const payload = saved.request().postDataJSON()
+  assert.deepEqual(payload.images, [{ file_id: secondId, view_angle: 'FRONT' }])
+  assert.equal((await send(create, payload)).id, actor.id)
+  await reopen()
+  await page.goto(origin + '/assets?tab=actor')
+  await page.getByText('江涛', { exact: true }).first().waitFor({ timeout: 5000 })
+  const asset = actors + '/' + actor.id
+  const checkLibrary = async () => {
+    assert.deepEqual((await send(actors)).items.map(item => item.id), [actor.id])
+    const profile = await send(asset)
+    assert.equal(profile.project_id, null)
+    assert.equal(profile.name, '江涛')
+    assert.equal(profile.supplementary_info, '短发')
+    assert.equal(profile.description, '短发')
+    assert.ok(!profile.style)
+    const members = (await send(asset + '/images')).items
+    assert.deepEqual(members.map(m => [m.file_id, m.view_angle, m.is_primary, m.is_view_default]),
+      [[secondId, 'FRONT', true, true]])
+    const adopted = await send(secondFile)
+    assert.equal(adopted.usage_status, 'in_use')
+    assert.equal(adopted.visible_usage_count, 1)
+    assert.deepEqual(adopted.asset_locations.map(m => [m.asset_id, m.image_id]), [[actor.id, members[0].id]])
+    assert.deepEqual(await (await page.request.get(secondFile + '/download')).body(), secondBytes)
+    for (const row of [profile, members, adopted, (await send(studio + '/files')).items]) {
+      assert.ok(!JSON.stringify(row).includes(secondPrompt))
+    }
+  }
+  await checkLibrary()
+  assert.equal((await send(secondFile)).usage_count, 1)
+  assert.equal((await page.request.delete(secondFile)).status(), 409)
+  assert.deepEqual((await send(actors + '?project_id=' + project.id)).items, [])
+  assert.deepEqual((await send(studio + '/entities/character?project_id=' + project.id)).items, [])
+  for (const subject of [artist, ['default', 'library-manager'], ['another', 'admin']]) {
+    await send(controls, { subject })
+    await deniedRead(resultUrl)
+    await deniedRead(secondUrl)
+    assert.deepEqual((await send(tasks)).items, [])
+    if (subject[0] === 'another') {
+      for (const url of [asset, asset + '/images', file, secondFile, secondFile + '/download']) await deniedRead(url)
+      assert.deepEqual((await send(actors)).items, [])
+      continue
+    }
+    await checkLibrary()
+    if (subject === artist) {
+      await deniedRead(file)
+      await deniedRead(file + '/download')
+      assert.equal(await visible(), false)
+      assert.equal((await page.request.post(create, { data: payload })).status(), 403)
+      assert.equal((await page.request.post(endpoint, { data: { appearance: secondPrompt } })).status(), 403)
+    } else await checkOriginal()
+  }
+  await send(controls, { subject: owner })
+  await checkOriginal()
+  assert.equal((await send(file)).usage_status, 'history')
+  assert.equal((await send(resultUrl)).outputs[0].file_id, fileId)
+  assert.equal((await send(secondUrl)).outputs[0].file_id, secondId)
+  const recorded = await send(controls)
+  assert.deepEqual(recorded.calls, [])
+  assert.deepEqual(recorded.media_calls.map(c => [c.body.prompt, c.body.n]), [[appearance, 1], [secondPrompt, 1]])
+  console.log({ second, secondId, actor: actor.id, media: recorded.media_calls.length })
 } finally {
   await cleanup()
 }

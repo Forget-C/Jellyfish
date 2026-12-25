@@ -47,13 +47,14 @@ async def read_retry(db, spec, kind, request_id, fingerprint):
 
 
 async def image_source_origin(db, entity_type, request):
-    """由本项目候选建档是自主创建，照片出处仍由原件和任务输出追溯。"""
+    """由同范围候选建档是自主创建，照片出处仍由原件和任务输出追溯。"""
     if request.source_id:
         return "library"
-    if entity_type == "actor" and request.project_id:
+    if entity_type == "actor" and request.images:
+        target = "appearance_candidate" if request.project_id else "library_appearance_candidate"
         files = {image.file_id for image in request.images}
         candidates = await db.scalars(select(TaskOutput.file_id).join(Task, Task.id == TaskOutput.task_id).where(
-            Task.project_id == request.project_id, Task.target_type == "appearance_candidate",
+            Task.project_id == request.project_id, Task.target_type == target,
             Task.target_removed.is_(False), TaskOutput.file_id.in_(files),
         ))
         if files == set(candidates):
