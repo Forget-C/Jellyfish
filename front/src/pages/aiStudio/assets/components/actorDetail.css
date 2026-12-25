@@ -83,3 +83,4 @@
 .resource-editor-drawer .actor-detail-page:has(.actor-detail-tabs) .resource-editor-drawer-content { height:auto; min-height:100%; }
 
 .actor-detail-page:has(.actor-detail-tabs) > .resource-editor-body { overflow-y:auto; }
+.actor-zoom-caption { position:fixed; top:12px; left:12px; max-width:calc(100vw - 80px); overflow-wrap:anywhere; padding:6px 12px; background:#111c; color:white; border-radius:6px; }

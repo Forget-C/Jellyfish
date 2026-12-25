@@ -4,7 +4,7 @@ import { Alert, Button, Dropdown, Modal, Spin } from 'antd'
 import { ArrowRightOutlined, MoreOutlined, PictureOutlined } from '@ant-design/icons'
 import { Link } from 'react-router-dom'
 import './project-resource-card.css'
-import { ResourceCardMetadata } from './ResourceCardMetadata'
+import { ActorCardSummary, type ActorCardInfo, ResourceCardMetadata } from './ResourceCardMetadata'
 import { assetAdapters } from '../assetAdapters'
 import { buildFileDownloadUrl, resolveAssetUrl } from '../utils'
 
@@ -13,13 +13,13 @@ type AssetImage = {
   view_angle?: string | null
   file_id?: string | null
   is_primary?: boolean
+  is_view_default?: boolean
 }
 
-export type LibraryAsset = {
+export type LibraryAsset = ActorCardInfo & {
   id: string
   name: string
   description?: string | null
-  tags?: string[] | null
   thumbnail?: string | null
   details_editable?: boolean
   origin?: string
@@ -105,7 +105,7 @@ export function AssetImageCard({ asset, assetType, label, editPath, onOpen, onDe
           </Dropdown>
         </div>
         <ResourceCardMetadata asset={asset} />
-        <p className="asset-library-description" title={description}>{description || uiText("未填写简介")}</p>
+        <div className="asset-library-description" title={description}>{assetType === 'actor' ? <ActorCardSummary actor={asset} /> : description || uiText("未填写简介")}</div>
       </div>
     </article>
 
@@ -122,7 +122,8 @@ export function AssetImageCard({ asset, assetType, label, editPath, onOpen, onDe
           {generatedImages.length > 0 && <div className="asset-library-preview-angles">
             {generatedImages.map(image => <Button key={image.id} type={selectedImage?.id === image.id ? 'primary' : 'default'}
               aria-pressed={selectedImage?.id === image.id} onClick={() => setSelectedImageId(image.id)}>
-              {ANGLE_LABELS[image.view_angle ?? ''] ?? image.view_angle ?? uiText("图片")}
+              {uiText(ANGLE_LABELS[image.view_angle ?? ''] ?? (image.view_angle === 'UNKNOWN' ? '角度未定' : image.view_angle || '图片'))}
+              {assetType === 'actor' && [image.is_primary && uiText("主图"), image.is_view_default && uiText("视角默认")].filter(Boolean).map(flag => ' · ' + flag)}
             </Button>)}
           </div>}
         </>}

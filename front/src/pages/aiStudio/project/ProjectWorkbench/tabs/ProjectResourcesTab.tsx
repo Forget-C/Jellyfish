@@ -11,7 +11,7 @@ import { StudioEntitiesService } from '../../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { DisplayImageCard } from '../../../assets/components/DisplayImageCard'
-import { ResourceCardMetadata } from '../../../assets/components/ResourceCardMetadata'
+import { ActorCardSummary, type ActorCardInfo, ResourceCardMetadata } from '../../../assets/components/ResourceCardMetadata'
 import { ResourceCreateButton } from '../../../assets/components/ResourceCreateButton'
 import { ResourceEditorDrawer } from '../../../assets/components/ResourceEditorDrawer'
 import { resolveAssetUrl } from '../../../assets/utils'
@@ -29,7 +29,7 @@ type Source = keyof typeof sources
 type Cover = 'all' | 'present' | 'missing'
 type Filters = { source: Source[]; cover: Cover }
 type ListState = Filters & { query: string; offset: number }
-type Resource = { id: string; project_id: string; name: string; thumbnail?: string; description?: string; origin?: string; source_character_id?: string; created_at?: string }
+type Resource = ActorCardInfo & { id: string; project_id: string; name: string; thumbnail?: string; description?: string; origin?: string; source_character_id?: string; created_at?: string }
 export type ProjectResourcePageResult = { items: Resource[]; total?: number; page: number; pageSize: number; query: string; filterCount: number; source: Source[]; cover: Cover }
 type CreateSeed = { name: string; description: string; visual_style?: '现实' | '动漫'; style?: string }
 const emptyFilters: Filters = { source: [], cover: 'all' }
@@ -290,7 +290,7 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
                 } },
               ] }}><Button type="text" icon={<MoreOutlined />} aria-label={uiText("{{name}}更多操作", { name: asset.name })}
                 onClick={event => { deleteTrigger.current = event.currentTarget }} /></Dropdown>}
-              meta={<><ResourceCardMetadata asset={asset} /><div className="project-resource-description" title={asset.description || undefined}>{asset.description?.trim() || uiText("未填写简介")}</div></>} />
+              meta={<><ResourceCardMetadata asset={asset} /><div className="project-resource-description" title={asset.description || undefined}>{kind === 'actor' ? <ActorCardSummary actor={asset} /> : asset.description?.trim() || uiText("未填写简介")}</div></>} />
           })}</div>}
         </WorkspaceScrollPanel>
       </div>

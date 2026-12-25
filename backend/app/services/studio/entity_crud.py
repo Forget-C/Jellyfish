@@ -18,7 +18,7 @@ from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.models.studio import Actor, Character, Chapter, Project, PromptTemplate
 from app.services.common import entity_already_exists, entity_not_found
 from app.services.studio.entity_specs import DEFAULT_VIEW_ANGLES, LINK_MODEL_BY_ENTITY, entity_spec, normalize_entity_type
-from app.services.studio.entity_thumbnails import resolve_thumbnails
+from app.services.studio.entity_thumbnails import actor_portrait_summary, resolve_thumbnails
 from app.services.studio.project_access import allows_project
 from app.utils.project_links import upsert_project_link
 
@@ -121,6 +121,12 @@ async def list_entities_paginated(
         stmt = stmt.order_by(spec.model.id)
     items, total = await paginate(db, stmt=stmt, page=page, page_size=page_size)
 
+    if entity_type_norm == "actor":
+        portraits = await actor_portrait_summary(db, [item.id for item in items])
+        payload = [spec.read_model.model_validate(item).model_dump() | portraits[item.id] for item in items]
+        await _filter_project_sources(db, payload)
+        return payload, total
+
     thumbnails = await resolve_thumbnails(
         db,
         image_model=spec.image_model,
@@ -130,7 +136,7 @@ async def list_entities_paginated(
     payload: list[dict[str, Any]] = []
     for item in items:
         thumbnail = thumbnails.get(item.id, "")
-        if entity_type_norm in {"actor", "character"}:
+        if entity_type_norm == "character":
             read_model = spec.read_model
             payload.append(read_model.model_validate(item).model_copy(update={"thumbnail": thumbnail}).model_dump())
         else:
