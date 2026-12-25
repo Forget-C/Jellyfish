@@ -45,7 +45,12 @@ try {
     await button('默认演员 · ' + target.name, client).waitFor()
   }
   const tasks = api + '/api/v1/film/tasks'
-  const before = await send(tasks)
+  const chapter = await send(studio + '/chapters', {
+    id: crypto.randomUUID(), project_id: id, index: 0, title: '归航', raw_text: '林渡回来了。',
+  })
+  const untouched = () => Promise.all([tasks, studio + '/projects/' + id + '/story-identities',
+    studio + '/chapters/' + chapter.id, studio + '/entities/character?project_id=' + other].map(url => send(url)))
+  const before = await untouched()
   await cast('林海', '未选角', actor)
   await cast('青年林渡', '未选角', actor)
   const draft = page.getByRole('textbox', { name: '角色设定', exact: true })
@@ -57,6 +62,7 @@ try {
     await manage.click({ timeout: 5000 })
     await list.getByText('青年林渡').waitFor()
     await list.getByText('林海').waitFor()
+    assert.equal(await list.getByRole('button').count(), 2)
     if (index) await cast('青年林渡', actor.name, second, peer)
     const chooser = page.waitForEvent('filechooser')
     await button('上传档案照').click()
@@ -71,7 +77,14 @@ try {
     await page.getByRole('dialog', { name: '江涛', exact: true }).getByRole('button', { name: '返回', exact: true }).click()
     await button('默认演员 · ' + (index ? second.name : actor.name)).waitFor()
     assert.equal(await draft.inputValue(), '二十岁')
-    if (!index) await page.locator('img[src*="' + data.file_id + '"]:visible').first().waitFor()
+    if (!index) {
+      await open('林海', peer)
+      for (const view of [page, peer]) {
+        const image = view.locator('img[src*="' + data.file_id + '"]:visible').first()
+        await image.waitFor()
+        assert.ok(await image.evaluate(async node => { await node.decode(); return node.naturalWidth > 0 }))
+      }
+    }
   }
   await button('管理张晨的档案照').waitFor()
   await button('返回').click()
@@ -113,7 +126,7 @@ try {
   } finally {
     await send(controls, { subject: ['default', 'admin'] })
   }
-  assert.deepEqual(await send(tasks), before)
+  assert.deepEqual(await untouched(), before)
   console.log({ actor: actor.id, second: second.id, files })
 } finally {
   await cleanup()
