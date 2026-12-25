@@ -5,6 +5,7 @@
 import type { ApiResponse_CandidateBatchRead_ } from '../models/ApiResponse_CandidateBatchRead_';
 import type { ApiResponse_list_CandidateRound__ } from '../models/ApiResponse_list_CandidateRound__';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
+import type { ApiResponse_TaskOutputRead_ } from '../models/ApiResponse_TaskOutputRead_';
 import type { AppearanceAssistanceRequest } from '../models/AppearanceAssistanceRequest';
 import type { AppearanceCandidateRequest } from '../models/AppearanceCandidateRequest';
 import type { GenerationSubmitRequest } from '../models/GenerationSubmitRequest';
@@ -113,6 +114,28 @@ export class StudioGenerationTasksService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Recover Portrait Delivery
+     * 仅补交原任务已归档的单张图片。演员、视角和追加回执均沿用原任务。
+     * @returns ApiResponse_TaskOutputRead_ Successful Response
+     * @throws ApiError
+     */
+    public static recoverPortraitDelivery({
+        taskId,
+    }: {
+        taskId: string,
+    }): CancelablePromise<ApiResponse_TaskOutputRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-tasks/appearance-tasks/{task_id}/delivery',
+            path: {
+                'task_id': taskId,
+            },
             errors: {
                 422: `Validation Error`,
             },

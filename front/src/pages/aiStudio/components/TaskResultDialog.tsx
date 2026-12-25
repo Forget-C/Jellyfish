@@ -1,3 +1,4 @@
+import { PortraitDelivery } from '../assets/components/PortraitDelivery'
 import { CandidateRegeneration } from '../assets/components/CandidateRegeneration'
 import { CandidateProgress } from './CandidateProgress'
 import { PortraitChanges } from '../assets/components/PortraitChanges'
@@ -32,7 +33,7 @@ function fieldValue(value: unknown, path: string): unknown {
   }, value)
 }
 
-function renderResultSection(section: TaskDisplaySection, result: TaskResultRead) {
+function renderResultSection(section: TaskDisplaySection, result: TaskResultRead, refresh: () => void) {
   const value = result.status === 'succeeded' ? fieldValue(result.result, section.field) : undefined
   const title = uiText(section.label)
   const description = section.description ? <Typography.Text type="secondary">{uiText(section.description)}</Typography.Text> : null
@@ -47,6 +48,7 @@ function renderResultSection(section: TaskDisplaySection, result: TaskResultRead
           <CandidateProgress result={result} output={output} />
           {result.metadata?.appearance_candidate && !output.deleted && <CandidateDestinations key={output.file_id} fileId={output.file_id}
               deliveredTo={output.delivery_status === 'published' ? result.metadata.appearance_candidate?.portrait_actor_id : undefined} />}
+          <PortraitDelivery key={result.task_id} result={result} output={output} refresh={refresh} />
         </li>)}
       </ol>
     </section>
@@ -122,9 +124,12 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
   simplification?: { current: string; basis: string | null }
 }) {
   const uiText = useUiText()
+  const [revision, setRevision] = useState(0)
   const [result, setResult] = useState<TaskResultRead>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
+    setFailed(false)
+    setResult(undefined)
     const request = FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
     let active = true
     void request.then((response) => {
@@ -135,9 +140,9 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
       if (active) setFailed(true)
     })
     return () => { active = false; request.cancel() }
-  }, [taskId])
+  }, [taskId, revision])
   const candidate = result?.metadata?.appearance_candidate
-  const sections = result?.presentation?.sections.map((section) => renderResultSection(section, result)).filter(Boolean) ?? []
+  const sections = result?.presentation?.sections.map((section) => renderResultSection(section, result, () => setRevision(value => value + 1))).filter(Boolean) ?? []
   return <Modal title={uiText("任务结果")} open={open} onCancel={onClose} footer={null} centered width={660} zIndex={1400}>
     {failed ? <Alert type="error" showIcon message={uiText("任务结果加载失败")} /> : null}
     {!failed && !result ? <Spin /> : null}

@@ -36,6 +36,8 @@ class ImageSourceRequest(BaseModel):
 
 class CandidatePhoto(UploadedAssetImage):
     """原件须匹配选中任务的指定输出。"""
+    # 档案照局改可沿用既有成员的右侧、四分之三侧面或细节视角。
+    view_angle: str = Field(pattern="^(FRONT|LEFT|TOP|BACK|UNKNOWN|RIGHT|THREE_QUARTER|DETAIL)$")
     task_id: str = Field(min_length=1, max_length=64)
     ordinal: int = Field(ge=0, strict=True)
 

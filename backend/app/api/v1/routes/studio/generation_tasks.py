@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.contracts.generation import GenerationCommand, GenerationDelivery, GenerationModality, GenerationOperation, GenerationSubmitRequest, GenerationTarget, GenerationTargetKind
 from app.api.tenant import get_tenant_db
 from app.schemas.common import ApiResponse, created_response, success_response
-from app.schemas.task import TaskCreatedRead
+from app.schemas.task import TaskCreatedRead, TaskOutputRead
 from app.services.studio.appearance_assistance import AppearanceAssistanceRequest, submit_assistance
 from app.services.studio.appearance_candidates import (
     AppearanceCandidateRequest, CandidateBatchRead, CandidateRound, ProjectAppearanceCandidateRequest,
@@ -22,6 +22,7 @@ from app.services.studio.appearance_candidates import (
 )
 from app.services.studio.appearance_receipts import recover_appearance, retry_appearance
 from app.services.studio.asset_image_tasks import submit_asset_image_task
+from app.services.studio.portrait_delivery import recover_portrait
 
 router = APIRouter()
 
@@ -100,6 +101,15 @@ async def submit_asset_image_generation_task(
         target=GenerationTarget(kind=GenerationTargetKind.asset_image_slot, entity_id=asset_id, slot_id=str(slot_id), asset_type=asset_type),
         body=body, request_id=idempotency_key,
     )
+
+
+@router.post("/appearance-tasks/{task_id}/delivery", operation_id="recover_portrait_delivery")
+async def recover_portrait_delivery(
+    task_id: Annotated[str, Path(pattern="^[a-f0-9]{32}$")],
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[TaskOutputRead]:
+    """仅补交原任务已归档的单张图片。演员、视角和追加回执均沿用原任务。"""
+    return success_response(await recover_portrait(db, task_id))
 
 
 @router.post("/appearance-tasks/{task_id}/archive", operation_id="recover_appearance_archive", status_code=status.HTTP_201_CREATED)

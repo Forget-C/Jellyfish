@@ -4,7 +4,10 @@ from uuid import UUID, uuid5
 
 from fastapi import HTTPException
 
-from app.models.task import Task
+from app.core.contracts.storage import StorageFailure
+from app.core.integrations.media_provider import ProviderDataError
+from app.models.task import Task, TaskOutput
+from app.schemas.task import TaskOutputRead
 from app.models.studio import Actor
 from app.models.studio_asset_images import ActorImage
 from app.services.studio.entity_images import append_archived_portrait
@@ -75,3 +78,49 @@ async def publish_portrait(db, task, output):
         return
     output.delivery_status = "published"
     output.delivery_reason = "actor_portrait"
+
+
+async def _delivery_basis(db, task_id, *, lock):
+    """核对原任务归属和本次操作权。补交不重启任务，也不会读取后来编辑的生成参数。"""
+    from app.services.task_service import require_task_access
+    from app.services.task_visibility import TaskRead, task_reads
+
+    task = await db.get(Task, task_id, with_for_update=lock, populate_existing=True)
+    if (not task or task.id != task_id or task.target_type != "actor_portrait"
+            or (await task_reads(db, [task])).get(task_id) != TaskRead.PRIVATE):
+        raise HTTPException(404, "找不到对应的补图任务")
+    await require_task_access(db, task.project_id, task_id=task_id)
+    if task.status not in {"succeeded", "failed"} or task.cancel_requested_at:
+        raise HTTPException(409, "当前任务不能恢复交付")
+    output = await db.get(TaskOutput, (task_id, 0), with_for_update=lock, populate_existing=True)
+    if not output or output.delivery_status == "skipped":
+        raise HTTPException(409, "没有可补交的归档图片")
+    return task, output
+
+
+async def recover_portrait(db, task_id: str) -> TaskOutputRead:
+    """先在无写锁时检查原件，持有任务锁后再核权和发布。同一输出只允许成功一次。"""
+    from app.services.generation.media_execution import load_media_inputs, prepare_portrait_delivery
+    from app.services.studio.appearance_receipts import archive_basis
+
+    async with db.access.session() as reader:
+        await _delivery_basis(reader, task_id, lock=False)
+    try:
+        publish = await prepare_portrait_delivery(db.access, task_id)
+        task, output = await _delivery_basis(db, task_id, lock=True)
+        if task.input_snapshot.get("archive_source"):
+            await archive_basis(db, task)
+        await load_media_inputs(db, task)
+        if output.delivery_status != "published":
+            previous = output.delivery_reason or "unfinished"
+            output.delivery_status = None
+            # 发布会按存储版本加锁重读输出。失败时随事务回滚到原冲突记录。
+            await db.flush()
+            await publish(db, task)
+            if output.delivery_status != "published":
+                raise HTTPException(409, "原目标或参考图不可用，请重新核对")
+            output.delivery_reason = f"recovered:{previous}"
+    except (ProviderDataError, StorageFailure) as error:
+        raise HTTPException(409, "原目标、参考图或归档图片不可用，请重新核对") from error
+    return TaskOutputRead(ordinal=output.ordinal, file_id=output.file_id, media_type="image",
+                          delivery_status=output.delivery_status, delivery_reason=output.delivery_reason)

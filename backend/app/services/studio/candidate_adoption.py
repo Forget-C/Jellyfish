@@ -4,7 +4,8 @@ from uuid import uuid5
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.models.studio import Actor
+from app.core.contracts.task import TERMINAL_TASK_STATUSES
+from app.models.studio import Actor, ActorImage
 from app.models.task import Task, TaskOutput
 from app.schemas.studio.image_sources import CandidateAdoption
 from app.services.studio.asset_access import require_asset_scope
@@ -19,21 +20,22 @@ async def adopt_candidate_photos(db, actor_id: str, request: CandidateAdoption):
     if actor is None or actor.id != actor_id or actor.project_id != request.project_id:
         raise HTTPException(404, "请重新选择当前范围的演员")
     await require_asset_scope(db, actor.project_id, "update")
-    target = "appearance_candidate" if actor.project_id else "library_appearance_candidate"
-    scope = actor.project_id or db.access.principal.membership.tenant_id
     # 相册更新与原任务读取分别核权。用真实编号构建索引，避免排序规则把大小写变体视作原任务。
-    rows = (await db.execute(select(*TARGET_COLUMNS, TaskOutput.ordinal, TaskOutput.file_id)
+    rows = (await db.execute(select(*TARGET_COLUMNS, Task.status, TaskOutput.ordinal, TaskOutput.file_id)
         .join(TaskOutput, TaskOutput.task_id == Task.id)
         .where(Task.id.in_({photo.task_id for photo in request.images})))).all()
     reads = await task_reads(db, rows)
-    outputs = {(row.id, row.ordinal): row.file_id for row in rows
-               if reads.get(row.id) == TaskRead.PRIVATE and row.target_type == target
-               and row.project_id == actor.project_id and row.target_id == scope}
-    await claim_person_request(db, str(request.request_id), "candidate-photos", actor.id, request.model_dump(mode="json"))
+    outputs = {(row.id, row.ordinal): row for row in rows
+               if reads.get(row.id) == TaskRead.PRIVATE and _adoptable(db, row, actor)}
+    _, replay = await claim_person_request(db, str(request.request_id), "candidate-photos", actor.id, request.model_dump(mode="json"))
     members = []
     for position, photo in enumerate(request.images, 1):
-        if outputs.get((photo.task_id, photo.ordinal)) != photo.file_id:
+        source = outputs.get((photo.task_id, photo.ordinal))
+        if not source or source.file_id != photo.file_id:
             raise HTTPException(409, f"档案照 {position} 的候选结果不可用，请重新核对")
+        if not replay and source.target_type == "actor_portrait" and await db.scalar(select(ActorImage.id).where(
+                ActorImage.actor_id == actor.id, ActorImage.file_id == photo.file_id).limit(1)):
+            raise HTTPException(409, "该演员已有此档案照，请重新核对")
         try:
             members.append(await create_entity_image(db, entity_type="actor", entity_id=actor.id, body={
                 "file_id": photo.file_id, "view_angle": photo.view_angle,
@@ -42,3 +44,13 @@ async def adopt_candidate_photos(db, actor_id: str, request: CandidateAdoption):
         except HTTPException as exc:
             raise HTTPException(exc.status_code, f"档案照 {position} 无法采用，本次未补入。{exc.detail}") from exc
     return members
+
+
+def _adoptable(db, row, actor):
+    """改投是另一位演员的新采用，不代替原任务补交，也不能跨项目或库。"""
+    if row.project_id != actor.project_id:
+        return False
+    if row.target_type == "actor_portrait":
+        return row.status in TERMINAL_TASK_STATUSES and row.target_id != actor.id
+    target = "appearance_candidate" if actor.project_id else "library_appearance_candidate"
+    return row.target_type == target and row.target_id == (actor.project_id or db.access.principal.membership.tenant_id)

@@ -187,6 +187,7 @@ export type { ApiResponse_SyncReceipt_ } from './models/ApiResponse_SyncReceipt_
 export type { ApiResponse_TaskCancelRead_ } from './models/ApiResponse_TaskCancelRead_';
 export type { ApiResponse_TaskCreatedRead_ } from './models/ApiResponse_TaskCreatedRead_';
 export type { ApiResponse_TaskOutputPageRead_ } from './models/ApiResponse_TaskOutputPageRead_';
+export type { ApiResponse_TaskOutputRead_ } from './models/ApiResponse_TaskOutputRead_';
 export type { ApiResponse_TaskPageRead_ } from './models/ApiResponse_TaskPageRead_';
 export type { ApiResponse_TaskResultRead_ } from './models/ApiResponse_TaskResultRead_';
 export type { ApiResponse_TaskStatusRead_ } from './models/ApiResponse_TaskStatusRead_';

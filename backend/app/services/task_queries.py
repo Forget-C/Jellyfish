@@ -264,11 +264,10 @@ class TaskQueries:
         source = and_(Task.target_type == f"{entity_type}_image_slot",
                       Task.input_snapshot["target_parent_id"].as_string() == entity_id)
         if entity_type == "actor":
-            # 候选可以早于演员存在。按当前成员的实际原件及范围查回，仍须另核原任务的私有读取权。
+            # 候选可早于演员存在，补图也可另行采用。按当前成员的原件及范围查回，再核原任务私有读取权。
             candidate_type = "appearance_candidate" if asset.project_id else "library_appearance_candidate"
             source = or_(source, and_(Task.project_id == asset.project_id, or_(
-                and_(Task.target_type == "actor_portrait", Task.target_id == entity_id,
-                     TaskOutput.delivery_status == "published"),
+                and_(Task.target_type == "actor_portrait", Task.status.in_(TERMINAL_TASK_STATUSES)),
                 Task.target_type == candidate_type,
             )))
         task = await self.db.scalar(select(Task).join(TaskOutput, TaskOutput.task_id == Task.id).where(
