@@ -126,10 +126,10 @@ try {
   const projectNavigation = page.getByRole('navigation', { name: '项目导航', exact: true })
   await projectNavigation.getByRole('link', { name: '项目概览', exact: true }).waitFor()
   assert.deepEqual(await projectNavigation.getByRole('link').allTextContents(), [
-    '项目概览', '章节', '演员', '角色', '场景', '道具', '服装', '文件', '项目设置',
+    '项目概览', '章节', '演员', '制作角色', '场景', '道具', '服装', '文件', '项目设置',
   ])
   await projectNavigation.getByText('旧信', { exact: true }).waitFor()
-  for (const label of ['章节', '演员', '角色', '场景', '道具', '服装', '文件', '项目设置', '项目概览']) {
+  for (const label of ['章节', '演员', '制作角色', '场景', '道具', '服装', '文件', '项目设置', '项目概览']) {
     const item = projectNavigation.getByRole('link', { name: label, exact: true })
     await item.click()
     assert.equal(await item.getAttribute('aria-current'), 'page')
@@ -150,7 +150,7 @@ try {
   await visit('/projects/p2?tab=roles')
   await projectNavigation.getByText('第二个项目', { exact: true }).waitFor()
   assert.equal(await projectNavigation.getByText('旧信', { exact: true }).count(), 0)
-  assert.equal(await projectNavigation.getByRole('link', { name: '角色', exact: true }).getAttribute('aria-current'), 'page')
+  assert.equal(await projectNavigation.getByRole('link', { name: '制作角色', exact: true }).getAttribute('aria-current'), 'page')
   await visit('/assets')
   for (const label of ['演员', '场景', '道具', '服装']) {
     console.log('Tab', label)
@@ -225,9 +225,9 @@ try {
   if (!process.env.SHELL_LAB_REGRESSION_ONLY) {
     const rolePath = '/projects/p1/roles/a1/edit'
     await visit(rolePath)
-    assert.equal(await projectNavigation.getByRole('link', { name: '角色', exact: true }).getAttribute('aria-current'), 'page')
+    assert.equal(await projectNavigation.getByRole('link', { name: '制作角色', exact: true }).getAttribute('aria-current'), 'page')
     const breadcrumbs = page.getByRole('navigation', { name: '当前位置' })
-    await breadcrumbs.getByRole('link', { name: '角色', exact: true }).click()
+    await breadcrumbs.getByRole('link', { name: '制作角色', exact: true }).click()
     await page.waitForURL(url => url.pathname === '/projects/p1' && url.searchParams.get('tab') === 'roles')
     await page.goBack()
     await page.waitForURL(url => url.pathname === rolePath)
@@ -299,7 +299,7 @@ try {
     await projectDrawer.waitFor({ state: 'hidden' })
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '打开项目导航')
     await page.keyboard.press('Enter')
-    await projectDrawer.getByRole('link', { name: '角色', exact: true }).click()
+    await projectDrawer.getByRole('link', { name: '制作角色', exact: true }).click()
     await projectDrawer.waitFor({ state: 'hidden' })
     await page.waitForURL('**?tab=roles')
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '打开项目导航')

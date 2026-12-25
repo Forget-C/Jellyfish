@@ -165,6 +165,9 @@ async def create_entity(
 ) -> dict[str, Any]:
     entity_type_norm = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type_norm)
+    # 通用入口允许库演员省略项目，制作角色必须在所属项目内建档。
+    if entity_type_norm == "character" and not (body.get("project_id") or "").strip():
+        raise HTTPException(422, "制作角色必须指定所属项目")
     parsed = spec.create_model.model_validate(body)
     data = parsed.model_dump()
     adopt_reference = data.pop("adopt_reference", None)

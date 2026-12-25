@@ -61,7 +61,7 @@ try {
   assert.equal(page.url(),originalUrl)
   await page.getByRole('button',{name:'返回',exact:true}).click()
   await nameLink.waitFor()
-  assert.equal(await page.getByRole('button',{name:'新建角色',exact:true}).count(),1)
+  assert.equal(await page.getByRole('button',{name:'新建制作角色',exact:true}).count(),1)
   assert.equal(await page.getByText(/^(演员：|服装：)/).count(),0)
   assert.equal(await page.getByText('未关联服装',{exact:false}).count(),0)
   assert.equal(await page.getByText('unavailable-actor',{exact:false}).count(),0)
@@ -72,7 +72,7 @@ try {
     for(const viewport of [{width:1440,height:900},{width:1366,height:768},{width:1024,height:440},{width:1023,height:768},{width:768,height:768},{width:767,height:768},{width:375,height:812}]) {
       await page.setViewportSize(viewport)
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),true)
-      const titleEdge = (await page.getByRole('heading', { name: '项目角色', exact: true }).boundingBox()).x
+      const titleEdge = (await page.getByRole('heading', { name: '项目制作角色', exact: true }).boundingBox()).x
       const cardEdge = (await page.getByRole('article').first().boundingBox()).x
       assert.ok(Math.abs(cardEdge - titleEdge) <= 1, 'resource cards align with the content title and share one page gutter')
       assert.equal(await nameLink.getAttribute('title'),roleName)
@@ -139,15 +139,15 @@ try {
   await englishCreate.waitFor({state:'hidden'})
   await page.getByRole('button',{name:'User and language settings'}).click()
   await page.getByRole('menuitem',{name:'简体中文',exact:true}).click()
-  await page.getByRole('button',{name:'新建角色',exact:true}).click()
+  await page.getByRole('button',{name:'新建制作角色',exact:true}).click()
   await page.getByRole('button',{name:/^填写设定/}).click()
-  const create=page.getByRole('dialog',{name:'新建角色',exact:true})
+  const create=page.getByRole('dialog',{name:'新建制作角色',exact:true})
   await create.getByRole('textbox',{name:'名称',exact:true}).fill('新角色')
   assert.equal(await create.getByRole('combobox',{name:'关联演员',exact:true}).count(),0)
   assert.equal(await create.getByRole('textbox',{name:'角色设定',exact:true}).isVisible(),true)
   if (await create.getByRole('tab',{name:'图片',exact:true}).count()) await create.getByRole('tab',{name:'图片',exact:true}).click()
   await create.getByRole('button',{name:'生成图片',exact:true}).click()
-  const config=page.getByRole('dialog',{name:'生成角色图片',exact:true})
+  const config=page.getByRole('dialog',{name:'生成制作角色图片',exact:true})
   await config.getByRole('button', { name: '添加参考图片' }).click()
   for (const name of ['选择参考主体','选择参考服装','选择参考道具']) await page.getByRole('menuitem',{name,exact:true}).waitFor()
   await config.getByRole('heading',{name:/本次参考/}).click()
@@ -162,8 +162,8 @@ try {
   assert.equal('actor_id' in creates[0],false)
   roles.splice(0,roles.length)
   await page.reload()
-  await page.getByText('暂无项目角色',{exact:true}).waitFor()
-  assert.equal(await page.getByRole('button',{name:'新建角色',exact:true}).count(),1)
+  await page.getByText('暂无项目制作角色',{exact:true}).waitFor()
+  assert.equal(await page.getByRole('button',{name:'新建制作角色',exact:true}).count(),1)
   assert.deepEqual(errors,[])
   console.log('PASS project roles card, associations, preview focus, deletion failure recovery and creation')
 }finally{await cleanup()}

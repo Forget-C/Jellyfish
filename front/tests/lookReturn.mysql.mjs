@@ -37,7 +37,7 @@ try {
   page.setDefaultTimeout(10000)
   const home = origin + '/projects/' + project.id + '?tab=roles'
   await page.goto(home.replace('roles', 'actors'))
-  await page.getByRole('link', { name: '角色', exact: true }).click()
+  await page.getByRole('link', { name: '制作角色', exact: true }).click()
   const button = name => page.getByRole('button', { name, exact: true })
   const click = name => button(name).click()
   const input = name => page.getByRole('textbox', { name, exact: true })
