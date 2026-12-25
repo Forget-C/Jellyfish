@@ -121,6 +121,7 @@ try {
   await next.getByRole('button', { name: /比较记录 #/ }).last().click()
   assert.equal(await next.getByRole('textbox', { name: '记录 · 章节原文' }).isEditable(), false)
   await click(next, '放弃修改并恢复到草稿')
+  await next.getByRole('dialog', { name: '历史版本' }).waitFor({ state: 'hidden' })
   assert.equal(await raw(next).inputValue(), create.raw_text)
   assert.deepEqual(await send(chapter), official)
   const lost = next.waitForEvent('requestfailed', r => r.method() === 'PATCH')
@@ -145,6 +146,10 @@ try {
   assert.deepEqual(await send(chapter, 'PATCH', save), saved)
   assert.deepEqual(await send(chapter, 'PATCH', restore), restored)
   assert.equal((await send(chapter)).basis_version, restored.basis_version)
+  for (const data of [save, restore]) {
+    const changed = await remote.request.patch(chapter, { data: { ...data, title: '另一份决定' } })
+    assert.equal(changed.status(), 409, await changed.text())
+  }
   const after = await history()
   assert.equal(after[0].raw_text, create.raw_text)
   assert.deepEqual(after.slice(1), before)

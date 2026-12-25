@@ -1,8 +1,25 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
-import { singleEnv, lines, raw, events, claim, quote, outline } from './chapter-single-fixture.mjs'
+import { singleEnv, lines, raw as source, events, claim, quote, outline } from './chapter-single-fixture.mjs'
 
+const large = process.argv.includes('--large')
+const lights = []
+if (large) {
+  for (let i = 0; i < 60; i++) {
+    const action = String(i).padStart(3, '0') + '号灯亮起'
+    lights.push(action)
+    const excerpt = action + '。'
+    events.push({ ...events[0], start: lines.join('').length, excerpt, action, participants: [] })
+    lines.push(excerpt)
+  }
+  singleEnv.CANVAS_BROWSER_EXPECT_SOURCE = lines.join('')
+  singleEnv.CANVAS_BROWSER_CLASSIFICATIONS = JSON.stringify({
+    classifications: lines.map(excerpt => ({ excerpt, category: '剧情正文' })),
+  })
+}
+const raw = lines.join('')
+assert.ok(raw.startsWith(source))
 const resume = process.argv.includes('--resume')
 const compare = resume || process.argv.includes('--continuous')
 const layouts = process.argv.includes('--layouts')
@@ -30,7 +47,7 @@ if (review) {
   submission.readings = [{ ...quote(4), state: 'checked' }]
 }
 
-const suffix = layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
+const suffix = large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-single-', port: 35600 + suffix, apiPort: 38600 + suffix,
   env: { ...singleEnv,
@@ -87,7 +104,7 @@ try {
   if (wrongOwner) {
     assert.deepEqual(facts.stages[0].withdrawn_ownership?.map(row => [row.source, row.target]), [[ids.林渡, ids.眼镜]])
   } else if (checkOwner) assert.equal(facts.stages[0].withdrawn_ownership, undefined)
-  assert.deepEqual(facts.coverage.body.checked, [[0, 78]])
+  assert.deepEqual(facts.coverage.body.checked, [[0, raw.length]])
   const gap = { start: 71, excerpt: '阿旧没有听见。', need: '核实有无新增' }
   assert.deepEqual(facts.coverage.questions, review ? [gap] : [])
   assert.equal(facts.coverage.chapter_complete, !review)
@@ -96,7 +113,7 @@ try {
   ])
   assert.deepEqual(facts.stages[0].validated_transfers, [11])
   assert.equal(facts.stages[0].ownership_reviews[0].adopted, true)
-  assert.deepEqual(facts.events.map(row => row.action), ['站在车间外', '递给', '误以为', '离开', '澄清', '没有听见'].slice(0, review ? 5 : 6))
+  assert.deepEqual(facts.events.map(row => row.action), ['站在车间外', '递给', '误以为', '离开', '澄清', '没有听见'].slice(0, review ? 5 : 6).concat(lights))
   const [outside, delivery, belief, leaving, speech, unheard] = facts.events
   assert.equal(outside.participants[0].identity_id, ids.工程师)
   assert.deepEqual(delivery.participants.map(p => [p.identity_id, p.role]),
@@ -145,7 +162,7 @@ try {
     await button('待核对').click()
     assert.match(await page.locator('body').innerText(), /待核对 0/)
     generated = (await analyze('生成大纲')).outline
-    assert.deepEqual(generated.events, facts.events)
+    assert.deepEqual(generated.events, facts.events.slice(0, 6))
     assert.deepEqual(generated.relations, facts.relations)
     assert.equal(generated.summary, '工程师在车间外，林渡把工程师的眼镜交给阿旧，阿旧接住了。阿旧误以为眼镜属于林渡，随即离开。林渡澄清眼镜属于工程师，阿旧没有听见。')
   }
