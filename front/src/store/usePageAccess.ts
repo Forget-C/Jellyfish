@@ -3,6 +3,7 @@ import { ApiError, StudioChaptersService, StudioProjectsService } from '../servi
 import { loadCurrentUser, useIdentityStore } from './useCurrentUser'
 
 type ProjectState = 'allowed' | 'readonly' | 'hidden'
+export const PageAccessUnavailable = createContext(false)
 export const ProjectReadOnly = createContext(false)
 
 /** 重新进入窗口时核对原主体和当前项目。只读仍可查看自己的输入，不解除窗口锁。 */
