@@ -165,7 +165,8 @@ try {
   const plan = await send(split + '/preview', target)
   await send(split, {
     ...target, basis: plan.basis, request_id: crypto.randomUUID(), names: ['林甲', '林乙'], retain: 0,
-    assignments: { [restored.facts.find(row => row.field === 'identification').id]: 0 },
+    assignments: { ...Object.fromEntries(plan.chapters.map(row => [row.id, 0])),
+      [restored.facts.find(row => row.field === 'identification').id]: 0 },
   })
   const after = (await preview()).evidence
   assert.match(after.find(row => row.name === '林渡').project_review, /拆分/)

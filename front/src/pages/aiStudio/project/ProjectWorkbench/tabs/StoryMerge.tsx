@@ -94,6 +94,11 @@ export function StoryMerge({ current, definitions, disabled, saved }: {
         {error && <Alert type="error" message={error} />}
         {preview && <>
           <Alert type="warning" message={t('被合入编号将退出列表，保留原编号去向。制作资产和历史拍摄成果不变。')} />
+          {preview.chapters?.map(link => <div key={link.id} className="story-property">
+            <strong>{t('第')} {link.index} {t('章')} · {t('章节关联')}</strong>
+            <small>{link.target} → {preview.keep.id}</small>
+            {link.roles.map(role => <small key={role}>{t('故事角色')} · {role}</small>)}
+          </div>)}
           {preview.blockers.map((item, i) => <Alert type="error" key={i} message={item} />)}
           {preview.conflicts.map(key => <label key={key}>{label(key)}
             <select aria-label={label(key)} disabled={locked} value={choices[key] ?? ''}

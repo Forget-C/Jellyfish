@@ -3,6 +3,8 @@ import { useState } from 'react'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { StudioStoryIdentitiesService as story, type CandidatePage, type StoryIdentity, type StoryRole } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import { StoryMerge } from '../../project/ProjectWorkbench/tabs/StoryMerge'
+import { StorySplits } from '../../project/ProjectWorkbench/tabs/StorySplits'
 import catalog from '../../storyFields.json'
 
 /** 按需读取项目资料。只提交手选的稳定编号，不用称谓反推当前所指。 */
@@ -15,6 +17,7 @@ export function ProjectIdentityLink({ projectId, target, stage, hasRoles, disabl
   confirm: (person: StoryIdentity, roleId?: string) => Promise<void>
 }) {
   const t = useUiText()
+  const [changed, setChanged] = useState(false)
   const [correct, setCorrect] = useState(false)
   const [name, setName] = useState('')
   const [page, setPage] = useState<CandidatePage>()
@@ -64,6 +67,11 @@ export function ProjectIdentityLink({ projectId, target, stage, hasRoles, disabl
       <Button disabled={disabled} loading={busy} onClick={() => void search()}>{t('查看关联身份')}</Button>
       {chosen && <>
         <span>{describe(chosen)}</span>
+        {!stage && !changed && <Space wrap>
+          <StoryMerge current={chosen} disabled={disabled} definitions={catalog.fields} saved={() => setChanged(true)} />
+          <StorySplits identity={chosen} dirty={disabled} definitions={catalog.fields} refresh={() => setChanged(true)} />
+        </Space>}
+        {changed && <Alert type="warning" message={t('项目对应已调整，请重新打开章节核对当前版本')} />}
         {!stage && <span>{t(hasRoles ? '请分别查看本章故事角色' : chosen.roles?.length ? '阶段未定' : '隐含默认角色')}</span>}
         {stage && (stage.id ? <span>{current
           ? t('已关联故事角色') + ' · ' + describeRole(current)

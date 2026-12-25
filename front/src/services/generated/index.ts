@@ -406,6 +406,7 @@ export type { ChapterCitation } from './models/ChapterCitation';
 export type { ChapterConsistencyRequest } from './models/ChapterConsistencyRequest';
 export type { ChapterCreate } from './models/ChapterCreate';
 export type { ChapterImpact } from './models/ChapterImpact';
+export type { ChapterLink } from './models/ChapterLink';
 export type { ChapterOutlineEdit } from './models/ChapterOutlineEdit';
 export type { ChapterOverview } from './models/ChapterOverview';
 export type { ChapterRead } from './models/ChapterRead';
