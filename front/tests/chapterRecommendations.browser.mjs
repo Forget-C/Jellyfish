@@ -4,17 +4,18 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 const last = process.argv.includes('--last-slot')
 const race = last || process.argv.includes('--race')
 const restricted = process.argv.includes('--restricted-batch')
-const publishBatch = restricted || process.argv.includes('--publish-batch')
+const journeyBatch = process.argv.includes('--journey-batch')
+const publishBatch = journeyBatch || restricted || process.argv.includes('--publish-batch')
 const replay = process.argv.includes('--replay')
 const takeover = replay || process.argv.includes('--takeover-batch')
-const retryBatch = process.argv.includes('--retry-batch')
+const retryBatch = journeyBatch || process.argv.includes('--retry-batch')
 const pauseBatch = process.argv.includes('--pause-batch')
 const recheck = process.argv.includes('--recheck')
 const shared = process.argv.includes('--shared-limit')
 const outage = process.argv.includes('--outage')
 const single = process.argv.includes('--one-limit')
 const metered = shared || outage || single
-const batch = process.argv.includes('--batch')
+const batch = journeyBatch || process.argv.includes('--batch')
 const scope = batch || process.argv.includes('--scope')
 const impact = scope || process.argv.includes('--impact')
 const names = ['林渡', '付宁', '李辉', '陈明']
@@ -22,16 +23,21 @@ const identities = names.map((name, i) => ({
   name, excerpt: name, unit: 1, reason: '姓名和职业明示',
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
+const raw_text = identities.map(row => row.attributes.identification + row.name).join('和') + (publishBatch ? '见面，大家叫他林工。' : '见面。')
+const otherText = batch ? raw_text.replace('见面', '散场') : raw_text
+const outlineEnv = journeyBatch ? (await import('./chapter-single-fixture.mjs')).singleEnv : {}
 const layouts = process.argv.includes('--collab-layouts')
-const port = restricted ? 35857 : replay ? 35854 : layouts ? 36261 : race ? 35856 : publishBatch ? 35849 : takeover ? 35848 : retryBatch ? 35847
+const port = journeyBatch ? 35859 : restricted ? 35857 : replay ? 35854 : layouts ? 36261 : race ? 35856 : publishBatch ? 35849 : takeover ? 35848 : retryBatch ? 35847
   : pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815
 const { api, studio, origin, browser, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-recommend-', port, apiPort: port + 3000,
   env: {
+    ...outlineEnv,
+    CANVAS_BROWSER_BATCH_CHAPTERS: journeyBatch ? JSON.stringify({ texts: [raw_text, otherText], analysis: JSON.stringify({ identities }) }) : '',
     CHAPTER_IDENTITY_TEST: takeover || recheck || restricted ? '1' : '',
     CANVAS_BATCH_LIMIT: outage ? 'outage' : single ? 'single' : shared ? 'shared' : '',
     JELLYFISH_SOURCE_LIMITS: JSON.stringify(last ? { operation: { requests: 3 } } : shared ? { operation: { requests: 2 } } : {}),
-    CANVAS_BROWSER_BATCH_REVIEW: batch ? '1' : '', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+    CANVAS_BROWSER_BATCH_REVIEW: batch ? '1' : '', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: outlineEnv.CANVAS_BROWSER_ANALYSIS || JSON.stringify({ identities }) },
 })
 async function verifyBatchTakeover({
   page, project, story, open, button, trigger, list, local, first, endpoint, adjust, send, path, before, second,
@@ -338,7 +344,7 @@ async function verifyRace({ endpoint, body, first, adjust, send, page }) {
 }
 
 async function journey() {
-  const context = takeover && await browser.newContext()
+  const context = (takeover || journeyBatch) && await browser.newContext()
   if (context) {
     context.setDefaultTimeout(12000)
     await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
@@ -358,7 +364,9 @@ async function journey() {
   const project = await device()
   await project.goto(origin + story + '?tab=story')
   await project.getByText(/工程师/).first().waitFor()
-  const raw_text = identities.map(row => row.attributes.identification + row.name).join('和') + (publishBatch ? '见面，大家叫他林工。' : '见面。')
+  const protectedChapter = journeyBatch && await (await import('./chapterBatchJourney.mjs')).readOutline({
+    page, device, origin, studio, send, api,
+  })
   await send(studio + '/chapters', { id: 'recommend', project_id: 'canvas-project', title: '见面', index: 97, raw_text })
   const button = name => page.getByRole('button', { name, exact: true })
   const open = async () => {
@@ -409,7 +417,7 @@ async function journey() {
   assert.ok(!excluded.recommendation)
   assert.match(excluded.project_review, /另有其人/)
   if (impact) {
-    await send(studio + '/chapters', { id: 'similar', project_id: 'canvas-project', title: '同名', index: 98, raw_text: batch ? raw_text.replace('见面', '散场') : raw_text })
+    await send(studio + '/chapters', { id: 'similar', project_id: 'canvas-project', title: '同名', index: 98, raw_text: otherText })
     await page.goto(origin + story + '?tab=chapters')
     await button(/同名 · 编辑章节/).click()
     await button('故事理解').click()
@@ -431,7 +439,8 @@ async function journey() {
     await open()
     await button('旧章影响').click()
     const local = page.getByRole('dialog', { name: '旧章影响' })
-    await local.getByText(/仅同名/).waitFor()
+    await local.getByText(/仅同名/).first().waitFor()
+    assert.equal(await local.getByText(/仅同名/).count(), journeyBatch ? 2 : 1)
     const expected = await local.innerText()
     await page.keyboard.press('Escape')
     await local.waitFor({ state: 'hidden' })
@@ -464,7 +473,7 @@ async function journey() {
         }
         if (race) await adjust({ report_mode: 'batch-race', release_for: [] })
         if (retryBatch) await adjust({ report_mode: 'fail-correction' })
-        if (takeover) await adjust({ pause_worker: true })
+        if (takeover || journeyBatch) await adjust({ pause_worker: true })
         if (pauseBatch) await adjust({ pause_worker: true })
         if (recheck) await adjust({ pause_worker: true })
         await start.click({ timeout: 4000 })
@@ -476,6 +485,11 @@ async function journey() {
         if (takeover) return verifyBatchTakeover({
           page, project, story, open, button, trigger, list, local, first, endpoint, adjust, send, path, before, second,
         })
+        if (journeyBatch) {
+          const { continueJourney } = await import('./chapterBatchJourney.mjs')
+          return continueJourney({ project, page, list, trigger, story: origin + story, open, send, adjust,
+            endpoint, first, before, second, path, studio, api, protectedChapter, restore: () => create(0, '工程师', revised) })
+        }
         if (retryBatch) {
           await list.getByText(/同名 · 已完成/).waitFor({ timeout: 20000 })
           const rows = await send(endpoint)
