@@ -6,12 +6,13 @@ import { useUiText } from '../../../../uiText'
 import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
 import catalog from '../../storyFields.json'
 
-const published = (item: ProjectDifference) => ['采用关系', '采用称谓', '新建故事角色', '更新故事角色'].includes(item.decision ?? '')
+const published = (item: ProjectDifference) => ['采用关系', '采用称谓', '采用属性', '新建故事角色', '更新故事角色'].includes(item.decision ?? '')
 const resolved = (item: ProjectDifference) => published(item) || ['拒绝本次', '明确排除', '仅保留本章'].includes(item.decision ?? '')
 const changed = (item: ProjectDifference) => !resolved(item) && !['一致', '追加出处'].includes(item.kind)
 const consequences = {
   新建故事角色: '仅新建所选阶段，不改写其他章节或制作资料',
   更新故事角色: '仅为该阶段补充特征，保留已有资料和出处',
+  采用属性: '只补充所选属性，保留其他值和正式章稿出处',
   采用关系: '确认该关系长期或跨章适用，将按所示方向和范围加入项目。临时作用请仅保留本章',
   采用称谓: '将本条称谓和适用条件加入项目，保留正式章稿出处。失去支持时暂停采用',
   仅保留本章: '同一依据不再建议、写入项目或追加出处。允许按权限查证正式章内判断',
@@ -26,6 +27,7 @@ function actions(item: ProjectDifference): SuggestionChoice['action'][] {
   const options: SuggestionChoice['action'][] = ['仅保留本章', '暂缓', '拒绝本次', '明确排除']
   if (item.role && item.kind === '新增') options.unshift('新建故事角色')
   if (item.role && item.kind === '补充') options.unshift('更新故事角色')
+  if (['新增', '补充'].includes(item.kind) && item.field in catalog.fields && item.field !== 'category') options.unshift('采用属性')
   if (item.kind === '新增' && item.field === 'relation') options.unshift('采用关系')
   if (item.kind === '补充' && item.field === 'aliases' && item.value === item.excerpt) options.unshift('采用称谓')
   return options

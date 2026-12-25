@@ -1,4 +1,11 @@
 {
+  "新建项目身份": "Create project identity",
+  "确认新建并关联": "Create and link",
+  "已新建并关联": "Created and linked",
+  "只使用正式章稿，姓名和主类型随身份建立，其他内容请逐项选择。同名也会另建。": "Only saved chapter content is used. The name and kind are included. Select other values individually. A matching name still creates a separate identity.",
+  "暂无可新建的正式身份": "No saved identities available to create",
+  "采用属性": "Add attribute",
+  "只补充所选属性，保留其他值和正式章稿出处": "Add only this attribute, keeping other values and the saved chapter reference",
   "新建故事角色": "Create story role",
   "更新故事角色": "Update story role",
   "可读章节关联（保持原状）": "Links in readable chapters (unchanged)",

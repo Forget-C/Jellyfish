@@ -57,6 +57,14 @@ async def _facts(graph, kind, subject_id):
         EvidenceGroup(stance="support", sources=[DecisionRef(kind=kind, request_id=key)
                                                    for key in [fact.decision_id, *fact.sources]])
     ]) for fact in facts]
+    # 章内新建时同一决定产生多个值。每个值的原句和撤回独立，不能把创建决定再算一次。
+    chapter_facts = {item.id for item in result if item.origin == "chapter"}
+    if chapter_facts:
+        linked = set(await graph.db.scalars(select(StoryChapterSource.request_id).where(
+            StoryChapterSource.project_id == graph.project_id, StoryChapterSource.request_id.in_(chapter_facts))))
+        for item in result:
+            if item.id in linked:
+                item.groups[0].sources = [DecisionRef(kind="chapter", request_id=item.id)]
     if kind == "relation":
         for item in result:
             item.groups.extend(EvidenceGroup(stance="support", sources=[DecisionRef(kind=kind, request_id=source)])
