@@ -4,6 +4,9 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+SCRIPT_CONTEXT = {'location', 'time', 'storyline', 'layer', 'event', 'viewpoint', 'knowledge', 'restriction'}
+
+
 _FIELDS = {
     'action': {'subject', 'objects', 'position'},
     'dialogue': {'speaker', 'addressee', 'delivery', 'performance'},
@@ -56,7 +59,7 @@ class ScriptItem(BaseModel):
     @model_validator(mode='after')
     def check_attributes(self):
         """局部时空跨类型适用，其余字段只由对应类型解释。"""
-        if self.attributes.keys() - _FIELDS[self.kind] - {'location', 'time', 'storyline'}:
+        if self.attributes.keys() - _FIELDS[self.kind] - SCRIPT_CONTEXT:
             raise ValueError('场内内容类型与字段不符')
         if self.participation.keys() - set(self.participant_ids):
             raise ValueError('参与方式须对应本项引用的参与者')

@@ -2,7 +2,7 @@
 from dataclasses import replace
 from uuid import uuid4
 
-from app.schemas.structured_script import ScriptDraft
+from app.schemas.structured_script import SCRIPT_CONTEXT, ScriptDraft
 from app.services.directing.errors import DirectingOutputError
 from app.services.structured_script.novel import novel_rows
 from app.services.structured_script.mapping import map_script
@@ -114,7 +114,7 @@ def _candidate(inputs, rows, refs, start, end):
                 or row.kind == 'scene' and row.fields.keys() - {'scene_number', 'heading'}
                 or row.fields.keys() - {'scene_number', 'heading', 'action', 'dialogue',
                                         'speaker', 'performance', 'screen_text', 'description', 'note',
-                                        'sound', 'location', 'time', 'storyline'}):
+                                        'sound'} - SCRIPT_CONTEXT):
             raise DirectingOutputError('请核对原稿结构：' + row.line.evidence.quote)
         if row.scene_id != scene_id:
             scene_id = row.scene_id

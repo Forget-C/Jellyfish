@@ -21,8 +21,13 @@ const attributes = {
   note: { category: '说明类别', scope: '作用范围', background: '必要背景' },
 }
 
+export const contextFields = {
+  event: '共同事件', viewpoint: '叙事视点', knowledge: '信息范围', restriction: '揭示限制',
+  location: '局部地点', time: '局部时间', storyline: '剧情线', layer: '局部叙事形式',
+}
+
 export const itemFields = (kind: ScriptItem['kind']): Record<string, string> =>
-  ({ ...attributes[kind], location: '局部地点', time: '局部时间', storyline: '剧情线' })
+  ({ ...attributes[kind], ...contextFields })
 
 export function validLocalItem(item: ScriptItem) {
   return typeof item?.id === 'string' && typeof item.text === 'string' && Object.prototype.hasOwnProperty.call(scriptKinds, item.kind)

@@ -2,10 +2,10 @@ import { Button, Space } from 'antd'
 import { useState } from 'react'
 import type { ScriptDraft } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
-import { scriptKinds } from './scriptItems'
+import { contextFields, scriptKinds } from './scriptItems'
 
 const fieldNames: Record<string, string> = {
-  location: '局部地点', time: '局部时间', storyline: '剧情线',
+  ...contextFields,
   ...scriptKinds, heading: '场头', scene_number: '原稿场号', speaker: '说话人', performance: '原稿表演提示',
 }
 
@@ -25,6 +25,9 @@ export function ScriptOrigins({ draft }: { draft: ScriptDraft }) {
     }
   })
   const selected = links[index] ?? links[0]
+  const presentations = selected?.field === 'event' && reverse
+    ? links.filter(link => link.field === 'event' && link.start === selected.start && link.end === selected.end
+      && values.get(link.target)?.fields.event === link.excerpt).length : 0
   const change = (next: number) => { choose(next); show(false) }
   return <section className="chapter-source-card chapter-script-origins" aria-label={t('逐处出处')}>
     <strong>{t('原稿范围')} [{start},{end})</strong>
@@ -46,6 +49,7 @@ export function ScriptOrigins({ draft }: { draft: ScriptDraft }) {
         </select>
       </label>
       <Button type="link" onClick={() => show(true)}>{t('从原处查看剧本')}</Button>
+      {presentations > 1 && <p>{t('同一事件 · {{count}} 次呈现', { count: presentations })}</p>}
       {reverse && links.map((link, i) => {
         const target = values.get(link.target)
         if (!target || link.start >= selected.end || link.end <= selected.start) return null
