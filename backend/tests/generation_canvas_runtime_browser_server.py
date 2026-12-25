@@ -1355,7 +1355,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('media_fail_next', 'media_hold', 'media_hold_prompts', 'media_cancel_reply', 'visual_continuity_revision', 'unavailable_media_key'):
+        for key in ('media_fail_next', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'media_cancel_reply', 'visual_continuity_revision', 'unavailable_media_key'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -1549,7 +1549,10 @@ async def lifespan(_app):
                         return httpx.Response(200, json={'state': 'cancelled'})
                     if request.method == 'POST':
                         remote = 'remote-' + str(len(control['media_calls']))
-                        control['media_calls'].append({'submit': remote})
+                        call = {'submit': remote}
+                        if cutover == 'resume' and os.getenv('PORTRAIT_TAKEOVER'):
+                            call['body'] = json.loads(request.content)
+                        control['media_calls'].append(call)
                         if cutover == 'vidu':
                             assert request.url.path.endswith('/ent/v2/reference2image')
                             return httpx.Response(200, json={'task_id': remote})
@@ -1571,7 +1574,14 @@ async def lifespan(_app):
                         return httpx.Response(200, json={'state': 'success', 'creations': [
                             {'url': f'https://fixture.test/{remote}.png'}]})
                     remote = request.url.params['task_ids']
-                    control['media_calls'].append({'poll': remote})
+                    call = {'poll': remote}
+                    control['media_calls'].append(call)
+                    if control.get('hold_first_poll') and not any(c.get('held') for c in control['media_calls']):
+                        # 只延迟旧执行者的一次 HTTP 响应，新执行者仍能按同一远端号查询。
+                        call['held'] = True
+                        while control['hold_first_poll']:
+                            await asyncio.sleep(.02)
+                        call['returned'] = True
                     job = {'id': remote, 'status': 'processing'}
                     if not control['media_hold']:
                         job.update(status='succeeded', outputs=[{'type': 'image', 'url': f'https://fixture.test/{remote}.png'}])
@@ -1660,6 +1670,8 @@ async def lifespan(_app):
             control.update(interrupt_received=False, restart_worker=True, pause_worker=True)
             worker.jobs[task_id].cancel()
 
+    late_jobs = []
+
     async def tick():
         nonlocal worker
         while True:
@@ -1674,9 +1686,15 @@ async def lifespan(_app):
                         job.cancel()
                     await dispatch
                 jobs = list(worker.jobs.values())
-                for job in jobs:
-                    job.cancel()
-                await asyncio.gather(*jobs, return_exceptions=True)
+                if restart == 'takeover':
+                    # 停止旧 Worker 的调度，保留其尚未返回的轮询直到新 Worker 交付。
+                    assert len(jobs) == 1 and list(worker.phases.values()) == ['poll']
+                    late_jobs.extend(jobs)
+                    jobs[0].add_done_callback(lambda _: control.update(late_worker_done=True))
+                else:
+                    for job in jobs:
+                        job.cancel()
+                    await asyncio.gather(*jobs, return_exceptions=True)
                 worker.text_pool.shutdown(wait=False)
                 worker = create_worker()
                 async with sessions.begin() as db:
@@ -1697,9 +1715,10 @@ async def lifespan(_app):
         yield
     finally:
         runner.cancel()
-        for job in worker.jobs.values():
+        pending = [*worker.jobs.values(), *late_jobs]
+        for job in pending:
             job.cancel()
-        await asyncio.gather(runner, *list(worker.jobs.values()), return_exceptions=True)
+        await asyncio.gather(runner, *pending, return_exceptions=True)
         worker.text_pool.shutdown(wait=False)
         if client is not None:
             await client.aclose()
