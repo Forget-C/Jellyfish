@@ -163,7 +163,14 @@ export function DefaultActor({ characterStyle, characterDescription, onManage, o
     {creating && <AppearanceCandidateDrawer projectId={projectId}
       character={{ id: characterId, name: characterName, description: characterDescription ?? '',
         style: characterStyle, actor: current?.id === actorId && !current?.failed ? current : undefined }}
-      casting={characterId && (!actorId || current && !current.failed) ? {
+      casting={!characterId ? {
+        current: name,
+        onCast: async actor => {
+          // 新角色只更新本机待选，正式关系由创建角色的事务核实。
+          onConfirmed?.()
+          onSaved?.(actor.id)
+        },
+      } : !actorId || current && !current.failed ? {
         character: characterName ?? characterId, current: name,
         onCast: async actor => {
           // 保留进入选角时的原人选。建档已经完成，后续仅用选角回执补办。
@@ -173,7 +180,10 @@ export function DefaultActor({ characterStyle, characterDescription, onManage, o
           await save(actor)
         },
       } : undefined}
-      onAppended={() => setCreating(false)} onCreated={() => setCreated('only')} onClose={() => setCreating(false)} />}
+      onAppended={() => setCreating(false)} onCreated={() => {
+        if (!characterId) onConfirmed?.()
+        setCreated('only')
+      }} onClose={() => setCreating(false)} />}
     {created && !open && <Alert type="info" message={created === 'only' ? t('演员已创建，请在选角时另行选择。') :
       actorId === created.id ? t('演员「{{name}}」已建档并选用。', { name: created.name }) :
         t('演员「{{name}}」已建档，请核对选角结果。', { name: created.name })} />}

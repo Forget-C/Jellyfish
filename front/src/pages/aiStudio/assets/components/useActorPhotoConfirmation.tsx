@@ -7,7 +7,7 @@ import { CandidateActorPicker, type AppendTarget } from './CandidateActorPicker'
 import { viewNames } from './CandidateViews'
 
 export type CandidateCasting = {
-  character: string
+  character?: string
   current: string
   onCast: (actor: { id: string; name: string }) => Promise<void>
 }
@@ -100,7 +100,8 @@ export function useActorPhotoConfirmation({ projectId, photos, casting, onCreate
       setBusy(false)
     }
   }
-  const actionLabel = created ? t('重试刷新') : appending ? t('确认补入档案') : casting && cast ? t('创建并选用') : t('确认创建演员')
+  const castLabel = casting?.character ? t('创建并选用') : t('创建并待选')
+  const actionLabel = created ? t('重试刷新') : appending ? t('确认补入档案') : casting && cast ? castLabel : t('确认创建演员')
   const action = <Button aria-label={actionLabel} type="primary" loading={busy}
     disabled={!primaryId || (appending ? !target : !name.trim())} onClick={confirm}>{actionLabel}</Button>
   const fields = primaryId && <>
@@ -113,9 +114,10 @@ export function useActorPhotoConfirmation({ projectId, photos, casting, onCreate
       onChange={actor => { setTarget(actor); setError('') }} /> : <>
       {casting && <div>
         <Checkbox checked={cast} disabled={busy || created} onChange={event => setCast(event.target.checked)}>
-          {t('同时选用为「{{name}}」的默认演员', { name: casting.character })}
+          {casting.character ? t('同时选用为「{{name}}」的默认演员', { name: casting.character }) : t('将新演员设为待选人选')}
         </Checkbox>
-        <div>{t('当前人选：{{name}}。选角未完成时仍保留新演员和档案照。', { name: casting.current })}</div>
+        <div>{casting.character ? t('当前人选：{{name}}。选角未完成时仍保留新演员和档案照。', { name: casting.current }) :
+          t('当前人选：{{name}}。仅在角色保存成功后选用，放弃角色会保留新演员和档案照。', { name: casting.current })}</div>
       </div>}
       <label>{t('演员姓名')}<Input aria-label={t('演员姓名')} maxLength={255} value={name}
         disabled={busy || created} onChange={event => setName(event.target.value)} /></label>

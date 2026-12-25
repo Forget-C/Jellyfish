@@ -1071,7 +1071,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const controlsBusy = busy || generating || analysisBusy || loadFailed
   const detailFields = (kind === 'character' ? <CharacterFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} name={name} onName={setName} description={description} onDescription={setDescription} disabled={busy || generating || analysisBusy || loadFailed} styles={<>
     {!assetId && !resource && projectId && <DefaultActor characterDescription={description} characterStyle={[visualStyle, style].filter(Boolean).join(' · ')} projectId={projectId} actorId={draftActor}
-      disabled={busy || generating || loadFailed} onSaved={setDraftActor} />}
+      disabled={busy || generating || loadFailed} onSaved={setDraftActor} onConfirmed={() => recordSave(uiText('项目演员'))} />}
     {!assetId && !resource && projectId && <>
       <Button block disabled={controlsBusy} onClick={() => setActorEditor({})}>{uiText("新建项目演员并待选")}</Button>
       {savedActions.includes(uiText("项目演员")) && <Alert type="info" message={uiText("演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。")} />}
