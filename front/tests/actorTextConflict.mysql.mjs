@@ -51,7 +51,7 @@ try {
     assert.equal(result.status(), status, await result.text())
     const body = result.request().postDataJSON()
     if (status === 200) assert.deepEqual((await result.json()).data, {
-      request_id: body.request_id, target_id: copy.id,
+      request_id: body.request_id, target_id: copy.id, appended_ids: {},
     })
     console.log(status, body)
     return body

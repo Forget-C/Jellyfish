@@ -68,6 +68,28 @@ try {
       file_id: alternative.file_id, role: 'identity', view_angle: 'FRONT' }] }
   const target = looks + '/' + look.id + '/tasks'
   const accepted = await send(target, input)
+  const records = async () => Promise.all([tasks, entity, looks + '?include_pending=true'].map(url => send(url)))
+  const pending = await records()
+  assert.ok(pending[2][0].tasks.some(task => task.task_id === accepted.task_id))
+  for (const withPhotos of [false, true]) {
+    const child = await send(actors + '/' + local.id + '/derive', {
+      id: crypto.randomUUID(), project_id: project.id, name: withPhotos ? '有图衍生' : '文字衍生',
+      expected_profile_images: withPhotos ? reviewedPhotos(await send(actors + '/' + local.id + '/images')) : [],
+    })
+    const path = actors + '/' + child.id
+    assert.equal((await send(path)).derived_from_id, local.id)
+    assert.deepEqual((await send(path)).references, [])
+    assert.equal((await send(path + '/images')).items.filter(row => row.file_id).length, withPhotos ? 2 : 0)
+    assert.deepEqual(await records(), pending)
+    const { review } = await send(path + '/removal')
+    const removed = await page.request.delete(path + '?review=' + review)
+    if (withPhotos) {
+      // 原件仍用于待执行任务，共用图的衍生使用也受保护。
+      assert.equal(removed.status(), 409, await removed.text())
+      assert.match(await removed.text(), /在途任务/)
+      assert.equal((await send(path)).derived_from_id, local.id)
+    } else assert.ok(removed.ok(), await removed.text())
+  }
   const open = async name => {
     await page.goto(origin + '/projects/' + project.id + '?tab=actors')
     await page.getByRole('button', { name: name + '更多操作' }).click()

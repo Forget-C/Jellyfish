@@ -25,3 +25,11 @@
 五个脚本通过，受控端均确认零模型调用。前端 typecheck、Node 语法、差异检查和后端 `uv run pylint app`（10.00/10）通过。文件相关 pytest 15 通过，12 项因没有独立本地测试桶跳过。沿用既有总数可空契约，无 OpenAPI 变更。Vite 有既有 CSS 嵌套及动态导入警告。未模拟权限服务宕机，未执行真实生成，未检验历史大写文件编号（另见 42）。
 
 补充全量 `uv run --frozen pytest -q` 结果为 2452 通过、242 跳过、2 失败、5 警告。两项失败均在 `tests/services/generation/publishers/test_publishers.py`，主产物发布与槽位幂等用例经 `maintain_view_defaults` 调用 `require_readable_image` 时报告 S3 未配置。未接入真实存储或修改发布逻辑。
+
+## 审查后复验
+
+业务版本 `1c8533ccf`。31.1 通过、31.2 通过、31.3 通过、31.4 通过。本票通过。
+
+[批次](../evidence/runs.tsv)按脚本及隔离库尾号查阅。actorSourceRemoval（1798204815）、actorPhotoRemoval（1798204416）、actorRemoval（1798204723）、actorDerivePhoto（1798204137）、actorPhotoAppend（1798205078）。
+
+- 31.3　隐藏借图项目的授权服务临时不可用时删除受阻，恢复后重读借用关系和原图。实际拒绝 503，未模拟整库停机。

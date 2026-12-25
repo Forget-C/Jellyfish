@@ -20,3 +20,9 @@
 - `node front/tests/actorImportText.mysql.mjs` 首次文字导入回归通过。已从本工作树后端运行 `pnpm --dir front run openapi:update`，去除生成器附加的文件末尾空行。`pnpm --dir front run typecheck`、`uv run pylint app`（10.00/10）通过。
 - 使用隔离后端、MySQL 8.0.39 独立库、临时文件和合成数据，零模型调用。本票覆盖中文桌面与窄屏模拟、鼠标点击和输入框填写。40 种布局、键盘导航及触控由票 45 统一验证。
 - `node front/tests/actorCopySelection.mysql.mjs` 已按重复导入新入口更新。一次运行在开发热更新时上传超时，稳定代码后以新库重跑通过，覆盖多图选取及不可读图片下明确再次导入纯文字。
+
+## 审查后复验
+
+业务版本 `1c8533ccf`。11.1 通过、11.2 通过、11.3 通过、11.4 通过。本票通过。
+
+[批次](../evidence/runs.tsv)按脚本及隔离库尾号查阅。actorReimport（1798204059）、actorImportText（1798204686）、actorConcurrentCopy（1798204297）。

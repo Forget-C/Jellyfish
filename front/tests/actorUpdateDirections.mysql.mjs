@@ -12,6 +12,9 @@ try {
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', { id: crypto.randomUUID(), name: '项目甲', style: '真人都市' })
+  const template = await send(studio + '/prompts', {
+    category: 'actor_image', name: '项目私有模板', content: '私有输入不可传播',
+  })
   const actors = studio + '/entities/actor'
   const tasks = api + '/api/v1/film/tasks'
   const before = await send(tasks)
@@ -19,8 +22,9 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   const url = id => actors + '/' + id
   const fields = { facial_features: '左眉有痣' }
-  const create = (name, project_id) => send(actors, { id: crypto.randomUUID(), project_id, name, ...fields })
+  const create = (name, project_id) => send(actors, { id: crypto.randomUUID(), project_id, name, prompt_template_id: project_id ? template.id : null, ...fields })
   const local = await create('江涛', project.id)
+  assert.equal(local.prompt_template_id, template.id)
   const published = await send(url(local.id) + '/publish-to-library', { name: '江海', expected_actor_fields: fields })
   const original = await create('江河')
   const imported = await send(actors + '/image-source', { id: crypto.randomUUID(), project_id: project.id,

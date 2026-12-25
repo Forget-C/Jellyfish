@@ -20,3 +20,9 @@
 - 另运行 `node front/tests/actorUpdateCopy.mysql.mjs` 通过，覆盖原单向流程、回执重放、过期值和无效目标。两脚本均核对任务不变、零模型调用。独立端口 39520 获取 OpenAPI 后运行 `pnpm --dir front run openapi:gen`，仅更新本操作及 ActorLibraryUpdate 描述。`pnpm --dir front run typecheck`、`uv run pylint app`（10/10）和 `git diff --check` 通过。
 - 项目只读时两个方向提交均 403。项目可操作的普通成员可从库更新项目，菜单无写库项，改向写库提交 403。管理员可写库。四次成功回执按入库关系取用、写回及导入关系取用、写回依次为 `a71b6a2b-ebfe-43ec-a45b-f59206282cd9`、`6f990762-d390-4b30-9481-973fe4fb1067`、`40dfb252-9c9f-408d-a3b1-2093b28ff37b`、`855642e8-b81e-4225-a17a-d726ad883902`。
 - 限制为项目资源入口、五官特征一项和桌面鼠标。未覆盖图片、更多字段、40 种布局组合、键盘或触控专项。Vite 既有 CSS 嵌套和依赖动态导入提示仍在。
+
+## 审查后复验
+
+业务版本 `1c8533ccf`。20.1 通过、20.2 通过、20.3 通过、20.4 通过。本票通过。
+
+[批次](../evidence/runs.tsv)按脚本及隔离库尾号查阅。actorUpdateDirections（1798204907）。

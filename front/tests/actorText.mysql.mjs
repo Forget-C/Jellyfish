@@ -12,9 +12,13 @@ try {
   const project = await send(studio + '/projects', {
     id: crypto.randomUUID(), name: '演员项目', style: '真人都市',
   })
+  const template = await send(studio + '/prompts', {
+    category: 'actor_image', name: '项目私有模板', content: '私有输入不可传播',
+  })
   const actors = studio + '/entities/actor'
   const data = { id: crypto.randomUUID(), project_id: project.id, name: '江涛', hair: '短发', facial_features: '左眉有痣', supplementary_info: '耳廓明显', tags: ['私人标签'] }
-  const actor = await send(actors, data)
+  const actor = await send(actors, { ...data, prompt_template_id: template.id })
+  assert.equal(actor.prompt_template_id, template.id)
   const path = actors + '/' + actor.id
   const invalid = { description: '不可直接写派生描述' }
   const patch = await page.request.patch(path, { data: invalid })
@@ -80,6 +84,7 @@ try {
   const copy = (await result.json()).data
   assert.notEqual(copy.id, actor.id)
   assert.equal(copy.project_id, null)
+  assert.doesNotMatch(JSON.stringify(await send(actors + '/' + copy.id)), /项目私有模板|私有输入不可传播|私人标签/)
   assert.equal(copy.hair, data.hair)
   assert.equal(copy.supplementary_info, data.supplementary_info)
   assert.equal(copy.facial_features, null)

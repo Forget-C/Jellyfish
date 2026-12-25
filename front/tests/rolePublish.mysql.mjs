@@ -38,6 +38,27 @@ try {
   await button('新建').first().waitFor()
   assert.equal((await send(actors + '?project_id=' + project.id)).items.length, 0)
   assert.equal((await send(roles + '/' + empty.id)).default_actor_id, null)
+  await button('新建').first().click()
+  await page.getByRole('button', { name: /^填写设定/ }).click()
+  await page.getByRole('textbox', { name: '名称', exact: true }).fill('新建人选')
+  await page.getByRole('textbox', { name: '发型发色', exact: true }).fill('自然卷')
+  const created = page.waitForResponse(r => r.url().endsWith('/entities/actor') && r.request().method() === 'POST')
+  await button('保存设定').click()
+  const candidate = (await (await created).json()).data
+  assert.equal(candidate.project_id, project.id)
+  assert.equal(candidate.hair, '自然卷')
+  await page.goto(origin + '/projects/' + project.id + '?tab=actors')
+  await button(candidate.name).click()
+  await button('更多操作').click()
+  await page.getByRole('menuitem', { name: '进入资产库' }).click()
+  const published = page.waitForResponse(r => r.url().endsWith('/publish-to-library') && r.request().method() === 'POST')
+  await button('确认入库').click()
+  const library = (await (await published).json()).data
+  const publishedActor = await send(actors + '/' + library.id)
+  assert.equal(publishedActor.source_id, candidate.id)
+  assert.equal(publishedActor.hair, candidate.hair)
+  assert.equal((await send(actors + '/' + candidate.id)).library_copy_id, library.id)
+  assert.equal((await send(roles + '/' + empty.id)).default_actor_id, null)
   for (const photos of [false, true]) {
     const name = photos ? '江涛' : '林海'
     await page.setContent('<body style="background:cyan">长期参考</body>')

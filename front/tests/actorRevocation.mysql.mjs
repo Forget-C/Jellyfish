@@ -119,13 +119,20 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username,
   const checked = form.getByRole('checkbox', { name: '复制档案照 ' + front.id, exact: true })
   await checked.waitFor()
   assert.ok(await checked.isChecked())
+  await form.getByAltText('来源图片 ' + front.id).evaluate(img => img.decode())
   await name.fill('安全输入')
   const derive = async () => {
     // 首次核权失败后先等确认按钮退出加载状态，再提交下一次独立确认。
     await form.locator('button.ant-btn-loading').first().waitFor({ state: 'hidden' })
+    const confirm = form.locator('button').filter({ hasText: '确认衍生' })
+    await confirm.and(page.locator(':enabled')).waitFor({ timeout: 5000 }).catch(async error => {
+      console.log('衍生确认不可用', await form.locator('button').evaluateAll(nodes => nodes.slice(0, 2).map(node => node.outerHTML)))
+      throw error
+    })
+    assert.ok(await checked.isChecked())
     const [result] = await Promise.all([
       page.waitForResponse(r => r.url().endsWith('/derive') && r.request().method() === 'POST'),
-      button('确认衍生').click(),
+      confirm.press('Enter'),
     ])
     return result
   }
@@ -136,11 +143,11 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username,
   await set({})
   assert.equal(await name.inputValue(), '安全输入')
   const request = () => page.request.post(path + '/derive', { data: first.request().postDataJSON() })
-  await during('actor_images', request, { denied_actions: ['create'] }, 403)
   await set({ denied_actions: ['create'] })
   assert.equal((await derive()).status(), 403)
   await set({})
   await form.waitFor({ state: 'hidden', timeout: 3000 })
+  await during('actor_images', request, { denied_actions: ['create'] }, 403)
   assert.deepEqual(await send(file(front)), source)
   assert.equal((await send(actors + '?project_id=' + project.id)).items.length, 1)
   await reopen(local)

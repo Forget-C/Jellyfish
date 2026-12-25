@@ -184,6 +184,22 @@ try {
   assert.equal((await send(actor + 'image-source', payload)).id, copy.id)
   assert.equal((await send(role)).default_actor_id, next)
   assert.deepEqual(writes.slice(2), writes.slice(0, 2))
+  await choose('另一份项目演员')
+  await button('再次导入').click()
+  await name.fill('失效选图')
+  const sourcePhotos = actor + library.id + '/images'
+  const selected = (await send(sourcePhotos)).items.find(row => row.file_id === images[1].file_id)
+  const selectedUrl = sourcePhotos + '/' + selected.id
+  const { review } = await send(selectedUrl + '/removal')
+  const removed = await page.request.delete(selectedUrl + '?review=' + review)
+  assert.ok(removed.ok(), await removed.text())
+  const stale = page.waitForResponse(r => r.url().endsWith('/actor/image-source') && r.request().method() === 'POST')
+  await button('导入并指定').click()
+  const invalid = await stale
+  assert.equal(invalid.status(), 409, await invalid.text())
+  assert.equal((await send(role)).default_actor_id, next)
+  assert.equal((await actors()).length, 5)
+  assert.ok(writes.at(-1).endsWith('/image-source'))
   await send(actor + library.id, { name: '更名后', expected_settings: { name: library.name } }, 'PATCH')
   assert.equal((await send(actor + copy.id)).name, copy.name)
   assert.deepEqual(await members(), saved)

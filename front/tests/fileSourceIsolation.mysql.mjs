@@ -30,8 +30,8 @@ async function data(response) {
 async function denied(response, statuses = [404]) {
   assert.ok(statuses.includes(response.status()), response.url() + ' ' + await response.text())
 }
-async function grant(both) {
-  const rights = { reader: { [a]: 'read' }, operator: { [a]: 'operate', [b]: both ? 'operate' : 'none' } }
+async function grant(both, readA = 'read') {
+  const rights = { reader: { [a]: readA }, operator: { [a]: 'operate', [b]: both ? 'operate' : 'none' } }
   console.log(run, rights)
   await writeFile(grants + '.new', JSON.stringify({ default: rights }))
   await rename(grants + '.new', grants)
@@ -105,6 +105,16 @@ try {
       await download(who, id)
     }
   }
+  const original = files + '/' + exclusive + '/download'
+  const issued = await reader.get(original, { maxRedirects: 0 })
+  assert.equal(issued.status(), 200)
+  assert.equal(issued.headers().location, undefined)
+  await grant(false, 'none')
+  assert.deepEqual(await issued.body(), buffer)
+  await denied(await reader.get(original, { maxRedirects: 0 }))
+  await download(reader, shared)
+  await grant(false)
+  await download(reader, exclusive)
   const expected_profile_images = await review(reader, actors + '/' + library.id)
   const copy = (who, source_id, project_id) => who.post(actors + '/image-source', {
     data: { id: randomUUID(), name: randomUUID(), source_id, project_id, expected_profile_images },

@@ -94,6 +94,13 @@ try {
     await send(role, { description: kind, expected_settings: { description: (await send(role)).description } }, 'PATCH')
     assert.equal((await send(role)).default_actor_id, null)
     assert.deepEqual(await send(path), original)
+    const unrelated = await page.request.post(target + '/update-library-copy', { data: {
+      request_id: crypto.randomUUID(), target_id: 'legacy-' + (active ? 'converted' : 'active'),
+      expected_source: { hair: '新短发' }, expected_target: { hair: null }, values: { hair: '新短发' },
+    } })
+    assert.equal(unrelated.status(), 409, await unrelated.text())
+    assert.match(await unrelated.text(), /直接关联/)
+    assert.equal((await send(role)).default_actor_id, null)
     console.log(kind, source_id, copy.id, photo.id, file_id, member.id, member.file_id)
     if (kind === 'pending') {
       await open(source.name)

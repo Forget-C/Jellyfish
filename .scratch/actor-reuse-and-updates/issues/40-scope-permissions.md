@@ -25,3 +25,9 @@
 受控主体不代替真实多账号。库读取按租户隔离，未模拟同租户内逐个库演员另行撤权。未验证远端存储或真实生成。
 
 七个脚本通过，运行器确认零模型调用。前端 typecheck 与 git diff --check 通过。Vite 仍有既有 CSS 嵌套和动态导入警告。
+
+## 审查后复验
+
+业务版本 `1c8533ccf`。40.1 通过、40.2 通过、40.3 通过、40.4 通过。本票通过。
+
+[批次](../evidence/runs.tsv)按脚本及隔离库尾号查阅。actorPublishPhoto（1798204259）、actorImportText（1798204686）、actorCopySelection（1798204602）、actorDerive（1798204649）、actorDerivePhoto（1798204137）、actorRelations（1798204702）、actorUpdateDirections（1798204907）、actorUpdateTargets（1798204949）。

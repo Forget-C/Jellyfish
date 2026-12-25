@@ -223,6 +223,13 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username,
     assert.equal(location.image_id, member.id)
     console.log(src.id, review(member))
   }
+  await send(api + '/test/runtime-controls', { subject: ['other', 'admin'] })
+  for (const member of members) {
+    assert.equal((await page.request.get(file(member))).status(), 404)
+    assert.equal((await page.request.get(file(member) + '/download')).status(), 404)
+  }
+  await send(api + '/test/runtime-controls', { subject: ['default', 'admin'] })
+  assert.deepEqual(await rows(library), members)
   assert.deepEqual(await send(tasks), before)
 } finally {
   await cleanup()

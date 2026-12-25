@@ -122,6 +122,13 @@ try {
     borrowers.push(name)
     await locations(borrowers)
     await check([reference])
+    const unrelated = await page.request.post(local + '/update-library-copy', { data: {
+      request_id: crypto.randomUUID(), target_id: libId, expected_source: { hair: localBefore.hair },
+      expected_target: { hair: (await send(library)).hair }, values: { hair: '未经授权的修改' },
+    } })
+    assert.equal(unrelated.status(), 409, await unrelated.text())
+    assert.match(await unrelated.text(), /直接关联/)
+    await check([reference])
     assert.equal(await draft.inputValue(), '尚未保存的设定')
     await draft.fill('青年')
     await send(library + '/images/' + side.id, {

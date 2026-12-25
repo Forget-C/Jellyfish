@@ -12,8 +12,12 @@ try {
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', { id: crypto.randomUUID(), name: '项目甲', style: '真人都市' })
+  const template = await send(studio + '/prompts', {
+    category: 'actor_image', name: '项目私有模板', content: '私有输入不可传播',
+  })
   const actors = studio + '/entities/actor'
-  const actor = await send(actors, { id: crypto.randomUUID(), project_id: project.id, name: '江涛', tags: ["古装"], style: "动漫3D", visual_style: "动漫", age_appearance: "青年", supplementary_info: "左撇子", facial_features: '左眉有痣' })
+  const actor = await send(actors, { id: crypto.randomUUID(), project_id: project.id, prompt_template_id: template.id, name: '江涛', tags: ["古装"], style: "动漫3D", visual_style: "动漫", age_appearance: "青年", supplementary_info: "左撇子", facial_features: '左眉有痣' })
+  assert.equal(actor.prompt_template_id, template.id)
   const roles = studio + '/entities/character'
   const role = await send(roles, { id: crypto.randomUUID(), project_id: project.id, name: '少年', description: '伤疤来自旧战役', default_actor_id: actor.id })
   const other = () => Promise.all([send(roles + '/' + role.id), send(studio + '/projects/' + project.id)])

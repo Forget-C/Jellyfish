@@ -1324,6 +1324,7 @@ async def set_control(body: dict = Body(...)):
     if os.getenv('CHAPTER_IDENTITY_TEST') and 'subject' in body:
         control['subject'] = body['subject']
         control['denied_projects'] = body.get('denied_projects', [])
+        control['unavailable_projects'] = body.get('unavailable_projects', [])
         control['read_only'] = body.get('read_only', False)
         control['membership_invalid'] = body.get('membership_invalid', False)
         control['denied_actions'] = body.get('denied_actions', [])
@@ -1870,6 +1871,9 @@ if __name__ == '__main__':
                 return await super().allows(principal, action, resource)
 
             async def access_for(self, principal, project_id):
+                if project_id in control.get("unavailable_projects", []):
+                    from app.core.permissions import PermissionUnavailable
+                    raise PermissionUnavailable
                 if project_id in control.get("denied_projects", []):
                     return ProjectAccess.NONE
                 if principal.user.user_id == "reader" or control.get("read_only"):

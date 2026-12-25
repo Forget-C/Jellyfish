@@ -57,6 +57,17 @@ try {
   await button('返回编辑').click()
   await back()
   await button('继续编辑').click()
+  await send(controls, { subject: ['other', 'admin'] })
+  const foreign = await send(studio + '/projects', { id: crypto.randomUUID(), name: project.name, style: '真人都市' })
+  const twin = await send(actors, { id: crypto.randomUUID(), project_id: foreign.id, name: actor.name, hair: '短发', supplementary_info: '右撇子' })
+  await send(actors + '/' + twin.id + '/publish-to-library', { name: copy.name, expected_actor_fields: { hair: twin.hair } })
+  await page.goto(origin + '/projects/' + foreign.id + '?tab=actors')
+  await button(actor.name).click()
+  await review(true)
+  await edit()
+  assert.notEqual(await draft.inputValue(), '惯用左手')
+  await draft.fill('另一租户输入')
+  await button('返回编辑').click()
   await send(controls, { subject: ['default', 'member'] })
   await reopen()
   await review(true)
@@ -82,7 +93,15 @@ try {
   } })
   assert.ok(change.ok(), await change.text())
   await reopen()
+  await page.setViewportSize({ width: 1366, height: 440 })
   await page.locator('input[value="江涛"]').fill('名称未保存')
+  const panels = '.resource-editor-body, .ant-drawer-body, .actor-detail-layout > section, .actor-detail-tabs .ant-tabs-tabpane-active'
+  const offsets = await page.locator(panels).evaluateAll(nodes => nodes.map(node => {
+    node.scrollTop = 85
+    return node.scrollTop
+  }))
+  assert.ok(offsets.some(offset => offset > 0))
+
   await review(true)
   await page.getByText(/资料已变化，请重新核对.*补充信息/).waitFor()
   await page.getByText(/未保存的修改仍留在编辑器/).waitFor()
@@ -95,6 +114,12 @@ try {
   await page.getByText('已更新项目演员', { exact: true }).waitFor()
   await button('返回编辑').click()
   await page.locator('input[value="名称未保存"]').waitFor()
+  await page.waitForFunction(({ panels, offsets }) => {
+    const nodes = Array.from(document.querySelectorAll(panels))
+    return offsets.every((offset, index) => nodes[index]?.scrollTop === offset)
+  }, { panels, offsets }, { timeout: 3000 })
+  console.log('restored editor scroll', offsets)
+  await page.setViewportSize({ width: 1440, height: 900 })
   await back()
   await page.getByText(/演员资料更新已生效/).waitFor()
   await button('放弃修改并离开').click()

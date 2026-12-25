@@ -60,6 +60,18 @@ try {
   assert.equal(await menu('另建库演员').count(), 0)
   await inspect('查看直接入库副本', copy)
   await button('更多操作').click()
+  const lookup = '**/entities/actor/' + source.id
+  await page.route(lookup, route => route.abort('timedout'))
+  await menu('查看导入来源').click()
+  await page.getByText('暂时无法查看该演员。').waitFor()
+  await page.unroute(lookup)
+  assert.equal((await send(path)).source_id, source.id)
+  assert.equal((await send(path)).library_copy_id, copy.id)
+  assert.equal((await page.request.post(path + '/publish-to-library', { data: {
+    ...response.request().postDataJSON(), request_id: crypto.randomUUID(),
+  } })).status(), 409)
+  await open(latest)
+  assert.equal(await menu('另建库演员').count(), 0)
   await inspect('查看导入来源', source)
   await open(copy)
   await inspect('查看入库来源', imported)

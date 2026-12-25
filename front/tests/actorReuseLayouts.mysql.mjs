@@ -95,7 +95,28 @@ try {
       await act(photoChoice)
       assert.ok(!await photoChoice.isChecked())
       await dialog.getByText(t('将复制 {{count}} 张档案照').replace('{{count}}', 1), { exact: false }).waitFor()
-      await act(dialog.getByRole('button', { name: t('返回') }))
+      const back = dialog.getByRole('button', { name: t('返回') })
+      const representative = [1440, 390, 1024].includes(width) && language === 'zh-CN' && theme === 'mist'
+      if (representative) {
+        await photoChoice.evaluate(node => node.scrollIntoView({ block: 'center' }))
+        const offsets = await dialog.evaluate(node => [
+          document.scrollingElement.scrollTop,
+          Math.max(...Array.from(node.querySelectorAll('*'), child => child.scrollTop)),
+        ])
+        assert.equal(offsets[0], 0)
+        assert.ok(offsets[1] > 0)
+        await act(back)
+        await act(role('button', t('继续编辑')))
+        await role('button', t('继续编辑')).waitFor({ state: 'hidden' })
+        await back.and(view.locator(':focus')).waitFor({ timeout: 3000 })
+        assert.ok(!await photoChoice.isChecked())
+        await view.keyboard.press('Tab')
+        assert.ok(await dialog.evaluate(node => node.contains(document.activeElement)))
+        await view.keyboard.press('Shift+Tab')
+        await back.and(view.locator(':focus')).waitFor({ timeout: 3000 })
+        console.log('FOCUS', key, offsets)
+      }
+      await act(back)
       await act(role('button', t('放弃修改并离开')))
       await dialog.waitFor({ state: 'hidden' })
       await view.goto(origin + '/projects/' + project_id + '?tab=actors')
@@ -179,7 +200,13 @@ try {
     const pending = page.waitForResponse(r => r.url().endsWith('/update-library-copy'))
     await enter('确认更新')
     assert.equal((await pending).status(), 409)
-    await page.getByText(/资料已变化，请重新核对/).first().waitFor()
+    const warning = page.getByText(/资料已变化，请重新核对/).first()
+    await warning.waitFor()
+    await warning.scrollIntoViewIfNeeded()
+    assert.ok(await warning.evaluate(node => {
+      const box = node.getBoundingClientRect()
+      return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    }))
     await enter('返回编辑')
     assert.equal((await send(path)).facial_features, '长脸')
     await enter('更多操作')
