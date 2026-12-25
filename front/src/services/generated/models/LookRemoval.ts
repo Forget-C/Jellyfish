@@ -17,5 +17,6 @@ export type LookRemoval = {
     id: string;
     character_id: string;
     name: string;
+    preferred?: boolean;
     images: Array<LookImageRead>;
 };
