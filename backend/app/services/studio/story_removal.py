@@ -7,6 +7,7 @@ from sqlalchemy.orm import aliased
 
 from app.models import StoryDecision, StoryRelationDecision as Edge
 from app.schemas.studio.story_removal import RemovalPreview, RemovalReceipt
+from app.services.studio import story_chapter_links
 from app.services.studio.story_change_log import fingerprint, record, replay
 from app.services.studio.story_evidence import report
 
@@ -35,6 +36,9 @@ async def preview(graph, target):
         StoryDecision.receipt["merged_into"].as_string() == key)))
     plan = RemovalPreview(identity=current, evidence=await report(graph, "identity", target.identity_id),
                           relations=links, endpoints=endpoints, previous=previous, blockers=[])
+    plan.chapters = await story_chapter_links.links(graph, {key})
+    if plan.chapters:
+        plan.blockers.append("请先解除或改派章节关联")
     if plan.identity.roles:
         plan.blockers.append("请先改派故事角色")
     if links:
@@ -62,4 +66,35 @@ async def commit(graph, command):
                                identity_id=result.id, revision=result.revision, receipt=result.model_dump()))
     receipt = RemovalReceipt(request_id=command.request_id, result=result)
     await record(graph, "remove_identity", command, receipt, None)
+    return receipt
+
+
+async def unlink(graph, command):
+    """在项目锁内重查预览，仅解除章节对应，同步撤回相关支持。"""
+    from app.models.studio_projects import Chapter, ChapterHistory
+    from app.schemas.studio.story_undo import UndoEntry
+    from app.services.chapters.history import archive, content
+    from app.services.studio.story_link_undo import latest_move
+    from app.services.task_service import TaskService
+
+    prior = await replay(graph, "links", command)
+    if prior:
+        return UndoEntry.model_validate(prior)
+    plan = await preview(graph, command)
+    if command.basis != plan.basis or not plan.chapters:
+        raise HTTPException(409, "章节关联已变化，请重新核对")
+    moved = []
+    for link in plan.chapters:
+        history = await graph.db.get(ChapterHistory, link.history_id)
+        chapter = await graph.db.get(Chapter, history.chapter_id, with_for_update=True)
+        if chapter.understanding_unsaved:
+            raise HTTPException(409, "请先核对尚未保存的分析")
+        previous = content(chapter)
+        matches = [m for m in chapter.understanding["project_matches"] if m["project_identity_id"] != plan.identity.id]
+        chapter.understanding = dict(chapter.understanding, project_matches=matches)
+        await archive(graph.db, chapter, previous, decision=True)
+        moved.append(await latest_move(graph.db, chapter))
+        await TaskService(graph.db).invalidate_source(chapter)
+    receipt = UndoEntry(change_id=command.request_id, title=f"解除章节关联 · {len(moved)} 章")
+    await record(graph, "links", command, receipt, dict(moved=moved))
     return receipt

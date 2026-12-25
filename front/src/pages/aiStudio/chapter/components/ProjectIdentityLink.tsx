@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { StudioStoryIdentitiesService as story, type CandidatePage, type StoryIdentity, type StoryRole } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import { StoryUndo } from '../../project/ProjectWorkbench/tabs/StoryUndo'
 import { StoryMerge } from '../../project/ProjectWorkbench/tabs/StoryMerge'
 import { StorySplits } from '../../project/ProjectWorkbench/tabs/StorySplits'
 import catalog from '../../storyFields.json'
@@ -68,6 +69,7 @@ export function ProjectIdentityLink({ projectId, target, stage, hasRoles, disabl
       {chosen && <>
         <span>{describe(chosen)}</span>
         {!stage && !changed && <Space wrap>
+          <StoryUndo projectId={projectId} disabled={disabled} refresh={() => setChanged(true)} />
           <StoryMerge current={chosen} disabled={disabled} definitions={catalog.fields} saved={() => setChanged(true)} />
           <StorySplits identity={chosen} dirty={disabled} definitions={catalog.fields} refresh={() => setChanged(true)} />
         </Space>}
