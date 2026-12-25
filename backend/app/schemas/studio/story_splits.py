@@ -38,9 +38,19 @@ class SplitLink(BaseModel):
     paused: bool
 
 
+class ChapterLink(BaseModel):
+    """按正式保存版本逐项核对关联，避免在项目回执中复制章稿。"""
+    id: str
+    index: int
+    target: str
+    history_id: int
+    roles: list[str]
+
+
 class SplitPreview(BaseModel):
     original: StoryIdentity
     facts: list[EvidenceFact]
+    chapters: list[ChapterLink] = []
     links: list[SplitLink]
     redirects: list[str]
     basis: str

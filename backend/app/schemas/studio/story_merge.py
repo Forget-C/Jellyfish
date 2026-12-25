@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from app.schemas.studio.story_splits import ChapterLink
 from app.schemas.studio.story_evidence import EvidenceReport
 from app.schemas.studio.story_identities import StoryIdentity
 from app.schemas.studio.story_relations import StoryRelation
@@ -26,6 +27,7 @@ class MergePreview(BaseModel):
     absorb: StoryIdentity
     previous: list[StoryIdentity]
     evidence: list[EvidenceReport]
+    chapters: list[ChapterLink] = []
     conflicts: list[str]
     blockers: list[str]
     relations: list[StoryRelation]

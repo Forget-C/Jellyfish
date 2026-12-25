@@ -17,6 +17,7 @@ import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAcce
 import type { ApiResponse_ExtractionPreview_ } from '../models/ApiResponse_ExtractionPreview_';
 import type { ApiResponse_FactUse_ } from '../models/ApiResponse_FactUse_';
 import type { ApiResponse_IdentityImpact_ } from '../models/ApiResponse_IdentityImpact_';
+import type { ApiResponse_list_BatchChapter__ } from '../models/ApiResponse_list_BatchChapter__';
 import type { ApiResponse_list_ChapterImpact__ } from '../models/ApiResponse_list_ChapterImpact__';
 import type { ApiResponse_list_ChapterRecord__ } from '../models/ApiResponse_list_ChapterRecord__';
 import type { ApiResponse_list_DependentProposal__ } from '../models/ApiResponse_list_DependentProposal__';
@@ -37,6 +38,7 @@ import type { ApiResponse_Union_CanvasSaved__NoneType__ } from '../models/ApiRes
 import type { ApiResponse_Union_ChapterRead__NoneType__ } from '../models/ApiResponse_Union_ChapterRead__NoneType__';
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 import type { ApiResponse_Union_str__NoneType__ } from '../models/ApiResponse_Union_str__NoneType__';
+import type { BatchRequest } from '../models/BatchRequest';
 import type { BatchVideoModel } from '../models/BatchVideoModel';
 import type { CandidateRevision } from '../models/CandidateRevision';
 import type { CandidateSave } from '../models/CandidateSave';
@@ -443,6 +445,54 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/api/v1/studio/chapters/project-impacts',
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Start Chapter Batch
+     * 核对范围后一次受理本批任务。
+     * @returns ApiResponse_list_BatchChapter__ Successful Response
+     * @throws ApiError
+     */
+    public static startChapterBatch({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: BatchRequest,
+    }): CancelablePromise<ApiResponse_list_BatchChapter__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/analysis-batches',
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Read Chapter Batches
+     * 重开本人的多章核对进度。
+     * @returns ApiResponse_list_BatchChapter__ Successful Response
+     * @throws ApiError
+     */
+    public static readChapterBatches({
+        projectId,
+    }: {
+        projectId: string,
+    }): CancelablePromise<ApiResponse_list_BatchChapter__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/analysis-batches',
             query: {
                 'project_id': projectId,
             },

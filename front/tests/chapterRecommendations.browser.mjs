@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const scope = process.argv.includes('--scope')
+const batch = process.argv.includes('--batch')
+const scope = batch || process.argv.includes('--scope')
 const impact = scope || process.argv.includes('--impact')
 const names = ['林渡', '付宁', '李辉', '陈明']
 const identities = names.map((name, i) => ({
@@ -9,8 +10,8 @@ const identities = names.map((name, i) => ({
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-recommend-', port: scope ? 35842 : impact ? 35841 : 35815, apiPort: scope ? 38842 : impact ? 38841 : 38815,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+  prefix: 'chapter-recommend-', port: batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
+  env: { CANVAS_BROWSER_BATCH_REVIEW: batch ? '1' : '', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 try {
   const page = await device()
@@ -75,7 +76,7 @@ try {
   assert.ok(!excluded.recommendation)
   assert.match(excluded.project_review, /另有其人/)
   if (impact) {
-    await send(studio + '/chapters', { id: 'similar', project_id: 'canvas-project', title: '同名', index: 98, raw_text })
+    await send(studio + '/chapters', { id: 'similar', project_id: 'canvas-project', title: '同名', index: 98, raw_text: batch ? raw_text.replace('见面', '散场') : raw_text })
     await page.goto(origin + story + '?tab=chapters')
     await button(/同名 · 编辑章节/).click()
     await button('故事理解').click()
@@ -110,17 +111,65 @@ try {
     assert.equal(await list.innerText(), expected)
     if (scope) {
       const select = name => list.getByRole('checkbox', { name })
-      await select(/见面.*林渡/).check({ timeout: 3000 })
+      const order = process.argv.includes('--reverse') ? [/同名.*林渡/, /见面.*林渡/] : [/见面.*林渡/, /同名.*林渡/]
+      await select(order[0]).check({ timeout: 3000 })
       await list.getByText(/已选 1 章 · 1 个问题/).waitFor()
-      await select(/同名.*林渡/).check()
+      await select(order[1]).check()
       await list.getByText(/已选 2 章 · 2 个问题/).waitFor()
       await list.getByRole('button', { name: '确认范围' }).click()
       assert.match(await list.innerText(), /预计 2 个任务/)
       assert.match(await list.innerText(), /每章上限.*3 次请求/)
       assert.match(await list.innerText(), /整批上限.*144 次请求/)
       assert.match(await list.innerText(), /保护人工决定/)
-      await list.getByRole('button', { name: '取消选择' }).click()
-      assert.equal(await list.innerText(), expected)
+      if (batch) {
+        const second = await send(studio + '/chapters/similar')
+        const start = list.getByRole('button', { name: '开始核对' })
+        const endpoint = studio + '/chapters/analysis-batches?project_id=canvas-project'
+        const acceptedBatch = project.waitForResponse(r => r.url().includes('analysis-batches') && r.request().method() === 'POST')
+        await start.click({ timeout: 4000 })
+        const response = await acceptedBatch
+        assert.equal(response.status(), 201)
+        const body = response.request().postDataJSON()
+        const first = (await response.json()).data
+        await list.getByText(/见面 · 已完成/).waitFor({ timeout: 30000 })
+        await list.getByText(/同名 · 已完成/).waitFor({ timeout: 30000 })
+        assert.deepEqual(await send(path), before)
+        assert.deepEqual(await send(studio + '/chapters/similar'), second)
+        await project.reload()
+        await trigger.click()
+        await list.getByText(/见面 · 已完成/).waitFor({ timeout: 4000 })
+        await list.getByText(/同名 · 已完成/).waitFor({ timeout: 4000 })
+        assert.equal(requests.filter(url => url.includes('analysis-batches')).length, 1)
+        const controls = await (await page.request.get(api + '/test/runtime-controls')).json()
+        const inputs = controls.analysis_calls.map(value => JSON.parse(value)).filter(row => row.review_questions)
+        assert.equal(inputs.length, 4)
+        for (const prompt of inputs) {
+          assert.equal(prompt.review_questions.length, 1)
+          const question = prompt.review_questions[0]
+          const text = prompt.units.map(unit => unit.text).join('')
+          assert.equal(text, question.question.includes('仅同名') ? raw_text.replace('见面', '散场') : raw_text)
+          assert.match(question.current, /校长/)
+          assert.doesNotMatch(JSON.stringify(prompt), /主任|章新判断/)
+        }
+        assert.equal(controls.batch_tools.length, 2)
+        for (const [tool] of controls.batch_tools) {
+          const [fixed, outside] = JSON.parse(tool).results
+          assert.match(fixed.project.review_questions[0].current, /校长/)
+          assert.equal(outside.project.status, '超出批次范围')
+          assert.doesNotMatch(tool, /章新判断|主任/)
+        }
+        assert.match(await list.innerText(), /同名章新判断/)
+        assert.match(await list.innerText(), /见面章新判断/)
+        const replay = await send(endpoint, body)
+        assert.deepEqual(first.map(row => row.task_id).sort(), replay.map(row => row.task_id).sort())
+        body.questions[0].current = '过时依据'
+        body.request_id = crypto.randomUUID()
+        assert.equal((await page.request.post(endpoint, { data: body })).status(), 409)
+        assert.equal((await send(endpoint)).length, 2)
+      } else {
+        await list.getByRole('button', { name: '取消选择' }).click()
+        assert.equal(await list.innerText(), expected)
+      }
     }
     await list.getByRole('button', { name: '回到原处' }).first().click()
     await project.waitForURL(/edit=recommend/)
@@ -142,7 +191,7 @@ try {
       assert.doesNotMatch(await list.innerText(), /本机新增/)
       await list.getByRole('button', { name: '使用正式稿' }).click()
       await confirm.click()
-      await list.getByText('范围已确认，尚未执行').waitFor()
+      await list.getByRole('button', { name: '开始核对' }).waitFor()
       await list.getByRole('button', { name: '排除此章' }).click()
       assert.ok(!(await choose.isChecked()))
       await choose.check()
@@ -152,7 +201,7 @@ try {
       assert.equal(await text.inputValue(), raw_text + '本机新增。')
     }
     assert.deepEqual(await send(path), before)
-    assert.deepEqual(requests, [])
+    if (!batch) assert.deepEqual(requests, [])
   }
   const review = await preview()
   assert.match(review.evidence.find(row => row.name === '林渡').project_review, /核对/)
@@ -165,7 +214,8 @@ try {
   const plan = await send(split + '/preview', target)
   await send(split, {
     ...target, basis: plan.basis, request_id: crypto.randomUUID(), names: ['林甲', '林乙'], retain: 0,
-    assignments: { [restored.facts.find(row => row.field === 'identification').id]: 0 },
+    assignments: { ...Object.fromEntries(plan.chapters.map(row => [row.id, 0])),
+      [restored.facts.find(row => row.field === 'identification').id]: 0 },
   })
   const after = (await preview()).evidence
   assert.match(after.find(row => row.name === '林渡').project_review, /拆分/)

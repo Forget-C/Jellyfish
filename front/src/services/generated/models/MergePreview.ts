@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ChapterLink } from './ChapterLink';
 import type { EvidenceReport } from './EvidenceReport';
 import type { StoryIdentity } from './StoryIdentity';
 import type { StoryRelation } from './StoryRelation';
@@ -10,6 +11,7 @@ export type MergePreview = {
     absorb: StoryIdentity;
     previous: Array<StoryIdentity>;
     evidence: Array<EvidenceReport>;
+    chapters?: Array<ChapterLink>;
     conflicts: Array<string>;
     blockers: Array<string>;
     relations: Array<StoryRelation>;

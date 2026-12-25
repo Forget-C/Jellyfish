@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { useUiText } from '../../../../uiText'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { StudioChaptersService, type ChapterImpact } from '../../../../services/generated'
+import { ChapterBatchProgress } from './ChapterBatchProgress'
 import { ChapterBatchScope } from './ChapterBatchScope'
 import { chapterLocation } from '../../directing/chapterNavigation'
 
@@ -22,6 +23,7 @@ function ImpactList({ projectId, close, localChapter }: Props & { close: () => v
   const t = useUiText()
   const navigate = useNavigate()
   const [items, setItems] = useState<ChapterImpact[]>()
+  const [generation, reload] = useState(0)
   const [selected, setSelected] = useState<ChapterImpact[]>([])
   const [error, setError] = useState('')
   useEffect(() => {
@@ -64,7 +66,8 @@ function ImpactList({ projectId, close, localChapter }: Props & { close: () => v
           </article>)}
         </section>
       })}
-    {!!selected.length && <ChapterBatchScope localChapter={localChapter} projectId={projectId} selected={selected}
+    <ChapterBatchProgress projectId={projectId} key={generation} />
+    {!!selected.length && <ChapterBatchScope started={() => { setSelected([]); reload(n => n + 1) }} localChapter={localChapter} projectId={projectId} selected={selected}
       change={setSelected} edit={chapterId => {
         close()
         if (localChapter !== chapterId) navigate(chapterLocation(projectId) + '&' + new URLSearchParams({ edit: chapterId }))

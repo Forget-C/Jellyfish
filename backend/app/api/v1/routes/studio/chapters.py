@@ -21,6 +21,7 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
+from app.services.chapters import analysis_batches
 from app.services.chapters import fact_use, project_impacts, history, identity_group, identity_outline, new_project_identity, project_differences, storyboard_duplicates, storyboard_undo
 from app.services.common import (
     entity_not_found,
@@ -246,6 +247,27 @@ async def project_chapter_impacts(
     if not await allows_story(db, project_id, "read"):
         raise HTTPException(403, "无权读取故事资料")
     return success_response(await project_impacts.chapter_impacts(db, project_id))
+
+
+@router.post("/analysis-batches", operation_id="start_chapter_batch", status_code=201)
+async def start_chapter_batch(
+    project_id: str, body: analysis_batches.BatchRequest, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[analysis_batches.BatchChapter]]:
+    """核对范围后一次受理本批任务。"""
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return created_response(await analysis_batches.start(db, project_id, body))
+
+
+@router.get("/analysis-batches", operation_id="read_chapter_batches")
+async def read_chapter_batches(
+    project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[analysis_batches.BatchChapter]]:
+    """重开本人的多章核对进度。"""
+    await require_project(db, project_id, "read")
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await analysis_batches.progress(db, project_id))
 
 
 @router.get("/identity-outline", operation_id="identity_outline_chapters")

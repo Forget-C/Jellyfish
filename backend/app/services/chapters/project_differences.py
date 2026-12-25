@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from app.core.story_attributes import attributes
 from app.core.story_relations import relations
+from app.models import StoryDecision
 from app.models.story_evidence import StoryChapterSource, StoryEvidence, SuggestionDecision
 from app.models.studio_projects import Chapter, ChapterHistory
 from app.schemas.studio.projects import ChapterRead
@@ -266,7 +267,16 @@ def _chapter_scope(item):
 async def _decisions(db, project_id, items):
     if not items:
         return
-    scopes = {_scope(item) for item in items} | {_chapter_scope(item) for item in items}
+    # 历次合入记录已被重定向到现主体。按两端旧编号核对排除和仅限本章的原决定。
+    targets = {key for item in items for key in (item.target, item.peer_id) if key}
+    origins = {key: [key] for key in [*targets, '']}
+    previous = ProjectStoryGraph(db, project_id).current_receipts(include_merged=True).where(
+        StoryDecision.receipt["merged_into"].as_string().in_(targets))
+    for row in await db.scalars(previous):
+        origins[row['merged_into']].append(row['id'])
+    variants = [[item.model_copy(update=dict(target=target, peer_id=peer))
+                 for target in origins[item.target] for peer in origins[item.peer_id]] for item in items]
+    scopes = {key for group in variants for item in group for key in (_scope(item), _chapter_scope(item))}
     records = await db.scalars(select(SuggestionDecision).where(
         SuggestionDecision.project_id == project_id, SuggestionDecision.scope.in_(scopes)
     ).order_by(SuggestionDecision.id))
@@ -279,9 +289,11 @@ async def _decisions(db, project_id, items):
             kept[record.scope] = record
         else:
             local[record.basis] = record
-    for item in items:
-        prior = kept.get(_chapter_scope(item)) or local.get(_suggestion_basis(item))
-        guard = shared.get(_scope(item))
+    for item, group in zip(items, variants):
+        prior = next((kept[_chapter_scope(row)] for row in group if _chapter_scope(row) in kept),
+                     local.get(_suggestion_basis(item)))
+        guard = max((shared[_scope(row)] for row in group if _scope(row) in shared),
+                    key=lambda value: value.id, default=None)
         item.token = _key(item.model_dump(exclude_none=True), prior.id if prior else None, guard.id if guard else None)
         if guard and guard.action == '明确排除':
             prior = guard

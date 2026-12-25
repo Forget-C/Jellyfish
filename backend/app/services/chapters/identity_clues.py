@@ -290,12 +290,20 @@ class IdentityClues:
             self.refs.describe(result, {})
             return result
         question = self.refs.resolve(question)
-        if not self.inputs.clue_project or not (positions or local or prior):
+        if self.inputs.batch_questions:
+            # 此批只有预览中明确选中的问题获准，不回查执行期间变化的图谱或同批结果。
+            items = [row for row in self.inputs.batch_questions if row['name'] == question.name]
+            extra = question.model_dump(exclude_defaults=True, exclude={'name', 'project', 'offset'})
+            if items and (positions or local or prior) and not extra:
+                result['project'] = dict(status='批次已确认依据', review_questions=items)
+            else:
+                result['project'] = dict(status='超出批次范围')
+        elif not self.inputs.clue_project or not (positions or local or prior):
             result['project'] = dict(status='无权访问')
-            return result
-        if question.cursor and question.cursor not in self.cursors:
+        elif question.cursor and question.cursor not in self.cursors:
             valid = re.fullmatch(r'[0-9]{1,10}-[0-9a-f]{64}', question.cursor)
             result['project'] = dict(status='引用失效' if valid else '查询失败')
+        if 'project' in result:
             return result
         if question.relation:
             seen = {item['id'] for page in self.visible if not page.get('relation')

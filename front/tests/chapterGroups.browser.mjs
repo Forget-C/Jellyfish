@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const reorganize = process.argv.includes('--reorganize')
 const correct = process.argv.includes('--correct')
-const revision = correct || process.argv.includes('--revision')
+const revision = reorganize || correct || process.argv.includes('--revision')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   env: { STORY_ACCESS_TEST: '1' },
-  prefix: 'chapter-groups-', port: correct ? 35837 : revision ? 35831 : 35823, apiPort: correct ? 38837 : revision ? 38831 : 38823,
+  prefix: 'chapter-groups-', port: reorganize ? 35838 : correct ? 35837 : revision ? 35831 : 35823, apiPort: reorganize ? 38838 : correct ? 38837 : revision ? 38831 : 38823,
 })
 try {
   const page = await device()
@@ -105,7 +106,80 @@ try {
     await page.getByText(/已更新出处/).waitFor()
     assert.equal((await send(evidence)).items.find(row => row.id === fact.id).pending, !!index)
   }
-  if (correct) {
+  if (reorganize) {
+    const lastYear = async () => (await send(inbox)).find(row => row.value === '老林' && row.chapter_index === 3)
+    await send(rows[2].path + '/suggestion-decisions?project_id=' + project_id, {
+      token: (await lastYear()).token, action: '明确排除', reason: '当年未使用该称谓',
+    })
+    const keep = await send(people, {
+      request_id: crypto.randomUUID(), expected_revision: 0,
+      attributes: { display_name: name, kind: 'person', identification: '林工' },
+    })
+    const plan = await send(people + '/merge/preview', { keep: keep.id, absorb: engineer.id })
+    assert.deepEqual(plan.chapters.map(item => item.index), [1, 2, 3, 4])
+    const read = async index => (await send(rows[index].path)).understanding.project_matches
+    assert.equal((await read(0))[0].project_identity_id, engineer.id)
+    await page.goto(origin + story + '?tab=chapters')
+    await button(/早班 · 编辑章节/).click()
+    await button('故事理解').click()
+    await button('故事身份').click()
+    await button('确认本章').click()
+    const chapter = page.getByRole('dialog', { name: '确认本章' })
+    const card = chapter.getByRole('article').filter({ has: page.getByRole('checkbox', { name: /身份.*林先生/ }) })
+    await card.getByText('查看明细').click()
+    await card.getByRole('button', { name: '查看关联身份' }).click()
+    await card.getByRole('button', { name: '拆分身份' }).click()
+    const split = page.getByRole('dialog', { name: '拆分身份' })
+    await split.getByLabel(/归属 第 4 章/).waitFor()
+    assert.equal((await read(0))[0].project_identity_id, engineer.id)
+    await page.goto(origin + story + '?tab=story')
+    await button(/林先生.*林工/).click()
+    await button('合并身份').click()
+    const merge = page.getByRole('dialog')
+    await merge.getByLabel('被合入身份').selectOption(engineer.id)
+    await button('预览合并').click()
+    await merge.getByText(/第 4 章/).waitFor()
+    await merge.getByLabel('辨识说明').selectOption('keep')
+    await button('确认合并').click()
+    await merge.waitFor({ state: 'hidden' })
+    assert.equal((await read(0))[0].project_identity_id, keep.id)
+    assert.equal((await send(people + '/' + engineer.id)).merged_into, keep.id)
+    assert.equal((await lastYear()).decision, '明确排除')
+    const separation = studio + story + '/story-splits'
+    const preview = await send(separation + '/preview', { identity_id: keep.id })
+    const assignments = Object.fromEntries(preview.facts
+      .filter(f => !['identity', 'kind', 'display_name', 'category'].includes(f.field)).map(f => [f.id, 0]))
+    for (const link of preview.chapters) assignments[link.id] = link.index === 1 ? 1 : 0
+    await assert.rejects(send(separation, {
+      identity_id: keep.id, request_id: crypto.randomUUID(), basis: preview.basis,
+      names: ['林工', '林医生'], retain: 0, assignments,
+    }), /409/)
+    assert.equal((await read(0))[0].project_identity_id, keep.id)
+    await button('拆分身份').click()
+    await split.getByLabel('身份名称 2').fill('另一个林先生')
+    for (const selector of await split.locator('select[aria-label^="归属"]').all()) {
+      const label = await selector.getAttribute('aria-label')
+      await selector.selectOption(label.includes('第 3 章') ? '1' : label.includes('第 4 章') ? 'pending' : '0')
+    }
+    await button('预览拆分').click()
+    await button('确认提交').click()
+    await split.waitFor({ state: 'hidden' })
+    const [receipt] = await send(studio + story + '/story-splits/' + keep.id)
+    assert.equal(receipt.results[0].id, keep.id)
+    assert.equal((await read(2))[0].project_identity_id, receipt.results[1].id)
+    assert.equal((await read(3)).length, 0)
+    const past = await send(rows[2].path + '/history')
+    assert.deepEqual(past.slice(0, 3).map(row => row.understanding.project_matches[0].project_identity_id),
+      [receipt.results[1].id, keep.id, engineer.id])
+    assert.equal((await send(rows[2].path)).raw_text, rows[2].raw_text)
+    await page.goto(origin + story + '?tab=chapters')
+    await button(/夜班 · 编辑章节/).click()
+    await button('故事理解').click()
+    await button('故事身份').click()
+    await button('确认本章').click()
+    await card.getByText('查看明细').click()
+    await card.getByText(new RegExp(receipt.results[1].id)).first().waitFor()
+  } else if (correct) {
     const doctor = await send(people, {
       request_id: crypto.randomUUID(), expected_revision: 0,
       attributes: { display_name: name, kind: 'person', identification: '急诊医生' },

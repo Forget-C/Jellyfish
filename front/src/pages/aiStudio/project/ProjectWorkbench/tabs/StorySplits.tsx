@@ -14,6 +14,10 @@ import { statements, type Definitions } from './StoryAttributes'
 export function rows(plan: SplitPreview, definitions: Definitions) {
   const name = plan.original.attributes.display_name
   return [
+    ...(plan.chapters ?? []).map(link => ({
+      id: link.id, facts: [], paused: false,
+      title: [t('第') + ' ' + link.index + ' ' + t('章'), t('章节关联'), link.target, ...link.roles].join(' · '),
+    })),
     ...plan.facts.filter(f => !['identity', 'kind', 'display_name', 'category'].includes(f.field)).map(f => ({
       id: f.id, facts: [f], paused: f.blocked || f.pending,
       title: [t(definitions[f.field]?.label ?? f.field), f.value, ...Object.values(f.condition ?? {}),
