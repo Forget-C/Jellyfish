@@ -17,7 +17,7 @@ def identities(raw):
             for name in ('工程师', '林渡', '眼镜', '阿旧')]
 
 
-def original(event, ids, wrong):
+def original(event, ids, wrong, *, transfer_only=False):
     raw = inputs().raw_text
 
     def quote(text, offset=0):
@@ -30,11 +30,6 @@ def original(event, ids, wrong):
     delivery = dict(event(line), action='递给', outcome=quote('递给阿旧'),
                     transfer=dict(giver=8, item=15, recipient=19), participants=[
                         actor('林渡', '递交者', 8), actor('阿旧', '接收方', 8), actor('眼镜', '被递交物', 8)])
-    thought = dict(event(raw[22:34]), action='误以为', participants=[
-        actor('阿旧', '认知者', 22), actor('林渡', '认知中的物主', 22), actor('眼镜', '认知中的物件', 22)],
-        cognition=dict(quote('眼镜属于林渡'), stance='误认', scope='现实', basis=quote('误以为')))
-    speech = dict(event(raw[34:]), action='澄清', participants=[actor('林渡', '原说话者', 34)],
-                  statement=dict(quote('眼镜属于工程师'), scope='现实', channel='对话', stance='肯定'))
     link = dict(quote(line), action='递给', source_start=11, target_start=15)
     owner = dict(quote(line), code='owns', scope='现实', source=ids['工程师'], target=ids['眼镜'], event_links=[link])
     findings = [dict(claim=owner, kind='客观归属', reason='工程师的眼镜', counter=[], owner_anchor=quote('工程师', 8))]
@@ -44,6 +39,13 @@ def original(event, ids, wrong):
         findings.insert(0, dict(claim=claim, kind='转交', reason='只证明递交', counter=[]))
     else:
         delivery['participants'].append(actor('工程师', '仅关联', 8))
+    if transfer_only:
+        return dict(events=[delivery], relations=[claim]), dict(findings=findings)
+    thought = dict(event(raw[22:34]), action='误以为', participants=[
+        actor('阿旧', '认知者', 22), actor('林渡', '认知中的物主', 22), actor('眼镜', '认知中的物件', 22)],
+        cognition=dict(quote('眼镜属于林渡'), stance='误认', scope='现实', basis=quote('误以为')))
+    speech = dict(event(raw[34:]), action='澄清', participants=[actor('林渡', '原说话者', 34)],
+                  statement=dict(quote('眼镜属于工程师'), scope='现实', channel='对话', stance='肯定'))
     return dict(events=[delivery, thought, speech], relations=[claim]), dict(findings=findings)
 
 
