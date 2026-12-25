@@ -111,13 +111,13 @@ async def create_image_source_entity(
 
 
 class LibraryCopyRequest(BaseModel):
-    """独立入库时可指定副本名称，角色预览后提交已核对的档案照。"""
+    """独立入库时可指定副本名称，人物预览后提交已核对的档案照。"""
 
     expected_actor_fields: ActorCopyFields | None = Field(
-        None, description="提交项目演员已选外貌、标签和自身风格的保存原值，不复制图片。"
+        None, description="提交项目演员已选外貌、标签和自身风格的保存原值。"
     )
     expected_profile_images: list[ReviewedProfileImage] | None = Field(
-        None, description="角色首次转为库演员时必传已核对的全部档案照。找回已有副本可省略。"
+        None, description="演员或角色入库时提交已核对的档案照。找回已有副本可省略。"
     )
 
     name: str | None = Field(None, min_length=1, max_length=255)

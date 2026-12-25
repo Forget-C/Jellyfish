@@ -47,13 +47,13 @@ async def publish_to_library(
     from app.services.studio.image_sources import source_images, copy_images, reviewed_actor_fields
     fields = {}
     if expected_actor_fields is not None:
-        if entity_type != "actor" or expected_profile_images is not None:
-            raise HTTPException(422, "仅项目演员支持单独复制外貌说明")
-        fields = reviewed_actor_fields(source, expected_actor_fields)
-    images = [] if fields else await source_images(db, spec, source.id)
+        if entity_type != "actor":
+            raise HTTPException(422, "仅项目演员支持复制外貌说明")
+        fields = reviewed_actor_fields(source, expected_actor_fields, with_photos=bool(expected_profile_images))
+    images = [] if expected_actor_fields is not None and expected_profile_images is None else await source_images(db, spec, source.id)
     if expected_profile_images is not None:
-        if entity_type != "character":
-            raise HTTPException(422, "仅角色入库支持核对档案照")
+        if entity_type not in {"actor", "character"}:
+            raise HTTPException(422, "仅人物入库支持核对档案照")
         # 预览顺序不决定主图。父对象锁与图片编辑共用，核对后直接复制同一批成员。
         current = [ReviewedProfileImage.model_validate(row) for row in images]
         if sorted(current, key=lambda row: row.id) != sorted(expected_profile_images, key=lambda row: row.id):
@@ -67,7 +67,7 @@ async def publish_to_library(
     await flush_resource(db)
     try:
         if images:
-            await copy_images(db, source_rows=images, target_spec=target_spec, target_id=target.id)
+            await copy_images(db, source_rows=images, target_spec=target_spec, target_id=target.id, actor_source=source if entity_type == "actor" else None)
     except StorageFailure as exc:
         raise HTTPException(503, "图片复制中断，请核对原图后重试入库") from exc
     # 复制期间可能失去项目操作资格，最后再回写原对象。

@@ -1350,7 +1350,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('media_fail_next', 'media_hold', 'visual_continuity_revision', 'unavailable_media_key'):
+        for key in ('media_fail_next', 'media_hold', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -1775,6 +1775,8 @@ if __name__ == '__main__':
 
         async def upload_file(*, key, data, **kwargs):
             """只替换外部对象存储 I/O，保留真实文件路由及服务。"""
+            if control.get('fail_media_upload'):
+                raise ClientError({'Error': {'Code': 'ServiceUnavailable'}}, 'PutObject')
             path = object_path(key)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data if isinstance(data, bytes) else data.read())

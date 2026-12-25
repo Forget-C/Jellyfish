@@ -3,6 +3,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.asset_prompts import AssetPromptReference
 from app.models.types import AssetViewAngle
+from app.schemas.studio.cast_images import ActorViewAngle
 
 
 class ProfileLookSource(BaseModel):
@@ -23,11 +24,11 @@ class ProfileImageChoice(BaseModel):
 
 
 class ReviewedProfileImage(BaseModel):
-    """角色入库时，创作者实际核对过的档案成员和选择。"""
+    """人物入库时，创作者实际核对过的档案成员和选择。"""
 
     model_config = ConfigDict(extra="forbid", from_attributes=True)
     id: int = Field(gt=0)
     file_id: str = Field(min_length=1, max_length=64)
-    view_angle: AssetViewAngle
+    view_angle: ActorViewAngle
     is_primary: bool
     is_view_default: bool

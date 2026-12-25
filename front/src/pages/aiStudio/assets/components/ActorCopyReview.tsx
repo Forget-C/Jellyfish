@@ -16,7 +16,7 @@ function fields(actor?: Profile) {
 }
 
 /** 两个方向都默认只复制已保存的外貌，标签和演员自身风格须主动选取。 */
-export function useActorCopyReview(actor?: Profile) {
+export function useActorCopyReview(actor?: Profile, photoCount = 0) {
   const [omitted, setOmitted] = useState(defaults)
   const appearance = fields(actor)
   const chosen = appearance.filter(({ key }) => !omitted.includes(key))
@@ -31,7 +31,7 @@ export function useActorCopyReview(actor?: Profile) {
     ...(actor?.tags?.length ? [{ key: 'tags', label: '标签', value: actor.tags.join(' · ') }] : []),
     ...(style ? [{ key: 'style', label: '演员自身风格', value: style }] : []),
   ]
-  return { selected, valid: !!chosen.length, items, omitted, setOmitted, reset: () => setOmitted(defaults) }
+  return { selected, valid: !!chosen.length || photoCount > 0, items, omitted, setOmitted, reset: () => setOmitted(defaults) }
 }
 
 export function ActorCopyReview({ review, name, projectId, disabled }: {

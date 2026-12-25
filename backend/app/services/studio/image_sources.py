@@ -19,13 +19,13 @@ from app.services.studio.resource_image_copies import copy_image_file
 from app.utils.project_links import upsert_project_link
 
 
-def reviewed_actor_fields(source, review: ActorCopyFields) -> dict:
+def reviewed_actor_fields(source, review: ActorCopyFields, *, with_photos=False) -> dict:
     """标签和自身风格不能单独满足跨范围复制要求。"""
     fields = review.model_dump(exclude_unset=True)
-    if not ActorFields.model_fields.keys() & fields.keys() or any(
+    if (not with_photos and not ActorFields.model_fields.keys() & fields.keys()) or any(
             not value or (isinstance(value, str) and not value.strip()) for value in fields.values()):
         raise HTTPException(422, "请补充有效的外貌说明或档案照。")
-    if source.origin != "created" and not source.details_editable:
+    if fields and source.origin != "created" and not source.details_editable:
         raise HTTPException(422, "演员外貌说明尚未确认")
     if any(getattr(source, key) != value for key, value in fields.items()):
         raise HTTPException(409, "演员资料已变化，请重新核对")
@@ -40,10 +40,16 @@ async def source_images(db, spec, source_id):
     ).order_by(spec.image_model.created_at, spec.image_model.id)))
 
 
-async def copy_images(db, *, source_rows, target_spec, target_id, project_id=None):
+async def copy_images(db, *, source_rows, target_spec, target_id, project_id=None, actor_source=None):
     """每次新建独立文件，重试由已提交的目标对象判重，避免同号重建继承旧图。"""
     for index, image in enumerate(source_rows):
+        if actor_source:
+            await checked_asset_file_id(db, "actor", actor_source.project_id, image.file_id)
         file = await copy_image_file(db, file_id=image.file_id, project_id=project_id)
+        if actor_source:
+            # 项目文件名和标签可能包含库成员不可见的项目或任务信息。
+            file.name = f"portrait-{file.id}"
+            file.tags = []
         db.add(target_spec.image_model(**{target_spec.id_field: target_id, "file_id": file.id,
             "view_angle": image.view_angle, "is_primary": image.is_primary or (not any(row.is_primary for row in source_rows) and index == 0),
             "is_view_default": image.view_angle != "UNKNOWN" and (image.is_view_default or (not any(row.is_view_default and row.view_angle == image.view_angle for row in source_rows) and not any(row.view_angle == image.view_angle for row in source_rows[:index])))}))
