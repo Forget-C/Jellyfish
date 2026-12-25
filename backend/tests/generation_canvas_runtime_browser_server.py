@@ -1355,7 +1355,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('media_fail_next', 'media_hold', 'media_hold_prompts', 'visual_continuity_revision', 'unavailable_media_key'):
+        for key in ('media_fail_next', 'media_hold', 'media_hold_prompts', 'media_cancel_reply', 'visual_continuity_revision', 'unavailable_media_key'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -1537,9 +1537,22 @@ async def lifespan(_app):
 
                 if cutover:
                     assert request.url.host == 'fixture.test'
+                    if cutover == 'vidu' and request.url.path.endswith('/cancel'):
+                        remote = request.url.path.split('/')[-2]
+                        assert request.method == 'POST' and json.loads(request.content) == {'id': remote}
+                        reply = control['media_cancel_reply']
+                        control['media_calls'].append({'cancel': remote, 'reply': reply})
+                        if reply == 'lost':
+                            raise httpx.ReadError('controlled cancellation response loss', request=request)
+                        if reply == 'accepted':
+                            return httpx.Response(202)
+                        return httpx.Response(200, json={'state': 'cancelled'})
                     if request.method == 'POST':
                         remote = 'remote-' + str(len(control['media_calls']))
                         control['media_calls'].append({'submit': remote})
+                        if cutover == 'vidu':
+                            assert request.url.path.endswith('/ent/v2/reference2image')
+                            return httpx.Response(200, json={'task_id': remote})
                         if control.pop('media_fail_next', False):
                             return httpx.Response(200, json={'code': 0, 'data': {}})
                         return httpx.Response(200, json={'code': 0, 'data': {'id': remote}})
@@ -1549,6 +1562,14 @@ async def lifespan(_app):
                         Image.new('RGB', (80 + int(request.url.path.split('-')[1][:-4]), 96), 'teal').save(image, 'PNG')
                         control['media_calls'].append({'download': request.url.path, 'digest': sha256(image.getvalue()).hexdigest()})
                         return httpx.Response(200, content=image.getvalue(), headers={'content-type': 'image/png'})
+                    if cutover == 'vidu':
+                        remote = request.url.path.split('/')[-2]
+                        assert request.url.path.endswith('/creations')
+                        control['media_calls'].append({'poll': remote, 'ready': not control['media_hold']})
+                        if control['media_hold']:
+                            return httpx.Response(200, json={'state': 'processing'})
+                        return httpx.Response(200, json={'state': 'success', 'creations': [
+                            {'url': f'https://fixture.test/{remote}.png'}]})
                     remote = request.url.params['task_ids']
                     control['media_calls'].append({'poll': remote})
                     job = {'id': remote, 'status': 'processing'}
@@ -1755,10 +1776,10 @@ async def prepare():
             if portrait_fixture or os.environ.get('CANVAS_BROWSER_SCENE_STORYBOARD') == '1':
                 image_model = 'story-image-model'
                 if cutover:
-                    db.add(Provider(tenant_id='default', id='local-image', provider_key='kling', name='Local',
+                    db.add(Provider(tenant_id='default', id='local-image', provider_key='vidu' if cutover == 'vidu' else 'kling', name='Local',
                                     api_key='fixture', base_url='https://fixture.test/v1'))
                     await db.flush()
-                db.add(Model(id=image_model, name='kling-v3' if cutover else 'gpt-image-1',
+                db.add(Model(id=image_model, name='viduq2' if cutover == 'vidu' else 'kling-v3' if cutover else 'gpt-image-1',
                              provider_id='local-image' if cutover else provider_id, category='image',
                              capability_profile={'image_modes': {'text_to_image': {'max_outputs': 3 if os.getenv('CANDIDATE_PARTIAL') else 2},
                                                                   'edit': {'max_outputs': 1}}}

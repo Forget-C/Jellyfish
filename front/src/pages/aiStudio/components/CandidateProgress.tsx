@@ -22,25 +22,42 @@ export function CandidateProgress({ result, output, onRetry }: {
   // 领取时会登记开始时间。只有明确未启动的取消才可按排队阶段展示，已外发的任务仍需核实。
   const notStarted = result.status === 'queued' || (result.status === 'cancelled' && result.started_at_ts === null &&
     !basis.external_status && !result.remote_cancellation && !result.generation_delivery?.provider_task_id)
+  const confirmed = result.remote_cancellation === 'confirmed'
+  const cancelled = result.status === 'cancelled'
+  const cancellation = result.remote_cancellation ? {
+    requested: t('已请求取消，等待远端确认'),
+    accepted: t('远端取消已受理'),
+    confirmed: t('远端已取消'),
+    unsupported: t('已停止等待，远端不支持取消'),
+    rejected: t('已停止等待，远端拒绝取消'),
+    unconfirmed: t('已停止等待，远端取消未确认'),
+  }[result.remote_cancellation] : null
   const external = generated ? t('已受理并生成')
+    : confirmed ? cancellation
     : rejected ? t('提供方已拒绝')
     : notStarted ? pending
     : basis.external_status === 'failed' ? t('已受理，生成失败')
     : basis.external_status === 'accepted' ? t('已受理，生成结果待核实')
     : t('受理与产出无法核实')
   const archive = output ? (output.deleted ? t('已归档，原件不可用') : t('已归档'))
+    : cancelled && (confirmed || generated) ? t('已取消，未归档')
     : generated ? (result.status === 'failed' ? t('失败') : result.status === 'running' ? t('归档中') : unknown)
     : rejected || notStarted || result.status === 'running' || basis.external_status === 'failed' ? pending : unknown
   const delivery = !basis.portrait_actor_id ? t('无需写入')
+    : cancelled ? t('已取消，不再补入档案')
     : !output ? pending
     : output.delivery_status === 'published' ? t('已补入原演员档案')
     : output.delivery_status === 'conflicted' ? t('写入冲突') : unknown
   return <div className="text-sm [overflow-wrap:anywhere]">
     <p className="flex flex-wrap gap-x-3"><span>{t('外部执行')} · {external}</span><span>{t('文件归档')} · {archive}</span></p>
+    {(result.cancel_requested || cancellation) && !notStarted && <p>
+      {!confirmed && <span>{cancellation ?? (cancelled ? t('已停止等待，远端取消未确认') : t('已请求取消，等待执行结束'))} · </span>}
+      <span>{t('已发出的请求可能产生费用。')}</span>
+    </p>}
     {result.retry_of_task_id && <p>{t('重试来源')} · {result.retry_of_task_id}</p>}
     {output && <p>{t('输出')} #{output.ordinal + 1} · {output.file_id}</p>}
     <p>{t('原目标')} · <span>{delivery}</span></p>
-    {output && !output.deleted && basis.portrait_actor_id && output.delivery_status !== 'published' &&
+    {output && !output.deleted && !cancelled && basis.portrait_actor_id && output.delivery_status !== 'published' &&
       <p>{t('已归档，尚未补入原演员档案')}</p>}
     {(!output || output.deleted) && <p>{t('后续采用')} · {output ? unknown : pending}</p>}
     {basis.retry_task_id ? <p>{t('重试任务')} · {basis.retry_task_id}</p>
