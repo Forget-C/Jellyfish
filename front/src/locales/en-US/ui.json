@@ -1,4 +1,8 @@
 {
+  "部分档案照不可用，请重新选择图片": "Some profile photos are unavailable. Choose another image.",
+  "当前出演": "Current roles",
+  "读取出演角色失败": "Could not load roles",
+  "暂无出演角色": "No roles yet",
   "原视角默认选择不变": "Original angle keeps its selection",
   "原视角将补选可用默认图": "Original angle will use an available replacement",
   "原视角将无默认图": "Original angle will have no default",

@@ -81,7 +81,7 @@ try {
   await peer.getByRole('textbox', { name: t('名称', 'Name'), exact: true }).fill('青年林渡改名')
   await save(peer)
   await button(t('恢复本机草稿', 'Restore local draft')).click()
-  await page.getByText(t('部分档案照不可用', 'Some profile photos are unavailable.'), { exact: false }).waitFor()
+  await page.getByText(t('部分档案照不可用', 'Some profile photos are unavailable. Choose another image.'), { exact: false }).waitFor()
   assert.equal(await image.count(), 0)
   await send(controls, { unavailable_media_key: null })
   await page.locator('input[value="青年林渡改名"]').waitFor()
