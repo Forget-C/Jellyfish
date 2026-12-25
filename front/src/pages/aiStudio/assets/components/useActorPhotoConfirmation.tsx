@@ -69,5 +69,6 @@ export function useActorPhotoConfirmation({ projectId, fileId, onCreated, onClos
     setError('')
     setAngle('UNKNOWN')
   }
-  return { action, fields, busy, created, clearSelection }
+  const dirty = !created && (!!name || !!supplement || angle !== 'UNKNOWN')
+  return { action, fields, busy, created, dirty, clearSelection }
 }
