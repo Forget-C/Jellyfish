@@ -3,6 +3,9 @@ import { useEffect, useState } from 'react'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { StudioEntitiesService, type CastRemoval } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
+import { buildFileDownloadUrl } from './utils'
+
+const purposes = { style: '风格', design: '设计', identity: '身份', layout: '布局', prop: '道具', costume: '服装' }
 
 /** 删除确认仅使用本次打开且与当前对象匹配的核对结果。 */
 export function useCastRemoval(kind: string, target?: { id: string; name: string }) {
@@ -38,6 +41,13 @@ export function useCastRemoval(kind: string, target?: { id: string; name: string
     {retry}
     <p>{uiText("将移除 {{count}} 项图片关联，保留原文件。", { count: data.image_count })}</p>
     {actor && <p>{uiText("将解除与 {{actor}} 的选角，演员资料保留。", { actor })}</p>}
+    {!!data.references.length && <>
+      <strong>{uiText("将解除以下长期参考，保留原文件。")}</strong>
+      <ul>{data.references.map(({ file_id, role }, index) => <li key={index}>
+        <img width={44} height={44} style={{ objectFit: 'contain' }} src={buildFileDownloadUrl(file_id)} alt="" />
+        {uiText(purposes[role])} · {file_id}
+      </li>)}</ul>
+    </>}
     {!!roles.length && <>
       <strong>{uiText("请先为以下角色换选或解除默认演员")}</strong>
       <ul>{roles.map(name => <li key={name}>{name}</li>)}</ul>

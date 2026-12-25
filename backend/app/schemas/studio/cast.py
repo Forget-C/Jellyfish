@@ -185,6 +185,7 @@ class RemovalLook(BaseModel):
 class CastRemoval(BaseModel):
     """删除项影响按实际归属列出。"""
 
+    references: list[AssetPromptReference]
     roles: list[str]
     looks: list[RemovalLook]
     name: str
