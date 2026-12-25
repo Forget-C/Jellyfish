@@ -71,7 +71,8 @@ function ChapterList({ projectId, page, pageSize, query, firstIndex, lastIndex, 
           {chapter.summary.trim() && <>
             <strong>{t(chapter.summaryFromOutline ? '大纲概述' : '历史摘要')}</strong>
             <p>{chapter.summary}</p>
-               {(chapter.summaryFromOutline || chapter.outlineNeedsReview) &&
+          </>}
+          {(chapter.summaryFromOutline || chapter.outlineNeedsReview) &&
             <OutlineChanges projectId={projectId} chapterId={chapter.id} />}
           <small>{t('原文预览')} · {chapter.rawText?.slice(0, 120) || t('未填写原文')}</small>
         </article>)}
