@@ -1218,9 +1218,9 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   if (open && updatingCopy && resource) return <ResourceEditorFrame
     id={drawerId} open drawer={isDrawer} inline={inline} renderToolbar={renderToolbar}
     title={updatingCopy.reverse ? uiText('资料更新 · 资产库到项目') : uiText('资料更新 · 项目到资产库')} backLabel={uiText('返回编辑')} actions={null}
-    onClose={() => { if (!busy) setUpdatingCopy(undefined) }}>
+    onClose={() => { if (copyPreview) setCopyPreview(false); else if (!busy) setUpdatingCopy(undefined) }}>
     {dirty && <Alert message={uiText('未保存的修改仍留在编辑器。本次只核对已保存的资料。')} />}
-    <ActorLibraryReview onUpdated={() => recordSave(uiText('演员资料更新'))}
+    <ActorLibraryReview previewOpen={copyPreview} onPreview={setCopyPreview} onUpdated={() => recordSave(uiText('演员资料更新'))}
       onDraft={trackReview} drafts={reviewDrafts.current} key={resource.id + updatingCopy.libraryId + updatingCopy.reverse} projectActorId={resource.id} {...updatingCopy}
       onProjectUpdated={latest => { reconcile(latest, pending()) }}
       busy={busy} setBusy={setBusy} />

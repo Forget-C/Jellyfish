@@ -1,0 +1,96 @@
+import { Image } from 'antd'
+import { useEffect, useState } from 'react'
+import { ResourceComparison } from '../../../../components/ResourceComparison'
+import { ApiError, StudioFilesService } from '../../../../services/generated'
+import { useUiText } from '../../../../uiText'
+import { readResourceImages, type ResourcePicture } from '../resourceImages'
+
+type Photo = ResourcePicture & { url?: string; digest?: string }
+const angles: Record<string, string> = { FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面', UNKNOWN: '角度未定' }
+
+// 摘要只用于提示，缺少浏览器摘要能力时仍展示已获准的原图。
+async function digest(blob: Blob) {
+  try {
+    if (!crypto.subtle) return
+    return new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())).join(',')
+  } catch { return undefined }
+}
+
+function usePhotos(id: string) {
+  const [photos, setPhotos] = useState<Photo[] | null>()
+  useEffect(() => {
+    let active = true
+    const urls: string[] = []
+    async function load() {
+      const rows = await readResourceImages('actor', id)
+      const result: Photo[] = []
+      for (const row of rows) {
+        if (!active) return
+        if (!row.file_id) continue
+        const photo: Photo = { ...row }
+        try {
+          const blob = await StudioFilesService.downloadFileApiApiV1StudioFilesFileIdDownloadGet({ fileId: row.file_id })
+          if (!active) return
+          photo.url = URL.createObjectURL(blob)
+          urls.push(photo.url)
+          const image = new window.Image()
+          image.src = photo.url
+          await image.decode()
+          photo.digest = await digest(blob)
+        } catch (error) {
+          if (error instanceof ApiError && [401, 403].includes(error.status)) throw error
+          photo.url = undefined
+        }
+        result.push(photo)
+      }
+      if (active) setPhotos(result)
+    }
+    void load().catch(() => { if (active) setPhotos(null) })
+    return () => { active = false; urls.forEach(url => URL.revokeObjectURL(url)) }
+  }, [id])
+  return photos
+}
+
+export function ActorPhotoComparison({ beforeId, afterId, beforeLabel, afterLabel, previewOpen, onPreview }: {
+  beforeId: string; afterId: string; beforeLabel: string; afterLabel: string
+  previewOpen: boolean; onPreview: (open: boolean) => void
+}) {
+  const t = useUiText()
+  const before = usePhotos(beforeId)
+  const after = usePhotos(afterId)
+  const [angle, setAngle] = useState('')
+  const choices = new Set([...(before ?? []), ...(after ?? [])].map(row => row.view_angle ?? 'UNKNOWN'))
+  function side(id: string, photos: typeof before, other: typeof before) {
+    if (photos === null) return { error: t('图片无法读取') }
+    const rows = photos?.filter(row => !angle || (row.view_angle ?? 'UNKNOWN') === angle)
+    const name = t('档案照')
+    if (!rows?.length) return { id, name, unavailable: rows ? t('无匹配档案照') : t('加载中') }
+    return { id, name, preview: <div className="resource-import-pictures">
+      {rows.map(row => {
+        const view = row.view_angle ?? 'UNKNOWN'
+        const matches = other?.filter(item => row.digest && item.digest === row.digest)
+        return <figure key={row.id}>
+          {row.url && <Image src={row.url} alt={name + ' #' + row.id} />}
+          <figcaption>
+            <div>#{row.id} · {t(angles[view] ?? view)} {row.is_primary && t('主图')} {row.is_view_default && t('视角默认')}</div>
+            <div>{row.file_id}</div>
+            <div>{!row.url ? t('图片无法读取') : matches?.length
+              ? t('对端相同内容') + ' ' + matches.map(item => '#' + item.id).join(', ')
+              : t('可放大原图人工核对')}</div>
+          </figcaption>
+        </figure>
+      })}
+    </div> }
+  }
+  if (before?.length === 0 && after?.length === 0) return null
+  return <>
+    <select aria-label={t('全部视角')} value={angle} onChange={event => setAngle(event.target.value)}>
+      <option value="">{t('全部视角')}</option>
+      {[...choices].map(view => <option key={view} value={view}>{t(angles[view] ?? view)}</option>)}
+    </select>
+    <Image.PreviewGroup preview={{ visible: previewOpen, onVisibleChange: onPreview }}>
+      <ResourceComparison location={t('档案照对照')} beforeLabel={beforeLabel} afterLabel={afterLabel}
+        before={side(beforeId, before, after)} after={side(afterId, after, before)} />
+    </Image.PreviewGroup>
+  </>
+}

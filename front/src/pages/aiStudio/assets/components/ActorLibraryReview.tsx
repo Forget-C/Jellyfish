@@ -1,3 +1,4 @@
+import { ActorPhotoComparison } from './ActorPhotoComparison'
 import { loadCurrentUser } from '../../../../store/useCurrentUser'
 import { readWorkDraft, removeWorkDraft, workDraftPrefix, writeWorkDraft } from '../../../../store/workDraft'
 import { Alert, Button, Space } from 'antd'
@@ -18,7 +19,8 @@ type Change = { key: keyof Resource; label: string; before: string; value: strin
 const display = (value: unknown) => Array.isArray(value) ? value.join('\n') : String(value ?? '')
 
 /** 每轮从正式档案重读两端，编辑器里的未保存输入不参与核对。 */
-export function ActorLibraryReview({ drafts, onDraft, onUpdated, projectActorId, libraryId, reverse, onProjectUpdated, busy, setBusy }: {
+export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, onUpdated, projectActorId, libraryId, reverse, onProjectUpdated, busy, setBusy }: {
+  previewOpen: boolean; onPreview: (open: boolean) => void
   drafts: Map<string, ActorReviewEntry[]>
   onDraft: (key: string, entries: ActorReviewEntry[]) => void
   onUpdated: () => void
@@ -172,6 +174,8 @@ export function ActorLibraryReview({ drafts, onDraft, onUpdated, projectActorId,
     {!!changed.length && <Alert type="warning" message={t('资料已变化，请重新核对') + ' · ' + changed.join('、')} />}
     {!!unreadable.length && <Alert type="warning" message={t('资料不可读') + ' · ' + unreadable.join('、')} />}
     {!!same.length && <p>{t('两侧内容相同')} · {same.join('、')}</p>}
+    <div hidden={!!preview}><ActorPhotoComparison beforeId={targetId} afterId={sourceId} beforeLabel={beforeLabel} afterLabel={afterLabel}
+      previewOpen={previewOpen} onPreview={onPreview} /></div>
     {preview && <>
       {preview.map(({ key, label, before, value }) => <TextComparison key={key} title={label} compact
         beforeLabel={beforeLabel} afterLabel={t('更新后') + ' · ' + target.name}
