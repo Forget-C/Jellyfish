@@ -104,6 +104,9 @@ class GenerationSubmitter:
                              and frozen and frozen.text_response_mode == "streaming" else None)
         if snapshot.canonical_target.kind == GenerationTargetKind.appearance_candidate:
             project_id = target_id
+            # 出处只供历史回查，角色后来移除不影响执行和归档。
+            if command.source_character_id:
+                data["source_character_id"] = command.source_character_id
         elif snapshot.canonical_target.kind == GenerationTargetKind.asset_image_slot:
             # 导航可省略项目。受理依据是已锁定的实际资产。
             from app.services.studio.entity_specs import entity_spec

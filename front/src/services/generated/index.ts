@@ -656,6 +656,7 @@ export type { ProductionSuggestion } from './models/ProductionSuggestion';
 export type { ProfileImageChoice } from './models/ProfileImageChoice';
 export type { ProfileLookSource } from './models/ProfileLookSource';
 export type { ProjectActorLinkRead } from './models/ProjectActorLinkRead';
+export type { ProjectAppearanceCandidateRequest } from './models/ProjectAppearanceCandidateRequest';
 export type { ProjectAssetLinkCreate } from './models/ProjectAssetLinkCreate';
 export type { ProjectCostumeLinkRead } from './models/ProjectCostumeLinkRead';
 export type { ProjectCreate } from './models/ProjectCreate';

@@ -148,6 +148,11 @@ class GenerationEntityGate:
         elif target.kind == GenerationTargetKind.appearance_candidate:
             from app.services.studio.project_access import require_project
             await require_project(db, target.entity_id, "create", lock=True)
+            if command.source_character_id is not None:
+                await require_project(db, target.entity_id, "read")
+                source = await db.get(entity_spec("character").model, command.source_character_id, with_for_update=True)
+                if source is None or source.id != command.source_character_id or source.project_id != target.entity_id:
+                    raise HTTPException(404, "本项目中未找到来源角色")
             return
         elif target.kind == GenerationTargetKind.experiment_session:
             session = await db.get(ExperimentSession, target.entity_id, with_for_update=True)

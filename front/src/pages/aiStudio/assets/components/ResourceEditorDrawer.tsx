@@ -1069,14 +1069,14 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   }
   const controlsBusy = busy || generating || analysisBusy || loadFailed
   const detailFields = (kind === 'character' ? <CharacterFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} name={name} onName={setName} description={description} onDescription={setDescription} disabled={busy || generating || analysisBusy || loadFailed} styles={<>
-    {!assetId && !resource && projectId && <DefaultActor projectId={projectId} actorId={draftActor}
+    {!assetId && !resource && projectId && <DefaultActor characterDescription={description} projectId={projectId} actorId={draftActor}
       disabled={busy || generating || loadFailed} onSaved={setDraftActor} />}
     {!assetId && !resource && projectId && <>
       <Button block disabled={controlsBusy} onClick={() => setActorEditor({})}>{uiText("新建项目演员并待选")}</Button>
       {savedActions.includes(uiText("项目演员")) && <Alert type="info" message={uiText("演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。")} />}
     </>}
     {resource?.project_id && (!assetId || resource.id === assetId) && (
-      <DefaultActor onManage={setManagedActor} key={resource.id + refreshVersion} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
+      <DefaultActor characterDescription={description} onManage={setManagedActor} key={resource.id + refreshVersion} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
       disabled={controlsBusy} onConfirmed={() => recordSave(uiText("选角"))} onSaved={actorId => {
         if (savedResource.current?.id !== resource.id) return
         const next = { ...savedResource.current, default_actor_id: actorId }

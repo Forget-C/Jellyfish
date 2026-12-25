@@ -4,20 +4,23 @@ import { useUiText } from '../../../../uiText'
 import { ApiError, StudioEntitiesService } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { AppearanceCandidateDrawer } from './AppearanceCandidateDrawer'
 import { LibraryImportDrawer } from './ResourceCreateButton'
 import { readResourceImages } from '../resourceImages'
 import { buildFileDownloadUrl } from '../utils'
 
 type Actor = { id: string; name: string }
 
-type ActorPickerProps = { onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
+type ActorPickerProps = { characterDescription?: string; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
   | { actorId: string | null; batch?: boolean; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
   | { actorId: null; batch?: never; characterId?: never; characterName?: never; onSaved?: never; onRecord: (id: string) => Promise<void> }
 )
 
 /** 复用项目演员检索。补记定妆照时不提供导入、改选或解除默认选角。 */
-export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
+export function DefaultActor({ characterDescription, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
+  const [creating, setCreating] = useState(false)
+  const [created, setCreated] = useState(false)
   const [importing, setImporting] = useState(false)
   const [missing, setMissing] = useState(false)
   const [photos, setPhotos] = useState<string[] | null>()
@@ -155,12 +158,20 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
         <Button block className="!h-auto whitespace-normal break-all" disabled={disabled} onClick={() => onManage(actorId)}>{t('管理{{name}}的档案照', { name })}</Button>
       </>}
     </div>}
+    {creating && <AppearanceCandidateDrawer projectId={projectId}
+      character={{ id: characterId, name: characterName, description: characterDescription ?? '' }}
+      onCreated={() => setCreated(true)} onClose={() => setCreating(false)} />}
+    {created && <Alert type="info" message={t('演员已创建，请在选角时另行选择。')} />}
     <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
       okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? conflict ? t('核对后保存') : t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
       okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading || awaitingReview }}>
       <Space direction="vertical" className="w-full">
         {onRecord && <div>{t('记录后保留当时的演员信息，不会更改默认选角。')}</div>}
+        {characterDescription !== undefined && <Button disabled={saving} onClick={() => {
+          setOpen(false)
+          setCreating(true)
+        }}>{t('智能创建演员')}</Button>}
         {characterId && <Button disabled={saving} onClick={() => { setOpen(false); setImporting(true) }}>{t('从资产库导入演员')}</Button>}
         <Input allowClear placeholder={t('搜索名称或描述')} disabled={saving} value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} />
         {conflict && <Alert type="warning" message={t('当前选角已变化，请核对后重试。')} description={t('默认演员 · {{name}}', { name })} />}

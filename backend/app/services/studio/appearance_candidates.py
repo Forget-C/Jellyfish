@@ -18,6 +18,12 @@ class AppearanceCandidateRequest(BaseModel, extra="forbid", str_strip_whitespace
     appearance: str = Field(min_length=1, max_length=8000)
 
 
+class ProjectAppearanceCandidateRequest(AppearanceCandidateRequest):
+    """已有制作角色可作出处，未保存的试验只提供本次外貌文字。"""
+
+    source_character_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 async def submit_appearance_candidate(
     db: TenantAsyncSession, project_id: str | None, body: AppearanceCandidateRequest,
 ) -> TaskCreatedRead:
@@ -31,6 +37,7 @@ async def submit_appearance_candidate(
         modality=GenerationModality.image, operation=GenerationOperation.image_generation,
         delivery=GenerationDelivery.async_polling,
         target=target,
+        source_character_id=body.source_character_id if isinstance(body, ProjectAppearanceCandidateRequest) else None,
         request=GenerationSubmitRequest(
             execution_prompt=body.appearance,
             operation_input=ImageGenerationOperationInput(target_ratio="1:1"),

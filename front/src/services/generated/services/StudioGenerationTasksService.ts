@@ -5,6 +5,7 @@
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { AppearanceCandidateRequest } from '../models/AppearanceCandidateRequest';
 import type { GenerationSubmitRequest } from '../models/GenerationSubmitRequest';
+import type { ProjectAppearanceCandidateRequest } from '../models/ProjectAppearanceCandidateRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -125,7 +126,7 @@ export class StudioGenerationTasksService {
         requestBody,
     }: {
         projectId: string,
-        requestBody: AppearanceCandidateRequest,
+        requestBody: ProjectAppearanceCandidateRequest,
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
             method: 'POST',
