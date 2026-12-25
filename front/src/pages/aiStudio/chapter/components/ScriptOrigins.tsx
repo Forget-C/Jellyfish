@@ -14,7 +14,7 @@ const fieldNames: Record<string, string> = {
 }
 
 /** 只读转换时的依据，不从最新故事资料反推已保存的剧本。 */
-function FactOrigins({ conversion, target, removed }: { conversion: ScriptConversion; target: string; removed: Map<string, string> }) {
+function FactOrigins({ conversion, target, removed, edits }: { edits: ScriptDraft['recipient_edits']; conversion: ScriptConversion; target: string; removed: Map<string, string> }) {
   const t = useUiText()
   const names = new Map<string, string>()
   for (const ref of conversion.references) {
@@ -22,12 +22,13 @@ function FactOrigins({ conversion, target, removed }: { conversion: ScriptConver
   }
   const includes = (row: { targets: string[] }) => row.targets.includes(target)
   return <>
-    {conversion.events?.filter(includes).map(({ fact, targets }, i) => {
+    {conversion.events?.map(({ fact, targets }, i) => {
+      if (!targets.includes(target)) return null
       const event = fact as NonNullable<AutomaticReading['events']>[number]
       const { transfer, participants } = event
       const count = targets.filter(id => !removed.has(id)).length
       const name = (id: string) => participants.find(p => p.identity_id === id)?.name ?? names.get(id)
-      return <p key={i}>{t('剧情事实')} [{event.start},{event.end}) · {event.action} · {event.excerpt}
+      return <p key={i}>{edits?.some(edit => edit.event_index === i) ? t('原判仅作出处') : t('剧情事实')} [{event.start},{event.end}) · {event.action} · {event.excerpt}
         <br />{participants.map(p => p.name + ' · ' + p.role).join(' / ')}
         {transfer && <><br />{name(transfer.item)} · {name(transfer.ended)}{t('结束持有')} · {name(transfer.started)}{t('开始持有')}</>}
         {event.cognition && <> · {event.cognition.stance} · {event.cognition.excerpt}</>}
@@ -107,7 +108,7 @@ export function ScriptOrigins({ draft: current, ...source }: { draft: ScriptDraf
           [{row.start},{row.end})
         </div>
       })}
-      <FactOrigins conversion={conversion} target={selected.target} removed={removed} />
+      <FactOrigins edits={draft.recipient_edits} conversion={conversion} target={selected.target} removed={removed} />
       <label>{t('原文位置')}
         <select value={index} onChange={event => change(Number(event.target.value))}>
           {links.map((link, i) => <option key={i} value={i}>[{link.start},{link.end}) · {link.excerpt}</option>)}

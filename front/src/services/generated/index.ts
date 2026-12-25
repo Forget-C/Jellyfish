@@ -697,6 +697,7 @@ export type { ProviderSupportedRead } from './models/ProviderSupportedRead';
 export type { ProviderTestCall } from './models/ProviderTestCall';
 export type { ProviderTestResult } from './models/ProviderTestResult';
 export type { ProviderUpdate } from './models/ProviderUpdate';
+export type { RecipientEdit } from './models/RecipientEdit';
 export type { ReferenceDesignField } from './models/ReferenceDesignField';
 export type { ReferenceEvidence } from './models/ReferenceEvidence';
 export type { ReferenceImageBinding } from './models/ReferenceImageBinding';

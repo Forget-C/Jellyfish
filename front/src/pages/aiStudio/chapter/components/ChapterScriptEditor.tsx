@@ -1,3 +1,4 @@
+import { ScriptRecipient } from './ScriptRecipient'
 import { ScriptRemoval } from './ScriptRemoval'
 import { joinScenes, splitItem, splitScene } from './scriptCuts'
 import type { SemanticControl } from './ScriptSemantic'
@@ -180,7 +181,7 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
 
   // 正式稿带有服务端记录的来源和依据，只提交可编辑字段。
   const { notes, requirements, scenes, objects = [] } = draft
-  const edit = (patch: Partial<ScriptDraft>) => change({ notes, requirements, scenes, objects, removals: draft.removals, conversion: draft.conversion, ...patch })
+  const edit = (patch: Partial<ScriptDraft>) => change({ notes, requirements, scenes, objects, recipient_edits: draft.recipient_edits, removals: draft.removals, conversion: draft.conversion, ...patch })
   const needsReview = (scene: Scene) => scene.items.some(item => item.text.trim()) ||
     draft.conversion?.links.some(link => link.target === scene.id || scene.items.some(item => item.id === link.target))
   const insertScene = (at: number) => {
@@ -205,6 +206,8 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
         removals: draft.removals?.map((row, i) => i === n ? { ...row, intentional: true } : row),
       })}>{t('确认主动删减')}</Button>}
     </div>)}
+    {draft.conversion?.events?.map((row, i) => row.fact.transfer &&
+      <ScriptRecipient key={i} draft={draft} row={row} edit={edit} disabled={disabled} />)}
     <ScriptOrigins semantic={semantic} draft={draft} focus={focus} raw={adopted?.source_text ?? chapter?.raw_text ?? ''}
       classifications={chapter?.source_classifications} />
     {adopted && <details open>

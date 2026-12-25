@@ -79,9 +79,20 @@ function check(draft: ScriptDraft, chars: string[], { waits = [], classification
         if (!role && (row.kind !== span.field || ['dialogue', 'screen_text', 'note'].includes(row.kind))) continue
         for (const ref of conversion.references) {
           if (ref.start < span.start || ref.end > span.end || !ref.targets?.length) continue
-          const matches = ref.targets.every((id: string) => scene.participants?.some(person =>
+          const edit = draft.recipient_edits?.find(change => {
+            const event = conversion.events?.[change.event_index]
+            if (!event || ref.targets.length !== 1 || event.fact.transfer?.started !== ref.targets[0]) return false
+            return event.targets.includes(target) || conversion.continuity?.some(edge => edge.target === target &&
+              edge.kind === '持有' && event.targets.includes(edge.source))
+          })
+          if (edit?.pending.includes(target)) {
+            add('人工变化', { ...entry, reason: '交接未决，仅暂停依赖该持有变化的操作' })
+            continue
+          }
+          const expected = edit ? [edit.started] : ref.targets
+          const matches = expected.every((id: string) => scene.participants?.some(person =>
             row.participant_ids?.includes(person.id) && person.identity_id === id
-            && (person.role_id ?? null) === (ref.role_id ?? null)
+            && (edit || (person.role_id ?? null) === (ref.role_id ?? null))
             && (!role || row.participation?.[person.id]?.roles?.includes(role))))
           if (!matches) add('引用与定位', { reason: '参与者引用缺失或不符', target,
             text: ref.excerpt, span: { start: ref.start, end: ref.end } })

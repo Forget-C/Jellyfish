@@ -781,6 +781,8 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     apply_relation_decisions(update, chapter)
     apply_outline_edit(update, chapter)
     if script:
+        from app.services.structured_script.recipients import validate_recipients
+        validate_recipients(script)
         check_script_participants(script, update.get('understanding', chapter.understanding) or {})
     if 'script_guidance' in update or (chapter.script_guidance and text != chapter.raw_text):
         from app.services.structured_script.guidance import validate_guidance

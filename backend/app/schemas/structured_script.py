@@ -184,6 +184,13 @@ class ScriptRemoval(BaseModel, extra='forbid'):
     intentional: bool
 
 
+class RecipientEdit(BaseModel, extra='forbid'):
+    """剧本人工接收者覆盖同一转换回执内的交接判断。未决只指向实际承接项。"""
+    event_index: int = Field(ge=0)
+    started: str = Field(pattern=r'\S')
+    pending: list[str]
+
+
 class ScriptDraft(BaseModel):
     """手写稿提交时禁止空场和重复定位标识。"""
     model_config = ConfigDict(extra='forbid')
@@ -192,6 +199,7 @@ class ScriptDraft(BaseModel):
     conversion: ScriptConversion | None = None
     objects: Annotated[list[ScriptObject], Field(default_factory=list)]
     scenes: list[ScriptScene] = Field(min_length=1)
+    recipient_edits: Annotated[list[RecipientEdit], Field(default_factory=list)]
     removals: Annotated[list[ScriptRemoval], Field(default_factory=list)]
 
     @model_validator(mode='after')

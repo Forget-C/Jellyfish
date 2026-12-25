@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { RecipientEdit } from './RecipientEdit';
 import type { ScriptConversion } from './ScriptConversion';
 import type { ScriptObject } from './ScriptObject';
 import type { ScriptRemoval_Output } from './ScriptRemoval_Output';
@@ -15,6 +16,7 @@ export type AdoptedScript = {
     conversion?: (ScriptConversion | null);
     objects?: Array<ScriptObject>;
     scenes: Array<ScriptScene_Output>;
+    recipient_edits?: Array<RecipientEdit>;
     removals?: Array<ScriptRemoval_Output>;
     origin: 'manual' | 'converted';
     source_text: string;

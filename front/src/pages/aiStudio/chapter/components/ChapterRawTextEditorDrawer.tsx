@@ -2903,6 +2903,7 @@ function ChapterEditor({
               const saved = base?.structured_script
               setScript(saved && saved.notes === next.notes && saved.requirements === next.requirements &&
                 JSON.stringify(next.objects ?? []) === JSON.stringify(saved.objects ?? []) &&
+                JSON.stringify(next.recipient_edits ?? []) === JSON.stringify(saved.recipient_edits ?? []) &&
                 JSON.stringify(next.removals ?? []) === JSON.stringify(saved.removals ?? []) &&
                 JSON.stringify(next.scenes) === JSON.stringify(saved.scenes) ? undefined : next)
             } }} hasSource={!!rawText.trim()}
