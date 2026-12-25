@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Alert, Button, Image, Modal, Radio, Space, Upload } from 'antd'
-import { StudioEntitiesService, StudioFilesService } from '../../../../services/generated'
+import { Alert, Button, Image, Modal, Pagination, Radio, Space, Upload } from 'antd'
+import { type PaginatedData_FileRead_, StudioProjectsService, StudioEntitiesService, StudioFilesService } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { buildFileDownloadUrl } from '../utils'
@@ -16,6 +16,26 @@ export function ActorPortraitUpload({ actorId, projectId, name, views, disabled,
   const [angle, setAngle] = useState('UNKNOWN')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [choices, setChoices] = useState<PaginatedData_FileRead_>()
+  const [projectName, setProjectName] = useState('')
+  const [sourceName, setSourceName] = useState('')
+  async function browse(page = 1) {
+    setBusy(true)
+    setError('')
+    setAngle('UNKNOWN')
+    try {
+      const [files, project] = await Promise.all([
+        StudioFilesService.listFilesApiApiV1StudioFilesGet({
+          projectId: projectId ?? undefined, sharedOnly: !projectId, fileType: 'image', page, pageSize: 6, isDesc: true,
+        }),
+        projectId && StudioProjectsService.getProjectApiV1StudioProjectsProjectIdGet({ projectId }),
+      ])
+      setProjectName(project ? project.data?.name ?? projectId ?? '' : '')
+      setChoices(files.data ?? undefined)
+    } catch (cause) {
+      setError(apiErrorMessage(cause))
+    } finally { setBusy(false) }
+  }
   async function upload(file: File) {
     setBusy(true)
     setError('')
@@ -39,6 +59,8 @@ export function ActorPortraitUpload({ actorId, projectId, name, views, disabled,
         entityType: 'actor', entityId: actorId, requestBody: { file_id: fileId, view_angle: angle },
       })
       setFileId(undefined)
+      setProjectName('')
+      setSourceName('')
       onSaved()
     } catch (cause) {
       setError(apiErrorMessage(cause))
@@ -49,11 +71,28 @@ export function ActorPortraitUpload({ actorId, projectId, name, views, disabled,
       beforeUpload={file => { void upload(file); return false }}>
       <Button size="small" disabled={disabled} loading={busy && !fileId}>{t('上传档案照')}</Button>
     </Upload>
-    <Modal open={!!fileId || !!error} title={name + ' · ' + t(projectId ? '项目专属' : '资产库')}
+    <Button size="small" disabled={disabled || busy} onClick={() => void browse()}>{t('从已有文件选择')}</Button>
+    <Modal open={!!choices || !!fileId || !!error} title={name + ' · ' + (projectName || t(projectId ? '项目专属' : '资产库'))}
       okText={t('确认加入档案')} okButtonProps={{ disabled: disabled || !fileId }} confirmLoading={busy}
-      onOk={confirm} onCancel={() => { if (!busy) { setError(''); setFileId(undefined) } }}>
+      onOk={confirm} onCancel={() => { if (!busy) { setError(''); setFileId(undefined); setChoices(undefined); setProjectName(''); setSourceName('') } }}>
       <Space direction="vertical">
+        {choices && <>
+          <strong>{t('档案照')}</strong>
+          {!choices.items.length && <span>{t('暂无可选图片')}</span>}
+          {choices.items.map(file => <Space key={file.id}>
+            <Image width={64} height={56} style={{ objectFit: 'contain' }} src={file.thumbnail || buildFileDownloadUrl(file.id)} alt={file.name} />
+            <Button disabled={busy || disabled} aria-label={t('选择') + ' ' + file.name}
+              onClick={() => { setFileId(file.id); setSourceName(file.name); setChoices(undefined) }}>
+              {t('选择')}
+            </Button>
+            <span style={{ overflowWrap: 'anywhere' }}>{file.name}</span>
+          </Space>)}
+          <Pagination size="small" hideOnSinglePage showSizeChanger={false} disabled={busy}
+            current={choices.pagination.page} pageSize={choices.pagination.page_size} total={choices.pagination.total}
+            onChange={page => void browse(page)} />
+        </>}
         {fileId && <>
+          {sourceName && <span>{sourceName}</span>}
           <Image width={144} src={buildFileDownloadUrl(fileId)} alt={name} />
           <span>{t('文件已归档，待确认加入演员档案')}</span>
           <Radio.Group value={angle} onChange={event => setAngle(event.target.value)} disabled={busy}

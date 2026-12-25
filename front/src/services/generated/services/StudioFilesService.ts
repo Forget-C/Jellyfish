@@ -24,6 +24,7 @@ export class StudioFilesService {
      * @throws ApiError
      */
     public static listFilesApiApiV1StudioFilesGet({
+        sharedOnly = false,
         generatedFrom,
         generatedUntil,
         minSizeBytes,
@@ -41,6 +42,10 @@ export class StudioFilesService {
         canvasId,
         chapterTitle,
     }: {
+        /**
+         * 仅列出无项目专属归属的原件
+         */
+        sharedOnly?: boolean,
         /**
          * 生成输出登记时间下限，含端点，须带时区
          */
@@ -98,6 +103,7 @@ export class StudioFilesService {
             method: 'GET',
             url: '/api/v1/studio/files',
             query: {
+                'shared_only': sharedOnly,
                 'generated_from': generatedFrom,
                 'generated_until': generatedUntil,
                 'min_size_bytes': minSizeBytes,
