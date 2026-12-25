@@ -186,6 +186,7 @@ class CastRemoval(BaseModel):
     """删除项影响按实际归属列出。"""
 
     references: list[AssetPromptReference]
+    performer_credits: list[str]
     roles: list[str]
     looks: list[RemovalLook]
     name: str

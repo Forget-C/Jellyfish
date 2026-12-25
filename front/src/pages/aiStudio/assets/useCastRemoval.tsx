@@ -48,6 +48,10 @@ export function useCastRemoval(kind: string, target?: { id: string; name: string
         {uiText(purposes[role])} · {file_id}
       </li>)}</ul>
     </>}
+    {!!data.performer_credits.length && <>
+      <strong>{uiText("以下定妆照保留实际演员记录")}</strong>
+      <ul>{data.performer_credits.map((credit, index) => <li key={index}>{credit}</li>)}</ul>
+    </>}
     {!!roles.length && <>
       <strong>{uiText("请先为以下角色换选或解除默认演员")}</strong>
       <ul>{roles.map(name => <li key={name}>{name}</li>)}</ul>
