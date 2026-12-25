@@ -11,7 +11,7 @@ from app.schemas.studio.story_identities import StoryDetails
 from app.schemas.studio.story_evidence import ChapterCitation, SourceWrite
 from app.services.chapters.explanations import storyboard_explanations
 from app.services.chapters.project_relations import matches_decision
-from app.services.chapters.revision import locate_quote, sentence_context
+from app.services.chapters.revision import ambiguous_deletion, locate_quote, sentence_context
 from app.services.studio.story_evidence import change_source, report
 from app.services.studio.story_identities import ProjectStoryGraph
 from app.services.studio.project_access import allows_chapter, allows_story
@@ -137,6 +137,9 @@ async def maintain_sources(db, record, project_id):
         quote = before[source.start:source.end]
         expected = sentence_context(before, source.start, source.end)
         start = source.start if text == before else locate_quote(text, quote, expected, sentence_context)
+        left, right = ambiguous_deletion(before, text)
+        if start is not None and left <= start and start + len(quote) <= right:
+            start = None
         relation = await db.get(StoryRelationDecision, (project_id, source.request_id))
         if not relation and target not in facts:
             person, = (await graph.details(StoryDetails(ids=(target,)))).items
