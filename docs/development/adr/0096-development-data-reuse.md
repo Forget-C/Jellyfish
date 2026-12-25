@@ -5,6 +5,8 @@ status: accepted
 
 # 开发期按独立使用价值与兼容成本保留旧成果
 
+> 人物资产增量已确认，待实施。补充人物业务退出时的文件保护及切换条件。见 [ADR 0114](0114-retire-character-image-workflows.md) 和[替代范围](../design/person-asset-transition.md#旧决策适用范围)。下文保留原决定及当时背景。
+
 本决策已确认，待实施。范围限于本次影视创作流程重构的开发数据切换。沿用 [ADR 0053](0053-storyboard-development-data-retirement.md) 和 [ADR 0064](0064-chapter-understanding-development-data.md) 的一次性处理原则。旧方案无法继续交付时，执行快照可能已无用途，但画布可能包含后来补拍的镜头，视频也可用于其他方案。让整套数据随方案一起退出会损失独立成果，保留完整旧执行链又会让新版长期维护两套规则。
 
 ## 旧方案与成果分别判断

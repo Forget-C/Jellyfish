@@ -5,6 +5,8 @@ status: accepted
 
 # 原文确定故事角色，拍摄方案决定制作角色与选角
 
+> 人物资产增量已确认，待实施。故事阶段和出镜映射继续有效，资产层的档案照与选角按人物增量细化。见 [ADR 0111](0111-actor-profiles-and-character-looks.md) 和[替代范围](../design/person-asset-transition.md#旧决策适用范围)。下文保留原决定及当时背景。
+
 > 剧情事实的后续决定见 [ADR 0105](0105-script-facts-and-edits.md)。同一身份的多个参与者分别承接动作与状态，共用图片不改变指向。
 
 > 后续决策见 [ADR 0081](0081-story-script-production-boundaries.md)。本章故事角色从原文辨认。剧本新增对象可以参与制作，无需写入项目故事资料。

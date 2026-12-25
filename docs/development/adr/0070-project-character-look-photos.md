@@ -5,6 +5,8 @@ status: accepted
 
 # 角色档案照保留基础外貌，人物定妆照在项目内复用
 
+> 人物资产增量已确认，待实施。保留独立套别、逐图依据和具体选用。档案照改归演员，角色直接入库退出。见 [ADR 0111](0111-actor-profiles-and-character-looks.md) 和[替代范围](../design/person-asset-transition.md#旧决策适用范围)。下文保留原决定及当时背景。
+
 本决策已确认，待实施。范围限于人物。沿用 [ADR 0069](0069-chapter-identity-confirmation.md) 的章节身份确认与拍摄准备分工，角色档案和定妆照作为独立的资产增量设计与验收。
 
 ## 角色长期设定与拍摄造型分别维护

@@ -19,6 +19,7 @@
 ## 设计
 
 - [章节创作、拍摄制作与 Agent 执行的需求共识（本轮已确认，待实施）](design/chapter-agent-workflow.md#本轮共识与首期范围)
+- [人物资产与选角（增量已确认，待实施）](design/person-assets.md) · [343 项确认索引](../../.scratch/chapter-agent-workflow/person-assets-index.md) · [旧决策替代与退出](design/person-asset-transition.md) · [六个交付单元](../../.scratch/chapter-agent-workflow/delivery-map.md#人物资产的增量交付)
 - [剧情事实、事件与对象关系（已确认，待实施）](design/story-facts.md) · [447 项确认索引](../../.scratch/chapter-agent-workflow/story-facts-index.md) · [分阶段交付地图](../../.scratch/chapter-agent-workflow/delivery-map.md)
 - [Agent 执行预算、进展判定与结束机制（S02c 按能力核对实施与验证范围）](design/agent-execution-budgets.md)
 - [用户身份、租户隔离与权限基础（S02d 已确认，待实施）](design/identity-and-access.md) · [需求确认索引](../../.scratch/chapter-agent-workflow/identity-and-access-index.md) · [分批交付与依赖](../../.scratch/chapter-agent-workflow/delivery-map.md#身份与权限的分批交付)
@@ -118,7 +119,7 @@
 - [原文单元提供统一定位，语义标注与覆盖分别核对（已确认，待实施）](adr/0067-chapter-source-units.md)
 - [章节统一裁定故事身份，整章更新时重读原文（已确认，待实施）](adr/0068-chapter-story-identity-analysis.md)
 - [新建自动分镜方案前确认章节身份，场次按原文依据列举对象（已确认，待实施）](adr/0069-chapter-identity-confirmation.md)
-- [角色档案照保留基础外貌，人物定妆照在项目内复用（已确认，待实施）](adr/0070-project-character-look-photos.md)
+- [角色档案照与定妆照（原 S05a，人物归属由 ADR 0111、0112 调整）](adr/0070-project-character-look-photos.md)
 - [项目故事图谱由 MySQL 持久化，按需在应用内计算（已确认，待实施）](adr/0071-project-story-graph-storage.md)
 - [项目共享故事身份与关系，章节保留原文依据与大纲（已确认，待实施）](adr/0072-project-story-identities-and-outlines.md)
 - [项目故事图谱统一声明身份属性与关系语义（已确认，待实施）](adr/0073-project-story-graph-schema.md)
@@ -159,6 +160,10 @@
 - [任务保留原发起人和实际目标，按当前资格执行（已确认，待实施）](adr/0108-task-ownership-and-authorization.md)
 - [文件按有效依据访问，独立副本按自身归属使用（已确认，待实施）](adr/0109-file-access-and-reuse.md)
 - [内置管理员承接旧单用户资料和仍有效的授权（已确认，待实施）](adr/0110-single-user-upgrade.md)
+- [演员持有档案照，制作角色管理选角与定妆照（已确认，待实施）](adr/0111-actor-profiles-and-character-looks.md)
+- [跨项目复用演员采用独立副本与主动核对（已确认，待实施）](adr/0112-actor-copies-and-updates.md)
+- [外貌候选由生成任务承载，明确采用后建立演员（已确认，待实施）](adr/0113-appearance-candidate-tasks.md)
+- [分步退出旧人物操作，独立保留文件与有效使用（已确认，待实施）](adr/0114-retire-character-image-workflows.md)
 
 ## 开发与维护指南
 
