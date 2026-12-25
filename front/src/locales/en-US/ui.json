@@ -1,4 +1,8 @@
 {
+  "校正视角": "Correct angle",
+  "校正视角 {{id}}": "Correct angle {{id}}",
+  "视角校正未能确认，请核对原图和视角默认图": "Could not confirm the correction. Check the original and both default images.",
+  "图片列表刷新失败，请重试读取": "Could not refresh the images. Try reloading.",
   "角度未定": "Angle undecided",
   "上传档案照": "Upload portrait",
   "请选择图片": "Choose an image",

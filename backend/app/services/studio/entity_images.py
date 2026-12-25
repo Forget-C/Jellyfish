@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.utils import apply_order, paginate
 from app.models.studio import FileItem
+from app.schemas.studio.cast_images import ActorAngleCorrection
 from app.services.common import entity_not_found
 from app.services.studio.files import require_available_file
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type
@@ -106,6 +107,29 @@ async def create_entity_image(
     return spec.image_read_model.model_validate(obj).model_dump()
 
 
+async def _correct_actor_angle(db, spec, parent, obj, body):
+    """在演员锁内核对两侧选择，仅重算受影响视角，不触碰主图与固定使用。"""
+    correction = _parse_image_body(ActorAngleCorrection, body)
+    expected = correction.expected
+    if not obj.file_id or correction.view_angle == expected.view_angle:
+        raise HTTPException(422, "请选择已有档案照和新的视角")
+    angles = (expected.view_angle, correction.view_angle)
+    model = spec.image_model
+    defaults = dict((await db.execute(select(model.view_angle, model.id).where(
+        model.actor_id == parent.id, model.view_angle.in_(angles), model.is_view_default.is_(True)
+    ))).all())
+    if (obj.file_id != expected.file_id or obj.view_angle != expected.view_angle
+            or defaults.get(expected.view_angle) != expected.source_default
+            or defaults.get(correction.view_angle) != expected.target_default):
+        raise HTTPException(409, "档案照或视角默认图已变化，请重新核对")
+    await _checked_file_id(db, "actor", parent.project_id, obj.file_id)
+    obj.view_angle = correction.view_angle
+    obj.is_view_default = False
+    await db.flush()
+    await maintain_view_defaults(db, spec, parent.id, angles=angles)
+    return spec.image_read_model.model_validate(obj).model_dump()
+
+
 async def update_entity_image(
     db: AsyncSession,
     *,
@@ -125,6 +149,8 @@ async def update_entity_image(
     if obj is None or getattr(obj, spec.id_field) != entity_id:
         raise HTTPException(status_code=404, detail=entity_not_found(spec.image_model.__name__))
 
+    if entity_type_norm == "actor" and ("expected" in body or body.get("view_angle", obj.view_angle) != obj.view_angle):
+        return await _correct_actor_angle(db, spec, parent, obj, body)
     if "view_angle" in body and body["view_angle"] != obj.view_angle:
         raise HTTPException(422, "图片视角创建后不可修改")
     if "is_view_default" in body and body["is_view_default"] is not True:
@@ -223,12 +249,14 @@ def _parse_image_body(schema, body):
         raise HTTPException(422, details) from error
 
 
-async def maintain_view_defaults(db, spec, entity_id, image=None):
+async def maintain_view_defaults(db, spec, entity_id, image=None, *, angles=None):
     """在父对象锁内维护每个视角的默认图；仅首次入图或明确设置时改变选择。"""
     model = spec.image_model
     owner = getattr(model, spec.id_field)
-    rows = list(await db.scalars(select(model).where(owner == entity_id)
-                                .order_by(model.created_at, model.id)))
+    query = select(model).where(owner == entity_id)
+    if angles:
+        query = query.where(model.view_angle.in_(angles))
+    rows = list(await db.scalars(query.order_by(model.created_at, model.id)))
     available = set(await db.scalars(select(FileItem.id).where(
         FileItem.id.in_([row.file_id for row in rows if row.file_id]),
         FileItem.type == "image", FileItem.delete_requested_at.is_(None), FileItem.deleted_at.is_(None),

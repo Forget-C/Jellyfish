@@ -503,6 +503,34 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     finally { setBusy(false) }
   }
   const [savingViewDefault, setSavingViewDefault] = useState<number>()
+  const correctAngle = async (image: Picture, angle: string) => {
+    if (!resource || kind !== 'actor' || dirty || busy || generating || analysisBusy) return false
+    const epoch = loadEpoch.current
+    const selected = (value?: string) => images.find(row => row.view_angle === value && row.is_view_default)?.id ?? null
+    setBusy(true); setImageError('')
+    let saved = false
+    try {
+      await StudioEntitiesService.updateEntityImageApiV1StudioEntitiesEntityTypeEntityIdImagesImageIdPatch({
+        entityType: kind, entityId: resource.id, imageId: image.id,
+        requestBody: { view_angle: angle, expected: {
+          file_id: image.file_id, view_angle: image.view_angle,
+          source_default: selected(image.view_angle), target_default: selected(angle),
+        } },
+      })
+      saved = true
+    } catch {
+      if (epoch === loadEpoch.current) setImageError(uiText("视角校正未能确认，请核对原图和视角默认图"))
+    }
+    try {
+      const rows = await readResourceImages(kind, resource.id)
+      if (epoch !== loadEpoch.current) return false
+      setImages(rows)
+      return saved
+    } catch {
+      if (epoch === loadEpoch.current) setImageError(uiText("图片列表刷新失败，请重试读取"))
+      return false
+    } finally { if (epoch === loadEpoch.current) setBusy(false) }
+  }
   const setViewDefault = async (image: Picture) => {
     if ((!resource || dirty || busy || generating) || analysisBusy) return
     const epoch = loadEpoch.current
@@ -814,7 +842,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   </>} /> : <AssetFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} type={kind} name={name} onName={setName} facts={facts} onFacts={setFacts} description={description} onDescription={setDescription}
     disabled={detailsLocked || busy || generating || analysisBusy || loadFailed} onAnalysis={resource && !detailsLocked ? () => { if (kind !== 'actor' || analysisCompleted || analysisError) setAnalysisOpen(true); else setAnalysisRequest(value => value + 1) } : undefined} analysisBusy={analysisBusy} analysisCancelling={analysisCancelling} analysisCompleted={analysisCompleted} analysisError={analysisError} onCancelAnalysis={() => void analysisCancel.current()}  styles={<>{actorTags}{detailStyles}</>} />)
   const selectionDisabled = dirty || busy || generating || analysisBusy || loadFailed
-  const detailPictures = <AssetPictures onProfile={() => resource && setProfile({ id: resource.id })} onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={selectionDisabled}
+  const detailPictures = <AssetPictures onProfile={() => resource && setProfile({ id: resource.id })} onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onCorrectAngle={correctAngle} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={selectionDisabled}
     portraitUpload={kind === 'actor' && resource && resource.id === assetId && <ActorPortraitUpload
       actorId={resource.id} projectId={resource.project_id} name={resource.name} views={views}
       disabled={busy || generating || analysisBusy || loadFailed}
