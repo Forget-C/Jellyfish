@@ -41,7 +41,8 @@ export function AssetFields({ type, name, onName, facts, onFacts, description, o
 }
 
 /** 默认主图、手动预览与主图身份分离；全部图片操作集中在多视角集合中。 */
-export function AssetPictures({ onProfile, onLooks, type, assetId, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
+export function AssetPictures({ portraitUpload, onProfile, onLooks, type, assetId, images: members, emptyMessage, disabled, primaryDisabled, savingViewDefault, onViewDefault, onPrimary, onEdit, candidates, feedback, status, onGenerate }: {
+  portraitUpload?: ReactNode
   onProfile: () => void
   onLooks: () => void; type: StructuredAssetType | 'character'; assetId: string; images: Picture[]; disabled: boolean; primaryDisabled: boolean
   emptyMessage?: string
@@ -71,20 +72,21 @@ export function AssetPictures({ onProfile, onLooks, type, assetId, images: membe
   }, [ordered, selectedId, requested, primaryId])
   const selected = ordered.find(image => image.id === selectedId)
     ?? (requested ? target : ordered.find(image => image.id === primaryId) ?? ordered[0])
-  const angleLabel = (angle: string) => uiText(({ FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面', RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[angle] ?? angle)
+  const angleLabel = (angle: string) => uiText(({ UNKNOWN: '角度未定', FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面', RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[angle] ?? angle)
   const sorted = (angle: string) => images.filter(image => (image.view_angle ?? 'FRONT') === angle).sort((a, b) => Number(!!b.is_view_default) - Number(!!a.is_view_default) || b.id - a.id)
   const card = (image: Picture, index: number, label: string) => <div key={image.id} className="actor-picture-card">
     <ResourceImage src={buildFileDownloadUrl(image.file_id!)!} alt={uiText("{{label}}图片 {{value2}}", { label, value2: index + 1 })} />
     <div className="actor-picture-actions">{image.is_primary && <Tag>{uiText("主图")}</Tag>}{image.is_view_default && <Tag>{uiText("视角默认")}</Tag>}
-      {!image.is_view_default && <Tooltip title={uiText("设为{{label}}默认图", { label })}><Button type="text" size="small" aria-label={uiText("设为{{label}}默认图 {{id}}", { label, id: image.id })} icon={<CheckCircleOutlined />} loading={savingViewDefault === image.id} disabled={primaryDisabled} onClick={() => void onViewDefault(image)} /></Tooltip>}
+      {image.view_angle !== 'UNKNOWN' && !image.is_view_default && <Tooltip title={uiText("设为{{label}}默认图", { label })}><Button type="text" size="small" aria-label={uiText("设为{{label}}默认图 {{id}}", { label, id: image.id })} icon={<CheckCircleOutlined />} loading={savingViewDefault === image.id} disabled={primaryDisabled} onClick={() => void onViewDefault(image)} /></Tooltip>}
       {!image.is_primary && <Tooltip title={uiText("设为主图")}><Button type="text" size="small" aria-label={uiText("设为主图{{label}}图片 {{value2}}", { label, value2: index + 1 })} icon={<StarOutlined />} disabled={primaryDisabled} onClick={async () => { if (await onPrimary(image)) setSelectedId(image.id) }} /></Tooltip>}
-      <Tooltip title={uiText("局部修改")}><Button type="text" size="small" aria-label={uiText("局部修改{{label}}图片 {{value2}}", { label, value2: index + 1 })} icon={<EditOutlined />} disabled={disabled} onClick={() => { setGallery(undefined); onEdit(image) }} /></Tooltip>
+      {image.view_angle !== 'UNKNOWN' && <Tooltip title={uiText("局部修改")}><Button type="text" size="small" aria-label={uiText("局部修改{{label}}图片 {{value2}}", { label, value2: index + 1 })} icon={<EditOutlined />} disabled={disabled} onClick={() => { setGallery(undefined); onEdit(image) }} /></Tooltip>}
     </div>
   </div>
   const other = [...new Set(images.map(image => image.view_angle ?? 'FRONT'))].filter(angle => !views.some(([value]) => value === angle))
-  const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: ({ RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[value] ?? value }))]
+  const available = [...views.map(([value, label]) => ({ value, label })), ...other.map(value => ({ value, label: ({ UNKNOWN: '角度未定', RIGHT: '右侧', DETAIL: '细节', THREE_QUARTER: '3/4侧面' } as Record<string, string>)[value] ?? value }))]
   return <div className="actor-pictures">
     <div className="actor-picture-heading"><h2>{type === 'character' ? uiText("档案照") : uiText("图片")}</h2>
+      {portraitUpload}
       {type === 'character' && assetId && <Button size="small" disabled={primaryDisabled} onClick={onProfile}>{uiText("从参考图补选")}</Button>}
       {type === 'character' && assetId && <Button onClick={onLooks}>{uiText("定妆照")}</Button>}
       {hasUnavailable && selected && <span>{uiText("部分档案照不可用")} {retry}</span>}
