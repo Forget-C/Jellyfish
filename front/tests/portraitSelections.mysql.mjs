@@ -6,7 +6,7 @@ import { storyboardRequests } from './browser-runtime.mjs'
 
 process.env.S05A_NO_GENERATION = '1'
 const { api, studio, origin, output, device, cleanup } = await storyRuntime({
-  prefix: 's05a1_t09-', port: 28109, apiPort: 29109, env: { CHAPTER_IDENTITY_TEST: '1' },
+  prefix: 's05a1_t09-', port: 28109, apiPort: 29109, env: { CHAPTER_IDENTITY_TEST: '1', LOOK_ANGLE_FIXTURE: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -113,6 +113,31 @@ try {
   const unchanged = () => Promise.all([send(entity), send(looks), send(actors + '/' + library.id),
     send(images(library)), send(studio + '/projects/' + project.id + '/story-identities'),
     send(studio + '/chapters?project_id=' + project.id)])
+  assert.deepEqual(await send(tasks), before)
+  await send(controls, { pause_worker: true })
+  const look = (await send(looks))[0]
+  const input = { request_id: crypto.randomUUID(), model_id: 'story-image-model', view_angle: 'LEFT',
+    references: [{ source_kind: 'actor', source_id: local.id, source_image_id: alternative.id,
+      file_id: alternative.file_id, role: 'identity', view_angle: 'FRONT' }] }
+  const target = looks + '/' + look.id + '/tasks'
+  const accepted = await send(target, input)
+  const readTask = async () => {
+    const pending = (await send(looks + '?include_pending=true')).find(row => row.id === look.id)
+    const task = pending.tasks.find(row => row.task_id === accepted.task_id)
+    assert.equal(task.status, 'queued')
+    assert.ok(task.generation.execution_prompt)
+    const ref = task.generation.references[0]
+    assert.equal(ref.source_image_id, alternative.id)
+    assert.equal(ref.file_id, alternative.file_id)
+    assert.equal(ref.view_angle, 'FRONT')
+    return task
+  }
+  const queued = await readTask()
+  const taskList = await send(tasks)
+  const usage = await send(studio + '/files/' + alternative.file_id)
+  assert.equal(usage.usage_count, 3)
+  assert.deepEqual(usage.task_locations, [{ task_id: accepted.task_id, role: 'input', state: 'queued' }])
+  console.log('受理', queued.task_id, queued.generation.references, usage.usage_count, usage.usage_status)
   const baseline = await unchanged()
   const writes = []
   page.on('request', request => {
@@ -183,12 +208,21 @@ try {
     const path = studio + '/files/' + member.file_id
     const detail = await send(path)
     assert.ok(detail.asset_locations.some(item => item.asset_id === local.id && item.image_id === member.id))
-    assert.equal(detail.usage_count, member.id === alternative.id ? 2 : 1)
+    assert.equal(detail.usage_count, member.id === alternative.id ? usage.usage_count : 1)
+    if (member.id === alternative.id) {
+      assert.deepEqual(detail.task_locations, usage.task_locations)
+      assert.equal(detail.usage_status, usage.usage_status)
+    }
     assert.deepEqual(await (await page.request.get(path + '/download')).body(), originals.get(member.file_id))
     assert.equal((await page.request.delete(path + '?project_id=' + project.id)).status(), 409)
   }
   assert.deepEqual(await unchanged(), baseline)
-  assert.deepEqual(await send(tasks), before)
+  assert.deepEqual(await readTask(), queued)
+  assert.deepEqual(await send(tasks), taskList)
+  const replay = await send(target, input)
+  assert.ok(replay.reused)
+  assert.equal(replay.task_id, queued.task_id)
+  assert.deepEqual(await send(tasks), taskList)
 } finally {
   await cleanup()
 }
