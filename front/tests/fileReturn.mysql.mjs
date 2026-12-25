@@ -75,7 +75,7 @@ try {
   const asset = await popup(link)
   await asset.getByRole('button', { name: '预览正面图片 ' + image.id, pressed: true, exact: true }).waitFor()
   assert.ok(await page.evaluate(() => document.hidden))
-  await data(await client.patch(actor + '/' + id, { data: { name: 'renamed-' + id } }))
+  await data(await client.patch(actor + '/' + id, { data: { name: 'renamed-' + id, expected_settings: { name: id } } }))
   await asset.close()
   await page.bringToFront()
 

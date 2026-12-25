@@ -309,7 +309,8 @@ async def update_entity(
 ) -> dict[str, Any]:
     entity_type_norm = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type_norm)
-    obj = await db.get(spec.model, entity_id)
+    person = entity_type_norm in {"actor", "character"}
+    obj = await db.get(spec.model, entity_id, with_for_update=person, populate_existing=person)
     if obj is None:
         raise HTTPException(status_code=404, detail=entity_not_found(spec.model.__name__))
 
@@ -329,6 +330,14 @@ async def update_entity(
         update_data["name"] = _resource_name(update_data["name"])
     if obj.origin == "created" and any(key in update_data and update_data[key] is None for key in ("style", "visual_style")):
         raise HTTPException(422, "设定创建对象需要保留风格")
+    if person:
+        # 与写入共用行锁。参考和开放详情各有独立确认，不纳入文字比较。
+        expected = update_data.pop("expected_settings", {})
+        keys = update_data.keys() - {"references", "view_count", "prompt_template_id"}
+        if expected.keys() != keys:
+            raise HTTPException(422, "请逐项提供本次修改设定的原值")
+        if any(getattr(obj, key) != expected[key] for key in keys):
+            raise HTTPException(409, "设定已变更，请核对最新资料")
     if "references" in update_data:
         from app.services.studio.resource_references import validate_resource_references
         await validate_resource_references(

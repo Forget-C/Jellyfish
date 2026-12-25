@@ -75,7 +75,7 @@ try {
   await page.getByText('从角色转化', { exact: true }).waitFor()
   assert.equal((await send(actor)).details_editable, true)
   assert.equal((await send(actor)).name, '独立演员')
-  await patch(actor, { supplementary_info: '仅库中维护' })
+  await patch(actor, { supplementary_info: '仅库中维护', expected_settings: { supplementary_info: (await send(actor)).supplementary_info } })
   console.log('详情通过')
   const other = await project()
   const imported = await send(entities + 'actor/image-source', {
@@ -114,7 +114,7 @@ try {
   for (const row of all) snapshots.set(row.file_id, await bytes(row))
   for (const row of original) assert.deepEqual(snapshots.get(row.file_id), originals.get(row.file_id))
   const change = async (path, rows, name, angle) => {
-    await patch(path, { name })
+    await patch(path, { name, expected_settings: { name: (await send(path)).name } })
     const chosen = rows.find(row => row.view_angle === angle && !row.is_primary)
     await patch(path + '/images/' + chosen.id, { is_primary: true, is_view_default: true })
     const prior = path + '/images/' + rows.find(row => row.is_primary).id

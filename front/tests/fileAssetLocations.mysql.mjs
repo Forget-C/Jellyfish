@@ -60,7 +60,7 @@ try {
     await add(url + '/' + run, image.id)
   }
   await add(role, image.id)
-  await data(await admin.patch(actor, { data: { name: 'renamed-' + run } }))
+  await data(await admin.patch(actor, { data: { name: 'renamed-' + run, expected_settings: { name: run } } }))
   assert.equal((await locations())[0].asset_name, 'renamed-' + run)
   assert.equal((await locations()).length, 8)
   assert.equal((await data(await admin.get(path))).usage_count, 8)
