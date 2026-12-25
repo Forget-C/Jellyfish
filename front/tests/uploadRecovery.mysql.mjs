@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { readdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from 'node:fs'
+import { renameSync, writeFileSync, unlinkSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { storyRuntime } from './story-runtime.mjs'
@@ -75,10 +75,7 @@ try {
       await button('创建').click()
       return receipt
     }
-    const original = readdirSync(media, { recursive: true, withFileTypes: true })
-      .filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name))
-      .find(path => readFileSync(path).equals(batch[2].buffer))
-    assert.ok(original)
+    const original = join(media, batch[2].id + '.png')
     renameSync(original, original + '.offline')
     try {
       const failed = await create()
@@ -120,6 +117,38 @@ try {
       assert.equal(detail.asset_locations[0].image_id, row.id)
       assert.equal((await page.request.delete(url + (id ? '?project_id=' + id : ''))).status(), 409)
     }
+    // 分次补图失败后，项目重试原件，库取消。两者均保留已成功的主图。
+    const extra = picture(id ? 'purple' : 'orange')
+    const chooser = page.waitForEvent('filechooser')
+    await button('上传档案照').click()
+    const receipt = page.waitForResponse(r => r.url().includes('/files/upload'))
+    await (await chooser).setFiles(extra)
+    const extraId = (await (await receipt).json()).data.id
+    const url = studio + '/files/' + extraId
+    const confirm = async () => {
+      const result = page.waitForResponse(r => r.url().endsWith('/images') && r.request().method() === 'POST')
+      await button('确认加入档案').click()
+      return result
+    }
+    const stored = join(media, extraId + '.png')
+    renameSync(stored, stored + '.offline')
+    try {
+      assert.equal((await confirm()).status(), 409)
+      await page.getByRole('dialog').getByText(/档案照不可用/).waitFor({ timeout: 5000 })
+      assert.deepEqual(await members(), rows)
+      assert.equal((await send(url)).usage_count, 0)
+    } finally {
+      renameSync(stored + '.offline', stored)
+    }
+    if (id) assert.ok((await confirm()).ok())
+    else await page.getByRole('dialog').getByRole('button', { name: /取\s*消/ }).click()
+    await reopen()
+    const final = await members()
+    assert.deepEqual(final.filter(row => row.file_id !== extraId), rows)
+    assert.equal(final.length, rows.length + Number(!!id))
+    assert.equal((await send(url)).usage_count, id ? 1 : 0)
+    assert.deepEqual(await (await page.request.get(url + '/download')).body(), extra.buffer)
+    console.log(extraId, final.length)
     console.log(actor.id, rows.map(row => [row.id, row.file_id, row.view_angle]))
   }
   assert.deepEqual(await send(tasks), before)
