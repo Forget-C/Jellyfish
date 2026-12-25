@@ -1,3 +1,4 @@
+import { ActorPhotoBatch } from './ActorPhotoBatch'
 import { ActorPhotoRemovalDialog } from './ActorPhotoRemovalDialog'
 import { useUiText } from '../../../../uiText'
 import { useSearchParams } from 'react-router-dom'
@@ -49,7 +50,7 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onLoo
   onLooks: () => void; type: StructuredAssetType | 'character'; assetId: string; images: Picture[]; disabled: boolean; primaryDisabled: boolean
   emptyMessage?: string
   savingViewDefault?: number
-  onCorrectAngle: (image: Picture, angle: string) => Promise<boolean>
+  onCorrectAngle: (image: Picture, angle: string, targetDefault?: number) => Promise<boolean>
   onViewDefault: (image: Picture) => Promise<void>
   onPrimary: (image: Picture) => Promise<boolean>; onEdit: (image: Picture) => void
   candidates: (angle: string) => ReactNode; feedback: ReactNode; status: (angle: string) => ReactNode; onGenerate: () => void
@@ -58,6 +59,11 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onLoo
   const [selectedId, setSelectedId] = useState<number>()
   const [removal, setRemoval] = useState<Picture>()
   const [gallery, setGallery] = useState<string>()
+  const [batch, setBatch] = useState(false)
+  const [processing, setProcessing] = useState(false)
+  const closeGallery = () => {
+    if (!processing) { setBatch(false); setGallery(undefined) }
+  }
   // 下载失败仅影响本次可选范围，不改写已保存的主图或角度默认图。
   const [unavailable, setUnavailable] = useState<Set<string>>(new Set())
   const images = useMemo(() => members.filter(image => image.file_id && !unavailable.has(image.file_id)), [members, unavailable])
@@ -117,11 +123,15 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, onLoo
     {selected && <AssetImageParameters type={type} key={`${assetId}:${selected.id}:${selected.file_id}`} assetId={assetId} imageId={selected.id} />}
     <div className="actor-task-summary">{views.map(([angle, label]) => <div key={angle} role="status">{status(angle) && <><span>{uiText(label)}：</span>{status(angle)}</>}</div>)}</div>
     {type !== 'character' && <div className="actor-generate-action"><Button type="primary" disabled={disabled} onClick={onGenerate}>{uiText("生成图片")}</Button></div>}
-    <Modal title={<span className="break-all">{actorName && actorName + ' · '}{uiText("图片集合")}</span>} open={!!gallery} width={900} onCancel={() => setGallery(undefined)} footer={<Button aria-label={uiText("关闭")} onClick={() => setGallery(undefined)}>{uiText("关闭")}</Button>}>
-      <Tabs activeKey={gallery} onChange={setGallery} items={available.map(({ value, label }) => ({ key: value, label: uiText(label), children: <>
+    <Modal title={<span className="break-all">{actorName && actorName + ' · '}{uiText("图片集合")}</span>} open={!!gallery} width={900} closable={!processing} onCancel={closeGallery} footer={<Button disabled={processing} aria-label={uiText("关闭")} onClick={closeGallery}>{uiText("关闭")}</Button>}>
+      {type === 'actor' && (batch ? <ActorPhotoBatch entityId={assetId} images={ordered} views={views}
+        angleLabel={angleLabel} disabled={primaryDisabled} busy={processing} setBusy={setProcessing}
+        onCorrectAngle={onCorrectAngle} onRemoved={onPhotoRemoved} onExit={() => setBatch(false)} />
+        : <Button disabled={primaryDisabled} onClick={() => setBatch(true)}>{uiText('批量操作')}</Button>)}
+      {!batch && <Tabs activeKey={gallery} onChange={setGallery} items={available.map(({ value, label }) => ({ key: value, label: uiText(label), children: <>
         <div className="actor-gallery">{sorted(value).map((image, index) => card(image, index, uiText(label)))}</div>
         {candidates(value)}
-      </> }))} />
+      </> }))} />}
     </Modal>
     {removal && <ActorPhotoRemovalDialog entityId={assetId} photo={removal} onClose={() => setRemoval(undefined)}
       onRemoved={() => { setRemoval(undefined); setGallery(undefined); onPhotoRemoved?.() }} />}
