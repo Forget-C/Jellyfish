@@ -24,6 +24,12 @@ try {
     const response = await page.request.post(endpoint, { data })
     assert.equal(response.status(), status, await response.text())
   }
+  const hiddenProjectView = async () => {
+    await send(controls, { subject: ['default', 'member'], denied_projects: [project.id] })
+    const view = await Promise.all([send(actors + '/' + actor.id), send(actors)])
+    await send(controls, { subject: ['default', 'admin'] })
+    return view
+  }
   const empty = []
   for (const [index, extra] of [{}, { hair: '　 ', tags: ['标签'] }].entries()) {
     const source = await send(actors, { id: crypto.randomUUID(), name: '空档' + index, ...extra })
@@ -45,6 +51,7 @@ try {
     await form.getByText('导入到「项目乙」，外貌资料独立保存。').waitFor({ timeout: 5000 })
     for (const value of Object.values(fields)) await form.getByText(value, { exact: true }).waitFor()
   }
+  const beforeImport = await hiddenProjectView()
   await page.goto(origin + '/projects/' + project.id + '?tab=actors')
   await open(true)
   await form.getByRole('button', { name: '返回', exact: true }).click()
@@ -70,6 +77,7 @@ try {
   assert.equal((await send(endpoint, body)).id, copy.id)
   assert.deepEqual(await send(actors + '/' + actor.id), original)
   assert.equal((await list()).items.length, 1)
+  assert.deepEqual(await hiddenProjectView(), beforeImport)
   await reject({ ...body, name: '重放改名' }, 409)
   await reject({ ...body, id: crypto.randomUUID(), name: '过期', expected_actor_fields: { hair: '旧发型' } }, 409)
   const edit = async (library, name, hair) => {
@@ -102,7 +110,10 @@ try {
   await send(controls, { subject: ['default', 'member'], denied_projects: [forbidden.id] })
   const changed = { ...body, id: crypto.randomUUID(), project_id: forbidden.id, expected_actor_fields: { hair: '卷发' } }
   await reject(changed, 403)
+  await send(controls, { subject: ['default', 'reader'] })
+  await reject(changed, 403)
   await send(controls, { subject: ['default', 'member'], denied_actions: ['create'] })
+  await reject(changed, 403)
   await page.goto(origin + '/projects/' + project.id + '?tab=actors')
   await button('新建').first().click()
   await page.getByRole('button', { name: /^从资产库导入/ }).click()

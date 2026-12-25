@@ -49,12 +49,24 @@ try {
       console.log(color, data.id, data.file_id, data.view_angle)
       return data
     }
+    const controls = api + '/test/runtime-controls'
+    const file = row => studio + '/files/' + row.file_id
+    let foreign
+    if (adjust) {
+      await send(controls, { subject: ['other', 'admin'] })
+      const actor = await create(null)
+      const photo = await add('purple', '正面', actor)
+      foreign = { actor, photo, detail: await send(file(photo)) }
+      await send(controls, { subject: ['default', 'admin'] })
+      assert.equal((await page.request.get(images(actor))).status(), 404)
+      assert.equal((await page.request.get(file(photo) + '/download')).status(), 404)
+      assert.ok(!(await send(actors)).items.some(item => item.id === actor.id))
+    }
     const front = await add('red', '正面')
     const other = await add('green', '正面')
     const side = await add('blue', '侧面')
     const unknown = await add('yellow')
     assert.equal(unknown.view_angle, 'UNKNOWN')
-    const file = row => studio + '/files/' + row.file_id
     const split = publish !== adjust
     if (split) {
       const update = await page.request.patch(images(local) + '/' + other.id, { data: {
@@ -111,6 +123,7 @@ try {
     assert.ok(!await check(side).isChecked())
     await count(3)
     if (adjust) {
+      assert.equal(await check(foreign.photo).count(), 0)
       await check(front).uncheck()
       assert.ok(await primary(other).isChecked() && await angle(other).isChecked())
       assert.ok(await primary(front).isDisabled() && await angle(front).isDisabled())
@@ -124,7 +137,8 @@ try {
         id, file_id, view_angle, is_primary, is_view_default, copy_primary: id === unknown.id, copy_view_default: id === other.id,
       }))
       for (const [changes, status] of [
-        [{ id: side.id }, 409], [{ id: 999999 }, 409], [{ view_angle: 'LEFT' }, 409],
+        [{ id: side.id }, 409], [{ id: foreign.photo.id }, 409],
+        [{ id: foreign.photo.id, file_id: foreign.photo.file_id }, 409], [{ view_angle: 'LEFT' }, 409],
         [{ copy_primary: true }, 422], [{ copy_view_default: true }, 422],
       ]) {
         const data = { name, expected_actor_fields: {}, expected_profile_images: snapshot.map(row => row.id === front.id ? { ...row, ...changes } : row) }
@@ -132,6 +146,8 @@ try {
         const denied = await page.request.post(url, { data })
         assert.equal(denied.status(), status, await denied.text())
       }
+      assert.deepEqual(await rows(local), sources)
+      assert.deepEqual(await details(), usage)
       await check(side).check()
       chosen.push(side)
       assert.ok(await angle(side).isChecked() && await angle(other).isChecked() && await primary(unknown).isChecked())
@@ -162,7 +178,6 @@ try {
     assert.deepEqual(await details(), usage)
     assert.deepEqual(await rows(local), sources)
     if (!publish && !adjust) {
-      const controls = api + '/test/runtime-controls'
       await send(controls, { unavailable_media_key: 'files/' + side.file_id + '.png' })
       await openImport()
       await button('再次导入').click()
@@ -181,6 +196,12 @@ try {
       assert.deepEqual(await rows(textCopy), [])
       await send(controls, { unavailable_media_key: null })
       assert.deepEqual(await details(), usage)
+    }
+    if (foreign) {
+      await send(controls, { subject: ['other', 'admin'] })
+      assert.deepEqual(await send(file(foreign.photo)), foreign.detail)
+      assert.deepEqual((await rows(foreign.actor)).map(row => row.id), [foreign.photo.id])
+      await send(controls, { subject: ['default', 'admin'] })
     }
     assert.deepEqual(await send(tasks), before)
   }

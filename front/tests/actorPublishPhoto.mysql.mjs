@@ -14,6 +14,9 @@ try {
   const project = await send(studio + '/projects', {
     id: crypto.randomUUID(), name: '选图项目', style: '真人都市',
   })
+  const other = await send(studio + '/projects', {
+    id: crypto.randomUUID(), name: '另一个项目', style: '真人都市',
+  })
   const actors = studio + '/entities/actor'
   const create = project_id => send(actors, { id: crypto.randomUUID(), name: '江涛', project_id })
   const local = await create(project.id)
@@ -72,6 +75,30 @@ try {
     const rejected = await page.request.post(publish, { data })
     assert.equal(rejected.status(), status, await rejected.text())
   }
+  const roles = studio + '/entities/character'
+  const crossProject = await page.request.post(roles, { data: {
+    id: crypto.randomUUID(), project_id: other.id, name: '船长', default_actor_id: local.id,
+  } })
+  assert.equal(crossProject.status(), 422, await crossProject.text())
+  assert.deepEqual((await send(roles + '?project_id=' + other.id)).items, [])
+  for (const [user, read_only] of [['member', false], ['admin', true]]) {
+    await send(controls, { subject: ['default', user], read_only })
+    assert.equal((await send(path)).can_publish_actor, false)
+    assert.deepEqual(await (await page.request.get(file(front) + '/download')).body(), originals.get(file_id))
+    await reopen(local)
+    if (read_only) assert.equal(await button('更多操作').count(), 0)
+    else {
+      await button('更多操作').click()
+      await page.getByRole('menuitem', { name: '衍生演员' }).waitFor()
+    }
+    assert.equal(await page.getByRole('menuitem', { name: '进入资产库' }).count(), 0)
+    await reject(403)
+  }
+  await send(controls, { subject: ['default', 'admin'] })
+  await reopen(local)
+  await button('更多操作').click()
+  await page.getByRole('menuitem', { name: '进入资产库' }).click()
+  await page.getByText('将复制 1 张档案照').waitFor()
   await reject(409, { ...member, view_angle: 'BACK' })
   await send(controls, { subject: ['default', 'member'], denied_projects: [project.id] })
   await reject(403)
