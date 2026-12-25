@@ -97,6 +97,14 @@ async def records(db, chapter_id: str) -> list[ChapterRecord]:
     return [_recover_record(row) for row in rows]
 
 
+async def last_restoration(db, chapter_id):
+    """同秒恢复、正文相同也须区分恢复前后受理的分析。"""
+    return await db.scalar(select(ChapterHistory.id).where(
+        ChapterHistory.chapter_id == chapter_id,
+        ChapterHistory.content['restored_from'].as_integer() > 0,
+    ).order_by(ChapterHistory.id.desc()).limit(1))
+
+
 async def draft_record(db, chapter_id: str, record_id: int) -> ChapterRecord:
     """历史记录与本章必须同时匹配，恢复到本机不创建新记录。"""
     row = await db.scalar(select(ChapterHistory).where(
@@ -338,6 +346,8 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
     if task.input_snapshot.get('chapter_batch'):
         from app.services.chapters.batch_basis import require_batch_basis
         await require_batch_basis(db, task, lock=True)
+    elif chapter and task.input_snapshot.get('last_restoration') != await last_restoration(db, chapter.id):
+        raise HTTPException(409, '本章已恢复历史，请重新核对分析')
     inputs = task.input_snapshot['agent_input']
     reading = task.result.get('identity_reading') or {}
     uses_facts = inputs.get('facts_only') or inputs.get('outline_only')
@@ -713,7 +723,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             current.get(key) != prior.get(key) for key in ('identities', 'references', 'source_mentions'))):
         migrate_facts(prior, current, text)
     if record_id is not None:
-        await recheck_restored_matches(db, chapter, update, readable_project)
+        await recheck_restored_matches(db, chapter, update, readable_project, previous.understanding or {})
     if (update.get('role_changes') or {}).get('project_matches'):
         if impact := await match_project(db, update, chapter, preview, readable_project):
             return impact

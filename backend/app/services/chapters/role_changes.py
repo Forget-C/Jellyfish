@@ -322,7 +322,7 @@ def confirm_assignments(update, changes, state, chapter, text, preview):
     return None
 
 
-async def recheck_restored_matches(db, chapter, update, readable_project):
+async def recheck_restored_matches(db, chapter, update, readable_project, previous):
     """历史对应保留当时的判断。当前无权、已失效或版本改变的项目引用不再参与采用。"""
     state = update.get('understanding', chapter.understanding) or {}
     matches = state.get('project_matches')
@@ -338,10 +338,15 @@ async def recheck_restored_matches(db, chapter, update, readable_project):
             except HTTPException as exc:
                 if exc.status_code != 404:
                     raise
+    # 项目本身未改版，章内仍可能已解除或改派对应。恢复不能代替再次确认。
+    current = {row['owner']: row for row in previous.get('project_matches', []) if not row.get('needs_review')}
     active, pending = [], list(state.get('pending_project_matches', []))
     for row in matches:
         key = row['project_identity_id']
-        if key in versions and row.get('project_revision') == versions[key]:
+        linked = current.get(row['owner'], {})
+        if (key in versions and row.get('project_revision') == versions[key]
+                and linked.get('project_identity_id') == key
+                and linked.get('role_matches', []) == row.get('role_matches', [])):
             active.append(row)
         else:
             pending.append(row)
@@ -422,6 +427,9 @@ async def match_project(db, update, chapter, preview, readable_project):
                      match_basis=shared_basis(people[available[k]["owner"]], item))
                 for k, item in zip(matches, found.items)]
         state['project_matches'] = previous + rows
+        if pending := state.get('pending_project_matches'):
+            resolved = {row['owner'] for row in rows}
+            state['pending_project_matches'] = [row for row in pending if row['owner'] not in resolved]
     if correction:
         rows[0]['corrected_from'] = str(origin)
         rows = [dict(rows[0], correction=correction)]

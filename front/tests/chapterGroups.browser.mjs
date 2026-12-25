@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const reorganize = process.argv.includes('--reorganize')
-const correct = process.argv.includes('--correct')
+const restore = process.argv.includes('--restore')
+const correct = restore || process.argv.includes('--correct')
 const deleting = process.argv.includes('--delete')
 const repeat = process.argv.includes('--repeat')
 const revision = deleting || repeat || reorganize || correct || process.argv.includes('--revision')
-const offset = deleting ? 33 : repeat ? 62 : reorganize ? 38 : correct ? 37 : revision ? 31 : 23
+const offset = restore ? 34 : deleting ? 33 : repeat ? 62 : reorganize ? 38 : correct ? 37 : revision ? 31 : 23
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   env: { STORY_ACCESS_TEST: '1' },
   prefix: 'chapter-groups-', port: 35800 + offset, apiPort: 38800 + offset,
@@ -304,6 +305,41 @@ try {
     await button('章节建议').click()
     await button('查看明细').click()
     await page.getByText(/第 3 章.*老林/).first().waitFor()
+    if (restore) {
+      const history = () => send(path + '/history')
+      const [prior] = await history()
+      const change = { edits: {}, project_matches: { [local.key]: engineer.id }, correct_from: doctor.id }
+      await send(path, { role_changes: { ...change, confirmation: (await preview(change)).confirmation } }, 'PATCH')
+      const formal = await send(path)
+      const graph = await send(people)
+      const support = await send(evidence)
+      await page.goto(origin + story + '?tab=chapters')
+      await button(/晚班 · 编辑章节/).click()
+      await button('版本历史').click()
+      await button(new RegExp('比较记录 #' + prior.id + ' ·')).click()
+      assert.equal(await page.getByRole('textbox', { name: '记录 · 章节原文' }).isEditable(), false)
+      await button('整条恢复到草稿').click()
+      await page.getByRole('dialog', { name: '历史版本' }).waitFor({ state: 'hidden' })
+      await button('故事理解').click()
+      assert.deepEqual(await send(path), formal)
+      assert.deepEqual(await send(evidence), support)
+      assert.deepEqual(await send(people), graph)
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+      const restored = await send(path)
+      assert.equal(restored.project_id, project_id)
+      assert.equal((await history())[0].restored_from, prior.id)
+      assert.deepEqual(restored.understanding.project_matches, [])
+      assert.deepEqual(restored.understanding.pending_project_matches, prior.understanding.project_matches)
+      assert.deepEqual(await send(evidence), support)
+      assert.deepEqual(await send(people), graph)
+      const differences = await send(path + '/project-differences')
+      assert.deepEqual(differences.map(row => [row.kind, row.target]), [['关联', doctor.id]])
+      const confirmed = { edits: {}, project_matches: { [local.key]: engineer.id } }
+      await send(path, { role_changes: { ...confirmed, confirmation: (await preview(confirmed)).confirmation } }, 'PATCH')
+      assert.ok(!(await send(path + '/project-differences')).some(row => row.kind === '关联'))
+      assert.deepEqual(await send(evidence), support)
+    }
   } else if (repeat) {
     const { path, raw_text } = rows[0]
     await send(path, { raw_text: raw_text.replace('早班工友叫他老林。\n', '') }, 'PATCH')

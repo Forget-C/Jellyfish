@@ -23,7 +23,7 @@ const draft = (fact_id: string): EvidenceWrite => ({
 
 /** Only saved values can receive evidence. Unsaved editor fields never change the target. */
 export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [], initialFact, reviewed }: {
-  initialFact?: string; subject: StoryIdentity | StoryRelation; definitions?: Definitions; roles?: Record<string, string[]>; peers?: StoryIdentity[]; reviewed?: () => void
+  initialFact?: string; subject: StoryIdentity | (Pick<StoryRelation, 'project_id' | 'id'> & { revision?: number }); definitions?: Definitions; roles?: Record<string, string[]>; peers?: StoryIdentity[]; reviewed?: () => void
 }) {
   const t = useUiText()
   const kind = 'facts' in subject ? 'identity' : 'relation'
