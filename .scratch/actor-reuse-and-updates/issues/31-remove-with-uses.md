@@ -23,3 +23,5 @@
 - `actorDerivePhoto` 在项目与库分别核对衍生成员共用同一文件，移除一处后保留另一处，原件仍拒绝删除。`actorPhotoAppend` 核对入库和引入方向追加的独立文件，来源成员移除后目标侧面图与选择保持不变。
 
 五个脚本通过，受控端均确认零模型调用。前端 typecheck、Node 语法、差异检查和后端 `uv run pylint app`（10.00/10）通过。文件相关 pytest 15 通过，12 项因没有独立本地测试桶跳过。沿用既有总数可空契约，无 OpenAPI 变更。Vite 有既有 CSS 嵌套及动态导入警告。未模拟权限服务宕机，未执行真实生成，未检验历史大写文件编号（另见 42）。
+
+补充全量 `uv run --frozen pytest -q` 结果为 2452 通过、242 跳过、2 失败、5 警告。两项失败均在 `tests/services/generation/publishers/test_publishers.py`，主产物发布与槽位幂等用例经 `maintain_view_defaults` 调用 `require_readable_image` 时报告 S3 未配置。未接入真实存储或修改发布逻辑。
