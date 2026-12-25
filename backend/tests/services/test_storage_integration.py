@@ -302,7 +302,7 @@ async def test_project_image_redirect_checks_actual_grant(delivery, asset_api, w
         endpoint = f"http://127.0.0.1:{server.server_port}"
         async with sessions.begin() as db:
             (await db.get(Provider, "provider")).base_url = endpoint
-        path = await image_path(client, "actor", "home")
+        path = await image_path(client, "prop", "home")
         accepted = await client.post(path, json=BODY, headers=KEY)
         assert accepted.status_code == 201, accepted.text
         task_id = accepted.json()["data"]["task_id"]
@@ -321,7 +321,7 @@ async def test_project_image_redirect_checks_actual_grant(delivery, asset_api, w
     assert [req[0] for req in requests] == ["/images/generations", "/location"] + ([] if withdraw else ["/image"])
     assert requests[0][1]["prompt"] == BODY["execution_prompt"]
     result = (await client.get(f"/api/v1/film/tasks/{task_id}/result")).json()["data"]
-    images = (await client.get("/api/v1/studio/entities/actor/asset/images")).json()["data"]["items"]
+    images = (await client.get("/api/v1/studio/entities/prop/asset/images")).json()["data"]["items"]
     if withdraw:
         assert result["status"] == "failed" and not result["outputs"]
         assert not images[0]["file_id"]

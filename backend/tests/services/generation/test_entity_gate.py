@@ -20,11 +20,11 @@ from app.core.contracts.generation import (
     GenerationTargetKind,
     ImageGenerationOperationInput,
 )
-from app.models.studio import Actor, ActorImage
+from app.models.studio import Actor, ActorImage, Prop, PropImage
 from app.services.generation.gate import GenerationEntityGate
 
 
-def _asset_image_command(*, asset_id: str) -> GenerationCommand:
+def _asset_image_command(*, asset_id: str, kind: str) -> GenerationCommand:
     """构造只用于目标验证的图片资产图片任务命令。"""
 
     return GenerationCommand(
@@ -35,20 +35,20 @@ def _asset_image_command(*, asset_id: str) -> GenerationCommand:
             kind=GenerationTargetKind.asset_image_slot,
             entity_id=asset_id,
             slot_id="12",
-            asset_type="actor",
+            asset_type=kind,
         ),
         request=GenerationSubmitRequest(
             model_id="image-model",
-            execution_prompt="生成演员图片",
+            execution_prompt="生成资产图片",
             operation_input=ImageGenerationOperationInput(),
         ),
     )
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("parent", ["actor-1", "actor-other"])
+@pytest.mark.parametrize("parent", ["actor-1", "actor-other", "prop-1", "prop-other"])
 async def test_asset_image_slot_requires_matching_asset(parent):
-    """真实受限会话中的槽位只可由其父资产用于生成。"""
+    """同一资产才能使用所属槽位。旧演员槽位即便匹配也已停写。"""
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     try:
         async with engine.begin() as connection:
@@ -58,13 +58,24 @@ async def test_asset_image_slot_requires_matching_asset(parent):
                             base_url="http://127.0.0.1", api_key="local"))
             await db.flush()
             db.add(Model(id="image-model", provider_id="provider", name="image", category="image"))
-            db.add_all([Actor(id=key, name=key, style="realistic") for key in ("actor-1", "actor-other")])
+            kind = parent.split("-")[0]
+            model = Actor if kind == "actor" else Prop
+            asset_id = f"{kind}-1"
+            db.add_all([model(id=key, name=key, style="realistic") for key in (asset_id, f"{kind}-other")])
             await db.flush()
-            db.add(ActorImage(id=12, actor_id=parent, view_angle="FRONT"))
+            if kind == "actor":
+                db.add(ActorImage(id=12, actor_id=parent, view_angle="FRONT"))
+            else:
+                db.add(PropImage(id=12, prop_id=parent, view_angle="FRONT"))
             await db.flush()
             gate = GenerationEntityGate()
-            command = _asset_image_command(asset_id="actor-1")
+            command = _asset_image_command(asset_id=asset_id, kind=kind)
             if parent == "actor-1":
+                with pytest.raises(HTTPException) as error:
+                    await gate.validate(db, command)
+                assert error.value.status_code == 409
+                assert "演员图片槽位已停写" in error.value.detail
+            elif parent == asset_id:
                 await gate.validate(db, command)
             else:
                 with pytest.raises(HTTPException) as error:

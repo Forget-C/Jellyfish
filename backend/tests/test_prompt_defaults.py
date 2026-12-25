@@ -2,11 +2,13 @@
 import asyncio
 import base64
 import json
+from io import BytesIO
 from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import Request
+from PIL import Image, PngImagePlugin
 
 from app.api.tenant import get_tenant_db
 from app.api.permissions import get_permission_policy
@@ -74,11 +76,18 @@ async def test_seeded_template_reaches_image_provider(baseline_client, image_sto
     previous = (await data(client.get(settings_path)))['default_image_model_id']
     await data(client.put(settings_path, json={'default_image_model_id': model}))
     received = []
+    originals = {}
 
     def record(request):
-        prompt = json.loads(request.content)['prompt'].encode()
-        received.append(prompt.decode())
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(prompt).decode()}]})
+        prompt = json.loads(request.content)['prompt']
+        received.append(prompt)
+        # Return a decodable original while retaining the exact prompt for each task.
+        metadata = PngImagePlugin.PngInfo()
+        metadata.add_itxt('prompt', prompt)
+        image = BytesIO()
+        Image.new('RGB', (16, 16), 'teal').save(image, 'PNG', pnginfo=metadata)
+        originals[prompt] = image.getvalue()
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(originals[prompt]).decode()}]})
 
     async def slot(kind, angle, **fields):
         asset = uuid4().hex
@@ -188,7 +197,10 @@ async def test_seeded_template_reaches_image_provider(baseline_client, image_sto
                 result = await finish_task(client, worker, task_id)
                 file_id = result['outputs'][0]['file_id']
                 response = await client.get(f'{STUDIO}/files/{file_id}/download')
-                assert response.status_code == 200 and response.content == prompt.encode()
+                assert response.status_code == 200 and response.content == originals[prompt]
+                with Image.open(BytesIO(response.content)) as original_image:
+                    original_image.load()
+                    assert original_image.info['prompt'] == prompt
         finally:
             worker.text_pool.shutdown(wait=True)
     assert sorted(received) == sorted(prompt for _, prompt in jobs)
