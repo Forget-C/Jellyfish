@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ImpactScope } from './ImpactScope';
 /**
  * 对应正式版本里一条可单独核对的身份或阶段。
  */
@@ -20,4 +21,5 @@ export type ChapterImpact = {
     excerpt: string;
     start: (number | null);
     source_version: string;
+    scope: ImpactScope;
 };

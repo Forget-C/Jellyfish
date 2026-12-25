@@ -1,4 +1,5 @@
 """只读核对正式章史实际采用的项目依据。姓名命中和工具查阅不证明采用。"""
+import os
 from collections import defaultdict
 from hashlib import sha256
 
@@ -10,8 +11,20 @@ from sqlalchemy.orm import load_only
 from app.models.studio_projects import Chapter, ChapterHistory
 from app.schemas.studio.story_identities import StoryDetails
 from app.services.chapters.project_recommendations import local_people, review_match
+from app.services.directing.task_budget import source_limits
 from app.services.studio.project_access import allows_chapter
 from app.services.studio.story_identities import ProjectStoryGraph
+
+
+class ImpactScope(BaseModel):
+    """仅返回选章所需的正式内容摘要和当前额度，执行时仍需重新核实。"""
+    instance: str | None
+    executable: bool
+    characters: int
+    identities: int
+    decisions: int
+    links: int
+    limits: dict[str, dict[str, int]]
 
 
 class ChapterImpact(BaseModel):
@@ -30,6 +43,7 @@ class ChapterImpact(BaseModel):
     excerpt: str
     start: int | None
     source_version: str
+    scope: ImpactScope
 
 
 async def _person(graph, target):
@@ -41,7 +55,7 @@ async def _person(graph, target):
         return None
 
 
-def _row(chapter, record, local, target, original, current, question, adopted=True):
+def _row(chapter, record, scope, local, target, original, current, question, adopted=True):
     text = record.content['raw_text']
     excerpt = local.get('excerpt', '')
     start = local.get('start')
@@ -49,13 +63,13 @@ def _row(chapter, record, local, target, original, current, question, adopted=Tr
         start = None
         excerpt = ''
     return ChapterImpact(
-        chapter_id=chapter.id, index=chapter.index, title=chapter.title, history_id=record.id,
+        scope=scope, chapter_id=chapter.id, index=chapter.index, title=chapter.title, history_id=record.id,
         owner=local.get('owner') or local['id'], name=local['name'], target=target,
         original=original, current=current, question=question, adopted=adopted,
         excerpt=excerpt, start=start, source_version=sha256(text.encode()).hexdigest())
 
 
-async def _linked(graph, chapter, record, local, link, person):
+async def _linked(graph, chapter, record, scope, local, link, person):
     target = link['project_identity_id']
     reason = await review_match(graph, local, person, link) if person else '关联目标已失效'
     if reason:
@@ -66,14 +80,14 @@ async def _linked(graph, chapter, record, local, link, person):
             fields = {field for field, _ in basis}
             current = '、'.join([person.attributes['display_name'], *(
                 f.value for f in person.facts if f.field in fields and f.value and f.statement == 'affirmed')])
-        yield _row(chapter, record, local, target, old, current, reason)
+        yield _row(chapter, record, scope, local, target, old, current, reason)
     if person:
         for stage in link.get('role_matches', []):
             role = next((r for r in person.roles if r.id == stage['project_role_id']), None)
             if role and role.decision_id == stage['role_decision'] and role.confirmation == 'confirmed':
                 continue
             current = f'{role.name} · {role.stage} · {role.evidence}' if role else '原阶段不可用'
-            yield _row(chapter, record, stage, stage['project_role_id'], stage['scope'], current,
+            yield _row(chapter, record, scope, stage, stage['project_role_id'], stage['scope'], current,
                        '核对故事角色阶段与适用范围')
 
 
@@ -84,7 +98,8 @@ async def chapter_impacts(db, project_id):
         ChapterHistory.chapter_id == Chapter.id).correlate(Chapter).scalar_subquery()
     stmt = select(Chapter, latest).where(
         Chapter.project_id == project_id).options(
-            load_only(Chapter.id, Chapter.title, Chapter.index, Chapter.project_id)).order_by(Chapter.index)
+            load_only(Chapter.id, Chapter.title, Chapter.index, Chapter.project_id, Chapter.draft_instance_id)).order_by(Chapter.index)
+    limits = source_limits(os.getenv('JELLYFISH_SOURCE_LIMITS', '{}'))
     people, changed = {}, {}
     names = defaultdict(set)
     rows, candidates = [], []
@@ -96,13 +111,20 @@ async def chapter_impacts(db, project_id):
             continue
         state = record.content.get('understanding') or {}
         links = {m['owner']: m for m in state.get('project_matches', [])}
-        for owner, local in local_people(state).items():
+        identities = local_people(state)
+        if not identities:
+            continue
+        scope = ImpactScope(
+            instance=chapter.draft_instance_id, executable=await allows_chapter(db, chapter, 'execute'),
+            characters=len(record.content['raw_text']), identities=len(identities), links=len(links),
+            decisions=len(record.content.get('manual_decisions') or []), limits=limits)
+        for owner, local in identities.items():
             link = links.get(owner)
             target = link['project_identity_id'] if link else ''
             if link:
                 if target not in people:
                     people[target] = await _person(graph, target)
-                impacts = [row async for row in _linked(graph, chapter, record, local, link, people[target])]
+                impacts = [row async for row in _linked(graph, chapter, record, scope, local, link, people[target])]
                 if impacts:
                     rows.extend(impacts)
                     changed[target] = impacts[0].current
@@ -110,14 +132,14 @@ async def chapter_impacts(db, project_id):
                     if people[target]:
                         names[people[target].attributes['display_name']].add(target)
                     continue
-            candidates.append((chapter, history_id, local, target))
-    for chapter, history_id, local, target in candidates:
+            candidates.append((chapter, history_id, scope, local, target))
+    for chapter, history_id, scope, local, target in candidates:
         keys = [target] if target in changed else [] if target else sorted(names[local['name']])
         if not keys:
             continue
         record = await db.get(ChapterHistory, history_id)
         if record:
             for key in keys:
-                rows.append(_row(chapter, record, local, key, local.get('reason') or local['name'],
+                rows.append(_row(chapter, record, scope, local, key, local.get('reason') or local['name'],
                                  changed[key], '同一身份，未采用变化项' if target else '仅同名，未确认对应', False))
     return rows
