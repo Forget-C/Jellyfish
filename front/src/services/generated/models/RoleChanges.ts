@@ -14,7 +14,7 @@ export type RoleChanges = {
      */
     reassignment?: (string | null);
     /**
-     * 已保存章节另行记录的身份对应，按选择键指定项目身份，不更新项目。
+     * 按身份选择键指定项目身份，或单独按章内角色选择键指定该身份下的项目故事角色。仅保存章节对应。
      */
     project_matches?: (Record<string, string> | null);
     /**

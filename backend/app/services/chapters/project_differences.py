@@ -24,7 +24,7 @@ class SuggestionChoice(BaseModel):
     """只能处理刚核对过的具体建议。"""
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     token: str = Field(pattern='^[0-9a-f]{64}$')
-    action: Literal['暂缓', '拒绝本次', '明确排除', '修订决定']
+    action: Literal['仅保留本章', '暂缓', '拒绝本次', '明确排除', '修订决定']
     reason: str = Field(min_length=1, max_length=255)
 
 
@@ -200,21 +200,30 @@ def _suggestion_basis(item):
     return _key(_scope(item), item.chapter_id, item.owner, item.excerpt)
 
 
+def _chapter_scope(item):
+    """保护章内所指和原出处，改述主称或改派项目目标不产生独立依据。"""
+    return _key('仅保留本章', item.chapter_id, item.owner, item.field, item.excerpt,
+                None if item.field == 'aliases' else item.value)
+
+
 async def _decisions(db, project_id, items):
     if not items:
         return
+    scopes = {_scope(item) for item in items} | {_chapter_scope(item) for item in items}
     records = await db.scalars(select(SuggestionDecision).where(
-        SuggestionDecision.project_id == project_id, SuggestionDecision.scope.in_({_scope(item) for item in items})
+        SuggestionDecision.project_id == project_id, SuggestionDecision.scope.in_(scopes)
     ).order_by(SuggestionDecision.id))
     # 项目排除跨章生效，撤销后仍尊重各章原有的暂缓或拒绝。
-    local, shared = {}, {}
+    local, shared, kept = {}, {}, {}
     for record in records:
         if record.action in ('明确排除', '修订决定'):
             shared[record.scope] = record
+        elif record.action == '仅保留本章':
+            kept[record.scope] = record
         else:
             local[record.basis] = record
     for item in items:
-        prior = local.get(_suggestion_basis(item))
+        prior = kept.get(_chapter_scope(item)) or local.get(_suggestion_basis(item))
         guard = shared.get(_scope(item))
         item.token = _key(item.model_dump(), prior.id if prior else None, guard.id if guard else None)
         if guard and guard.action == '明确排除':
@@ -230,8 +239,9 @@ async def decide(db, chapter, choice):
     item = next((row for row in items if row.token == choice.token and row.kind != '一致'), None)
     if not item:
         raise HTTPException(409, '建议已变化，请重新核对')
-    if (choice.action == '修订决定') != (item.decision == '明确排除') or item.decision == '拒绝本次':
+    if (choice.action == '修订决定') != (item.decision == '明确排除') or item.decision in ('拒绝本次', '仅保留本章'):
         raise HTTPException(409, '此项已处理，请先核对已有决定')
-    db.add(SuggestionDecision(project_id=chapter.project_id, scope=_scope(item), basis=_suggestion_basis(item),
+    scope = _chapter_scope(item) if choice.action == '仅保留本章' else _scope(item)
+    db.add(SuggestionDecision(project_id=chapter.project_id, scope=scope, basis=_suggestion_basis(item),
                               action=choice.action, reason=choice.reason))
     await db.flush()

@@ -6,17 +6,18 @@ import { useUiText } from '../../../../uiText'
 import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
 import catalog from '../../storyFields.json'
 
-const resolved = (item: ProjectDifference) => ['拒绝本次', '明确排除'].includes(item.decision ?? '')
+const resolved = (item: ProjectDifference) => ['拒绝本次', '明确排除', '仅保留本章'].includes(item.decision ?? '')
 const changed = (item: ProjectDifference) => !resolved(item) && !['一致', '追加出处'].includes(item.kind)
 const consequences = {
+  仅保留本章: '同一依据不再建议、写入项目或追加出处。允许按权限查证正式章内判断',
   暂缓: '保留本章待办，稍后继续核对',
   拒绝本次: '结束本章本轮建议，有新依据时可重新核对',
   明确排除: '对项目内各章相同目标、具体值与条件持续生效，直到显式修订',
   修订决定: '撤销项目排除，按各章当前依据和原有决定重新核对',
 }
 function actions(item: ProjectDifference): SuggestionChoice['action'][] {
-  if (item.kind === '一致' || item.decision === '拒绝本次') return []
-  return item.decision === '明确排除' ? ['修订决定'] : ['暂缓', '拒绝本次', '明确排除']
+  if (item.kind === '一致' || item.decision === '拒绝本次' || item.decision === '仅保留本章') return []
+  return item.decision === '明确排除' ? ['修订决定'] : ['仅保留本章', '暂缓', '拒绝本次', '明确排除']
 }
 
 /** 两处可复用同一批已保存的具体值。收起一致项，不把查看当作提交。 */
@@ -53,7 +54,7 @@ export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDiff
     <p>{t('项目依据')} · {item.support?.join('、') || t('暂无')}</p>
     <p>{t('反证')} · {item.against?.join('、') || t('暂无')}</p>
     <p>{t('影响')} · {t(item.impact)}</p>
-    {item.decision && <p>{t(item.decision)} · {item.decision_reason} · {t(item.decision === '明确排除' ? '整个项目' : '本章本轮')}</p>}
+    {item.decision && <p>{t(item.decision)} · {item.decision_reason} · {t(item.decision === '明确排除' ? '整个项目' : item.decision === '仅保留本章' ? '本章同一依据' : '本章本轮')}</p>}
     <Space wrap>{actions(item).map(action => <Button key={action} onClick={() => {
       choose({ item, action }); setReason(''); setError(false)
     }}>{t(action)}</Button>)}</Space>
@@ -74,9 +75,9 @@ export function ProjectDifferenceReview({ items, refresh }: { items: ProjectDiff
   </Space>
 }
 
-type ReviewScope = { chapterId: string; projectId?: never } | { chapterId?: never; projectId: string }
+type ReviewScope = { chapterId: string; projectId?: never; confirmChapter?: () => void } | { chapterId?: never; projectId: string; confirmChapter?: never }
 
-export function ChapterProjectDifferences({ chapterId, projectId }: ReviewScope) {
+export function ChapterProjectDifferences({ chapterId, projectId, confirmChapter }: ReviewScope) {
   const t = useUiText()
   const [items, setItems] = useState<ProjectDifference[]>([])
   const [open, setOpen] = useState(false)
@@ -107,6 +108,7 @@ export function ChapterProjectDifferences({ chapterId, projectId }: ReviewScope)
   const chapterLabel = count ? t('查看差异') + ' · ' + count
     : items.some(resolved) ? t('查看已处理') : t('查看一致项')
   return <>
+    {confirmChapter && <Button title={t('保存本章，保留未处理的项目建议')} onClick={confirmChapter}>{t('仅确认本章')}</Button>}
     <Button loading={busy} onClick={() => void review()}>{projectId ? t('章节建议') : chapterLabel}</Button>
     <Modal destroyOnHidden title={t('项目资料核对')} open={open} width={760} footer={null} onCancel={() => setOpen(false)}>
       {open && (items.length ? <ProjectDifferenceReview items={items} refresh={review} /> : t('暂无章节建议'))}
