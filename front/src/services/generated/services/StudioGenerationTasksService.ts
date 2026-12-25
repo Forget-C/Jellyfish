@@ -43,8 +43,8 @@ export class StudioGenerationTasksService {
         });
     }
     /**
-     * 提交角色图片任务
-     * 绑定角色图片槽位，统一交由提交器冻结模型与媒体快照。
+     * 查回旧角色档案照任务
+     * 停写后仅允许原发起人凭相同提交标识及参数查回已有任务。有效槽位的新请求返回 409。
      * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */

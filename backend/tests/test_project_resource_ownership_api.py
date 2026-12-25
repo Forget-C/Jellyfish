@@ -267,6 +267,13 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                     await session.commit()
                 legacy = await client.get("/api/v1/studio/entities/character/role-a/images")
                 member = legacy.json()["data"]["items"][0]
+                for headers in ({}, {"Idempotency-Key": "new-legacy-request"}):
+                    denied = await client.post(
+                        f"/api/v1/studio/generation-tasks/characters/role-a/slots/{member['id']}/tasks",
+                        headers=headers, json={"execution_prompt": "旧档案",
+                                                "operation_input": {"kind": "image_generation", "target_ratio": "1:1"}},
+                    )
+                    assert denied.status_code == 409 and "角色档案照已停写" in denied.text, denied.text
                 converted = await client.post("/api/v1/studio/entities/CHARACTER/role-a/publish-to-library", json={
                     "expected_profile_images": [{key: member[key] for key in ("id", "file_id", "view_angle", "is_primary", "is_view_default")}],
                 })
