@@ -4,6 +4,7 @@ import { StudioEntitiesService } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { CandidateActorPicker, type AppendTarget } from './CandidateActorPicker'
+import { receiptUncertain } from './useAppearanceRequest'
 import { viewNames } from './CandidateViews'
 
 export type PhotoDraft = {
@@ -13,6 +14,8 @@ export type PhotoDraft = {
   primary: string
   defaults: Record<string, string>
   appending: boolean
+  requestId?: string
+  appendRequest?: { input: string; id: string }
 }
 
 export type CandidateCasting = {
@@ -34,7 +37,7 @@ export function useActorPhotoConfirmation({ projectId, photos, casting, onCreate
   const [cast, setCast] = useState(false)
   const [appending, setAppending] = useState(false)
   const [target, setTarget] = useState<AppendTarget>()
-  const pending = useRef<{ input: string; id: string } | undefined>(undefined)
+  const [appendRequest, setAppendRequest] = useState<PhotoDraft['appendRequest']>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [name, setName] = useState('')
@@ -57,7 +60,7 @@ export function useActorPhotoConfirmation({ projectId, photos, casting, onCreate
     }
   })
   const [created, setCreated] = useState(false)
-  const [requestId] = useState(() => crypto.randomUUID())
+  const [requestId, setRequestId] = useState<string>(() => crypto.randomUUID())
   const saving = useRef(false)
 
   const confirm = async () => {
@@ -73,10 +76,11 @@ export function useActorPhotoConfirmation({ projectId, photos, casting, onCreate
             ...image, task_id: photos[i].taskId!, ordinal: photos[i].ordinal!,
           }))
           const input = JSON.stringify([target.id, projectId, selected])
-          if (pending.current?.input !== input) pending.current = { input, id: crypto.randomUUID() }
+          const request = appendRequest?.input === input ? appendRequest : { input, id: crypto.randomUUID() }
+          setAppendRequest(request)
           await StudioEntitiesService.adoptCandidatePhotos({
             entityId: target.id, requestBody: {
-              request_id: pending.current.id, project_id: projectId ?? null, images: selected,
+              request_id: request.id, project_id: projectId ?? null, images: selected,
             },
           })
           saved = true
@@ -103,7 +107,9 @@ export function useActorPhotoConfirmation({ projectId, photos, casting, onCreate
       onClose()
     } catch (cause) {
       const message = appending ? t('已补入档案，请重试刷新。') : t('资源已创建，列表刷新失败；重试不会重复创建。')
-      setError((saved ? message : '') + apiErrorMessage(cause))
+      setError(!saved && receiptUncertain(cause)
+        ? t('未收到采用回执。请核对演员档案，保持内容和目标不变再次确认可找回原结果。')
+        : (saved ? message : '') + apiErrorMessage(cause))
     } finally {
       saving.current = false
       setBusy(false)
@@ -169,9 +175,12 @@ export function useActorPhotoConfirmation({ projectId, photos, casting, onCreate
     setAngles(Object.fromEntries(Object.entries(angles).filter(([id]) => fileId && id !== fileId)))
     setDefaults(Object.fromEntries(Object.entries(defaults).filter(([, id]) => fileId && id !== fileId)))
   }
-  const dirty = !created && (!!target || !!name || !!supplement || !!primary || Object.keys(angles).length > 0 || photos.length > 1)
-  const draft = { name, supplement, angles, primary, defaults, appending }
+  const dirty = !created && (!!target || !!appendRequest && appending || !!name || !!supplement || !!primary || Object.keys(angles).length > 0 || photos.length > 1)
+  const draft = { name, supplement, angles, primary, defaults, appending, requestId, appendRequest }
   const restore = (value: PhotoDraft) => {
+    // 恢复同一次确认的请求身份。服务端重核主体、范围和内容，不能按姓名猜测结果。
+    setRequestId(value.requestId ?? crypto.randomUUID())
+    setAppendRequest(value.appendRequest)
     setName(value.name)
     setSupplement(value.supplement)
     setAngles(value.angles)

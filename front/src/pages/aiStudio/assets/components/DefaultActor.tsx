@@ -4,6 +4,7 @@ import { useUiText } from '../../../../uiText'
 import { ApiError, StudioEntitiesService } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { receiptUncertain } from './useAppearanceRequest'
 import { AppearanceCandidateDrawer } from './AppearanceCandidateDrawer'
 import { LibraryImportDrawer } from './ResourceCreateButton'
 import { readResourceImages } from '../resourceImages'
@@ -125,7 +126,9 @@ export function DefaultActor({ characterStyle, characterDescription, onManage, o
           return
         }
       }
-      setError(t(apiErrorMessage(reason)))
+      setError(characterId && pending.current && receiptUncertain(reason)
+        ? t('未收到选角回执。保持人选不变再次保存，可核对原操作和当前选角。')
+        : t(apiErrorMessage(reason)))
     } finally {
       setSaving(false)
     }
