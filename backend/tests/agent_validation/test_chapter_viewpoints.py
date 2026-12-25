@@ -122,5 +122,17 @@ def test_chapter_viewpoints():
         assert [(v['story_time'], v['cognition']['stance'], v['cognition']['basis']['excerpt'])
                 for v in (refused, accepted)] == [('当晚', '拒信', '拒信'), ('次日', '相信', '相信')]
         assert 'truth' not in accepted['cognition']
-        for url, history in (first, second, before, later, after):
+        # 同义改述只按该人、该次接收的原句查证，不能给另一人补认知。
+        other = prepare(6, '林宁', [
+            ('傍晚林宁听到眼镜归工程师所有。', '傍晚', '听到', '听者', lambda mark: dict(
+                reception=dict(mark('眼镜归工程师所有'), channel='旁听', basis=mark('听到')))),
+        ])
+        earlier, accepted_again, overheard = ask(*(
+            dict(name='眼镜', project=True, chapter_indices=[chapter], event=event)
+            for chapter, event in [(3, 1), (5, 4), (6, 1)]))
+        assert earlier == belief and accepted_again == accepted
+        assert [p['name'] for p in overheard['participants']] == ['林宁']
+        assert overheard['reception']['excerpt'] == '眼镜归工程师所有'
+        assert 'understanding' not in overheard['reception'] and 'cognition' not in overheard
+        for url, history in (first, second, before, later, after, other):
             assert read(url + '/history') == history

@@ -50,9 +50,14 @@ if (review) {
 const third = process.argv.includes('--third')
 const verifySource = process.argv.includes('--source')
 const items = process.argv.includes('--items')
-const question = '谁接住了眼镜？'
+const question = '谁接住了眼镜？阿旧当时知道物主吗？'
 if (items) singleEnv.CANVAS_BROWSER_REVISION = JSON.stringify({ text: question, edited: {
-  IDENTITY_CLUES: [{ name: '眼镜', project: true, chapter_indices: [1], item_evidence: true }],
+  IDENTITY_CLUES: [
+    { name: '眼镜', project: true, chapter_indices: [1], item_evidence: true },
+    { name: '眼镜', project: true, chapter_indices: [1], event: 3 },
+    { name: '眼镜', project: true, chapter_indices: [1], event: 5 },
+    { name: '阿旧', project: true, chapter_indices: [1], event: 6 },
+  ],
   ANALYSIS: { identities: [{ name: '眼镜', unit: 1, excerpt: '眼镜', reason: '交接物件', attributes: { kind: 'object' } }] },
 } })
 const handoff = items || third || verifySource || process.argv.includes('--handoff')
@@ -337,19 +342,36 @@ try {
       assert.equal((await get(tasks)).items.length, 5)
       assert.equal((await get(controls)).analysis_calls.length, 6)
     }
+    const other = (items || verifySource) && await device()
+    const next = other && await enterUnderstanding({ page: other, url, index: 2, title: '次日', raw: question })
     if (items) {
-      const other = await device()
-      const next = await enterUnderstanding({ page: other, url, index: 2, title: '次日', raw: question })
+      await reopened.getByLabel('章节原文', { exact: true }).fill(raw.replace(lines[4], '阿旧听清了。'))
       await other.getByRole('button', { name: '故事身份', exact: true }).click()
       await analyzeChapter(other, { id: next.id, api, send: get }, '仅全文身份')
       const { analysis_calls, identity_feedback } = await get(controls)
-      assert.ok(!analysis_calls.at(-2).includes('工程师'))
+      assert.ok(!/工程师|误以为|没有听见/.test(analysis_calls.at(-2)))
       const [delivery, owner] = identity_feedback.results[0].project.items
       assert.equal(delivery.revision, records[0].id)
       assert.deepEqual(delivery.transfer, { ended: ids.林渡, started: ids.阿旧, item: ids.眼镜 })
       assert.equal(delivery.outcome.excerpt, '阿旧接住了')
       assert.deepEqual([owner.code, owner.source, owner.target, owner.excerpt], ['owns', ids.工程师, ids.眼镜, lines[1]])
       assert.equal(identity_feedback.results[0].project.items.length, 2)
+      const [, mistake, speech, hearing] = identity_feedback.results.map(row => row.project)
+      assert.equal(mistake.revision, records[0].id)
+      assert.equal(mistake.source.cognition.stance, '误认')
+      assert.equal(mistake.source.cognition.excerpt, '这副眼镜属于林渡')
+      assert.equal(mistake.source.cognition.truth, false)
+      assert.equal(speech.source.statement.excerpt, '眼镜属于工程师')
+      assert.ok(!JSON.stringify(identity_feedback).includes('听清了'))
+      assert.ok(!speech.source.reception && !speech.source.cognition)
+      if (review) {
+        assert.ok(!speech.source.participants.some(row => row.name === '眼镜'))
+        assert.equal(hearing.status, '范围内无匹配')
+        assert.ok(!hearing.source)
+      } else {
+        assert.equal(hearing.source.action, '没有听见')
+        assert.ok(!hearing.source.reception && !hearing.source.cognition)
+      }
       assert.deepEqual(await history(), records)
       assert.deepEqual((await get(studio + '/projects/canvas-project/story-identities')).items, [])
     }
@@ -366,8 +388,6 @@ try {
       assert.equal((await get(lookup + '6')).status, review ? '无匹配' : '可用')
       assert.equal((await get(lookup + '99')).status, '无匹配')
       console.log('正式事件', fact.revision, fact.action)
-      const other = await device()
-      await enterUnderstanding({ page: other, url, index: 2, title: '次日', raw: '谁接住了眼镜？' })
       const project = await device()
       await project.goto(url.replace('tab=chapters', 'tab=story'))
       for (const view of [other, project]) {
