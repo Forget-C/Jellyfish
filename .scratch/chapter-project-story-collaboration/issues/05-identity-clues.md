@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** resolved
+**Status:** ready-for-agent
 
 **验收边界**　从章节公开入口经隔离库、实际 Worker、Agent、Skill、只读工具和本地受控提供方，核对实收、反馈与重读。按需沿 S02a 受控 V2 复核。对照规格路径 B。
 
