@@ -31,7 +31,7 @@ async def inspect_removal(db, kind, entity_id):
 async def removal_scope(db, kind, obj):
     """持有对象锁时验证当前使用，确认依据覆盖档案、选角和图片成员。"""
     roles = []
-    credits = []
+    performer_images = []
     if kind == "actor":
         rows = await db.execute(select(Character.name, Character.project_id).where(
             Character.default_actor_id == obj.id).order_by(Character.id).with_for_update())
@@ -41,7 +41,7 @@ async def removal_scope(db, kind, obj):
             roles.append(name)
         # 实际演员是独立快照，新增记录须重新核对，但不阻止删除演员。
         if obj.project_id:
-            credits = (await db.execute(select(CharacterLookImage.id, Character.name, CharacterLook.name)
+            performer_images = (await db.execute(select(CharacterLookImage.id, Character.name, CharacterLook.name)
                 .join(CharacterLook, CharacterLookImage.look_id == CharacterLook.id)
                 .join(Character, CharacterLook.character_id == Character.id)
                 .where(Character.project_id == obj.project_id,
@@ -68,9 +68,9 @@ async def removal_scope(db, kind, obj):
         files.extend(ref["file_id"] for ref in obj.references or [])
     if await active_photo_files(db, files):
         blockers.append("原件仍被在途任务使用，请等待任务结束")
-    scope.extend([roles, [tuple(row) for row in credits], [look.model_dump() for look in looks], blockers])
+    scope.extend([roles, [tuple(row) for row in performer_images], [look.model_dump() for look in looks], blockers])
     review = sha256(json.dumps(scope, default=str, sort_keys=True).encode()).hexdigest()
-    return CastRemoval(performer_credits=[f"{role} · {look}" for _, role, look in credits],
+    return CastRemoval(performer_credits=[f"{role} · {look}" for _, role, look in performer_images],
                        references=obj.references or [], roles=roles, looks=looks, image_count=count, name=obj.name,
                        default_actor=actor.name if actor else None, review=review,
                        blockers=blockers)

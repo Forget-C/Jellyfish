@@ -84,13 +84,20 @@ try {
   const write = photo => client.request.patch(role, { data: { references: [{
     source_kind: 'actor', source_id, source_image_id: photo.id, file_id: fileId, view_angle: 'FRONT', role: 'identity',
   }] } })
-  for (const order of ['write', 'remove', 'concurrent']) {
+  async function compete(order, save, remove) {
+    if (order === 'write') return [await save(), await remove()]
+    if (order === 'remove') {
+      const removed = await remove()
+      return [await save(), removed]
+    }
+    return Promise.all([save(), remove()])
+  }
+  const orders = ['write', 'remove', 'concurrent']
+  for (const order of orders) {
     const photo = await add()
     const target = await review(images + '/' + photo.id)
     const remove = () => page.request.delete(target)
-    const [saved, removed] = order === 'write' ? [await write(photo), await remove()]
-      : order === 'remove' ? [await remove(), await write(photo)].reverse()
-      : await Promise.all([write(photo), remove()])
+    const [saved, removed] = await compete(order, () => write(photo), remove)
     console.log(order, photo.id, saved.status(), removed.status())
     const kept = saved.ok()
     if (order !== 'concurrent') assert.equal(kept, order === 'write')
@@ -150,6 +157,29 @@ try {
   assert.equal((await send(visible)).references[0].file_id, file_id)
   assert.deepEqual(await (await page.request.get(path + '/download')).body(), blue)
   console.log('protected', accepted.task_id)
+  for (const order of orders) {
+    const result = await page.request.post(studio + '/files/upload', { multipart: { project_id, file } })
+    assert.ok(result.ok(), await result.text())
+    const id = (await result.json()).data.id
+    const url = studio + '/files/' + id
+    const [saved, removed] = await compete(order,
+      () => client.request.post(images, { data: { file_id: id, view_angle: 'LEFT' } }),
+      () => page.request.delete(url + '?project_id=' + project_id))
+    console.log('file', order, id, saved.status(), removed.status())
+    if (order !== 'concurrent') assert.equal(saved.ok(), order === 'write', await saved.text())
+    assert.equal(removed.status(), saved.ok() ? 409 : 200, await removed.text())
+    assert.equal((await send(images)).items.some(row => row.file_id === id), saved.ok())
+    const download = await page.request.get(url + '/download')
+    if (saved.ok()) {
+      assert.deepEqual(await download.body(), buffer)
+      assert.equal((await send(url)).usage_count, 1)
+    } else {
+      assert.equal(saved.status(), 410, await saved.text())
+      assert.equal(download.status(), 410)
+    }
+  }
+  assert.deepEqual(await send(tasks), queued)
+  assert.deepEqual(await send(independent), unchanged)
 } finally {
   await cleanup()
 }
