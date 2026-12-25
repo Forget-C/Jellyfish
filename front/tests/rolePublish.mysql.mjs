@@ -68,6 +68,9 @@ try {
     const snapshot = () => Promise.all([rolePath, path, path + '/images', actors, ...files].map(url => send(url)))
     const before = await snapshot()
     await reject(role)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await assert.rejects(send(path + '/publish-to-library', { name: '未核对' }), /^AssertionError.*422/)
+    }
     await open(role)
     await button('从默认演员入库').click()
     const preview = async () => {

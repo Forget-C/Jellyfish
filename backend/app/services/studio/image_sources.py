@@ -172,6 +172,8 @@ async def create_image_source(db, *, entity_type, request):
         if source is None or source.project_id is not None:
             raise HTTPException(404, "请选择资产库中的对应资源")
         await require_asset_scope(db, source.project_id, "read")
+        if entity_type == "actor" and review is None and photos is None:
+            raise HTTPException(422, "请先核对演员导入资料")
     elif request.project_id:
         if entity_type not in {"actor", "scene", "prop"}:
             raise HTTPException(422, "项目上传仅支持演员、场景和道具")

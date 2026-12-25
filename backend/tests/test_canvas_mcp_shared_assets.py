@@ -4,6 +4,7 @@ import pytest
 from tests.test_project_cover_api import PNG
 from tests.test_generation_canvas_check_reference_media import solid_png
 
+from tests.support.actor_photos import actor_photos
 from app import dependencies
 from app.models.llm import Model
 from tests.canvas_prompt_fixtures import bind_document_prompts
@@ -70,7 +71,9 @@ async def test_mcp_can_select_published_copy_but_cannot_use_project_original(run
             assert denied.isError and '404' in denied.content[0].text
         assert all('publish' not in tool.name for tool in (await mcp.list_tools()).tools)
 
-        published = await web.post(actor_path + '/publish-to-library', json={'name': 'Shared captain'})
+        published = await web.post(actor_path + '/publish-to-library', json={
+            'name': 'Shared captain', 'expected_profile_images': await actor_photos(web, actor_path),
+        })
         assert published.status_code == 201, published.text
         shared_id = published.json()['data']['id']
         summary = await invoke(mcp, 'shared_asset_read', kind='actor', asset_id=shared_id)
@@ -86,7 +89,11 @@ async def test_mcp_can_select_published_copy_but_cannot_use_project_original(run
         assert legacy.status_code == 403, legacy.text
         original = await web.post('/api/v1/studio/files/upload', files={'file': ('back.png', PNG, 'image/png')})
         back = original.json()['data']['id']
-        for parent in (f'{entities}/actor/{shared_id}', actor_path):
+        scene = await web.post(f'{entities}/scene', json={
+            'id': 'project-scene', 'name': 'Project scene', 'project_id': runtime.project_id,
+        })
+        assert scene.status_code == 201, scene.text
+        for parent in (f'{entities}/actor/{shared_id}', f'{entities}/scene/project-scene'):
             response = await web.post(parent + '/images', json={'file_id': back, 'view_angle': 'BACK'})
             assert response.status_code == 201, response.text
         images = (await invoke(mcp, 'shared_asset_list_images', kind='actor', asset_id=shared_id))['items']

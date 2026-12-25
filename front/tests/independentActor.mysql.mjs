@@ -1,3 +1,4 @@
+import { reviewedPhotos } from './actorPhotoReview.mjs'
 import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -87,6 +88,7 @@ try {
   const other = await project()
   const imported = await send(entities + 'actor/image-source', {
     id: crypto.randomUUID(), project_id: other.id, source_id: shared.id, name: '异地演员',
+    expected_profile_images: reviewedPhotos(await send(actor + '/images')),
   })
   assert.equal(imported.project_id, other.id)
   assert.equal(imported.origin, 'library')

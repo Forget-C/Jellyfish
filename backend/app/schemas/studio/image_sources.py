@@ -20,7 +20,7 @@ class ImageSourceRequest(BaseModel):
     source_id: str | None = Field(None, min_length=1, max_length=64)
     reimport_actor: bool = Field(False, strict=True, description="已有直接副本时明确再次导入独立演员")
     expected_actor_fields: ActorCopyFields | None = Field(None, description="导入已核对的演员外貌、标签和自身风格，未提供档案照核对信息时不复制图片")
-    expected_profile_images: list[ReviewedProfileImage] | None = Field(None, description="从库导入演员时核对并选中的有效档案照")
+    expected_profile_images: list[ReviewedProfileImage] | None = Field(None, description="从库新导入演员须提交核对过的外貌或档案照。原请求重试可取回已有结果。")
     supplementary_info: str | None = Field(None, max_length=8000)
     primary_file_id: str | None = Field(None, min_length=1)
     images: list[UploadedAssetImage] = Field(default_factory=list)

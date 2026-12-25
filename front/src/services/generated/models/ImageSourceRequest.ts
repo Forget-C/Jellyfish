@@ -22,7 +22,7 @@ export type ImageSourceRequest = {
      */
     expected_actor_fields?: (ActorCopyFields | null);
     /**
-     * 从库导入演员时核对并选中的有效档案照
+     * 从库新导入演员须提交核对过的外貌或档案照。原请求重试可取回已有结果。
      */
     expected_profile_images?: (Array<ReviewedProfileImage> | null);
     supplementary_info?: (string | null);

@@ -34,6 +34,8 @@ async def publish_to_library(
         raise HTTPException(409, "制作角色不能直接入库，请从项目演员入库")
     if source.library_copy_id:
         return await get_entity(db, entity_type=entity_type, entity_id=source.library_copy_id)
+    if entity_type == "actor" and expected_actor_fields is None and expected_profile_images is None:
+        raise HTTPException(422, "请先核对演员入库资料")
     copy_name = (name if name is not None else source.name).strip()
     if not copy_name:
         raise HTTPException(422, "副本名称不能为空")

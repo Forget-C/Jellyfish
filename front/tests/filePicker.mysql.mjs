@@ -1,3 +1,4 @@
+import { reviewedPhotos } from './actorPhotoReview.mjs'
 // 隔离环境和受控主体见 backend/tests/support/file_media_access.py。
 import { openCanvasCard, openCardList } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
@@ -63,7 +64,9 @@ try {
   assert.equal((await attach({})).status(), 403)
   assert.equal((await admin.put(files + '/' + privateImage.id + '/projects/' + c + '?request_id=' + randomUUID())).status(), 403)
   assert.ok(!(await data(await admin.get(pictures))).items.some(item => item.file_id === privateImage.id))
-  const libraryActor = await data(await admin.post(actors + '/' + entity + '/publish-to-library', { data: {} }))
+  const libraryActor = await data(await admin.post(actors + '/' + entity + '/publish-to-library', { data: {
+    expected_profile_images: reviewedPhotos(await data(await admin.get(actors + '/' + entity + '/images'))),
+  } }))
   const copy = (await data(await admin.get(actors + '/' + libraryActor.id + '/images'))).items.find(row => row.file_id)
   assert.ok(copy && copy.file_id !== privateImage.id)
   await grant('none', 'operate')

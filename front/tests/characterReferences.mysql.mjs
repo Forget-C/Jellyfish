@@ -1,3 +1,4 @@
+import { reviewedPhotos } from './actorPhotoReview.mjs'
 import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -185,9 +186,20 @@ try {
   assert.equal((await send(library)).name, '江涛')
   assert.deepEqual(await send(local), localBefore)
   const source = { id: crypto.randomUUID(), project_id: id, source_id: libId, name: '借图建档' }
-  await assert.rejects(send(entities + 'character/image-source', source), /^AssertionError.*409/)
+  const snapshot = () => Promise.all([send(role), send(local), send(library), send(library + '/images'),
+    send(file), send(studio + '/files/' + side.file_id), list('actor'), list('character'), send(api + '/api/v1/film/tasks')])
+  const replay = async () => {
+    const before = await snapshot()
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await assert.rejects(send(entities + 'character/image-source', source), /^AssertionError.*409/)
+      await assert.rejects(send(entities + 'actor/image-source', source), /^AssertionError.*422/)
+    }
+    assert.deepEqual(await snapshot(), before)
+  }
+  await replay()
   assert.equal((await list('character')).length, 2)
-  const imported = await send(entities + 'actor/image-source', source)
+  const reviewed = { ...source, id: crypto.randomUUID(), expected_profile_images: reviewedPhotos(await send(library + '/images')) }
+  const imported = await send(entities + 'actor/image-source', reviewed)
   const copy = entities + 'actor/' + imported.id
   const actor = await send(copy)
   assert.equal(actor.source_kind, 'actor')
@@ -195,6 +207,13 @@ try {
   assert.ok(!actor.facial_features && !actor.description)
   const images = (await send(copy + '/images')).items
   assert.equal(images.length, 2)
+  const copiedFiles = () => Promise.all(images.map(image => send(studio + '/files/' + image.file_id)))
+  const usages = await copiedFiles()
+  await replay()
+  assert.equal((await send(entities + 'actor/image-source', reviewed)).id, actor.id)
+  assert.deepEqual(await send(copy), actor)
+  assert.deepEqual((await send(copy + '/images')).items, images)
+  assert.deepEqual(await copiedFiles(), usages)
   const download = async file => {
     const response = await page.request.get(studio + '/files/' + file + '/download')
     assert.ok(response.ok())

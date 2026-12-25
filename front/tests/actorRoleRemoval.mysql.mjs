@@ -1,3 +1,4 @@
+import { reviewedPhotos } from './actorPhotoReview.mjs'
 import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -85,7 +86,9 @@ try {
   })
   const fileId = (await upload.json()).data.id
   await send(actor + '/images', { file_id: fileId, view_angle: 'FRONT' })
-  const copy = await send(actor + '/publish-to-library', { name: '演员副本' })
+  const copy = await send(actor + '/publish-to-library', {
+    expected_profile_images: reviewedPhotos(await send(actor + '/images')),
+    name: '演员副本' })
   const unaffected = () => Promise.all([
     role(second), role(second) + '/looks/borrowed', looks, entities + 'actor/' + copy.id,
     entities + 'actor/' + copy.id + '/images', studio + '/chapters/' + chapter.id,

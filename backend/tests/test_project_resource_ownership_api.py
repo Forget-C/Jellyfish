@@ -4,6 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from tests.support.actor_photos import actor_photos
 from app.api.permissions import get_permission_policy
 from app.core.db import Base
 from app.core.identity import SingleUserIdentityProvider
@@ -124,9 +125,12 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
             assert removed_main.status_code == 200
             remaining = await client.get(f"/api/v1/studio/entities/{kind}/private-actor/images")
             assert next(item for item in remaining.json()["data"]["items"] if item["id"] == slot_id)["is_primary"] is True
+            payload = {"name": "入库副本"}
+            if kind == "actor":
+                payload["expected_profile_images"] = await actor_photos(client, "/api/v1/studio/entities/actor/private-actor")
             published = await client.post(
                 f"/api/v1/studio/entities/{kind}/private-actor/publish-to-library",
-                json={"name": "入库副本"},
+                json=payload,
             )
             assert published.status_code == 201, published.text
             copy = published.json()["data"]
@@ -195,9 +199,12 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
             assert "自定义模板标记" in draft_edit.json()["data"]["execution_prompt"]
             assert "图片专属背景" in draft_edit.json()["data"]["execution_prompt"]
             invalid_reference = await client.patch(f"/api/v1/studio/entities/{kind}/{copy['id']}", json={
+                **({"expected_references": []} if kind == "actor" else {}),
                 "references": [{**reference, "file_id": file_id, "source_id": "private-actor"}],
             })
-            assert invalid_reference.status_code == 403, invalid_reference.text
+            assert invalid_reference.status_code == (400 if kind == "actor" else 403), invalid_reference.text
+            if kind == "actor":
+                assert "不能使用其他项目的专属参考" in invalid_reference.text
             adopted = await client.post(f"/api/v1/studio/entities/{kind.upper()}/private-actor/adopt-reference-main", json={"reference": reference})
             assert adopted.status_code == 200, adopted.text
             assert adopted.json()["data"]["file_id"] != copied_file

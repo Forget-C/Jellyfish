@@ -13,7 +13,7 @@ export type LibraryCopyRequest = {
      */
     expected_actor_fields?: (ActorCopyFields | null);
     /**
-     * 项目演员入库时提交已核对的档案照。找回已有副本可省略。
+     * 新建演员副本须提交核对过的外貌或档案照。找回已有副本可省略。
      */
     expected_profile_images?: (Array<ReviewedProfileImage> | null);
     name?: (string | null);

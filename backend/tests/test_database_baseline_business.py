@@ -11,6 +11,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from tests.support.actor_photos import actor_photos
 from app.core.contracts.directing.batch import BatchPrepare
 from app.core.contracts.directing.workspace import AIRequest
 from app.core.db import Base
@@ -157,6 +158,7 @@ async def publish_actor(client, project_id, suffix, source_file_id):
     imported_id = 'project-' + suffix
     source = {'id': imported_id, 'name': '项目演员', 'source_id': actor_id, 'project_id': project_id}
     assert (await client.post(characters + '/image-source', json=source)).status_code == 409
+    source['expected_profile_images'] = await actor_photos(client, f'{actors}/{actor_id}')
     actor = await data(client.post(actors + '/image-source', json=source), 201)
     assert actor['origin'] == 'library' and actor['created_at']
     assert actor['visual_style'] is None and actor['style'] is None
@@ -169,6 +171,7 @@ async def publish_actor(client, project_id, suffix, source_file_id):
     assert primary['is_primary'] and primary['file_id'] != source_file_id
     published = await data(client.post(f'{actors}/{imported_id}/publish-to-library', json={
         'name': f'入库演员 {suffix[:8]}',
+        'expected_profile_images': await actor_photos(client, f'{actors}/{imported_id}'),
     }), 201)
     assert published['origin'] == 'project' and published['created_at']
     assert (published['source_kind'], published['source_id']) == ('actor', imported_id)

@@ -1,3 +1,4 @@
+import { reviewedPhotos } from './actorPhotoReview.mjs'
 import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -129,7 +130,9 @@ try {
     assert.equal(response.status(), status, await response.text())
   }
   await confirm(stale, 409)
-  const copy = await send(path + '/publish-to-library', { name: actor.name })
+  const copy = await send(path + '/publish-to-library', {
+    expected_profile_images: reviewedPhotos(await send(path + '/images')),
+    name: actor.name })
   const scope = await inspect()
   await send(controls, { subject: ['default', 'member'], denied_projects: [project.id] })
   assert.equal((await page.request.get(path + '/removal')).status(), 403)

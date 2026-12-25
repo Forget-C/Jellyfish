@@ -118,7 +118,7 @@ class LibraryCopyRequest(BaseModel):
         None, description="提交项目演员已选外貌、标签和自身风格的保存原值。"
     )
     expected_profile_images: list[ReviewedProfileImage] | None = Field(
-        None, description="项目演员入库时提交已核对的档案照。找回已有副本可省略。"
+        None, description="新建演员副本须提交核对过的外貌或档案照。找回已有副本可省略。"
     )
 
     name: str | None = Field(None, min_length=1, max_length=255)

@@ -13,6 +13,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from tests.support.actor_photos import actor_photos
 from app.api.identity import current_principal
 from app.api.permissions import get_permission_policy
 from app.config import settings
@@ -322,7 +323,7 @@ async def test_library_transfer_requires_both_scopes_and_independent_files(api):
     members.operate = {source}
     assert (await client.post(path + "/publish-to-library", json={})).status_code == 403
     members.user = "owner"
-    published = await client.post(path + "/publish-to-library", json={})
+    published = await client.post(path + "/publish-to-library", json={"expected_profile_images": await actor_photos(client, path)})
     assert published.status_code == 201, published.text
     library = published.json()["data"]["id"]
 
@@ -331,6 +332,7 @@ async def test_library_transfer_requires_both_scopes_and_independent_files(api):
         return rows.json()["data"]["items"][0]["file_id"]
 
     shared = await image("actor", library)
+    photos = await actor_photos(client, f"entities/actor/{library}")
     members.user = "editor"
     members.operate.clear()
     members.read = {first}
@@ -338,7 +340,7 @@ async def test_library_transfer_requires_both_scopes_and_independent_files(api):
     assert (await client.get(f"files/{file_id}/download")).status_code == 404
     assert (await client.get(f"files/{shared}/download")).content == portrait
     target = uuid4().hex
-    body = {"id": target, "name": target, "source_id": library, "project_id": first}
+    body = {"id": target, "name": target, "source_id": library, "project_id": first, "expected_profile_images": photos}
     assert (await client.post("entities/actor/image-source", json=body)).status_code == 403
     members.operate = {first, second}
     copied = {file_id, shared}
@@ -380,6 +382,7 @@ async def test_transfer_rolls_back_if_write_access_expires(api, publish, monkeyp
     request = {"name": target} if publish else {
         "id": target, "project_id": project, "source_id": original, "name": target,
     }
+    request["expected_profile_images"] = await actor_photos(client, source)
     store = TenantAccess(members.current(), members.engine).storage
     before, _ = await store.list_files_page(prefix="files/")
     members.expiring_project = project
