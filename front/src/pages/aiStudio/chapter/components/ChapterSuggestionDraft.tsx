@@ -1,7 +1,7 @@
 import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
 import { useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
-import { StudioChaptersService, type ProjectDifference, type SourceIdentity } from '../../../../services/generated'
+import { StudioChaptersService, type ChapterRead, type ProjectDifference, type SourceIdentity } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
 import type { IdentityReading } from './IdentityReading'
@@ -25,19 +25,28 @@ type Props = {
   choices: DraftChoice[]
   change: (choices: DraftChoice[]) => void
   disabled: boolean
+  impact?: string
+  saved?: ChapterRead
+  canWrite: () => boolean
+  save?: () => Promise<ChapterRead | undefined>
 }
 
 const key = (row: DraftChoice) => JSON.stringify([row.owner, row.field, row.start])
 
 /** 只在本机比较当前称呼和正式关联。未关联的名字不按同名匹配项目。 */
-export function ChapterSuggestionDraft({ chapterId, raw, identities, automatic, choices, change, disabled }: Props) {
+export function ChapterSuggestionDraft({ chapterId, raw, identities, automatic, choices, change, disabled, impact, saved, canWrite, save }: Props) {
   const t = useUiText()
   const [formal, setFormal] = useState<ProjectDifference[]>()
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [preview, setPreview] = useState(false)
+  const [reason, setReason] = useState('')
+  const [result, setResult] = useState<'done' | 'review' | 'unsaved'>()
   const open = async () => {
     setLoading(true)
     setFailed(false)
+    setResult(undefined)
+    setReason('')
     try {
       setFormal(chapterId ? (await StudioChaptersService.chapterProjectDifferences({ chapterId })).data ?? [] : [])
     } catch { setFailed(true) }
@@ -67,17 +76,54 @@ export function ChapterSuggestionDraft({ chapterId, raw, identities, automatic, 
     })
   })
   const title = (item: DraftChoice) => item.value + ' · #' + (item.start + 1)
+  const selected = items?.filter(row => row.selected) ?? []
+  const updates = selected.flatMap(({ current, owner, start, value, excerpt }) =>
+    current?.kind === '补充' && current.field === 'aliases' && current.owner === owner &&
+    current.start === start && current.value === value && current.excerpt === excerpt && value === excerpt
+      ? [current] : [])
+  const submit = async () => {
+    if (disabled || loading || !canWrite() || !reason.trim() || !updates.length) return
+    setLoading(true)
+    try {
+      const chapter = save ? await save() : saved
+      if (!canWrite()) return
+      setPreview(false)
+      setFormal(undefined)
+      if (!chapter) { setResult('unsaved'); return }
+      // 保存与可选更新分别生效。章节版本及预览时核对的建议在项目锁内一并重验。
+      const applied = new Set<string>()
+      for (const item of updates) {
+        if (!canWrite()) return
+        try {
+          await StudioChaptersService.decideSuggestion({
+            projectId: chapter.project_id, chapterId: chapter.id,
+            requestBody: { token: item.token!, expected_basis_version: chapter.basis_version, action: '采用称谓', reason },
+          })
+          applied.add(item.token!)
+        } catch { break }
+      }
+      if (!canWrite()) return
+      change(choices.filter(choice => !selected.some(row => key(row) === key(choice) && applied.has(row.current!.token!))))
+      setResult(applied.size === updates.length ? 'done' : 'review')
+    } finally { setLoading(false) }
+  }
   return <>
+    {result === 'done' && <Alert type="success" message={t('章节已保存，项目已更新')} />}
+    {result === 'review' && <Alert type="warning" message={t('章节已保存，部分项目更新需重新核对')} />}
+    {result === 'unsaved' && <Alert type="warning" message={t('未确认章节保存，未提交项目更新')} />}
     <Button disabled={disabled} loading={loading} onClick={() => void open()}>{t('试算项目建议')}</Button>
     {failed && <Alert type="warning" message={t('重试核对项目资料')} />}
-    <Modal open={!!items} destroyOnHidden title={t('试算项目建议')} onCancel={() => setFormal(undefined)}
+    <Modal open={!!items && !preview} destroyOnHidden title={t('试算项目建议')} onCancel={() => setFormal(undefined)}
       footer={<Space wrap>
         <Button disabled={disabled} onClick={() => change(choices.filter(row => row.doubt).map(row => ({ ...row, selected: false })))}>
           {t('取消本次项目更新')}
         </Button>
+        {!!updates.length && <Button disabled={disabled || updates.length !== selected.length}
+          onClick={() => setPreview(true)}>{t('预览选中更新')}</Button>}
         <Button type="primary" onClick={() => setFormal(undefined)}>{t('继续编辑')}</Button>
       </Space>}>
       <p>{t('仅暂存本机，单独保存章节不会提交这些选择。')}</p>
+      {selected.length > updates.length && <Alert type="info" message={t('仅已关联且与原文一致的新增称谓可直接更新，其余请先保存并核对。')} />}
       {items && <>
         {(!items.length || choices.some(choice => !items.some(row => key(choice) === key(row)))) &&
           <Alert type="warning" message={t('部分原文出处已变，请重新核对身份和称谓')} />}
@@ -105,6 +151,14 @@ export function ChapterSuggestionDraft({ chapterId, raw, identities, automatic, 
           </article>
         }}</StoryReviewItems>
       </>}
+    </Modal>
+    <Modal open={preview} title={t('本次项目更新')} onCancel={() => !loading && setPreview(false)}
+      okText={t(save ? '保存并更新项目' : '仅更新项目')} onOk={() => void submit()} confirmLoading={loading}
+      okButtonProps={{ disabled: disabled || !reason.trim() }}>
+      {impact && <Alert type="warning" message={impact} />}
+      {updates.map(item => <p key={item.token}>{item.name} · {t('采用称谓')}「{item.value}」 · #{item.start + 1} {Object.values(item.conditions ?? {}).join('、')}</p>)}
+      <Input.TextArea aria-label={t('决定理由')} placeholder={t('决定理由')} value={reason} maxLength={255}
+        disabled={loading} onChange={event => setReason(event.target.value)} />
     </Modal>
   </>
 }
