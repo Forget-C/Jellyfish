@@ -1,10 +1,11 @@
 import { useUiText } from '../../../../uiText'
 import { useCallback, useRef, useState } from 'react'
+import { ApiError } from '../../../../services/generated'
 import { Alert, Button, Dropdown, Modal, Spin } from 'antd'
 import { ArrowRightOutlined, MoreOutlined, PictureOutlined } from '@ant-design/icons'
 import { Link } from 'react-router-dom'
 import './project-resource-card.css'
-import { ResourceCardMetadata } from './ResourceCardMetadata'
+import { ActorCardSummary, type ActorCardInfo, ResourceCardMetadata } from './ResourceCardMetadata'
 import { assetAdapters } from '../assetAdapters'
 import { buildFileDownloadUrl, resolveAssetUrl } from '../utils'
 
@@ -13,13 +14,13 @@ type AssetImage = {
   view_angle?: string | null
   file_id?: string | null
   is_primary?: boolean
+  is_view_default?: boolean
 }
 
-export type LibraryAsset = {
+export type LibraryAsset = ActorCardInfo & {
   id: string
   name: string
   description?: string | null
-  tags?: string[] | null
   thumbnail?: string | null
   details_editable?: boolean
   origin?: string
@@ -55,7 +56,7 @@ export function AssetImageCard({ asset, assetType, label, editPath, onOpen, onDe
   const coverTrigger = useRef<HTMLButtonElement>(null)
   const [images, setImages] = useState<AssetImage[]>([])
   const [imagesLoading, setImagesLoading] = useState(false)
-  const [imagesFailed, setImagesFailed] = useState(false)
+  const [imagesFailed, setImagesFailed] = useState('')
   const [selectedImageId, setSelectedImageId] = useState<number>()
   const [failedPreview, setFailedPreview] = useState<string>()
   const generatedImages = images.filter(image => Boolean(image.file_id))
@@ -64,16 +65,18 @@ export function AssetImageCard({ asset, assetType, label, editPath, onOpen, onDe
 
   const loadImages = useCallback(async () => {
     setImagesLoading(true)
-    setImagesFailed(false)
+    setImagesFailed('')
     try {
       setImages(await adapter.listImages(asset.id))
       setFailedPreview(undefined)
-    } catch {
-      setImagesFailed(true)
+    } catch (reason) {
+      setImages([])
+      setImagesFailed(assetType === 'actor' && reason instanceof ApiError && reason.status === 403
+        ? uiText("无权查看演员档案") : uiText("加载{{label}}图片失败", { label }))
     } finally {
       setImagesLoading(false)
     }
-  }, [adapter, asset.id])
+  }, [adapter, asset.id, assetType, label, uiText])
 
   const openPreview = () => {
     setSelectedImageId(undefined)
@@ -105,7 +108,7 @@ export function AssetImageCard({ asset, assetType, label, editPath, onOpen, onDe
           </Dropdown>
         </div>
         <ResourceCardMetadata asset={asset} />
-        <p className="asset-library-description" title={description}>{description || uiText("未填写简介")}</p>
+        <div className="asset-library-description" title={description}>{assetType === 'actor' ? <ActorCardSummary actor={asset} /> : description || uiText("未填写简介")}</div>
       </div>
     </article>
 
@@ -113,16 +116,17 @@ export function AssetImageCard({ asset, assetType, label, editPath, onOpen, onDe
       width="min(960px, calc(100vw - 24px))" className="asset-library-preview"
       onCancel={() => setPreviewOpen(false)} afterClose={() => coverTrigger.current?.focus({ preventScroll: true })}>
       {imagesLoading ? <div className="asset-library-preview-image"><Spin /></div> : imagesFailed
-        ? <Alert type="error" message={uiText("加载{{label}}图片失败", { label })} action={<Button onClick={() => void loadImages()}>{uiText("重试")}</Button>} />
+        ? <Alert type="error" message={imagesFailed} action={<Button onClick={() => void loadImages()}>{uiText("重试")}</Button>} />
         : <>
           <div className="asset-library-preview-image">
-            {previewUrl && previewUrl !== failedPreview ? <img src={previewUrl} alt={asset.name} onError={() => setFailedPreview(previewUrl)} />
+            {previewUrl && previewUrl !== failedPreview ? <img key={previewUrl} src={previewUrl} alt={asset.name} onError={() => setFailedPreview(previewUrl)} />
               : <span>{previewUrl ? uiText("图片加载失败") : uiText("暂未生成任何视角图片")}</span>}
           </div>
           {generatedImages.length > 0 && <div className="asset-library-preview-angles">
             {generatedImages.map(image => <Button key={image.id} type={selectedImage?.id === image.id ? 'primary' : 'default'}
               aria-pressed={selectedImage?.id === image.id} onClick={() => setSelectedImageId(image.id)}>
-              {ANGLE_LABELS[image.view_angle ?? ''] ?? image.view_angle ?? uiText("图片")}
+              {uiText(assetType === 'actor' && image.view_angle === 'LEFT' ? '侧面' : ANGLE_LABELS[image.view_angle ?? ''] ?? (image.view_angle === 'UNKNOWN' ? '角度未定' : image.view_angle || '图片'))}
+              {assetType === 'actor' && [image.is_primary && uiText("主图"), image.is_view_default && uiText("视角默认")].filter(Boolean).map(flag => ' · ' + flag)}
             </Button>)}
           </div>}
         </>}
