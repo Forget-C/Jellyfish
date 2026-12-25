@@ -2156,6 +2156,7 @@
   "外貌要求": "Appearance description",
   "仅生成候选，选图确认后才创建演员。": "Generate candidates first. Only confirming a photo creates an actor.",
   "已归档，待采用": "Archived, awaiting selection",
+  "{{ratio}} · {{count}} 张": "{{ratio}} · Images: {{count}}",
   "外貌候选": "Appearance candidate",
   "暂无可用图片": "No image available",
   "等待生成和归档": "Waiting for generation and archiving",

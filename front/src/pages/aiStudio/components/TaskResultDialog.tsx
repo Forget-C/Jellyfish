@@ -127,6 +127,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
     })
     return () => { active = false; request.cancel() }
   }, [taskId])
+  const candidate = result?.metadata?.appearance_candidate
   const sections = result?.presentation?.sections.map((section) => renderResultSection(section, result)).filter(Boolean) ?? []
   return <Modal title={uiText("任务结果")} open={open} onCancel={onClose} footer={null} centered width={660} zIndex={1400}>
     {failed ? <Alert type="error" showIcon message={uiText("任务结果加载失败")} /> : null}
@@ -139,6 +140,14 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
         {result.initiator_user_id ? <Descriptions.Item label={uiText('发起人')}>{result.initiator_user_id}</Descriptions.Item> : null}
         {result.decision_user_id ? <Descriptions.Item label={uiText('决定人')}>{result.decision_user_id}</Descriptions.Item> : null}
         {result.operation_source ? <Descriptions.Item label={uiText('执行来源')}>{uiText(sourceLabels[result.operation_source] ?? result.operation_source)}</Descriptions.Item> : null}
+      </Descriptions> : null}
+      {candidate ? <Descriptions className="my-3 whitespace-pre-wrap [overflow-wrap:anywhere]" size="small" column={1}>
+        <Descriptions.Item label={uiText("外貌要求")}>{candidate.appearance}</Descriptions.Item>
+        <Descriptions.Item label={uiText("最终提示词")}>{candidate.execution_prompt}</Descriptions.Item>
+        <Descriptions.Item label={uiText("图片模型")}>{candidate.model_name}</Descriptions.Item>
+        <Descriptions.Item label={uiText("生成参数")}>{uiText("{{ratio}} · {{count}} 张", {
+          ratio: candidate.target_ratio, count: candidate.count,
+        })}</Descriptions.Item>
       </Descriptions> : null}
       {result.error ? <Alert className="mb-4" type="error" showIcon message={result.error} /> : null}
       {result.partial_result ? <section>
