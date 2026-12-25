@@ -18,7 +18,7 @@ from app.services.chapters.ownership_evidence import restore_owner
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_coverage import fact_stage, source_units
 from app.services.chapters.fact_references import (
-    Anchor, check_reference, declared_wait, defer_identity_clues, fact_chapter, fact_source, in_scope, merge_waits, resolved_waits, wait_for,
+    Anchor, check_reference, declared_wait, defer_identity_clues, fact_chapter, fact_source, in_scope, merge_waits, receipt_start, resolved_waits, wait_for,
 )
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.task_budget import BudgetExceeded
@@ -206,14 +206,17 @@ def _check_delivery(start, end, action, participants):
             raise DirectingOutputError(f'事件 [{start},{end}) {error}') from error
 
 
-def _handover_result(item, participants, text):
+def _handover_result(item, participants, chapter):
     """结果须落在本接收方的谓语上。直接交付只认完整陈述，不能截去后续结果。"""
     points = {p['start']: p for p in participants}
     claim = item['transfer']
     recipient = points[claim['recipient']]
     outcome = item['outcome']
     # 从此处接收方读到谓语，不能从“未接住”中间起读。其他分句不改变肯定性。
-    start = recipient['end']
+    text = chapter['raw_text']
+    start = receipt_start(chapter, recipient, outcome)
+    if start is None:
+        return False
     received = re.match(r'(?:(?:稳稳|牢牢|轻轻)地?|一把|伸手|顺手)?(接住|接过|收下|收到|签收)',
                         text[start:item['start'] + len(item['excerpt'])])
     if received and outcome['start'] <= start + received.start(1) and start + received.end(1) <= outcome['end']:
@@ -222,7 +225,7 @@ def _handover_result(item, participants, text):
     # “把物件递给某人”本身可以构成完整交付。后续仍有结果分句时，必须另有接收证据。
     obj = points[claim['item']]
     giver = points[claim['giver']]
-    if (outcome['end'] != start or outcome['start'] != obj['end']
+    if (start != recipient['end'] or outcome['end'] != start or outcome['start'] != obj['end']
             or text[obj['end']:recipient['start']] not in ('递给', '交给', '交还')
             or not re.fullmatch(r'(?:替[^，。；]+)?[把将](?:[^，。；]+的)?', text[giver['end']:obj['start']])):
         return False
@@ -231,14 +234,14 @@ def _handover_result(item, participants, text):
                          text[start:]))
 
 
-def _transfer(item, participants, identities, text):
+def _transfer(item, participants, chapter):
     """只接收有结果的实际交接，按原文位置绑定本次行动中的三方。"""
     claim = item['transfer']
     roles = {'giver': '递交者', 'recipient': '接收方', 'item': '被递交物'}
     if (not isinstance(claim, dict) or claim.keys() != roles.keys() or not item.get('outcome')
             or item['nature'] != '实际发生' or item['layer'] != '现实'):
         raise ValueError('持有转移须有完整的交接和接收依据')
-    kinds = {row['id']: row.get('attributes', {}).get('kind') for row in identities}
+    kinds = {row['id']: row.get('attributes', {}).get('kind') for row in chapter['source_identities']}
     endpoints = {}
     for key, role in roles.items():
         pos = claim[key]
@@ -253,7 +256,7 @@ def _transfer(item, participants, identities, text):
         endpoints[key] = Endpoint(identity, kinds[identity])
     if len(set(endpoints.values())) != 3:
         raise ValueError('持有转移须区分三方')
-    if not _handover_result(item, participants, text):
+    if not _handover_result(item, participants, chapter):
         return None
     old, new = handover('交接完成', StoryTime(None), **endpoints).periods
     if any(period.relation.status != 'confirmed' for period in (old, new)):
@@ -297,7 +300,7 @@ def _event(inputs, item, waits):
         raise ValueError('状态时间须引用本次事件内的原文，未知填待定')
     _check_delivery(start, end, item['action'], participants)
     if 'transfer' in item:
-        item['transfer'] = _transfer(item, participants, inputs.identities, inputs.raw_text)
+        item['transfer'] = _transfer(item, participants, chapter)
     event = LocatedEvent.model_validate(dict(item, participants=participants, end=end,
         is_fact=item['nature'] == '实际发生' and item['layer'] == '现实'))
 

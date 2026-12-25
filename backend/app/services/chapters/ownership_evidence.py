@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.chapter_relations import RelationClaim
 from app.services.chapters.fact_references import Anchor, fact_source
-from app.services.chapters.independent_relations import mark_ownership_conflicts, read_relations
+from app.services.chapters.independent_relations import mark_ownership_conflicts, mistaken_ownership, read_relations, same_relation_evidence
 
 
 class Finding(BaseModel):
@@ -103,6 +103,33 @@ def _with_counters(row, detail, evidence):
     return dict(detail, counter=counters)
 
 
+def resolve_verified_views(stage, events, relations, evidence):
+    """只收起反证明确指回唯一已采用归属的误认疑问，不改写认知、关系或人工决定。"""
+    for event, mistaken, item in mistaken_ownership(events):
+        view = event['cognition']
+        question = dict(start=view['start'], excerpt=view['excerpt'], need='核实真实归属')
+        if question not in stage['questions'] or view.get('when') or event.get('restriction'):
+            continue
+        owners = [row for row in relations if row['code'] == 'owns' and row['target'] == item]
+        if len(owners) != 1:
+            continue
+        owner, = owners
+        if (owner['source'] == mistaken or owner['scope'] != view['scope'] or any(owner.get(key) for key in
+                ('decision', 'period', 'restriction', 'qualifiers', 'pending_review', 'needs_review', 'review_reason'))):
+            continue
+        proof = {key: owner[key] for key in ('start', 'end', 'excerpt')}
+        related = [(claim, detail) for claim, detail in evidence if claim['target'] == item]
+        if len(related) != 2:
+            continue
+        if not any(detail['kind'] == '客观归属' and not detail['counter'] and same_relation_evidence(claim, owner)
+                   for claim, detail in related):
+            continue
+        if any(detail['kind'] == '误认' and detail['counter'] == [proof] and claim['source'] == mistaken
+               and claim['scope'] == view['scope'] and not claim.get('period') and not claim.get('restriction')
+               and claim['start'] == event['start'] and claim['end'] == event['end'] for claim, detail in related):
+            stage['questions'].remove(question)
+
+
 def review_candidates(inputs, result, reply):
     """只有独立定位的同一判断有直接支持且无反证时才能解除暂缓。"""
     stage = result.stages[0]
@@ -141,6 +168,8 @@ def review_candidates(inputs, result, reply):
         else:
             stage['questions'].append(dict(start=row['start'], excerpt=row['excerpt'], need='核实真实归属'))
         reviews.append(dict(index=index, **detail, adopted=adopted))
+    resolve_verified_views(stage, (event.model_dump() for event in result.events),
+                           [*inputs.prior.get('relations', []), *result.relations], evidence)
     stage['ownership_reviews'] = reviews
     stage['semantic_checked'] = bool(reviews) and all(r['kind'] != '待辨' for r in reviews)
     stage['pending_review'] = [i for i, row in enumerate(result.relations) if row.get('pending_review')]

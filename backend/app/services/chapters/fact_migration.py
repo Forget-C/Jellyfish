@@ -3,7 +3,7 @@ from copy import deepcopy
 
 from app.core.story_relations import Endpoint
 from app.services.story_facts.relations import chapter_relation
-from .fact_references import check_reference
+from .fact_references import check_reference, receipt_start
 
 
 def _chapter(state, text):
@@ -42,17 +42,21 @@ def _relation_target(before, after, row, side):
     return next(iter(targets)) if len(targets) == 1 else None
 
 
-def _transfer(event, original, people):
+def _transfer(event, original, people, after):
     """只有交接三方仍能按原作用各自唯一定位，才同时迁移持有起止。"""
     roles = {'ended': '递交者', 'started': '接收方', 'item': '被递交物'}
     updated = {}
     for side, owner in event['transfer'].items():
-        matches = [new['identity_id'] for old, new in zip(original, event['participants'])
+        matches = [new for old, new in zip(original, event['participants'])
                    if old.get('identity_id') == owner and roles[side] in (old['role'], *old.get('additional_roles', []))
                    and not new.get('needs_review')]
         if len(matches) != 1:
             return False
-        updated[side] = Endpoint(matches[0], (people[matches[0]].get('attributes') or {}).get('kind'))
+        person, = matches
+        if side == 'started' and event.get('outcome') and receipt_start(after, person, event['outcome']) is None:
+            return False
+        identity = person['identity_id']
+        updated[side] = Endpoint(identity, (people[identity].get('attributes') or {}).get('kind'))
     if (len(set(updated.values())) != 3
             or any(chapter_relation('holds', updated[key], updated['item']).status != 'confirmed'
                    for key in ('ended', 'started'))):
@@ -89,7 +93,7 @@ def migrate_facts(previous, state, text):
                     continue
                 person['role_id'] = stage.role_id
             person.update(identity_id=owner, name=person['excerpt'] if use.concealed else people[owner]['name'])
-        if original and not _transfer(event, original, people):
+        if original and not _transfer(event, original, people, after):
             event.update(participants=original, needs_review=True, reference_issue='交接三方待核对')
     for row in state.get('relations', []):
         if row.get('needs_review') or row not in previous.get('relations', []):
