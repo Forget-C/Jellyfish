@@ -142,7 +142,10 @@ class ControlledModel:
                 key = 'idea'
             elif 'ScriptSimplificationResult' in messages[0].content:
                 key = 'simplify'
-            return AIMessage(content=json.dumps(json.loads(fixture)[key], ensure_ascii=False))
+            response = json.loads(fixture)[key]
+            if key == 'idea' and 'variants' in response:
+                response = {'candidate': response['variants'][json.loads(prompt)['suggestion']]}
+            return AIMessage(content=json.dumps(response, ensure_ascii=False))
         if os.getenv('CANVAS_BROWSER_ANALYSIS'):
             # 联验同章已有方案时，分镜对象提取仍使用独立的受控对象响应。
             if control.get('organization_sources') and 'script_text' in json.loads(messages[1].content):
