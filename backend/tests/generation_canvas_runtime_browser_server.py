@@ -268,6 +268,9 @@ class ControlledModel:
                         for candidate in item.get('candidates', []):
                             candidate['target'] = payload['identities'][candidate['target']]['id']
                     return AIMessage(content=json.dumps(dict(references=refs, mentions=mentions)), response_metadata={'finish_reason': 'stop'})
+            if revised.get('TRUNCATE_IDENTITY_ONCE') == 'true' and not control.get('identity_truncated'):
+                control['identity_truncated'] = True
+                return AIMessage(content='{"identities":[', response_metadata={'finish_reason': 'length'})
             return AIMessage(content=revised.get('ANALYSIS') or os.environ['CANVAS_BROWSER_ANALYSIS'],
                              response_metadata={'finish_reason': 'stop'})
         if os.getenv('CANVAS_TEST_MEASURE_TEXT') != '1':

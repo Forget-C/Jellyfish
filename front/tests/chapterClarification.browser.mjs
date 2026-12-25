@@ -184,6 +184,13 @@ for (const variant of basis ? ['漏判断'] : layouts || interleave ? ['检索']
       await fresh.getByRole('button', { name: '故事理解', exact: true }).click()
       await fresh.getByRole('button', { name: '剧情事实', exact: true }).click()
       await fresh.getByRole('button', { name: '眼镜 · 林渡结束持有 · 阿旧开始持有' }).waitFor()
+      await fresh.getByRole('button', { name: /^剧\s*本$/ }).click()
+      await fresh.getByRole('button', { name: '生成剧本', exact: true }).click()
+      const preparation = fresh.getByRole('region', { name: '剧本生成准备' })
+      await preparation.getByText(expected.raw_text, { exact: true }).waitFor()
+      await preparation.getByText(/已分析指代/).waitFor()
+      await preparation.getByText(/有效剧情事实 6/).waitFor({ timeout: 3000 })
+      assert.equal(await preparation.getByRole('button', { name: /授权补查/ }).count(), 0)
       const read = storyboardRequests(fresh, controls).send
       assert.deepEqual(await read(path), expected)
       const records = await read(path + '/history')

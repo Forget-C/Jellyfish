@@ -1,3 +1,4 @@
+import { ScriptPreparation } from './ScriptPreparation'
 import { ChapterScriptEditor, type ScriptDraft } from './ChapterScriptEditor'
 import { ChapterOutline } from './ChapterOutline'
 import {
@@ -529,6 +530,9 @@ function ChapterEditor({
   const [confirmRaw, setConfirmRaw] = useState<{ raw: string; sourceOnly: boolean }>()
   const [needsReview, setNeedsReview] = useState(false)
 
+  const preparationTask = useRef<string>()
+  const [preparationError, setPreparationError] = useState<string>()
+  const [preparing, setPreparing] = useState(false)
   const [script, setScript] = useState(local?.script)
   // 区域偏好不产生未保存稿。定向进入原文时跳过上次区域。
   const [area, setArea] = useState<'source' | 'story' | 'script'>(() => {
@@ -1057,7 +1061,11 @@ function ChapterEditor({
       try {
         await handleTaskResultSafely(taskId, {
           failedFallbackMessage: uiText('原文分析失败'), readErrorMessage: uiText('读取原文分析失败'),
-          onFailed: reason => { setAnalysisId(undefined); message.error(reason) },
+          onFailed: reason => {
+            setAnalysisId(undefined)
+            if (preparationTask.current === taskId) setPreparationError(reason)
+            message.error(reason)
+          },
           onReadError: () => { message.error(uiText('读取原文分析失败')) },
           onSucceeded: async result => {
             const reading = result as AutomaticReading & FactReceipt & {
@@ -1206,6 +1214,10 @@ function ChapterEditor({
         ? { ...(receipt ? draftReading : undefined), id, source: analysisSource, latest: data?.task_id }
         : undefined)
       if (!creating && !hasUnsavedChanges) setLastFormalAnalysis(data?.task_id)
+      if (preparing && ['identity_reading', 'references'].includes(options.scope ?? '')) {
+        setPreparationError(undefined)
+        preparationTask.current = data?.task_id
+      }
       setAnalysisId(data?.task_id)
       analysis.trackTaskData(data)
     } catch (error) {
@@ -2787,7 +2799,13 @@ function ChapterEditor({
           </Space>
           {area === 'script' ? <ChapterScriptEditor draft={script} disabled={!ownership.editable || actionsLoading || !!conflict}
             change={next => { if (canWrite()) setScript(next) }} hasSource={!!rawText.trim()}
-            prepare={() => { setUnderstanding(!!rawText.trim()); switchPane(rawText.trim() ? 'explanations' : 'body') }} /> : <>
+            prepare={() => { setPreparing(!!rawText.trim()); setUnderstanding(!!rawText.trim()); switchPane(rawText.trim() ? 'explanations' : 'body') }} /> : <>
+          {preparing && understanding && <ScriptPreparation error={preparationError} suggestion={analysisSuggestion} raw={rawText} version={rawVersion}
+            selection={selectedRaw?.span} notes={explanations} classifications={classifications} identities={identities}
+            reading={base?.understanding} changed={hasUnsavedChanges || !rawText.trim()} pending={!!base?.understanding_unsaved}
+            reason={admission.reason} disabled={actionsLoading || analysisBusy || !!conflict || !ownership.editable}
+            analyze={submitAnalysis} cancel={() => { setPreparing(false); setArea('script') }}
+            locate={span => { setPreparing(false); selectInRaw(span) }} />}
           {showHelp && <div className="chapter-editor-meta">
             <p>{uiText("分析原文会标注内容用途、故事身份和指代，不改写正文。")}</p>
             <p>{uiText("一致性检查会查找原文中的矛盾。异常修复会为选中的问题生成修改建议。")}</p>
