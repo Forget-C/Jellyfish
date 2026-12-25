@@ -235,6 +235,7 @@ export type { CandidateBatch } from './models/CandidateBatch';
 export type { CandidateEdit } from './models/CandidateEdit';
 export type { CandidatePage } from './models/CandidatePage';
 export type { CandidateQuery } from './models/CandidateQuery';
+export type { CandidateReference } from './models/CandidateReference';
 export type { CandidateResults } from './models/CandidateResults';
 export type { CandidateRevision } from './models/CandidateRevision';
 export type { CandidateSave } from './models/CandidateSave';

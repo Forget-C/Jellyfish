@@ -100,6 +100,8 @@ class GenerationSubmitter:
         if command.candidate_appearance is not None:
             # 继续调整只带回外貌，不把本次建议当作下一次的外貌要求。
             data["candidate_appearance"] = command.candidate_appearance
+            if command.candidate_purposes:
+                data["candidate_purposes"] = command.candidate_purposes
         if receipt is not None:
             data["asset_image_request"] = receipt
         kind = command.operation.value

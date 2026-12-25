@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Button, Image, Input, Space, Spin } from 'antd'
-import { FilmService, StudioGenerationTasksService, StudioProjectsService, type TaskResultRead } from '../../../../services/generated'
+import { FilmService, StudioGenerationTasksService, StudioProjectsService, type CandidateReference, type TaskResultRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { DrawerDiscardDialog } from '../../../../components/layout/DrawerDiscardDialog'
@@ -10,6 +10,7 @@ import { useActorPhotoConfirmation } from './useActorPhotoConfirmation'
 import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
 import { CandidateDirection, candidatePrompt, portraitTemplate, type CandidateCharacter, type Direction } from './CandidateDirection'
 import { CandidateAssistance } from './CandidateAssistance'
+import { CandidateReferences, referencePrompt } from './CandidateReferences'
 import { CandidateHistory } from './CandidateHistory'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
 
@@ -53,12 +54,13 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
     portrait_template: portraitTemplate, actor_features: '', performance: '', suggestion: '',
   }
   const direction = overrides ?? defaults
-  const edited = appearance !== baseline || (Object.keys(defaults) as (keyof Direction)[]).some(key => defaults[key] !== direction[key])
+  const [references, setReferences] = useState<CandidateReference[]>([])
+  const edited = references.length > 0 || appearance !== baseline || (Object.keys(defaults) as (keyof Direction)[]).some(key => defaults[key] !== direction[key])
   const confirmed = {
     style: direction.style.trim(), portrait_template: direction.portrait_template.trim(),
     actor_features: direction.actor_features.trim(), performance: direction.performance.trim(), suggestion: direction.suggestion.trim(),
   }
-  const prompt = candidatePrompt(appearance, confirmed)
+  const prompt = [candidatePrompt(appearance, confirmed), ...referencePrompt(references)].join('\n')
   const [selected, setSelected] = useState('')
   useEffect(() => {
     if (!projectId) return
@@ -101,7 +103,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
     setBusy(true)
     setError('')
     try {
-      const requestBody = { appearance: appearance.trim(), source_character_id: character?.id, ...confirmed }
+      const requestBody = { appearance: appearance.trim(), source_character_id: character?.id, ...confirmed, references }
       const { data } = projectId
         ? await StudioGenerationTasksService.submitAppearanceCandidate({ projectId, requestBody })
         : await StudioGenerationTasksService.submitLibraryAppearanceCandidate({ requestBody })
@@ -111,10 +113,13 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
       adoption.clearSelection()
       setDraft(undefined)
       setOverrides(undefined)
+      setReferences([])
       setTaskId(data.task_id)
       setStep('select')
     } catch (cause) {
-      setError(apiErrorMessage(cause))
+      setError(references.length && [403, 404, 409, 410, 422].includes((cause as { status?: number }).status ?? 0)
+        ? apiErrorMessage(cause) + ' · ' + t('请核对参考用途和数量，失效图片请重新选择。')
+        : apiErrorMessage(cause))
     } finally { locked.current = false; setBusy(false) }
   }
   const output = result?.outputs?.[0]
@@ -169,6 +174,9 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
         disabled={busy || !!projectId && !project} onApply={setDraft} />}
       {editing && <CandidateDirection character={character} projectStyle={projectStyle} value={direction}
         disabled={busy || !!projectId && !project} onChange={setOverrides} />}
+      {!confirming && <CandidateReferences key={step} projectId={projectId}
+        value={editing ? references : basis?.references ?? []} disabled={busy}
+        onChange={editing ? setReferences : undefined} />}
       {!confirming && (editing || basis) && <label>{t('最终提示词')}
         <Input.TextArea aria-label={t('最终提示词')} value={editing ? prompt : basis?.execution_prompt}
           readOnly autoSize={{ minRows: 2, maxRows: 6 }} />

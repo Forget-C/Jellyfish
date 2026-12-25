@@ -60,3 +60,19 @@ async def require_asset_image(db: TenantAsyncSession, project_id: str | None, fi
                     or_(spec.model.project_id.is_(None), spec.model.project_id == project_id)).limit(1)):
                 return file
     raise HTTPException(403, "不能直接使用其他项目的专属图片")
+
+
+async def require_candidate_reference(db: TenantAsyncSession, project_id: str | None, file_id: str):
+    """受理与取材均按原范围核实原件，管理读取资格不能代替私有库候选的发起人。"""
+    from sqlalchemy import select
+    from app.models.task import Task, TaskOutput
+    from app.services.studio.file_scope import private_library_candidate
+    file = await require_asset_image(db, project_id, file_id)
+    if file.id != file_id:
+        raise HTTPException(422, "请重新选择参考图")
+    if project_id is None and await private_library_candidate(db, file.id):
+        owner = await db.scalar(select(Task.initiator_user_id).join(TaskOutput, TaskOutput.task_id == Task.id).where(
+            TaskOutput.file_id == file.id, Task.target_type == "library_appearance_candidate").limit(1))
+        if not owner or owner != db.access.principal.user.user_id:
+            raise HTTPException(403, "请重新选择参考图")
+    return file

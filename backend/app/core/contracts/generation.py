@@ -141,6 +141,7 @@ class GenerationCommand(BaseModel):
     request: GenerationSubmitRequest
     source_character_id: str | None = None
     candidate_appearance: str | None = None
+    candidate_purposes: list[str] = Field(default_factory=list)
 
 
 class FrozenGenerationConfig(BaseModel):

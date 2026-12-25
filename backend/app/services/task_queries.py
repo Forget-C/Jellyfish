@@ -423,7 +423,12 @@ class TaskQueries:
         # 只为获准查看原输入的发起人投影业务字段，不返回执行配置或凭据。
         candidate_ids = [task.id for task in tasks if task.target_type in {"appearance_candidate", "library_appearance_candidate"}]
         if candidate_ids:
+            candidate_inputs: dict[str, list] = {}
+            for item in await self.db.execute(select(TaskInput.task_id, TaskInput.ordinal, TaskInput.file_id).where(
+                    TaskInput.task_id.in_(candidate_ids), TaskInput.role_path == "references").order_by(TaskInput.ordinal)):
+                candidate_inputs.setdefault(item.task_id, []).append(item)
             basis = (await self.db.execute(select(
+                Task.input_snapshot["candidate_purposes"].label("purposes"),
                 Task.id, Task.project_id, Task.input_snapshot["execution_prompt"].as_string().label("prompt"),
                 Task.input_snapshot["model_name"].as_string().label("model_name"),
                 Task.input_snapshot["operation_input"].label("parameters"),
@@ -442,6 +447,8 @@ class TaskQueries:
                     "source_character_id": row.source_id, "source_character_name": source.name if available else None,
                     "project_id": row.project_id, "appearance": row.appearance or row.prompt,
                     "execution_prompt": row.prompt, "model_name": row.model_name,
+                    "references": [{"file_id": item.file_id, "purpose": row.purposes[item.ordinal]}
+                                   for item in candidate_inputs.get(row.id, []) if row.purposes and item.ordinal < len(row.purposes)],
                     "target_ratio": row.parameters.get("target_ratio"), "count": row.parameters["count"],
                 }}
         for row in summaries:

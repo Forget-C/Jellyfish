@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { CandidateReference } from './CandidateReference';
 /**
  * 首图只需要外貌要求，模型沿用租户默认图片模型。
  */
@@ -12,4 +13,5 @@ export type AppearanceCandidateRequest = {
     style?: string;
     portrait_template?: string;
     suggestion?: string;
+    references?: Array<CandidateReference>;
 };

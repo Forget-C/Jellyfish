@@ -1,15 +1,28 @@
 """外貌文字直接进入统一图片生成任务。"""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from app.core.contracts.generation import (
     GenerationCommand, GenerationDelivery, GenerationModality, GenerationOperation, GenerationSubmitRequest,
     GenerationTarget, GenerationTargetKind, ImageGenerationOperationInput,
 )
+from app.core.contracts.media import ImageMediaInput, MediaReference
 from app.core.tenant_access import TenantAsyncSession
 from app.schemas.task import TaskCreatedRead
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
+
+
+_PURPOSES = {"appearance": "外貌", "role": "角色要求", "look": "造型", "costume_prop": "服装道具", "other": "其他参考"}
+
+
+class CandidateReference(BaseModel, extra="forbid"):
+    """图片顺序取自确认列表，用途随同一位置写入最终提示词。"""
+
+    file_id: str = Field(min_length=1, max_length=64)
+    purpose: Literal["appearance", "role", "look", "costume_prop", "other"]
 
 
 class AppearanceCandidateRequest(BaseModel, extra="forbid", str_strip_whitespace=True):
@@ -21,6 +34,7 @@ class AppearanceCandidateRequest(BaseModel, extra="forbid", str_strip_whitespace
     style: str = Field(default="", max_length=200)
     portrait_template: str = Field(default="", max_length=1000)
     suggestion: str = Field(default="", max_length=1000)
+    references: list[CandidateReference] = Field(default_factory=list)
 
     def prompt(self) -> str:
         """仅按本次确认的文字编排，旧请求缺少可选项时保持原样。"""
@@ -31,6 +45,7 @@ class AppearanceCandidateRequest(BaseModel, extra="forbid", str_strip_whitespace
             self.style and "风格：" + self.style,
             self.portrait_template,
             self.suggestion and "本次建议：" + self.suggestion,
+            *(f"参考图 {index}：{_PURPOSES[ref.purpose]}" for index, ref in enumerate(self.references, 1)),
         ]))
 
 
@@ -53,9 +68,14 @@ async def submit_appearance_candidate(
         modality=GenerationModality.image, operation=GenerationOperation.image_generation,
         delivery=GenerationDelivery.async_polling,
         target=target, candidate_appearance=body.appearance,
+        candidate_purposes=[ref.purpose for ref in body.references],
         source_character_id=body.source_character_id if isinstance(body, ProjectAppearanceCandidateRequest) else None,
         request=GenerationSubmitRequest(
             execution_prompt=body.prompt(),
+            media=ImageMediaInput(references=[
+                MediaReference(file_id=ref.file_id, media_kind="image", ordinal=index)
+                for index, ref in enumerate(body.references)
+            ]) if body.references else None,
             operation_input=ImageGenerationOperationInput(target_ratio="1:1"),
         ),
     )

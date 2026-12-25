@@ -13,6 +13,7 @@ from typing import cast, get_args
 
 import anyio
 import httpx
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -100,6 +101,13 @@ async def load_media_inputs(db: AsyncSession, task: Task) -> tuple[ResolvedGener
         raise ProviderDataError("input_file_missing")
     if any(file.deleted_at is not None or file.delete_requested_at is not None for file in files):
         raise ProviderDataError("input_file_deleted")
+    if task.target_type in {"appearance_candidate", "library_appearance_candidate"}:
+        from app.services.studio.asset_access import require_candidate_reference
+        for file_id in sorted(file_ids):
+            try:
+                await require_candidate_reference(db, task.project_id, file_id)
+            except HTTPException as exc:
+                raise ProviderDataError("input_file_missing") from exc
     snapshot = restore_snapshot(task, [(item, by_id[item.file_id]) for item in relations])
     return snapshot, by_id
 
@@ -318,7 +326,6 @@ async def _look_files(db, task_id, *, lock):
 
 async def prepare_look_delivery(access: TenantAccess, task_id: str):
     """归档完成后释放读取事务，再检查存储和解码。交付时仅复核登记与版本。"""
-    from fastapi import HTTPException
     from app.services.studio.character_looks import verify_image_storage
     from app.services.studio.image_upload import image_format
 

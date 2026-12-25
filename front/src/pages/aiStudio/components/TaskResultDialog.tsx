@@ -1,3 +1,4 @@
+import { CandidateReferences } from '../assets/components/CandidateReferences'
 import { CandidateDestinations } from './CandidateDestinations'
 import { FileDeletionProgress } from '../files/components/FileDeletionProgress'
 import { Alert, Descriptions, Empty, Modal, Spin, Typography } from 'antd'
@@ -151,6 +152,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
           ratio: candidate.target_ratio, count: candidate.count,
         })}</Descriptions.Item>
       </Descriptions> : null}
+      {candidate?.references && <CandidateReferences value={candidate.references} />}
       {result.error ? <Alert className="mb-4" type="error" showIcon message={result.error} /> : null}
       {result.partial_result ? <section>
         <Typography.Title level={5}>{uiText("未完成正文")}</Typography.Title>

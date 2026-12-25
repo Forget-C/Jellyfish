@@ -47,15 +47,13 @@ export function CandidateDirection({ character, projectStyle, value, disabled, o
         onChange={event => onChange({ ...value, [key]: event.target.value })} />
     </label>
   return <>
-    {character && <>
-      {actor?.description && <>
-        <div className="break-all">{t('演员基础特征')} · {actor.name} · {actor.description}</div>
-        <Button disabled={disabled || actor.description.length > 8000}
-          onClick={() => onChange({ ...value, actor_features: actor.description ?? '' })}>{t('取用演员特征')}</Button>
-        {field('actor_features', t('演员基础特征'), 8000)}
-      </>}
-      {field('performance', t('角色表现要求'), 8000)}
+    {actor?.description && <>
+      <div className="break-all">{t('演员基础特征')} · {actor.name} · {actor.description}</div>
+      <Button disabled={disabled || actor.description.length > 8000}
+        onClick={() => onChange({ ...value, actor_features: actor.description ?? '' })}>{t('取用演员特征')}</Button>
+      {field('actor_features', t('演员基础特征'), 8000)}
     </>}
+    {field('performance', t('角色表现要求'), 8000)}
     {field('style', t('建议风格'), 200)}
     {character && projectStyle && character.style && projectStyle !== character.style &&
       <Space wrap>
