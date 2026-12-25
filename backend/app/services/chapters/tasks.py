@@ -460,11 +460,12 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         if any(old[key] != getattr(inputs, key) for key in ('raw_text', 'identities', 'explanations', 'decisions')):
             raise HTTPException(409, '草稿分析归属或依据不符')
     if inputs.facts_only or inputs.outline_only:
-        from app.services.chapters.story_analysis import fact_basis
+        from app.services.chapters.story_analysis import draft_fact_basis, fact_basis
         if previous:
             if previous.result.get('classifications') != inputs.classifications:
                 raise HTTPException(409, '草稿分类已变化，请重新核对')
-            inputs.prior = fact_basis(previous.result, outline=body.scope == 'outline')
+            inputs.prior = draft_fact_basis(previous.result, chapter, inputs.raw_text,
+                                            outline=body.scope == 'outline')
         elif chapter and chapter.raw_text == inputs.raw_text and basis(chapter).explanations == inputs.explanations:
             inputs.prior = fact_basis(chapter.understanding or {}, outline=body.scope == 'outline')
         else:

@@ -135,7 +135,9 @@ class ControlledModel:
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
         if (fixture := os.getenv("CANVAS_TEST_SOURCE_REVIEW")) and (
-                not os.getenv('CANVAS_BROWSER_ANALYSIS') or 'idea' in json.loads(messages[1].content)):
+                not os.getenv('CANVAS_BROWSER_ANALYSIS')
+                or messages[1].content.startswith(('## 原文剧本', '## 一致性检查结果'))
+                or 'idea' in json.loads(messages[1].content)):
             prompt = messages[1].content
             control.setdefault("source_calls", []).append(prompt)
             if control["fail_next"]:
@@ -145,12 +147,57 @@ class ControlledModel:
                 key = 'idea'
             elif 'ScriptSimplificationResult' in messages[0].content:
                 key = 'simplify'
-            return AIMessage(content=json.dumps(json.loads(fixture)[key], ensure_ascii=False))
+            if (expected := os.getenv('CANVAS_BROWSER_EXPECT_SOURCE')) and key in ('check', 'repair'):
+                assert f'## 原文剧本\n{expected}\n\n##' in prompt
+                if key == 'repair':
+                    selected = json.loads(prompt.split('\n', 1)[1].split('\n\n## 原文剧本')[0])['issues']
+                    assert [item['excerpt'] for item in selected] == [
+                        item['excerpt'] for item in json.loads(fixture)['check']['issues']]
+            response = json.loads(fixture)[key]
+            if key == 'idea' and 'variants' in response:
+                response = {'candidate': response['variants'][json.loads(prompt)['suggestion']]}
+            return AIMessage(content=json.dumps(response, ensure_ascii=False))
         if os.getenv('CANVAS_BROWSER_ANALYSIS'):
             # 联验同章已有方案时，分镜对象提取仍使用独立的受控对象响应。
             if control.get('organization_sources') and 'script_text' in json.loads(messages[1].content):
                 return AIMessage(content=self._respond(messages, **options).content)
             control.setdefault('analysis_calls', []).append(messages[1].content)
+            revised = {}
+            if expected := os.getenv('CANVAS_BROWSER_EXPECT_SOURCE'):
+                # 只对实际收到约定正文或相同顺序的原文单元提供受控判断。
+                payload = json.loads(messages[1].content)
+                if revision := os.getenv('CANVAS_BROWSER_REVISION'):
+                    candidate = json.loads(revision)
+                    text = candidate['text']
+                    if candidate.get('selection') and payload.get('raw_text') == candidate['selection']:
+                        return AIMessage(content=json.dumps(dict(classifications=[
+                            dict(category='剧情正文', excerpt=payload['raw_text'])
+                        ])), response_metadata={'finish_reason': 'stop'})
+                    if (payload.get('raw_text') == text
+                            or ('raw_text' not in payload and [r['text'] for r in payload.get('units', [])]
+                                == list(filter(None, text.splitlines())))
+                            or ('questions' in payload and any(
+                                text.startswith(row['excerpt'], row['start'])
+                                and not expected.startswith(row['excerpt'], row['start'])
+                                for row in payload.get('events', [])))):
+                        expected = text
+                        revised = {key: json.dumps(value, ensure_ascii=False)
+                                   for key, value in candidate['edited'].items()}
+                if 'raw_text' in payload:
+                    if payload['raw_text'] != expected:
+                        raise ValueError('Unexpected chapter text')
+                elif 'questions' in payload and 'events' in payload:
+                    # 大纲仅收到已采用的判断，以实收的事实原处核对同一章。
+                    sources = [*payload['events'], *payload['relations']]
+                    if not sources or any(not expected.startswith(row['excerpt'], row['start']) for row in sources):
+                        raise ValueError('Unexpected outline sources')
+                elif [row['text'] for row in payload.get('units', [])] != list(filter(None, expected.splitlines())):
+                    raise ValueError('Unexpected chapter units')
+            if conflicts := os.getenv('CANVAS_BROWSER_EXPLANATION_CONFLICTS'):
+                payload = json.loads(messages[1].content)
+                questions = [json.loads(conflicts)[note['text']] for note in payload['explanations']]
+                reply = dict(json.loads(os.environ['CANVAS_BROWSER_ANALYSIS']), questions=questions)
+                return AIMessage(content=json.dumps(reply, ensure_ascii=False), response_metadata={'finish_reason': 'stop'})
             if os.getenv('CANVAS_BROWSER_ANALYSIS_TIMEOUT') and len(control['analysis_calls']) == 1:
                 from httpx import ReadTimeout
                 raise ReadTimeout('controlled analysis timeout')
@@ -160,12 +207,12 @@ class ControlledModel:
                     if monotonic() >= deadline:
                         raise TimeoutError('analysis gate')
                     sleep(.03)
-            if (fixture := os.getenv('CANVAS_BROWSER_CLASSIFICATIONS')) and 'structure' in json.loads(messages[1].content):
+            if (fixture := revised.get('CLASSIFICATIONS') or os.getenv('CANVAS_BROWSER_CLASSIFICATIONS')) and 'structure' in json.loads(messages[1].content):
                 return AIMessage(content=fixture, response_metadata={'finish_reason': 'stop'})
-            if fixture := os.getenv('CANVAS_BROWSER_FACTS'):
+            if fixture := revised.get('FACTS') or os.getenv('CANVAS_BROWSER_FACTS'):
                 payload = json.loads(messages[1].content)
                 if 'questions' in payload and 'events' in payload and os.getenv('CANVAS_BROWSER_OUTLINE'):
-                    reply = os.environ['CANVAS_BROWSER_OUTLINE']
+                    reply = revised.get('OUTLINE') or os.environ['CANVAS_BROWSER_OUTLINE']
                     if updates := os.getenv('CANVAS_BROWSER_OUTLINE_UPDATES'):
                         index = control.get('outline_calls', 0)
                         control['outline_calls'] = index + 1
@@ -174,6 +221,8 @@ class ControlledModel:
                     return AIMessage(content=reply, response_metadata={'finish_reason': 'stop'})
                 if 'review_objects' in payload:
                     review = json.loads(os.getenv('CANVAS_BROWSER_OWNER_REVIEW', '{"findings":[]}'))
+                    if payload.get('review_gap') == '补查交接经手者':
+                        review = json.loads(os.getenv('CANVAS_BROWSER_OWNER_SUPPLEMENT', '{"findings":[]}'))
                     for finding in review['findings']:
                         for key in ('source', 'target'):
                             finding['claim'][key] = payload['identities'][finding['claim'][key]]['id']
@@ -201,7 +250,7 @@ class ControlledModel:
                         for participant in event['participants']:
                             participant['identity_id'] = ids[participant['identity_id']]
                     return AIMessage(content=json.dumps(facts), response_metadata={'finish_reason': 'stop'})
-            if fixture := os.getenv('CANVAS_BROWSER_REFERENCES'):
+            if fixture := revised.get('REFERENCES') or os.getenv('CANVAS_BROWSER_REFERENCES'):
                 payload = json.loads(messages[1].content)
                 if 'references' in payload:
                     if control.get('facts_sent'):
@@ -219,7 +268,8 @@ class ControlledModel:
                         for candidate in item.get('candidates', []):
                             candidate['target'] = payload['identities'][candidate['target']]['id']
                     return AIMessage(content=json.dumps(dict(references=refs, mentions=mentions)), response_metadata={'finish_reason': 'stop'})
-            return AIMessage(content=os.environ['CANVAS_BROWSER_ANALYSIS'], response_metadata={'finish_reason': 'stop'})
+            return AIMessage(content=revised.get('ANALYSIS') or os.environ['CANVAS_BROWSER_ANALYSIS'],
+                             response_metadata={'finish_reason': 'stop'})
         if os.getenv('CANVAS_TEST_MEASURE_TEXT') != '1':
             return self._respond(messages, **options)
         # 只保留文本字节数用于估算，模型未报告的用量不能当作实际 Token 消耗。
@@ -1360,7 +1410,8 @@ class HarnessProvider(BaseChatModel):
         return self.bind(tools=tools, **kwargs)
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        if os.getenv('CANVAS_BROWSER_ANALYSIS') and os.getenv('JELLYFISH_SOURCE_AGENT') == '1':
+        if (os.getenv('CANVAS_BROWSER_ANALYSIS') and os.getenv('JELLYFISH_SOURCE_AGENT') == '1'
+                and not messages[1].content.startswith('## 一致性检查结果')):
             control['classification_tools'] = [tool['function']['name'] for tool in kwargs.get('tools', [])]
             control['classification_prompt'] = messages[0].content
             return ChatResult(generations=[ChatGeneration(message=self._controlled.invoke(messages))])
@@ -1664,7 +1715,12 @@ async def prepare():
                               capability_profile={'video_modes': {mode: {'duration_by_resolution': {'720p': [5]}}
                                   for mode in ('text_to_video', 'first_frame')}}),
                         Model(id='planning-alternate', name='viduq2-pro', category='video', provider_id='planning-video-provider')])
-        if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') == '1':
+        if os.getenv('CANVAS_TEST_EMPTY_PROJECT') == '1':
+            # 首章验收只配置默认文本模型，不能带入场次用的制作角色和图片。
+            from app.models.llm import ModelSettings
+            await db.flush()
+            db.add(ModelSettings(tenant_id='default', id=1, default_text_model_id=model_id))
+        elif os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') == '1':
             from base64 import b64decode
             from app.models.llm import ModelSettings
             from app.models.studio import Character, CharacterImage, FileItem

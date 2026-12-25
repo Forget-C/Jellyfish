@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter
 
 from app.core.contracts.source_analysis import AnalysisResult
 from app.services.chapters.candidate_json import parse_candidate
+from app.services.chapters.event_causes import cause_source
 from app.services.chapters.fact_coverage import source_units
 from app.services.chapters.fact_references import fact_source, lost_participant, pending_judgment, relation_sources
 from app.services.chapters.identity_reading import reading_agent
@@ -76,7 +77,7 @@ def supported_causes(row, events, valid):
     links = []
     for link in row['causes']:
         sources = set(map(occurrence, link['sources']))
-        if not valid(link) or not sources.issubset(map(occurrence, events)):
+        if not valid(link, cause=True) or not sources.issubset(map(occurrence, events)):
             continue
         others = (other for other in events if other is not row and other['layer'] == row['layer']
                   and other['nature'] == '实际发生' and occurrence(other) not in sources
@@ -157,10 +158,11 @@ class Overview(Citations):
 
 def outline_facts(inputs):
     """接单与执行均排除待复核或合读证据失效的关系。"""
-    def valid(row):
+    def valid(row, *, cause=False):
         return (not row.get('needs_review') and not row.get('pending_review')
                 and not row.get('reference_issue') and not row.get('support_issue')
-                and fact_source(inputs, row) and inputs.raw_text[row['start']:row['end']] == row['excerpt'])
+                and (cause_source(inputs, row) if cause else fact_source(inputs, row))
+                and inputs.raw_text[row['start']:row['end']] == row['excerpt'])
 
     events = [row for row in inputs.prior.get('events', []) if valid(row)
               and row.get('nature', '待定') != '待定' and row.get('layer', '待定') != '待定'
@@ -289,6 +291,42 @@ def preserve_wording(previous, replacements, scope):
     return result
 
 
+def check_updated_reception(previous, events, cited):
+    """旧概述涉及误认时，同一人的接收与相关认知须共同引用。"""
+    def subjects(event, role):
+        return {p['identity_id'] for p in event.get('participants', []) if p.get('identity_id')
+                and role in (p['role'], *p.get('additional_roles', []))}
+
+    mistaken = {person for event in previous.get('events', [])
+                if (event.get('cognition') or {}).get('stance') == '误认'
+                for person in subjects(event, '认知者')}
+    if not mistaken:
+        return
+    heard = [(event, subjects(event, '听者') & mistaken) for event in events if event.get('reception')]
+    for event in events:
+        if not event.get('cognition'):
+            continue
+        people = subjects(event, '认知者') & mistaken
+        for reception, listeners in heard:
+            if people & listeners and related_reception(reception, event, events):
+                if reception not in cited or event not in cited:
+                    raise DirectingOutputError(f"请核对概述中「{event['excerpt'][:80]}」的接收与认知变化")
+
+
+def related_reception(heard, belief, events):
+    """跨句只沿用相同的内容引文，或由接收引文指向陈述动作、陈述内容对应认知的链路。"""
+    if (heard['start'], heard['excerpt']) == (belief['start'], belief['excerpt']):
+        return True
+    if heard['start'] > belief['start'] or heard['layer'] != belief['layer']:
+        return False
+    received = heard['reception']['excerpt']
+    content = belief['cognition']['excerpt']
+    return received == content or any(
+        row.get('statement') and row['layer'] == heard['layer'] and row['start'] <= heard['start']
+        and row['action'] in received and row['statement']['excerpt'] == content
+        for row in events)
+
+
 def read_outline(llm, inputs):
     """共用分析预算和本章查证工具，仅在有有效事实时发起概括。"""
     events, relations = outline_facts(inputs)
@@ -301,7 +339,10 @@ def read_outline(llm, inputs):
     # 不向模型或查证工具提供上版大纲正文。
     _, _, ask = reading_agent(llm, inputs.model_copy(update=dict(prior=prior)), 'chapter-outline')
     questions = outline_questions(inputs, events, relations)
-    reply = ask(dict(questions=questions, identities=identities, events=events, relations=relations,
+    # 主句仍有效时，已撤回的旁白不能继续作为模型的输入。
+    visible = [dict(row, accounts=[a for a in row['accounts'] if not a.get('needs_review')])
+               if row.get('accounts') else row for row in events]
+    reply = ask(dict(questions=questions, identities=identities, events=visible, relations=relations,
                      suggestion=inputs.suggestion, **scope, **outline_context(inputs, identities)))
     try:
         contract = ItemUpdate if scope and not scope['update']['summary'] else Overview
@@ -315,6 +356,8 @@ def read_outline(llm, inputs):
         outline = {}
         if isinstance(overview, Overview):
             outline = dict(summary=overview.summary.strip(), **overview.resolve(events, relations, overview.summary))
+            if previous.get('needs_review'):
+                check_updated_reception(previous, events, outline['events'])
         if overview.items:
             outline['items'] = [dict(kind=item.kind, text=item.text.strip(), **item.resolve(events, relations, item.text))
                                 for item in overview.items]

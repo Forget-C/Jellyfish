@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.chapter_relations import RelationClaim
 from app.services.chapters.fact_references import Anchor, fact_source
-from app.services.chapters.independent_relations import mark_ownership_conflicts, read_relations
+from app.services.chapters.independent_relations import mark_ownership_conflicts, mistaken_ownership, read_relations, same_relation_evidence
 
 
 class Finding(BaseModel):
@@ -35,6 +35,56 @@ def same_ownership_scope(left, right):
             or (left['start'], left['end']) == (right['start'], right['end']))
 
 
+def _verified_view(related, claim, events):
+    """交接和另句误认可排除同一物主。仅分开已核实且明确指回该交接的认知。"""
+    views = [f for f in related if f.kind == '误认']
+    if len(views) != 1 or claim.period or claim.restriction:
+        return None
+    view, = views
+    if (view.claim.period or view.claim.restriction or view.claim.scope != claim.scope
+            or view.counter != [Anchor(start=claim.start, excerpt=claim.excerpt)]
+            or view.claim.target != claim.target):
+        return None
+    for event, mistaken, item in mistaken_ownership(e.model_dump() for e in events):
+        if mistaken != view.claim.source or item != claim.target:
+            continue
+        if (not event.get('restriction')
+                and not event['cognition'].get('when') and event['cognition']['scope'] == claim.scope
+                and event['start'] == view.claim.start and event['excerpt'] == view.claim.excerpt):
+            return view
+    return None
+
+
+def review_missing_transfer_participant(result, risk, reply):
+    """只在同一已核交接的独立物主与经手者不同，且仅收到另句误认时补查。"""
+    try:
+        review = Findings.model_validate_json(reply)
+        if len(review.findings) != 2 or len(result.stages[0].get('validated_transfers', [])) != 1:
+            return None
+        support, = [f for f in review.findings if f.kind == '客观归属' and f.owner_anchor and not f.counter]
+        claim = support.claim
+        if (claim.source == risk['source'] or claim.target != risk['target'] or claim.start != risk['start']
+                or claim.excerpt != risk['excerpt'] or claim.start not in result.stages[0]['validated_transfers']):
+            return None
+        view = _verified_view(review.findings, claim, result.events)
+        if not view or view.claim.source != risk['source']:
+            return None
+        return review
+    except ValueError:
+        return None
+
+
+def supplement_review(review, reply):
+    """补交只允许新增一条同物判读，不替换或删除首轮反证。"""
+    try:
+        extra, = Findings.model_validate_json(reply).findings
+        if extra.claim.target == review.findings[0].claim.target and extra not in review.findings:
+            review.findings.append(extra)
+    except ValueError:
+        pass
+    return review.model_dump_json(exclude_none=True)
+
+
 def restore_owner(batches, reply):
     """仅替换本批同一事件中被明确否定的单一候选。补交后重跑全部核验。"""
     result = batches.result
@@ -50,6 +100,9 @@ def restore_owner(batches, reply):
             if claim.period and claim.period.change in ('denied', 'ended'):
                 continue
             related = [f for f in findings if f.claim.target == claim.target]
+            if len(related) == 3 and (view := _verified_view(related, claim, result.events)):
+                if any(f.kind == '转交' and not f.counter and f.claim.source == view.claim.source for f in related):
+                    related.remove(view)
             if len(related) != 2:
                 continue
             rejection, = [f for f in related if f is not support]
@@ -73,8 +126,9 @@ def restore_owner(batches, reply):
             if anchor.start != ref.source_start or event['layer'] != '现实' or event['nature'] != '实际发生':
                 continue
             person = dict(anchor.model_dump(), identity_id=claim.source, role='仅关联')
-            events = [dict(e, participants=[*e['participants'], person]) if e is event else e
-                      for e in body['events']]
+            events = body['events']
+            if person not in event['participants']:
+                events = [dict(e, participants=[*e['participants'], person]) if e is event else e for e in events]
             relations = list(body['relations'])
             relations[index] = claim.model_dump(exclude_none=True)
             candidate = batches.verify_replacement(events, relations)
@@ -101,6 +155,38 @@ def _with_counters(row, detail, evidence):
     if detail['kind'] == '客观归属':
         return dict(kind='待辨', reason='同一归属仍有反证，需核对适用范围', counter=counters)
     return dict(detail, counter=counters)
+
+
+def resolve_verified_views(stage, events, relations, evidence):
+    """只收起反证明确指回唯一已采用归属的误认疑问，不改写认知、关系或人工决定。"""
+    for event, mistaken, item in mistaken_ownership(events):
+        view = event['cognition']
+        question = dict(start=view['start'], excerpt=view['excerpt'], need='核实真实归属')
+        if question not in stage['questions'] or view.get('when') or event.get('restriction'):
+            continue
+        owners = [row for row in relations if row['code'] == 'owns' and row['target'] == item]
+        if len(owners) != 1:
+            continue
+        owner, = owners
+        if (owner['source'] == mistaken or owner['scope'] != view['scope'] or any(owner.get(key) for key in
+                ('decision', 'period', 'restriction', 'qualifiers', 'pending_review', 'needs_review', 'review_reason'))):
+            continue
+        proof = {key: owner[key] for key in ('start', 'end', 'excerpt')}
+        related = [(claim, detail) for claim, detail in evidence if claim['target'] == item]
+        if len(related) == 3:
+            related = [(row, detail) for row, detail in related
+                       if not (detail['kind'] == '转交' and not detail['counter'] and row['source'] == mistaken
+                               and row['scope'] == owner['scope'] and row['start'] == owner['start']
+                               and row['end'] == owner['end'] and not row.get('period') and not row.get('restriction'))]
+        if len(related) != 2:
+            continue
+        if not any(detail['kind'] == '客观归属' and not detail['counter'] and same_relation_evidence(claim, owner)
+                   for claim, detail in related):
+            continue
+        if any(detail['kind'] == '误认' and detail['counter'] == [proof] and claim['source'] == mistaken
+               and claim['scope'] == view['scope'] and not claim.get('period') and not claim.get('restriction')
+               and claim['start'] == event['start'] and claim['end'] == event['end'] for claim, detail in related):
+            stage['questions'].remove(question)
 
 
 def review_candidates(inputs, result, reply):
@@ -141,6 +227,8 @@ def review_candidates(inputs, result, reply):
         else:
             stage['questions'].append(dict(start=row['start'], excerpt=row['excerpt'], need='核实真实归属'))
         reviews.append(dict(index=index, **detail, adopted=adopted))
+    resolve_verified_views(stage, (event.model_dump() for event in result.events),
+                           [*inputs.prior.get('relations', []), *result.relations], evidence)
     stage['ownership_reviews'] = reviews
     stage['semantic_checked'] = bool(reviews) and all(r['kind'] != '待辨' for r in reviews)
     stage['pending_review'] = [i for i, row in enumerate(result.relations) if row.get('pending_review')]

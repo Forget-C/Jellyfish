@@ -37,3 +37,32 @@ def test_only_identified_automatic_classifications_ignore_neighbor_changes():
     unmarked, manual, automatic = relocate(data, before, '张进门。他坐下。')['classifications']
     assert unmarked.get('needs_review') and manual.get('needs_review')
     assert not automatic.get('needs_review')
+
+
+@pytest.mark.parametrize('punctuation', ['', '。'])
+def test_remove_restatement_keeps_self_supported_name_but_not_external_evidence(punctuation):
+    line = '名单列明林渡任顾问'
+    before = line + '。\n旁白复述名单。'
+    quote = line + punctuation
+    person = dict(start=4, end=6, excerpt='林渡', targets=['p'])
+    local = dict(start=0, end=len(quote), excerpt=quote)
+    external = dict(start=len(line) + 2, end=len(before), excerpt='旁白复述名单。')
+    data = dict(identity_reading=dict(identities=[dict(id='p', name='林渡', start=4, end=6, excerpt='林渡')]),
+                references=[dict(person, evidence=[local]), dict(person, evidence=[external])])
+    kept, lost = relocate(data, before, line + '。')['references']
+    assert not kept.get('needs_review')
+    assert lost['needs_review']
+    assert relocate(data, before, '名单列明林渡不任顾问。')['references'][0]['needs_review']
+
+
+def test_explicit_name_still_checks_preceding_context_and_same_name_conflicts():
+    sentence = '林渡任顾问。'
+    before = '档案记载。' + sentence + '\n旁白复述。'
+    start = before.index('林渡')
+    identity = dict(id='p', name='林渡', start=start, end=start + 2, excerpt='林渡')
+    ref = dict(start=start, end=start + 2, excerpt='林渡', targets=['p'],
+               evidence=[dict(start=start, end=start + len(sentence), excerpt=sentence)])
+    data = dict(identity_reading=dict(identities=[identity]), references=[ref])
+    assert relocate(data, before, before.replace('档案记载', '以下是假设'))['references'][0]['needs_review']
+    data['identity_reading']['identities'].append(dict(identity, id='q'))
+    assert relocate(data, before, before.splitlines()[0])['references'][0]['needs_review']

@@ -5,7 +5,7 @@ from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, Fa
 from app.services.story_facts.coverage import Selection, check_coverage
 
 from .independent_relations import read_relations, same_relation_evidence
-from .ownership_evidence import Finding, same_ownership_scope
+from .ownership_evidence import Finding, resolve_verified_views, same_ownership_scope
 from .analysis_scope import covered, gaps
 from .fact_coverage import fact_stage, source_units
 from .fact_references import Anchor, fact_source, lost_participant, pending_judgment
@@ -70,7 +70,7 @@ def _deliveries(inputs, scope, progress):
 
 def _review_ownership(inputs, usable, waiting, findings, scope):
     """正向读证只提出交付要求，必须在本章实读到同一有效关系才能满足。"""
-    questions, limits = [], []
+    questions, limits, evidence = [], [], []
     # 同轮正反读证都对照原有章节，避免顺序改变漏交判断。
     originals = list(usable['relations'])
     for finding in findings:
@@ -80,6 +80,7 @@ def _review_ownership(inputs, usable, waiting, findings, scope):
         counter = [ref.locate(inputs.raw_text) for ref in finding.counter]
         if any(not covered(span, scope) or not fact_source(inputs, span) for span in counter):
             raise ValueError('归属反证不可用')
+        evidence.append((row, dict(kind=finding.kind, counter=counter)))
         if row.get('period', {}).get('change') in ('ended', 'denied'):
             continue
         matches = [saved for saved in originals if same_relation_evidence(row, saved)
@@ -103,7 +104,7 @@ def _review_ownership(inputs, usable, waiting, findings, scope):
             continue
         questions.append(dict(start=row['start'], excerpt=row['excerpt'], need=need, reason=finding.reason,
                               target=row['target'], specialist='剧情事实', restricted='拥有'))
-    return questions, limits
+    return questions, limits, evidence
 
 
 def review_coverage(inputs: AnalysisInput, readings: list[Reading], *,
@@ -132,9 +133,10 @@ def review_coverage(inputs: AnalysisInput, readings: list[Reading], *,
     events = [LocatedEvent.model_validate({k: v for k, v in row.items() if k != 'judgments'})
               for row in usable['events']]
     findings, empty = _findings(readings, units)
-    ownership_questions, limits = _review_ownership(inputs, usable, waiting, ownership or [], scope)
+    ownership_questions, limits, evidence = _review_ownership(inputs, usable, waiting, ownership or [], scope)
     findings.extend(limits)
     stage = fact_stage(inputs, units, events, usable['relations'], [], empty)
+    resolve_verified_views(stage, usable['events'], usable['relations'], evidence)
     questions = [dict(start=a, excerpt=text[a:b], need='核实原文分类')
                  for a, b in gaps(text, inputs.classifications, scope)]
     questions.extend(stage['questions'])

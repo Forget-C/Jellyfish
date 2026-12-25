@@ -54,6 +54,21 @@ def check_reference(chapter, anchor, need):
     return use, targets
 
 
+def receipt_start(chapter, recipient, outcome):
+    """结果分句重述接收人时，只沿用已核对为同一身份的该处指代。"""
+    text = chapter['raw_text']
+    start = recipient['end']
+    if text[start:start + 1] not in ('，', ',') or outcome['start'] != start + 1:
+        return start
+    name = recipient['excerpt']
+    if not outcome['excerpt'].startswith(name):
+        return start
+    anchor = dict(start=start + 1, end=start + 1 + len(name), excerpt=name)
+    if check_reference(chapter, anchor, '行动')[1] != {recipient['identity_id']}:
+        return None
+    return anchor['end']
+
+
 def wait_for(span, need, use):
     status = use.uncertainty or ('未处理' if use.status == '未处理' else '待核对')
     return dict(span, need=need, anchor=use.source, status=status, reason=use.reason)
