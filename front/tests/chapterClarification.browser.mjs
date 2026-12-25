@@ -3,13 +3,18 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
 import { singleEnv, raw, events, outline, identities, claim } from './chapter-single-fixture.mjs'
 
-const variants = ['相信了', '不相信', '旁人', '先保存']
+const variants = ['相信了', '不相信', '旁人', '先保存', '润色', '空结果', '漏判断']
 for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants) {
   assert.ok(variants.includes(variant))
   const offset = variants.indexOf(variant) * 100
   const other = variant === '旁人'
   const saved = variant === '先保存'
-  const verb = saved ? '相信了' : variant
+  const failure = ['空结果', '漏判断'].includes(variant)
+  const polish = failure || variant === '润色'
+  const clues = ['工程师为何在车间外？', '林渡为何递交眼镜？']
+  const wording = ['工程师为何留在外面？', '林渡为何递出这副眼镜？']
+  const polished = outline.summary.replace('随即', '随后')
+  const verb = polish ? '不相信' : saved ? '相信了' : variant
   const stance = verb === '相信了' ? '相信' : '不相信'
   const ending = other ? '只有工程师听清了林渡的澄清。' : '但阿旧在离开前听清了林渡的澄清，' + verb + '眼镜属于工程师。'
   const text = raw.slice(0, raw.indexOf(other ? '阿旧没有' : '随即')) + ending
@@ -25,7 +30,8 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants
     reception: { ...anchor('林渡的澄清'), channel: '直接', basis: anchor('听清') } })
   if (!other) rows.push({ ...turn(verb, 3, '认知者'),
     cognition: { ...anchor('眼镜属于工程师'), scope: '现实', stance, basis: anchor(verb) } })
-  const summary = outline.summary.slice(0, outline.summary.indexOf(other ? '阿旧没有' : '随即')) + ending
+  const conclusion = polish ? '但阿旧离开前虽听清了林渡的澄清，仍不相信眼镜属于工程师。' : ending
+  const summary = outline.summary.slice(0, outline.summary.indexOf(other ? '阿旧没有' : '随即')) + conclusion
   const views = [outline.views[0], { ...outline.views[1], event: other ? 5 : 4, wording: other ? '林渡澄清' : '林渡的澄清' },
     { event: other ? 6 : 5, field: 'reception', value: '直接', when: '待定', wording: '听清' }]
   if (!other) views.push({ event: 6, field: 'cognition', value: stance, when: '待定', wording: verb })
@@ -37,9 +43,11 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants
     CLASSIFICATIONS: { classifications: text.match(/[^。]+。/g).map(excerpt => ({ excerpt, category: '剧情正文' })) },
     REFERENCES: references, FACTS: { events: rows, relations: [claim] }, OUTLINE: { ...outline, summary, views, items: saved ? outline.items : [] },
   }
+  if (failure) edited.OUTLINE = variant === '空结果' ? {} : { summary: '工程师在车间外。', events: [1] }
+  const initial = polish ? { ...outline, items: clues.map((text, i) => ({ kind: '未决线索', text, events: [i + 1] })) } : outline
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-clarification-', port: 35713 + offset, apiPort: 38713 + offset,
-    env: { ...singleEnv, CANVAS_BROWSER_REVISION: JSON.stringify({ text, edited }) },
+    env: { ...singleEnv, CANVAS_BROWSER_OUTLINE: JSON.stringify(initial), CANVAS_BROWSER_REVISION: JSON.stringify({ text, edited }) },
   })
   try {
     const page = await device()
@@ -47,20 +55,29 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants
     const { send } = storyboardRequests(page, controls)
     const url = origin + '/projects/canvas-project?tab=chapters'
     const button = name => page.getByRole('button', { name, exact: true })
-    const analyze = async name => {
+    let firstOutline
+    const analyze = async (name, cancel = false) => {
       if (!await button(name).isVisible()) await button('分析设置').click()
       const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
       await button(name).click()
       const response = await receipt
       assert.ok(response.ok(), await response.text())
       const task = (await response.json()).data.task_id
+      if (cancel) await button('取消分析').click()
       await button('取消分析').waitFor({ state: 'hidden' })
       const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
       console.log(name, task, result.status, result.result?.outline?.items?.map(i => [i.text, i.needs_review]))
+      if (cancel || (failure && name === '生成大纲' && firstOutline)) {
+        assert.equal(result.status, cancel ? 'cancelled' : 'failed', JSON.stringify(result))
+        if (!cancel && variant === '漏判断') assert.ok(result.error.includes(ending), result.error)
+        return
+      }
+      if (name === '生成大纲') firstOutline = result.result.outline
       if (result.status !== 'succeeded') console.log((await send(controls)).analysis_calls.at(-1))
       assert.equal(result.status, 'succeeded', JSON.stringify(result))
       return result.result
     }
+    let facts
     const run = async (update = false) => {
       for (const name of ['仅内容分类', /^(仅|更新|重新分析)全文身份$/, '逐处指代', '分析剧情事实', '生成大纲']) {
         if (update && name === '分析剧情事实') {
@@ -71,21 +88,37 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants
           if (!await button(name).isVisible()) await button('分析设置').click()
           await page.getByLabel('剧情事实目标').selectOption('update')
         }
-        await analyze(name)
+        if (polish && firstOutline && name === '生成大纲') {
+          await send(controls, { pause_worker: true })
+          await analyze(name, true)
+          await send(controls, { pause_worker: false })
+          assert.deepEqual(await send(path), original)
+        }
+        const result = await analyze(name)
+        if (name === '分析剧情事实') facts = result
       }
     }
     await enterUnderstanding({ page, url, index: 1, title: '车间', raw })
     await run()
     await button('编辑大纲').click()
     const kept = '林渡递出眼镜，阿旧接稳了。'
-    await page.getByLabel('关键行动 1').fill(kept)
+    if (polish) {
+      await page.getByRole('textbox', { name: '大纲概述', exact: true }).fill(polished)
+      for (const [i, line] of wording.entries()) await page.getByLabel('未决线索 ' + (i + 1)).fill(line)
+    } else await page.getByLabel('关键行动 1').fill(kept)
     await button('预览大纲').click()
     const id = await createChapter(page, false)
     const path = studio + '/chapters/' + id
     const original = await send(path)
-    assert.equal(original.understanding.outline.items[0].text, kept)
+    if (polish) {
+      assert.equal(firstOutline.summary, outline.summary)
+      assert.deepEqual(firstOutline.items.map(i => i.text), clues)
+      assert.deepEqual(original.understanding.events, facts.events)
+      assert.deepEqual(original.understanding.relations, facts.relations)
+      assert.deepEqual(original.understanding.outline.items.map(i => i.text), wording)
+    } else assert.equal(original.understanding.outline.items[0].text, kept)
     assert.equal(original.raw_text, raw)
-    assert.equal(original.summary, outline.summary)
+    assert.equal(original.summary, polish ? polished : outline.summary)
     assert.ok(original.understanding.events.every(e => !e.reception))
     await page.goto(url)
     await button(/车间 · 编辑章节/).click()
@@ -108,15 +141,56 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants
     assert.equal(prompt.update.summary, true)
     assert.deepEqual(prompt.update.items, saved ? [{ position: 1, kind: '关键行动' }] : [])
     if (saved) assert.equal(calls[9].fact_target.mode, 'update')
+    if (polish) {
+      assert.deepEqual(await send(path), original)
+      assert.deepEqual(prompt.events, facts.events)
+      assert.deepEqual(prompt.relations, facts.relations)
+      for (const line of [polished, ...wording]) assert.ok(!JSON.stringify(prompt).includes(line))
+      if (failure) {
+        assert.equal(await page.getByText(polished, { exact: true }).count(), 0)
+        await button('保存').click()
+        await page.getByText('章节已保存').waitFor()
+        const fresh = await device()
+        await fresh.goto(url)
+        const changed = await storyboardRequests(fresh, controls).send(path)
+        assert.equal(changed.raw_text, text)
+        assert.equal(changed.summary, '')
+        const u = changed.understanding
+        assert.ok(u.outline.needs_review)
+        assert.equal(u.outline.summary, polished)
+        assert.deepEqual(u.outline.items.map(i => i.text), wording)
+        assert.deepEqual(u.events, facts.events)
+        assert.deepEqual(u.relations, facts.relations)
+        console.log(variant, id)
+        continue
+      }
+    }
+    const local = polished.replace('随后', '接着')
+    if (polish) {
+      await button('编辑大纲').click()
+      await page.getByRole('textbox', { name: '大纲概述', exact: true }).fill(local)
+      await button('预览大纲').click()
+    }
     await button('核对大纲更新').click()
     const review = page.getByRole('region', { name: '核对大纲更新' })
+    if (polish) {
+      for (const [name, value] of [['保留当前', local], ['自定义', summary.replace('但阿旧', '但他')]]) {
+        await review.getByRole('button', { name, exact: true }).click()
+        if (name === '自定义') await review.getByLabel('自定义大纲概述').fill(value)
+        await button('预览完整大纲').click()
+        const preview = await page.getByRole('region', { name: '完整大纲' }).innerText()
+        for (const line of [value, ...wording]) assert.ok(preview.includes(line), preview)
+        await button('关闭预览').click()
+        assert.deepEqual(await send(path), original)
+      }
+    }
     if (saved) {
       await review.getByRole('button', { name: '自定义', exact: true }).click()
       await review.getByLabel('自定义关键行动 1').fill(original.understanding.outline.items[0].text)
     } else await review.getByRole('button', { name: '采用建议', exact: true }).click()
     await button('预览完整大纲').click()
     const preview = await page.getByRole('region', { name: '完整大纲' }).innerText()
-    for (const line of [summary, kept]) assert.ok(preview.includes(line))
+    for (const line of [summary, ...(polish ? wording : [kept])]) assert.ok(preview.includes(line))
     await button('应用到编辑稿').press('Enter')
     await button('保存').click()
     await page.getByText('章节已保存').waitFor()
@@ -125,12 +199,19 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants
     await fresh.getByRole('button', { name: /车间 · 编辑章节/ }).click()
     await fresh.getByRole('button', { name: '故事理解', exact: true }).click()
     await fresh.getByText(summary, { exact: true }).first().waitFor()
+    if (polish) {
+      const section = fresh.getByText(summary, { exact: true }).first().locator('..')
+      await section.getByRole('button', { name: '不相信', exact: true }).click()
+      const input = fresh.getByRole('textbox', { name: '章节原文', exact: true })
+      assert.equal(await input.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), ending)
+    }
     const read = storyboardRequests(fresh, controls).send
     const current = await read(path)
     const u = current.understanding
     assert.equal(current.summary, summary)
     assert.equal(current.raw_text, text)
-    assert.equal(u.outline.items[0].text, kept)
+    if (polish) assert.deepEqual(u.outline.items.map(i => i.text), wording)
+    else assert.equal(u.outline.items[0].text, kept)
     const active = u.outline.events
     assert.deepEqual(active.slice(0, 3), original.understanding.events.slice(0, 3))
     assert.deepEqual(u.relations, original.understanding.relations)
