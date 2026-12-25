@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const revision = process.argv.includes('--revision')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-groups-', port: 35823, apiPort: 38823,
+  env: { STORY_ACCESS_TEST: '1' },
+  prefix: 'chapter-groups-', port: revision ? 35831 : 35823, apiPort: revision ? 38831 : 38823,
 })
 try {
   const page = await device()
@@ -44,7 +47,7 @@ try {
     const changes = { edits: {}, project_matches: { [local.key]: engineer.id } }
     const { confirmation } = await preview(changes)
     await send(path, { role_changes: { ...changes, confirmation } }, 'PATCH')
-    rows.push({ name, title, path })
+    rows.push({ name, title, path, raw_text })
   }
   const evidence = studio + story + '/story-evidence/identity/' + engineer.id
   const inbox = chapters + '/project-suggestions?project_id=' + project_id
@@ -96,9 +99,72 @@ try {
     await page.getByText('身份事实依据', { exact: true }).click()
     await page.getByLabel('核对事实').selectOption(fact.id)
     await page.locator('.story-evidence summary.story-source').first().click()
+    if (revision) continue
     await button('撤回此项出处').click()
     await page.getByText(/已更新出处/).waitFor()
     assert.equal((await send(evidence)).items.find(row => row.id === fact.id).pending, !!index)
+  }
+  if (revision) {
+    const { path, raw_text } = rows[0]
+    await page.goto(origin + story + '?tab=chapters')
+    await button(/早班 · 编辑章节/).click()
+    await page.getByRole('textbox', { name: '章节原文', exact: true }).fill('未保存的彻底改写。')
+    assert.equal((await send(path)).raw_text, raw_text)
+    const original = (await send(evidence)).items.find(row => row.value === '小林')
+    assert.equal(original.pending, false)
+    assert.equal(original.withdrawn.length, 0)
+    const shifted = '旁白。\n' + raw_text
+    await send(path, { raw_text: shifted }, 'PATCH')
+    const report = await send(evidence)
+    for (const alias of ['老林', '小林']) {
+      const fact = report.items.find(row => row.value === alias)
+      assert.equal(fact.pending, false)
+      assert.equal(report.citations[fact.groups[0].sources[0].request_id].start, shifted.indexOf(alias))
+    }
+    await page.goto(origin + story + '?tab=story')
+    await button(/林先生.*车间工程师/).click()
+    await page.getByText('身份事实依据', { exact: true }).click()
+    await page.getByLabel('核对事实').selectOption(original.id)
+    await page.locator('.story-evidence summary.story-source').first().click()
+    await page.getByText('#' + (shifted.indexOf('小林') + 1) + '「早班经理叫他小林。」').waitFor()
+    const readFact = async alias => (await send(evidence)).items.find(row => row.value === alias)
+    const duplicate = shifted + '早班工友叫他老林。'
+    await send(path, { raw_text: duplicate }, 'PATCH')
+    const independent = await readFact('老林')
+    assert.equal(independent.withdrawn.length, 1)
+    assert.equal(independent.pending, false)
+    assert.equal((await send(evidence)).citations[independent.withdrawn[0].request_id], undefined)
+    assert.equal((await readFact('小林')).withdrawn.length, 0)
+    const changed = duplicate.replace('经理叫他', '经理不叫他')
+    const access = async denied => assert.ok((await page.request.post(controls, {
+      data: { denied_story_project: denied ? project_id : null },
+    })).ok())
+    await access(true)
+    const refused = await page.request.patch(path, { data: { raw_text: changed, expected_basis_version: (await send(path)).basis_version } })
+    assert.equal(refused.status(), 409)
+    await access(false)
+    assert.equal((await send(path)).raw_text, duplicate)
+    assert.equal((await readFact('小林')).pending, false)
+    await send(path, { raw_text: changed }, 'PATCH')
+    assert.equal((await readFact('小林')).pending, true)
+    const second = rows[1]
+    const excerpt = '晚班经理叫他小林。'
+    await send(second.path, { source_explanations: [{
+      id: 'correction', excerpt, text: '这里的小林指路人', policy_version: 2,
+      source_version: createHash('sha256').update(second.raw_text).digest('hex'),
+    }] }, 'PATCH')
+    assert.equal((await readFact('小林')).withdrawn.length, 2)
+    assert.equal((await readFact('老林')).pending, false)
+    const { source_identities } = await send(second.path)
+    const [moved] = source_identities[0].aliases.splice(0, 1)
+    source_identities[1].aliases = [moved]
+    await send(second.path, { source_identities }, 'PATCH')
+    assert.equal((await readFact('老林')).pending, true)
+    const stale = await page.request.post(evidence + '/source', { data: {
+      request_id: crypto.randomUUID(), fact_id: independent.id,
+      source: independent.withdrawn[0], withdrawn: false, expected_count: 2,
+    } })
+    assert.equal(stale.status(), 409)
   }
   assert.deepEqual(analysis, [])
 } finally { await cleanup() }
