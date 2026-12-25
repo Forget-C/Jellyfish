@@ -45,7 +45,7 @@ function profileSnapshot(images: Picture[]) {
   }] : []).sort((a, b) => a.id - b.id)
 }
 type GenerationState = { taskId?: string; status: string; error?: string; slotId?: number; candidate?: boolean; originalFile?: string }
-export type Resource = AssetFacts & { default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
+export type Resource = AssetFacts & { tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
 type Props = {
   drawer?: boolean; inline?: boolean; fullDetails?: boolean; renderToolbar?: (children: ReactNode) => ReactNode
   open: boolean; kind: ResourceKind; projectId?: string; assetId?: string; initialPage?: 'editor' | 'publish'
@@ -81,6 +81,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [facts, setFacts] = useState<AssetFacts>({})
+  const [tags, setTags] = useState<string[]>([])
   const [visualStyle, setVisualStyle] = useState<'现实' | '动漫' | null>('现实')
   const [style, setStyle] = useState<string | null>('真人都市')
   const nameInput = useRef<InputRef>(null)
@@ -170,7 +171,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   // 当前 rc-drawer 版本不透传 aria-label，给实际 dialog 补齐可访问名称。
   useEffect(() => { document.getElementById(drawerId)?.setAttribute('aria-label', title) }, [drawerId, title])
   const payload = useMemo(() => imageBased ? { name: name.trim() } : ({ name: name.trim(), ...(kind === 'character' ? { description } : { ...facts, supplementary_info: description }),
-    visual_style: visualStyle, style, references }), [name, description, facts, visualStyle, style, kind, references, imageBased])
+    ...(kind === 'actor' ? { tags } : {}), visual_style: visualStyle, style, references }), [tags, name, description, facts, visualStyle, style, kind, references, imageBased])
   useEffect(() => {
     if (!open || page !== 'generation' || !showPreview) return
     let active = true
@@ -238,7 +239,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     setResource(undefined); savedResource.current = undefined; setImages([]); setCandidates([]); setEditingImage(undefined); setTasks({}); setGeneration({}); setEditingGeneration({}); setEditingAngles(['FRONT']); setShowPreview(false); setSelectedAngles(['FRONT']); setPage(initialPage); setError(''); setCloseRequested(false)
     const initialVisual = seed?.visual_style ?? defaultVisualStyle as '现实' | '动漫'
     const initial = { name: seed?.name ?? '', description: seed?.description ?? '', visualStyle: initialVisual as '现实' | '动漫' | null,
-      style: (seed?.style ?? getDefaultStyle(initialVisual)) as string | null, facts: {} as AssetFacts, references: [] as AssetPromptReference[] }
+      style: (seed?.style ?? getDefaultStyle(initialVisual)) as string | null, facts: {} as AssetFacts, tags: [] as string[], references: [] as AssetPromptReference[] }
     const load = async () => {
       if (projectId) {
         try {
@@ -258,17 +259,19 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         }
         setResource(value); savedResource.current = value
         initial.references = value.references ?? []
+        initial.tags = value.tags ?? []
         initial.name = value.name; initial.description = String(kind === 'character' ? value.description ?? '' : value.supplementary_info ?? '')
         if (value.details_editable || !value.origin || value.origin === 'created') { initial.visualStyle = value.visual_style; initial.style = value.style }
         initial.facts = kind === 'character' ? {} : pickAssetFacts(kind, value)
       }
       if (!active) return
+      setTags(initial.tags)
       setReferences(initial.references)
       setPublishName(initial.name)
       setName(initial.name); setDescription(initial.description); setFacts(initial.facts)
       setVisualStyle(initial.visualStyle); setStyle(initial.style)
       setBaseline(JSON.stringify(assetId && !savedResource.current?.details_editable && (savedResource.current?.source_character_id || savedResource.current?.origin && savedResource.current.origin !== 'created') ? { name: initial.name.trim() } : { name: initial.name.trim(), ...(kind === 'character' ? { description: initial.description }
-        : { ...initial.facts, supplementary_info: initial.description }), visual_style: initial.visualStyle, style: initial.style, references: initial.references }))
+        : { ...initial.facts, supplementary_info: initial.description }), ...(kind === 'actor' ? { tags: initial.tags } : {}), visual_style: initial.visualStyle, style: initial.style, references: initial.references }))
     }
     void load().catch(() => { if (active) { setLoadFailed(true); setError(uiText("读取对象失败，输入已保留，请重试")) } })
       .finally(() => { if (active) { setBusy(false); lock.current = false } })
@@ -338,6 +341,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       if (imageBased) { setName(saved.name); return }
       setName(saved.name); setDescription(kind === 'character' ? saved.description : saved.supplementary_info)
       setFacts(kind === 'character' ? {} : pickAssetFacts(kind, saved)); setReferences(saved.references ?? [])
+      setTags(saved.tags ?? [])
       setVisualStyle(saved.visual_style); setStyle(saved.style)
     },
   })
@@ -564,6 +568,11 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     if (busy || generating || analysisBusy || dirty) setCloseRequested(true)
     else closeEditor()
   }
+  const actorTags = kind === 'actor' && <label>{uiText("标签")}
+    <Select mode="tags" aria-label={uiText("标签")} placeholder={uiText("输入后按回车添加")}
+      disabled={detailsLocked || imageBased || busy || generating || analysisBusy || loadFailed}
+      value={tags} onChange={values => setTags([...new Set(values.map(value => value.trim()).filter(Boolean))])} />
+  </label>
   const settings = <div className="resource-editor-fields">
     <label>{uiText("名称")}<Input ref={nameInput} disabled={busy || generating || analysisBusy || loadFailed} aria-label={uiText("名称")} value={name} onChange={event => setName(event.target.value)} /></label>
     {kind !== 'character' && <AssetFactsFields section={!assetId ? 'overview' : 'all'} type={kind} disabled={imageBased || busy || generating || analysisBusy || loadFailed} value={facts} onChange={setFacts} supplementaryInfo={description} />}
@@ -572,6 +581,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     {resource && !imageBased && kind !== 'character' && <ResourceAnalysis key={`${kind}:${resource.id}`} kind={kind} id={resource.id} name={name} facts={facts} supplement={description} disabled={busy || generating}
       onApply={(nextFacts, nextDescription) => { setFacts(nextFacts); setDescription(nextDescription) }} onState={onAnalysisState} />}
     {!assetId && kind !== 'character' && <Collapse ghost items={[{ key: 'details', label: uiText("详细设定 · {{length}} 项已填写", { length: ASSET_FIELDS[kind].filter(field => !OVERVIEW_FIELDS[kind].includes(field.key) && facts[field.key]?.trim()).length }), children: <AssetFactsFields section="details" type={kind} disabled={imageBased || busy || generating || analysisBusy || loadFailed} value={facts} onChange={setFacts} supplementaryInfo={description} /> }]} />}
+    {actorTags}
     {assetId && <ProjectVisualStyleAndStyleFields disabled={imageBased || busy || generating || analysisBusy || loadFailed} visual_style={visualStyle} style={style} options={options}
       onChange={next => { setVisualStyle(next.visual_style); setStyle(next.style) }} />}
   </div>
@@ -797,7 +807,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       }} />}
     {detailStyles}
   </>} /> : <AssetFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} type={kind} name={name} onName={setName} facts={facts} onFacts={setFacts} description={description} onDescription={setDescription}
-    disabled={detailsLocked || busy || generating || analysisBusy || loadFailed} onAnalysis={resource && !detailsLocked ? () => { if (kind !== 'actor' || analysisCompleted || analysisError) setAnalysisOpen(true); else setAnalysisRequest(value => value + 1) } : undefined} analysisBusy={analysisBusy} analysisCancelling={analysisCancelling} analysisCompleted={analysisCompleted} analysisError={analysisError} onCancelAnalysis={() => void analysisCancel.current()}  styles={detailStyles} />)
+    disabled={detailsLocked || busy || generating || analysisBusy || loadFailed} onAnalysis={resource && !detailsLocked ? () => { if (kind !== 'actor' || analysisCompleted || analysisError) setAnalysisOpen(true); else setAnalysisRequest(value => value + 1) } : undefined} analysisBusy={analysisBusy} analysisCancelling={analysisCancelling} analysisCompleted={analysisCompleted} analysisError={analysisError} onCancelAnalysis={() => void analysisCancel.current()}  styles={<>{actorTags}{detailStyles}</>} />)
   const selectionDisabled = dirty || busy || generating || analysisBusy || loadFailed
   const detailPictures = <AssetPictures onProfile={() => resource && setProfile({ id: resource.id })} onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={selectionDisabled}
     emptyMessage={kind !== 'character' ? undefined : !resource || imageError || loadFailed ? '' : generating || activeTasks.length ? uiText("档案照生成中，请等待") : uiText("暂无档案照，请补充图片")}
