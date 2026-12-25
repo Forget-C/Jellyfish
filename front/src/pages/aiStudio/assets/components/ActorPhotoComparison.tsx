@@ -22,7 +22,7 @@ function usePhotos(id: string) {
     let active = true
     const urls: string[] = []
     async function load() {
-      const rows = await readResourceImages('actor', id)
+      const rows = await readResourceImages('actor', id, 'created_at')
       const result: Photo[] = []
       for (const row of rows) {
         if (!active) return
@@ -88,6 +88,11 @@ export function ActorPhotoComparison({ selection, retry, onSelection, beforeId, 
     setInvalid(rejected)
     onSelection({ selected, display, retained: profileSnapshot(before ?? []) })
   }, [retry, before, after, onSelection, t])
+  // 复制按来源的创建时间、成员编号执行。筛选与点击顺序均不改变补缺顺序。
+  function include(row: Photo) {
+    const chosen = [...selection.selected, ...profileSnapshot([row])]
+    return (after ?? []).flatMap(photo => chosen.filter(item => item.id === photo.id))
+  }
   const choices = new Set([...(before ?? []), ...(after ?? [])].map(row => row.view_angle ?? 'UNKNOWN'))
   function displayOption(row: Photo, position: ActorDisplayChoice['position'], appended: boolean) {
     const primary = position === 'primary'
@@ -103,7 +108,7 @@ export function ActorPhotoComparison({ selection, retry, onSelection, beforeId, 
         const add = appended && event.target.checked && !selection.selected.some(item => item.id === id)
         onSelection({ ...selection, display, ...(add && {
           retained: profileSnapshot(before ?? []),
-          selected: [...selection.selected, ...profileSnapshot([row])],
+          selected: include(row),
         }) })
       }}>{primary ? t('设为主图') : t('设为视角默认')} #{id}</Checkbox>
   }
@@ -127,7 +132,7 @@ export function ActorPhotoComparison({ selection, retry, onSelection, beforeId, 
                 ...selection,
                 display: selection.display.filter(item => !item.appended || item.id !== row.id),
                 retained: profileSnapshot(before ?? []),
-                selected: event.target.checked ? [...selection.selected, ...profileSnapshot([row])]
+                selected: event.target.checked ? include(row)
                   : selection.selected.filter(item => item.id !== row.id),
               })}>{t('追加档案照')} #{row.id}</Checkbox>}
             <div>#{row.id} · {t(photoAngles[view] ?? view)} {row.is_primary && t('主图')} {row.is_view_default && t('视角默认')}</div>

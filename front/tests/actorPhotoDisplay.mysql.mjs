@@ -125,6 +125,25 @@ try {
   await reject([change], 409)
   await send(api + '/test/runtime-controls', { unavailable_media_key: null })
   assert.deepEqual(await snapshot(), saved)
+  // 丢回执后的原样重放不会再次执行。另一位编辑已经把主图改回，不能再报当前已更新。
+  await open()
+  await region.getByRole('checkbox', { name: '设为主图 #' + front.id, exact: true }).check()
+  await button('预览更新').click()
+  await page.route('**/update-library-copy', async route => {
+    const accepted = await route.fetch()
+    assert.ok(accepted.ok(), await accepted.text())
+    await route.abort('connectionreset')
+  }, { times: 1 })
+  await button('确认更新').click()
+  await button('重试更新').waitFor()
+  await send(images(local) + '/' + other.id, {
+    is_primary: true, expected_choice: { file_id: other.file_id, view_angle: 'FRONT', primary: front.id },
+  }, 'PATCH')
+  const reread = page.waitForResponse(response => response.url().includes('/' + local.id + '/images?'))
+  await button('重试更新').click()
+  await page.getByText('更新已提交，请重新核对当前资料').waitFor({ timeout: 5000 })
+  assert.ok((await reread).ok())
+  assert.deepEqual(await snapshot(), saved)
   assert.deepEqual(await send(tasks), before)
 } finally {
   await cleanup()

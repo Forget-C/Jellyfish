@@ -87,6 +87,12 @@ try {
   await choice(primary).check()
   await choice(angle).check()
   await button('预览更新').click()
+  await page.route('**/update-library-copy', route => route.fulfill({ status: 503, json: { detail: '图片复制中断' } }), { times: 1 })
+  await button('确认更新').click()
+  await button('取消预览').click({ timeout: 4000 })
+  assert.ok(await choice(primary).isChecked())
+  assert.equal(await page.getByLabel('手改补充信息').inputValue(), '惯用左手')
+  await button('预览更新').click()
   let data, receipt
   await page.route('**/update-library-copy', async route => {
     const result = await route.fetch()
@@ -102,6 +108,7 @@ try {
   const response = page.waitForResponse(r => r.url().endsWith('/update-library-copy'))
   await retry.click()
   const retried = await response
+  await page.getByText('更新已提交，请重新核对当前资料').waitFor({ timeout: 4000 })
   assert.deepEqual(retried.request().postDataJSON(), data)
   assert.deepEqual(await retried.json(), receipt)
   assert.deepEqual(await state(), committed)

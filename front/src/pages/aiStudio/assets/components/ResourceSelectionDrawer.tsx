@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { Alert, Empty, Image, Input, Pagination, Segmented, Skeleton, Tag, Button } from 'antd'
 import { CheckCircleFilled } from '@ant-design/icons'
 import { type AssetFacts } from './AssetFactsFields'
-import { StudioEntitiesService, type ActorCopyFields, type ReviewedProfileImage } from '../../../../services/generated'
+import { ApiError, StudioEntitiesService, type ActorCopyFields, type ReviewedProfileImage } from '../../../../services/generated'
 import { buildFileDownloadUrl, resolveAssetUrl } from '../utils'
 import { readResourceImages, type ResourcePicture } from '../resourceImages'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -21,7 +21,7 @@ const viewLabels: Record<string, string> = { FRONT: '正面', LEFT: '侧面', TO
 
 export type ResourceChoice = LibraryAsset & AssetFacts & { source: 'project' | 'library' }
 /** created locks the chosen source after a partial commit so retry cannot create another copy. */
-export type ResourceSelectionResult = { complete: boolean; created?: boolean; error?: string }
+export type ResourceSelectionResult = { complete: boolean; created?: boolean; error?: string; cause?: unknown }
 export type CastingTarget = { character: string; current: string }
 type Props = {
   projectName?: string
@@ -30,7 +30,7 @@ type Props = {
   introduction?: ReactNode
   mode: 'import' | 'select' | 'same-name'; projectId: string; kind: ResourceKind; objectName?: string
   assetId?: string | null; disabled?: boolean; onClose: () => void
-  onConfirm: (choice: ResourceChoice, name: string, requestId: string, actorFields?: ActorCopyFields, photos?: ReviewedProfileImage[], reimport?: boolean) => Promise<ResourceSelectionResult>
+  onConfirm: (choice: ResourceChoice, name: string, requestId: string, review?: { actorFields: ActorCopyFields; photos?: ReviewedProfileImage[]; reimport?: boolean }) => Promise<ResourceSelectionResult>
 }
 
 /** One drawer session owns querying and selection; callers own resource creation and scene binding. */
@@ -50,6 +50,7 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
   const [selected, setSelected] = useState<ResourceChoice>()
   const [previewOpen, setPreviewOpen] = useState(false)
   const [pictures, setPictures] = useState<ResourcePicture[]>([])
+  const [queryFailed, setQueryFailed] = useState(false)
   const [loading, setLoading] = useState(true), [picturesLoading, setPicturesLoading] = useState(false)
   const [error, setError] = useState(''), [pictureError, setPictureError] = useState('')
   const [retry, setRetry] = useState(0), [pictureRetry, setPictureRetry] = useState(0), [pending, setPending] = useState(false)
@@ -64,10 +65,13 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
         projectId: currentSource === 'project' ? projectId : undefined,
         q: query, exactName: sameName ? objectName : undefined, page, pageSize: 12 })
       return { items: ((response.data?.items ?? []) as ResourceChoice[]).map(row => ({ ...row, source: currentSource })), total: response.data?.pagination.total ?? 0 }
-    })).then(results => { if (current) { setRows(results.flatMap(value => value.items)); setTotal(sameName ? Math.max(...results.map(value => value.total)) : results[0].total) } })
+    })).then(results => { if (current) { setQueryFailed(false); setRows(results.flatMap(value => value.items)); setTotal(sameName ? Math.max(...results.map(value => value.total)) : results[0].total) } })
       .catch(cause => {
         if (!current) return
-        if (actorImport && !created) { setRows([]); setSelected(undefined) }
+        setQueryFailed(true)
+        if (actorImport && !created && cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
+          setRows([]); setSelected(undefined)
+        }
         setError(apiErrorMessage(cause))
       })
       .finally(() => { if (current) setLoading(false) })
@@ -109,23 +113,24 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
   const checkCopies = actorImport && (!copies || (!!copies.length && !repeat))
   const reviewActor = actorImport && selected && !picturesLoading && !pictureError
   const review = useActorCopyReview(reviewActor && (selected.origin === 'created' || selected.details_editable) ? selected : undefined, reviewActor ? pictures : [])
-  const blocked = checkCopies || disabled || !selected || loading || selected.source === 'library' && !created && (!copyName.trim() || picturesLoading || !!pictureError || (actorImport ? !review.valid || (!projectName && !casting) : !pictures.length))
+  const blocked = actorImport && queryFailed || checkCopies || disabled || !selected || loading || selected.source === 'library' && !created && (!copyName.trim() || picturesLoading || !!pictureError || (actorImport ? !review.valid || (!projectName && !casting) : !pictures.length))
   const content = useRef<HTMLDivElement>(null)
   const submit = async () => {
     if (lock.current || blocked || !selected) return false
     lock.current = true; setPending(true); setError('')
     try {
       const result = await onConfirm(selected, copyName.trim(), requestId.current,
-        reviewActor ? review.selected : undefined, reviewActor && review.photos.length ? review.photos : undefined, actorImport && repeat || undefined)
+        reviewActor ? { actorFields: review.selected, photos: review.photos.length ? review.photos : undefined,
+          reimport: repeat || undefined } : undefined)
       if (result.created) setCreated(true)
       if (result.complete) { accepted.current = true; return true }
       content.current?.scrollTo({ top: 0 })
-      if (reviewActor && !result.created && result.error) await review.refresh(selected.id, result.error)
+      if (reviewActor && !result.created && result.error) await review.refresh(selected.id, result.cause)
       setError(result.error || uiText("操作未完成，请重试。"))
       return false
     } catch (cause) {
       const reason = apiErrorMessage(cause)
-      if (reviewActor) await review.refresh(selected.id, reason).catch(() => undefined)
+      if (reviewActor) await review.refresh(selected.id, cause).catch(() => undefined)
       setError(reason)
       return false
     } finally { lock.current = false; setPending(false) }

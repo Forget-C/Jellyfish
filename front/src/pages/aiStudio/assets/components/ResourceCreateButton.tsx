@@ -136,7 +136,7 @@ export function ResourceImageSourceDrawer({ kind, projectId, onClose, onCreated,
 export function LibraryImportDrawer({ kind, projectId, projectName, onClose, onCreated, casting, forRole }: { forRole?: boolean; casting?: CastingTarget; projectName?: string; kind: ResourceKind; projectId: string; onClose: () => void; onCreated: (id: string) => void | Promise<unknown> }) {
   const t = useUiText()
   const importedId = useRef<string>()
-  return <ResourceSelectionDrawer projectName={projectName} mode={forRole ? 'select' : 'import'} castStep={forRole ? 'actor' : undefined} casting={casting} kind={kind} projectId={projectId} onClose={onClose} onConfirm={async (choice, name, requestId, actorFields, photos, reimport) => {
+  return <ResourceSelectionDrawer projectName={projectName} mode={forRole ? 'select' : 'import'} castStep={forRole ? 'actor' : undefined} casting={casting} kind={kind} projectId={projectId} onClose={onClose} onConfirm={async (choice, name, requestId, review) => {
     try {
       if (choice.source === 'project') {
         await onCreated(choice.id)
@@ -144,7 +144,7 @@ export function LibraryImportDrawer({ kind, projectId, projectName, onClose, onC
       }
       if (!importedId.current) {
         await StudioEntitiesService.createImageSourceEntityApiV1StudioEntitiesEntityTypeImageSourcePost({ entityType: kind,
-          requestBody: { id: requestId, name, project_id: projectId, source_id: choice.id, reimport_actor: reimport, expected_actor_fields: actorFields, expected_profile_images: photos } })
+          requestBody: { id: requestId, name, project_id: projectId, source_id: choice.id, reimport_actor: review?.reimport, expected_actor_fields: review?.actorFields, expected_profile_images: review?.photos } })
         importedId.current = requestId
       }
       await onCreated(importedId.current)
@@ -154,7 +154,7 @@ export function LibraryImportDrawer({ kind, projectId, projectName, onClose, onC
       const prefix = !created ? '' : casting
         ? t('已导入项目演员「{{name}}」，指定尚未确认。', { name })
         : t('资源已创建，列表刷新失败；重试不会重复创建。')
-      return { complete: false, created, error: prefix + t(apiErrorMessage(cause)) }
+      return { complete: false, created, cause, error: prefix + t(apiErrorMessage(cause)) }
     }
   }} />
 }

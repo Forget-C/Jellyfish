@@ -96,6 +96,7 @@ try {
       assert.ok(!await photoChoice.isChecked())
       await dialog.getByText(t('将复制 {{count}} 张档案照').replace('{{count}}', 1), { exact: false }).waitFor()
       await act(dialog.getByRole('button', { name: t('返回') }))
+      await act(role('button', t('放弃修改并离开')))
       await dialog.waitFor({ state: 'hidden' })
       await view.goto(origin + '/projects/' + project_id + '?tab=actors')
       await act(role('button', local.name))

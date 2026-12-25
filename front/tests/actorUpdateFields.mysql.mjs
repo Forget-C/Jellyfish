@@ -42,7 +42,8 @@ try {
   await review()
   await row('发型发色').getByText('来源为空，保留目标值').waitFor()
   await choose('体型', '明确清空')
-  await choose('标签', '采用项目值')
+  await choose('标签', '手改')
+  await row('标签').getByRole('textbox', { name: '手改标签' }).fill(' 新标签\n新标签\n')
   await choose('补充信息', '手改')
   await page.getByLabel('手改补充信息').fill('惯用左手')
   await choose('外观年龄', '手改')
@@ -62,9 +63,12 @@ try {
   const result = await response
   assert.ok(result.ok(), await result.text())
   await page.getByText('已更新入库副本').waitFor()
+  await button('返回编辑').click()
+  await review()
+  await page.getByText('有未提交的手改内容，请选择手改核对 · 外观年龄', { exact: true }).waitFor({ timeout: 4000 })
   const [source, changed] = await snapshot()
   assert.deepEqual(source, saved[0])
-  const expected = { ...saved[1], build: null, tags: ['古装'], supplementary_info: '惯用左手', style: '动漫3D', visual_style: '动漫' }
+  const expected = { ...saved[1], build: null, tags: ['新标签'], supplementary_info: '惯用左手', style: '动漫3D', visual_style: '动漫' }
   for (const key of Object.keys(expected).filter(k => !['updated_at', 'description'].includes(k))) {
     assert.deepEqual(changed[key], expected[key], key)
   }

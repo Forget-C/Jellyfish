@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Alert, Button, Checkbox, Image, Radio } from 'antd'
-import { StudioEntitiesService, type ActorCopyFields } from '../../../../services/generated'
+import { ApiError, StudioEntitiesService, type ActorCopyFields } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import type { Resource } from './ResourceEditorDrawer'
 import { readResourceImages, profileSnapshot, type ResourcePicture } from '../resourceImages'
@@ -28,7 +28,8 @@ export function useActorCopyReview(initial: Profile | undefined, pictures: Resou
   const validPhotos = members.filter(row => !unavailable.includes(row.id))
   const [primary, setPrimary] = useState<number>()
   const [byAngle, setByAngle] = useState<Record<string, number>>({})
-  const included = validPhotos.filter(row => !excluded.includes(row.id))
+  const included = members.filter(row => !excluded.includes(row.id))
+  const blockedPhotos = included.some(row => unavailable.includes(row.id))
   // 先采用仍在范围内的手选，再保留来源选择，缺失时按成员编号补缺。
   const cover = included.find(row => row.id === primary) ?? included.find(row => row.is_primary) ?? included[0]
   const photos = included.map(row => {
@@ -51,13 +52,13 @@ export function useActorCopyReview(initial: Profile | undefined, pictures: Resou
     ...(style ? [{ key: 'style', label: '演员自身风格', value: style }] : []),
   ]
   return {
-    selected, valid: !!chosen.length || photos.length > 0, items, omitted, setOmitted,
+    selected, blockedPhotos, valid: !blockedPhotos && (!!chosen.length || photos.length > 0), items, omitted, setOmitted,
     members, photos, lostPhotos: latest?.lostPhotos, setPrimary, setByAngle, unavailable, validCount: validPhotos.length,
     markUnavailable: (id: number) => setUnavailable(prev => prev.includes(id) ? prev : [...prev, id]),
     togglePhoto: (id: number) => setExcluded(prev => prev.includes(id) ? prev.filter(key => key !== id) : [...prev, id]),
     // 冲突重读仅更新核对区。保留编辑器草稿，新字段、新图和原件变化的成员均须主动选取。
-    refresh: async (id: string, error: string) => {
-      if (!/资料已变化|档案照已变化|图片复制中断/.test(error)) return
+    refresh: async (id: string, error: unknown) => {
+      if (!(error instanceof ApiError) || ![409, 503].includes(error.status)) return
       const [response, images] = await Promise.all([
         StudioEntitiesService.getEntityApiV1StudioEntitiesEntityTypeEntityIdGet({ entityType: 'actor', entityId: id }),
         readResourceImages('actor', id),
@@ -129,7 +130,7 @@ export function ActorCopyReview({ review, name, projectId, disabled }: {
         {t(label)} · <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{value}</span>
       </Checkbox>
     </div>)}
-    {!review.valid && <Alert type="warning" message={t('请补充有效的外貌说明或档案照。')} />}
+    {!review.valid && !review.blockedPhotos && <Alert type="warning" message={t('请补充有效的外貌说明或档案照。')} />}
     {existing && <Alert type="warning" message={t('目标已有同名演员，请修改副本名称。')}
       action={<Button onClick={() => setShow(!show)}>{t(show ? '收起' : '查看同名演员')}</Button>}
       description={show && <div className="break-all"><strong>{existing.name}</strong>
@@ -146,6 +147,7 @@ export function ActorCopyPhotos({ review, disabled, publish, previewOpen, onPrev
   const t = useUiText()
   if (!review.members.length && !review.lostPhotos) return null
   return <>
+    {review.blockedPhotos && <Alert type="warning" message={t('已选照片无法读取，请取消勾选并核对主图和视角默认。')} />}
     {review.lostPhotos && <Alert type="warning" message={t('原选档案照已失效，请核对剩余选择。未选照片时，确认后将不带照片。')} />}
     <p aria-live="polite">{t('有效档案照 {{count}} 张', { count: review.validCount })} · {t('将复制 {{count}} 张档案照', { count: review.photos.length })}</p>
     <Image.PreviewGroup preview={{ visible: previewOpen, onVisibleChange: onPreview }}>
@@ -156,14 +158,14 @@ export function ActorCopyPhotos({ review, disabled, publish, previewOpen, onPrev
           <Image src={buildFileDownloadUrl(row.file_id)} alt={t(publish ? '入库图片 {{id}}' : '来源图片 {{id}}', { id: row.id })}
             preview={!unavailable} onError={() => review.markUnavailable(row.id)} />
           <figcaption>
-            <Checkbox aria-label={t('复制档案照 {{id}}', { id: row.id })} disabled={disabled || unavailable}
+            <Checkbox aria-label={t('复制档案照 {{id}}', { id: row.id })} disabled={disabled || unavailable && !photo}
               checked={!!photo} onChange={() => review.togglePhoto(row.id)}>
               {t(angles[row.view_angle] ?? row.view_angle)}
             </Checkbox>
-            <div><Radio aria-label={t('副本主图 {{id}}', { id: row.id })} disabled={disabled || !photo}
+            <div><Radio aria-label={t('副本主图 {{id}}', { id: row.id })} disabled={disabled || unavailable || !photo}
               checked={!!photo?.copy_primary} onChange={() => review.setPrimary(row.id)}>{t('主图')}</Radio></div>
             {row.view_angle !== 'UNKNOWN' && <div><Radio aria-label={t('副本视角默认 {{id}}', { id: row.id })}
-              disabled={disabled || !photo} checked={!!photo?.copy_view_default}
+              disabled={disabled || unavailable || !photo} checked={!!photo?.copy_view_default}
               onChange={() => review.setByAngle(prev => ({ ...prev, [row.view_angle]: row.id }))}>{t('视角默认')}</Radio></div>}
             {unavailable && <div>{t('图片无法读取，不能复制')}</div>}
           </figcaption>

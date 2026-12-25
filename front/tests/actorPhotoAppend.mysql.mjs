@@ -131,7 +131,7 @@ try {
     return added
   }
   await preview(local, push, [side, other], [copy])
-  await page.getByText('自动补缺 · 侧面 · 视角默认', { exact: true }).waitFor({ timeout: 5000 })
+  await page.getByText('自动补缺 · 侧面 · 视角默认 · #' + side.id, { exact: true }).waitFor({ timeout: 5000 })
   await button('取消预览').click()
   assert.deepEqual(await snapshot(), saved)
   await button('预览更新').click()
@@ -163,10 +163,30 @@ try {
   await remove(imported, extra)
   await remove(imported, newSide)
   await remove(imported, third)
+  await preview(imported, pull, [frontBlue, copy], [])
+  await page.getByText('自动补缺 · 主图 · #' + copy.id, { exact: true }).waitFor({ timeout: 4000 })
+  await page.getByText('自动补缺 · 正面 · 视角默认 · #' + copy.id, { exact: true }).waitFor()
   await preview(imported, pull, [copy], [])
-  await page.getByText('自动补缺 · 主图', { exact: true }).waitFor({ timeout: 5000 })
+  await page.getByText('自动补缺 · 主图 · #' + copy.id, { exact: true }).waitFor({ timeout: 5000 })
   await confirm()
   await verify(imported, [], [copy])
+  // 只追加照片时仍需核对自动补缺，回执到达前另一次编辑可能改变目标。
+  await remove(imported, (await rows(imported))[0])
+  await preview(imported, pull, [frontBlue, copy], [])
+  await page.route('**/update-library-copy', async route => {
+    const result = await route.fetch()
+    assert.ok(result.ok())
+    const [first, second] = (await rows(imported)).sort((a, b) => a.id - b.id)
+    assert.ok(first.is_primary && first.is_view_default)
+    assert.deepEqual(await (await page.request.get(studio + '/files/' + first.file_id + '/download')).body(),
+      await (await page.request.get(studio + '/files/' + copy.file_id + '/download')).body())
+    await send(images(imported) + '/' + second.id, {
+      is_primary: true, expected_choice: { file_id: second.file_id, view_angle: 'FRONT', primary: first.id },
+    }, 'PATCH')
+    await route.fulfill({ response: result })
+  }, { times: 1 })
+  await confirm()
+  await page.getByText('更新已提交，请重新核对当前资料').waitFor({ timeout: 5000 })
   assert.deepEqual(await send(tasks), before)
 } finally {
   await cleanup()

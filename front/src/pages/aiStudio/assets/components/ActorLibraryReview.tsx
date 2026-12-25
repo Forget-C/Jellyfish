@@ -1,3 +1,5 @@
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { profileSnapshot, readResourceImages } from '../resourceImages'
 import { ActorPhotoComparison, photoAngles, type PhotoSelection } from './ActorPhotoComparison'
 import { loadCurrentUser } from '../../../../store/useCurrentUser'
 import { readWorkDraft, removeWorkDraft, workDraftPrefix, writeWorkDraft } from '../../../../store/workDraft'
@@ -18,6 +20,36 @@ type Group = ComponentProps<typeof LinkedComparison>['groups'][number]
 type Change = { choice: 'after' | 'custom' | 'clear'; action: string; key: keyof Resource; label: string; before: string; value: string | string[] | null }
 const display = (value: unknown) => Array.isArray(value) ? value.join('\n') : String(value ?? '')
 
+const normalizeTags = (input: string) => [...new Set(input.split('\n').map(tag => tag.trim()).filter(Boolean))]
+
+/** 回执不含新成员编号，重放时不能将后来新增的同角度照片认作原操作的副本。 */
+async function verifyPhotos(targetId: string, photos: PhotoSelection, replay: boolean) {
+  const rows = profileSnapshot(await readResourceImages('actor', targetId))
+  const added = rows.filter(row => !photos.retained.some(old => row.id === old.id))
+  if (photos.selected.length) {
+    if (added.length !== photos.selected.length || photos.retained.some(old =>
+      !rows.some(row => row.id === old.id && row.file_id === old.file_id && row.view_angle === old.view_angle))) return false
+    if (photos.selected.some((source, index) => added[index].view_angle !== source.view_angle)) return false
+    // 原位置优先，未指定的位置仅按本次追加顺序补缺。重放没有原追加编号，无法确认身份。
+    if (replay) return false
+    if (!photos.display.some(item => item.position === 'primary')) {
+      const expected = photos.retained.find(row => row.is_primary) ?? added[0]
+      if (!rows.some(row => row.id === expected.id && row.is_primary)) return false
+    }
+    for (const angle of new Set(photos.selected.map(row => row.view_angle))) {
+      if (angle === 'UNKNOWN' || photos.display.some(item => item.position === 'view_default' && item.view_angle === angle)) continue
+      const expected = photos.retained.find(row => row.view_angle === angle && row.is_view_default)
+        ?? added.find(row => row.view_angle === angle)
+      if (!rows.some(row => row.id === expected?.id && row.is_view_default)) return false
+    }
+  }
+  return photos.display.every(choice => {
+    const row = choice.appended ? added[photos.selected.findIndex(item => item.id === choice.id)]
+      : rows.find(item => item.id === choice.id && item.file_id === choice.file_id)
+    return row?.view_angle === choice.view_angle && (choice.position === 'primary' ? row.is_primary : row.is_view_default)
+  })
+}
+
 /** 每轮从正式档案重读两端，编辑器里的未保存输入不参与核对。 */
 export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, onUpdated, projectActorId, libraryId, reverse, onProjectUpdated, busy, setBusy }: {
   previewOpen: boolean; onPreview: (open: boolean) => void
@@ -32,6 +64,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
   const [scope, setScope] = useState('')
   const [restored, setRestored] = useState<ActorReviewEntry[]>([])
   const [pair, setPair] = useState<[Resource, Resource]>()
+  const [rejected, setRejected] = useState('')
   const [failed, setFailed] = useState(false)
   const { options } = useProjectStyleOptions()
   const [checkingPhotos, setCheckingPhotos] = useState(false)
@@ -163,6 +196,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
       ...(photos.display.length ? { display_choices: photos.display } : {}),
       ...(photos.selected.length ? { append_images: photos.selected, retained_images: photos.retained } : {}),
     }
+    setRejected('')
     let accepted = false
     setBusy(true)
     try {
@@ -171,14 +205,16 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
       setUnconfirmed(undefined)
       onUpdated()
       persist((drafts.get(scope) ?? restored).filter(entry => !changes.some(change =>
-        change.key === entry.id && display(change.value) === entry.text)))
+        change.choice === 'custom' && change.key === entry.id &&
+        display(change.value) === (entry.id === 'tags' ? display(normalizeTags(entry.text)) : entry.text))))
       setDone(true)
-      const [{ data }, { data: other }] = await Promise.all([
+      const [{ data }, { data: other }, photosMatch] = await Promise.all([
         StudioEntitiesApi.get('actor', targetId), StudioEntitiesApi.get('actor', sourceId),
+        photoChanged ? verifyPhotos(targetId, photos, !!unconfirmed) : true,
       ])
       if (reverse && data?.id === projectActorId) onProjectUpdated(data as Resource)
       const current = data as Resource
-      setFeedback(current?.id === targetId && other?.id === sourceId &&
+      setFeedback(photosMatch && current?.id === targetId && other?.id === sourceId &&
         changes.every(({ key, value }) => JSON.stringify(current[key]) === JSON.stringify(value))
         ? success : t('更新已提交，请重新核对当前资料'))
     } catch (error) {
@@ -197,6 +233,9 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
         setPair(undefined)
         setScope('')
         setPreview(undefined)
+      } else if (!accepted && error instanceof ApiError && error.request.method === 'POST' &&
+        [400, 422, 503].includes(error.status)) {
+        setRejected(apiErrorMessage(error))
       } else setFailed(true)
     } finally {
       setBusy(false)
@@ -205,7 +244,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
   if (unconfirmed && preview) return <Alert type="warning" message={t('未收到更新回执，可按原内容重试')}
     action={<Button loading={busy} onClick={() => void submit(preview)}>{t('重试更新')}</Button>} />
   if (failed) return <Alert type="warning" message={done ? t('更新已提交，重读失败') : t('无法确认更新结果，请返回重新核对资料及权限')} />
-  if (done) return <Alert type="success" message={feedback || t('正在重读目标演员')} />
+  if (done) return <Alert type={feedback && feedback !== success ? 'warning' : 'success'} message={feedback || t('正在重读目标演员')} />
   return <div className="resource-editor-fields">
     <p>{afterLabel} → {beforeLabel}</p>
     <p>{project.library_copy_id === libraryId
@@ -231,8 +270,8 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
         <strong>{t('追加档案照')} · {photos.selected.length}</strong>
         <p>{photos.selected.map(row => '#' + row.id).join('、')}</p>
         {!photos.retained.some(row => row.is_primary) && !photos.display.some(item => item.position === 'primary') &&
-          <div>{t('自动补缺')} · {t('主图')}</div>}
-        {[...missingAngles].map(view => <div key={view}>{t('自动补缺')} · {t(photoAngles[view] ?? view)} · {t('视角默认')}</div>)}
+          <div>{t('自动补缺')} · {t('主图')} · #{photos.selected[0].id}</div>}
+        {[...missingAngles].map(view => <div key={view}>{t('自动补缺')} · {t(photoAngles[view] ?? view)} · {t('视角默认')} · #{photos.selected.find(row => row.view_angle === view)?.id}</div>)}
         {photos.retained.map(row => <div key={row.id}>{t('保留档案照')} · #{row.id}</div>)}
       </>}
       {photos.display.map(item => <div key={item.position + item.id}>
@@ -246,6 +285,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
         subject={action + ' · ' + label}
         beforeLabel={beforeLabel} afterLabel={t('更新后') + ' · ' + target.name}
         state={{ before, after: display(value) }} />)}
+      {rejected && <Alert type="error" message={rejected} />}
       <Space wrap>
         <Button disabled={busy} onClick={() => setPreview(undefined)}>{t('取消预览')}</Button>
         <Button type="primary" loading={busy} onClick={() => void submit(preview)}>{t('确认更新')}</Button>
@@ -272,7 +312,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
           else if (maxLength && [...input].length > maxLength) errors.push(label + ' · ' + t('最多') + ' ' + maxLength)
           else if (choices && !choices.includes(input)) errors.push(label + ' · ' + choices.join(' / '))
           else if (key === 'tags') value = choice === 'after' ? source.tags! :
-            [...new Set(input.split('\n').map(tag => tag.trim()).filter(Boolean))]
+            normalizeTags(input)
           if (JSON.stringify(value) !== JSON.stringify(target[key])) changes.push({ key, choice, action: actions[choice], label, before: display(target[key]), value })
         }
         if (checkingPhotos) return setFeedback(t('加载中'))

@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { Alert, Button, Input, Select, message } from 'antd'
+import { Alert, Button, Input, Modal, Select, message } from 'antd'
 import { ApiError, StudioEntitiesService, type ActorDerive } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
@@ -29,6 +29,10 @@ export function ActorDerivation({ source, pictures, onCreated, onClose, onDenied
   const review = useActorCopyReview(undefined, pictures)
   const [basis, setBasis] = useState(source)
   const [preview, setPreview] = useState(false)
+  const [closing, setClosing] = useState(false)
+  const snapshot = JSON.stringify([name, tags, Object.values(facts).map(value => value ?? ''), extra, visual, style,
+    review.photos.map(row => [row.id, row.copy_primary, row.copy_view_default])])
+  const [initial] = useState(snapshot)
   const lock = useRef(false)
   const submit = async () => {
     if (lock.current) return
@@ -55,7 +59,7 @@ export function ActorDerivation({ source, pictures, onCreated, onClose, onDenied
         else onClose()
         return
       }
-      const fresh = await review.refresh(source.id, reason).catch(() => undefined)
+      const fresh = await review.refresh(source.id, cause).catch(() => undefined)
       if (fresh) {
         const next = pickAssetFacts('actor', fresh)
         setFacts({ ...facts, ...Object.fromEntries(Object.entries(next).filter(([key]) => key in expected)) })
@@ -72,9 +76,13 @@ export function ActorDerivation({ source, pictures, onCreated, onClose, onDenied
     }
   }
   return <ResourceEditorFrame open drawer drawerWidth={880} id={id} title={t('衍生演员')} backLabel={t('返回')}
-    onClose={() => { if (!busy && !preview) onClose() }} actions={<Button type="primary" loading={busy}
-      disabled={!name.trim() || name.trim() === source.name} onClick={() => void submit()}>{t('确认衍生')}</Button>}>
+    onClose={() => { if (!busy && !preview) { if (initial === snapshot) onClose(); else setClosing(true) } }} actions={<Button type="primary" loading={busy}
+      disabled={review.blockedPhotos || !name.trim() || name.trim() === source.name} onClick={() => void submit()}>{t('确认衍生')}</Button>}>
     <div className="resource-editor-fields">
+      <Modal open={closing} title={t('有未保存的修改')} okText={t('放弃修改并离开')} cancelText={t('继续编辑')}
+        okButtonProps={{ danger: true }} onOk={onClose} onCancel={() => setClosing(false)}>
+        {t('离开将放弃未保存的修改')}
+      </Modal>
       <Alert type="info" message={t('从「{{name}}」在{{scope}}另建演员。请改名并清除不需要的资料，不继承选角、参考和任务。', {
         name: source.name, scope: source.project_id ? t('当前项目') : t('资产库'),
       })} />

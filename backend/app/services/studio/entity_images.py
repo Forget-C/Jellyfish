@@ -52,6 +52,9 @@ async def list_entity_images_paginated(
         allow_fields=IMAGE_ORDER_FIELDS,
         default="id",
     )
+    # 同一时间入档的成员跨页保持稳定，升序与演员更新时的补缺顺序一致。
+    if order == "created_at":
+        stmt = stmt.order_by(spec.image_model.id)
     items, total = await paginate(db, stmt=stmt, page=page, page_size=page_size)
     payload = [spec.image_read_model.model_validate(x).model_dump() for x in items]
     return payload, total

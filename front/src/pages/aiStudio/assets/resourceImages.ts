@@ -6,11 +6,11 @@ export type ResourcePicture = {
 }
 
 /** 文件夹和来源选图共用完整图片集合，主图不能因落在下一页而丢失。 */
-export async function readResourceImages(kind: ResourceKind, id: string): Promise<ResourcePicture[]> {
+export async function readResourceImages(kind: ResourceKind, id: string, order?: 'created_at'): Promise<ResourcePicture[]> {
   const images: ResourcePicture[] = []
   for (let page = 1; ; page++) {
     const response = await StudioEntitiesService.listEntityImagesApiV1StudioEntitiesEntityTypeEntityIdImagesGet({
-      entityType: kind, entityId: id, page, pageSize: 100,
+      entityType: kind, entityId: id, order, page, pageSize: 100,
     })
     const rows = (response.data?.items ?? []) as ResourcePicture[]
     images.push(...rows)

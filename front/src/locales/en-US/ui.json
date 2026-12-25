@@ -88,6 +88,7 @@
   "复制档案照 {{id}}": "Copy profile photo {{id}}",
   "副本主图 {{id}}": "Primary image for the copy {{id}}",
   "副本视角默认 {{id}}": "Default for this view in the copy {{id}}",
+  "已选照片无法读取，请取消勾选并核对主图和视角默认。": "Selected photos are unavailable. Deselect them and review the cover and angle defaults.",
   "图片无法读取，不能复制": "This image cannot be read or copied.",
   "衍生演员": "Derive actor",
   "确认衍生": "Create derived actor",

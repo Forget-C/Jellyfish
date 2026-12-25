@@ -178,11 +178,21 @@ try {
     assert.deepEqual(await details(), usage)
     assert.deepEqual(await rows(local), sources)
     if (!publish && !adjust) {
-      await send(controls, { unavailable_media_key: 'files/' + side.file_id + '.png' })
+      let release
+      const delay = new Promise(resolve => { release = resolve })
+      await page.route('**/files/' + side.file_id + '/download*', async route => {
+        await delay
+        await route.abort()
+      })
       await openImport()
       await button('再次导入').click()
+      await primary(side).check()
+      release()
       await page.getByText('图片无法读取，不能复制').waitFor({ timeout: 5000 })
-      assert.ok(await check(side).isDisabled())
+      assert.ok(await check(side).isChecked())
+      assert.ok(await primary(side).isChecked())
+      assert.ok(await confirm.isDisabled())
+      await check(side).uncheck()
       await count(3)
       for (const row of chosen) await check(row).uncheck()
       await count(0)

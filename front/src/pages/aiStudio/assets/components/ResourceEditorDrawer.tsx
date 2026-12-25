@@ -864,7 +864,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         setLoadRetry(value => value + 1)
         return
       }
-      if (actorCopy) await review.refresh(resource.id, reason).catch(() => undefined)
+      if (actorCopy) await review.refresh(resource.id, cause).catch(() => undefined)
       setError(reason)
     } finally { setBusy(false) }
   }
