@@ -31,6 +31,7 @@
   "无法确认更新结果，请返回重新核对资料及权限": "Could not verify the update. Go back and check the details and permissions.",
   "暂存失败，请勿关闭页面": "Draft storage failed. Keep this page open.",
   "有未提交的手改内容，请选择手改核对": "Unsubmitted edits. Select Edit manually to review them.",
+  "上次选择": "Previous choice",
   "资料已变化，请重新核对": "Details changed. Review again.",
   "未保存的修改仍留在编辑器。本次只核对已保存的资料。": "Your unsaved edits remain in the editor. This review uses saved details only.",
   "手改稿尚未提交。放弃修改会删除本次手改稿。": "Manual edits have not been submitted. Discarding changes will delete these drafts.",

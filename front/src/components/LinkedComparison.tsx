@@ -52,7 +52,7 @@ export function LinkedComparison({ groups, labels, batch, bulk, deferLabel, proc
   const [reverse, setReverse] = useState(false)
   const [compact, setCompact] = useState(false)
   const selectable = eligible.filter(group => group.allowed.includes('before') &&
-    !['custom', 'clear'].includes(choices.get(group.id) ?? ''))
+    !['custom', 'clear'].includes(choices.get(group.id) ?? group.initial ?? ''))
   const omitted = groups.filter(group => !selectable.includes(group))
   function selectVisible(choice: 'before' | 'after') {
     const next = new Map(choices)
@@ -112,7 +112,7 @@ export function LinkedComparison({ groups, labels, batch, bulk, deferLabel, proc
       <p>{bulk.scope} {selectable.length} · {selectable.map(name).join(' / ')}</p>
       <p>{bulk.excluded} {omitted.length} · {omitted.map(group => {
         const reason = !group.items.some(matches) ? bulk.filtered : group.blocked || group.separate ||
-          (!group.allowed.includes('after') ? group.note : actionLabel(choices.get(group.id) ?? 'before'))
+          (!group.allowed.includes('after') ? group.note : actionLabel(choices.get(group.id) ?? group.initial ?? 'before'))
         return name(group) + '（' + reason + '）'
       }).join(' / ')}</p>
       <Space wrap>

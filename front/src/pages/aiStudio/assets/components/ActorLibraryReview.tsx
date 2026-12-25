@@ -7,7 +7,7 @@ import { LinkedComparison } from '../../../../components/LinkedComparison'
 import { TextComparison } from '../../../../components/TextComparison'
 import { ASSET_FIELDS } from './AssetFactsFields'
 import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
-import { StudioEntitiesService, type ActorLibraryUpdate } from '../../../../services/generated'
+import { ApiError, StudioEntitiesService, type ActorLibraryUpdate } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { useUiText } from '../../../../uiText'
 import type { Resource } from './ResourceEditorDrawer'
@@ -15,7 +15,7 @@ import type { Resource } from './ResourceEditorDrawer'
 type Notes = Map<string, Map<string, string>>
 export type ActorReviewEntry = { id: string; text: string; before: string; after: string }
 type Group = ComponentProps<typeof LinkedComparison>['groups'][number]
-type Change = { action: string; key: keyof Resource; label: string; before: string; value: string | string[] | null }
+type Change = { choice: 'after' | 'custom' | 'clear'; action: string; key: keyof Resource; label: string; before: string; value: string | string[] | null }
 const display = (value: unknown) => Array.isArray(value) ? value.join('\n') : String(value ?? '')
 
 /** 每轮从正式档案重读两端，编辑器里的未保存输入不参与核对。 */
@@ -43,7 +43,8 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
   const [preview, setPreview] = useState<Change[]>()
   const [feedback, setFeedback] = useState('')
   const [done, setDone] = useState(false)
-  const [requestId] = useState(() => crypto.randomUUID())
+  const [retry, setRetry] = useState<{ scope: string; changes: Change[] }>()
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   useEffect(() => {
     let active = true
     void Promise.all([StudioEntitiesApi.get('actor', projectActorId), StudioEntitiesApi.get('actor', libraryId)])
@@ -63,6 +64,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
           const owner = await loadCurrentUser(true)
           if (!active || !owner) { if (active) setFailed(true); return }
           const key = workDraftPrefix('person', owner, JSON.stringify([project.project_id, 'actor-review', projectActorId, libraryId, reverse])) + 'text'
+          if (retry && retry.scope !== key) { setFailed(true); return }
           const entries: ActorReviewEntry[] = drafts.get(key) ?? readWorkDraft(key)?.entries ?? []
           if (entries.length) onDraft(key, entries)
           setScope(key)
@@ -71,7 +73,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
         }
       }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
-  }, [projectActorId, libraryId, drafts, reverse, onDraft])
+  }, [projectActorId, libraryId, drafts, reverse, onDraft, retry])
   const title = t('资料对照')
   if (!pair) return <TextComparison title={title} beforeLabel="" afterLabel="" state={failed ? 'error' : 'loading'} />
   const [project, library] = pair
@@ -114,7 +116,9 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
     if (after.trim()) allowed.push('after')
     allowed.push('custom')
     if (before.trim() && !(choices && target.origin === 'created')) allowed.push('clear')
-    groups.push({ id: key, items: [{ id: key, subject, before, after }], allowed, initial: 'before', batch: true,
+    const previous = retry?.changes.find(change => change.key === key)
+    const initial = previous && allowed.includes(previous.choice) ? previous.choice : 'before'
+    groups.push({ id: key, items: [{ id: key, subject, before, after }], allowed, initial, batch: true,
       note: [!after.trim() && t('来源为空，保留目标值'), key === 'tags' && t('手改标签时每行一个'),
         choices?.join(' / ')].filter(Boolean).join(' · ') })
   }
@@ -125,6 +129,10 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
     if (!item) continue
     notes.set(entry.id, new Map([[entry.id, entry.text]]))
     if (item.before !== entry.before || item.after !== entry.after) changed.push(item.subject)
+  }
+  for (const change of retry?.changes ?? []) {
+    if (change.choice === 'custom' && !notes.has(change.key))
+      notes.set(change.key, new Map([[change.key, display(change.value)]]))
   }
   function persist(entries: ActorReviewEntry[]) {
     onDraft(scope, entries)
@@ -168,8 +176,15 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
       setFeedback(current?.id === targetId && other?.id === sourceId &&
         changes.every(({ key, value }) => JSON.stringify(current[key]) === JSON.stringify(value))
         ? success : t('更新已提交，请重新核对当前资料'))
-    } catch {
-      setFailed(true)
+    } catch (error) {
+      // 仅明确拒绝的提交可重新预览。重读时重新验证双方关系、权限与草稿归属。
+      if (error instanceof ApiError && error.request.method === 'POST' && error.status === 409 && !photoChanged) {
+        setRetry({ scope, changes })
+        setRequestId(crypto.randomUUID())
+        setPair(undefined)
+        setScope('')
+        setPreview(undefined)
+      } else setFailed(true)
     } finally {
       setBusy(false)
     }
@@ -184,7 +199,11 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
     <p>{t('仅核对已保存的资料，改名请返回编辑。')}</p>
     {!!notes.size && <Alert message={t('有未提交的手改内容，请选择手改核对') + ' · ' +
       groups.filter(group => notes.has(group.id)).map(group => group.items[0].subject).join('、')} />}
-    {!!changed.length && <Alert type="warning" message={t('资料已变化，请重新核对') + ' · ' + changed.join('、')} />}
+    {retry && <Alert type="warning" message={t('资料已变化，请重新核对')}
+      description={retry.changes.map(change => <div key={change.key} style={{ overflowWrap: 'anywhere' }}>
+        {t('上次选择')} · {change.label} · {change.action} · {change.before || '—'} → {display(change.value) || '—'}
+      </div>)} />}
+    {!retry && !!changed.length && <Alert type="warning" message={t('资料已变化，请重新核对') + ' · ' + changed.join('、')} />}
     {!!unreadable.length && <Alert type="warning" message={t('资料不可读') + ' · ' + unreadable.join('、')} />}
     {!!same.length && <p>{t('两侧内容相同')} · {same.join('、')}</p>}
     <div hidden={!!preview}><ActorPhotoComparison selection={photos} onSelection={setPhotos} beforeId={targetId} afterId={sourceId} beforeLabel={beforeLabel} afterLabel={afterLabel}
@@ -238,7 +257,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
           else if (choices && !choices.includes(input)) errors.push(label + ' · ' + choices.join(' / '))
           else if (key === 'tags') value = choice === 'after' ? source.tags! :
             [...new Set(input.split('\n').map(tag => tag.trim()).filter(Boolean))]
-          if (JSON.stringify(value) !== JSON.stringify(target[key])) changes.push({ key, action: actions[choice], label, before: display(target[key]), value })
+          if (JSON.stringify(value) !== JSON.stringify(target[key])) changes.push({ key, choice, action: actions[choice], label, before: display(target[key]), value })
         }
         if (errors.length || (!changes.length && !photoChanged)) setFeedback(errors.join(' / ') || t('没有选中变化'))
         else { setFeedback(''); setPreview(changes) }
