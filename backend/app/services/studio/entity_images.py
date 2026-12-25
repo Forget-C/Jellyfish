@@ -15,7 +15,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.utils import apply_order, paginate
-from app.models.studio import FileItem
+from app.models.studio import Actor, ActorImage, FileItem
 from app.schemas.studio.cast_images import ActorAngleCorrection, ActorImageChoice
 from app.services.common import entity_not_found
 from app.services.studio.files import require_available_file
@@ -65,6 +65,18 @@ async def checked_asset_file_id(db, kind, project_id, file_id):
     return item.id
 
 
+async def checked_new_asset_file_id(db, kind, project_id, file_id):
+    """只限制新增绑定，不使既有成员或合法参考失效。库演员入项目必须独立复制。"""
+    canonical_id = await checked_asset_file_id(db, kind, project_id, file_id)
+    if kind == "actor" and project_id is not None:
+        library_photo = select(ActorImage.id).join(Actor, Actor.id == ActorImage.actor_id).where(
+            ActorImage.file_id == canonical_id, Actor.project_id.is_(None),
+        )
+        if await db.scalar(library_photo.limit(1)) is not None:
+            raise HTTPException(403, "库演员档案照须通过独立导入加入项目")
+    return canonical_id
+
+
 def require_image_writable(entity_type: str) -> None:
     """旧角色档案保留读取和既有使用，不接受成员或默认选择变更。"""
     if normalize_entity_type(entity_type) == "character":
@@ -93,7 +105,7 @@ async def create_entity_image(
     if parsed.get("view_angle") == "UNKNOWN" and parsed.get("is_view_default"):
         raise HTTPException(422, "角度未定的档案照不能设为视角默认图")
     if parsed.get("file_id") is not None:
-        parsed["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, parsed["file_id"])
+        parsed["file_id"] = await checked_new_asset_file_id(db, entity_type_norm, parent.project_id, parsed["file_id"])
     request_id = parsed.pop("request_id", None)
     receipt = None
     if entity_type_norm == "actor" and request_id:
@@ -203,7 +215,8 @@ async def update_entity_image(
     if entity_type_norm == "actor" and obj.file_id and update_data.get("file_id", obj.file_id) != obj.file_id:
         raise HTTPException(409, "已入档原件不能替换或清空，请先核对移除范围")
     if update_data.get("file_id") is not None:
-        update_data["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, update_data["file_id"])
+        check_file = checked_new_asset_file_id if not obj.file_id else checked_asset_file_id
+        update_data["file_id"] = await check_file(db, entity_type_norm, parent.project_id, update_data["file_id"])
     if obj.file_id and "file_id" in update_data and update_data["file_id"] != obj.file_id:
         await require_no_saved_references(db, {"source_kind": normalize_entity_type(entity_type), "source_id": getattr(obj, spec.id_field), "source_image_id": image_id},
                                           label="来源图片")

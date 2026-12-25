@@ -121,6 +121,11 @@ async def test_file_only_selection_cannot_turn_private_source_into_library_or_ot
     shared = (await upload(client, content=portrait_bytes())).json()["data"]["id"]
     image = await client.post(path + lib + "/images", json={"file_id": shared})
     assert image.status_code == 201
+    # 库档案照可供项目参考，不能用裸编号代替独立导入。
+    assert (await client.post(path + dst + "/images", json={"file_id": shared})).status_code == 403
+    slot = await client.post(path + dst + "/images", json={"view_angle": "FRONT"})
+    bind = path + dst + "/images/" + str(slot.json()["data"]["id"])
+    assert (await client.patch(bind, json={"file_id": shared})).status_code == 403
     members.user = "member"
     members.operate.add(target)
     legal = {"file_id": shared, "role": "identity", "source_kind": "actor", "source_id": lib,

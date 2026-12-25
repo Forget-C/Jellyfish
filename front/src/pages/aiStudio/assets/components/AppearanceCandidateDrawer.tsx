@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Alert, Button, Image, Input, Select, Spin } from 'antd'
-import { FilmService, StudioEntitiesService, StudioGenerationTasksService, StudioProjectsService, type TaskResultRead } from '../../../../services/generated'
+import { Alert, Button, Image, Input, Spin } from 'antd'
+import { FilmService, StudioGenerationTasksService, StudioProjectsService, type TaskResultRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { buildFileDownloadUrl } from '../utils'
 import { CandidateDestinations } from '../../components/CandidateDestinations'
+import { useActorPhotoConfirmation } from './useActorPhotoConfirmation'
 import { CandidateHistory } from './CandidateHistory'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
 
@@ -31,13 +32,6 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
   const [selected, setSelected] = useState('')
-  const [name, setName] = useState('')
-  const [supplement, setSupplement] = useState('')
-  const [angle, setAngle] = useState('UNKNOWN')
-  const [created, setCreated] = useState(false)
-  const [requestId] = useState(() => crypto.randomUUID())
-  const saving = useRef(false)
-
   useEffect(() => {
     if (!projectId) return
     const request = StudioProjectsService.getProjectApiV1StudioProjectsProjectIdGet({ projectId })
@@ -91,39 +85,13 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
   }
   const basis = result?.metadata?.appearance_candidate
   const output = result?.outputs?.[0]
-  const confirm = async () => {
-    if (saving.current || !name.trim() || !selected || selected !== output?.file_id || output.deleted) return
-    saving.current = true
-    setBusy(true)
-    setError('')
-    let saved = created
-    try {
-      if (!created) {
-        await StudioEntitiesService.createImageSourceEntityApiV1StudioEntitiesEntityTypeImageSourcePost({
-          entityType: 'actor',
-          requestBody: {
-            id: requestId, project_id: projectId, name: name.trim(),
-            supplementary_info: supplement.trim() || undefined,
-            images: [{ file_id: selected, view_angle: angle }], primary_file_id: selected,
-          },
-        })
-        saved = true
-        setCreated(true)
-      }
-      await onCreated(requestId)
-      onClose()
-    } catch (cause) {
-      setError((saved ? t('资源已创建，列表刷新失败；重试不会重复创建。') : '') + apiErrorMessage(cause))
-    } finally {
-      saving.current = false
-      setBusy(false)
-    }
-  }
+  const adoption = useActorPhotoConfirmation({
+    projectId, fileId: selected && !output?.deleted && selected === output?.file_id ? selected : '',
+    onCreated, onClose,
+  })
   return <ResourceEditorFrame id={id} className="resource-upload-drawer" open drawer drawerWidth={720}
-    title={t('智能创建')} backLabel={t('返回')} onClose={() => { if (!saving.current) onClose() }}
-    actions={selected ? <Button aria-label={created ? t('重试刷新') : t('确认创建演员')} type="primary" loading={busy} disabled={!name.trim()} onClick={confirm}>
-      {created ? t('重试刷新') : t('确认创建演员')}
-    </Button> : taskId ? <Button onClick={onClose}>{t('关闭')}</Button> :
+    title={t('智能创建')} backLabel={t('返回')} onClose={() => { if (!adoption.busy) onClose() }}
+    actions={selected ? adoption.action : taskId ? <Button onClick={onClose}>{t('关闭')}</Button> :
       <Button type="primary" loading={busy} disabled={!!projectId && !project || !appearance.trim()} onClick={submit}>{t('生成候选')}</Button>}>
     <div className="resource-editor-fields resource-upload-form">
       <strong>{projectId ? project : t('资产库')} · {t('外貌候选 · 1 张辨识图')}</strong>
@@ -153,8 +121,9 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
         <p>{t('任务编号')} · {taskId}</p>
         {output && !output.deleted ? <>
           <Image width={240} src={buildFileDownloadUrl(output.file_id)} alt={t('外貌候选')} />
-          {created ? <p>{t('已加入演员档案')}</p> : <CandidateDestinations key={output.file_id} fileId={output.file_id}>
-            <Button disabled={busy} onClick={() => {
+          {adoption.created ? <p>{t('已加入演员档案')}</p> : <CandidateDestinations key={output.file_id} fileId={output.file_id}>
+            <Button disabled={adoption.busy} onClick={() => {
+              adoption.clearSelection()
               setSelected(selected ? '' : output.file_id)
               setError('')
             }}>{selected ? t('取消选择') : t('选用这张图片')}</Button>
@@ -169,18 +138,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
           ? <Alert type="warning" message={result.error || t('暂无可用图片')} />
           : !error && <><Spin size="small" /> {t('等待生成和归档')}</>}
       </div>}
-      {selected && <>
-        <label>{t('演员姓名')}<Input aria-label={t('演员姓名')} maxLength={255} value={name}
-          disabled={busy || created} onChange={event => setName(event.target.value)} /></label>
-        <label>{t('外貌补充信息（可选）')}<Input.TextArea aria-label={t('外貌补充信息（可选）')} rows={2}
-          maxLength={8000} value={supplement} disabled={busy || created} onChange={event => setSupplement(event.target.value)} /></label>
-        <div>{t('档案照视角')}<Select aria-label={t('档案照视角')} value={angle} onChange={setAngle}
-          disabled={busy || created} options={[
-            { value: 'UNKNOWN', label: t('角度未定') }, { value: 'FRONT', label: t('正面') },
-            { value: 'LEFT', label: t('侧面') }, { value: 'TOP', label: t('俯视') }, { value: 'BACK', label: t('背面') },
-          ]} /></div>
-        <p>{t('这张照片将作为演员主图。指定视角后，也会作为该视角的默认图。')}</p>
-      </>}
+      {adoption.fields}
     </div>
   </ResourceEditorFrame>
 }

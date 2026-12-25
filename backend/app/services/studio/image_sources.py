@@ -10,7 +10,7 @@ from app.models.studio import FileItem, FileUsage
 from app.models.task import Task, TaskOutput
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.file_scope import project_private_file_ids
-from app.services.studio.entity_images import checked_asset_file_id, require_image_writable
+from app.services.studio.entity_images import checked_new_asset_file_id, require_image_writable
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type, LINK_MODEL_BY_ENTITY
 from app.services.studio.entity_crud import flush_resource, get_entity
 from app.services.studio.files import require_available_file
@@ -114,7 +114,7 @@ async def create_image_source(db, *, entity_type, request):
         for image in request.images:
             try:
                 if entity_type == "actor":
-                    await checked_asset_file_id(db, entity_type, request.project_id, image.file_id)
+                    await checked_new_asset_file_id(db, entity_type, request.project_id, image.file_id)
                     continue
                 await require_available_file(db, file_id=image.file_id, expected_type="image")
                 if not request.project_id and await project_private_file_ids(db, [image.file_id]):
