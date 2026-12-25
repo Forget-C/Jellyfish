@@ -24,4 +24,3 @@ export type CharacterUpdate = {
     style?: (ProjectStyle | null);
     visual_style?: (ProjectVisualStyle | null);
 };
-

@@ -9,4 +9,3 @@ export type PreferredLookChoice = {
     look_id: (string | null);
     expected_look_id: (string | null);
 };
-

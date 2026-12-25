@@ -1,4 +1,13 @@
 {
+  "未保存的图片需重新选择": "Reselect unsaved images",
+  "请先核对冲突的设定": "Review conflicting settings first",
+  "暂时无法核对资料，请重新打开": "Could not verify details. Reopen to try again.",
+  "正在核对资料": "Checking details",
+  "最新资料": "Latest details",
+  "空": "Empty",
+  "我的修改": "My changes",
+  "采用最新资料": "Use latest details",
+  "保留我的修改": "Keep my changes",
   "角色图片": "Character images",
   "角色档案照已停写，请前往演员详情维护档案照。": "Character portraits are read-only. Manage portraits in the actor details.",
   "请在演员详情维护档案照，在角色设定保存长期参考，或打开定妆照管理造型。": "Manage portraits in actor details, save lasting references in character settings, or open looks to manage styling.",

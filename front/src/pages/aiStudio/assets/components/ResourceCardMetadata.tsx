@@ -17,7 +17,7 @@ export type ActorCardInfo = { portrait_count?: number; portrait_unavailable?: bo
 
 export function ActorCardSummary({ actor }: { actor: ActorCardInfo }) {
   const t = useUiText()
-  return <><span>{actor.portrait_count == null ? t("图数未知") : t("{{count}} 张档案照", { count: actor.portrait_count })}</span>
+  return <><span>{typeof actor.portrait_count !== "number" ? t("图数未知") : t("{{count}} 张档案照", { count: actor.portrait_count })}</span>
     {actor.portrait_unavailable && <span> · {t("部分档案照不可用")}</span>}
     {!!actor.tags?.length && <div title={actor.tags.join(' · ')}>{actor.tags.join(' · ')}</div>}</>
 }

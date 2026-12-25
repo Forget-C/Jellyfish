@@ -16,4 +16,3 @@ export type ActorPhotoRemoval = {
     next_default: (number | null);
     blockers: Array<string>;
 };
-
