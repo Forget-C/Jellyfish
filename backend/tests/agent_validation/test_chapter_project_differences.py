@@ -113,3 +113,55 @@ def test_one_review_per_relation_and_period():
         kept, = api.get(edges + watch).json()['data']['items']
         assert (kept['semantic'], kept['condition'], kept['source_id']) == ('keeps', '长期', left)
         assert sorted(link['start_year'] for link in links if link['semantic'] == 'partner') == [2001, 2003]
+
+
+def test_formal_denial_only_suspends_same_period_and_condition():
+    raw = '2001年1月1日林渡和江涛并非合伙人。'
+    api = None
+
+    def prepare(client, before):
+        nonlocal api
+        api = client
+        people = [dict(id=str(i), name=name, start=raw.index(name), end=raw.index(name)+2,
+                       excerpt=name, source='manual', mentioned_only=False, attributes=dict(kind='person'))
+                  for i, name in enumerate(['林渡', '江涛'])]
+        client.patch(CHAPTER, json=dict(source_identities=people,
+                                        expected_basis_version=before['basis_version'])).raise_for_status()
+
+    with facts_task(raw, [], prepare=prepare, mysql=bool(os.getenv(TARGET_ENV))) as (_, analyze, _, _, replies, _):
+        claim = dict(code='partner', source='0', target='1', start=0, excerpt=raw, scope='现实',
+                     basis='story', period=dict(change='denied', when='2001年1月1日'))
+        replies.append((json.dumps(dict(relations=[claim])), 'stop'))
+        task = analyze('story_facts')
+        assert task['status'] == 'succeeded', task
+        root = '/api/v1/studio/projects/project/'
+
+        def post(path, **data):
+            return api.post(path, json=data).raise_for_status().json()['data']
+
+        def preview(**changes):
+            return post(CHAPTER + '/identity-preview', role_changes=dict(edits={}, **changes))
+
+        options = preview(selections=[])['evidence']
+        targets = {option['key']: post(root+'story-identities', request_id=str(uuid4()), expected_revision=0,
+                   attributes=dict(kind='person', display_name=option['name']))['id'] for option in options}
+        first, second = targets.values()
+        path = root + 'story-relations'
+
+        def relation(year, scope='现实'):
+            return post(path, request_id=str(uuid4()), expected_revision=0, source_id=first, target_id=second,
+                        semantic='partner', scope=scope, evidence='合伙协议', confirmed_setting=True,
+                        start_year=year, end_year=year)
+
+        contested, later, dream = relation(2001), relation(2003), relation(2001, '梦境')
+        changes = dict(project_matches=targets)
+        confirmation = preview(**changes)['confirmation']
+        assert len(api.get(path+'/'+first).json()['data']['items']) == 3
+        save_chapter_sync(api, CHAPTER, json=dict(role_changes=dict(edits={}, confirmation=confirmation,
+                                                                    **changes))).raise_for_status()
+        assert {row['id'] for row in api.get(path+'/'+first).json()['data']['items']} == {later['id'], dream['id']}
+        url = root + 'story-evidence/relation/' + contested['id']
+        fact = next(row for row in api.get(url).json()['data']['items'] if row['field'] == 'semantic')
+        against = next(g for g in fact['groups'] if g['stance'] == 'against')
+        assert api.post(url+'/source', json=dict(source=against['sources'][0], fact_id=fact['id'],
+                     request_id=str(uuid4()), expected_count=0, withdrawn=True)).status_code == 409

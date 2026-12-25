@@ -9,6 +9,7 @@ from app.models.story_evidence import StoryChapterSource
 from app.models.studio_projects import Chapter, ChapterHistory
 from app.schemas.studio.story_identities import StoryDetails
 from app.schemas.studio.story_evidence import ChapterCitation, SourceWrite
+from app.services.chapters import project_counterevidence
 from app.services.chapters.explanations import storyboard_explanations
 from app.services.chapters.revision import locate_quote, sentence_context
 from app.services.studio.story_evidence import change_source, report
@@ -117,15 +118,19 @@ async def maintain_sources(db, record, project_id):
     sources = (await db.scalars(select(StoryChapterSource).where(
         StoryChapterSource.project_id == project_id,
         StoryChapterSource.chapter_id == record.chapter_id).with_for_update())).all()
-    if not sources:
+    claims = list(project_counterevidence.candidates(record.content))
+    if not sources and not claims:
         return
     graph = ProjectStoryGraph(db, project_id)
     await graph.project(lock=True)
     if not await allows_story(db, project_id, 'read'):
         raise HTTPException(409, '无法核实项目出处，未保存章节')
+    counter_ids = await project_counterevidence.reconcile(graph, record, claims)
     text = record.content['raw_text']
     facts = {}
     for source in sources:
+        if source.request_id in counter_ids:
+            continue
         prior = await db.get(ChapterHistory, source.history_id)
         if not prior or prior.chapter_id != record.chapter_id or not (target := _target(prior.content, source.owner)):
             raise HTTPException(409, '无法核实原出处，未保存章节')

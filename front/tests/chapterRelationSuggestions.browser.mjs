@@ -7,6 +7,8 @@ export async function checkRelations({ device, origin, studio, read, chapter }) 
   const preview = changes => read(path + '/identity-preview', { role_changes: { edits: {}, ...changes } })
   const { evidence } = await preview({ selections: [] })
   const project_matches = {}
+  const counter = process.argv.includes('--counter')
+  let contested, earlier
   const suggestions = async () => (await read(path + '/project-differences')).filter(row => row.field === 'relation')
   for (const display_name of ['工程师', '眼镜', '林渡', '阿旧']) {
     const { id } = await read(studio + project + '/story-identities', {
@@ -15,12 +17,64 @@ export async function checkRelations({ device, origin, studio, read, chapter }) 
     })
     const current = { [evidence.find(row => row.kind === 'identity' && row.name === display_name).key]: id }
     Object.assign(project_matches, current)
+    if (counter && display_name === '眼镜') {
+      const person = await read(studio + project + '/story-identities', {
+        request_id: crypto.randomUUID(), expected_revision: 0, attributes: { display_name: '陈叔', kind: 'person' },
+      })
+      const own = (period = {}) => read(edges.slice(0, -1), {
+        request_id: crypto.randomUUID(), source_id: person.id, target_id: id, semantic: 'owns',
+        reusable: true, share: '独占', confirmed_setting: true, expected_revision: 0,
+        evidence: '陈叔的独有财产清单', scope: '现实', ...period,
+      })
+      contested = await own()
+      earlier = await own({ start_year: 1970, end_year: 1975 })
+      const url = studio + project + '/story-evidence/relation/' + contested.id
+      const fact = (await read(url)).items.find(row => row.field === 'semantic')
+      const notes = [['doubt', '阿旧怀疑'], ['dialogue', '林渡的对白'], ['retelling', '已知谎言的转述']]
+      for (const [expected_count, [action, reason]] of notes.entries()) {
+        await read(url + '/review', {
+          request_id: crypto.randomUUID(), fact_id: fact.id, expected_count, scope: fact.scope, action, reason,
+        })
+        assert.equal((await read(edges + id)).items.length, 2)
+      }
+      assert.deepEqual((await read(url)).items.find(row => row.id === fact.id).reviews.map(row => row.reason),
+        notes.map(([, reason]) => reason))
+    }
     const { confirmation } = await preview({ project_matches: current })
     await read(path, { role_changes: { edits: {}, project_matches: current, confirmation } }, 'PATCH')
     if (display_name === '工程师') assert.deepEqual(await suggestions(), [])
   }
   const [owner, item] = Object.values(project_matches)
   const rows = await suggestions()
+  if (counter) {
+    assert.deepEqual((await read(edges + item)).items.map(edge => edge.id), [earlier.id])
+    const source = studio + project + '/story-evidence/relation/' + contested.id
+    const report = await read(source)
+    const fact = report.items.find(row => row.field === 'semantic')
+    assert.equal(fact.pending, true)
+    const against = fact.groups.find(group => group.stance === 'against')
+    assert.ok(report.citations[against.sources[0].request_id].sentence.includes('工程师的眼镜'))
+    const page = await device()
+    page.setDefaultTimeout(8000)
+    const click = name => page.getByRole('button', { name, exact: true }).click()
+    await page.goto(origin + project + '?tab=chapters')
+    await click(/车间 · 编辑章节/)
+    await click('故事理解')
+    await click(/查看差异/)
+    await page.getByText(/同范围实质反证/).first().waitFor()
+    await page.goto(origin + project + '?tab=story')
+    await click('章节建议')
+    await page.getByText(/同范围实质反证/).first().waitFor()
+    await page.getByText(/陈叔的独有财产清单/).first().waitFor()
+    await page.getByText(/区分变化与反证/).click()
+    for (const reason of ['剧情变化', '后文揭示', '分析错判', '主动改设定', '来源失效']) {
+      await page.getByText(reason, { exact: true }).first().waitFor()
+    }
+    await read(path, { title: '核对反证' }, 'PATCH')
+    assert.equal((await read(source)).items.find(row => row.id === fact.id).groups.length, 2)
+    assert.ok((await read(path)).understanding.events.some(row => row.action === '递给'))
+    return
+  }
   assert.equal(rows.length, 1)
   assert.equal(rows[0].value, '工程师 · 拥有 · 眼镜')
   assert.deepEqual((await read(edges + owner)).items, [])
