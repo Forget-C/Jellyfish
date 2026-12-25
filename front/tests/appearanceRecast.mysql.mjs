@@ -116,7 +116,8 @@ try {
   assert.equal(album.items.find(m => m.file_id === output.file_id).view_angle, 'LEFT')
   const bytes = await (await page.request.get(studio + '/files/' + output.file_id + '/download')).body()
   assert.equal(bytes.readUInt32BE(16), 81)
-  console.log({task_id, output, project: project.id, original: actor.id, current: other.id})
+  const record = data => process.stdout.write(JSON.stringify(data) + '\n')
+  record({ task_id, output, project: project.id, original: actor.id, current: other.id })
   await page.goto(origin)
   await button('任务中心').click()
   await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
@@ -220,7 +221,14 @@ try {
   const added = [original, latest].map(task => task.outputs[0].file_id)
   assert.deepEqual(updated.items.filter(row => !added.includes(row.file_id)), album.items)
   assert.equal(updated.items.length, album.items.length + 2)
-  console.log({original: original.task_id, latest: latest.task_id, added, latestPrompt})
+  for (const [index, task] of [result, original, latest].entries()) {
+    const file = task.outputs[0].file_id
+    const download = await page.request.get(studio + '/files/' + file + '/download')
+    assert.equal(download.status(), 200)
+    assert.equal((await download.body()).readUInt32BE(16), 81 + index)
+    assert.equal(requests[index].body.prompt, task.metadata.appearance_candidate.execution_prompt)
+    record({ request: [...keys][index], task: task.task_id, file, ordinal: index + 1 })
+  }
   // 已发送后原演员仍有效，但局改指定的原成员已移至另一视角。
   await open(other.name)
   await button('局部修改档案照 ' + second.id).click()
@@ -248,5 +256,5 @@ try {
   assert.equal((await send(studio + '/files/' + stale.outputs[0].file_id)).usage_count, 0)
   assert.equal((await send(controls)).media_calls.length, 4)
   assert.deepEqual((await send(controls)).calls, [])
-  console.log({editTask, stale: stale.outputs[0]})
+  record({ request: edit.request().headers()['idempotency-key'], editTask, stale: stale.outputs[0] })
 } finally { await cleanup() }

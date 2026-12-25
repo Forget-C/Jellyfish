@@ -58,7 +58,11 @@ try {
       button('生成并补入档案').click(),
     ])
     assert.equal(response.status(), 201, await response.text())
-    return { id: (await response.json()).data.task_id, prompt }
+    const id = (await response.json()).data.task_id
+    const request = response.request().headers()['idempotency-key']
+    assert.ok(request)
+    process.stdout.write(JSON.stringify({ request, id, angle }) + '\n')
+    return { id, prompt }
   }
   const read = id => send(api + '/api/v1/film/tasks/' + id + '/result')
   await button('选用档案照 ' + alternative.id).click()
@@ -191,6 +195,7 @@ try {
   const third = await submit(actor.name, '背面')
   assert.equal((await send(api + '/api/v1/film/tasks/' + third.id + '/cancel', {})).status, 'cancelled')
   assert.equal((await recover(third.id)).status(), 409)
+  assert.deepEqual((await read(third.id)).outputs, [])
   await send(controls, { pause_worker: false })
   assert.deepEqual((await reread())[1], photos)
   const { media_calls, calls } = await send(controls)

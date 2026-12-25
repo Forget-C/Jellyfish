@@ -73,7 +73,7 @@ try {
   assert.equal(initial.status, 'queued')
   assert.deepEqual((await control()).media_calls, [])
   assert.deepEqual((await control()).calls, [])
-  record({ project, queued, initial: initial.metadata })
+  record({ project, queued, request: request.key, initial: initial.metadata })
 } finally {
   await cleanup()
 }
@@ -101,7 +101,7 @@ try {
   assert.equal(first.filter(c => c.submit).length, 1)
   assert.equal(first.filter(c => c.download).length, 1)
   await update({ hold_first_poll: true })
-  const { id: accepted } = await submit(tab, true)
+  const { id: accepted, key: acceptedKey } = await submit(tab, true)
   await until(async () => (await update()).media_calls.some(c => c.held))
   const before = await read(result(accepted))
   assert.equal(before.status, 'running')
@@ -109,7 +109,7 @@ try {
   assert.equal(before.metadata.appearance_candidate.appearance, portraitText)
   assert.equal(before.initiator_user_id, 'artist')
   const prior = (await update()).media_calls
-  record({ accepted, before: before.metadata, prior })
+  record({ accepted, request: acceptedKey, before: before.metadata, prior })
   const remote = prior.findLast(c => c.submit).submit
   assert.equal(prior.find(c => c.held).poll, remote)
   await read(actors + '/' + actor.id, { hair: '银发', expected_settings: { hair: '黑发' } }, 'PATCH')
@@ -201,7 +201,7 @@ try {
   assert.deepEqual((await read(tasks + '?project_id=' + project.id)).items.map(t => t.task_id).sort(), [queued, accepted].sort())
   // 样本 Q。新 Worker 仍需原发起人的演员更新资格，旧 HTTP 返回时权限已恢复。
   await update({ hold_first_poll: true })
-  const { id: revoked } = await submit(tab, true)
+  const { id: revoked, key: revokedKey } = await submit(tab, true)
   await until(async () => (await update()).media_calls.filter(c => c.held).length === 2)
   const paused = await read(result(revoked))
   assert.equal(paused.metadata.appearance_candidate.external_status, 'accepted')
@@ -222,7 +222,10 @@ try {
   assert.deepEqual(late, [...sent.slice(0, -1), { ...sent.at(-1), returned: true }])
   assert.deepEqual(await read(images), corrected)
   assert.equal((await read(result(revoked))).error_code, 'task_access_denied')
-  record({ revoked, actor: actor.id, rejected: stopped.error_code, late: late.slice(-2) })
+  assert.deepEqual((await update()).calls, [])
+  assert.equal(late.length, 9)
+  assert.equal(sent.at(-2).body.contents[0].text, paused.metadata.appearance_candidate.execution_prompt)
+  record({ revoked, request: revokedKey, actor: actor.id, rejected: stopped.error_code, late: late.slice(-2) })
 } finally {
   await next.cleanup()
 }

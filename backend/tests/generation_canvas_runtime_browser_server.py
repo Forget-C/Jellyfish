@@ -1554,7 +1554,7 @@ async def lifespan(_app):
                     if request.method == 'POST':
                         remote = 'remote-' + str(len(control['media_calls']))
                         call = {'submit': remote}
-                        if cutover == 'resume' and os.getenv('PORTRAIT_TAKEOVER'):
+                        if cutover == 'kling' or (cutover == 'resume' and os.getenv('PORTRAIT_TAKEOVER')):
                             call['body'] = json.loads(request.content)
                         control['media_calls'].append(call)
                         if reply := control.pop('media_submit_reply', None):

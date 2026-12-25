@@ -58,7 +58,9 @@ try {
     assert.equal((await read(front)).status, 'running')
     for (let i = 0; i < 90 && (await read(back)).status !== 'failed'; i++) await page.waitForTimeout(100)
     const failed = await read(back)
-    console.log({ front, side, back, error: failed.error_code, status: failed.status, early: early.outputs })
+    const request = initial.request().headers()['idempotency-key']
+    assert.ok(request)
+    process.stdout.write(JSON.stringify({ request, front, side, back, error: failed.error_code }) + '\n')
     assert.equal(failed.status, 'failed')
     if (portrait) {
       const items = await members()
@@ -154,7 +156,7 @@ try {
       } else await own(task.task_id).getByText('输出 #1 · ' + file).waitFor({ timeout: 7000 })
       assert.equal(task.metadata.appearance_candidate.view.angle, ['FRONT', 'LEFT', 'BACK'][index])
       assert.equal((await send(studio + '/files/' + file)).usage_count, portrait ? 1 : 0)
-      console.log({ task: task.task_id, file, angle: task.metadata.appearance_candidate.view.angle })
+      process.stdout.write(JSON.stringify({ task: task.task_id, file, angle: task.metadata.appearance_candidate.view.angle }) + '\n')
     }
     assert.equal((await read(back)).metadata.appearance_candidate.retry_task_id, child)
     assert.equal(await button('仅重试这一张').count(), 0)
@@ -164,6 +166,9 @@ try {
     assert.equal(media_calls.length, portrait ? 8 : 4)
     const current = media_calls.slice(-4)
     assert.deepEqual(current.map(call => call.body.prompt.slice(-2)).sort(), ['侧面', '正面', '背面', '背面'])
+    const expected = [completed, early, failed, retried].map(task => task.metadata.appearance_candidate.execution_prompt)
+    assert.deepEqual(current.map(call => call.body.prompt).sort(), expected.sort())
+    assert.ok(current.every(call => call.body.n === 1))
     const backs = current.filter(call => call.body.prompt.endsWith('背面'))
     assert.deepEqual(backs[0], backs[1])
   }

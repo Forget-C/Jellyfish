@@ -150,7 +150,10 @@ export async function unknown(phase, reply) {
     record({ queued: queued.id, refused: refused.id, child, output: success.outputs[0].file_id, media })
     assert.deepEqual(calls, [])
     assert.deepEqual(media.filter(c => c.submit).map(c => c.reply), ['missing', 'lost', 'reject', undefined])
+    assert.deepEqual(media[3].body, media[2].body)
+    assert.equal(media.length, 6)
     for (const [index, request] of [missing, lost, refused].entries()) {
+      record({ request: request.headers['Idempotency-Key'], task: request.id, reply: media[index].reply })
       assert.equal(media[index].body.contents[0].text, (await read(request.id)).metadata.appearance_candidate.execution_prompt)
     }
     assert.deepEqual(media.filter(c => c.poll).map(c => c.poll), [media[3].submit])

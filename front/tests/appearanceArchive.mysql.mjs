@@ -38,7 +38,11 @@ try {
     await button('生成候选').click()
     const response = await pending
     assert.equal(response.status(), 201, await response.text())
-    return (await response.json()).data.task_ids
+    const tasks = (await response.json()).data.task_ids
+    const request = response.request().headers()['idempotency-key']
+    assert.ok(request)
+    record({ request, tasks })
+    return tasks
   }
   const recover = async id => {
     const receipt = page.waitForResponse(r => r.url().endsWith('/' + id + '/archive'))
@@ -54,6 +58,8 @@ try {
     assert.equal(result.metadata.appearance_candidate.external_status, 'succeeded')
     assert.deepEqual(result.outputs, [])
     assert.equal(await row(id).getByRole('button', { name: '选用这张图片' }).count(), 0)
+    const submissions = (await send(controls)).media_calls.filter(c => c.submit)
+    assert.ok(submissions.every(c => c.body?.contents), '缺少远端创建实收，无法逐项核对取回来源')
     record({ id, failed: result.error_code, media: (await send(controls)).media_calls })
   }
   const done = async (id, source) => {
@@ -140,6 +146,23 @@ try {
   assert.equal(all.media_calls.filter(c => c.poll).length, 7)
   assert.equal(all.media_calls.filter(c => c.download).length, 7)
   assert.deepEqual(all.calls, [])
+  // 按实际提示词和原件摘要匹配远端任务。两视角可能乱序受理，不能按下标配对。
+  for (const [task, output, replies] of [
+    [id, digest, ['lost', undefined]], [front, frontDigest, [undefined, undefined]],
+    [side, sideDigest, [undefined]], [missing, null, ['lost', 'expired']],
+  ]) {
+    const prompt = (await read(task)).metadata.appearance_candidate.execution_prompt
+    const submissions = all.media_calls.filter(c => c.submit && c.body.contents[0].text === prompt)
+    assert.equal(submissions.length, 1)
+    const { submit: remote, body } = submissions[0]
+    assert.equal(body.settings.n, 1)
+    const polls = all.media_calls.filter(c => c.poll === remote)
+    const downloads = all.media_calls.filter(c => c.download === '/' + remote + '.png')
+    assert.equal(polls.length, replies.length)
+    assert.deepEqual(downloads.map(c => c.reply), replies)
+    if (output) assert.ok(downloads.every(c => c.digest === output))
+    record({ task, remote, queries: polls.length, downloads: downloads.length, output })
+  }
   assert.deepEqual((await readdir(generated)).sort(), [child, side, replacement].sort())
   assert.equal((await send(studio + '/entities/actor?project_id=' + project.id)).items.length, 0)
   const file = studio + '/files/' + (await read(child)).outputs[0].file_id

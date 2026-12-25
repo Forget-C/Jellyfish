@@ -28,7 +28,8 @@ try {
   }
   const pending = page.waitForResponse(r => r.url().endsWith('/appearance-candidates') && r.request().method() === 'POST')
   await button('生成候选').click()
-  const { data: { task_ids: [front, side] } } = await (await pending).json()
+  const initial = await pending
+  const { data: { task_ids: [front, side] } } = await initial.json()
   const row = task => page.getByRole('status').filter({ hasText: task })
   const read = task => send(api + '/api/v1/film/tasks/' + task + '/result')
   await row(side).getByText('已归档，待采用').waitFor({ timeout: 16000 })
@@ -43,7 +44,7 @@ try {
   await unlink(block)
   const failed = await read(front)
   const record = data => process.stdout.write(JSON.stringify(data) + '\n')
-  record({ front, side, status: failed.status, error: failed.error_code, outputs: early.outputs })
+  record({ request: initial.request().headers()['idempotency-key'], front, side, status: failed.status, error: failed.error_code, outputs: early.outputs })
   assert.equal(failed.status, 'failed')
   assert.deepEqual(failed.outputs, [])
   assert.equal((await page.request.post(studio + '/generation-tasks/appearance-tasks/' + front + '/retry')).status(), 409)
@@ -77,7 +78,8 @@ try {
   await page.getByRole('textbox', { name: '外貌要求' }).fill('白发青年')
   const posted = page.waitForResponse(r => r.url().endsWith('/appearance-candidates') && r.request().method() === 'POST')
   await button('生成候选').click()
-  const { data: { task_id: stored } } = await (await posted).json()
+  const submission = await posted
+  const { data: { task_id: stored } } = await submission.json()
   await row(stored).getByText('文件归档 · 失败').waitFor({ timeout: 15000 })
   const temporary = await readFile(join(output, 'media', 'generated', stored, '0'))
   assert.deepEqual((await read(stored)).outputs, [])
@@ -91,7 +93,10 @@ try {
   assert.equal(download.status(), 200)
   assert.deepEqual(await download.body(), temporary)
   assert.deepEqual((await read(stored)).outputs, [])
-  assert.equal((await send(controls)).media_calls.length, 3)
+  const received = (await send(controls)).media_calls
+  assert.equal(received.length, 3)
+  const prompts = [failed, early, await read(stored)].map(t => t.metadata.appearance_candidate.execution_prompt)
+  assert.deepEqual(received.map(c => c.body.prompt).sort(), prompts.sort())
   assert.deepEqual((await send(controls)).calls, [])
-  record({ missing, stored, restored, output: result.outputs[0] })
+  record({ request: submission.request().headers()['idempotency-key'], missing, stored, restored, output: result.outputs[0] })
 } finally { await cleanup() }
