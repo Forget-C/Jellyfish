@@ -2,6 +2,7 @@ import { NewProjectIdentity } from './NewProjectIdentity'
 import { ChapterImpacts } from './ChapterImpacts'
 import { ChapterSuggestionDraft, type DraftChoice } from './ChapterSuggestionDraft'
 import { SavedSource } from './SavedSource'
+import { ChapterDeletion } from './ChapterDeletion'
 import { ChapterProjectDifferences } from './ChapterProjectDifferences'
 import { ChapterOutline } from './ChapterOutline'
 import {
@@ -2727,6 +2728,9 @@ function ChapterEditor({
                 if (sameAnalysisSource(base, latest)) setBase(latest)
                 else setConflict(latest)
               }} />}
+            {understanding && chapterId && <ChapterDeletion chapterId={chapterId} title={chapterTitle}
+              disabled={hasUnsavedChanges || saving || !!pending || analysisBusy || !!conflict}
+              done={() => { onSaved?.({}); onClose() }} />}
             {understanding && chapterId && <ChapterProjectDifferences key={chapterId + base?.basis_version} chapterId={chapterId}
               confirmChapter={!pending && !saving && !saveDisabled ? () => void handleSave() : undefined} />}
             {!understanding && returnIssue && <Button onClick={() => {

@@ -4,11 +4,13 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 const reorganize = process.argv.includes('--reorganize')
 const correct = process.argv.includes('--correct')
+const deleting = process.argv.includes('--delete')
 const repeat = process.argv.includes('--repeat')
-const revision = repeat || reorganize || correct || process.argv.includes('--revision')
+const revision = deleting || repeat || reorganize || correct || process.argv.includes('--revision')
+const offset = deleting ? 33 : repeat ? 62 : reorganize ? 38 : correct ? 37 : revision ? 31 : 23
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   env: { STORY_ACCESS_TEST: '1' },
-  prefix: 'chapter-groups-', port: repeat ? 35862 : reorganize ? 35838 : correct ? 35837 : revision ? 35831 : 35823, apiPort: repeat ? 38862 : reorganize ? 38838 : correct ? 38837 : revision ? 38831 : 38823,
+  prefix: 'chapter-groups-', port: 35800 + offset, apiPort: 38800 + offset,
 })
 try {
   const page = await device()
@@ -107,7 +109,66 @@ try {
     await page.getByText(/已更新出处/).waitFor()
     assert.equal((await send(evidence)).items.find(row => row.id === fact.id).pending, !!index)
   }
-  if (reorganize) {
+  if (deleting) {
+    const first = rows[0].path
+    const before = await send(evidence)
+    assert.equal((await page.request.delete(first)).status(), 409)
+    const preview = await send(first + '/deletion-preview')
+    assert.deepEqual(preview.items.map(row => [row.value, row.effect]).sort(),
+      [['小林', '失去最后支持'], ['老林', '仍有独立支持']])
+    const keep = preview.items.find(row => row.value === '小林')
+    const post = settings => page.request.post(first + '/deletion', { data: { token: preview.token, settings } })
+    assert.equal((await post([keep.id, crypto.randomUUID()])).status(), 409)
+    assert.deepEqual(await send(evidence), before)
+    assert.equal((await send(first)).raw_text, rows[0].raw_text)
+    await page.goto(origin + story + '?tab=chapters')
+    await button(/早班 · 编辑章节/).click()
+    await button('故事理解').click()
+    const modal = page.getByRole('dialog', { name: '删除章节' })
+    await button('预览删章').click()
+    await modal.getByText(/仍有独立支持/).waitFor()
+    await modal.getByRole('checkbox', { name: /小林/ }).check()
+    await modal.getByRole('button', { name: /取\s*消/ }).click()
+    assert.deepEqual(await send(evidence), before)
+    await button('预览删章').click()
+    await modal.getByRole('checkbox', { name: /小林/ }).check()
+    await modal.getByRole('button', { name: '确认删除章节' }).click()
+    await modal.waitFor({ state: 'hidden' })
+    assert.equal((await page.request.get(first)).status(), 404)
+    assert.equal((await page.request.get(first + '/history')).status(), 404)
+    assert.equal((await page.request.get(first + '/outline-changes?project_id=' + project_id)).status(), 404)
+    const outline = await send(chapters + '?project_id=' + project_id)
+    assert.ok(!outline.items.some(row => row.index === 1))
+    assert.ok(!(await send(inbox)).some(item => item.chapter_index === 1))
+    const after = await send(evidence)
+    assert.ok(!JSON.stringify(after).includes('早班工友'))
+    assert.deepEqual(Object.values(after.citations).map(c => c.chapter_index), [2, 2])
+    const converted = after.items.find(row => row.id === keep.id)
+    assert.equal(converted.pending, false)
+    const restore = await page.request.post(evidence + '/source', { data: {
+      request_id: crypto.randomUUID(), fact_id: keep.id, source: converted.withdrawn[0],
+      withdrawn: false, expected_count: 1,
+    } })
+    assert.equal(restore.status(), 409)
+    const forged = await page.request.post(evidence, { data: {
+      request_id: crypto.randomUUID(), stance: 'support', fact_id: keep.id,
+      sources: [{ kind: 'setting', request_id: crypto.randomUUID() }],
+    } })
+    assert.equal(forged.status(), 422)
+    assert.ok(converted.groups.some(g => g.sources[0].kind === 'setting'))
+    await page.goto(origin + story + '?tab=story')
+    await button(/林先生.*车间工程师/).click()
+    await page.getByText('身份事实依据', { exact: true }).click()
+    await page.getByLabel('核对事实').selectOption(keep.id)
+    await page.getByText(/独立项目设定/).first().waitFor()
+    const second = rows[1].path
+    const plan = await send(second + '/deletion-preview')
+    await send(second + '/deletion', { token: plan.token, settings: [] })
+    const final = await send(evidence)
+    assert.deepEqual(final.citations, {})
+    assert.equal(final.items.find(item => item.value === '老林').pending, true)
+    assert.equal(final.items.find(item => item.id === keep.id).pending, false)
+  } else if (reorganize) {
     const lastYear = async () => (await send(inbox)).find(row => row.value === '老林' && row.chapter_index === 3)
     await send(rows[2].path + '/suggestion-decisions?project_id=' + project_id, {
       token: (await lastYear()).token, action: '明确排除', reason: '当年未使用该称谓',

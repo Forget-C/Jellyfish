@@ -46,7 +46,7 @@ class DecisionRef(BaseModel):
     """Request IDs are unique within a project and decision family."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    kind: Literal["identity", "relation", "chapter"]
+    kind: Literal["identity", "relation", "chapter", "setting"]
     request_id: UUID
 
 
@@ -120,8 +120,8 @@ class EvidenceWrite(EvidenceGroup):
     @field_validator("sources")
     @classmethod
     def unique_sources(cls, refs):
-        if any(ref.kind == "chapter" for ref in refs):
-            raise ValueError("正式章源只能从章节建议提交")
+        if any(ref.kind in ("chapter", "setting") for ref in refs):
+            raise ValueError("正式章源和独立设定须从章节核对入口提交")
         if len(set(refs)) != len(refs):
             raise ValueError("不能重复引用同一决定")
         return refs
