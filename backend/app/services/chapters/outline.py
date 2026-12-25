@@ -291,6 +291,28 @@ def preserve_wording(previous, replacements, scope):
     return result
 
 
+def check_updated_reception(previous, events, cited):
+    """旧概述涉及误认时，同一人同处的接收和后续认知不能从更新中一起略去。"""
+    def subjects(event, role):
+        return {p['identity_id'] for p in event.get('participants', []) if p.get('identity_id')
+                and role in (p['role'], *p.get('additional_roles', []))}
+
+    mistaken = {person for event in previous.get('events', [])
+                if (event.get('cognition') or {}).get('stance') == '误认'
+                for person in subjects(event, '认知者')}
+    if not mistaken:
+        return
+    heard = {(event['start'], event['excerpt'], person): event for event in events if event.get('reception')
+             for person in subjects(event, '听者') & mistaken}
+    for event in events:
+        if not event.get('cognition'):
+            continue
+        for person in subjects(event, '认知者') & mistaken:
+            reception = heard.get((event['start'], event['excerpt'], person))
+            if reception and (reception not in cited or event not in cited):
+                raise DirectingOutputError(f"请核对概述中「{event['excerpt'][:80]}」的接收与认知变化")
+
+
 def read_outline(llm, inputs):
     """共用分析预算和本章查证工具，仅在有有效事实时发起概括。"""
     events, relations = outline_facts(inputs)
@@ -320,6 +342,8 @@ def read_outline(llm, inputs):
         outline = {}
         if isinstance(overview, Overview):
             outline = dict(summary=overview.summary.strip(), **overview.resolve(events, relations, overview.summary))
+            if previous.get('needs_review'):
+                check_updated_reception(previous, events, outline['events'])
         if overview.items:
             outline['items'] = [dict(kind=item.kind, text=item.text.strip(), **item.resolve(events, relations, item.text))
                                 for item in overview.items]
