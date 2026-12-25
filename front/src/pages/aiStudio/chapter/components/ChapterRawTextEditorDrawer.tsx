@@ -26,7 +26,7 @@ import { StoryRoles, type RoleDraft } from './StoryRoles'
 import { AnalysisScope } from './AnalysisScope'
 import { RevisionImpact, useRevisionPreview } from './RevisionImpact'
 import type { IdentityDraft } from './IdentityChanges'
-import type { AutomaticReading } from './ReferenceReader'
+import { ReferenceReader, type AutomaticReading } from './ReferenceReader'
 import { sourceRelocation } from './sourceRelocation'
 import { currentLanguage } from '../../../../i18n'
 import { useUiText } from '../../../../uiText'
@@ -79,6 +79,7 @@ function retainsReferenceBasis(before: SourceIdentity[], after: SourceIdentity[]
   })
 }
 
+type ScriptWait = SourceSpan & { structural: boolean; excerpt: string; reference: NonNullable<AutomaticReading['references']>[number] }
 type DraftReading = { referenceTask?: boolean; reading?: AutomaticReading; id: string; source?: string; completed?: string; latest?: string }
 type CheckBasis = { taskId: string; raw: string; notes: SourceExplanation[] }
 type RepairReceipt = { id: string; instructions: string; requestId: string }
@@ -535,6 +536,7 @@ function ChapterEditor({
   const preparationTask = useRef<string>()
   const [preparationError, setPreparationError] = useState<string>()
   const [previewScript, setPreviewScript] = useState(false)
+  const [scriptWaits, setScriptWaits] = useState<ScriptWait[]>([])
   const [scriptCandidate, setScriptCandidate] = useState<ScriptDraft>()
   const [preparing, setPreparing] = useState(false)
   const [script, setScript] = useState(local?.script)
@@ -1074,10 +1076,12 @@ function ChapterEditor({
           onSucceeded: async result => {
             const reading = result as AutomaticReading & FactReceipt & {
               classification_progress?: ClassificationReceipt; project_id?: string; chapter_id?: string
+              script_waits?: ScriptWait[]; script_candidate?: ScriptDraft
               applied: boolean; classifications: SourceClassification[]
             }
-            if ('script_candidate' in reading && reading.script_candidate) {
-              setScriptCandidate(reading.script_candidate as ScriptDraft)
+            if (reading.script_candidate || reading.script_waits?.length) {
+              setScriptWaits(reading.script_waits ?? [])
+              setScriptCandidate(reading.script_candidate)
               setPreviewScript(true)
               setAnalysisId(undefined)
               return
@@ -2850,10 +2854,18 @@ function ChapterEditor({
                 JSON.stringify(next.scenes) === JSON.stringify(saved.scenes) ? undefined : next)
             } }} hasSource={!!rawText.trim()}
             prepare={() => { setPreparing(!!rawText.trim()); setUnderstanding(!!rawText.trim()); switchPane(rawText.trim() ? 'explanations' : 'body') }} /> : <>
-          {preparing && understanding && scriptCandidate && (previewScript ?
+          {preparing && understanding && (!!scriptCandidate || scriptWaits.length > 0) && (previewScript ?
             <section className="chapter-source-card" aria-label={uiText('剧本候选')}>
               <strong>{uiText('剧本候选')}</strong>
-              {scriptCandidate.scenes.map(scene => <article key={scene.id}>
+              {scriptWaits.length > 0 && <p>{uiText('转换未完成。仅展示可独立使用的内容，核对后由你决定是否重新生成。')}</p>}
+              {scriptWaits.map(({ reference, structural, excerpt, start, end }) =>
+                <article key={start + '-' + reference.start + '-' + reference.end}>
+                  <strong>{structural ? uiText('场界与后续叙事层次待核对') : uiText('参与者未定，暂停此项')} [{start},{end})</strong>
+                  <blockquote style={{ whiteSpace: 'pre-wrap', maxHeight: '15vh', overflowY: 'auto' }}>{excerpt}</blockquote>
+                  <p>{uiText(reference.certainty ?? '待核对')} · {reference.reason}</p>
+                  <ReferenceReader raw={rawText} identities={identities} reading={base?.understanding} focus={reference} />
+                </article>)}
+              {scriptCandidate?.scenes.map(scene => <article key={scene.id}>
                 <h3>{scene.source_number} · {scene.heading}</h3>
                 {scene.items.map(item => <p key={item.id}>
                   <strong>{item.attributes?.speaker}{item.attributes?.performance}</strong>
@@ -2862,16 +2874,16 @@ function ChapterEditor({
                     .map(person => <small key={person.id}> · {person.name}</small>)}
                 </p>)}
               </article>)}
-              <ScriptOrigins draft={scriptCandidate} />
+              {scriptCandidate && <ScriptOrigins draft={scriptCandidate} />}
               <Space wrap>
-                <Button type="primary" disabled={actionsLoading || analysisBusy || !!conflict || hasUnsavedChanges ||
+                {scriptCandidate && <Button type="primary" disabled={actionsLoading || analysisBusy || !!conflict || hasUnsavedChanges ||
                   !ownership.editable || !!base?.structured_script || scriptCandidate.conversion?.basis_version !== base?.basis_version}
                   onClick={() => {
                     if (!canWrite()) return
                     setScript(scriptCandidate)
                     setPreparing(false)
                     setArea('script')
-                  }}>{uiText('应用到本机稿')}</Button>
+                  }}>{uiText('应用到本机稿')}</Button>}
                 <Button onClick={() => setPreviewScript(false)}>{uiText('暂不应用')}</Button>
               </Space>
             </section> : <Button onClick={() => setPreviewScript(true)}>{uiText('查看剧本候选')}</Button>)}

@@ -17,15 +17,47 @@ def _participants(inputs, start, end):
 
     people = [*inputs.identities, *inputs.prior.get('identity_reading', [])]
     valid = {row['id'] for row in people if current(row)}
-    refs = [*inputs.prior.get('references', []), *(r for p in inputs.identities for r in p.get('references', []))]
-    for ref in refs:
+    manual = {(ref['start'], ref['end']): dict(ref, targets=ref['targets'] if ref.get('targets') is not None
+                                               else [person['id']])
+              for person in inputs.identities for ref in person.get('references', [])}
+    automatic = [ref for ref in inputs.prior.get('references', []) if (ref['start'], ref['end']) not in manual]
+    for ref in [*automatic, *manual.values()]:
         if not start <= ref['start'] < ref['end'] <= end:
             continue
-        if (not current(ref) or not all(map(current, ref.get('evidence', [])))
-                or ref.get('certainty') != '已确定' or not ref.get('targets')
-                or not set(ref['targets']) <= valid):
-            raise DirectingOutputError('请先核对参与者指代：' + ref['excerpt'])
-        yield ref
+        usable = current(ref) and all(map(current, ref.get('evidence', [])))
+        if ref.get('certainty') == '有意留白':
+            usable = usable and not ref.get('targets') and ref.get('origin') in ('原文明示', '人工决定')
+        else:
+            usable = (usable and ref.get('certainty', '已确定') == '已确定' and ref.get('targets')
+                      and set(ref['targets']) <= valid)
+        yield ref, bool(usable)
+
+
+def _available_rows(inputs, rows, start, end):
+    """场内疑问按行暂停。场头本身未定时，不假设后续仍在同一叙事层。"""
+    checks = list(_participants(inputs, start, end))
+    ready, waits = [], []
+    for row in rows:
+        left, right = row.line.span
+        # 照录原话不需要推定话中所指，只有说话人的不确定性会改变这条对白。
+        first, last = row.fields['speaker'].span if row.kind == 'dialogue' and 'speaker' in row.fields else (left, right)
+        blockers = [ref for ref, usable in checks if not usable and ref['start'] < last and ref['end'] > first]
+        if not blockers or row.kind == 'screen_text':
+            ready.append(row)
+            continue
+        structural = row.kind == 'scene'
+        for ref in blockers:
+            waits.append(dict(start=left, end=end if structural else right, structural=structural,
+                              reference=ref, excerpt=inputs.raw_text[left:end if structural else right]))
+        if structural:
+            break
+    if waits:
+        # 若场内全部内容等待，不能为该场交付一个空壳。
+        populated = {row.scene_id for row in ready if row.kind != 'scene'}
+        ready = [row for row in ready if row.scene_id in populated]
+    refs = [ref for ref, usable in checks if usable and any(
+        row.line.span[0] <= ref['start'] < ref['end'] <= row.line.span[1] for row in ready)]
+    return ready, refs, waits
 
 
 def _content(row, refs, members):
@@ -46,7 +78,8 @@ def _content(row, refs, members):
                     item['participant_ids'].append(member['id'])
                 if kind == 'dialogue':
                     item['participation'][member['id']] = dict(roles=['speaker'])
-    if kind == 'dialogue' and not item['participant_ids']:
+    if kind == 'dialogue' and not item['participant_ids'] and not any(
+            ref.get('certainty') == '有意留白' and start <= ref['start'] < ref['end'] <= end for ref in refs):
         raise DirectingOutputError('请先核对说话人的指代：' + attrs['speaker'])
     return item
 
@@ -61,7 +94,14 @@ def convert_script(inputs):
                 or row['category'] in ('文档信息', '背景设定', '待定事项') and '场次划分' not in row.get('keep', [])):
             raise DirectingOutputError('请核对原文用途并仅选择可转换的完整场次')
     rows = script_structure(text, allowed=inputs.authorized)
-    refs = list(_participants(inputs, start, end))
+    rows, refs, waits = _available_rows(inputs, rows, start, end)
+    if waits and not rows:
+        return None, waits
+    return _candidate(inputs, rows, refs, start, end), waits
+
+
+def _candidate(inputs, rows, refs, start, end):
+    text = inputs.raw_text
     scenes, targets, fields = [], {}, {}
     members = {}
     for row in rows:

@@ -231,7 +231,8 @@ def analyze(llm, inputs):
     """一次综合判断整章，拒绝遗漏、改写或打乱顺序的结果。"""
     if inputs.script_basis:
         from app.services.structured_script.conversion import convert_script
-        return AnalysisResult(classifications=[], script_candidate=convert_script(inputs))
+        candidate, waits = convert_script(inputs)
+        return AnalysisResult(classifications=[], script_candidate=candidate, script_waits=waits)
     return _analyze_story(llm, inputs)
 
 
@@ -615,7 +616,8 @@ async def deliver_analysis(db, task, result):
     inputs = task.input_snapshot['agent_input']
     if inputs.get('script_basis'):
         # 只交付候选。正式保存时再核验任务归属及章节版本。
-        result['script_candidate']['conversion']['task_id'] = task.id
+        if candidate := result.get('script_candidate'):
+            candidate['conversion']['task_id'] = task.id
         result['applied'] = False
         return
     checks = (result.get('identity_reading') or {}).get('project_checks')

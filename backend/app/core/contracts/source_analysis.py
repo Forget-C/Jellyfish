@@ -430,6 +430,7 @@ class Reading(BaseModel):
 
 class AnalysisResult(BaseModel):
     """可按原文位置逐处核对的自动分类。"""
+    script_waits: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     script_candidate: dict | None = Field(None, exclude_if=lambda value: value is None)
     outline: dict | None = Field(None, exclude_if=lambda value: value is None)
     fact_target: FactTarget | None = Field(None, exclude_if=lambda value: value is None)

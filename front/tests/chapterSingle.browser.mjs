@@ -263,6 +263,20 @@ try {
     assert.equal(latest.raw_text, raw)
     assert.equal((await get(controls)).analysis_calls.length, 6)
     assert.ok(writes.slice(6).every(route => route === new URL(path).pathname || route.endsWith('/identity-preview')))
+    if (process.argv.includes('--script')) {
+      const choose = name => reopened.getByRole('button', { name, exact: true })
+      await choose('剧本').click()
+      await choose('生成剧本').click()
+      const preparation = reopened.getByRole('region', { name: '剧本生成准备' })
+      await preparation.getByText('有效剧情事实 ' + latest.understanding.events.filter(
+        row => !row.needs_review && !row.reference_issue && !row.pending_review).length, { exact: true }).waitFor()
+      await choose('按原稿生成候选').waitFor()
+      assert.equal(await choose('授权补查全文身份').count(), 0)
+      assert.equal(await choose('授权补查指代').count(), 0)
+      assert.deepEqual(await get(path), latest)
+      assert.equal((await get(controls)).analysis_calls.length, 6)
+      console.log('剧本依据', await preparation.innerText())
+    }
     console.log('交接', id, latest.basis_version, records.map(row => [row.id, row.saved_at]))
   }
   if (compare) {
