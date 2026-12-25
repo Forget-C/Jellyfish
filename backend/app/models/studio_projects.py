@@ -128,6 +128,7 @@ class Chapter(Base, TimestampMixin):
         self.canvas_serial = (self.canvas_serial or 0) + 1
         return name
 
+    structured_script: Mapped[dict | None] = mapped_column(JSON)
     understanding: Mapped[dict | None] = mapped_column(JSON)
 
     @property

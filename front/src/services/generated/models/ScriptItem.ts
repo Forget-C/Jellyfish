@@ -1,0 +1,12 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+/**
+ * 保留用户输入的空白和换行，只拒绝全空内容。
+ */
+export type ScriptItem = {
+    id: string;
+    kind: string;
+    text: string;
+};

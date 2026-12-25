@@ -1,17 +1,12 @@
 import { useState } from 'react'
 import { Button, Input, Space } from 'antd'
 import { useUiText } from '../../../../uiText'
+import type { AdoptedScript, ScriptDraft } from '../../../../services/generated'
 
-export type ScriptDraft = {
-  scenes: {
-    id: string
-    heading: string
-    items: { id: string; kind: 'action'; text: string }[]
-  }[]
-}
-
-export function ChapterScriptEditor({ draft, change, hasSource, disabled, prepare }: {
+export function ChapterScriptEditor({ draft, adopted, editing, change, hasSource, disabled, prepare }: {
   draft?: ScriptDraft
+  adopted?: AdoptedScript | null
+  editing: boolean
   change: (draft: ScriptDraft) => void
   hasSource: boolean
   disabled: boolean
@@ -33,7 +28,12 @@ export function ChapterScriptEditor({ draft, change, hasSource, disabled, prepar
   const update = (scene: ScriptDraft['scenes'][number]) =>
     change({ scenes: draft.scenes.map(row => row.id === scene.id ? scene : row) })
   return <div>
-    <p>{t('仅本机草稿。修改只影响剧本和采用它的下游，不会回写原文、故事理解或项目资料。')}</p>
+    <strong>{editing ? t('仅本机草稿') : t('当前正式剧本')}</strong> · <span>{t('人工创作')}</span>
+    {adopted && <details open>
+      <summary>{t('正式剧本采用的原文或设定')}</summary>
+      <p style={{ whiteSpace: 'pre-wrap', maxHeight: '8em', overflow: 'auto' }}>{adopted.source_text}</p>
+    </details>}
+    <p>{t('修改只影响剧本和采用它的下游，不会回写原文、故事理解或项目资料。')}</p>
     {draft.scenes.map((scene, index) => <section key={scene.id}>
       <h3>{t('第 {{count}} 场', { count: index + 1 })}</h3>
       <label className="chapter-editor-field">{t('场头')}
@@ -47,6 +47,8 @@ export function ChapterScriptEditor({ draft, change, hasSource, disabled, prepar
       <Button disabled={disabled} onClick={() => update({ ...scene,
         items: [...scene.items, { id: crypto.randomUUID(), kind: 'action', text: '' }],
       })}>{t('添加动作')}</Button>
+      {!scene.items.some(item => item.text.trim()) &&
+        <Button disabled={disabled} onClick={() => change({ scenes: draft.scenes.filter(row => row.id !== scene.id) })}>{t('移除空场')}</Button>}
     </section>)}
     <Button disabled={disabled} onClick={() => change({
       scenes: [...draft.scenes, { id: crypto.randomUUID(), heading: '', items: [] }],

@@ -1,0 +1,13 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { ScriptScene } from './ScriptScene';
+/**
+ * 来源与正式原文快照由服务端填入，后续改稿不覆盖。
+ */
+export type AdoptedScript = {
+    scenes: Array<ScriptScene>;
+    origin: string;
+    source_text: string;
+};

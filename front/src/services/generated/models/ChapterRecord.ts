@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AdoptedScript } from './AdoptedScript';
 import type { SourceExplanation } from './SourceExplanation';
 /**
  * 一次正式保存的只读记录。
@@ -13,6 +14,7 @@ export type ChapterRecord = {
     source_explanations: Array<SourceExplanation>;
     understanding: (Record<string, any> | null);
     manual_decisions: Array<Record<string, any>>;
+    structured_script?: (AdoptedScript | null);
     id: number;
     saved_at: string;
     saved_by?: (string | null);

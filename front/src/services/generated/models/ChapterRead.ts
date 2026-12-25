@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AdoptedScript } from './AdoptedScript';
 import type { ChapterStatus } from './ChapterStatus';
 import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
@@ -44,6 +45,7 @@ export type ChapterRead = {
      */
     draft_instance_id?: (string | null);
     understanding?: (Record<string, any> | null);
+    structured_script?: (AdoptedScript | null);
     understanding_unsaved?: boolean;
     /**
      * 摘要来自正式保存的章节大纲
