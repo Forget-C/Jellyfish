@@ -13,8 +13,8 @@ from app.dependencies import get_db
 from app.main import app
 
 
-@pytest_asyncio.fixture
-async def client(monkeypatch):
+@pytest.fixture
+def image_storage(monkeypatch):
     files = {}
     async def upload(*, key, data, **_):
         files[key] = data if isinstance(data, bytes) else data.read()
@@ -25,6 +25,10 @@ async def client(monkeypatch):
     monkeypatch.setattr(storage, "upload_file", upload)
     monkeypatch.setattr(storage, "download_file", download)
     monkeypatch.setattr(storage, "get_file_info", info)
+
+
+@pytest_asyncio.fixture
+async def client(monkeypatch, image_storage):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -291,7 +295,7 @@ async def test_copy_failure_rolls_back_and_retry_keeps_identity(client, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_mysql_concurrent_same_upload_request_returns_one_object():
+async def test_mysql_concurrent_same_upload_request_returns_one_object(image_storage):
     import asyncio
     from uuid import uuid4
     from sqlalchemy import delete
@@ -301,11 +305,13 @@ async def test_mysql_concurrent_same_upload_request_returns_one_object():
     engine = create_async_engine(isolated_database_url(), isolation_level='READ COMMITTED')
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     identity = uuid4().hex
+    file_id = None
     try:
-        async with sessions.begin() as db:
-            db.add(FileItem(tenant_id="default", id=identity, name="来源并发检查", type="image", storage_key=f"check/{identity}"))
         async with client_for(sessions) as http:
-            body = {"id": identity, "name": identity, "images": [{"file_id": identity, "view_angle": "LEFT"}]}
+            uploaded = await http.post("/api/v1/studio/files/upload", files={"file": ("actor.png", PNG, "image/png")})
+            uploaded.raise_for_status()
+            file_id = uploaded.json()["data"]["id"]
+            body = {"id": identity, "name": identity, "images": [{"file_id": file_id, "view_angle": "LEFT"}]}
             results = await asyncio.gather(*(http.post("/api/v1/studio/entities/actor/image-source", json=body) for _ in range(2)))
             assert [result.status_code for result in results] == [201, 201]
             assert all(result.json()["data"]["id"] == identity for result in results)
@@ -316,7 +322,7 @@ async def test_mysql_concurrent_same_upload_request_returns_one_object():
             (await http.delete(path, params={"review": review})).raise_for_status()
     finally:
         async with sessions.begin() as db:
-            await db.execute(delete(FileItem).where(FileItem.id == identity))
+            await db.execute(delete(FileItem).where(FileItem.id == file_id))
         await engine.dispose()
 
 

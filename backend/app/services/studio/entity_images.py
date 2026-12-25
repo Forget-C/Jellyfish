@@ -140,7 +140,7 @@ async def update_entity_image(
         if not update_data.get("file_id", obj.file_id):
             raise HTTPException(422, "请选择已有档案照")
         if "file_id" not in update_data:
-            await _checked_file_id(db, entity_type_norm, parent.project_id, obj.file_id)
+            await checked_asset_file_id(db, entity_type_norm, parent.project_id, obj.file_id)
     if update_data.get("file_id") is not None:
         update_data["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, update_data["file_id"])
     if obj.file_id and "file_id" in update_data and update_data["file_id"] != obj.file_id:
