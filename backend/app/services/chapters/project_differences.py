@@ -15,6 +15,7 @@ from app.models.studio_projects import Chapter, ChapterHistory
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceGroup
 from app.schemas.studio.story_identities import AliasCondition, StoryDetails, StoryWrite
 from app.schemas.studio.story_relations import DirectQuery
+from app.services.chapters import project_relations
 from app.services.chapters.legacy_facts import recover_facts
 from app.services.chapters.identity_clues import current_clues
 from app.services.chapters.project_recommendations import review_match
@@ -35,7 +36,7 @@ class SuggestionChoice(BaseModel):
     """只能处理刚核对过的具体建议。"""
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     token: str = Field(pattern='^[0-9a-f]{64}$')
-    action: Literal['采用称谓', '仅保留本章', '暂缓', '拒绝本次', '明确排除', '修订决定']
+    action: Literal['采用关系', '采用称谓', '仅保留本章', '暂缓', '拒绝本次', '明确排除', '修订决定']
     reason: str = Field(min_length=1, max_length=255)
     additional: list[AdditionalSource] = Field(default_factory=list, max_length=31)
     grouping: Literal['各章独立支持', '各章须合读'] | None = None
@@ -52,6 +53,8 @@ class ProjectDifference(BaseModel):
     kind: Literal['新增', '补充', '修正', '关联', '追加出处', '冲突', '一致']
     owner: str
     target: str
+    peer_id: str = ''
+    semantic: str = ''
     name: str
     field: str
     before: list[str]
@@ -186,11 +189,20 @@ async def differences(db, chapter):
                 kind='关联', owner=option['owner'], target=target, name=option['name'],
                 field='identity', before=[], value=option['name'], start=option['start'],
                 excerpt=option['excerpt'], reason='关联目标需重新核实', impact='请先核对项目关联'))
+    seen = set()
     for row in state.get('relations', []):
-        if (row['code'] == 'unspecified_kin' and not row.get('needs_review') and not row.get('pending_review')
-                and text[row['start']:row['end']] == row['excerpt']):
+        if text[row['start']:row['end']] != row['excerpt']:
+            continue
+        if row['code'] == 'unspecified_kin' and not row.get('needs_review') and not row.get('pending_review'):
             if kept := await _kinship(graph, row, linked):
                 rows.append(kept)
+                continue
+        if values := await project_relations.compare(graph, row, linked):
+            proposal = ProjectDifference(**values)
+            key = _scope(proposal)
+            if key not in seen:
+                rows.append(proposal)
+                seen.add(key)
     for row in rows:
         if row.field == 'aliases' and row.value == row.excerpt:
             left, right = sentence_context(text, row.start, row.start + len(row.excerpt))
@@ -208,7 +220,7 @@ async def project_suggestions(db, project_id):
     items = []
     for chapter in chapters:
         if await allows_chapter(db, chapter, "read"):
-            items.extend(row for row in await differences(db, chapter) if row.kind != '一致' or row.decision == '采用称谓')
+            items.extend(row for row in await differences(db, chapter) if row.kind != '一致' or row.decision in ('采用称谓', '采用关系'))
     return items
 
 
@@ -217,6 +229,8 @@ def _key(*parts):
 
 
 def _scope(item):
+    if item.semantic:
+        return _key(item.target, item.peer_id, item.semantic, item.conditions)
     return _key(item.target, item.field, item.value, item.conditions)
 
 
@@ -226,6 +240,8 @@ def _suggestion_basis(item):
 
 def _chapter_scope(item):
     """保护章内所指和原出处，改述主称或改派项目目标不产生独立依据。"""
+    if item.semantic:
+        return _key('仅保留本章', item.chapter_id, item.owner, item.excerpt, _scope(item))
     return _key('仅保留本章', item.chapter_id, item.owner, item.field, item.excerpt,
                 None if item.field == 'aliases' else item.value)
 
@@ -263,10 +279,12 @@ async def decide(db, chapter, choice):
     item = next((row for row in items if row.token == choice.token and row.kind != '一致'), None)
     if not item:
         raise HTTPException(409, '建议已变化，请重新核对')
-    if (choice.action == '修订决定') != (item.decision == '明确排除') or item.decision in ('拒绝本次', '仅保留本章', '采用称谓'):
+    if (choice.action == '修订决定') != (item.decision == '明确排除') or item.decision in ('拒绝本次', '仅保留本章', '采用称谓', '采用关系'):
         raise HTTPException(409, '此项已处理，请先核对已有决定')
     if bool(choice.grouping) != bool(choice.additional) or choice.additional and choice.action != '采用称谓':
         raise HTTPException(422, '请选择要一并采用的称谓和依据组')
+    if choice.action == '采用关系':
+        await project_relations.adopt(db, item, await _source_position(db, chapter, item))
     if choice.action == '采用称谓':
         await _adopt_alias(db, chapter, item, choice)
     _record(db, item, choice)
@@ -283,6 +301,10 @@ async def chapter_source(db, chapter, item):
     """只接受正式关联下有原文位置的新增称谓，条件和其他设定均从服务端重建。"""
     if item.field != 'aliases' or item.kind != '补充' or item.value != item.excerpt:
         raise HTTPException(409, '请核对可独立采用的原文称谓')
+    return await _source_position(db, chapter, item)
+
+
+async def _source_position(db, chapter, item):
     record = await db.scalar(select(ChapterHistory).where(
         ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
     end = item.start + len(item.excerpt)

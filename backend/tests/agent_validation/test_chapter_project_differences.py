@@ -54,3 +54,62 @@ def test_unspecified_kin_preserves_supported_siblings():
         assert kin['excerpt'] == raw and '保留' in kin['impact']
         assert api.get(path+'/'+first).json()['data']['items'] == [existing]
         assert len(receipts) == count
+
+
+def test_one_review_per_relation_and_period():
+    raw = '林渡和江涛是亲属，2001年1月1日起二人成为合伙人，2003年1月1日再合伙。林渡长期保管铜表，偶尔佩戴。'
+    api = None
+
+    def prepare(client, before):
+        nonlocal api
+        api = client
+        people = [dict(id=str(i), name=name, start=raw.index(name), end=raw.index(name)+2,
+                       excerpt=name, source='manual', mentioned_only=False, attributes=dict(kind='object' if i == 2 else 'person'))
+                  for i, name in enumerate(['林渡', '江涛', '铜表'])]
+        client.patch(CHAPTER, json=dict(source_identities=people,
+                                        expected_basis_version=before['basis_version'])).raise_for_status()
+
+    with facts_task(raw, [], prepare=prepare, mysql=bool(os.getenv(TARGET_ENV))) as (_, analyze, _, _, replies, _):
+        kin = dict(code='unspecified_kin', source='0', target='1', start=0, excerpt=raw, scope='现实', basis='story')
+        partner = dict(kin, code='partner', period=dict(change='started', when='2001年1月1日'))
+        claims = [kin, dict(kin, source='1', target='0'), partner,
+                  dict(partner, period=dict(change='started', when='2003年1月1日')),
+                  dict(kin, code='mentor', basis='uncertain'),
+                  dict(kin, code='keeps', target='2', restriction='长期'),
+                  dict(kin, code='wears', target='2')]
+        replies.append((json.dumps(dict(relations=claims)), 'stop'))
+        task = analyze('story_facts')
+        assert task['status'] == 'succeeded', task
+        root = '/api/v1/studio/projects/project/'
+
+        def post(path, **data):
+            return api.post(path, json=data).raise_for_status().json()['data']
+
+        def preview(**changes):
+            return post(CHAPTER + '/identity-preview', role_changes=dict(edits={}, **changes))
+
+        options = preview(selections=[])['evidence']
+        targets = {}
+        for option in options:
+            attributes = dict(kind='object' if option['name'] == '铜表' else 'person', display_name=option['name'])
+            targets[option['key']] = post(root+'story-identities', request_id=str(uuid4()), expected_revision=0,
+                                          attributes=attributes)['id']
+        changes = dict(project_matches=targets)
+        confirmation = preview(**changes)['confirmation']
+        save_chapter_sync(api, CHAPTER, json=dict(role_changes=dict(edits={}, confirmation=confirmation,
+                                                                    **changes))).raise_for_status()
+        path = CHAPTER + '/suggestion-decisions?project_id=project'
+        rows = api.get(CHAPTER + '/project-differences').raise_for_status().json()['data']
+        proposals = [row for row in rows if row['field'] == 'relation']
+        assert sorted(row['semantic'] for row in proposals) == ['keeps', 'partner', 'partner', 'unspecified_kin']
+        for row in proposals:
+            post(path, token=row['token'], action='采用关系', reason='核对两端与适用范围')
+            assert api.post(path, json=dict(token=row['token'], action='采用关系', reason='旧页')).status_code == 409
+        left, right, watch = targets.values()
+        edges = root + 'story-relations/'
+        links = api.get(edges + left).json()['data']['items']
+        assert len(links) == 4
+        assert [edge for edge in links if edge['semantic'] != 'keeps'] == api.get(edges + right).json()['data']['items']
+        kept, = api.get(edges + watch).json()['data']['items']
+        assert (kept['semantic'], kept['condition'], kept['source_id']) == ('keeps', '长期', left)
+        assert sorted(link['start_year'] for link in links if link['semantic'] == 'partner') == [2001, 2003]

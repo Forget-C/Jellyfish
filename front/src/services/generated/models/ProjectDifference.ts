@@ -15,6 +15,8 @@ export type ProjectDifference = {
     kind: '新增' | '补充' | '修正' | '关联' | '追加出处' | '冲突' | '一致';
     owner: string;
     target: string;
+    peer_id?: string;
+    semantic?: string;
     name: string;
     field: string;
     before: Array<string>;

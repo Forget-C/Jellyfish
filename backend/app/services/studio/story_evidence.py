@@ -156,7 +156,7 @@ async def attach(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID, chan
     if used.intersection(change.sources):
         raise HTTPException(409, "同一事实已引用该决定，不能重复计证")
     # 章源决定只能通过原始章节核对，直接复用其回执会绕过章内授权和出处撤回。
-    ids = [str(ref.request_id) for ref in change.sources if ref.kind == "identity"]
+    ids = [str(ref.request_id) for ref in change.sources]
     if ids and await graph.db.scalar(select(StoryChapterSource.request_id).where(
             StoryChapterSource.project_id == graph.project_id, StoryChapterSource.request_id.in_(ids))):
         raise HTTPException(409, "请从章节建议核对原始出处")

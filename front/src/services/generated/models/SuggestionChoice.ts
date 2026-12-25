@@ -8,7 +8,7 @@ import type { AdditionalSource } from './AdditionalSource';
  */
 export type SuggestionChoice = {
     token: string;
-    action: '采用称谓' | '仅保留本章' | '暂缓' | '拒绝本次' | '明确排除' | '修订决定';
+    action: '采用关系' | '采用称谓' | '仅保留本章' | '暂缓' | '拒绝本次' | '明确排除' | '修订决定';
     reason: string;
     additional?: Array<AdditionalSource>;
     grouping?: ('各章独立支持' | '各章须合读' | null);
