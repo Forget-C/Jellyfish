@@ -1,6 +1,7 @@
 """视角默认图通过图片公开接口维护。"""
 import pytest
 from tests.test_project_cover_api import PNG
+from tests.test_image_source_assets_api import image_storage
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
 
@@ -72,30 +73,33 @@ async def test_local_edit_render_uses_new_record_in_source_angle(tmp_path, monke
 
 
 @pytest.mark.asyncio
-async def test_mysql_concurrent_first_images_have_one_default():
+async def test_mysql_concurrent_first_images_have_one_default(image_storage):
     import asyncio
     from uuid import uuid4
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from tests.services.test_task_mysql import isolated_database_url
     from app.models.studio import FileItem
-    engine = create_async_engine(isolated_database_url())
+    engine = create_async_engine(isolated_database_url(), isolation_level="READ COMMITTED")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     identity = uuid4().hex
+    file_id = None
     try:
-        async with sessions.begin() as db:
-            db.add(FileItem(tenant_id="default", id=identity, type='image', name='default check', storage_key=f'check/{identity}'))
         async with client_for(sessions) as client:
+            uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("actor.png", PNG, "image/png")})
+            uploaded.raise_for_status()
+            file_id = uploaded.json()["data"]["id"]
             base = f'/api/v1/studio/entities/actor/{identity}'
             await client.post('/api/v1/studio/entities/actor', json={'id': identity, 'name': identity})
-            responses = await asyncio.gather(*(client.post(base + '/images', json={'view_angle': 'LEFT', 'file_id': identity}) for _ in range(2)))
-            assert all(response.status_code == 201 for response in responses)
+            responses = await asyncio.gather(*(client.post(base + '/images', json={'view_angle': 'LEFT', 'file_id': file_id}) for _ in range(2)))
+            assert all(response.status_code == 201 for response in responses), [r.text for r in responses]
             rows = (await client.get(base + '/images')).json()['data']['items']
             assert sum(row['is_view_default'] for row in rows) == 1
-            await client.delete(base)
+            review = (await client.get(base + "/removal")).json()["data"]["review"]
+            (await client.delete(base, params={"review": review})).raise_for_status()
     finally:
         async with sessions.begin() as db:
             from sqlalchemy import delete
-            await db.execute(delete(FileItem).where(FileItem.id == identity))
+            await db.execute(delete(FileItem).where(FileItem.id == file_id))
         await engine.dispose()
 
 
