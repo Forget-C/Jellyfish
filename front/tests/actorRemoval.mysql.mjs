@@ -81,6 +81,9 @@ try {
   assert.match(await blocked.innerText(), /长期参考.*林渡/)
   assert.ok(await blocked.getByRole('button', { name: '删除项目对象' }).isDisabled())
   await page.keyboard.press('Escape')
+  const protectedActor = actors + '/' + local.id
+  const review = (await send(protectedActor + '/removal')).review
+  assert.equal((await page.request.delete(protectedActor + '?review=' + review)).status(), 409)
   const protectedFile = studio + '/files/' + alternative.file_id
   const usage = await send(protectedFile)
   assert.equal(usage.task_locations[0].task_id, accepted.task_id)
@@ -144,7 +147,10 @@ try {
   assert.equal((await page.request.get(path)).status(), 404)
   assert.deepEqual(await preserved(), snapshot)
   assert.deepEqual(await send(protectedFile), usage)
-  assert.equal((await send(file)).usage_count, previous.usage_count - 1)
+  const current = await send(file)
+  assert.equal(current.usage_count, previous.usage_count - 1)
+  assert.deepEqual(current.projects, previous.projects)
+  console.log(project.id, accepted.task_id, previous.usage_count, current.usage_count, current.projects)
   for (const id of [a.file_id, image.file_id, snapshot[4].items.find(row => row.file_id).file_id]) {
     assert.deepEqual(await (await page.request.get(studio + '/files/' + id + '/download')).body(), originals.get(a.file_id))
   }
