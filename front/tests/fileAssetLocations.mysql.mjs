@@ -64,8 +64,12 @@ try {
   assert.equal((await locations())[0].asset_name, 'renamed-' + run)
   assert.equal((await locations()).length, 8)
   assert.equal((await data(await admin.get(path))).usage_count, 8)
-  assert.equal((await admin.delete(actor + '/images/' + first.id)).status(), 409)
-  await data(await admin.delete(actor + '/images/' + second.id))
+  const protectedPhotoPath = actor + '/images/' + first.id
+  const protectedPhotoPathReview = await data(await admin.get(protectedPhotoPath + '/removal'))
+  assert.equal((await admin.delete(protectedPhotoPath, { params: { review: protectedPhotoPathReview.review } })).status(), 409)
+  const removedPhotoPath = actor + '/images/' + second.id
+  const removedPhotoPathReview = await data(await admin.get(removedPhotoPath + '/removal'))
+  await data(await admin.delete(removedPhotoPath, { params: { review: removedPhotoPathReview.review } }))
   assert.equal((await locations()).length, 7)
   assert.equal((await data(await admin.get(path))).usage_count, 7)
   assert.ok(!(await locations()).some(row => row.kind === 'actor' && row.image_id === second.id))

@@ -143,7 +143,9 @@ try {
     await assert.rejects(send(url, { references: [invalid] }, 'PATCH'), /^AssertionError.*400/)
     await check([reference, costume])
   }
-  await assert.rejects(send(library + '/images/' + photo.id, undefined, 'DELETE'), /^AssertionError.*409/)
+  const protectedPhotoPath = library + '/images/' + photo.id
+  const photoReview = await send(protectedPhotoPath + '/removal')
+  await assert.rejects(send(protectedPhotoPath + '?review=' + photoReview.review, undefined, 'DELETE'), /^AssertionError.*409/)
   await assert.rejects(send(file(uploaded), undefined, 'DELETE'), /^AssertionError.*409/)
   for (const purpose of ['服装', '主体']) {
     await button('选择参考' + purpose).click()

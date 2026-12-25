@@ -226,7 +226,9 @@ try {
   const [localImage] = await images(local)
   await send(local + '/images/' + localImage.id, { file_id: replacement }, 'PATCH')
   assert.equal((await images(local))[0].file_id, replacement)
-  await send(library + '/images/' + (await images(library))[0].id, undefined, 'DELETE')
+  const removedPhotoPath = library + '/images/' + (await images(library))[0].id
+  const photoReview = await send(removedPhotoPath + '/removal')
+  await send(removedPhotoPath + '?review=' + photoReview.review, undefined, 'DELETE')
   assert.deepEqual(await images(library), [])
   assert.equal((await images(role))[0].file_id, output.file_id)
   assert.deepEqual(await download((await images(local))[0].file_id), bytes.get(subject.file_id))
