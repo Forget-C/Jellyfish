@@ -150,6 +150,13 @@ async def _check_template(db: AsyncSession, kind: str, template_id: str | None) 
         raise HTTPException(400, "所选模板不属于当前资产类别")
 
 
+def _resource_name(value: object) -> str:
+    name = value.strip() if isinstance(value, str) else ""
+    if not name or len(name) > 255:
+        raise HTTPException(422, "名称不能为空且不能超过255字符")
+    return name
+
+
 async def create_entity(
     db: AsyncSession,
     *,
@@ -188,6 +195,8 @@ async def create_entity(
         data["source_request_hash"] = fingerprint
     else:
         await require_asset_scope(db, link_project_id, "create")
+    if entity_type_norm in {"actor", "character"}:
+        data["name"] = _resource_name(data["name"])
     duplicate = await db.scalar(select(spec.model.id).where(
         spec.model.name == data["name"], spec.model.project_id == link_project_id,
     ))
@@ -301,11 +310,8 @@ async def update_entity(
         obj.details_editable = True
     if obj.origin != "created" and not getattr(obj, "details_editable", False) and set(update_data) - {"name"}:
         raise HTTPException(403, "图片来源对象仅允许修改名称")
-    if obj.origin != "created" and "name" in update_data:
-        name = update_data["name"]
-        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 255:
-            raise HTTPException(422, "名称不能为空且不能超过255字符")
-        update_data["name"] = name.strip()
+    if "name" in update_data and (obj.origin != "created" or entity_type_norm in {"actor", "character"}):
+        update_data["name"] = _resource_name(update_data["name"])
     if obj.origin == "created" and any(key in update_data and update_data[key] is None for key in ("style", "visual_style")):
         raise HTTPException(422, "设定创建对象需要保留风格")
     if "references" in update_data:
