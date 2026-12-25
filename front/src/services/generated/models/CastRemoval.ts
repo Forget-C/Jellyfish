@@ -9,6 +9,7 @@ import type { RemovalLook } from './RemovalLook';
  */
 export type CastRemoval = {
     references: Array<AssetPromptReference>;
+    performer_credits: Array<string>;
     roles: Array<string>;
     looks: Array<RemovalLook>;
     name: string;
