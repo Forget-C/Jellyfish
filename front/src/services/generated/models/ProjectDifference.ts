@@ -1,0 +1,23 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+/**
+ * 一项核对只针对一个具体值及其出处和使用范围。
+ */
+export type ProjectDifference = {
+    kind: '新增' | '补充' | '修正' | '关联' | '追加出处' | '冲突' | '一致';
+    owner: string;
+    target: string;
+    name: string;
+    field: string;
+    before: Array<string>;
+    value: string;
+    start: number;
+    excerpt: string;
+    conditions?: Record<string, string>;
+    support?: Array<string>;
+    against?: Array<string>;
+    reason: string;
+    impact: string;
+};

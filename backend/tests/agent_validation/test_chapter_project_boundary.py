@@ -152,5 +152,7 @@ def test_restore_rechecks_each_project_match_without_reverting_the_project():
         state = api.get(PATH).json()['data']['understanding']
         assert state['project_matches'] == record['understanding']['project_matches'][:1]
         assert state['pending_project_matches'] == record['understanding']['project_matches'][1:]
+        differences = api.get(PATH + '/project-differences').raise_for_status().json()['data']
+        assert [(d['kind'], d['value']) for d in differences] == [('一致', '林渡'), ('关联', '阿青')]
         assert api.get(PATH + '/history').json()['data'][1] == record
         assert api.get(PEOPLE).json()['data'] == project

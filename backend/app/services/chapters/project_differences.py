@@ -1,0 +1,155 @@
+"""只比较最新正式章内判断和同项目的现行资料，不写图或启动分析。"""
+from typing import Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel
+from sqlalchemy import select
+
+from app.core.story_attributes import attributes
+from app.core.story_relations import relations
+from app.models.studio_projects import ChapterHistory
+from app.schemas.studio.story_identities import StoryDetails
+from app.schemas.studio.story_relations import DirectQuery
+from app.services.chapters.legacy_facts import recover_facts
+from app.services.chapters.identity_clues import current_clues
+from app.services.chapters.role_changes import assignment_options
+from app.services.studio.story_identities import ProjectStoryGraph
+
+
+class ProjectDifference(BaseModel):
+    """一项核对只针对一个具体值及其出处和使用范围。"""
+    kind: Literal['新增', '补充', '修正', '关联', '追加出处', '冲突', '一致']
+    owner: str
+    target: str
+    name: str
+    field: str
+    before: list[str]
+    value: str
+    start: int
+    excerpt: str
+    conditions: dict[str, str] = {}
+    support: list[str] = []
+    against: list[str] = []
+    reason: str
+    impact: str
+
+
+def _context(value):
+    if isinstance(value, str):
+        return {'note': value} if value else {}
+    return {key: text for key, text in (value or {}).items() if text}
+
+
+def _basis(fact):
+    conditions = fact.condition.model_dump(exclude_none=True) if fact.condition else {}
+    return ' · '.join([fact.value or '待定', *conditions.values(), fact.decision_id, *fact.sources])
+
+
+def _compare(person, local, field, value, anchor):
+    """按项目原子事实分别保留肯定、否定与有条件称谓，不把本章主称当作项目更名。"""
+    conditions = _context(anchor.get('conditions'))
+    fields = ('aliases', 'display_name') if field == 'aliases' else (field,)
+    facts = [f for f in person.facts if f.field in fields and f.value]
+    positive = [f for f in facts if f.statement == 'affirmed']
+    negative = [f for f in facts if f.statement != 'affirmed']
+    same = [f for f in positive if f.value == value and
+            (f.condition.model_dump(exclude_none=True) if f.condition else {}) == conditions]
+    if any(f.value == value for f in negative):
+        kind, reason, impact = '冲突', '项目中有否定或争议记录', '先核对反证，保留已有设定'
+    elif same:
+        if field != 'kind' and anchor is not local and value == anchor['excerpt']:
+            kind, reason, impact = '追加出处', '原文与项目具体值一致', '仅核对新增依据，不更改原值'
+        else:
+            kind, reason, impact = '一致', '已有相同值和条件', '保留已有设定'
+    elif field == 'aliases':
+        kind, reason, impact = '补充', '本章称呼或使用条件不同', '仅建议补充称谓，不更改项目原名'
+    elif not positive:
+        kind, reason, impact = '新增', '项目缺少该值', '仅建议新增此项'
+    elif field == 'kind':
+        kind, reason, impact = '冲突', '主类型不同', '请先核对项目关联'
+    elif attributes(local.get('attributes', {}).get('kind'))[field].multiple:
+        kind, reason, impact = '补充', '本章另有具体值', '保留其他已有值'
+    else:
+        kind, reason, impact = '修正', '同一属性的值不同', '采用将替换该属性的原值'
+    return ProjectDifference(
+        kind=kind, owner=local['id'], target=person.id, name=person.attributes['display_name'],
+        field=field, before=[f.value for f in facts], value=value,
+        start=anchor['start'], excerpt=anchor['excerpt'], conditions=conditions,
+        reason=reason, impact=impact, support=[_basis(f) for f in positive], against=[_basis(f) for f in negative])
+
+
+def _identity(person, local, text):
+    yield _compare(person, local, 'aliases', local['name'], local)
+    for alias in local.get('aliases', []):
+        if not alias.get('needs_review') and text[alias['start']:alias['end']] == alias['excerpt']:
+            yield _compare(person, local, 'aliases', alias['excerpt'], alias)
+    for field, values in local.get('attributes', {}).items():
+        for value in values if isinstance(values, list) else [values]:
+            if value:
+                yield _compare(person, local, field, value, local)
+
+
+async def _kinship(graph, row, linked):
+    """同一对身份的笼统亲属说法不能降低已有精度，也不能给具体关系增加支持。"""
+    left, right = linked.get(row['source']), linked.get(row['target'])
+    if not left or not right or row.get('period') or row.get('restriction') or row.get('qualifiers'):
+        return None
+    result = await graph.query_relations(DirectQuery(identity=left.id, peer=right.id, category='kinship'))
+    precise = [edge for edge in result.items if edge.semantic != 'unspecified_kin' and edge.scope == row['scope']
+               and not edge.condition and edge.start_year is None and edge.end_year is None]
+    if not precise:
+        return None
+    catalog = relations()
+    return ProjectDifference(
+        kind='一致', field='relation', owner=row['source'], target=left.id,
+        name=left.attributes['display_name'] + ' · ' + right.attributes['display_name'],
+        before=[edge.term or catalog[edge.semantic].forward for edge in precise], value=row['forward'],
+        start=row['start'], excerpt=row['excerpt'], conditions={'scope': row['scope']},
+        reason='项目已有更具体的亲属关系', impact='保留具体关系，不追加笼统出处',
+        support=[edge.evidence for edge in precise])
+
+
+async def differences(db, chapter):
+    """按正式关联编号读目标。无效关联只提示重核，不猜测同名替代者。"""
+    record = await db.scalar(select(ChapterHistory).where(
+        ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
+    if not record:
+        return []
+    text = record.content['raw_text']
+    state, _ = recover_facts(record.content.get('understanding'), text, [])
+    if not state or not (state.get('project_matches') or state.get('pending_project_matches')):
+        return []
+    reading = state.get('identity_reading') or {}
+    people = {p['id']: p for p in state.get('identities', [])}
+    if await current_clues(db, chapter.project_id, reading.get('project_checks', [])):
+        people.update({p['id']: p for p in reading.get('identities', [])})
+    options = {o['owner']: o for o in assignment_options(state, record.content['raw_text'])
+               if o['kind'] == 'identity'}
+    graph = ProjectStoryGraph(db, chapter.project_id)
+    rows, linked = [], {}
+    for match in [*state.get('project_matches', []), *state.get('pending_project_matches', [])]:
+        option = options.get(match['owner'])
+        if not option or match['owner'] not in people:
+            continue
+        target = match['project_identity_id']
+        person = None
+        if not match.get('needs_review') and match not in state.get('pending_project_matches', []):
+            try:
+                person = (await graph.details(StoryDetails(ids=(target,)))).items[0]
+            except HTTPException as error:
+                if error.status_code != 404:
+                    raise
+        if person:
+            linked[match['owner']] = person
+            rows.extend(_identity(person, people[match['owner']], text))
+        else:
+            rows.append(ProjectDifference(
+                kind='关联', owner=option['owner'], target=target, name=option['name'],
+                field='identity', before=[], value=option['name'], start=option['start'],
+                excerpt=option['excerpt'], reason='关联目标需重新核实', impact='请先核对项目关联'))
+    for row in state.get('relations', []):
+        if (row['code'] == 'unspecified_kin' and not row.get('needs_review') and not row.get('pending_review')
+                and text[row['start']:row['end']] == row['excerpt']):
+            if kept := await _kinship(graph, row, linked):
+                rows.append(kept)
+    return rows

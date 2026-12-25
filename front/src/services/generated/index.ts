@@ -110,6 +110,7 @@ export type { ApiResponse_list_ExperimentSessionRead__ } from './models/ApiRespo
 export type { ApiResponse_list_HomeRecentAsset__ } from './models/ApiResponse_list_HomeRecentAsset__';
 export type { ApiResponse_list_HomeRecentCanvas__ } from './models/ApiResponse_list_HomeRecentCanvas__';
 export type { ApiResponse_list_ModelCapabilityVerificationRead__ } from './models/ApiResponse_list_ModelCapabilityVerificationRead__';
+export type { ApiResponse_list_ProjectDifference__ } from './models/ApiResponse_list_ProjectDifference__';
 export type { ApiResponse_list_PromptCategoryOptionRead__ } from './models/ApiResponse_list_PromptCategoryOptionRead__';
 export type { ApiResponse_list_ProviderSupportedRead__ } from './models/ApiResponse_list_ProviderSupportedRead__';
 export type { ApiResponse_list_SequenceRead__ } from './models/ApiResponse_list_SequenceRead__';
@@ -658,6 +659,7 @@ export type { ProjectActorLinkRead } from './models/ProjectActorLinkRead';
 export type { ProjectAssetLinkCreate } from './models/ProjectAssetLinkCreate';
 export type { ProjectCostumeLinkRead } from './models/ProjectCostumeLinkRead';
 export type { ProjectCreate } from './models/ProjectCreate';
+export type { ProjectDifference } from './models/ProjectDifference';
 export type { ProjectFacts } from './models/ProjectFacts';
 export type { ProjectPropLinkRead } from './models/ProjectPropLinkRead';
 export type { ProjectRead } from './models/ProjectRead';

@@ -1,4 +1,5 @@
 import { SavedSource } from './SavedSource'
+import { ChapterProjectDifferences } from './ChapterProjectDifferences'
 import { ChapterOutline } from './ChapterOutline'
 import {
   readChapterDraft, legacyNewDrafts, canResumeDraft, legacyChapter, hasLegacyChapter,
@@ -2697,6 +2698,7 @@ function ChapterEditor({
             <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("故事理解")}</Button>
             {understanding && <SavedSource projectId={projectId} />}
+            {understanding && chapterId && <ChapterProjectDifferences key={chapterId + base?.basis_version} chapterId={chapterId} />}
             {!understanding && returnIssue && <Button onClick={() => {
               setUnderstanding(true)
               switchPane('explanations')
