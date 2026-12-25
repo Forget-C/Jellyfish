@@ -14,6 +14,10 @@ export function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) =>
       return
     }
     if (typeof draft?.title === 'string' && typeof draft.raw === 'string' && typeof draft.condensed === 'string'
+      && (draft.script === undefined || (Array.isArray(draft.script?.scenes)
+        && draft.script.scenes.every((scene: NonNullable<LocalChapter['script']>['scenes'][number]) =>
+          typeof scene?.id === 'string' && typeof scene.heading === 'string' && Array.isArray(scene.items)
+          && scene.items.every(item => typeof item?.id === 'string' && item.kind === 'action' && typeof item.text === 'string'))))
       && (draft.idea === undefined || typeof draft.idea === 'string')
       && (draft.fromIdea === undefined || typeof draft.fromIdea === 'boolean')
       && (draft.identities === undefined || (Array.isArray(draft.identities)

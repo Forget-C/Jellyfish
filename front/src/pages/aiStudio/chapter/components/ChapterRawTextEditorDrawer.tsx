@@ -1,3 +1,4 @@
+import { ChapterScriptEditor, type ScriptDraft } from './ChapterScriptEditor'
 import { ChapterOutline } from './ChapterOutline'
 import {
   readChapterDraft, legacyNewDrafts, canResumeDraft, legacyChapter, hasLegacyChapter,
@@ -123,6 +124,7 @@ export type LocalChapter = {
   ideaWork?: IdeaWork
   idea?: string
   fromIdea?: boolean
+  script?: ScriptDraft
   understanding?: boolean
   pane?: EditorPane
   outlineDraft?: AutomaticReading['outline']
@@ -527,7 +529,24 @@ function ChapterEditor({
   const [confirmRaw, setConfirmRaw] = useState<{ raw: string; sourceOnly: boolean }>()
   const [needsReview, setNeedsReview] = useState(false)
 
-  const [understanding, setUnderstanding] = useState(local?.understanding === true)
+  const [script, setScript] = useState(local?.script)
+  // 区域偏好不产生未保存稿。定向进入原文时跳过上次区域。
+  const [area, setArea] = useState<'source' | 'story' | 'script'>(() => {
+    if (sourceTask || params.has('sourceStart') || params.has('sourceEnd')) return 'source'
+    if (chapterId) {
+      try {
+        const previous = readWorkDraft(draftKey + ':area')?.area
+        if (previous === 'source' || previous === 'story' || previous === 'script') return previous
+      } catch { /* 偏好不可读时沿用暂存区域 */ }
+    }
+    return local?.understanding ? 'story' : 'source'
+  })
+  const understanding = area === 'story'
+  const setUnderstanding = (active: boolean) => setArea(active ? 'story' : 'source')
+  useLayoutEffect(() => {
+    if (!chapterId || loading || loadError || !open || !canWrite()) return
+    try { writeWorkDraft(draftKey + ':area', { area }) } catch { /* 不影响工作稿保护 */ }
+  }, [area, chapterId, draftKey, loading, loadError, open, canWrite])
   const [pane, setPane] = useState<EditorPane>(local?.pane === 'explanations' ? 'explanations' : 'body')
   const layout = useRef<HTMLDivElement>(null)
   const [drawerBody, setDrawerBody] = useState<HTMLElement | null>(null)
@@ -2045,13 +2064,13 @@ function ChapterEditor({
   // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
   const review = useMemo(() => consistencyResult
     ? { taskId: reportId, basis: checkBasis, report: consistencyResult, decisions, intent } : undefined, [reportId, checkBasis, consistencyResult, decisions, intent])
-  const needsDraft = hasReasons || !!unverifiedSimplify || !!Object.keys(receipts.requests ?? {}).length || !!analysisSuggestion
+  const needsDraft = !!script || hasReasons || !!unverifiedSimplify || !!Object.keys(receipts.requests ?? {}).length || !!analysisSuggestion
     || !!conflict || hasUnsavedChanges || !!review || !!receipts.check || !!receipts.simplify?.pending
   useLayoutEffect(() => {
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        writeWorkDraft(draftKey, { reasons: [...unsubmitted], unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, outlineStart: analysisId ? outlineStart : undefined, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
+        writeWorkDraft(draftKey, { script, reasons: [...unsubmitted], unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis: outlineDraft && outlineBasis, draftReading, analysisId, outlineStart: analysisId ? outlineStart : undefined, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
       } else if (stored.current) {
         removeWorkDraft(draftKey)
       }
@@ -2065,7 +2084,7 @@ function ChapterEditor({
       setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
         : uiText("未能清除浏览器暂存"))
     }
-  }, [leaving, uiText, unsubmitted, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, outlineStart, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [script, leaving, uiText, unsubmitted, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, relationDrafts, outlineDraft, outlineBasis, draftReading, analysisId, outlineStart, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -2542,13 +2561,14 @@ function ChapterEditor({
               try {
                 await navigator.clipboard.writeText([chapterTitle, idea, ideaWork.suggestion, rawText, condensedText,
                   ...explanations.map(note => note.text), ...Object.values(intent),
+                  ...script?.scenes.flatMap(scene => [scene.heading, ...scene.items.map(item => item.text)]) ?? [],
                   outlineDraft?.summary, ...(outlineDraft?.items ?? []).map(item => item.text),
                   ...[...unsubmitted.values(), ...relationDrafts].map(note => note.reason),
                   ...(ideaWork.candidates ?? []).map(item => item.edited ?? item.text)].filter(Boolean).join('\n\n'))
                 message.success(uiText("已复制当前文字"))
               } catch { message.warning(uiText("复制失败，可选中正文手动复制")) }
             }}>{uiText("复制当前文字")}</Button>} />}
-          <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
+          {area !== 'script' && <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
             {creating && (consistencyBusy || repairBusy) &&
               <span role="status">{uiText(consistencyBusy ? '请等待原文一致性检查结束或取消后创建' : '请等待修复建议生成结束或取消后创建')}</span>}
             {!analysis.task && !rawText.trim() && <span role="status">{uiText('请先填写章节原文')}</span>}
@@ -2661,7 +2681,7 @@ function ChapterEditor({
             </Button>}
             {!simplifyOpen && unverifiedSimplify && !simplifyBusy && <Button disabled={actionsLoading}
               onClick={() => void submitSimplification(unverifiedSimplify)}>{uiText("核实提交")}</Button>}
-          </Space>
+          </Space>}
         </div>}
         <div className="chapter-editor-feedback" ref={saveFeedback}>
           {previewRevision && (revision?.reading
@@ -2680,11 +2700,13 @@ function ChapterEditor({
         ) : !loadError && (
           <>
           <Space wrap className="chapter-editor-modes">
-            <Button aria-pressed={!understanding} type={understanding ? 'text' : 'primary'}
+            <Button aria-pressed={area === 'source'} type={area === 'source' ? 'primary' : 'text'}
               onClick={() => { setUnderstanding(false); switchPane('body') }}>{uiText("编辑原文")}</Button>
             <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("故事理解")}</Button>
-            {!understanding && returnIssue && <Button onClick={() => {
+            {chapterId && <Button aria-pressed={area === 'script'} type={area === 'script' ? 'primary' : 'text'}
+              onClick={() => setArea('script')}>{uiText('剧本')}</Button>}
+            {area === 'source' && returnIssue && <Button onClick={() => {
               setUnderstanding(true)
               switchPane('explanations')
             }}>{uiText('返回疑问')}</Button>}
@@ -2763,6 +2785,9 @@ function ChapterEditor({
               {uiText("显示分类标记")}
             </Checkbox>}
           </Space>
+          {area === 'script' ? <ChapterScriptEditor draft={script} disabled={!ownership.editable || actionsLoading || !!conflict}
+            change={next => { if (canWrite()) setScript(next) }} hasSource={!!rawText.trim()}
+            prepare={() => { setUnderstanding(!!rawText.trim()); switchPane(rawText.trim() ? 'explanations' : 'body') }} /> : <>
           {showHelp && <div className="chapter-editor-meta">
             <p>{uiText("分析原文会标注内容用途、故事身份和指代，不改写正文。")}</p>
             <p>{uiText("一致性检查会查找原文中的矛盾。异常修复会为选中的问题生成修改建议。")}</p>
@@ -2906,6 +2931,7 @@ function ChapterEditor({
               </details>
             </>}
           </div>
+          </>}
           </>
         )}
       </ResourceEditorFrame>
