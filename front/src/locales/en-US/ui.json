@@ -1,4 +1,10 @@
 {
+  "{{count}} 套造型": "{{count}} looks",
+  "演员主图": "Actor portrait",
+  "常用": "Preferred",
+  "人选不同": "Different actor",
+  "取消常用造型": "Clear preferred look",
+  "设为常用造型": "Set as preferred look",
   "本机未保存的设定": "Unsaved settings on this device",
   "恢复本机草稿": "Restore local draft",
   "无法清理本机草稿": "Could not remove the local draft.",

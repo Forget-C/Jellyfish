@@ -20,6 +20,7 @@ async def _retire_look(db, look, images):
     ).limit(1)):
         raise HTTPException(409, "定妆照仍在生成，请等待任务结束")
     # 保留建套回执防止重放复活。随套解除的参考不应再占用来源文件。
+    look.preferred = False
     look.references = None
     look.awaiting_first_image = False
     await db.flush()

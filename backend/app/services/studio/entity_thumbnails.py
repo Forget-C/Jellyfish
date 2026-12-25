@@ -8,7 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.storage import StorageFailure
-from app.models.studio import ActorImage, AssetViewAngle, FileItem
+from app.schemas.studio.cast import RoleCover
+from app.models.character_looks import CharacterLook, CharacterLookImage
+from app.models.studio import Actor, ActorImage, AssetViewAngle, FileItem
 from app.services.studio.file_access import file_condition
 
 DOWNLOAD_URL_TEMPLATE = "/api/v1/studio/files/{file_id}/download"
@@ -106,3 +108,47 @@ async def actor_portrait_summary(db, actor_ids: list[str]) -> dict[str, dict[str
         else:
             row["portrait_unavailable"] = True
     return summary
+
+
+async def role_covers(db, roles):
+    """仅解析本项目列表的展示图，固定引用仍按原来的成员和文件读取。"""
+    if not roles:
+        return {}
+    actors = dict((await db.execute(select(Actor.id, Actor.name).where(
+        Actor.project_id == roles[0].project_id, Actor.id.in_([role.default_actor_id for role in roles]),
+    ))).all())
+    portraits = await actor_portrait_summary(db, list(actors))
+    covers = {
+        role.id: RoleCover(actor_name=actors.get(role.default_actor_id),
+                           url=portraits.get(role.default_actor_id, {}).get("thumbnail", ""))
+        for role in roles
+    }
+    cast = {role.id: role.default_actor_id for role in roles}
+    # 按常用优先、其余按套别列表顺序。失效原件不改变正式套数。
+    files = select(FileItem).where(
+        await file_condition(db), FileItem.type == "image", FileItem.deleted_at.is_(None),
+        FileItem.delete_requested_at.is_(None), FileItem.is_project_cover.is_(False),
+    ).subquery()
+    rows = await db.execute(select(CharacterLook, CharacterLookImage.actual_actor, files.c.id,
+                                   files.c.storage_key, files.c.size_bytes)
+        .join(CharacterLookImage, CharacterLookImage.look_id == CharacterLook.id)
+        .outerjoin(files, files.c.id == CharacterLookImage.file_id)
+        .where(CharacterLook.character_id.in_(covers.keys()), CharacterLookImage.is_primary.is_(True))
+        .order_by(CharacterLook.preferred.desc(), CharacterLook.id))
+    for look, actual, file_id, key, size in rows:
+        cover = covers[look.character_id]
+        cover.look_count += 1
+        if (cover.url and not look.preferred) or not file_id or not size:
+            continue
+        try:
+            if (await db.access.storage.get_file_info(key=key)).size != size:
+                continue
+        except StorageFailure:
+            continue
+        cover.url = download_url(file_id)
+        cover.look_name = look.name
+        cover.preferred = look.preferred
+        if actual:
+            cover.actual_actor_name = actual["name"]
+            cover.different_actor = bool(cover.actor_name and cast[look.character_id] != actual["id"])
+    return covers

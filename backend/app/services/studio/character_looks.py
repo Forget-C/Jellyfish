@@ -43,12 +43,35 @@ async def list_looks(db: TenantAsyncSession, character_id: str) -> list[Characte
     for look, image in rows:
         if look.id not in result:
             result[look.id] = CharacterLookRead(
-                id=look.id, character_id=character_id, name=look.name, images=[], derived_from=look.derived_from,
+                id=look.id, character_id=character_id, name=look.name, preferred=look.preferred, images=[], derived_from=look.derived_from,
                 references=look.references or [], description=look.description, hair_makeup=look.hair_makeup,
                 costume=look.costume, props=look.props, requirements=look.requirements,
             )
         result[look.id].images.append(LookImageRead.model_validate(image))
     return list(result.values())
+
+
+async def set_preferred_look(db: TenantAsyncSession, character_id: str, choice) -> bool:
+    """与移除和调整主图共用角色锁，常用造型仅影响列表展示。"""
+    await require_character(db, character_id, write=True)
+    current = await db.scalar(select(CharacterLook).where(
+        CharacterLook.character_id == character_id, CharacterLook.preferred.is_(True)).with_for_update())
+    if (current.id if current else None) != choice.expected_look_id:
+        raise HTTPException(409, "常用造型已变化，请重新核对")
+    if current:
+        current.preferred = False
+    if choice.look_id is not None:
+        target = await db.get(CharacterLook, choice.look_id, with_for_update=True)
+        if not target or target.id != choice.look_id or target.character_id != character_id:
+            raise HTTPException(404, "定妆照不存在")
+        primary = await db.scalar(select(CharacterLookImage).where(
+            CharacterLookImage.look_id == target.id, CharacterLookImage.is_primary.is_(True)))
+        if not primary:
+            raise HTTPException(409, "造型暂无主图")
+        await require_look_file(db, primary.file_id)
+        target.preferred = True
+    await db.flush()
+    return True
 
 
 async def validated_upload(file: UploadFile) -> tuple[UploadFile, bytes]:
