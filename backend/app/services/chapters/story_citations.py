@@ -11,7 +11,7 @@ from app.services.studio.project_access import allows_chapter
 async def with_citations(db, evidence):
     """按被引用的正式版本定位原句，失权或原章已删时保留决定但不返回引文。"""
     ids = {str(ref.request_id) for fact in evidence.items for group in fact.groups
-           for ref in group.sources if ref.kind == 'identity'}
+           for ref in group.sources if ref.kind in ('identity', 'chapter')}
     if not ids:
         return evidence
     rows = await db.execute(select(StoryChapterSource, Chapter).join(

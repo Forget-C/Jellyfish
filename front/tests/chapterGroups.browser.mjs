@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'chapter-groups-', port: 35823, apiPort: 38823,
+})
+try {
+  const page = await device()
+  page.setDefaultTimeout(9000)
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const analysis = []
+  page.on('request', request => {
+    if (request.url().includes('/analysis/tasks')) analysis.push(request.url())
+  })
+  const project_id = 'canvas-project'
+  const story = '/projects/' + project_id
+  const people = studio + story + '/story-identities'
+  const chapters = studio + '/chapters'
+  const engineer = await send(people, {
+    request_id: crypto.randomUUID(), expected_revision: 0,
+    attributes: { display_name: '林先生', kind: 'person', identification: '车间工程师', aliases: ['大林'] },
+  })
+  const initial = await send(people)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const rows = []
+  const name = '林先生'
+  for (const [index, title] of ['早班', '晚班', '夜班', '原句复述'].entries()) {
+    const shift = index === 3 ? '早班' : title
+    const raw_text = name + '遇到路人。' + shift + '工友叫他老林。' + shift + '经理叫他小林。'
+    const source_identities = [name, '路人'].map((excerpt, i) => ({
+      name: excerpt, id: 'local-' + i, source: 'manual', mentioned_only: false,
+      start: raw_text.indexOf(excerpt), end: raw_text.indexOf(excerpt) + excerpt.length, excerpt,
+    }))
+    source_identities[0].aliases = ['老林', '小林'].map(excerpt => ({
+      excerpt, start: raw_text.indexOf(excerpt), end: raw_text.indexOf(excerpt) + 2,
+      conditions: index === 2 ? '去年' : '今年',
+    }))
+    const id = crypto.randomUUID()
+    await send(chapters, { id, project_id, index: index + 1, title, raw_text, source_identities })
+    const path = chapters + '/' + id
+    const preview = changes => send(path + '/identity-preview', { role_changes: { edits: {}, ...changes } })
+    const [local] = (await preview({ selections: [] })).evidence
+    const changes = { edits: {}, project_matches: { [local.key]: engineer.id } }
+    const { confirmation } = await preview(changes)
+    await send(path, { role_changes: { ...changes, confirmation } }, 'PATCH')
+    rows.push({ name, title, path })
+  }
+  const evidence = studio + story + '/story-evidence/identity/' + engineer.id
+  const inbox = chapters + '/project-suggestions?project_id=' + project_id
+  const proposals = (await send(inbox)).filter(row => row.value === '老林')
+  const combine = other => page.request.post(rows[0].path + '/suggestion-decisions?project_id=' + project_id, {
+    data: {
+      token: proposals[0].token, action: '采用称谓', reason: '尝试混入其他来源', grouping: '各章独立支持',
+      additional: [{ chapter_id: other.chapter_id, token: other.token }],
+    },
+  })
+  assert.equal((await combine(proposals[2])).status(), 409)
+  assert.equal((await combine(proposals[3])).status(), 409)
+  assert.equal((await combine(proposals[0])).status(), 409)
+  assert.deepEqual(await send(people), initial)
+  await page.goto(origin + story + '?tab=chapters')
+  await button(/早班 · 编辑章节/).click()
+  await button('故事理解').click()
+  await button('查看差异 · 2').click()
+  await button('查看明细').click()
+  await page.getByText(/第 1 章.*老林/).first().waitFor()
+  for (const [index, mode] of ['各章独立支持', '各章须合读'].entries()) {
+    await page.goto(origin + story + '?tab=story')
+    await button('章节建议').click()
+    await button('查看明细').click()
+    const alias = index ? '小林' : '老林'
+    const group = page.locator('fieldset').filter({ hasText: alias }).filter({ hasText: '今年' })
+    await group.getByText(/第 1 章/).waitFor()
+    await group.getByText(/第 2 章/).waitFor()
+    assert.equal(await group.getByText(/第 [34] 章/).count(), 0)
+    await group.getByRole('button', { name: mode }).click()
+    const confirm = page.getByRole('dialog', { name: '采用称谓' })
+    await confirm.getByRole('textbox').fill(mode)
+    await confirm.getByRole('button', { name: '确认决定' }).click()
+    await confirm.waitFor({ state: 'hidden' })
+    const report = await send(evidence)
+    const fact = report.items.find(row => row.value === alias)
+    assert.deepEqual(fact.groups.map(g => g.sources.length), index ? [2] : [1, 1])
+    assert.deepEqual(fact.groups.flatMap(g => g.sources.map(s => report.citations[s.request_id].chapter_index)), [1, 2])
+    const copy = fact.groups.at(-1).sources.at(-1)
+    const duplicate = await page.request.post(evidence, { data: {
+      request_id: crypto.randomUUID(), fact_id: report.items.find(row => row.value === '大林').id,
+      stance: 'support', sources: [copy],
+    } })
+    assert.equal(duplicate.status(), 422)
+    assert.deepEqual((await send(inbox)).filter(row => row.value === alias).map(row => row.decision),
+      ['采用称谓', '采用称谓', '', ''])
+    await page.goto(origin + story + '?tab=story')
+    await button(/林先生.*车间工程师/).click()
+    await page.getByText('身份事实依据', { exact: true }).click()
+    await page.getByLabel('核对事实').selectOption(fact.id)
+    await page.locator('.story-evidence summary.story-source').first().click()
+    await button('撤回此项出处').click()
+    await page.getByText(/已更新出处/).waitFor()
+    assert.equal((await send(evidence)).items.find(row => row.id === fact.id).pending, !!index)
+  }
+  assert.deepEqual(analysis, [])
+} finally { await cleanup() }
