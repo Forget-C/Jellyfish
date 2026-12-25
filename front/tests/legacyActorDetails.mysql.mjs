@@ -28,4 +28,17 @@ try {
     visual_style: '动漫', style: '国漫',
   })).execution_prompt
   assert.doesNotMatch(await draft(), /旧档蓝痣|四十七岁/)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const field = name => page.getByRole('textbox', { name, exact: true })
+  const reopen = async name => {
+    await page.goto(origin + '/assets?tab=actor')
+    await page.getByRole('link', { name, exact: true }).click()
+    await page.locator('input[value="' + name + '"]').waitFor()
+  }
+  await reopen('上传旧档')
+  await button('查看多角度图片').waitFor()
+  assert.equal(await field('补充信息').inputValue(), '旧档蓝痣')
+  assert.ok(await field('补充信息').isDisabled())
+  const pending = page.getByText('外貌资料尚未生效，确认并保存后才会用于生成。', { exact: true })
+  await pending.waitFor({ timeout: 2500 })
 } finally { await cleanup() }

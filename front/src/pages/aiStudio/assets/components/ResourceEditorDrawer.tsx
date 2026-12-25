@@ -839,6 +839,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       </label>
       {objectKind !== kind && <Alert type="warning" message={uiText("资源类型与本场对象不同，创建后无法自动关联。改回同类即可自动关联。")} />}
     </>}
+    {kind === "actor" && (detailsLocked || openingUnsaved) && <small>{uiText("外貌资料尚未生效，确认并保存后才会用于生成。")}</small>}
     {detailFields}
   </>} pictures={detailPictures} />
   return <>
