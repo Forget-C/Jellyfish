@@ -6,7 +6,7 @@ import { storyboardRequests } from './browser-runtime.mjs'
 
 process.env.S05A_NO_GENERATION = '1'
 const { api, studio, origin, output, device, cleanup } = await storyRuntime({
-  prefix: 's05a1_t08-', port: 28108, apiPort: 29108, env: { CHAPTER_IDENTITY_TEST: '1' },
+  prefix: 's05a1_t09-', port: 28109, apiPort: 29109, env: { CHAPTER_IDENTITY_TEST: '1', LOOK_ANGLE_FIXTURE: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -113,6 +113,31 @@ try {
   const unchanged = () => Promise.all([send(entity), send(looks), send(actors + '/' + library.id),
     send(images(library)), send(studio + '/projects/' + project.id + '/story-identities'),
     send(studio + '/chapters?project_id=' + project.id)])
+  assert.deepEqual(await send(tasks), before)
+  await send(controls, { pause_worker: true })
+  const look = (await send(looks))[0]
+  const input = { request_id: crypto.randomUUID(), model_id: 'story-image-model', view_angle: 'LEFT',
+    references: [{ source_kind: 'actor', source_id: local.id, source_image_id: alternative.id,
+      file_id: alternative.file_id, role: 'identity', view_angle: 'FRONT' }] }
+  const target = looks + '/' + look.id + '/tasks'
+  const accepted = await send(target, input)
+  const readTask = async () => {
+    const pending = (await send(looks + '?include_pending=true')).find(row => row.id === look.id)
+    const task = pending.tasks.find(row => row.task_id === accepted.task_id)
+    assert.equal(task.status, 'queued')
+    assert.ok(task.generation.execution_prompt)
+    const ref = task.generation.references[0]
+    assert.equal(ref.source_image_id, alternative.id)
+    assert.equal(ref.file_id, alternative.file_id)
+    assert.equal(ref.view_angle, 'FRONT')
+    return task
+  }
+  const queued = await readTask()
+  const taskList = await send(tasks)
+  const usage = await send(studio + '/files/' + alternative.file_id)
+  assert.equal(usage.usage_count, 3)
+  assert.deepEqual(usage.task_locations, [{ task_id: accepted.task_id, role: 'input', state: 'queued' }])
+  console.log('受理', queued.task_id, queued.generation.references, usage.usage_count, usage.usage_status)
   const baseline = await unchanged()
   const writes = []
   page.on('request', request => {
@@ -138,16 +163,66 @@ try {
   await reject(local, b, { is_primary: true }, 403)
   await send(controls, { subject: ['default', 'admin'] })
   assert.deepEqual(await verify(a, b), members)
-  for (const member of members) {
+  const unknown = await add('orange', '角度未定')
+  async function correct(member, from, to, angle, defaults) {
+    await reopen(local)
+    await button('预览' + from + '图片 ' + member.id).click()
+    await button('查看多角度图片').click()
+    await button('校正视角 ' + member.id).click()
+    const saved = page.waitForResponse(r => r.url().endsWith('/images/' + member.id) && r.request().method() === 'PATCH')
+    await page.getByRole('menuitem', { name: to, exact: true }).click()
+    const result = await saved
+    assert.equal(result.status(), 200, await result.text())
+    await reopen(local)
+    await button('预览' + to + '图片 ' + member.id).waitFor()
+    const after = await rows(local)
+    assert.equal(after.length, originals.size)
+    assert.equal(after.find(m => m.id === member.id).view_angle, angle)
+    assert.deepEqual(after.filter(m => m.is_primary).map(m => m.file_id), [a.file_id])
+    assert.deepEqual(Object.fromEntries(after.filter(m => m.is_view_default).map(m => [m.view_angle, m.id])), defaults)
+    assert.equal(after.filter(m => m.is_view_default).length, Object.keys(defaults).length)
+    console.log(member.id, from, to, defaults)
+    return result.request().postDataJSON()
+  }
+  const stale = await correct(unknown, '角度未定', '背面', 'BACK', { FRONT: front.id, LEFT: b.id, BACK: unknown.id })
+  await reject(local, unknown, stale, 409)
+  await correct(front, '正面', '背面', 'BACK', { FRONT: alternative.id, LEFT: b.id, BACK: unknown.id })
+  await correct(alternative, '正面', '侧面', 'LEFT', { LEFT: b.id, BACK: unknown.id })
+  await correct(a, '侧面', '俯视', 'TOP', { LEFT: b.id, BACK: unknown.id, TOP: a.id })
+  // 第一窗口已看到背面默认 8。第二窗口改选后，第一窗口不得按旧选择校正。
+  await gallery(b)
+  await button('校正视角 ' + b.id).click()
+  const other = await device({ viewport: { width: 1440, height: 900 } })
+  const changed = await other.request.patch(images(local) + '/' + front.id, { data: { is_view_default: true } })
+  assert.equal(changed.status(), 200, await changed.text())
+  const conflict = page.waitForResponse(r => r.url().endsWith('/images/' + b.id) && r.request().method() === 'PATCH')
+  await page.getByRole('menuitem', { name: '背面', exact: true }).click()
+  assert.equal((await conflict).status(), 409)
+  await page.getByRole('dialog').getByText(/视角校正未能确认/).first().waitFor()
+  await reopen(local)
+  await button('预览侧面图片 ' + b.id).waitFor()
+  const latest = await rows(local)
+  assert.equal(latest.find(m => m.id === b.id).view_angle, 'LEFT')
+  assert.deepEqual(latest.filter(m => m.is_view_default).map(m => m.id).sort(), [front.id, a.id, b.id].sort())
+  for (const member of [...members, unknown]) {
     const path = studio + '/files/' + member.file_id
     const detail = await send(path)
     assert.ok(detail.asset_locations.some(item => item.asset_id === local.id && item.image_id === member.id))
-    assert.equal(detail.usage_count, member.id === alternative.id ? 2 : 1)
+    assert.equal(detail.usage_count, member.id === alternative.id ? usage.usage_count : 1)
+    if (member.id === alternative.id) {
+      assert.deepEqual(detail.task_locations, usage.task_locations)
+      assert.equal(detail.usage_status, usage.usage_status)
+    }
     assert.deepEqual(await (await page.request.get(path + '/download')).body(), originals.get(member.file_id))
     assert.equal((await page.request.delete(path + '?project_id=' + project.id)).status(), 409)
   }
   assert.deepEqual(await unchanged(), baseline)
-  assert.deepEqual(await send(tasks), before)
+  assert.deepEqual(await readTask(), queued)
+  assert.deepEqual(await send(tasks), taskList)
+  const replay = await send(target, input)
+  assert.ok(replay.reused)
+  assert.equal(replay.task_id, queued.task_id)
+  assert.deepEqual(await send(tasks), taskList)
 } finally {
   await cleanup()
 }
