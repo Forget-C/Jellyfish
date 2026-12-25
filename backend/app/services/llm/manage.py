@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.services.llm.provider_test_call import TEST_CATEGORIES, PROMPTS
+from app.services.llm.settings_lock import ensure_model_settings
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider, ProviderStatus
 from app.core.tenant_access import TenantAsyncSession
@@ -50,7 +51,6 @@ from app.services.llm.model_capabilities import model_operation_capabilities
 from app.bootstrap import bootstrap_all_registries
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.common import (
-    create_and_refresh,
     delete_if_exists,
     entity_already_exists,
     entity_not_found,
@@ -408,10 +408,7 @@ async def get_or_create_settings(
     db: AsyncSession,
 ) -> ModelSettings:
     """获取或创建本租户设置。"""
-    settings = await db.scalar(select(ModelSettings))
-    if settings is None:
-        settings = await create_and_refresh(db, ModelSettings())
-    return settings
+    return await ensure_model_settings(db)
 
 
 async def get_model_settings(

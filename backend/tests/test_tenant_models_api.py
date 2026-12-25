@@ -1,5 +1,6 @@
 """通过公开模型接口与仅监听本地的提供方，核对配置隔离和实际调用次数。"""
 
+import asyncio
 from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
@@ -62,6 +63,18 @@ async def workspace(engine, receiver):
                         base_url=url, api_key="secret-a", status="active")
         assert (await http.post("providers", json=provider)).status_code == 201
         yield http, switch, provider, calls
+
+
+async def test_concurrent_first_reads_share_one_tenant_settings_row(engine, receiver):
+    async with workspace(engine, receiver) as (http, switch, _, calls):
+        switch(uuid4().hex)
+        # 先建立两条独立连接，避免建连时间把首次查询串行化。
+        async with engine.connect(), engine.connect():
+            pass
+        responses = await asyncio.gather(*(http.get("model-settings") for _ in range(6)))
+        assert [r.status_code for r in responses] == [200] * 6
+        assert len({r.json()["data"]["id"] for r in responses}) == 1
+        assert not calls
 
 
 async def test_admin_only_calls_and_credentials(engine, receiver):
