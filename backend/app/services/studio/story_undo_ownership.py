@@ -36,8 +36,8 @@ async def ownership_item(graph, row, dependencies):
     owners = {person["id"]: StoryIdentity.model_validate(person) for person in current}
     item = UndoItem(id=row.request_id, identities=people, results=current, originals=edges,
                     current=data.get("relations", []), status="ready", reason="身份、角色、出处与迁移关系共同恢复")
-    if (row.operation == "merge" and row.restore.get("chapters")) or (
-            row.operation == "split" and data["plan"].get("chapters")):
+    if "moved" not in row.restore and ((row.operation == "merge" and row.restore.get("chapters")) or (
+            row.operation == "split" and data["plan"].get("chapters"))):
         item.status, item.reason = "blocked", "涉及正式章节关联，请先核对关联和依据，不能仅恢复项目身份"
         return item
     if len(owners) != len(ids) or not row.restore.get("ownership"):
