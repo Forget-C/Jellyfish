@@ -481,6 +481,12 @@ def _record_goal(inputs, result):
 
 def merge_reading(understanding, result, spans, identities, text, scoped):
     """局部分析仅替换范围内的判断，避免与范围外保留的身份编号冲突。"""
+    # 局部补查只交付分类时，没有可替换旧指代和事实的判断。保留改稿核验后的状态。
+    if spans and result.get('classifications') and not any(
+            result.get(key) for key in ('mentions', 'events', 'features', 'references')):
+        if scoped:
+            _retain_events(understanding.get('events', []), result, spans, text)
+        return
     if spans:
         # 改稿会平移旧提及，但身份编号稳定。只重命名本次新建且与保留身份冲突的编号。
         reserved = {row['identity_id'] for row in understanding.get('mentions', []) if not covered(row, spans)}
