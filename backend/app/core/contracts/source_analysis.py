@@ -47,6 +47,7 @@ class FactTarget(BaseModel):
 
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
+    batch_questions: list[dict[str, str]] = Field(default_factory=list, exclude_if=lambda value: not value)
     clue_project: str | None = Field(None, exclude_if=lambda value: value is None)
     fact_target: FactTarget | None = Field(None, exclude_if=lambda value: value is None)
     outline_only: bool = Field(default=False, exclude_if=lambda value: not value)

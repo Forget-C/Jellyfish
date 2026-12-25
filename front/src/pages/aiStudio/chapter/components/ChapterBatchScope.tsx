@@ -4,10 +4,12 @@ import { useUiText } from '../../../../uiText'
 import { useIdentityStore } from '../../../../store/useCurrentUser'
 import { workDraftPrefix } from '../../../../store/workDraft'
 import { hasLegacyChapter } from './chapterDraft'
-import type { ChapterImpact } from '../../../../services/generated'
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { StudioChaptersService, type ChapterImpact } from '../../../../services/generated'
 import { useToolAdmission } from '../../directing/StoryboardToolAdmission'
 
 type Props = {
+  started: () => void
   projectId: string
   localChapter?: string
   selected: ChapterImpact[]
@@ -15,10 +17,24 @@ type Props = {
   edit: (chapterId: string) => void
 }
 
-export function ChapterBatchScope({ selected, change, projectId, localChapter, edit }: Props) {
+export function ChapterBatchScope({ selected, change, projectId, localChapter, edit, started }: Props) {
   const t = useUiText()
   const admission = useToolAdmission()
-  const [confirmed, setConfirmed] = useState<ChapterImpact[]>()
+  const [confirmed, setConfirmed] = useState<{ rows: ChapterImpact[]; id: string }>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function start() {
+    if (!confirmed || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await StudioChaptersService.startChapterBatch({
+        projectId, requestBody: { request_id: confirmed.id, questions: confirmed.rows },
+      })
+      started()
+    } catch (reason) { setError(apiErrorMessage(reason)) }
+    finally { setBusy(false) }
+  }
   const user = useIdentityStore(state => state.user)
   const [formal, setFormal] = useState<string[]>([])
   // 只检查当前主体、项目、实例的暂存键，不取其他窗口的输入。
@@ -67,10 +83,11 @@ export function ChapterBatchScope({ selected, change, projectId, localChapter, e
     <p>{t('每章上限')} · {limits(task)}</p>
     <p>{t('整批上限')} · {limits(operation)}</p>
     {admission.reason && <Alert type="warning" message={t(admission.reason)} />}
+    {error && <Alert type="error" message={error} />}
     <Space wrap>
-      {confirmed === selected && !pending && admission.reason === '' ? <strong>{t('范围已确认，尚未执行')}</strong>
-        : <Button type="primary" disabled={!user || pending || admission.reason !== ''} onClick={() => setConfirmed(selected)}>{t('确认范围')}</Button>}
-      <Button onClick={() => change([])}>{t('取消选择')}</Button>
+      {confirmed?.rows === selected && !pending && admission.reason === '' ? <Button type="primary" loading={busy} onClick={start}>{t('开始核对')}</Button>
+        : <Button type="primary" disabled={!user || pending || admission.reason !== ''} onClick={() => setConfirmed({ rows: selected, id: crypto.randomUUID() })}>{t('确认范围')}</Button>}
+      <Button disabled={busy} onClick={() => change([])}>{t('取消选择')}</Button>
     </Space>
   </section>
 }

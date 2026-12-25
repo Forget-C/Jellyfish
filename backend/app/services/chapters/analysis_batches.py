@@ -1,0 +1,119 @@
+"""多章核对只受理一组隔离的单章分析。确认前不创建任务，执行后不保存章节。"""
+from collections import defaultdict
+from hashlib import sha256
+from uuid import UUID, uuid5
+
+from fastapi import HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from app.core.contracts.task import TaskStatus
+from app.core.tenant_access import request_initiator
+from app.models.studio import Chapter
+from app.models.task import Task
+from app.services.chapters.analysis import basis
+from app.services.chapters.project_impacts import ChapterImpact, chapter_impacts
+from app.services.one_shot_agents import SOURCE_ANALYSIS
+from app.services.one_shot_tasks import create_one_shot_task
+from app.services.studio.project_access import allows_chapter, require_chapter, require_project
+
+
+class BatchRequest(BaseModel, extra='forbid'):
+    """所选影响项只用于与最新正式依据比对，不接受外部传入正文。"""
+    request_id: UUID
+    questions: list[ChapterImpact] = Field(min_length=1)
+
+
+class BatchChapter(BaseModel):
+    """选中问题对应的只读成果，其他身份不随批次展示。"""
+    batch_id: str
+    task_id: str
+    questions: list[ChapterImpact]
+    status: TaskStatus
+    progress: int | None
+    stage: str
+    findings: list[str]
+    unresolved: list[str]
+
+
+def batch_tasks(db, project_id):
+    """单章任务快照保存批次归属，退出窗口后仍可按发起人查询。"""
+    return select(Task).where(
+        Task.project_id == project_id, Task.initiator_user_id == request_initiator(db),
+        Task.target_type == 'chapter_draft_analysis',
+        Task.input_snapshot['chapter_batch']['id'].as_string().is_not(None))
+
+
+def _progress(task):
+    snapshot = task.input_snapshot['chapter_batch']
+    questions = [ChapterImpact.model_validate(row) for row in snapshot['questions']]
+    reading = (task.result or {}).get('identity_reading') or {}
+    findings, unresolved = [], []
+    for row in questions:
+        matches = [item for item in reading.get('identities', []) if item['name'] == row.name]
+        for item in matches:
+            findings.append(f"{row.name} · {item['excerpt']} · {item.get('reason', '')}")
+        if len(matches) != 1 or not reading.get('complete'):
+            unresolved.append(f'{row.name} · {row.question}')
+    return BatchChapter(batch_id=snapshot['id'], task_id=task.id, questions=questions,
+                        status=task.status, progress=task.progress, stage=task.stage,
+                        findings=findings, unresolved=unresolved)
+
+
+async def progress(db, project_id, batch_id=None):
+    """只显示仍有读取资格的本项目任务，不因轮询推进任务。"""
+    stmt = batch_tasks(db, project_id).where(Task.target_removed.is_(False))
+    if batch_id:
+        stmt = stmt.where(Task.input_snapshot['chapter_batch']['id'].as_string() == batch_id)
+    rows = []
+    for task in await db.scalars(stmt.order_by(Task.created_at.desc())):
+        chapter = await db.get(Chapter, task.input_snapshot['task_public_metadata']['chapter_id'])
+        if chapter and chapter.project_id == project_id and await allows_chapter(db, chapter, 'read'):
+            rows.append(_progress(task))
+    return rows
+
+
+async def start(db, project_id, body):
+    """锁定选章并复核已见影响项，在同一事务内固定各章正式稿和可查证材料。"""
+    await require_project(db, project_id, 'execute', lock=True)
+    batch_id = str(body.request_id)
+    digest = sha256(body.model_dump_json().encode()).hexdigest()
+    previous = await db.scalar(batch_tasks(db, project_id).where(
+        Task.input_snapshot['chapter_batch']['id'].as_string() == batch_id).with_for_update())
+    if previous:
+        if previous.input_snapshot['chapter_batch']['digest'] != digest:
+            raise HTTPException(409, '批次范围与原请求不同')
+        return await progress(db, project_id, batch_id)
+    selected = defaultdict(list)
+    for row in body.questions:
+        selected[row.chapter_id].append(row)
+    chapters = {}
+    for key in sorted(selected):
+        chapter = await require_chapter(db, key, 'execute', lock=True)
+        if chapter.project_id != project_id or not await allows_chapter(db, chapter, 'read'):
+            raise HTTPException(403, '无权读取所选章节')
+        chapters[key] = chapter
+    impacts = await chapter_impacts(db, project_id)
+    for row in body.questions:
+        if row not in impacts or not row.scope.executable or not row.scope.characters:
+            raise HTTPException(409, '章节或核对依据已变化，请重新选择')
+        impacts.remove(row)
+    for key, questions in selected.items():
+        chapter = chapters[key]
+        inputs = basis(chapter)
+        inputs.identity_only = True
+        inputs.authorized = [[0, len(inputs.raw_text)]]
+        state = chapter.understanding or {}
+        inputs.prior['identity_reading'] = state.get('identity_reading', {}).get('identities', [])
+        inputs.prior['confirmations'] = state.get('confirmations', [])
+        inputs.batch_questions = [row.model_dump(include={'name', 'original', 'current', 'question'})
+                                  for row in questions]
+        target = str(uuid5(body.request_id, key))
+        await create_one_shot_task(
+            db, operation=SOURCE_ANALYSIS, target_type='chapter_draft_analysis', target_id=target,
+            request_id=target, project_id=project_id, reject_active=True, inputs=inputs,
+            request_payload={'scope': 'identity_reading'}, title=f'旧章核对 · {chapter.title}',
+            metadata=dict(project_id=project_id, chapter_id=key, draft_id=target),
+            snapshot_metadata={'chapter_batch': dict(id=batch_id, digest=digest,
+                                                     questions=[row.model_dump() for row in questions])})
+    return await progress(db, project_id, batch_id)

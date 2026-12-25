@@ -100,6 +100,7 @@ export type { ApiResponse_ImageContentCard_ } from './models/ApiResponse_ImageCo
 export type { ApiResponse_ImageGenerationOptionsRead_ } from './models/ApiResponse_ImageGenerationOptionsRead_';
 export type { ApiResponse_LabChatSnapshot_ } from './models/ApiResponse_LabChatSnapshot_';
 export type { ApiResponse_LabModels_ } from './models/ApiResponse_LabModels_';
+export type { ApiResponse_list_BatchChapter__ } from './models/ApiResponse_list_BatchChapter__';
 export type { ApiResponse_list_BorrowedLookRead__ } from './models/ApiResponse_list_BorrowedLookRead__';
 export type { ApiResponse_list_CanvasBatchEntry__ } from './models/ApiResponse_list_CanvasBatchEntry__';
 export type { ApiResponse_list_CanvasCheckProduct__ } from './models/ApiResponse_list_CanvasCheckProduct__';
@@ -228,6 +229,8 @@ export type { AudioContentCard } from './models/AudioContentCard';
 export type { AudioTrackCard } from './models/AudioTrackCard';
 export type { BackfillDecision } from './models/BackfillDecision';
 export type { BasisTextOutputPayload } from './models/BasisTextOutputPayload';
+export type { BatchChapter } from './models/BatchChapter';
+export type { BatchRequest } from './models/BatchRequest';
 export type { BatchVideoModel } from './models/BatchVideoModel';
 export type { Body_create_character_look } from './models/Body_create_character_look';
 export type { Body_stage_character_look_upload } from './models/Body_stage_character_look_upload';
