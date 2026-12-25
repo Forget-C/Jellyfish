@@ -82,13 +82,47 @@ try {
     references: [{ role: 'identity', source_kind: 'actor', source_id: source.id,
       source_image_id: id, file_id, view_angle }],
   })
+  const file = row => studio + '/files/' + row.file_id
+  const member = images(source) + '/' + id
+  const openRemoval = async () => {
+    await page.goto(origin + '/assets?tab=actor')
+    await button(source.name + '更多操作').click()
+    await page.getByRole('menuitem', { name: '删除' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('重新核对删除范围').waitFor()
+    assert.ok(await dialog.getByRole('button', { name: /^删\s*除$/ }).isDisabled())
+    return dialog.innerText()
+  }
+  assert.match(await openRemoval(), /长期参考.*项目乙.*林渡/)
+  assert.equal((await send(file(photo))).usage_count, 2)
   assert.equal((await remove()).status(), 409)
+  await send(controls, { subject: ['default', 'admin'], denied_projects: [other.id] })
+  const hidden = await openRemoval()
+  assert.match(hidden, /素材仍被业务使用/)
+  assert.doesNotMatch(hidden, /项目乙|林渡|个对象/)
+  const detail = await send(file(photo))
+  assert.equal(detail.visible_usage_count, 1)
+  assert.equal(detail.usage_count, null)
+  for (const value of [other.id, other.name, role.name, role.id]) {
+    assert.ok(!JSON.stringify(detail).includes(value))
+  }
+  for (const target of [url, member]) {
+    const scope = await send(target + '/removal')
+    assert.deepEqual(scope.blockers, ['素材仍被业务使用'])
+    const denied = await page.request.delete(target + '?review=' + scope.review)
+    assert.equal(denied.status(), 409)
+    assert.doesNotMatch(await denied.text(), /项目乙|林渡|个对象/)
+  }
+  assert.equal((await page.request.delete(file(photo))).status(), 409)
+  await send(controls, { subject: ['default', 'admin'] })
+  assert.deepEqual(await rows(source), [photo])
+  assert.deepEqual(await rows(imported), [second])
   const released = await page.request.patch(characters + '/' + role.id, { data: { references: [], expected_references: role.references } })
   assert.ok(released.ok(), await released.text())
   await send(controls, { subject: ['default', 'member'] })
   assert.equal((await page.request.delete(url)).status(), 403)
   await send(controls, { subject: ['default', 'admin'], unavailable_media_key: 'files/' + file_id + '.png' })
-  const file = row => studio + '/files/' + row.file_id
+  assert.equal((await send(file(photo))).usage_count, 1)
   assert.ok(!(await page.request.get(file(photo) + '/download')).ok())
   assert.equal((await send(path(imported))).source_id, source.id)
   assert.equal((await send(path(local))).library_copy_id, source.id)

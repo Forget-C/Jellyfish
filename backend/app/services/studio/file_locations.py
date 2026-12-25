@@ -3,7 +3,7 @@
 from dataclasses import asdict
 from datetime import UTC
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 
 from app.core.tenant_access import TenantAsyncSession
 from app.core.contracts.file_service import FileConflict, FileUsageRecord, FileView
@@ -27,24 +27,29 @@ from app.services.studio.resource_references import saved_reference_matches
 
 async def asset_locations(db: TenantAsyncSession, file_id: str) -> tuple[list[FileAssetLocation], bool]:
     """按图片成员定位，使用方所属项目与文件本身的归属分别授权。"""
-    projects = await readable_projects(db)
-    covers = select(Project.id, Project.name).where(
-        Project.id.in_(projects), Project.cover_file_id == file_id,
-    ).order_by(Project.id)
-    result = [
-        FileAssetLocation(kind="cover", project_id=pid, project_name=name, asset_id=pid, asset_name=name)
-        for pid, name in await db.execute(covers)
-    ]
+    projects = set(await readable_projects(db))
+    # 隐藏位置仍会使总数不完整，不能将可见数作为已核清的总数。
+    hidden = False
+    result = []
+    covers = select(Project.id, Project.name).where(Project.cover_file_id == file_id).order_by(Project.id)
+    for pid, name in await db.execute(covers):
+        if pid not in projects:
+            hidden = True
+            continue
+        result.append(FileAssetLocation(kind="cover", project_id=pid, project_name=name, asset_id=pid, asset_name=name))
     for kind in ASSET_IMAGE_KINDS:
         spec = entity_spec(kind)
         model, image = spec.model, spec.image_model
         owners = select(model.id, model.name, model.project_id, Project.name).select_from(model).outerjoin(
             Project, Project.id == model.project_id,
-        ).where(or_(model.project_id.is_(None), model.project_id.in_(projects))).order_by(model.id)
+        ).order_by(model.id)
         query = owners.add_columns(image.id).join(
             image, getattr(image, spec.id_field) == model.id,
         ).where(image.file_id == file_id).order_by(image.id)
         for owner, name, pid, project, member in await db.execute(query):
+            if pid is not None and pid not in projects:
+                hidden = True
+                continue
             result.append(FileAssetLocation(
                 kind=kind, project_id=pid, project_name=project, asset_id=owner, asset_name=name, image_id=member,
             ))
@@ -52,6 +57,9 @@ async def asset_locations(db: TenantAsyncSession, file_id: str) -> tuple[list[Fi
             saved_reference_matches(db, model, {"file_id": file_id}),
         )
         for owner, name, pid, project, entries in await db.execute(references):
+            if pid is not None and pid not in projects:
+                hidden = True
+                continue
             seen = set()
             for entry in entries:
                 if not isinstance(entry, dict) or entry.get("file_id") != file_id:
@@ -66,7 +74,7 @@ async def asset_locations(db: TenantAsyncSession, file_id: str) -> tuple[list[Fi
                 ))
     looks, blocked = await look_file_locations(db, {file_id}, projects)
     result.extend(looks[file_id])
-    return result, bool(blocked)
+    return result, hidden or bool(blocked)
 
 
 def _mentions_file(value, file_id: str) -> bool:
