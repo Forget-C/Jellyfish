@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+
+const names = ['林渡', '付宁', '李辉', '陈明']
+const identities = names.map((name, i) => ({
+  name, excerpt: name, unit: 1, reason: '姓名和职业明示',
+  attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
+}))
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'chapter-recommend-', port: 35815, apiPort: 38815,
+  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+})
+try {
+  const page = await device()
+  const { send } = storyboardRequests(page)
+  const story = '/projects/canvas-project'
+  const people = studio + story + '/story-identities'
+  const path = studio + '/chapters/recommend'
+  const create = (index, identification, person) => send(people, {
+    request_id: crypto.randomUUID(), expected_revision: person?.revision ?? 0, identity_id: person?.id,
+    attributes: { display_name: names[index], kind: 'person', identification },
+  })
+  const targets = []
+  for (const [i, row] of identities.entries()) targets.push(await create(i, row.attributes.identification))
+  await create(3, '主任')
+  const project = await device()
+  await project.goto(origin + story + '?tab=story')
+  await project.getByText(/工程师/).first().waitFor()
+  const raw_text = identities.map(row => row.attributes.identification + row.name).join('和') + '见面。'
+  await send(studio + '/chapters', { id: 'recommend', project_id: 'canvas-project', title: '见面', index: 97, raw_text })
+  const button = name => page.getByRole('button', { name, exact: true })
+  const open = async () => {
+    await page.goto(origin + story + '?tab=chapters')
+    await button(/见面 · 编辑章节/).click()
+    await button('故事理解').click()
+  }
+  await open()
+  await button('分析设置').click()
+  await button('仅全文身份').click()
+  await button('自动身份 4').waitFor({ timeout: 20000 })
+  await button('故事身份').click()
+  await button('确认本章').click()
+  const dialog = page.getByRole('dialog', { name: '确认本章' })
+  await button('选择明确匹配').click({ timeout: 4000 })
+  const options = dialog.getByRole('checkbox', { name: /推荐关联/ })
+  assert.equal(await options.count(), 3)
+  await dialog.getByText(/陈明.*多解/).waitFor()
+  await dialog.getByRole('checkbox', { name: /推荐关联.*付宁/ }).uncheck()
+  await button('确认所选关联到草稿').click()
+  assert.ok(!(await send(path)).understanding.project_matches?.length)
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  const matches = async () => (await send(path)).understanding.project_matches.map(row => row.project_identity_id).sort()
+  assert.deepEqual(await matches(), [targets[0].id, targets[2].id].sort())
+  await open()
+  await button('分析设置').click()
+  const accepted = page.waitForResponse(r => r.url().endsWith('/recommend/analysis/tasks'))
+  await button('重新分析全文身份').click()
+  assert.equal((await accepted).status(), 201)
+  await button('取消分析').waitFor({ state: 'hidden', timeout: 20000 })
+  const { task_id } = (await (await accepted).json()).data
+  const completed = await send(api + '/api/v1/film/tasks/' + task_id + '/result')
+  assert.equal(completed.status, 'succeeded')
+  assert.deepEqual(await matches(), [targets[0].id, targets[2].id].sort())
+  const preview = () => send(path + '/identity-preview', { role_changes: { edits: {}, selections: [] } })
+  const subject = studio + story + '/story-evidence/identity/' + targets[1].id
+  const identity = (await send(subject)).items.find(row => row.field === 'identity')
+  await send(subject + '/review', {
+    request_id: crypto.randomUUID(), fact_id: identity.id, expected_count: 0, action: 'exclude',
+    reason: '另有其人', scope: identity.scope,
+  })
+  const excluded = (await preview()).evidence.find(row => row.name === '付宁')
+  assert.ok(!excluded.recommendation)
+  assert.match(excluded.project_review, /另有其人/)
+  const revised = await create(0, '校长', targets[0])
+  await project.reload()
+  await project.getByText(/校长/).first().waitFor()
+  const review = await preview()
+  assert.match(review.evidence.find(row => row.name === '林渡').project_review, /核对/)
+  assert.deepEqual(review.evidence.find(row => row.name === '李辉').project_ids, [targets[2].id])
+  const restored = await create(0, '工程师', revised)
+  assert.ok(!(await preview()).evidence.find(row => row.name === '林渡').project_review)
+  const split = studio + story + '/story-splits'
+  const target = { identity_id: restored.id }
+  const plan = await send(split + '/preview', target)
+  await send(split, {
+    ...target, basis: plan.basis, request_id: crypto.randomUUID(), names: ['林甲', '林乙'], retain: 0,
+    assignments: { [restored.facts.find(row => row.field === 'identification').id]: 0 },
+  })
+  const after = (await preview()).evidence
+  assert.match(after.find(row => row.name === '林渡').project_review, /拆分/)
+  assert.ok(!after.find(row => row.name === '李辉').project_review)
+  assert.deepEqual((await send(path + '/project-differences')).filter(row => row.kind === '关联')
+    .map(row => row.target), [targets[0].id])
+  console.log('已核对取消、排除、重析、反证与目标拆分')
+} finally {
+  await cleanup()
+}
