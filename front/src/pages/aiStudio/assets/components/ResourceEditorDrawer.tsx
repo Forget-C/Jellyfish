@@ -56,7 +56,7 @@ function profileSnapshot(images: Picture[]) {
   }] : []).sort((a, b) => a.id - b.id)
 }
 type GenerationState = { taskId?: string; status: string; error?: string; slotId?: number; candidate?: boolean; originalFile?: string }
-export type Resource = AssetFacts & { tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
+export type Resource = AssetFacts & { can_publish_actor?: boolean; tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
 type Props = {
   forCasting?: boolean; drawer?: boolean; inline?: boolean; fullDetails?: boolean; renderToolbar?: (children: ReactNode) => ReactNode
   open: boolean; kind: ResourceKind; projectId?: string; assetId?: string; initialPage?: 'editor' | 'publish'
@@ -759,6 +759,20 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     } catch { if (epoch === loadEpoch.current) setImageError(uiText("设置视角默认图未能确认，请重新读取图片后重试")) }
     finally { if (epoch === loadEpoch.current) { setBusy(false); setSavingViewDefault(undefined) } }
   }
+  const [omittedFields, setOmittedFields] = useState<string[]>([])
+  const textOnly = kind === 'actor' && !images.some(image => image.file_id)
+  const appearance = [...ASSET_FIELDS.actor, { key: 'supplementary_info' as const, label: '补充信息' }]
+    .flatMap(({ key, label }) => {
+      const value = resource?.[key]
+      return value?.trim() ? [{ key, label, value }] : []
+    })
+  const selectedFields = appearance.filter(field => !omittedFields.includes(field.key))
+  const enterLibrary = () => {
+    if (!resource) return
+    setOmittedFields([])
+    setPublishName(resource.name)
+    setPage('publish')
+  }
   const publish = async () => {
     if (!resource?.project_id || busy || dirty) return
     setBusy(true); setError('')
@@ -775,7 +789,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         }
       }
       const response = await StudioEntitiesService.publishEntityToLibraryApiV1StudioEntitiesEntityTypeEntityIdPublishToLibraryPost({
-        entityType: kind, entityId: resource.id, requestBody: { name: publishName.trim(), expected_profile_images: reviewed },
+        entityType: kind, entityId: resource.id, requestBody: { name: publishName.trim(), expected_profile_images: reviewed,
+          expected_actor_fields: textOnly ? Object.fromEntries(selectedFields.map(({ key, value }) => [key, value])) : undefined },
       })
       if (!response.data?.id) throw new Error(uiText("未能确认入库结果，请重试"))
       const next = { ...resource, library_copy_id: String(response.data.id) }
@@ -1141,8 +1156,11 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
         {kind === 'actor' && !forCasting && resource?.project_id && <Button disabled={dirty || controlsBusy}
           onClick={() => setCreatingRole(true)}>{uiText("用此演员新建制作角色")}</Button>}
-        {resource?.project_id && (resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button> : <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => { setPublishName(resource.name); setPage('publish') }}>{uiText("进入资产库")}</Button>)}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
-        <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || !images.some(image => image.file_id)} onClick={() => void publish()}>{uiText("确认入库")}</Button>
+        {resource?.project_id && (resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button> : kind === 'actor' && !resource.can_publish_actor ? null
+          : textOnly ? <Dropdown trigger={['click']} menu={{ items: [{ key: 'publish', label: uiText("进入资产库"), onClick: enterLibrary }] }}>
+            <Button disabled={dirty || controlsBusy}>{uiText("更多操作")}</Button>
+          </Dropdown> : <Button disabled={dirty || controlsBusy} onClick={enterLibrary}>{uiText("进入资产库")}</Button>)}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
+        <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || (textOnly ? !selectedFields.length : !images.some(image => image.file_id))} onClick={() => void publish()}>{uiText("确认入库")}</Button>
       </> : (page === 'adopt' ? <>
         {!isDrawer && <Button onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
         <Button loading={busy} onClick={() => void (!assetId ? saveAndClose() : save())}>{resource ? uiText("保存不采用") : uiText("仅创建不采用")}</Button>
@@ -1182,9 +1200,16 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       {error && <Alert type="error" showIcon message={error} action={loadFailed && <Button onClick={() => setLoadRetry(value => value + 1)}>{uiText("重试读取对象")}</Button>} />}
       {fullDetail && page !== 'publish' ? detailBody : page === 'publish' ? <div className="resource-editor-fields"><h3>{uiText("进入资产库 · 独立副本")}</h3>
         <label>{uiText("副本名称")}<Input aria-label={uiText("副本名称")} maxLength={255} value={publishName} onChange={event => setPublishName(event.target.value)} /></label>
-        {kind === 'character' ? <Alert type="info" message={uiText("将角色转为独立演员，只复制下列档案照并保留主图和各视角默认图。定妆照、角色设定、选角和生成记录留在项目中。")} />
+        {textOnly ? <>
+          <p>{uiText("从项目演员 {{name}} 复制所选外貌说明到资产库，原档保留，双方独立维护。", { name: resource?.name })}</p>
+          {appearance.map(({ key, label, value }) => <Checkbox key={key} checked={!omittedFields.includes(key)}
+            onChange={event => setOmittedFields(previous => event.target.checked ? previous.filter(item => item !== key) : [...previous, key])}>
+            {uiText(label)} · <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{value}</span>
+          </Checkbox>)}
+          {!selectedFields.length && <Alert type="warning" message={uiText("请补充有效的外貌说明或档案照。")} />}
+        </> : kind === 'character' ? <Alert type="info" message={uiText("将角色转为独立演员，只复制下列档案照并保留主图和各视角默认图。定妆照、角色设定、选角和生成记录留在项目中。")} />
           : <p>{uiText("原项目对象保留，副本后续分别维护。将复制名称和全部有效图片，保留主图及各视角默认图，不复制基础设定或生成历史。")}</p>}
-        {!busy && !imageError && !images.some(image => image.file_id) && <Alert type="warning" message={kind === 'character' ? uiText("角色档案照已停写，请前往演员详情维护档案照。") : uiText("请先添加或生成有效图片，再进入资产库。")} />}
+        {!textOnly && !busy && !imageError && !images.some(image => image.file_id) && <Alert type="warning" message={kind === 'character' ? uiText("角色档案照已停写，请前往演员详情维护档案照。") : uiText("请先添加或生成有效图片，再进入资产库。")} />}
         {imageError && <Alert type="error" message={imageError} action={resource && <Button onClick={() => void reloadImages(resource.id)}>{uiText("重试读取图片")}</Button>} />}
         <div className="resource-reference-grid">{images.filter(image => image.file_id).map(image => <div key={image.id}><Image src={buildFileDownloadUrl(image.file_id!)} alt={uiText("入库图片 {{id}}", { id: image.id })} />{image.view_angle && angleLabel(image.view_angle)}{image.is_primary && <Tag>{uiText("主图")}</Tag>}{image.is_view_default && <Tag>{uiText("视角默认")}</Tag>}</div>)}</div>
       </div> : page === 'adopt' ? <div className="resource-editor-fields"><h3>{uiText("是否使用参考主体作为主图？")}</h3><p>{uiText("选择一张图片后将复制为当前对象的独立主图；当前已有图片继续保留。")}</p>

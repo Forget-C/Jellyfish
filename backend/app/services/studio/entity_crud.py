@@ -279,6 +279,8 @@ async def create_entity(
         await adopt_reference_main(db, entity_type=entity_type_norm, entity_id=obj.id, reference=adopt_reference)
         return await get_entity(db, entity_type=entity_type_norm, entity_id=obj.id)
 
+    if entity_type_norm == "actor" and obj.project_id:
+        return await get_entity(db, entity_type=entity_type_norm, entity_id=obj.id)
     if entity_type_norm in {"actor", "character"}:
         read_model = spec.read_model
         payload = read_model.model_validate(obj).model_dump()
@@ -312,6 +314,10 @@ async def get_entity(
         result = read_model.model_validate(obj).model_copy(update={"thumbnail": thumbnail}).model_dump()
     else:
         result = _asset_read_payload(obj, thumbnail)
+    if entity_type_norm == "actor" and obj.project_id:
+        result["can_publish_actor"] = (
+            db.access.principal.membership.is_tenant_admin and await allows_project(db, obj.project_id, "update")
+        )
     await _filter_project_sources(db, [result])
     return result
 
@@ -379,6 +385,8 @@ async def update_entity(
     await flush_resource(db)
     await db.refresh(obj)
 
+    if entity_type_norm == "actor" and obj.project_id:
+        return await get_entity(db, entity_type=entity_type_norm, entity_id=obj.id)
     if entity_type_norm in {"actor", "character"}:
         read_model = spec.read_model
         payload = read_model.model_validate(obj).model_dump()

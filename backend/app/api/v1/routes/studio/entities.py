@@ -15,6 +15,7 @@ from app.schemas.studio.entity_existence import (
     EntityNameExistenceCheckRequest,
     EntityNameExistenceCheckResponse,
 )
+from app.schemas.studio.asset_fields import ActorFields
 from app.schemas.studio.cast_images import ActorPhotoRemoval
 from app.schemas.studio.cast import ActorCreate, ActorUpdate, CastRemoval, CharacterCreate, CharacterUpdate
 from app.schemas.studio.profile_images import ProfileImageChoice, ReviewedProfileImage
@@ -101,6 +102,9 @@ async def create_image_source_entity(
 class LibraryCopyRequest(BaseModel):
     """独立入库时可指定副本名称，角色预览后提交已核对的档案照。"""
 
+    expected_actor_fields: ActorFields | None = Field(
+        None, description="仅复制项目演员文字时提交已选外貌字段及保存原值，不复制图片。"
+    )
     expected_profile_images: list[ReviewedProfileImage] | None = Field(
         None, description="角色首次转为库演员时必传已核对的全部档案照。找回已有副本可省略。"
     )
@@ -135,7 +139,7 @@ async def publish_entity_to_library(
     from app.services.studio.library_copies import publish_to_library
     payload = await publish_to_library(
         db, entity_type=entity_type, entity_id=entity_id, name=body.name,
-        expected_profile_images=body.expected_profile_images,
+        expected_profile_images=body.expected_profile_images, expected_actor_fields=body.expected_actor_fields,
     )
     return created_response(payload)
 

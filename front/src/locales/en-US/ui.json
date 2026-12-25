@@ -6157,6 +6157,8 @@
   "进入当前画布": "Open current canvas",
   "进入画布": "Open canvas",
   "进入章节场次": "Open chapter scenes",
+  "从项目演员 {{name}} 复制所选外貌说明到资产库，原档保留，双方独立维护。": "Copy selected features from project actor {{name}} to the library. The original remains independent.",
+  "请补充有效的外貌说明或档案照。": "Add an appearance description or a profile photo.",
   "进入资产库": "Add to asset library",
   "进入资产库 · 独立副本": "Add independent copy to asset library",
   "进度": "Progress",
