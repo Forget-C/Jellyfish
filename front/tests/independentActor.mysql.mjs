@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
+process.env.S05A_NO_GENERATION = '1'
 const { studio, origin, device, cleanup } = await storyRuntime({
-  prefix: 'jellyfish-s05a29-', port: 15129, apiPort: 18129,
+  prefix: 's05a1_t39-', port: 28139, apiPort: 29139, env: { CANVAS_TEST_CONTEXT: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -12,12 +13,9 @@ try {
   const project = () => send(studio + '/projects', {
     id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
   })
-  const { id } = await project()
+  const id = 'canvas-project'
   const entities = studio + '/entities/'
-  const create = (kind, name, project_id = id) => send(entities + kind, {
-    id: crypto.randomUUID(), name, project_id, ...(kind === 'character' ? { description: '人物设定' } : {}),
-  })
-  const character = await create('character', '林渡')
+  const character = await send(entities + 'character/object-browser-character')
   const role = entities + 'character/' + character.id
   const looks = role + '/looks'
   const picture = async (name, color) => {
@@ -30,15 +28,7 @@ try {
   assert.ok(response.ok(), await response.text())
   const look = (await response.json()).data
   const button = name => page.getByRole('button', { name, exact: true })
-  const originals = new Map()
-  for (const [view_angle, color] of [['FRONT', 'red'], ['FRONT', 'orange'], ['LEFT', 'blue']]) {
-    const file = await picture(color, color)
-    const upload = await page.request.post(studio + '/files/upload', { multipart: { file } })
-    const file_id = (await upload.json()).data.id
-    originals.set(file_id, file.buffer)
-    await send(role + '/images', { file_id, view_angle })
-  }
-  const cast = await create('actor', '项目演员')
+  const cast = await send(entities + 'actor', { id: crypto.randomUUID(), project_id: id, name: '项目演员' })
   await assignActor(send, role, cast.id)
   const images = async path => (await send(path + '/images')).items
   const publish = async name => send(role + '/publish-to-library', {
@@ -52,6 +42,17 @@ try {
   const remove = path => send(path, undefined, 'DELETE')
   const removeReviewed = async path => remove(path + '?review=' + (await send(path + '/removal')).review)
   const original = await images(role)
+  assert.equal(original.length, 1)
+  const originals = new Map()
+  for (const [view_angle, color] of [['FRONT', 'orange'], ['LEFT', 'blue']]) {
+    const file = await picture(color, color)
+    const upload = await page.request.post(studio + '/files/upload', { multipart: { file } })
+    const file_id = (await upload.json()).data.id
+    originals.set(file_id, file.buffer)
+    const data = { file_id, view_angle }
+    assert.equal((await page.request.post(role + '/images', { data })).status(), 409)
+    await send(actor + '/images', data)
+  }
   const initial = await images(actor)
   const selectBoth = (member, rows) => ({
     is_primary: true, is_view_default: true,
@@ -63,7 +64,7 @@ try {
   await patch(actor + '/images/' + alternate.id, selectBoth(alternate, initial))
   assert.equal((await page.request.patch(actor, { data: { name: '未开放' } })).status(), 403)
   await page.goto(origin + '/projects/' + id + '?tab=roles')
-  await button('林渡').click()
+  await button(character.name).click()
   const link = page.getByRole('link', { name: '查看库中资产' }).first()
   await page.goto(new URL(await link.getAttribute('href'), origin).href)
   const locked = page.getByText('从角色转化 · 详情只读').first()
@@ -97,9 +98,9 @@ try {
   assert.ok(library.some(row => row.id === alternate.id && row.is_primary && row.is_view_default))
   const received = await images(local)
   const all = [...original, ...library, ...received]
-  assert.equal(new Set(all.map(row => row.file_id)).size, 9)
+  assert.equal(new Set(all.map(row => row.file_id)).size, 7)
   // 角色与演员的图片成员使用各自的编号空间。
-  assert.equal(new Set(original.map(row => row.id)).size, 3)
+  assert.equal(new Set(original.map(row => row.id)).size, 1)
   assert.equal(new Set([...library, ...received].map(row => row.id)).size, 6)
   const bytes = async row => {
     const download = await page.request.get(studio + '/files/' + row.file_id + '/download')
@@ -115,29 +116,35 @@ try {
     }
   }
   await verify(received, library)
-  await verify(original, initial)
+  assert.deepEqual(await bytes(original[0]), await bytes(initial.find(row => row.is_primary)))
   const snapshots = new Map()
   for (const row of all) snapshots.set(row.file_id, await bytes(row))
-  for (const row of original) assert.deepEqual(snapshots.get(row.file_id), originals.get(row.file_id))
+  for (const row of initial.filter(row => originals.has(row.file_id))) assert.deepEqual(snapshots.get(row.file_id), originals.get(row.file_id))
   const change = async (path, rows, name, angle) => {
-    await patch(path, { name, expected_settings: { name: (await send(path)).name } })
+    const expected_settings = { name: (await send(path)).name }
+    const forbidden = { supplementary_info: '禁止改写', expected_settings: { supplementary_info: imported.supplementary_info } }
+    assert.equal((await page.request.patch(path, { data: forbidden })).status(), 403)
+    const data = { name, expected_settings }
+    await patch(path, data)
+    assert.equal((await page.request.patch(path, { data })).status(), 409)
     const chosen = rows.find(row => row.view_angle === angle && !row.is_primary)
     await patch(path + '/images/' + chosen.id, selectBoth(chosen, rows))
     const prior = path + '/images/' + rows.find(row => row.is_primary).id
-    if (path === role) await remove(prior)
-    else await removeReviewed(prior)
+    await removeReviewed(prior)
     const current = await images(path)
     assert.equal(current.length, 2)
     assert.ok(current.some(row => row.id === chosen.id && row.is_primary && row.is_view_default))
     assert.equal((await send(path)).name, name)
     return current
   }
-  const current = await change(role, original, '新角色', 'LEFT')
+  assert.equal((await page.request.delete(role + '/images/' + original[0].id)).status(), 409)
+  const current = await images(role)
+  assert.deepEqual(current, original)
   assert.equal((await publish('不要同步')).id, shared.id)
   assert.deepEqual(await images(actor), library)
   assert.equal((await send(actor)).name, '独立演员')
   assert.deepEqual(await images(local), received)
-  const remaining = await change(local, received, '独立项目演员', 'FRONT')
+  const remaining = await change(local, received, '独立项目演员', 'LEFT')
   assert.deepEqual(await images(actor), library)
   await removeReviewed(actor + '/images/' + alternate.id)
   assert.equal((await images(actor)).length, 2)
@@ -149,7 +156,8 @@ try {
   const replacement = await publish('再入库')
   assert.notEqual(replacement.id, shared.id)
   const fresh = await images(entities + 'actor/' + replacement.id)
-  await verify(fresh, current)
+  assert.equal(fresh.length, 1)
+  assert.deepEqual(await bytes(fresh[0]), snapshots.get(current[0].file_id))
   assert.ok(fresh.every(row => !all.some(old => old.file_id === row.file_id)))
   assert.deepEqual(await images(local), remaining)
   assert.deepEqual(await images(role), current)
