@@ -118,6 +118,32 @@ async def _withdraw(graph, target, source, relation):
                 request_id=uuid4(), source=ref, fact_id=fact.id, withdrawn=True, expected_count=len(fact.changes)))
 
 
+async def relocation(graph, chapter_id, content, source, facts):
+    """预览和提交用同一组原句、含义及所指条件判断能否平移。"""
+    db, project_id = graph.db, graph.project_id
+    text = content['raw_text']
+    prior = await db.get(ChapterHistory, source.history_id)
+    if not prior or prior.chapter_id != chapter_id or not (target := _target(prior.content, source.owner)):
+        raise HTTPException(409, '无法核实原出处，未保存章节')
+    before = prior.content['raw_text']
+    quote = before[source.start:source.end]
+    expected = sentence_context(before, source.start, source.end)
+    start = source.start if text == before else locate_quote(text, quote, expected, sentence_context)
+    left, right = ambiguous_deletion(before, text)
+    if start is not None and left <= start and start + len(quote) <= right:
+        start = None
+    relation = await db.get(StoryRelationDecision, (project_id, source.request_id))
+    if not relation and target not in facts:
+        person, = (await graph.details(StoryDetails(ids=(target,)))).items
+        facts[target] = {f.id: f for f in person.facts}
+    fact = facts.get(target, {}).get(source.fact_id)
+    original = _meaning(prior.content, source.owner, source.start, source.end, relation, fact)
+    if (start is not None and original and target == _target(content, source.owner)
+            and _meaning(content, source.owner, start, start + len(quote), relation, fact) == original):
+        return target, relation, start, len(quote)
+    return target, relation, None, 0
+
+
 async def maintain_sources(db, record, project_id):
     """章节锁下同步维护已采用的出处，无法核实时连同新章史一并回滚。"""
     sources = (await db.scalars(select(StoryChapterSource).where(
@@ -131,30 +157,13 @@ async def maintain_sources(db, record, project_id):
     if not await allows_story(db, project_id, 'read'):
         raise HTTPException(409, '无法核实项目出处，未保存章节')
     counter_ids = await project_counterevidence.reconcile(graph, record, claims)
-    text = record.content['raw_text']
     facts = {}
     for source in sources:
         if source.request_id in counter_ids:
             continue
-        prior = await db.get(ChapterHistory, source.history_id)
-        if not prior or prior.chapter_id != record.chapter_id or not (target := _target(prior.content, source.owner)):
-            raise HTTPException(409, '无法核实原出处，未保存章节')
-        before = prior.content['raw_text']
-        quote = before[source.start:source.end]
-        expected = sentence_context(before, source.start, source.end)
-        start = source.start if text == before else locate_quote(text, quote, expected, sentence_context)
-        left, right = ambiguous_deletion(before, text)
-        if start is not None and left <= start and start + len(quote) <= right:
-            start = None
-        relation = await db.get(StoryRelationDecision, (project_id, source.request_id))
-        if not relation and target not in facts:
-            person, = (await graph.details(StoryDetails(ids=(target,)))).items
-            facts[target] = {f.id: f for f in person.facts}
-        fact = facts.get(target, {}).get(source.fact_id)
-        original = _meaning(prior.content, source.owner, source.start, source.end, relation, fact)
-        if (start is not None and original and target == _target(record.content, source.owner)
-                and _meaning(record.content, source.owner, start, start + len(quote), relation, fact) == original):
-            source.start, source.end = start, start + len(quote)
+        target, relation, start, size = await relocation(graph, record.chapter_id, record.content, source, facts)
+        if start is not None:
+            source.start, source.end = start, start + size
             source.history_id = record.id
         else:
             await _withdraw(graph, target, source, relation)

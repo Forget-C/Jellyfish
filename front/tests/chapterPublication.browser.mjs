@@ -34,7 +34,12 @@ export async function checkPublication({ device, origin, studio, read, chapter }
     const match = async (target, correct_from) => {
       const changes = { edits: {}, project_matches: { [local.key]: target }, correct_from }
       const { confirmation } = await preview(changes)
-      await read(path, { role_changes: { ...changes, confirmation } }, 'PATCH')
+      const update = { role_changes: { ...changes, confirmation } }
+      if (correct_from) {
+        const impact = await read(path + '/source-preview', update)
+        if (impact.items.length) update.source_choice = { token: impact.token, settings: [] }
+      }
+      await read(path, update, 'PATCH')
     }
     await match(engineer.id)
     const item = async value => (await inbox()).find(row => row.chapter_id === id && row.value === value)

@@ -6,7 +6,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-suggestion-draft-', port: sourceRace ? 36053 : 35829, apiPort: sourceRace ? 39053 : 38829,
   env: { CANVAS_TEST_CONTEXT: '1', CHAPTER_IDENTITY_TEST: '1' },
 })
-try {
+async function journey() {
   const page = await device()
   page.setDefaultTimeout(10000)
   const analysis = []
@@ -90,6 +90,23 @@ try {
   await button(/晚班 · 编辑章节/).click()
   await button('故事理解').click()
   await button('故事身份').click()
+  if (process.argv.includes('--new-alias')) {
+    await raw.fill(raw_text + '大家叫他林师傅。')
+    await raw.focus()
+    await raw.evaluate(el => el.setSelectionRange(11, 14))
+    await button('选段加入称谓').first().click()
+    await open()
+    await button('查看明细').click()
+    await check('建议更新 林师傅').check()
+    await button('预览选中更新').click()
+    await field('决定理由').fill('原句明示')
+    await button('保存并更新项目').click()
+    await page.getByText('章节已保存，项目已更新').waitFor()
+    assert.equal((await send(path)).raw_text, raw_text + '大家叫他林师傅。')
+    assert.equal((await send(inbox)).find(item => item.value === '林师傅').decision, '采用称谓')
+    assert.equal((await send(path + '/history')).length, history.length + 1)
+    return
+  }
   await field('故事身份名称').last().fill('小张')
   await open()
   await button('逐项核对').click()
@@ -155,6 +172,24 @@ try {
   assert.ok(await check('建议更新 林工').isChecked())
   await button('预览选中更新').click()
   await previewDialog.getByRole('textbox').fill('本章称呼有原文依据')
+  if (process.argv.includes('--offline')) {
+    page.on('response', response => {
+      if (response.url() === origin + new URL(path).pathname && response.request().method() === 'PATCH') {
+        void page.context().setOffline(true)
+      }
+    })
+    await button('保存并更新项目').click()
+    await page.getByText(/请先核实原请求/).first().waitFor()
+    await page.context().setOffline(false)
+    const pending = await page.getByText(/请先核实原请求/).first().innerText()
+    await page.reload()
+    await button('故事理解').click()
+    await page.getByText(pending, { exact: true }).waitFor()
+    await button('核实原请求').click()
+    await page.getByText(/未查到项目更新回执/).waitFor()
+    assert.deepEqual(await send(people), initial)
+    return
+  }
   if (sourceRace || process.argv.includes('--conflict')) {
     const defer = { token: (await send(inbox))[0].token, action: '暂缓', reason: '另一入口重新暂缓' }
     if (sourceRace) {
@@ -203,6 +238,7 @@ try {
   await page.locator('.story-evidence summary.story-source').first().click()
   await page.getByText(/第 2 章.*林工遇到路人。/).waitFor()
   assert.deepEqual(analysis, [])
-} finally {
+}
+try { await journey() } finally {
   await cleanup()
 }

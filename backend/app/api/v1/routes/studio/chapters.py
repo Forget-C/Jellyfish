@@ -229,6 +229,19 @@ async def chapter_project_differences(
     return success_response(await project_differences.differences(db, chapter))
 
 
+@router.post("/{chapter_id}/draft-differences", operation_id="chapter_draft_differences")
+async def chapter_draft_differences(
+    chapter_id: str, body: ChapterUpdate, access: StoryAccess = Depends(story_access),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[chapter_updates.ProjectDifference]]:
+    """用编辑稿试算项目差异，正式提交仍按保存成功的具体版本核对。"""
+    chapter = await require_chapter(db, chapter_id, "update")
+    if not await allows_chapter(db, chapter, "read") or not await allows_story(db, chapter.project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    draft = await history.proposed_content(db, chapter, body, access.readable_project)
+    return success_response(await project_differences.differences(db, chapter, draft=draft))
+
+
 @router.get("/project-impacts", operation_id="project_chapter_impacts")
 async def project_chapter_impacts(
     project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
@@ -385,6 +398,17 @@ async def identity_preview(chapter_id: str, body: ChapterUpdate, db: TenantAsync
     """仅在章节副本上预览改稿影响。指定身份调整时同时返回确认依据。"""
     await require_chapter(db, chapter_id, "update")
     return success_response(await history.preview_update(db, chapter_id, body, access.readable_project))
+
+
+@router.post("/{chapter_id}/source-preview", operation_id="chapter_source_preview")
+async def chapter_source_preview(
+    chapter_id: str, body: ChapterUpdate, access: StoryAccess = Depends(story_access),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[chapter_sources.DeletionPreview]:
+    """只预览本次正式修改将失去最后支持的事实。"""
+    chapter = await require_chapter(db, chapter_id, "update")
+    draft = await history.proposed_content(db, chapter, body, access.readable_project)
+    return success_response(await chapter_deletion.save_sources(db, chapter, draft))
 
 
 @router.patch(

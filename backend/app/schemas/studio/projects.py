@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
+from app.schemas.studio.chapter_sources import DeletionChoice
 from app.schemas.source_explanations import chapter_basis_version
 from app.schemas.source_explanations import ReferenceEvidence, SourceClassification, SourceExplanation, SourceIdentity
 
@@ -221,6 +222,7 @@ class ChapterUpdate(BaseModel):
 class ChapterSave(ChapterUpdate):
     """正式保存必须核对编辑时读取的完整基线，预览仍可省略。"""
     expected_basis_version: str = Field(..., min_length=1)
+    source_choice: DeletionChoice | None = None
     undo_fact_task_id: str | None = Field(None, min_length=1, max_length=64,
                                           description="单独撤销最近一次未保存的剧情事实分析，仍待正式保存。")
 

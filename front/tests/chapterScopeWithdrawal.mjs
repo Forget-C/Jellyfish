@@ -48,6 +48,9 @@ export async function checkEmployment({ page, origin, send, studio, chapter, raw
     return
   }
   const change = { raw_text: raw.replace('\n' + end, '') }
+  const loss = await send(chapter + '/source-preview', change)
+  assert.ok(loss.items.some(item => item.field === 'end_year' && item.effect === '失去限定'))
+  change.source_choice = { token: loss.token, settings: [] }
   if (process.argv.includes('--source-race')) {
     const { overlap } = await import('./chapterSourceRace.mjs')
     const url = base + '/story-evidence/relation/' + term.id
@@ -56,7 +59,11 @@ export async function checkEmployment({ page, origin, send, studio, chapter, raw
     await overlap(chapter, { ...change, expected_basis_version }, 'PATCH', () => send(url + '/source', {
       request_id: crypto.randomUUID(), expected_count: 0, withdrawn: true,
       fact_id: until.id, source: until.groups[0].sources[0],
-    }), 200)
+    }), 409)
+    assert.equal((await send(chapter)).raw_text, raw)
+    const currentPlan = await send(chapter + '/source-preview', { raw_text: change.raw_text })
+    assert.ok(!currentPlan.items.some(item => item.id === until.id))
+    await send(chapter, { ...change, source_choice: { token: currentPlan.token, settings: [] } }, 'PATCH')
     const fresh = await fetch(url)
     assert.ok(fresh.ok)
     const row = (await fresh.json()).data.items.find(item => item.id === until.id)

@@ -57,6 +57,8 @@ export function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) =>
         || !draft.projectChoices.every((row: NonNullable<LocalChapter['projectChoices']>[number]) =>
           typeof row?.owner === 'string' && typeof row.field === 'string' && Number.isInteger(row.start)
           && typeof row.value === 'string' && typeof row.excerpt === 'string' && typeof row.basis === 'string'
+          && (row.pending === undefined || (typeof row.pending?.requestId === 'string'
+            && Number.isInteger(row.pending.index) && row.pending.index >= 0 && row.pending.index < 32))
           && typeof row.selected === 'boolean' && typeof row.doubt === 'string'))) {
         delete draft.projectChoices
         warn?.('damaged')

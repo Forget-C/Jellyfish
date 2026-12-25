@@ -36,7 +36,16 @@ try {
   assert.equal((await post({ token: first.token, selected: [-1] })).status(), 422)
   const dialog = page.getByRole('dialog', { name: '新建项目身份' })
   const expand = () => dialog.getByRole('button', { name: '查看明细' }).click()
+  await page.setViewportSize({ width: 390, height: 700 })
+  const step = dialog.getByRole('button', { name: '逐项核对' })
+  await step.press('Enter')
+  await dialog.getByRole('checkbox', { name: /新建身份/ }).first().check()
+  await dialog.getByRole('button', { name: '下一项' }).press('Enter')
+  await dialog.getByRole('button', { name: '返回总览' }).press('Enter')
+  assert.ok(await step.evaluate(el => document.activeElement === el))
   await expand()
+  assert.equal(await dialog.getByRole('checkbox', { checked: true }).count(), 1)
+  await page.setViewportSize({ width: 1280, height: 800 })
   await dialog.getByText(/林先生.*人物/).first().waitFor()
   const personChoice = dialog.getByRole('checkbox', { name: /新建身份 · 林先生/ })
   await personChoice.check()
@@ -110,7 +119,10 @@ try {
   assert.ok(both.every(row => row.attributes.display_name === '林先生'))
   assert.equal(both.find(row => row.id === target).attributes.kind, null)
   other.attributes.occupations = ['记者']
-  await send(second, { source_identities: [other] }, 'PATCH')
+  const update = { source_identities: [other] }
+  const impact = await send(second + '/source-preview', update)
+  assert.deepEqual(impact.items.map(row => row.value), ['教师'])
+  await send(second, { ...update, source_choice: { token: impact.token, settings: [] } }, 'PATCH')
   const revised = await send(studio + story + '/story-evidence/identity/' + created.id)
   assert.deepEqual(revised.items.filter(row => row.pending).map(row => row.value), ['教师'])
 } finally {

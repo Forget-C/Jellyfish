@@ -12,12 +12,14 @@ const deleting = process.argv.includes('--delete')
 const repeat = process.argv.includes('--repeat')
 const revision = racing || append || deleting || repeat || reorganize || correct || process.argv.includes('--revision')
 const offset = racing ? 53 : append ? 24 : restore ? 34 : undo ? 39 : deleting ? 33 : repeat ? 62 : reorganize ? 38 : correct ? 37 : revision ? 31 : 23
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, browser, device, cleanup } = await chapterDeliveryRuntime({
   env: { STORY_ACCESS_TEST: '1' },
   prefix: 'chapter-groups-', port: 35800 + offset, apiPort: 38800 + offset,
 })
 try {
-  const page = await device()
+  const context = deleting ? await browser.newContext() : undefined
+  await context?.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const page = context ? await context.newPage() : await device()
   page.setDefaultTimeout(9000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
@@ -188,6 +190,25 @@ try {
     await button(/早班 · 编辑章节/).click()
     await button('故事理解').click()
     const modal = page.getByRole('dialog', { name: '删除章节' })
+    const other = await page.context().newPage()
+    await other.goto(origin + story + '?tab=chapters')
+    await other.getByRole('button', { name: /早班 · 编辑章节/ }).click()
+    for (const opened of [false, true]) {
+      if (opened) {
+        await button('预览删章').click()
+        await modal.waitFor()
+      }
+      await other.getByRole('button', { name: '接管编辑' }).click()
+      await button('接管编辑').waitFor()
+      await modal.waitFor({ state: 'hidden' })
+      assert.equal(await button('预览删章').count(), 0)
+      assert.equal((await send(first)).raw_text, rows[0].raw_text)
+      await button('接管编辑').click()
+      await other.getByRole('button', { name: '接管编辑' }).waitFor()
+      await button('故事理解').click()
+    }
+    await other.close()
+    await page.setViewportSize({ width: 390, height: 700 })
     await button('预览删章').click()
     const step = modal.getByRole('button', { name: '逐项核对' })
     await step.press('Enter')
@@ -201,6 +222,7 @@ try {
     await button('预览删章').click()
     await modal.getByRole('button', { name: '查看明细' }).click()
     await modal.getByRole('checkbox', { name: /小林/ }).check()
+    await modal.getByRole('checkbox', { name: /老林/ }).check()
     await page.context().setOffline(true)
     await modal.getByRole('button', { name: '确认删除章节' }).click()
     await modal.getByText(/无法确认删除结果/).waitFor()
@@ -208,6 +230,8 @@ try {
     await modal.getByRole('button', { name: '重新预览' }).click()
     await modal.getByRole('button', { name: '确认删除章节' }).waitFor()
     assert.ok(await modal.getByRole('checkbox', { name: /小林/ }).isChecked())
+    assert.ok(await modal.getByRole('checkbox', { name: /老林/ }).isChecked())
+    await modal.getByRole('checkbox', { name: /老林/ }).uncheck()
     await modal.getByRole('button', { name: '确认删除章节' }).click()
     await modal.waitFor({ state: 'hidden' })
     assert.equal((await page.request.get(first)).status(), 404)
@@ -414,6 +438,7 @@ try {
     await review.getByRole('button', { name: '确认改派到草稿' }).click()
     await button('撤销待保存关联').waitFor()
     await button('保存').click()
+    await button('确认保存章节').click()
     await page.getByText('章节已保存').waitFor()
     const saved = await send(path)
     assert.deepEqual(saved.understanding.project_matches.map(row => row.project_identity_id), [doctor.id])
@@ -489,6 +514,28 @@ try {
     assert.equal(alias.pending, false)
     assert.equal(report.citations[alias.withdrawn[0].request_id], undefined)
     assert.equal(report.items.find(row => row.value === '小林').withdrawn.length, 0)
+  } else if (process.argv.includes('--settings')) {
+    const { path, raw_text } = rows[0]
+    const history = await send(path + '/history')
+    const changed = raw_text.replace('经理叫他', '经理不叫他')
+    await page.goto(origin + story + '?tab=chapters')
+    await button(/早班 · 编辑章节/).click()
+    await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(changed)
+    const dialog = page.getByRole('dialog', { name: '改稿影响' })
+    await button('保存').click()
+    await dialog.getByRole('checkbox', { name: /小林/ }).check()
+    await dialog.getByRole('button', { name: /取\s*消/ }).click()
+    assert.deepEqual(await send(path + '/history'), history)
+    assert.equal((await send(path)).raw_text, raw_text)
+    await button('保存').click()
+    await dialog.getByRole('checkbox', { name: /小林/ }).check()
+    await button('确认保存章节').click()
+    await page.getByText('章节已保存').waitFor()
+    const item = (await send(evidence)).items.find(row => row.value === '小林')
+    assert.equal(item.pending, false)
+    assert.ok(item.groups.some(group => group.sources[0].kind === 'setting'))
+    assert.equal((await send(path)).raw_text, changed)
+    assert.equal((await send(path + '/history')).length, history.length + 1)
   } else if (revision) {
     const { path, raw_text } = rows[0]
     await page.goto(origin + story + '?tab=chapters')
@@ -530,7 +577,14 @@ try {
     await access(false)
     assert.equal((await send(path)).raw_text, duplicate)
     assert.equal((await readFact('小林')).pending, false)
-    await send(path, { raw_text: changed }, 'PATCH')
+    const change = { raw_text: changed, expected_basis_version: (await send(path)).basis_version }
+    assert.equal((await page.request.patch(path, { data: change })).status(), 409)
+    const loss = await send(path + '/source-preview', change)
+    assert.deepEqual(loss.items.map(item => item.value), ['小林'])
+    assert.equal((await send(path)).raw_text, duplicate)
+    const wrong = { token: loss.token, settings: [crypto.randomUUID()] }
+    assert.equal((await page.request.patch(path, { data: { ...change, source_choice: wrong } })).status(), 409)
+    await send(path, { ...change, source_choice: { token: loss.token, settings: [] } }, 'PATCH')
     assert.equal((await readFact('小林')).pending, true)
     const second = rows[1]
     const excerpt = '晚班经理叫他小林。'
@@ -543,7 +597,9 @@ try {
     const { source_identities } = await send(second.path)
     const [moved] = source_identities[0].aliases.splice(0, 1)
     source_identities[1].aliases = [moved]
-    await send(second.path, { source_identities }, 'PATCH')
+    const last = await send(second.path + '/source-preview', { source_identities })
+    assert.deepEqual(last.items.map(item => item.value), ['老林'])
+    await send(second.path, { source_identities, source_choice: { token: last.token, settings: [] } }, 'PATCH')
     assert.equal((await readFact('老林')).pending, true)
     const stale = await page.request.post(evidence + '/source', { data: {
       request_id: crypto.randomUUID(), fact_id: independent.id,

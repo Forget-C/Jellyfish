@@ -2,7 +2,7 @@ import { NewProjectIdentity } from './NewProjectIdentity'
 import { ChapterImpacts } from './ChapterImpacts'
 import { ChapterSuggestionDraft, type DraftChoice } from './ChapterSuggestionDraft'
 import { SavedSource } from './SavedSource'
-import { ChapterDeletion } from './ChapterDeletion'
+import { ChapterDeletion, SourceChoices } from './ChapterDeletion'
 import { ChapterProjectDifferences } from './ChapterProjectDifferences'
 import { ChapterOutline } from './ChapterOutline'
 import {
@@ -44,7 +44,7 @@ import {
 } from '@ant-design/icons'
 import { ApiError, FilmService, StudioChaptersService, StudioProjectsService, TextService } from '../../../../services/generated'
 import { ClassificationMarks, SourceClassifications } from './SourceClassifications'
-import type { SourceAnalysisRequest, ChapterRecord, SourceIdentity, SourceClassification, ChapterRead, ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
+import type { ChapterSave, DeletionPreview, SourceAnalysisRequest, ChapterRecord, SourceIdentity, SourceClassification, ChapterRead, ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
 import { SourceExplanationsEditor, sourceVersion, SOURCE_POLICY_VERSION } from './SourceExplanationsEditor'
 import type { ScriptConsistencyCheckResult } from './scriptConsistencyResult'
 import {
@@ -1559,7 +1559,7 @@ function ChapterEditor({
           if (!active) return
           if (receipt.data) {
             original = receipt.data
-            setProjectChoices([])
+            setProjectChoices(rows => rows.filter(row => row.pending))
             setOutlineDraft(undefined)
             setRelationDrafts([])
             setRoleDraft(undefined)
@@ -2127,6 +2127,17 @@ function ChapterEditor({
   const createLabel = uiText(pending && !saving ? "核实创建结果" : "创建并继续")
   const saveDisabled = analysisBusy || actionsLoading || (!!conflict && !pending) || (!hasUnsavedChanges && !base?.understanding_unsaved)
   const saveLabel = uiText(pending && !saving ? "核实保存结果" : "保存")
+  const [sourcePlan, setSourcePlan] = useState<{ plan: DeletionPreview; finish: (settings?: string[]) => void }>()
+  const [settings, setSettings] = useState<string[]>([])
+  useEffect(() => {
+    if (!ownership.editable || !open) sourcePlan?.finish()
+  }, [ownership.editable, open, sourcePlan])
+  const changes = {
+    ...identityBasis,
+    outline_edit: outlineEdit,
+    identity_changes: identityDraft && [identityDraft.change],
+    relation_decisions: relationDrafts.length ? relationDrafts : undefined,
+  }
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
   const handleSave = async (confirmed = false, sourceOnly = false, onReceipt?: (saved: ChapterRead) => void): Promise<boolean> => {
     if (!canWrite() || !chapterId || actionsLoading || canvasCount === undefined) return false
@@ -2152,7 +2163,7 @@ function ChapterEditor({
           setRelationDrafts([])
           setOutlineDraft(undefined)
           acceptBaseline(data, currentText.current !== pending.input)
-          setProjectChoices([])
+          setProjectChoices(rows => rows.filter(row => row.pending))
           if (identityDraft) {
             setIdentityDraft(undefined)
             setIdentities(data.source_identities ?? [])
@@ -2171,17 +2182,26 @@ function ChapterEditor({
         return false
       }
       const request = { input, sourceOnly, requestId: crypto.randomUUID() }
-      flushSync(() => setPending(request))
-      const saved = await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({ chapterId, requestBody: {
+      const requestBody: ChapterSave = {
         request_id: request.requestId,
         expected_basis_version: base.basis_version,
-        ...identityBasis,
-        outline_edit: outlineEdit,
-        identity_changes: identityDraft && [identityDraft.change],
-        relation_decisions: relationDrafts.length ? relationDrafts : undefined,
+        ...changes,
         ...(!sourceOnly && (restore || chapterTitle.trim() !== savedTitle) ? { title: chapterTitle.trim() } : {}),
         ...(!sourceOnly && (restore || condensedText !== savedCondensedText) ? { condensed_text: condensedText } : {}),
-      } })
+      }
+      if (Object.values(changes).some(value => value !== undefined && value !== null) || base.understanding_unsaved) {
+        const { data } = await StudioChaptersService.chapterSourcePreview({ chapterId, requestBody })
+        if (!data || !canWrite()) return false
+        if (data.items.length) {
+          setSettings([])
+          const selected = await new Promise<string[] | undefined>(finish => setSourcePlan({ plan: data, finish }))
+          setSourcePlan(undefined)
+          if (!selected || !canWrite()) return false
+          requestBody.source_choice = { token: data.token, settings: selected }
+        }
+      }
+      flushSync(() => setPending(request))
+      const saved = await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({ chapterId, requestBody })
       if (!canWrite()) return false
       const result = saved.data
       if (!result) throw new Error(uiText("未收到保存回执"))
@@ -2194,7 +2214,7 @@ function ChapterEditor({
         setRelationDrafts([])
         setOutlineDraft(undefined)
         acceptBaseline(result, continued)
-        if (!onReceipt) setProjectChoices([])
+        if (!onReceipt) setProjectChoices(rows => rows.filter(row => row.pending))
         setUndoChange(undefined)
         setAnalysisId(undefined)
         setDraftReading(undefined)
@@ -2283,7 +2303,7 @@ function ChapterEditor({
     if (!keep) {
       if (!await stopDraftAnalysis() || !canWrite()) return
       setDecisions({}); setIntent({})
-      setProjectChoices([])
+      setProjectChoices(rows => rows.filter(row => row.pending))
       setRelationDrafts([])
       setIdentityDraft(undefined)
       setRestore(undefined)
@@ -2418,6 +2438,10 @@ function ChapterEditor({
 
   return (
     <>
+      {sourcePlan && ownership.editable && <Modal open zIndex={2400} title={uiText('改稿影响')}
+        okText={uiText('确认保存章节')} onCancel={() => sourcePlan.finish()} onOk={() => sourcePlan.finish(settings)}>
+        <SourceChoices plan={sourcePlan.plan} settings={settings} setSettings={setSettings} busy={false} />
+      </Modal>}
       <Modal open={!!reviewAnalysis} title={uiText('核对建议与人工决定')} zIndex={2200}
         cancelText={uiText('返回编辑')} okText={uiText('保留人工决定并分析')}
         onCancel={() => setReviewAnalysis(undefined)}
@@ -2711,7 +2735,7 @@ function ChapterEditor({
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("故事理解")}</Button>
             {understanding && <SavedSource projectId={projectId} />}
             {understanding && <ChapterImpacts readOnly={!ownership.editable} projectId={projectId} localChapter={needsDraft ? chapterId : undefined} />}
-            {understanding && ownership.editable && <ChapterSuggestionDraft chapterId={chapterId} raw={rawText}
+            {understanding && ownership.editable && <ChapterSuggestionDraft draft={changes} chapterId={chapterId} raw={rawText}
               identities={comparedIdentities} automatic={currentReadingForReview?.identity_reading?.identities}
               choices={projectChoices} impact={impact} saved={base} canWrite={canWrite}
               save={!saveDisabled ? async () => {

@@ -5,6 +5,7 @@
 import type { ChapterOutlineEdit } from './ChapterOutlineEdit';
 import type { ChapterRelationDecision } from './ChapterRelationDecision';
 import type { ChapterStatus } from './ChapterStatus';
+import type { DeletionChoice } from './DeletionChoice';
 import type { DraftAnalysisReceipt } from './DraftAnalysisReceipt';
 import type { IdentityChange } from './IdentityChange';
 import type { RoleChanges } from './RoleChanges';
@@ -36,6 +37,7 @@ export type ChapterSave = {
     source_identities?: (Array<SourceIdentity> | null);
     condensed_text?: (string | null);
     status?: (ChapterStatus | null);
+    source_choice?: (DeletionChoice | null);
     /**
      * 单独撤销最近一次未保存的剧情事实分析，仍待正式保存。
      */

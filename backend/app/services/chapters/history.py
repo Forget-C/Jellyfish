@@ -629,7 +629,7 @@ def apply_outline_edit(values, chapter=None):
     values['understanding'] = dict(state, outline=result)
 
 
-async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_project=None):
+async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_project=None, simulate=False, source_choice=None):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
     if update.pop('project_id', chapter.project_id) != chapter.project_id:
         raise HTTPException(422, '章节不能更换项目')
@@ -756,6 +756,12 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
         chapter.summary = formal_summary(outline)
     elif (previous.understanding or {}).get('outline'):
         chapter.summary = ''
+    current_content = content(chapter)
+    if simulate:
+        return current_content.model_dump(mode='json')
+    if previous != current_content or source_choice:
+        from app.services.chapters.chapter_deletion import save_sources
+        await save_sources(db, chapter, current_content.model_dump(mode='json'), confirm=True, choice=source_choice)
     await flush_and_refresh(db, chapter)
     await archive(db, chapter, previous, restored_from=record_id, decision=decision, initiators=initiators)
     if correction:
@@ -902,12 +908,19 @@ async def create(db, body, readable_project=None):
 
 def chapter_update_values(body):
     """预览与正式保存使用同一组编辑字段。"""
-    update = body.model_dump(exclude_unset=True, exclude={"expected_basis_version", "request_id"})
+    update = body.model_dump(exclude_unset=True, exclude={"expected_basis_version", "request_id", "source_choice"})
     if body.source_classifications is not None:
         update["source_classifications"] = [item.model_dump() for item in body.source_classifications]
     if body.source_explanations is not None:
         update["source_explanations"] = [item.model_dump() for item in body.source_explanations]
     return update
+
+
+async def proposed_content(db, chapter, body, readable_project):
+    """在隔离副本上应用正式编辑规则，保留原稿和章史。"""
+    draft = Chapter(id=chapter.id, project_id=chapter.project_id, index=chapter.index,
+                    draft_instance_id=chapter.draft_instance_id, **content(chapter).model_dump())
+    return await save(db, draft, chapter_update_values(body), simulate=True, readable_project=readable_project)
 
 
 async def preview_update(db, chapter_id, body, readable_project=None):
@@ -939,7 +952,7 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
                 raise HTTPException(409, '请按原批次单独保存本章')
     update = chapter_update_values(body)
     if task_id := update.pop('undo_fact_task_id', None):
-        if update or not body.request_id:
+        if update or body.source_choice or not body.request_id:
             raise HTTPException(422, '请单独提交分析撤销及请求编号')
         state = dict(obj.understanding or {})
         pending = dict(state.get('_pending') or {})
@@ -954,7 +967,7 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
         obj.understanding = summarize(state, obj.raw_text)
         await flush_and_refresh(db, obj)
         return await record_result(db, obj, body)
-    await save(db, obj, update, readable_project=readable_project)
+    await save(db, obj, update, readable_project=readable_project, source_choice=body.source_choice)
     return await record_result(db, obj, body)
 
 

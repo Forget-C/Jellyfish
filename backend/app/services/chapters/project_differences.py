@@ -119,14 +119,15 @@ async def _kinship(graph, row, linked):
         support=[edge.evidence for edge in precise])
 
 
-async def differences(db, chapter, *, role_links=None):
+async def differences(db, chapter, *, role_links=None, draft=None):
     """按正式关联编号读目标。无效关联只提示重核，不猜测同名替代者。"""
-    record = await db.scalar(select(ChapterHistory).where(
-        ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
-    if not record:
+    if draft is None:
+        draft = await db.scalar(select(ChapterHistory.content).where(
+            ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
+    if not draft:
         return []
-    text = record.content['raw_text']
-    state, _ = recover_facts(record.content.get('understanding'), text, [])
+    text = draft['raw_text']
+    state, _ = recover_facts(draft.get('understanding'), text, [])
     if not state or not (state.get('project_matches') or state.get('pending_project_matches')):
         return []
     reading = state.get('identity_reading') or {}
@@ -172,7 +173,7 @@ async def differences(db, chapter, *, role_links=None):
         rows.append(ProjectDifference(**values))
     seen = set()
     disputed = []
-    for row, first, second in project_counterevidence.candidates(record.content):
+    for row, first, second in project_counterevidence.candidates(draft):
         if row['source'] not in linked or row['target'] not in linked:
             continue
         async for edge in project_counterevidence.conflicts(graph, row, first, second):

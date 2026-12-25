@@ -499,6 +499,32 @@ export class StudioChaptersService {
         });
     }
     /**
+     * Chapter Draft Differences
+     * 用编辑稿试算项目差异，正式提交仍按保存成功的具体版本核对。
+     * @returns ApiResponse_list_ProjectDifference__ Successful Response
+     * @throws ApiError
+     */
+    public static chapterDraftDifferences({
+        chapterId,
+        requestBody,
+    }: {
+        chapterId: string,
+        requestBody: ChapterUpdate,
+    }): CancelablePromise<ApiResponse_list_ProjectDifference__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/draft-differences',
+            path: {
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Project Chapter Impacts
      * 核对当前项目变化影响的正式章内判断，不启动更新。
      * @returns ApiResponse_list_ChapterImpact__ Successful Response
@@ -889,6 +915,32 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/identity-preview',
+            path: {
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter Source Preview
+     * 只预览本次正式修改将失去最后支持的事实。
+     * @returns ApiResponse_DeletionPreview_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterSourcePreview({
+        chapterId,
+        requestBody,
+    }: {
+        chapterId: string,
+        requestBody: ChapterUpdate,
+    }): CancelablePromise<ApiResponse_DeletionPreview_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/source-preview',
             path: {
                 'chapter_id': chapterId,
             },

@@ -1,7 +1,8 @@
 import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
+import { flushSync } from 'react-dom'
 import { useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
-import { StudioChaptersService, type ChapterRead, type ProjectDifference, type SourceIdentity } from '../../../../services/generated'
+import { ApiError, StudioChaptersService, type UpdateReceipt, type ChapterUpdate, type ChapterRead, type ProjectDifference, type SourceIdentity } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
 import { publishUpdates } from './chapterProjectUpdates'
@@ -16,9 +17,11 @@ export type DraftChoice = {
   basis: string
   selected: boolean
   doubt: string
+  pending?: { requestId: string; index: number }
 }
 
 type Props = {
+  draft: ChapterUpdate
   chapterId?: string
   raw: string
   identities: SourceIdentity[]
@@ -35,7 +38,7 @@ type Props = {
 const key = (row: DraftChoice) => JSON.stringify([row.owner, row.field, row.start])
 
 /** 只在本机比较当前称呼和正式关联。未关联的名字不按同名匹配项目。 */
-export function ChapterSuggestionDraft({ chapterId, raw, identities, automatic, choices, change, disabled, impact, saved, canWrite, save }: Props) {
+export function ChapterSuggestionDraft({ draft, chapterId, raw, identities, automatic, choices, change, disabled, impact, saved, canWrite, save }: Props) {
   const t = useUiText()
   const [formal, setFormal] = useState<ProjectDifference[]>()
   const [loading, setLoading] = useState(false)
@@ -44,14 +47,19 @@ export function ChapterSuggestionDraft({ chapterId, raw, identities, automatic, 
   const [reason, setReason] = useState('')
   const [outcomes, setOutcomes] = useState<string[]>([])
   const [result, setResult] = useState<'done' | 'review' | 'unsaved'>()
+  const pending = choices.find(row => row.pending)?.pending?.requestId
   const open = async () => {
+    if (pending) return
     setLoading(true)
     setFailed(false)
     setResult(undefined)
     setOutcomes([])
     setReason('')
     try {
-      setFormal(chapterId ? (await StudioChaptersService.chapterProjectDifferences({ chapterId })).data ?? [] : [])
+      const response = chapterId && (save
+        ? await StudioChaptersService.chapterDraftDifferences({ chapterId, requestBody: draft })
+        : await StudioChaptersService.chapterProjectDifferences({ chapterId }))
+      if (canWrite()) setFormal(response ? response.data ?? [] : [])
     } catch { setFailed(true) }
     finally { setLoading(false) }
   }
@@ -84,8 +92,36 @@ export function ChapterSuggestionDraft({ chapterId, raw, identities, automatic, 
     current?.kind === '补充' && current.field === 'aliases' && current.owner === owner &&
     current.start === start && current.value === value && current.excerpt === excerpt && value === excerpt
       ? [current] : [])
+  // 以原提交顺序解释分项结果。旧回执只用于核实，不能覆盖当前章稿或项目值。
+  const finish = (receipt: UpdateReceipt, snapshot: DraftChoice[]) => {
+    if (!canWrite()) return
+    const rows = snapshot.filter(row => row.pending?.requestId === receipt.request_id)
+    if (rows.length !== receipt.results.length) throw new Error()
+    setOutcomes(rows.map(item => {
+      const row = receipt.results[item.pending!.index]
+      return item.value + ' · ' + (row.applied ? t('已生效') : t('未生效') + ' · ' + t(row.reason ?? ''))
+    }))
+    change(snapshot.filter(row => !row.pending || !receipt.results[row.pending.index].applied)
+      .map(row => ({ ...row, pending: undefined })))
+    setResult(receipt.results.every(row => row.applied) ? 'done' : 'review')
+  }
+  const verify = async () => {
+    if (!pending || !chapterId || !saved || !canWrite() || loading) return
+    setLoading(true)
+    setOutcomes([])
+    try {
+      const { data } = await StudioChaptersService.chapterUpdateReceipt({ chapterId, projectId: saved.project_id, requestId: pending })
+      if (data) finish(data, choices)
+    } catch (error) {
+      if (!canWrite()) return
+      if (error instanceof ApiError && error.status === 404) {
+        change(choices.map(row => ({ ...row, pending: undefined })))
+        setOutcomes([t('未查到项目更新回执，请重新核对')])
+      } else setOutcomes([t('未能确认结果，请重新核对当前建议与权限')])
+    } finally { setLoading(false) }
+  }
   const submit = async () => {
-    if (disabled || loading || !canWrite() || !reason.trim() || !updates.length) return
+    if (pending || disabled || loading || !canWrite() || !reason.trim() || !updates.length) return
     setLoading(true)
     try {
       const chapter = save ? await save() : saved
@@ -94,8 +130,12 @@ export function ChapterSuggestionDraft({ chapterId, raw, identities, automatic, 
       setFormal(undefined)
       if (!chapter) { setResult('unsaved'); return }
       // 保存与可选更新分别生效。章节版本及预览时核对的建议在项目锁内一并重验。
-      const applied = new Set<string>()
       const requestId = crypto.randomUUID()
+      const snapshot = choices.map(choice => {
+        const index = selected.findIndex(item => key(item) === key(choice))
+        return index < 0 ? choice : { ...choice, pending: { requestId, index } }
+      })
+      flushSync(() => change(snapshot))
       try {
         const receipt = await publishUpdates(chapter.id, chapter.project_id, {
           request_id: requestId,
@@ -103,26 +143,23 @@ export function ChapterSuggestionDraft({ chapterId, raw, identities, automatic, 
             token: item.token!, expected_basis_version: chapter.basis_version, action: '采用称谓' as const, reason,
           })),
         })
-        if (!canWrite()) return
-        setOutcomes(receipt.results.map((row, index) => {
-          const item = updates[index]
-          if (row.applied) applied.add(item.token!)
-          return item.value + ' · ' + (row.applied ? t('已生效') : t('未生效') + ' · ' + t(row.reason ?? ''))
-        }))
+        finish(receipt, snapshot)
       } catch {
-        if (!canWrite()) return
-        setOutcomes([t('请先核实原请求') + ' · ' + requestId])
+        // 原请求和首次查询都未能核实，保留本机编号与选择，等待用户恢复网络。
+        if (canWrite()) setResult('review')
       }
-      change(choices.filter(choice => !selected.some(row => key(row) === key(choice) && applied.has(row.current!.token!))))
-      setResult(applied.size === updates.length ? 'done' : 'review')
     } finally { setLoading(false) }
   }
   return <>
     {result === 'done' && <Alert type="success" message={t('章节已保存，项目已更新')} />}
-    {result === 'review' && <Alert type="warning" message={t('章节已保存，部分项目更新需重新核对')} />}
+    {pending && <>
+      <p>{t('请先核实原请求')} · {pending}</p>
+      <Button loading={loading} disabled={disabled} onClick={() => void verify()}>{t('核实原请求')}</Button>
+    </>}
+    {!pending && result === 'review' && <Alert type="warning" message={t('章节已保存，部分项目更新需重新核对')} />}
     {outcomes.map((line, index) => <p key={index}>{line}</p>)}
     {result === 'unsaved' && <Alert type="warning" message={t('未确认章节保存，未提交项目更新')} />}
-    <Button disabled={disabled} loading={loading} onClick={() => void open()}>{t('试算项目建议')}</Button>
+    <Button disabled={disabled || !!pending} loading={loading} onClick={() => void open()}>{t('试算项目建议')}</Button>
     {failed && <Alert type="warning" message={t('重试核对项目资料')} />}
     <Modal open={!!items && !preview} destroyOnHidden title={t('试算项目建议')} onCancel={() => setFormal(undefined)}
       footer={<Space wrap>

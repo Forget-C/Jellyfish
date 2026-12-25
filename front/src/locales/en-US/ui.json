@@ -1,4 +1,9 @@
 {
+  "确认保存章节": "Confirm chapter save",
+  "受影响事实": "Affected facts",
+  "转为独立设定": "Convert to independent project facts",
+  "核实原请求": "Check original request",
+  "未查到项目更新回执，请重新核对": "No receipt found for this project update. Review your choices again.",
   "章节序号请输入 1 至 2147483647 的整数，或留空自动排序": "Enter a chapter number from 1 to 2147483647, or leave blank to continue automatically.",
   "章节序号": "Chapter number",
   "自动接续": "Continue automatically",

@@ -12,7 +12,7 @@ from app.schemas.studio.chapter_sources import DeletionImpact, DeletionPreview
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceGroup, SourceWrite
 from app.schemas.studio.story_identities import StoryDetails
 from app.services.chapters.confirmation_review import digest
-from app.services.chapters.story_citations import _target
+from app.services.chapters.story_citations import _target, relocation
 from app.services.studio.project_access import allows_story
 from app.services.studio.story_evidence import assess_groups, change_source, report
 from app.services.studio.story_identities import ProjectStoryGraph
@@ -38,7 +38,7 @@ async def _subjects(db, chapter, sources):
     return subjects
 
 
-async def _plan(db, chapter, *, lock=False):
+async def _plan(db, chapter, *, lock=False, draft=None):
     """只按同一事实的有效组判断，撤回限定不能扩大关系适用范围。"""
     statement = select(StoryChapterSource).where(
         StoryChapterSource.project_id == chapter.project_id, StoryChapterSource.chapter_id == chapter.id
@@ -48,10 +48,22 @@ async def _plan(db, chapter, *, lock=False):
     if sources:
         await graph.project(lock=lock)
         if not await allows_story(db, chapter.project_id, 'read'):
-            raise HTTPException(409, '无法核实项目出处，未删除章节')
+            raise HTTPException(409, '无法核实项目出处，未更改章节')
     version = await db.scalar(select(ChapterHistory.id).where(
         ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
     basis = [chapter.project_id, chapter.id, chapter.draft_instance_id, version]
+    if draft is not None:
+        basis.append(draft)
+        facts = {}
+        lost = []
+        for source in sources:
+            entry = await db.get(StoryEvidence, (chapter.project_id, source.request_id))
+            if entry and entry.receipt.get('stance') == 'against':
+                continue
+            _, _, start, _ = await relocation(graph, chapter.id, draft, source, facts)
+            if start is None:
+                lost.append(source)
+        sources = lost
     affected = []
     items = []
     for (kind, subject), ids in (await _subjects(db, chapter, sources)).items():
@@ -69,10 +81,19 @@ async def _plan(db, chapter, *, lock=False):
                     if str(ref.request_id) in ids and ref not in fact.withdrawn]
             if not refs:
                 continue
-            basis.append([kind, str(subject), fact.model_dump(mode='json')])
-            affected.append((kind, subject, fact, refs))
+            if draft is not None and not any(
+                    group.stance == 'support' and not set(group.sources).intersection(fact.withdrawn)
+                    for group in fact.groups):
+                continue
+            original = fact.model_dump(mode='json')
             fact.withdrawn.extend(refs)
             assess_groups(fact)
+            if draft is not None and any(
+                    group.stance == 'support' and not set(group.sources).intersection(fact.withdrawn)
+                    for group in fact.groups):
+                continue
+            basis.append([kind, str(subject), original])
+            affected.append((kind, subject, fact, refs))
             effect = '失去最后支持' if fact.pending else '仍有独立支持'
             if all(group.stance == 'against' for group in fact.groups if any(r in refs for r in group.sources)):
                 effect = '撤回反证'
@@ -95,20 +116,9 @@ async def withdraw(db, chapter, choice):
     plan, affected, sources = await _plan(db, chapter, lock=True)
     if not choice and affected:
         raise HTTPException(409, '请先预览删章影响')
-    settings = set(choice.settings) if choice else set()
-    if choice and (plan.token != choice.token or len(settings) != len(choice.settings)
-                   or not settings.issubset(item.id for item in plan.items if item.effect != '撤回反证')):
-        raise HTTPException(409, '章稿或项目依据已变化，请重新预览删章影响')
-    if affected and not await allows_story(db, chapter.project_id, 'update'):
-        raise HTTPException(403, '无权维护项目出处')
+    await _settings(db, chapter, plan, affected, choice)
     graph = ProjectStoryGraph(db, chapter.project_id)
     for kind, subject, fact, refs in affected:
-        if fact.id in settings:
-            key = uuid4()
-            group = EvidenceGroup(stance='support', sources=[DecisionRef(kind='setting', request_id=key)])
-            db.add(StoryEvidence(project_id=chapter.project_id, subject_id=str(subject), kind=kind,
-                                 request_id=str(key), fact_id=fact.id, receipt=group.model_dump(mode='json')))
-            await db.flush()
         for count, ref in enumerate(refs, len(fact.changes)):
             await change_source(graph, kind, subject, SourceWrite(
                 request_id=uuid4(), source=ref, fact_id=fact.id, withdrawn=True, expected_count=count),
@@ -118,3 +128,29 @@ async def withdraw(db, chapter, choice):
         source.chapter_id = source.owner = ''
         source.start = source.end = 0
     await db.flush()
+
+
+async def save_sources(db, chapter, draft, *, confirm=False, choice=None):
+    """改稿只列失去最后支持的事实，明确选择与正式变更共用事务。"""
+    plan, affected, _ = await _plan(db, chapter, lock=confirm, draft=draft)
+    if confirm:
+        if affected and not choice:
+            raise HTTPException(409, '请先预览改稿影响')
+        await _settings(db, chapter, plan, affected, choice)
+    return plan
+
+
+async def _settings(db, chapter, plan, affected, choice):
+    settings = set(choice.settings) if choice else set()
+    if choice and (plan.token != choice.token or len(settings) != len(choice.settings)
+                   or not settings.issubset(item.id for item in plan.items if item.effect != '撤回反证')):
+        raise HTTPException(409, '章稿或项目依据已变化，请重新预览影响')
+    if affected and not await allows_story(db, chapter.project_id, 'update'):
+        raise HTTPException(403, '无权维护项目出处')
+    for kind, subject, fact, _ in affected:
+        if fact.id in settings:
+            key = uuid4()
+            group = EvidenceGroup(stance='support', sources=[DecisionRef(kind='setting', request_id=key)])
+            db.add(StoryEvidence(project_id=chapter.project_id, subject_id=str(subject), kind=kind,
+                                 request_id=str(key), fact_id=fact.id, receipt=group.model_dump(mode='json')))
+            await db.flush()
