@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.storage import StorageFailure
-from app.schemas.studio.asset_fields import ActorFields
+from app.schemas.studio.cast import ActorCopyFields
 from app.schemas.studio.profile_images import ReviewedProfileImage
 from app.services.studio.entity_crud import flush_resource, get_entity
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type
@@ -17,7 +17,7 @@ from app.services.studio.entity_specs import entity_spec, normalize_entity_type
 
 async def publish_to_library(
     db: AsyncSession, *, entity_type: str, entity_id: str, name: str | None,
-    expected_actor_fields: ActorFields | None = None,
+    expected_actor_fields: ActorCopyFields | None = None,
     expected_profile_images: list[ReviewedProfileImage] | None = None,
 ) -> dict:
     """锁定来源并记录副本身份，使重复入库返回同一独立资产。"""
@@ -44,16 +44,12 @@ async def publish_to_library(
     ))
     if duplicate:
         raise HTTPException(409, "资产库中已存在同名对象，请修改副本名称")
-    from app.services.studio.image_sources import source_images, copy_images
+    from app.services.studio.image_sources import source_images, copy_images, reviewed_actor_fields
     fields = {}
     if expected_actor_fields is not None:
         if entity_type != "actor" or expected_profile_images is not None:
             raise HTTPException(422, "仅项目演员支持单独复制外貌说明")
-        fields = expected_actor_fields.model_dump(exclude_unset=True)
-        if not fields or not all(value and value.strip() for value in fields.values()):
-            raise HTTPException(422, "请补充有效的外貌说明或档案照。")
-        if any(getattr(source, key) != value for key, value in fields.items()):
-            raise HTTPException(409, "演员外貌说明已变化，请重新核对")
+        fields = reviewed_actor_fields(source, expected_actor_fields)
     images = [] if fields else await source_images(db, spec, source.id)
     if expected_profile_images is not None:
         if entity_type != "character":

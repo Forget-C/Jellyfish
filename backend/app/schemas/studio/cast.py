@@ -14,6 +14,14 @@ from app.core.contracts.asset_prompts import AssetPromptReference
 from app.models.studio import ProjectStyle, ProjectVisualStyle
 
 
+class ActorCopyFields(ActorFields):
+    """只核对显式选择的档案项，风格来自演员本身。"""
+
+    tags: list[str] | None = None
+    visual_style: ProjectVisualStyle | None = None
+    style: ProjectStyle | None = None
+
+
 class ActorBase(BaseModel):
     id: str = Field(..., description="演员 ID")
     name: str = Field(..., description="名称")

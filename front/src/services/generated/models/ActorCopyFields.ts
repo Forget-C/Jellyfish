@@ -2,10 +2,12 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ProjectStyle } from './ProjectStyle';
+import type { ProjectVisualStyle } from './ProjectVisualStyle';
 /**
- * Actor 的可空分类设定；未知值不自动推断。
+ * 只核对显式选择的档案项，风格来自演员本身。
  */
-export type ActorFields = {
+export type ActorCopyFields = {
     /**
      * 补充信息
      */
@@ -34,4 +36,7 @@ export type ActorFields = {
      * 发型发色
      */
     hair?: (string | null);
+    tags?: (Array<string> | null);
+    visual_style?: (ProjectVisualStyle | null);
+    style?: (ProjectStyle | null);
 };

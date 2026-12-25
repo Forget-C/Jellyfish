@@ -2,7 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { ActorFields } from './ActorFields';
+import type { ActorCopyFields } from './ActorCopyFields';
 import type { UploadedAssetImage } from './UploadedAssetImage';
 /**
  * 客户端身份用于重试；来源和权限只能由服务端决定。
@@ -13,9 +13,9 @@ export type ImageSourceRequest = {
     project_id?: (string | null);
     source_id?: (string | null);
     /**
-     * 仅导入已核对的库演员外貌文字，不复制图片
+     * 仅导入已核对的演员外貌、标签和自身风格，不复制图片
      */
-    expected_actor_fields?: (ActorFields | null);
+    expected_actor_fields?: (ActorCopyFields | null);
     supplementary_info?: (string | null);
     primary_file_id?: (string | null);
     images?: Array<UploadedAssetImage>;

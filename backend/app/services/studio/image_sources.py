@@ -6,6 +6,8 @@ from fastapi import HTTPException
 from app.services.studio.person_receipts import claim_person_request
 from sqlalchemy import select
 
+from app.schemas.studio.asset_fields import ActorFields
+from app.schemas.studio.cast import ActorCopyFields
 from app.models.studio import FileItem, FileUsage
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.file_scope import project_private_file_ids
@@ -15,6 +17,19 @@ from app.services.studio.entity_crud import flush_resource, get_entity
 from app.services.studio.files import require_available_file
 from app.services.studio.resource_image_copies import copy_image_file
 from app.utils.project_links import upsert_project_link
+
+
+def reviewed_actor_fields(source, review: ActorCopyFields) -> dict:
+    """标签和自身风格不能单独满足跨范围复制要求。"""
+    fields = review.model_dump(exclude_unset=True)
+    if not ActorFields.model_fields.keys() & fields.keys() or any(
+            not value or (isinstance(value, str) and not value.strip()) for value in fields.values()):
+        raise HTTPException(422, "请补充有效的外貌说明或档案照。")
+    if source.origin != "created" and not source.details_editable:
+        raise HTTPException(422, "演员外貌说明尚未确认")
+    if any(getattr(source, key) != value for key, value in fields.items()):
+        raise HTTPException(409, "演员资料已变化，请重新核对")
+    return fields
 
 
 async def source_images(db, spec, source_id):
@@ -64,6 +79,11 @@ async def create_image_source(db, *, entity_type, request):
         if payload[field] is None:
             del payload[field]
     review = request.expected_actor_fields
+    if review is not None:
+        # 旧文字导入请求的指纹没有可选的标签与风格键。
+        for key in ("tags", "style", "visual_style"):
+            if key not in review.model_fields_set:
+                del payload["expected_actor_fields"][key]
     if review is not None and (entity_type != "actor" or not request.source_id):
         raise HTTPException(422, "仅从资产库导入演员时可核对外貌文字")
     if entity_type != "actor" or request.source_id:
@@ -95,13 +115,7 @@ async def create_image_source(db, *, entity_type, request):
             raise HTTPException(422, "项目上传仅支持演员、场景和道具")
     fields = {}
     if review is not None:
-        fields = review.model_dump(exclude_unset=True)
-        if not fields or not all(value and value.strip() for value in fields.values()):
-            raise HTTPException(422, "请补充有效的外貌说明或档案照。")
-        if source.origin != "created" and not source.details_editable:
-            raise HTTPException(422, "演员外貌说明尚未确认")
-        if any(getattr(source, key) != value for key, value in fields.items()):
-            raise HTTPException(409, "演员外貌说明已变化，请重新核对")
+        fields = reviewed_actor_fields(source, review)
     rows = await source_images(db, spec, source.id) if request.source_id and not fields else []
     if request.source_id and not rows and not fields:
         raise HTTPException(422, "来源没有有效图片")
