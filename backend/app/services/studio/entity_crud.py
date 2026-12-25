@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from app.services.studio.person_receipts import claim_person_request
 
 from app.services.studio.asset_access import require_asset_scope
@@ -330,7 +331,11 @@ async def update_entity(
         raise HTTPException(status_code=404, detail=entity_not_found(spec.model.__name__))
 
     await require_asset_scope(db, obj.project_id, "update")
-    update_data = spec.update_model.model_validate(body).model_dump(exclude_unset=True)
+    # 路由的联合类型可能接受另一类别的字段，仍需按实际资源校验。
+    try:
+        update_data = spec.update_model.model_validate(body).model_dump(exclude_unset=True)
+    except ValidationError as exc:
+        raise HTTPException(422, "更新字段不符合当前资源类别") from exc
     # 原值只用于并发核对，不计入图片来源对象的可编辑字段。
     expected = update_data.pop("expected_settings", {}) if person else {}
     original = update_data.pop("expected_references", None)
