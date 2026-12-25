@@ -93,7 +93,7 @@ try {
   await counts(0, 1, null, [reference])
   await button('取消').click()
   await page.goto(roles)
-  await button('新建角色').first().click()
+  await button('新建制作角色').first().click()
   await page.getByRole('button', { name: /^从资产库导入/ }).click()
   const form = page.getByRole('dialog', { name: '从资产库导入', exact: true })
   await form.getByRole('button', { name: '选择江涛', exact: true }).click()

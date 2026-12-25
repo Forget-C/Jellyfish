@@ -19,7 +19,7 @@ import { ProjectContentToolbar } from '../ProjectContentToolbar'
 import { useProjectAssetDetail } from '../useProjectAssetDetail'
 import './project-resources.css'
 
-const labels = { actor: '演员', character: '角色', scene: '场景', prop: '道具', costume: '服装' }
+const labels = { actor: '演员', character: '制作角色', scene: '场景', prop: '道具', costume: '服装' }
 export type ProjectResourceKind = keyof typeof labels
 type Kind = ProjectResourceKind
 const sources = {
@@ -257,7 +257,7 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
       </div>
       <Space size="small" wrap className="project-resource-create">
         <ResourceCreateButton kind={kind} projectId={projectId} onCreate={() => { setSeed(undefined); setCreateOpen(true) }} onCreated={onCreated}>
-          <Button ref={createTrigger} aria-label={role ? uiText("新建角色") : uiText("新建")} type="primary" icon={<PlusOutlined />}>{role ? uiText("新建角色") : uiText("新建")}</Button>
+          <Button ref={createTrigger} aria-label={role ? uiText("新建制作角色") : uiText("新建")} type="primary" icon={<PlusOutlined />}>{role ? uiText("新建制作角色") : uiText("新建")}</Button>
         </ResourceCreateButton>
         {!role && <Button type="link" onClick={goToLibrary}>{uiText("查看资产库")}</Button>}
       </Space>

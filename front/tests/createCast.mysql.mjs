@@ -36,7 +36,7 @@ try {
   const field = name => page.getByRole('textbox', { name, exact: true })
   const open = async () => {
     await page.goto(origin + '/projects/' + id + '?tab=roles')
-    await button('新建角色').click()
+    await button('新建制作角色').click()
     await page.getByRole('button', { name: /^填写设定/ }).click()
   }
   const choose = async (from, to) => {
@@ -55,7 +55,7 @@ try {
   const back = async name => {
     const panel = page.getByRole('dialog', { name, exact: true })
     await panel.getByRole('button', { name: '返回', exact: true }).click()
-    if (name === '新建角色') await button('放弃修改并离开').click()
+    if (name === '新建制作角色') await button('放弃修改并离开').click()
     await panel.waitFor({ state: 'hidden' })
   }
   const writes = []
@@ -64,7 +64,7 @@ try {
   })
   await open()
   await choose('未选角', a.name)
-  await back('新建角色')
+  await back('新建制作角色')
   assert.equal((await list()).length, 1)
   await open()
   await field('名称').fill('林海')
