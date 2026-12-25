@@ -65,12 +65,37 @@ class ScriptParticipation(BaseModel):
                                   'mentioned', 'reflection']], Field(default_factory=list)]
 
 
+class ScriptHeader(BaseModel):
+    """合并场次时随原首项保留场头及局部要求。"""
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(pattern=r'\S')
+    heading: str = ''
+    source_number: str = ''
+    title: str = ''
+    location: str = ''
+    interior_exterior: str = ''
+    time_of_day: str = ''
+    story_time: str = ''
+    narrative_form: str = ''
+    notes: str = ''
+    requirements: str = ''
+
+
+class ScriptPiece(BaseModel, extra='forbid'):
+    """拆项后仍以采用时的原项和码点区间核对，转换回执保持不变。"""
+    original: str = Field(pattern=r'\S')
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+
+
 class ScriptItem(BaseModel):
     """保留用户输入的空白和换行，只拒绝全空内容。"""
     model_config = ConfigDict(extra='forbid')
     id: str = Field(pattern=r'\S')
     kind: Literal['action', 'dialogue', 'description', 'sound', 'screen_text', 'transition', 'note']
     text: str = Field(pattern=r'\S')
+    piece: ScriptPiece | None = None
+    joined: Annotated[list[ScriptHeader], Field(default_factory=list)]
     participant_ids: Annotated[list[str], Field(default_factory=list)]
     participation: Annotated[dict[str, ScriptParticipation], Field(default_factory=dict)]
     attributes: Annotated[dict[str, str], Field(default_factory=dict)]
@@ -93,20 +118,8 @@ class ScriptItem(BaseModel):
         return self
 
 
-class ScriptScene(BaseModel):
+class ScriptScene(ScriptHeader):
     """稳定场次标识独立于场序。"""
-    model_config = ConfigDict(extra='forbid')
-    id: str = Field(pattern=r'\S')
-    heading: str = ''
-    source_number: str = ''
-    title: str = ''
-    location: str = ''
-    interior_exterior: str = ''
-    time_of_day: str = ''
-    story_time: str = ''
-    narrative_form: str = ''
-    notes: str = ''
-    requirements: str = ''
     participants: Annotated[list[ScriptParticipant], Field(default_factory=list)]
     items: list[ScriptItem] = Field(min_length=1)
 
@@ -176,6 +189,7 @@ class ScriptDraft(BaseModel):
         objects = {obj.id for obj in self.objects}
         if len(objects) != len(self.objects):
             raise ValueError('剧本对象编号重复')
+        self._validate_pieces()
         for scene in self.scenes:
             for member in scene.participants:
                 if member.object_id is not None and (
@@ -185,6 +199,7 @@ class ScriptDraft(BaseModel):
                     raise ValueError('请关联章节故事身份或剧本新增对象')
             participants = {person.id for person in scene.participants}
             for item in scene.items:
+                ids.extend(header.id for header in item.joined)
                 for detail in item.participation.values():
                     if detail.medium_id is not None and (
                             detail.medium_id not in objects or 'media' not in detail.modes):
@@ -195,6 +210,22 @@ class ScriptDraft(BaseModel):
         if len(ids) != len(set(ids)):
             raise ValueError('剧本场次或内容编号重复')
         return self
+
+    def _validate_pieces(self):
+        """手改保留原处，但不能借拆项增加不存在或重叠的出处。"""
+        links = {(link.target, link.field): link for link in self.conversion.links} if self.conversion else {}
+        pieces = []
+        for scene in self.scenes:
+            for item in scene.items:
+                if piece := item.piece:
+                    link = links.get((piece.original, item.kind))
+                    if not link or not link.start <= piece.start < piece.end <= link.end:
+                        raise ValueError('拆项位置超出原项出处')
+                    pieces.append((piece.original, piece.start, piece.end))
+        pieces.sort()
+        for left, right in zip(pieces, pieces[1:]):
+            if left[0] == right[0] and left[2] > right[1]:
+                raise ValueError('拆项位置不能重复')
 
 
 class AdoptedScript(ScriptDraft):

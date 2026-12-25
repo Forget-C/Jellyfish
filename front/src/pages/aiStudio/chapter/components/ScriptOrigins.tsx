@@ -1,3 +1,4 @@
+import { withPieces } from './scriptCuts'
 import { ScriptChecklist, type ChecklistSource } from './ScriptChecklist'
 import type { AutomaticReading } from './ReferenceReader'
 import type { ScriptConversion } from '../../../../services/generated'
@@ -41,10 +42,11 @@ function FactOrigins({ conversion, target }: { conversion: ScriptConversion; tar
 }
 
 /** 两个方向使用同一组半开区间。重文按位置区分，手改后的字段保留旧出处。 */
-export function ScriptOrigins({ draft, ...source }: { draft: ScriptDraft } & ChecklistSource) {
+export function ScriptOrigins({ draft: current, ...source }: { draft: ScriptDraft } & ChecklistSource) {
   const t = useUiText()
   const [index, choose] = useState(0)
   const [reverse, show] = useState(false)
+  const draft = withPieces(current)
   const { conversion } = draft
   if (!conversion) return null
   const { links, start, end, explanations } = conversion
@@ -52,6 +54,9 @@ export function ScriptOrigins({ draft, ...source }: { draft: ScriptDraft } & Che
   draft.scenes.forEach((scene, n) => {
     values.set(scene.id, { order: n + 1, fields: { heading: scene.heading, scene_number: scene.source_number } })
     for (const item of scene.items) {
+      for (const header of item.joined ?? []) {
+        values.set(header.id, { order: n + 1, fields: { heading: header.heading, scene_number: header.source_number } })
+      }
       values.set(item.id, { order: n + 1, fields: { ...item.attributes, [item.kind]: item.text } })
     }
   })

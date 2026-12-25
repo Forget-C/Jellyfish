@@ -22,7 +22,7 @@ function reviewRows(draft: ScriptDraft, risks: Set<string>, gaps: SourceSpan[]) 
   const rows: Row[] = []
   if (draft.notes || draft.requirements) rows.push({ text: [draft.notes, draft.requirements].filter(Boolean).join(' · '), spans: [], risk: true })
   for (const scene of draft.scenes) {
-    for (const row of [scene, ...scene.items]) {
+    for (const row of [scene, ...scene.items.flatMap(item => [...item.joined ?? [], item])]) {
       const links = proof.links.filter(link => link.target === row.id)
       const state = proof.continuity?.filter(c => c.target === row.id) ?? []
       const spans = [...links, ...state].map(({ start, end }) => ({ start, end }))

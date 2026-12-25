@@ -34,7 +34,7 @@ function check(draft: ScriptDraft, chars: string[], { waits = [], classification
     const heading = byId.get(scene.id)?.find(link => link.field === 'heading')
     add('场界及结构', { reason: scene.items.some(item => item.text.trim()) ? '场头' : '空场',
       target: scene.id, text: scene.heading || scene.source_number || '—', span: heading })
-    for (const row of [scene, ...scene.items]) {
+    for (const row of [scene, ...scene.items.flatMap(item => [...item.joined ?? [], item])]) {
       const target = row.id
       const fields: Record<string, string | undefined> = 'kind' in row
         ? { ...row.attributes, [row.kind]: row.text } : { heading: scene.heading, scene_number: scene.source_number }

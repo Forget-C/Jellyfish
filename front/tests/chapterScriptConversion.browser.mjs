@@ -239,6 +239,79 @@ try {
   assert.equal((await prompts()).length, 2)
   console.log('跨场移动通过', scene.id, secondId)
 
+  if (await editButton('编辑剧本').count()) await editButton('编辑剧本').click()
+  await dialogue(reader).last().evaluate(el => { el.focus(); el.setSelectionRange(3, 3) })
+  await editButton('按光标拆项').last().click({ timeout: 2000 })
+  assert.deepEqual(await dialogue(reader).evaluateAll(els => els.map(el => el.value)), ['还要 3.5 元。', '还要 ', '3.5 元。'])
+  await editButton('查看对白出处').last().click()
+  await editButton('从原处查看剧本').click()
+  await reader.getByText('第 2 场 · 对白 · 3.5 元。', { exact: true }).waitFor({ timeout: 2000 })
+  await editButton('保存').click()
+  await reader.getByText('当前正式剧本', { exact: true }).waitFor({ timeout: 3000 })
+  const divided = (await read()).structured_script
+  const [, first, last] = divided.scenes[1].items
+  assert.equal(first.text + last.text, movedLine.text)
+  assert.deepEqual(first.participation, last.participation)
+  assert.equal(last.attributes.speaker, '林渡')
+  assert.ok(!last.attributes.requirement)
+  assert.equal(first.attributes.requirement, '保持背影')
+  console.log('拆项通过', first.id, last.id)
+
+  const wrong = structuredClone(divided)
+  for (const key of ['source_text', 'origin']) delete wrong[key]
+  wrong.scenes[1].items[2].piece.end++
+  assert.equal((await reader.request.patch(studio + '/chapters/' + id, { data: {
+    expected_basis_version: (await read()).basis_version, structured_script: wrong,
+  } })).status(), 422)
+  wrong.scenes[1].items[2].piece.end--
+  wrong.scenes[1].items[2].piece.start--
+  assert.equal((await reader.request.patch(studio + '/chapters/' + id, { data: {
+    expected_basis_version: (await read()).basis_version, structured_script: wrong,
+  } })).status(), 422)
+  await editButton('从本项另起一场').last().click({ timeout: 2000 })
+  await headings.last().fill('街角')
+  await reader.reload()
+  await editButton('阅读剧本').click()
+  assert.equal(await reading.count(), 3)
+  assert.match(await reading.last().innerText(), /街角[\s\S]*林渡[\s\S]*3.5 元。/)
+  assert.ok(!(await reading.last().innerText()).includes('保持背影'))
+  await editButton('查看对白出处').last().click()
+  await editButton('从原处查看剧本').click()
+  await reader.getByText('第 3 场 · 对白 · 3.5 元。', { exact: true }).waitFor({ timeout: 2000 })
+  await editButton('保存').click()
+  await reader.getByText('当前正式剧本', { exact: true }).waitFor({ timeout: 4000 })
+  const split = (await read()).structured_script
+  assert.equal(split.scenes[1].id, secondId)
+  const third = split.scenes[2]
+  assert.notEqual(third.id, secondId)
+  assert.equal(third.items[0].id, last.id)
+  assert.equal(third.participants.length, 1)
+  assert.equal(third.participants[0].identity_id, actor.identity_id)
+  assert.equal(third.items[0].participation[third.participants[0].id].roles[0], 'speaker')
+  assert.deepEqual(split.conversion, candidate.conversion)
+  console.log('拆场通过', third.id)
+
+  if (await editButton('编辑剧本').count()) await editButton('编辑剧本').click()
+  await reader.getByText(/只能合并相邻两场/).first().waitFor({ timeout: 2000 })
+  assert.equal(await editButton('与下一场合并').count(), 2)
+  await editButton('与下一场合并').last().click()
+  await editButton('阅读剧本').click()
+  assert.equal(await reading.count(), 2)
+  assert.match(await reading.last().innerText(), /街角[\s\S]*3.5 元。/)
+  await editButton('查看对白出处').last().click()
+  await editButton('从原处查看剧本').click()
+  await reader.getByText('第 2 场 · 对白 · 3.5 元。', { exact: true }).waitFor({ timeout: 2000 })
+  await editButton('保存').click()
+  await reader.getByText('当前正式剧本', { exact: true }).waitFor({ timeout: 4000 })
+  const joined = (await read()).structured_script
+  assert.deepEqual(joined.scenes.map(s => s.id), [scene.id, secondId])
+  assert.deepEqual(joined.scenes[1].items.map(i => i.id), [otherLine.id, first.id, last.id])
+  assert.deepEqual(joined.conversion, candidate.conversion)
+  assert.equal((await prompts()).length, 2)
+  assert.equal(joined.scenes[1].items[2].joined[0].id, third.id)
+  assert.equal(joined.scenes[1].items[2].joined[0].heading, '街角')
+  console.log('相邻合场通过', secondId)
+
   const extra = raw + '\n旧城建在山上。\n页码一。\n动作：雨落。'
   const partial = await send(studio + '/chapters', { id: 'source-scope', index: 3, project_id: 'canvas-project', title: '分段', raw_text: extra,
     source_classifications: ['旧城建在山上。', '页码一。'].map((excerpt, i) => ({

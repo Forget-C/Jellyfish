@@ -32,6 +32,10 @@ export const itemFields = (kind: ScriptItem['kind']): Record<string, string> =>
 
 export function validLocalItem(item: ScriptItem) {
   return typeof item?.id === 'string' && typeof item.text === 'string' && Object.prototype.hasOwnProperty.call(scriptKinds, item.kind)
+    && (item.joined === undefined || (Array.isArray(item.joined) && item.joined.every(header =>
+      typeof header?.id === 'string' && Object.values(header).every(value => typeof value === 'string'))))
+    && (item.piece === undefined || item.piece === null || (typeof item.piece.original === 'string' && Number.isInteger(item.piece.start)
+      && Number.isInteger(item.piece.end) && item.piece.start >= 0 && item.piece.end > item.piece.start))
     && (item.participant_ids === undefined || (Array.isArray(item.participant_ids)
       && item.participant_ids.every(id => typeof id === 'string')))
     && (item.participation === undefined || (!!item.participation && typeof item.participation === 'object'

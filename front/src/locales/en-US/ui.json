@@ -1,4 +1,12 @@
 {
+  "按光标拆项": "Split item at cursor",
+  "从本项另起一场": "Start a new scene here",
+  "与下一场合并": "Merge with next scene",
+  "合入的原场头": "Merged scene heading",
+  "请核对原场的局部要求及前后场的连续性。": "Review local requirements and continuity across the original scenes.",
+  "只能合并相邻两场。后场的场头和要求留在其首项前，合并后请核对连续性。": "Only adjacent scenes can be merged. The second heading and requirements stay with its first item. Review continuity after merging.",
+  "请将光标放在原句中间。已改写或对应多处原文的内容请先核对出处。": "Place the cursor inside the original text. Review sources before splitting edited items or items with multiple sources.",
+  "请核对拆分后的连续性和局部要求。原稿镜头与限定留在前段。": "Review continuity and local requirements. Original shot details and constraints stay with the first part.",
   "影视化表达": "Screen adaptation",
   "专业设计": "Production design",
   "保留原话": "Keep original wording",

@@ -1,3 +1,4 @@
+import { joinScenes, splitItem, splitScene } from './scriptCuts'
 import type { SemanticControl } from './ScriptSemantic'
 import { ScriptOrigins } from './ScriptOrigins'
 import { useState } from 'react'
@@ -40,7 +41,8 @@ function moveItem(scenes: Scene[], source: Scene, target: Scene, item: ScriptIte
   })
 }
 
-function SceneItems({ scene, update, disabled, reading, objects, focus, scenes, reorder }: {
+function SceneItems({ scene, update, disabled, reading, objects, focus, scenes, reorder, proof }: {
+  proof?: ScriptDraft['conversion']
   scenes?: Scene[]
   reorder?: (scenes: Scene[]) => void
   objects: NonNullable<ScriptDraft['objects']>
@@ -51,6 +53,7 @@ function SceneItems({ scene, update, disabled, reading, objects, focus, scenes, 
   reading: boolean
 }) {
   const t = useUiText()
+  const [invalidCut, setInvalidCut] = useState<string>()
   const [moving, setMoving] = useState<{ id: string; to: string }>()
   const insert = (kind: ScriptItem['kind'], at: number) => {
     const items = [...scene.items]
@@ -65,7 +68,14 @@ function SceneItems({ scene, update, disabled, reading, objects, focus, scenes, 
       const change = (patch: Partial<ScriptItem>) => update({
         ...scene, items: scene.items.map(row => row.id === item.id ? { ...row, ...patch } : row),
       })
+      const joined = item.joined?.map(header => <aside key={header.id} id={`script-${header.id}`} tabIndex={-1}>
+        <strong>{t('合入的原场头')} · {header.heading || t('待定')}</strong>
+        {(Object.keys(sceneFields) as Array<keyof typeof sceneFields>).map(key =>
+          header[key] && <div key={key}>{t(sceneFields[key])} · {header[key]}</div>)}
+        <p>{t('请核对原场的局部要求及前后场的连续性。')}</p>
+      </aside>)
       if (reading) return <article key={item.id}>
+        {joined}
         <strong>{label}</strong>
         <ItemParticipation {...{ scene, item, index, change, disabled, reading, objects, focus }} />
         {fields.map(([key, name]) => item.attributes?.[key] &&
@@ -74,6 +84,7 @@ function SceneItems({ scene, update, disabled, reading, objects, focus, scenes, 
         <Button disabled={disabled} type="link" onClick={() => focus?.(item.id)}>{t('编辑本项')}</Button>
       </article>
       return <div key={item.id}>
+        {joined}
         <label className="chapter-editor-field">{label}
           <Input.TextArea id={`script-${item.id}`} autoSize value={item.text} readOnly={disabled} onChange={event => change({ text: event.target.value })} />
         </label>
@@ -92,6 +103,20 @@ function SceneItems({ scene, update, disabled, reading, objects, focus, scenes, 
         }}>
           <Button type="link" size="small">{t('在第 {{count}} 项后插入', { count: index + 1 })}</Button>
         </Dropdown>
+        <Button disabled={disabled} type="link" onClick={() => {
+          const input = document.getElementById('script-' + item.id) as HTMLTextAreaElement
+          const parts = splitItem(item, input.selectionStart, proof)
+          setInvalidCut(parts ? undefined : item.id)
+          if (parts) {
+            const items = [...scene.items]
+            items.splice(index, 1, ...parts)
+            update({ ...scene, items })
+          }
+        }}>{t('按光标拆项')}</Button>
+        {invalidCut === item.id && <p>{t('请将光标放在原句中间。已改写或对应多处原文的内容请先核对出处。')}</p>}
+        {item.piece && <p>{t('请核对拆分后的连续性和局部要求。原稿镜头与限定留在前段。')}</p>}
+        {scenes && index > 0 && <Button disabled={disabled} type="link"
+          onClick={() => reorder?.(splitScene(scenes, scene.id, index))}>{t('从本项另起一场')}</Button>}
         {scenes && scenes.length > 1 && <>
           <label className="chapter-editor-field">{t('第 {{count}} 项移至', { count: index + 1 })}
             <select disabled={disabled} value={target?.id ?? ''}
@@ -209,12 +234,15 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
       <Button disabled={disabled} onClick={() => edit({
         objects: [...objects, { id: crypto.randomUUID(), name: '', origin: 'manual' }],
       })}>{t('新增剧本对象')}</Button>
+      {scenes.length > 1 && <p>{t('只能合并相邻两场。后场的场头和要求留在其首项前，合并后请核对连续性。')}</p>}
       {draft.scenes.map((scene, index) => <section key={scene.id}>
         <h3>{t('第 {{count}} 场', { count: index + 1 })}</h3>
         <Space wrap>
           <Button disabled={disabled} onClick={() => insertScene(index)}>{t('在本场前插入')}</Button>
           <Button disabled={disabled || !index} onClick={() => moveScene(index, index - 1)}>{t('上移本场')}</Button>
           <Button disabled={disabled || index === scenes.length - 1} onClick={() => moveScene(index, index + 1)}>{t('下移本场')}</Button>
+          {index + 1 < scenes.length && <Button disabled={disabled || !scenes[index + 1].items.length}
+            onClick={() => edit({ scenes: joinScenes(scenes, index) })}>{t('与下一场合并')}</Button>}
         </Space>
         <label className="chapter-editor-field">{t('场头')}
           <Input id={`script-${scene.id}`} value={scene.heading} readOnly={disabled} onChange={event => update({ ...scene, heading: event.target.value })} />
@@ -230,7 +258,7 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
           </div>
         </details>
         <ScriptParticipants chapter={chapter} objects={objects} scene={scene} update={update} disabled={disabled} reading={false} />
-        <SceneItems scenes={scenes} reorder={next => edit({ scenes: next })} scene={scene} objects={objects} update={update} disabled={disabled} reading={false} />
+        <SceneItems proof={draft.conversion} scenes={scenes} reorder={next => edit({ scenes: next })} scene={scene} objects={objects} update={update} disabled={disabled} reading={false} />
         {!scene.items.some(item => item.text.trim()) &&
           <Button disabled={disabled} onClick={() => edit({ scenes: draft.scenes.filter(row => row.id !== scene.id) })}>{t('移除空场')}</Button>}
       </section>)}
