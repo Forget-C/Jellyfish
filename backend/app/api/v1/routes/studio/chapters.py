@@ -169,7 +169,7 @@ async def decide_suggestion(
     chapter_id: str, project_id: str, choice: project_differences.SuggestionChoice,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
-    """对当前正式建议记录人工决定，不修改项目事实。"""
+    """处理当前正式建议，仅在主动采用时写入项目事实。"""
     await require_project(db, project_id, "read", lock=True)
     chapter = await require_chapter(db, chapter_id, "read", lock=True)
     if chapter.project_id != project_id or not await allows_story(db, project_id, "read") or not await allows_story(db, project_id, "update"):

@@ -14,7 +14,7 @@ export type StoryFact = {
     decision_id: string;
     sources?: Array<string>;
     statement?: 'affirmed' | 'denied' | 'disputed';
-    origin?: string;
+    origin?: 'manual' | 'chapter';
     confirmation?: string;
-    validity?: string;
+    validity?: 'valid' | 'pending';
 };
