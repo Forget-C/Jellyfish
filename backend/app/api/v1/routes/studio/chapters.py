@@ -21,7 +21,7 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
-from app.services.chapters import fact_use, project_impacts, history, identity_outline, project_differences, storyboard_duplicates, storyboard_undo
+from app.services.chapters import fact_use, project_impacts, history, identity_outline, new_project_identity, project_differences, storyboard_duplicates, storyboard_undo
 from app.services.common import (
     entity_not_found,
 )
@@ -176,6 +176,30 @@ async def decide_suggestion(
         raise HTTPException(403, "无权处理此建议")
     await project_differences.decide(db, chapter, choice)
     return success_response(None)
+
+
+@router.get("/{chapter_id}/identity-proposals", operation_id="identity_proposals")
+async def identity_proposals(
+    chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[new_project_identity.IdentityProposal]]:
+    """读取尚未关联的正式章内身份。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    if not await allows_story(db, chapter.project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await new_project_identity.proposals(db, chapter))
+
+
+@router.post("/{chapter_id}/identity-proposals", operation_id="create_project_identity")
+async def create_project_identity(
+    chapter_id: str, project_id: str, choice: new_project_identity.CreateIdentity,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[str]:
+    """主动选择正式章稿中的一人及其属性，新建并关联。"""
+    await require_project(db, project_id, "read", lock=True)
+    chapter = await require_chapter(db, chapter_id, "update", lock=True)
+    if chapter.project_id != project_id or not await allows_story(db, project_id, "read") or not await allows_story(db, project_id, "update"):
+        raise HTTPException(403, "无权处理此建议")
+    return success_response(await new_project_identity.create(db, chapter, choice))
 
 
 @router.get("/{chapter_id}/project-differences", operation_id="chapter_project_differences")
