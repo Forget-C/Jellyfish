@@ -3,14 +3,15 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
 import { singleEnv, raw, events, outline, identities, claim } from './chapter-single-fixture.mjs'
 
-const variants = ['相信了', '不相信', '旁人', '先保存', '润色', '空结果', '漏判断']
+const variants = ['相信了', '不相信', '旁人', '先保存', '润色', '空结果', '漏判断', '连续']
 for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants) {
   assert.ok(variants.includes(variant))
   const offset = variants.indexOf(variant) * 100
   const other = variant === '旁人'
   const saved = variant === '先保存'
   const failure = ['空结果', '漏判断'].includes(variant)
-  const polish = failure || variant === '润色'
+  const continuous = variant === '连续'
+  const polish = continuous || failure || variant === '润色'
   const clues = ['工程师为何在车间外？', '林渡为何递交眼镜？']
   const wording = ['工程师为何留在外面？', '林渡为何递出这副眼镜？']
   const polished = outline.summary.replace('随即', '随后')
@@ -50,9 +51,9 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants
     env: { ...singleEnv, CANVAS_BROWSER_OUTLINE: JSON.stringify(initial), CANVAS_BROWSER_REVISION: JSON.stringify({ text, edited }) },
   })
   try {
-    const page = await device()
+    let page = await device()
     const controls = api + '/test/runtime-controls'
-    const { send } = storyboardRequests(page, controls)
+    const { send, track } = storyboardRequests(page, controls)
     const url = origin + '/projects/canvas-project?tab=chapters'
     const button = name => page.getByRole('button', { name, exact: true })
     let firstOutline
@@ -109,7 +110,7 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants
     await button('预览大纲').click()
     const id = await createChapter(page, false)
     const path = studio + '/chapters/' + id
-    const original = await send(path)
+    let original = await send(path)
     if (polish) {
       assert.equal(firstOutline.summary, outline.summary)
       assert.deepEqual(firstOutline.items.map(i => i.text), clues)
@@ -120,8 +121,39 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants
     assert.equal(original.raw_text, raw)
     assert.equal(original.summary, polish ? polished : outline.summary)
     assert.ok(original.understanding.events.every(e => !e.reception))
-    await page.goto(url)
-    await button(/车间 · 编辑章节/).click()
+    const history = () => send(path + '/history')
+    const first = original
+    const reopen = async () => {
+      page = await device()
+      track(page)
+      await page.goto(url)
+      await button(/车间 · 编辑章节/).click()
+    }
+    if (continuous) {
+      await reopen()
+      await button('故事理解').click()
+      await page.getByText(polished, { exact: true }).first().waitFor()
+      await button('编辑大纲').click()
+      const revised = polished.replace('随后', '紧接着')
+      await page.getByRole('textbox', { name: '大纲概述', exact: true }).fill(revised)
+      await button('预览大纲').click()
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+      original = await send(path)
+      assert.equal(original.summary, revised)
+      assert.equal(original.raw_text, raw)
+      assert.deepEqual(original.understanding.events, first.understanding.events)
+      assert.deepEqual(original.understanding.relations, first.understanding.relations)
+      const records = await history()
+      console.log('同稿', id, records.map(r => [r.id, r.understanding.outline.summary]))
+      assert.deepEqual(records.map(r => r.understanding.outline.summary), [revised, polished])
+      await send(path, { raw_text: raw }, 'PATCH')
+      assert.deepEqual(await history(), records)
+      await reopen()
+    } else {
+      await page.goto(url)
+      await button(/车间 · 编辑章节/).click()
+    }
     await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(text)
     await button('故事理解').click()
     if (saved) {
@@ -132,6 +164,7 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants
       await button('故事理解').click()
     }
     await run(saved)
+    if (continuous) assert.equal((await history()).length, 2)
     const calls = (await send(controls)).analysis_calls.map(JSON.parse)
     const prompt = calls.at(-1)
     assert.equal(calls.length, 12)
@@ -192,8 +225,30 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants
     const preview = await page.getByRole('region', { name: '完整大纲' }).innerText()
     for (const line of [summary, ...(polish ? wording : [kept])]) assert.ok(preview.includes(line))
     await button('应用到编辑稿').press('Enter')
-    await button('保存').click()
-    await page.getByText('章节已保存').waitFor()
+    let receipt
+    if (continuous) {
+      // 暂缓真实回执，提交后继续编辑。
+      const field = page.getByRole('textbox', { name: '章节原文', exact: true })
+      const continued = text + '门关上了。'
+      await page.route('**/chapters/' + id, async route => {
+        if (route.request().method() !== 'PATCH') return route.continue()
+        const response = await route.fetch()
+        assert.ok(response.ok(), await response.text())
+        await field.fill(continued)
+        await route.fulfill({ response })
+      })
+      const savedResponse = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/' + id))
+      await button('保存').click()
+      receipt = (await savedResponse).request().postDataJSON().draft_analysis
+      assert.ok(receipt?.task_id)
+      await button('放弃草稿').click({ trial: true })
+      assert.equal(await field.inputValue(), continued)
+      await page.reload()
+      assert.equal(await field.inputValue(), continued)
+    } else {
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+    }
     const fresh = await device()
     await fresh.goto(url)
     await fresh.getByRole('button', { name: /车间 · 编辑章节/ }).click()
@@ -229,9 +284,74 @@ for (const variant of process.argv.length > 2 ? process.argv.slice(2) : variants
     assert.deepEqual(active.filter(e => e.reception).map(e => e.participants[0].identity_id), [other ? ids.工程师 : ids.阿旧])
     assert.deepEqual(active.filter(e => e.statement).map(e => e.participants[0].identity_id), [ids.林渡])
     for (const row of [...u.outline.events, ...u.outline.relations]) assert.equal(text.slice(row.start, row.end), row.excerpt)
+    if (continuous) await restoreHistory({ fresh, read, path, controls, first, current, receipt })
     assert.equal((await read(controls)).analysis_calls.length, calls.length)
     console.log(variant, id, current.basis_version, calls.length)
   } finally {
     await cleanup()
   }
+}
+
+async function restoreHistory({ fresh, read, path, controls, first, current, receipt }) {
+  const button = name => fresh.getByRole('button', { name, exact: true })
+  const field = fresh.getByRole('textbox', { name: '章节原文', exact: true })
+  const history = () => read(path + '/history')
+  const records = await history()
+  assert.equal(records.length, 3)
+  assert.deepEqual(records[0].understanding, current.understanding)
+  assert.deepEqual(records[2].understanding, first.understanding)
+  const compare = async () => {
+    await button('版本历史').click()
+    await button(new RegExp('比较记录 #' + records[2].id + ' ·')).click()
+    const prior = fresh.getByRole('textbox', { name: '记录 · 章节原文' })
+    assert.equal(await prior.inputValue(), raw)
+    assert.equal(await prior.isEditable(), false)
+  }
+  const permission = read_only => read(controls, { subject: ['default', 'admin'], read_only })
+  await compare()
+  await permission(true)
+  const denied = fresh.waitForResponse(r => r.url().includes('/draft?project_id='))
+  await button('整条恢复到草稿').click()
+  assert.equal((await denied).status(), 403)
+  assert.equal(await field.inputValue(), current.raw_text)
+  await permission(false)
+  await fresh.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await fresh.getByText('项目只读，可复制自己的输入。').waitFor({ state: 'hidden' })
+  await button('取消恢复').click()
+  for (const save of [false, true]) {
+    await compare()
+    await button('整条恢复到草稿').click()
+    await fresh.getByRole('dialog', { name: '历史版本' }).waitFor({ state: 'hidden' })
+    assert.equal(await field.inputValue(), raw)
+    await button('故事理解').click()
+    await fresh.getByText(first.summary, { exact: true }).first().waitFor()
+    assert.deepEqual(await read(path), current)
+    assert.deepEqual(await history(), records)
+    if (!save) {
+      await button('放弃草稿').click()
+      await button('放弃修改并继续').click()
+      await button(/车间 · 编辑章节/).click()
+      assert.equal(await field.inputValue(), current.raw_text)
+    }
+  }
+  await button('保存').click()
+  await fresh.getByText('章节已保存').waitFor()
+  const restored = await read(path)
+  assert.equal(restored.raw_text, raw)
+  assert.equal(restored.summary, first.summary)
+  assert.deepEqual(restored.understanding, first.understanding)
+  const stale = await fresh.request.patch(path, { data: { expected_basis_version: current.basis_version, raw_text: current.raw_text } })
+  assert.equal(stale.status(), 409)
+  const late = await fresh.request.patch(path, {
+    data: { expected_basis_version: restored.basis_version, draft_analysis: receipt },
+  })
+  assert.equal(late.status(), 409, await late.text())
+  console.log('旧任务', receipt.task_id, await late.text())
+  assert.deepEqual(await read(path), restored)
+  const after = await history()
+  assert.deepEqual(after.slice(1), records)
+  assert.equal(after[0].restored_from, records[2].id)
+  assert.deepEqual(after[0].manual_decisions, records[2].manual_decisions)
+  assert.deepEqual(after[0].understanding, first.understanding)
+  console.log('恢复', after.map(r => r.id), restored.basis_version)
 }
