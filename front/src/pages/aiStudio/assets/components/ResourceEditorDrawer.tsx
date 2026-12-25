@@ -900,7 +900,7 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
       {!lasting && <Button onClick={() => { const next = current.filter((_, i) => i !== index)
         setReferences(next)
       }}>{uiText("移除参考图")}</Button>}
-    </Space>)}{!lasting && resource && references.some(reference => !['costume', 'prop'].includes(reference.role)) && <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => {
+    </Space>)}{kind !== 'character' && resource && references.some(reference => !['costume', 'prop'].includes(reference.role)) && <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => {
       const subjects = references.filter(reference => !['costume', 'prop'].includes(reference.role))
       setAdoptionIndex(subjects.length === 1 ? 0 : undefined); setPage('adopt')
     }}>{uiText("不生成，采用主体图片")}</Button>}</div>
@@ -910,7 +910,7 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
     if (await save(reference)) await closeEditor()
   }
   const createOnly = () => {
-    if (subjectImages.length && (!resource || JSON.stringify(references) !== JSON.stringify(JSON.parse(baseline || '{}').references ?? []))) {
+    if (kind !== 'character' && subjectImages.length && (!resource || JSON.stringify(references) !== JSON.stringify(JSON.parse(baseline || '{}').references ?? []))) {
       setAdoptionIndex(subjectImages.length === 1 ? 0 : undefined); setPage('adopt')
     } else if (!assetId) void saveAndClose()
     else void save()
