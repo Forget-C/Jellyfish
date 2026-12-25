@@ -142,7 +142,10 @@ class ControlledModel:
                 key = 'idea'
             elif 'ScriptSimplificationResult' in messages[0].content:
                 key = 'simplify'
-            return AIMessage(content=json.dumps(json.loads(fixture)[key], ensure_ascii=False))
+            response = json.loads(fixture)[key]
+            if key == 'idea' and 'variants' in response:
+                response = {'candidate': response['variants'][json.loads(prompt)['suggestion']]}
+            return AIMessage(content=json.dumps(response, ensure_ascii=False))
         if os.getenv('CANVAS_BROWSER_ANALYSIS'):
             # 联验同章已有方案时，分镜对象提取仍使用独立的受控对象响应。
             if control.get('organization_sources') and 'script_text' in json.loads(messages[1].content):
@@ -1635,7 +1638,12 @@ async def prepare():
                               capability_profile={'video_modes': {mode: {'duration_by_resolution': {'720p': [5]}}
                                   for mode in ('text_to_video', 'first_frame')}}),
                         Model(id='planning-alternate', name='viduq2-pro', category='video', provider_id='planning-video-provider')])
-        if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') == '1':
+        if os.getenv('CANVAS_TEST_EMPTY_PROJECT') == '1':
+            # 首章验收只配置默认文本模型，不能带入场次用的制作角色和图片。
+            from app.models.llm import ModelSettings
+            await db.flush()
+            db.add(ModelSettings(tenant_id='default', id=1, default_text_model_id=model_id))
+        elif os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') == '1':
             from base64 import b64decode
             from app.models.llm import ModelSettings
             from app.models.studio import Character, CharacterImage, FileItem
