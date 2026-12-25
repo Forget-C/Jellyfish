@@ -40,6 +40,7 @@ router = APIRouter()
 )
 async def list_files_api(
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    shared_only: bool = Query(False, description="仅列出无项目专属归属的原件"),
     generated_from: AwareDatetime | None = Query(None, description="生成输出登记时间下限，含端点，须带时区"),
     generated_until: AwareDatetime | None = Query(None, description="生成输出登记时间上限，含端点，须带时区"),
     min_size_bytes: int | None = Query(None, ge=0, le=2**63-1, description="最小字节数，含端点"),
@@ -74,7 +75,7 @@ async def list_files_api(
         q=q, order=order, is_desc=is_desc, page=page, page_size=page_size,
         project_id=project_id, file_type=file_type,
         position_ids=await position_file_ids(db, project_id, chapter_id, chapter_title, canvas_id, shortcut),
-    ), FileRanges(generated_from, generated_until, min_size_bytes, max_size_bytes, shortcut))
+    ), FileRanges(generated_from, generated_until, min_size_bytes, max_size_bytes, shortcut, shared_only))
     return paginated_response(
         items, page=page, page_size=page_size, total=total,
     )

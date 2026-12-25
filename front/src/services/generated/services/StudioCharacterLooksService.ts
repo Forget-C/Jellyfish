@@ -21,6 +21,7 @@ import type { GenerateLook } from '../models/GenerateLook';
 import type { LookActorChoice } from '../models/LookActorChoice';
 import type { LookRemoval } from '../models/LookRemoval';
 import type { LookUploadBatch } from '../models/LookUploadBatch';
+import type { PreferredLookChoice } from '../models/PreferredLookChoice';
 import type { PrepareLook } from '../models/PrepareLook';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
@@ -74,6 +75,32 @@ export class StudioCharacterLooksService {
             },
             formData: formData,
             mediaType: 'multipart/form-data',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Prefer Look
+     * 设置或取消角色列表展示的常用造型。
+     * @returns ApiResponse_bool_ Successful Response
+     * @throws ApiError
+     */
+    public static setPreferredCharacterLook({
+        characterId,
+        requestBody,
+    }: {
+        characterId: string,
+        requestBody: PreferredLookChoice,
+    }): CancelablePromise<ApiResponse_bool_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/preferred',
+            path: {
+                'character_id': characterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

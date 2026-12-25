@@ -1,11 +1,13 @@
 """通过文件和来源对象公开接口验证共享库中不同可信主体的访问依据。"""
 
 import asyncio
+from io import BytesIO
 from datetime import timedelta
 import os
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from PIL import Image
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -93,8 +95,14 @@ async def api(monkeypatch):
         await engine.dispose()
 
 
-async def upload(client, **fields):
-    return await client.post("files/upload", files={"file": ("same.png", b"sample", "image/png")}, data=fields)
+def portrait_bytes():
+    buffer = BytesIO()
+    Image.new("RGB", (64, 64), "orange").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+async def upload(client, *, content=b"sample", **fields):
+    return await client.post("files/upload", files={"file": ("same.png", content, "image/png")}, data=fields)
 
 
 async def test_independent_upload_private_even_with_same_name_and_bytes(api):
@@ -306,7 +314,8 @@ async def test_library_transfer_requires_both_scopes_and_independent_files(api):
     path = f"entities/actor/{original}"
     created = await client.post("entities/actor", json={"id": original, "name": original, "project_id": source})
     assert created.status_code == 201, created.text
-    file_id = (await upload(client, project_id=source, usage_kind="upload")).json()["data"]["id"]
+    portrait = portrait_bytes()
+    file_id = (await upload(client, content=portrait, project_id=source, usage_kind="upload")).json()["data"]["id"]
     assert (await client.post(path + "/images", json={"file_id": file_id})).status_code == 201
     assert (await client.get("entities/actor")).json()["data"]["pagination"]["total"] == 0
     members.user = "editor"
@@ -327,7 +336,7 @@ async def test_library_transfer_requires_both_scopes_and_independent_files(api):
     members.read = {first}
     assert (await client.get(path)).status_code == 403
     assert (await client.get(f"files/{file_id}/download")).status_code == 404
-    assert (await client.get(f"files/{shared}/download")).content == b"sample"
+    assert (await client.get(f"files/{shared}/download")).content == portrait
     target = uuid4().hex
     body = {"id": target, "name": target, "source_id": library, "project_id": first}
     assert (await client.post("entities/actor/image-source", json=body)).status_code == 403
@@ -335,10 +344,14 @@ async def test_library_transfer_requires_both_scopes_and_independent_files(api):
     copied = {file_id, shared}
     for kind, project in (("actor", first), ("character", second)):
         imported = await client.post(f"entities/{kind}/image-source", json={**body, "project_id": project})
+        if kind == "character":
+            assert imported.status_code == 409, imported.text
+            assert (await client.get(f"entities/character/{target}")).status_code == 404
+            continue
         assert imported.status_code == 201, imported.text
         key = await image(kind, target)
         assert key not in copied
-        assert (await client.get(f"files/{key}/download")).content == b"sample"
+        assert (await client.get(f"files/{key}/download")).content == portrait
         copied.add(key)
     members.user = "owner"
     members.tenant = uuid4().hex
@@ -358,7 +371,8 @@ async def test_transfer_rolls_back_if_write_access_expires(api, publish, monkeyp
     if publish:
         body["project_id"] = project
     assert (await client.post("entities/actor", json=body)).status_code == 201
-    file_id = (await upload(client)).json()["data"]["id"]
+    portrait = portrait_bytes()
+    file_id = (await upload(client, content=portrait)).json()["data"]["id"]
     assert (await client.post(source + "/images", json={"file_id": file_id})).status_code == 201
 
     target = uuid4().hex
@@ -373,7 +387,7 @@ async def test_transfer_rolls_back_if_write_access_expires(api, publish, monkeyp
     assert denied.status_code == 403, denied.text
     members.revoked = None
     assert (await client.get(source)).json()["data"]["library_copy_id"] is None
-    assert (await client.get(f"files/{file_id}/download")).content == b"sample"
+    assert (await client.get(f"files/{file_id}/download")).content == portrait
     result = await client.get("entities/actor", params={} if publish else {"project_id": project})
     assert result.json()["data"]["pagination"]["total"] == 0
     # 复制已落地但事务中止，Worker 不应提前清理新对象。
@@ -408,14 +422,14 @@ async def test_transfer_rolls_back_if_write_access_expires(api, publish, monkeyp
         assert {obj.key for obj in remaining} == {obj.key for obj in before}
         assert await other_store.download_file(key=orphan) == b"other"
         members.user = "owner"
-        assert (await client.get(f"files/{file_id}/download")).content == b"sample"
+        assert (await client.get(f"files/{file_id}/download")).content == portrait
     created = await client.post(url, json=request)
     assert created.status_code == 201, created.text
     key = created.json()["data"]["id"]
     assert (await client.post(url, json=request)).json()["data"]["id"] == key
     images = (await client.get(f"entities/actor/{key}/images")).json()["data"]["items"]
     assert len(images) == 1 and images[0]["file_id"] != file_id
-    assert (await client.get(f"files/{images[0]['file_id']}/download")).content == b"sample"
+    assert (await client.get(f"files/{images[0]['file_id']}/download")).content == portrait
 
 
 @pytest.mark.parametrize("attach_first", [True, False])

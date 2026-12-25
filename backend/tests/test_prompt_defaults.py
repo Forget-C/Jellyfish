@@ -108,10 +108,20 @@ async def test_seeded_template_reaches_image_provider(baseline_client, image_sto
             assert task.input_snapshot['asset_prompt_audit'] == audit
         return result['task_id']
 
+    # 角色档案已停写，仍可核对角色模板草稿，不能为此新建槽位或投递任务。
+    role = {'id': uuid4().hex, 'name': '角色', 'project_id': project, 'description': '短发角色'}
+    await data(client.post(f'{STUDIO}/entities/character', json=role), 201)
+    blocked = await client.post(f"{STUDIO}/entities/character/{role['id']}/images", json={'view_angle': 'FRONT'})
+    assert blocked.status_code == 409
+    draft = await data(client.post(f'{STUDIO}/generation-prompts/assets/draft/render', json={
+        'asset_type': 'character', 'view_angle': 'FRONT', 'resource': role,
+    }))
+    assert 'Character identity' in draft['execution_prompt']
+    assert draft['template_id'] == 'system_character_image' and draft['template_version'] == 1
+
     jobs = []
     for kind, angle, fields, marker in (
         ('actor', 'FRONT', {'hair': '黑发'}, 'Identity portrait'),
-        ('character', 'FRONT', {'description': '短发角色'}, 'Character identity'),
         ('prop', 'FRONT', {'shape': '圆形'}, 'Product design'),
         ('costume', 'FRONT', {'structure': '长裙'}, 'Costume design'),
         ('scene', 'FRONT', {'spatial_layout': '左侧靠窗'}, '左侧靠窗'),

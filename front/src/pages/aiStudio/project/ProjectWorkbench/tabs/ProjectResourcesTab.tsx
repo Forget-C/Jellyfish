@@ -11,7 +11,7 @@ import { StudioEntitiesService } from '../../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { DisplayImageCard } from '../../../assets/components/DisplayImageCard'
-import { ResourceCardMetadata } from '../../../assets/components/ResourceCardMetadata'
+import { ActorCardSummary, type ActorCardInfo, ResourceCardMetadata } from '../../../assets/components/ResourceCardMetadata'
 import { ResourceCreateButton } from '../../../assets/components/ResourceCreateButton'
 import { ResourceEditorDrawer } from '../../../assets/components/ResourceEditorDrawer'
 import { resolveAssetUrl } from '../../../assets/utils'
@@ -19,7 +19,7 @@ import { ProjectContentToolbar } from '../ProjectContentToolbar'
 import { useProjectAssetDetail } from '../useProjectAssetDetail'
 import './project-resources.css'
 
-const labels = { actor: '演员', character: '角色', scene: '场景', prop: '道具', costume: '服装' }
+const labels = { actor: '演员', character: '制作角色', scene: '场景', prop: '道具', costume: '服装' }
 export type ProjectResourceKind = keyof typeof labels
 type Kind = ProjectResourceKind
 const sources = {
@@ -29,7 +29,26 @@ type Source = keyof typeof sources
 type Cover = 'all' | 'present' | 'missing'
 type Filters = { source: Source[]; cover: Cover }
 type ListState = Filters & { query: string; offset: number }
-type Resource = { id: string; project_id: string; name: string; thumbnail?: string; description?: string; origin?: string; source_character_id?: string; created_at?: string }
+type RoleCover = {
+  actor_name?: string | null; look_count: number; url: string; look_name?: string | null
+  preferred: boolean; actual_actor_name?: string | null; different_actor: boolean
+}
+
+function RoleSummary({ cover }: { cover: RoleCover }) {
+  const t = useUiText()
+  const cast = cover.actor_name || t('未选角')
+  const source = cover.look_name
+    ? [cover.different_actor && t('人选不同'), cover.preferred && t('常用'), cover.look_name,
+      cover.actual_actor_name || t('实际演员未记录')].filter(Boolean).join(' · ')
+    : cover.url && t('演员主图')
+  return <div className="project-resource-description">
+    <div className="flex gap-1"><span className="truncate" title={cast}>{cast}</span>
+      <span className="shrink-0"> · {t('{{count}} 套造型', { count: cover.look_count })}</span></div>
+    {source && <div className="truncate" title={source}>{source}</div>}
+  </div>
+}
+
+type Resource = ActorCardInfo & { role_cover?: RoleCover; id: string; project_id: string; name: string; thumbnail?: string; description?: string; origin?: string; source_character_id?: string; created_at?: string }
 export type ProjectResourcePageResult = { items: Resource[]; total?: number; page: number; pageSize: number; query: string; filterCount: number; source: Source[]; cover: Cover }
 type CreateSeed = { name: string; description: string; visual_style?: '现实' | '动漫'; style?: string }
 const emptyFilters: Filters = { source: [], cover: 'all' }
@@ -257,7 +276,7 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
       </div>
       <Space size="small" wrap className="project-resource-create">
         <ResourceCreateButton kind={kind} projectId={projectId} onCreate={() => { setSeed(undefined); setCreateOpen(true) }} onCreated={onCreated}>
-          <Button ref={createTrigger} aria-label={role ? uiText("新建角色") : uiText("新建")} type="primary" icon={<PlusOutlined />}>{role ? uiText("新建角色") : uiText("新建")}</Button>
+          <Button ref={createTrigger} aria-label={role ? uiText("新建制作角色") : uiText("新建")} type="primary" icon={<PlusOutlined />}>{role ? uiText("新建制作角色") : uiText("新建")}</Button>
         </ResourceCreateButton>
         {!role && <Button type="link" onClick={goToLibrary}>{uiText("查看资产库")}</Button>}
       </Space>
@@ -277,7 +296,7 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
           {result?.items.length === 0 && !failed && !loading && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
             description={query || filterCount ? uiText("无匹配资源") : uiText("暂无项目{{label}}", { label })} />}
           {!detailView && !!result?.items.length && <div className="project-resource-grid" aria-busy={loading}>{result.items.map(asset => {
-            const thumbnail = resolveAssetUrl(asset.thumbnail)
+            const thumbnail = resolveAssetUrl(role ? asset.role_cover?.url : asset.thumbnail)
             return <DisplayImageCard key={asset.id} variant="project" imageFit={kind === 'scene' ? 'cover' : 'contain'}
               imageAlt={asset.name} imageUrl={thumbnail} lazyImage
               title={<button type="button" data-project-asset-id={asset.id} className="project-resource-name" title={asset.name} onClick={() => openResource(asset.id)}>
@@ -290,7 +309,7 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
                 } },
               ] }}><Button type="text" icon={<MoreOutlined />} aria-label={uiText("{{name}}更多操作", { name: asset.name })}
                 onClick={event => { deleteTrigger.current = event.currentTarget }} /></Dropdown>}
-              meta={<><ResourceCardMetadata asset={asset} /><div className="project-resource-description" title={asset.description || undefined}>{asset.description?.trim() || uiText("未填写简介")}</div></>} />
+              meta={<><ResourceCardMetadata asset={asset} />{role && asset.role_cover ? <RoleSummary cover={asset.role_cover} /> : <div className="project-resource-description" title={asset.description || undefined}>{kind === 'actor' ? <ActorCardSummary actor={asset} /> : asset.description?.trim() || uiText("未填写简介")}</div>}</>} />
           })}</div>}
         </WorkspaceScrollPanel>
       </div>

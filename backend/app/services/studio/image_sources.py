@@ -3,11 +3,13 @@ from hashlib import sha256
 import json
 
 from fastapi import HTTPException
+from app.services.studio.person_receipts import claim_person_request
 from sqlalchemy import select
 
 from app.models.studio import FileItem, FileUsage
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.file_scope import project_private_file_ids
+from app.services.studio.entity_images import checked_asset_file_id, require_image_writable
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type, LINK_MODEL_BY_ENTITY
 from app.services.studio.entity_crud import flush_resource, get_entity
 from app.services.studio.files import require_available_file
@@ -29,7 +31,7 @@ async def copy_images(db, *, source_rows, target_spec, target_id, project_id=Non
         file = await copy_image_file(db, file_id=image.file_id, project_id=project_id)
         db.add(target_spec.image_model(**{target_spec.id_field: target_id, "file_id": file.id,
             "view_angle": image.view_angle, "is_primary": image.is_primary or (not any(row.is_primary for row in source_rows) and index == 0),
-            "is_view_default": image.is_view_default or (not any(row.is_view_default and row.view_angle == image.view_angle for row in source_rows) and not any(row.view_angle == image.view_angle for row in source_rows[:index]))}))
+            "is_view_default": image.view_angle != "UNKNOWN" and (image.is_view_default or (not any(row.is_view_default and row.view_angle == image.view_angle for row in source_rows) and not any(row.view_angle == image.view_angle for row in source_rows[:index])))}))
     await db.flush()
 
 
@@ -53,16 +55,32 @@ async def create_image_source(db, *, entity_type, request):
         for image in request.images:
             await require_available_file(db, file_id=image.file_id, expected_type="image")
         raise HTTPException(403, "仅租户管理员可创建库资源")
-    fingerprint = sha256(json.dumps(request.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+    if entity_type == "character" and not request.project_id:
+        raise HTTPException(422, "角色上传需要项目")
+    require_image_writable(entity_type)
+    payload = request.model_dump(mode="json")
+    # 保持已有创建请求的指纹不变。
+    for field in ("primary_file_id", "supplementary_info"):
+        if payload[field] is None:
+            del payload[field]
+    if entity_type != "actor" or request.source_id:
+        if request.primary_file_id or request.supplementary_info is not None or any(
+                image.view_angle == "UNKNOWN" for image in request.images):
+            raise HTTPException(422, "仅演员上传支持档案照设置")
+    elif request.primary_file_id and sum(image.file_id == request.primary_file_id for image in request.images) != 1:
+        raise HTTPException(422, "请选择一张已上传的档案照作为主图")
+    fingerprint = sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    if entity_type == "actor":
+        _, replay = await claim_person_request(db, f"actor:{request.id}", "image-source", payload)
+        if replay:
+            return await get_entity(db, entity_type=entity_type, entity_id=request.id)
     previous = await read_retry(db, spec, entity_type, request.id, fingerprint)
     if previous is not None:
         return previous
     if request.source_id:
         if not request.project_id:
             raise HTTPException(422, "从资产库导入需要项目")
-        source_kind = "actor" if entity_type == "character" else entity_type
-        source_spec = entity_spec(source_kind)
-        source = await db.scalar(select(source_spec.model).where(source_spec.model.id == request.source_id).with_for_update())
+        source = await db.scalar(select(spec.model).where(spec.model.id == request.source_id).with_for_update())
         previous = await read_retry(db, spec, entity_type, request.id, fingerprint)
         if previous is not None:
             return previous
@@ -70,16 +88,17 @@ async def create_image_source(db, *, entity_type, request):
             raise HTTPException(404, "请选择资产库中的对应资源")
         await require_asset_scope(db, source.project_id, "read")
     elif request.project_id:
-        if entity_type not in {"character", "scene", "prop"}:
-            raise HTTPException(422, "项目上传仅支持角色、场景和道具")
-    elif entity_type == "character":
-        raise HTTPException(422, "角色上传需要项目")
-    rows = await source_images(db, source_spec, source.id) if request.source_id else []
+        if entity_type not in {"actor", "scene", "prop"}:
+            raise HTTPException(422, "项目上传仅支持演员、场景和道具")
+    rows = await source_images(db, spec, source.id) if request.source_id else []
     if request.source_id and not rows:
         raise HTTPException(422, "来源没有有效图片")
     if not request.source_id:
         for image in request.images:
             try:
+                if entity_type == "actor":
+                    await checked_asset_file_id(db, entity_type, request.project_id, image.file_id)
+                    continue
                 await require_available_file(db, file_id=image.file_id, expected_type="image")
                 if not request.project_id and await project_private_file_ids(db, [image.file_id]):
                     raise HTTPException(403, "项目图片需要通过独立入库复制")
@@ -96,8 +115,10 @@ async def create_image_source(db, *, entity_type, request):
     if previous is not None:
         return previous
     target = spec.model(id=request.id, name=request.name, project_id=request.project_id,
-        origin="library" if request.source_id else "upload", source_kind=source_kind if request.source_id else None,
+        origin="library" if request.source_id else "upload", source_kind=entity_type if request.source_id else None,
         source_id=request.source_id, source_request_hash=fingerprint)
+    if request.supplementary_info is not None:
+        target.supplementary_info = request.supplementary_info.strip()
     db.add(target)
     await flush_resource(db)
     if request.source_id:
@@ -107,8 +128,8 @@ async def create_image_source(db, *, entity_type, request):
         seen = set()
         for index, image in enumerate(request.images):
             db.add(spec.image_model(**{spec.id_field: target.id, "file_id": image.file_id,
-                "view_angle": image.view_angle, "is_primary": index == 0,
-                "is_view_default": image.view_angle not in seen}))
+                "view_angle": image.view_angle, "is_primary": image.file_id == request.primary_file_id if request.primary_file_id else index == 0,
+                "is_view_default": image.view_angle != "UNKNOWN" and image.view_angle not in seen}))
             seen.add(image.view_angle)
         await db.flush()
     if request.project_id and entity_type in LINK_MODEL_BY_ENTITY:

@@ -50,6 +50,7 @@ project_id = os.environ.get('CANVAS_BROWSER_PROJECT_ID', 'canvas-project')
 provider_id = project_id + '-provider' if database_url else 'canvas-runtime-provider'
 model_id = project_id + '-text' if database_url else 'canvas-runtime-text'
 sessions = async_sessionmaker(engine, expire_on_commit=False)
+cutover = os.getenv('PORTRAIT_CUTOVER')
 portrait_fixture = os.getenv('PORTRAIT_BROWSER_FIXTURE') == '1'
 storyboard_video_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE')
 storyboard_design_stacks = os.environ.get('CANVAS_BROWSER_STORYBOARD_DESIGN_STACKS') == '1'
@@ -72,7 +73,9 @@ if os.getenv('CANVAS_TEST_SCALE'):
             seen_queries.add(query)
 
 if storyboard_video_fixture or portrait_fixture:
-    control.update(media_calls=[], media_fail_next=False, media_hold=False)
+    control.update(media_calls=[], media_fail_next=False, media_hold=bool(cutover))
+    if cutover == 'resume':
+        control.update(pause_worker=True, restart_worker=True)
 object_candidate_fixture = os.environ.get('CANVAS_BROWSER_OBJECT_CANDIDATE') == '1'
 if object_candidate_fixture:
     control['object_extraction_calls'] = 0
@@ -1475,6 +1478,26 @@ async def lifespan(_app):
                 from io import BytesIO
                 from PIL import Image
 
+                if cutover:
+                    assert request.url.host == 'fixture.test'
+                    if request.method == 'POST':
+                        remote = 'remote-' + str(len(control['media_calls']))
+                        control['media_calls'].append({'submit': remote})
+                        if control.pop('media_fail_next', False):
+                            return httpx.Response(200, json={'code': 0, 'data': {}})
+                        return httpx.Response(200, json={'code': 0, 'data': {'id': remote}})
+                    if request.url.path.endswith('.png'):
+                        from hashlib import sha256
+                        image = BytesIO()
+                        Image.new('RGB', (80 + int(request.url.path.split('-')[1][:-4]), 96), 'teal').save(image, 'PNG')
+                        control['media_calls'].append({'download': request.url.path, 'digest': sha256(image.getvalue()).hexdigest()})
+                        return httpx.Response(200, content=image.getvalue(), headers={'content-type': 'image/png'})
+                    remote = request.url.params['task_ids']
+                    control['media_calls'].append({'poll': remote})
+                    job = {'id': remote, 'status': 'processing'}
+                    if not control['media_hold']:
+                        job.update(status='succeeded', outputs=[{'type': 'image', 'url': f'https://fixture.test/{remote}.png'}])
+                    return httpx.Response(200, json={'data': [job]})
                 assert request.method == 'POST' and request.url.host == 'fixture.test'
                 payload = json.loads(request.content)
                 control['media_calls'].append({'path': request.url.path, 'body': payload})
@@ -1596,6 +1619,12 @@ async def prepare():
         db.add(Provider(tenant_id='default', id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
                         base_url=assistant or 'https://fixture.test/v1'))
         await db.flush()
+        if os.getenv("CANVAS_TEST_LEGACY_ACTOR"):
+            from app.models.studio_assets import Actor
+            db.add(Actor(tenant_id="default", id="legacy-converted", origin="project",
+                         source_kind="character", source_id="legacy-role", name="转化旧档"))
+            db.add(Actor(tenant_id="default", id="legacy-upload", origin="upload",
+                         name="上传旧档", supplementary_info="旧档蓝痣", age_appearance="四十七岁"))
         if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS"):
             from tests.legacy_chapters import legacy_chapters
             db.add_all(legacy_chapters(project_id))
@@ -1643,7 +1672,12 @@ async def prepare():
             image_model = None
             if portrait_fixture or os.environ.get('CANVAS_BROWSER_SCENE_STORYBOARD') == '1':
                 image_model = 'story-image-model'
-                db.add(Model(id=image_model, name='gpt-image-1', provider_id=provider_id, category='image'))
+                if cutover:
+                    db.add(Provider(tenant_id='default', id='local-image', provider_key='kling', name='Local',
+                                    api_key='fixture', base_url='https://fixture.test/v1'))
+                    await db.flush()
+                db.add(Model(id=image_model, name='kling-v3' if cutover else 'gpt-image-1',
+                             provider_id='local-image' if cutover else provider_id, category='image'))
                 await db.flush()
             if os.environ.get('CANVAS_BROWSER_STORYBOARD_SCOPE') == '1':
                 db.add(Provider(tenant_id="default", id='scope-browser-vidu', provider_key='vidu', name='Scope video', api_key='fixture', base_url='https://fixture.test/v1'))
@@ -1720,7 +1754,8 @@ if __name__ == '__main__':
                 content_type='video/mp4' if path.suffix == '.mp4' else 'image/png')
 
         storage.get_file_info = get_file_info
-    asyncio.run(prepare())
+    if cutover != 'resume':
+        asyncio.run(prepare())
     app.router.lifespan_context = lifespan
     app.dependency_overrides[get_db] = database
     if os.getenv('CHAPTER_IDENTITY_TEST'):

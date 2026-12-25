@@ -133,7 +133,7 @@ try {
   assert.equal((await send(actor + 'image-source', payload)).id, copy.id)
   assert.equal((await send(role)).default_actor_id, next)
   assert.deepEqual(writes.slice(2), writes.slice(0, 2))
-  await send(actor + library.id, { name: '更名后' }, 'PATCH')
+  await send(actor + library.id, { name: '更名后', expected_settings: { name: library.name } }, 'PATCH')
   assert.equal((await send(actor + copy.id)).name, copy.name)
   assert.deepEqual(await members(), saved)
   assert.equal((await actors()).length, 4)

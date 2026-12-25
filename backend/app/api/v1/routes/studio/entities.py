@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from uuid import UUID
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, status
@@ -14,6 +15,7 @@ from app.schemas.studio.entity_existence import (
     EntityNameExistenceCheckRequest,
     EntityNameExistenceCheckResponse,
 )
+from app.schemas.studio.cast_images import ActorPhotoRemoval
 from app.schemas.studio.cast import ActorCreate, ActorUpdate, CastRemoval, CharacterCreate, CharacterUpdate
 from app.schemas.studio.profile_images import ProfileImageChoice, ReviewedProfileImage
 from app.schemas.studio.assets import CharacterImageRead
@@ -21,24 +23,42 @@ from app.schemas.studio.image_sources import ImageSourceRequest
 from app.schemas.studio.assets import SceneCreate, SceneUpdate, PropCreate, PropUpdate, CostumeCreate, CostumeUpdate
 from app.schemas.task import TaskCreatedRead
 from app.services.one_shot_agents import AssetAnalysisRequest
+from app.services.studio.asset_access import require_asset_scope
+from app.services.studio.project_access import require_project
 from app.services.studio.entities import StudioEntitiesService
 from app.core.contracts.asset_prompts import AssetPromptReference
 
 router = APIRouter()
 
 
-@router.post("/character/{entity_id}/profile-images", operation_id="choose_character_profile_image")
+@router.get("/drafts/access", operation_id="check_person_draft_access")
+async def check_person_draft_access(
+    action: Literal["create", "update"], project_id: str | None = None,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[str | None]:
+    """核实人物草稿目标范围的读写资格，返回项目实例标识。已有档案仍需单独重读。"""
+    if project_id is None:
+        await require_asset_scope(db, None, action)
+        return success_response(None)
+    project = await require_project(db, project_id, "read")
+    await require_project(db, project_id, action)
+    return success_response(project.draft_instance_id)
+
+
+@router.post("/character/{entity_id}/profile-images", operation_id="choose_character_profile_image",
+             responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写"}})
 async def add_profile_image(
     entity_id: str, body: ProfileImageChoice, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[CharacterImageRead]:
-    """将明确选定的图片补入档案，已有主图和视角默认图保持不变。"""
+    """旧补选入口已停写。请维护演员档案照、保存长期参考或管理定妆照。"""
     from app.services.studio.profile_images import choose_profile_image
-    return success_response(await choose_profile_image(db, entity_id, body))
+    return success_response(await choose_profile_image(db, entity_id))
 
 
 class DefaultActorRequest(BaseModel):
     """明确传 null 解除选角，省略字段不生效。"""
 
+    request_id: UUID | None = Field(None, description="同一次提交重试时沿用，改动内容请重新分配")
     actor_id: str | None = Field(..., min_length=1, max_length=64)
     expected_actor_id: str | None = Field(..., min_length=1, max_length=64, description="编辑前的选角，null 表示未选角")
 
@@ -47,7 +67,7 @@ class DefaultActorRequest(BaseModel):
 async def set_character_default_actor(
     entity_id: str, body: DefaultActorRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
-    """指定或解除本项目演员，不修改角色设定、照片或来源。"""
+    """指定或解除本项目演员，不修改角色设定、照片或来源。携带 request_id 重试只确认原操作，当前人选以角色详情为准。"""
     from app.services.studio.entity_crud import set_default_actor
     await set_default_actor(db, entity_id, **body.model_dump(exclude_unset=True))
     return empty_response()
@@ -69,6 +89,7 @@ async def create_asset_analysis_task(
 
 
 @router.post("/{entity_type}/image-source", response_model=ApiResponse[dict[str, Any]], status_code=201,
+             responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写或请求与已有记录冲突"}},
              summary="从上传图片或资产库创建独立图片来源对象")
 async def create_image_source_entity(
     entity_type: str, body: ImageSourceRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
@@ -94,6 +115,7 @@ class AdoptReferenceMainRequest(BaseModel):
 
 
 @router.post("/{entity_type}/{entity_id}/adopt-reference-main", response_model=ApiResponse[dict[str, Any]],
+             responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写或请求与已有记录冲突"}},
              summary="采用参考图的独立副本作为对象主图")
 async def adopt_entity_reference_main(
     entity_type: str, entity_id: str, body: AdoptReferenceMainRequest,
@@ -175,7 +197,8 @@ async def list_entities(
     return paginated_response(payload, page=page, page_size=page_size, total=total)
 
 
-@router.post("/{entity_type}", response_model=ApiResponse[dict[str, Any]], status_code=status.HTTP_201_CREATED, summary="统一创建实体")
+@router.post("/{entity_type}", response_model=ApiResponse[dict[str, Any]], status_code=status.HTTP_201_CREATED,
+             responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写或请求与已有记录冲突"}}, summary="统一创建实体")
 async def create_entity(
     entity_type: str,
     body: ActorCreate | CharacterCreate | SceneCreate | PropCreate | CostumeCreate,
@@ -257,6 +280,8 @@ async def list_entity_images(
     response_model=ApiResponse[dict[str, Any]],
     status_code=status.HTTP_201_CREATED,
     summary="统一创建实体图片",
+    description="追加演员档案照仅补空缺主图和视角默认图，传入选择标记不覆盖已有选择。演员可传 request_id（UUID），原样重试只读原成员。",
+    responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写、提交内容已改变或原成员已移除"}},
 )
 async def create_entity_image(
     entity_type: str,
@@ -272,8 +297,13 @@ async def create_entity_image(
 @router.patch(
     "/{entity_type}/{entity_id}/images/{image_id}",
     response_model=ApiResponse[dict[str, Any]],
-    responses={409: {"model": ApiResponse[None], "description": "来源仍被长期参考使用，请先更换或解除参考"}},
+    responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写或来源仍被长期参考使用，请先更换或解除参考"}},
     summary="统一更新实体图片",
+    description=("演员档案照设置 is_primary 或 is_view_default 须单独提交，附 expected_choice 对象，"
+                 "含目标原 file_id、view_angle 和对应原选择 primary 或 view_default 的成员 ID，缺选择用 null。"
+                 "仅演员档案照可单独校正 view_angle 为 FRONT、LEFT、TOP 或 BACK。"
+                 "同时提交 expected 对象，含原 file_id、原 view_angle、原视角默认成员 ID source_default "
+                 "和目标视角默认成员 ID target_default，缺默认用 null。原件或选择变化返回 409。"),
 )
 async def update_entity_image(
     entity_type: str,
@@ -292,18 +322,28 @@ async def update_entity_image(
     return success_response(payload)
 
 
+@router.get("/actor/{entity_id}/images/{image_id}/removal", operation_id="inspect_actor_photo_removal")
+async def inspect_actor_photo_removal(
+    entity_id: str, image_id: int, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[ActorPhotoRemoval]:
+    """预览移除档案照的范围，提交时须携带本次核对结果。"""
+    from app.services.studio.actor_photo_removal import inspect_photo
+    return success_response(await inspect_photo(db, entity_id, image_id))
+
+
 @router.delete(
     "/{entity_type}/{entity_id}/images/{image_id}",
     response_model=ApiResponse[None],
-    responses={409: {"model": ApiResponse[None], "description": "来源仍被长期参考使用，请先更换或解除参考"}},
+    responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写、存在依赖或档案照移除范围未经核对"}},
     summary="统一删除实体图片",
 )
 async def delete_entity_image(
     entity_type: str,
     entity_id: str,
     image_id: int,
+    review: str | None = Query(None, description="演员档案照必填移除核对值"),
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     service = StudioEntitiesService(db)
-    await service.delete_entity_image(entity_type=entity_type, entity_id=entity_id, image_id=image_id)
+    await service.delete_entity_image(entity_type=entity_type, entity_id=entity_id, image_id=image_id, review=review)
     return empty_response()

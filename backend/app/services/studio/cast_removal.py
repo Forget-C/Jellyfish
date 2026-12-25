@@ -13,6 +13,7 @@ from app.core.contracts.task import TERMINAL_TASK_STATUSES
 from app.services.studio.resource_references import require_no_saved_references
 from app.services.studio.task_retirement import asset_task_condition
 from app.schemas.studio.cast import CastRemoval, RemovalLook
+from app.services.studio.actor_photo_removal import active_photo_files
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.entity_specs import entity_spec
 
@@ -30,6 +31,7 @@ async def inspect_removal(db, kind, entity_id):
 async def removal_scope(db, kind, obj):
     """持有对象锁时验证当前使用，确认依据覆盖档案、选角和图片成员。"""
     roles = []
+    performer_images = []
     if kind == "actor":
         rows = await db.execute(select(Character.name, Character.project_id).where(
             Character.default_actor_id == obj.id).order_by(Character.id).with_for_update())
@@ -37,6 +39,14 @@ async def removal_scope(db, kind, obj):
             if project_id != obj.project_id:
                 raise HTTPException(409, "无法确认选角归属")
             roles.append(name)
+        # 实际演员是独立快照，新增记录须重新核对，但不阻止删除演员。
+        if obj.project_id:
+            performer_images = (await db.execute(select(CharacterLookImage.id, Character.name, CharacterLook.name)
+                .join(CharacterLook, CharacterLookImage.look_id == CharacterLook.id)
+                .join(Character, CharacterLook.character_id == Character.id)
+                .where(Character.project_id == obj.project_id,
+                       CharacterLookImage.actual_actor["id"].as_string() == obj.id)
+                .order_by(CharacterLookImage.id).with_for_update())).all()
     looks = await _owned_looks(db, obj) if kind == "character" else []
     actor_id = getattr(obj, "default_actor_id", None)
     actor = None
@@ -51,10 +61,19 @@ async def removal_scope(db, kind, obj):
     images = [tuple(row) for row in members]
     scope = [kind, obj.id, obj.project_id, obj.name, obj.created_at, obj.updated_at,
              obj.references, actor_id, actor.name if actor else None, images]
+    blockers = await _blockers(db, kind, obj)
+    files = [file_id for _, file_id, _ in images if file_id]
+    count = len(files)
+    if kind == "character":
+        files.extend(ref["file_id"] for ref in obj.references or [])
+    if await active_photo_files(db, files):
+        blockers.append("原件仍被在途任务使用，请等待任务结束")
+    scope.extend([roles, [tuple(row) for row in performer_images], [look.model_dump() for look in looks], blockers])
     review = sha256(json.dumps(scope, default=str, sort_keys=True).encode()).hexdigest()
-    return CastRemoval(roles=roles, looks=looks, image_count=len(images), name=obj.name,
+    return CastRemoval(performer_credits=[f"{role} · {look}" for _, role, look in performer_images],
+                       references=obj.references or [], roles=roles, looks=looks, image_count=count, name=obj.name,
                        default_actor=actor.name if actor else None, review=review,
-                       blockers=await _blockers(db, kind, obj))
+                       blockers=blockers)
 
 
 async def _blockers(db, kind, obj):

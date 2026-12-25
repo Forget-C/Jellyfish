@@ -14,6 +14,7 @@ from app.services.generation_canvas.files import canvas_locations
 from app.services.studio.entity_specs import ASSET_IMAGE_KINDS, entity_spec
 from app.services.studio.file_access import file_condition
 from app.services.studio.file_locations import file_measurements, fixed_locations, usage_status, verified_registrations
+from app.services.studio.file_scope import project_private_file_query
 from app.services.studio.file_receipts import known_upload_ids
 from app.services.studio.files import build_file_service
 from app.services.studio.project_access import readable_projects
@@ -30,6 +31,7 @@ class FileRanges:
     minimum: int | None
     maximum: int | None
     shortcut: str | None = None
+    shared_only: bool = False
 
 
 async def _candidates(db, query, ranges):
@@ -38,6 +40,9 @@ async def _candidates(db, query, ranges):
         FileItem.delete_requested_at.is_(None), FileItem.deleted_at.is_(None),
         FileItem.is_project_cover.is_(False), await file_condition(db),
     )
+    if ranges.shared_only:
+        private = project_private_file_query()
+        stmt = stmt.where(~FileItem.id.in_(select(private.c.file_id).where(private.c.file_id.is_not(None))))
     if query.project_id is not None:
         stmt = stmt.where(FileItem.id.in_(select(FileUsage.file_id).where(FileUsage.project_id == query.project_id)))
     if query.position_ids is not None:
@@ -132,7 +137,7 @@ async def list_file_usage(db, status, query, ranges):
     if status in {"unused", "history"} and not db.access.principal.membership.is_tenant_admin:
         return [], 0
     timed = ranges.start or ranges.end or ranges.shortcut == "unselected"
-    if status or timed or ranges.minimum is not None or ranges.maximum is not None:
+    if ranges.shared_only or status or timed or ranges.minimum is not None or ranges.maximum is not None:
         matches = await _candidates(db, query, ranges)
         if status or timed:
             states, measurements = await _directory_metadata(db, matches)

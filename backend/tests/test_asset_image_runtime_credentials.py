@@ -1,6 +1,7 @@
 """资产图片通过业务 API 受理，Worker 使用当前凭据和原执行依据。"""
 
 import asyncio
+import base64
 import json
 
 import httpx
@@ -11,6 +12,7 @@ from app.api.v1.routes.studio.generation_tasks import router
 from app.models.llm import Model, Provider
 from app.models.task import Task
 from app.task_worker import TaskWorker
+from tests.test_generation_canvas_check_reference_media import solid_png
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
 
@@ -24,12 +26,13 @@ from tests.directing.test_store import database
     ("deleted", "模型"),
 ])
 async def test_queued_asset_image_validates_runtime_config(tmp_path, monkeypatch, change, error):
+    originals = [solid_png((255, 0, 0)), solid_png((0, 0, 255))]
     calls = []
     uploads = {}
 
     def provider(request):
         calls.append((request.url, request.headers["Authorization"], json.loads(request.content)))
-        return httpx.Response(200, json={"data": [{"b64_json": "aW1hZ2U="}, {"b64_json": "c2Vjb25k"}]})
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(png).decode()} for png in originals]})
 
     async def head(**kwargs):
         raise ClientError({"Error": {"Code": "NoSuchKey"}}, "HeadObject")
@@ -40,8 +43,8 @@ async def test_queued_asset_image_validates_runtime_config(tmp_path, monkeypatch
         assert len(result["outputs"]) == len(uploads)
         uploads[kwargs["key"]] = kwargs["data"].read()
 
-    async def download(*, key):
-        return uploads[key]
+    async def download(*, key, max_bytes=None):
+        return uploads[key][:max_bytes]
 
     monkeypatch.setattr("app.core.storage.get_file_info", head)
     monkeypatch.setattr("app.core.storage.upload_file", upload)
@@ -115,7 +118,7 @@ async def test_queued_asset_image_validates_runtime_config(tmp_path, monkeypatch
         assert archived == [{"ordinal": ordinal, "file_id": item["file_id"], "media_type": "image"}
                             for ordinal, item in enumerate(output_files)]
         assert len(archived) == 2
-        for item, expected in zip(archived, (b"image", b"second"), strict=True):
+        for item, expected in zip(archived, originals, strict=True):
             asset = await client.get(f"/api/v1/studio/files/{item['file_id']}/download")
             assert asset.status_code == 200, asset.text
             assert asset.content == expected

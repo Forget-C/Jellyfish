@@ -6,6 +6,7 @@ import { useBeforeUnload, useBlocker, type Blocker } from 'react-router-dom'
 type Props = {
   navigationManaged?: boolean
   closeRequested?: boolean
+  onDiscard?: () => void
   onContinue?: () => void
   onClose?: () => void | Promise<void>
   dirty: boolean
@@ -13,19 +14,21 @@ type Props = {
   detecting: boolean
   canCancelDetection: boolean
   cancellingDetection: boolean
+  savedActions?: string[]
+  saveAction?: string
   partialSave: boolean
   save: () => Promise<boolean>
   cancelDetection: () => Promise<boolean>
 }
 
 /** 独立资产详情注册路由保护，内嵌档案继续由工作台统一管理。 */
-function AssetLeaveDialog({ closeRequested = false, onContinue, onClose, dirty, busy, detecting, canCancelDetection, cancellingDetection, partialSave, save, cancelDetection, blocker }: Props & { blocker?: Blocker }) {
+function AssetLeaveDialog({ closeRequested = false, onContinue, onDiscard, onClose, dirty, busy, detecting, canCancelDetection, cancellingDetection, partialSave, savedActions, saveAction, save, cancelDetection, blocker }: Props & { blocker?: Blocker }) {
   const uiText = useUiText()
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const lock = useRef(false)
   const continueButton = useRef<HTMLButtonElement>(null)
-  const saveLabel = partialSave && !dirty ? uiText("重试视角准备并离开") : uiText("保存并离开")
+  const saveLabel = saveAction ?? (partialSave && !dirty ? uiText("重试视角准备并离开") : uiText("保存并离开"))
   const stay = () => {
     if (lock.current || busy) return
     setError('')
@@ -39,6 +42,7 @@ function AssetLeaveDialog({ closeRequested = false, onContinue, onClose, dirty, 
     setError('')
     try {
       if (saveFirst && !await save()) { setError(uiText("保存未完整完成，请处理页面提示后重试。")); return }
+      if (!saveFirst && dirty) onDiscard?.()
       if (blocker?.state === 'blocked') blocker.proceed()
       else await onClose?.()
     } catch { setError(uiText("保存失败，编辑内容已保留。")) }
@@ -63,6 +67,7 @@ function AssetLeaveDialog({ closeRequested = false, onContinue, onClose, dirty, 
       </>}
     </Space>}>
     <p>{busy ? uiText("请等待当前保存或提交完成，再决定是否离开。") : detecting ? uiText("检测结束或取消确认后，再处理未保存的修改。取消请求已受理不代表检测已经结束。") : dirty ? uiText("当前有未保存的修改，请选择保存、放弃或继续编辑。") : uiText("当前没有未保存的表单修改。")}</p>
+    {!!savedActions?.length && <Alert type="info" message={uiText("{{actions}}已生效，放弃未保存的修改不会撤销这些操作。", { actions: savedActions.join("、") })} />}
     {partialSave && <Alert type="warning" message={uiText("档案已保存，图片视角准备未完成。离开不会撤销已保存的档案。")} />}
     {error && <Alert type="error" message={error} />}
   </Modal>

@@ -1,5 +1,6 @@
 """通过 HTTP 验证图片来源对象的权限与复制隔离。"""
 import pytest
+from tests.test_project_cover_api import PNG
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -12,18 +13,22 @@ from app.dependencies import get_db
 from app.main import app
 
 
-@pytest_asyncio.fixture
-async def client(monkeypatch):
+@pytest.fixture
+def image_storage(monkeypatch):
     files = {}
     async def upload(*, key, data, **_):
         files[key] = data if isinstance(data, bytes) else data.read()
-    async def download(*, key):
-        return files[key]
+    async def download(*, key, max_bytes=None):
+        return files[key][:max_bytes]
     async def info(*, key):
         return storage.StoredFileInfo(key=key, url=f"http://test/{key}", size=len(files[key]))
     monkeypatch.setattr(storage, "upload_file", upload)
     monkeypatch.setattr(storage, "download_file", download)
     monkeypatch.setattr(storage, "get_file_info", info)
+
+
+@pytest_asyncio.fixture
+async def client_db(monkeypatch, image_storage):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -46,7 +51,7 @@ async def client(monkeypatch):
     app.dependency_overrides[get_db] = database
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
-            yield http
+            yield http, sessions
     finally:
         if previous is None:
             app.dependency_overrides.pop(get_db, None)
@@ -55,10 +60,15 @@ async def client(monkeypatch):
         await engine.dispose()
 
 
+@pytest.fixture
+def client(client_db):
+    return client_db[0]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["actor", "scene", "prop", "costume"])
 async def test_upload_locked_details_and_default_order(client, kind):
-    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", b"image", "image/png")})
+    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", PNG, "image/png")})
     file_id = uploaded.json()["data"]["id"]
     body = {"id": "upload", "name": "上传对象", "images": [{"file_id": file_id, "view_angle": angle} for angle in ["LEFT", "FRONT", "LEFT"]]}
     response = await client.post(f"/api/v1/studio/entities/{kind}/image-source", json=body)
@@ -81,17 +91,19 @@ async def test_upload_locked_details_and_default_order(client, kind):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["actor", "scene", "prop", "costume"])
 async def test_uploaded_details_open_once_and_participate_in_generation(client, kind):
-    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", b"image", "image/png")})
+    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", PNG, "image/png")})
     file_id = uploaded.json()["data"]["id"]
     path = f"/api/v1/studio/entities/{kind}"
     created = await client.post(path + "/image-source", json={"id": "editable-upload", "name": "图片对象", "images": [{"file_id": file_id, "view_angle": "FRONT"}]})
     assert created.status_code == 201, created.text
     identity = path + "/editable-upload"
     assert (await client.patch(identity, json={"supplementary_info": "未确认"})).status_code == 403
-    rejected = await client.patch(identity, json={"details_editable": True, "references": [{"file_id": "missing", "role": "design"}]})
+    rejected = await client.patch(identity, json={**({"expected_references": []} if kind == "actor" else {}), "details_editable": True, "references": [{"file_id": "missing", "role": "design"}]})
     assert rejected.status_code in {400, 404, 422}
     assert (await client.get(identity)).json()["data"]["details_editable"] is False
     fields = {"details_editable": True, "name": "开放对象", "supplementary_info": "保持窗边自然光", "style": "国漫", "visual_style": "动漫"}
+    if kind == "actor":
+        fields["expected_settings"] = {key: created.json()["data"][key] for key in fields if key != "details_editable"}
     opened = await client.patch(identity, json=fields)
     assert opened.status_code == 200, opened.text
     saved = (await client.get(identity)).json()["data"]
@@ -104,20 +116,23 @@ async def test_uploaded_details_open_once_and_participate_in_generation(client, 
     rendered = await client.post(f"/api/v1/studio/generation-prompts/assets/{kind}/editable-upload/slots/{images[0]['id']}/render", json={"references": [{"file_id": file_id, "role": "design"}]})
     assert rendered.status_code == 200, rendered.text
     assert fields["supplementary_info"] in rendered.json()["data"]["execution_prompt"]
-    assert (await client.patch(identity, json={"supplementary_info": "后续修改"})).status_code == 200
+    later = {"supplementary_info": "后续修改"}
+    if kind == "actor":
+        later["expected_settings"] = {"supplementary_info": saved["supplementary_info"]}
+    assert (await client.patch(identity, json=later)).status_code == 200
     assert (await client.patch(identity, json={"details_editable": False})).status_code == 422
 
 
 @pytest.mark.asyncio
 async def test_opening_uploaded_details_retains_unspecified_style(client):
-    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", b"image", "image/png")})
+    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", PNG, "image/png")})
     file_id = uploaded.json()["data"]["id"]
     path = "/api/v1/studio/entities/actor"
     created = await client.post(path + "/image-source", json={
         "id": "uploaded", "name": "图片演员", "images": [{"file_id": file_id, "view_angle": "FRONT"}],
     })
     assert created.status_code == 201, created.text
-    opened = await client.patch(path + "/uploaded", json={"details_editable": True, "age_appearance": "30岁"})
+    opened = await client.patch(path + "/uploaded", json={"details_editable": True, "age_appearance": "30岁", "expected_settings": {"age_appearance": None}})
     assert opened.status_code == 200, opened.text
 
     saved = (await client.get(path + "/uploaded")).json()["data"]
@@ -146,25 +161,50 @@ async def test_manually_created_asset_keeps_required_style(client, field):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["actor", "character", "scene", "prop", "costume"])
-async def test_import_and_publish_copy_only_images(client, kind, monkeypatch):
+async def test_import_and_publish_copy_only_images(client_db, kind, monkeypatch):
+    client, sessions = client_db
     source_kind = "actor" if kind == "character" else kind
     assert (await client.post("/api/v1/studio/projects", json={"id": "p", "name": "项目", "style": "真人都市"})).status_code == 201
-    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", b"source pixels", "image/png")})
+    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", PNG, "image/png")})
     file_id = uploaded.json()["data"]["id"]
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}", json={"id": "source", "name": "来源", "supplementary_info": "不复制的设定"})).status_code == 201
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}/source/images", json={"file_id": file_id, "view_angle": "LEFT"})).status_code == 201
     body = {"id": "target", "name": "项目副本", "source_id": "source", "project_id": "p"}
     response = await client.post(f"/api/v1/studio/entities/{kind}/image-source", json=body)
-    assert response.status_code == 201, response.text
-    assert response.json()["data"]["origin"] == "library"
-    assert response.json()["data"]["created_at"]
-    listed = (await client.get(f"/api/v1/studio/entities/{kind}", params={"project_id": "p"})).json()["data"]["items"]
-    assert next(item for item in listed if item["id"] == "target")["created_at"] == response.json()["data"]["created_at"]
-    assert response.json()["data"]["description"] == ""
-    assert (await client.post(f"/api/v1/studio/entities/{kind}/image-source", json=body)).json()["data"]["id"] == "target"
-    images = (await client.get(f"/api/v1/studio/entities/{kind}/target/images")).json()["data"]["items"]
-    assert len(images) == 1 and images[0]["file_id"] != file_id
+    if kind == "character":
+        assert response.status_code == 409
+        assert (await client.get("/api/v1/studio/entities/character/target")).status_code == 404
+        # 仅供 SQLite 回归覆盖历史角色入库，停写后不再经导入创建角色。
+        from hashlib import sha256
+        from app.models.studio import Character, CharacterImage, FileItem
+        async with sessions() as db:
+            (await db.get(FileItem, file_id)).content_hash = sha256(PNG).hexdigest()
+            db.add(Character(id="target", project_id="p", name="历史角色", origin="library"))
+            await db.flush()
+            db.add(CharacterImage(character_id="target", file_id=file_id, view_angle="LEFT",
+                                  is_primary=True, is_view_default=True))
+            await db.commit()
+        images = (await client.get("/api/v1/studio/entities/character/target/images")).json()["data"]["items"]
+    else:
+        assert response.status_code == 201, response.text
+        assert response.json()["data"]["origin"] == "library"
+        assert response.json()["data"]["created_at"]
+        listed = (await client.get(f"/api/v1/studio/entities/{kind}", params={"project_id": "p"})).json()["data"]["items"]
+        assert next(item for item in listed if item["id"] == "target")["created_at"] == response.json()["data"]["created_at"]
+        assert response.json()["data"]["description"] == ""
+        assert (await client.post(f"/api/v1/studio/entities/{kind}/image-source", json=body)).json()["data"]["id"] == "target"
+        images = (await client.get(f"/api/v1/studio/entities/{kind}/target/images")).json()["data"]["items"]
+        assert len(images) == 1 and images[0]["file_id"] != file_id
     assert images[0]["view_angle"] == "LEFT" and images[0]["is_view_default"] and images[0]["is_primary"]
+    if kind in {"actor", "character"}:
+        target = f"/api/v1/studio/entities/{kind}/target"
+        old_name = (await client.get(target)).json()["data"]["name"]
+        rename = {"name": "新项目名", "expected_settings": {"name": old_name}}
+        assert (await client.patch(target, json={"name": "缺少原值"})).status_code == 422
+        assert (await client.patch(target, json=rename)).status_code == 200
+        assert (await client.patch(target, json=rename)).status_code == 409
+        assert (await client.patch(target, json={"style": "国漫", "expected_settings": {"style": None}})).status_code == 403
+        assert (await client.get(target)).json()["data"]["name"] == "新项目名"
     publish = f"/api/v1/studio/entities/{kind}/target/publish-to-library"
     reviewed = {}
     if kind == "character":
@@ -175,7 +215,7 @@ async def test_import_and_publish_copy_only_images(client, kind, monkeypatch):
             {k: image[k] for k in ("id", "file_id", "view_angle", "is_primary", "is_view_default")}
             for image in images
         ]}
-        for damaged in (b"short", b"broken pixels"):
+        for damaged in (b"short", bytes(len(PNG))):
             async def corrupt(*, key):
                 return damaged
             with monkeypatch.context() as patch:
@@ -193,7 +233,7 @@ async def test_import_and_publish_copy_only_images(client, kind, monkeypatch):
     assert replay.status_code == 201 and replay.json()["data"]["id"] == library["id"]
     library_images = (await client.get(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images")).json()["data"]["items"]
     assert library_images[0]["file_id"] not in {file_id, images[0]["file_id"]}
-    assert (await client.get(f"/api/v1/studio/files/{library_images[0]['file_id']}/download")).content == b"source pixels"
+    assert (await client.get(f"/api/v1/studio/files/{library_images[0]['file_id']}/download")).content == PNG
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images", json={"file_id": images[0]["file_id"], "view_angle": "BACK"})).status_code == 403
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images", json={"file_id": library_images[0]["file_id"], "view_angle": "BACK"})).status_code == 201
     assert (await client.patch(f"/api/v1/studio/entities/{kind}/target", json={"description": "禁止"} if kind == "character" else {"supplementary_info": "禁止"})).status_code == 403
@@ -209,7 +249,7 @@ async def test_import_and_publish_copy_only_images(client, kind, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_image_source_generation_requires_reference_and_keeps_style_temporary(client):
-    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", b"pixels", "image/png")})
+    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", PNG, "image/png")})
     file_id = uploaded.json()["data"]["id"]
     assert (await client.post("/api/v1/studio/entities/actor/image-source", json={"id": "uploaded", "name": "图片演员", "images": [{"file_id": file_id, "view_angle": "FRONT"}]})).status_code == 201
     slot = (await client.post("/api/v1/studio/entities/actor/uploaded/images", json={"view_angle": "LEFT"})).json()["data"]["id"]
@@ -244,7 +284,7 @@ async def test_role_conversion_permissions_and_generation(client):
     assert listed[0]["source_character_id"] == "role"
     assert (await client.patch("/api/v1/studio/entities/actor/converted", json={"name": "不能改"})).status_code == 403
     assert (await client.post("/api/v1/studio/entities/actor/converted/images", json={"view_angle": "FRONT"})).status_code == 201
-    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("actor.png", b"pixels", "image/png")})
+    uploaded = await client.post("/api/v1/studio/files/upload", files={"file": ("actor.png", PNG, "image/png")})
     file_id = uploaded.json()["data"]["id"]
     image = await client.post("/api/v1/studio/entities/actor/converted/images", json={"file_id": file_id, "view_angle": "FRONT", "is_primary": True})
     path = f"/api/v1/studio/generation-prompts/assets/actor/converted/slots/{image.json()['data']['id']}/render"
@@ -255,21 +295,21 @@ async def test_role_conversion_permissions_and_generation(client):
     assert defaults.json()["data"]["variables_snapshot"]["style"] == "真人都市"
     assert defaults.json()["data"]["variables_snapshot"]["visual_style"] == "现实"
     assert (await client.post(path, json={"references": []})).status_code == 422
-    opened = await client.patch("/api/v1/studio/entities/actor/converted", json={"details_editable": True, "age_appearance": "30岁"})
+    opened = await client.patch("/api/v1/studio/entities/actor/converted", json={"details_editable": True, "age_appearance": "30岁", "expected_settings": {"age_appearance": None}})
     assert opened.status_code == 200, opened.text
     assert opened.json()["data"]["details_editable"] is True
     assert opened.json()["data"]["source_character_id"] == "role"
     rendered = await client.post(path, json={"references": [{"file_id": file_id, "role": "identity"}]})
     assert rendered.status_code == 200, rendered.text
     assert "30岁" in rendered.json()["data"]["execution_prompt"]
-    assert (await client.patch("/api/v1/studio/entities/actor/converted", json={"age_appearance": "35岁"})).status_code == 200
+    assert (await client.patch("/api/v1/studio/entities/actor/converted", json={"age_appearance": "35岁", "expected_settings": {"age_appearance": "30岁"}})).status_code == 200
     assert (await client.patch("/api/v1/studio/entities/actor/converted", json={"details_editable": False})).status_code == 422
 
 
 @pytest.mark.asyncio
 async def test_copy_failure_rolls_back_and_retry_keeps_identity(client, monkeypatch):
     assert (await client.post("/api/v1/studio/projects", json={"id": "copy-project", "name": "复制项目", "style": "真人都市"})).status_code == 201
-    file_id = (await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", b"pixels", "image/png")})).json()["data"]["id"]
+    file_id = (await client.post("/api/v1/studio/files/upload", files={"file": ("image.png", PNG, "image/png")})).json()["data"]["id"]
     await client.post("/api/v1/studio/entities/actor", json={"id": "source", "name": "来源"})
     await client.post("/api/v1/studio/entities/actor/source/images", json={"file_id": file_id})
     original = storage.upload_file
@@ -290,7 +330,7 @@ async def test_copy_failure_rolls_back_and_retry_keeps_identity(client, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_mysql_concurrent_same_upload_request_returns_one_object():
+async def test_mysql_concurrent_same_upload_request_returns_one_object(image_storage):
     import asyncio
     from uuid import uuid4
     from sqlalchemy import delete
@@ -300,11 +340,13 @@ async def test_mysql_concurrent_same_upload_request_returns_one_object():
     engine = create_async_engine(isolated_database_url(), isolation_level='READ COMMITTED')
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     identity = uuid4().hex
+    file_id = None
     try:
-        async with sessions.begin() as db:
-            db.add(FileItem(tenant_id="default", id=identity, name="来源并发检查", type="image", storage_key=f"check/{identity}"))
         async with client_for(sessions) as http:
-            body = {"id": identity, "name": identity, "images": [{"file_id": identity, "view_angle": "LEFT"}]}
+            uploaded = await http.post("/api/v1/studio/files/upload", files={"file": ("actor.png", PNG, "image/png")})
+            uploaded.raise_for_status()
+            file_id = uploaded.json()["data"]["id"]
+            body = {"id": identity, "name": identity, "images": [{"file_id": file_id, "view_angle": "LEFT"}]}
             results = await asyncio.gather(*(http.post("/api/v1/studio/entities/actor/image-source", json=body) for _ in range(2)))
             assert [result.status_code for result in results] == [201, 201]
             assert all(result.json()["data"]["id"] == identity for result in results)
@@ -315,7 +357,7 @@ async def test_mysql_concurrent_same_upload_request_returns_one_object():
             (await http.delete(path, params={"review": review})).raise_for_status()
     finally:
         async with sessions.begin() as db:
-            await db.execute(delete(FileItem).where(FileItem.id == identity))
+            await db.execute(delete(FileItem).where(FileItem.id == file_id))
         await engine.dispose()
 
 
@@ -363,6 +405,11 @@ async def test_project_upload_creates_independent_owned_resource_and_replays(cli
     body = {'id': 'project-upload', 'project_id': project, 'name': '本场对象',
         'images': [{'file_id': file_id, 'view_angle': 'LEFT'}, {'file_id': file_id, 'view_angle': 'FRONT'}]}
     created = await client.post(path + '/image-source', json=body)
+    if kind == 'character':
+        assert created.status_code == 409, created.text
+        assert (await client.post(path + '/image-source', json=body)).status_code == 409
+        assert (await client.get(path + '/project-upload')).status_code == 404
+        return
     assert created.status_code == 201, created.text
     assert created.json()['data']['project_id'] == project
     assert created.json()['data']['origin'] == 'upload'
@@ -382,22 +429,39 @@ async def test_project_upload_creates_independent_owned_resource_and_replays(cli
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('kind', ['character', 'scene', 'prop'])
-async def test_project_upload_details_confirm_then_save_and_reopen(client, kind):
+async def test_project_upload_details_confirm_then_save_and_reopen(client_db, kind):
+    client, sessions = client_db
     project = (await client.post('/api/v1/studio/projects', json={'id': 'project', 'name': '上传项目', 'style': '真人都市'})).json()['data']['id']
     upload = await client.post('/api/v1/studio/files/upload', data={'project_id': project, 'usage_kind': 'generation_upload'}, files={'file': ('image.png', b'image', 'image/png')})
     file_id = upload.json()['data']['id']
     path = f'/api/v1/studio/entities/{kind}/project-detail'
     created = await client.post(f'/api/v1/studio/entities/{kind}/image-source', json={'id': 'project-detail', 'name': '图片对象', 'project_id': project, 'images': [{'file_id': file_id, 'view_angle': 'FRONT'}]})
-    assert created.status_code == 201, created.text
+    if kind == 'character':
+        assert created.status_code == 409
+        from app.models.studio import Character, CharacterImage
+        async with sessions() as db:
+            db.add(Character(id='project-detail', project_id=project, name='历史角色', origin='upload'))
+            await db.flush()
+            db.add(CharacterImage(character_id='project-detail', file_id=file_id, is_primary=True, is_view_default=True))
+            await db.commit()
+        created = await client.get(path)
+    else:
+        assert created.status_code == 201, created.text
     assert not created.json()['data']['details_editable']
     fields = {'description': '自己的角色设定'} if kind == 'character' else {'supplementary_info': '自己的对象设定'}
     assert (await client.patch(path, json=fields)).status_code == 403
+    if kind == 'character':
+        fields['expected_settings'] = {'description': created.json()['data']['description']}
     opened = await client.patch(path, json={**fields, 'details_editable': True})
     assert opened.status_code == 200, opened.text
     saved = (await client.get(path)).json()['data']
     assert saved['details_editable'] is True
     assert saved['style'] is None and saved['visual_style'] is None
-    assert (await client.patch(path, json={'style': '国漫', 'visual_style': '动漫'})).status_code == 200
+    style = {'style': '国漫', 'visual_style': '动漫'}
+    if kind == 'character':
+        style['expected_settings'] = {'style': None, 'visual_style': None}
+        fields['expected_settings'] = {'description': saved['description']}
+    assert (await client.patch(path, json=style)).status_code == 200
     listed = (await client.get(f'/api/v1/studio/entities/{kind}', params={'project_id': project, 'style': '国漫'})).json()['data']['items']
     assert any(item['id'] == 'project-detail' for item in listed)
     images = (await client.get(path + '/images')).json()['data']['items']
@@ -416,11 +480,11 @@ async def test_project_upload_rejects_foreign_files_types_and_invalid_scope(clie
     file_id = upload.json()['data']['id']
     body = {'id': 'rejected', 'name': '对象', 'project_id': 'own', 'images': [{'file_id': file_id, 'view_angle': 'FRONT'}]}
     for kind in ['character', 'scene', 'prop']:
-        assert (await client.post(f'/api/v1/studio/entities/{kind}/image-source', json=body)).status_code == 422
+        assert (await client.post(f'/api/v1/studio/entities/{kind}/image-source', json=body)).status_code == (409 if kind == 'character' else 422)
         assert (await client.post(f'/api/v1/studio/entities/{kind}/image-source', json={**body, 'project_id': 'missing'})).status_code == 404
         assert (await client.post(f'/api/v1/studio/entities/{kind}/image-source', json={**body, 'images': [{'file_id': file_id, 'view_angle': 'RIGHT'}]})).status_code == 422
-    for kind in ['actor', 'costume']:
-        assert (await client.post(f'/api/v1/studio/entities/{kind}/image-source', json=body)).status_code == 422
+    assert (await client.post('/api/v1/studio/entities/actor/image-source', json=body)).status_code == 403
+    assert (await client.post('/api/v1/studio/entities/costume/image-source', json=body)).status_code == 422
     assert (await client.post('/api/v1/studio/entities/character/image-source', json={**body, 'project_id': None})).status_code == 422
 
 
@@ -447,16 +511,37 @@ async def test_saved_reference_blocks_file_deletion_until_last_owner_releases(cl
 
 
 @pytest.mark.asyncio
-async def test_uploaded_reference_to_profile(client):
+async def test_retired_profile_preserves_uploaded_reference(client):
     await client.post("/api/v1/studio/projects", json={"id": "p", "name": "项目", "style": "真人都市"})
-    upload = await client.post("/api/v1/studio/files/upload", files={"file": ("face.png", b"face", "image/png")})
+    upload = await client.post("/api/v1/studio/files/upload", files={"file": ("face.png", PNG, "image/png")})
     ref = {"file_id": upload.json()["data"]["id"], "role": "identity"}
     path = "/api/v1/studio/entities/character"
     created = await client.post(path, json={"id": "r", "name": "林渡", "project_id": "p", "references": [ref]})
     assert created.status_code == 201, created.text
     payload = {"source": ref, "view_angle": "LEFT"}
     wrong = {**payload, "source": {**ref, "role": "style"}}
-    assert (await client.post(path + "/r/profile-images", json=wrong)).status_code == 422
+    assert (await client.post(path + "/r/profile-images", json=wrong)).status_code == 409
     result = await client.post(path + "/r/profile-images", json=payload)
-    assert result.is_success, result.text
-    assert result.json()["data"]["file_id"] != ref["file_id"]
+    assert result.status_code == 409, result.text
+    assert (await client.get(path + "/r/images")).json()["data"]["items"] == []
+    assert (await client.get(path + "/r")).json()["data"]["references"] == created.json()["data"]["references"]
+
+
+@pytest.mark.asyncio
+async def test_portrait_creation_preserves_first_default_and_checks_files(client):
+    base = "/api/v1/studio"
+    path = base + "/entities/actor/image-source"
+    async def upload(data):
+        response = await client.post(base + "/files/upload", files={"file": ("actor.png", data, "image/png")})
+        return response.json()["data"]["id"]
+
+    first, second, fake = await upload(PNG), await upload(PNG), await upload(b"broken")
+    body = {"id": "new", "name": "江涛", "supplementary_info": "半身", "primary_file_id": second,
+            "images": [{"file_id": item, "view_angle": "FRONT"} for item in (first, second)]}
+    assert (await client.post(base + "/entities/scene/image-source", json=body)).status_code == 422
+    assert (await client.post(path, json={**body, "primary_file_id": fake})).status_code == 422
+    assert (await client.post(path, json={**body, "images": [*body["images"], {"file_id": fake, "view_angle": "UNKNOWN"}]})).status_code == 422
+    assert (await client.post(path, json=body)).status_code == 201
+    rows = (await client.get(base + "/entities/actor/new/images")).json()["data"]["items"]
+    assert [row["file_id"] for row in rows if row["is_primary"]] == [second]
+    assert [row["file_id"] for row in rows if row["is_view_default"]] == [first]

@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 class UploadedAssetImage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     file_id: str = Field(min_length=1)
-    view_angle: str = Field(pattern="^(FRONT|LEFT|TOP|BACK)$")
+    view_angle: str = Field(pattern="^(FRONT|LEFT|TOP|BACK|UNKNOWN)$")
 
 
 class ImageSourceRequest(BaseModel):
@@ -15,6 +15,8 @@ class ImageSourceRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     project_id: str | None = Field(None, min_length=1, max_length=64)
     source_id: str | None = Field(None, min_length=1, max_length=64)
+    supplementary_info: str | None = Field(None, max_length=8000)
+    primary_file_id: str | None = Field(None, min_length=1)
     images: list[UploadedAssetImage] = Field(default_factory=list)
 
     @field_validator("name")

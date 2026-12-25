@@ -134,12 +134,21 @@ class DeriveLook(LookNotes, PrepareLook):
     images: list[DeriveImage] = Field(min_length=1)
 
 
+class PreferredLookChoice(BaseModel):
+    """显式提交看到的原常用造型，传空取消。"""
+
+    model_config = ConfigDict(extra="forbid")
+    look_id: str | None
+    expected_look_id: str | None
+
+
 class LookRemoval(LookNotes):
     """仅核对确认时的角色、套别、说明、参考和成员，不接收任务详情作为删除依据。"""
 
     id: str
     character_id: str
     name: str
+    preferred: bool = False
     images: list[LookImageRead]
 
 

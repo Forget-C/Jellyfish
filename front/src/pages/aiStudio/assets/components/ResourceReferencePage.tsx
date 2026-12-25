@@ -31,7 +31,9 @@ export function useReferenceNames(value: AssetPromptReference[], initial?: Recor
 }
 
 /** 一次会话只编辑当前用途，应用前保留独立选择；其他用途原样带回。 */
-export function ResourceReferencePage({ kind, projectId, purpose, value, onApply, onCancel, toolbarTarget, onNames, onUploading, onPreview, returnLabel, referenceNames, generationAngles, explicitPictures }: {
+export function ResourceReferencePage({ kind, projectId, purpose, value, onApply, onCancel, toolbarTarget, onNames, onUploading, onPreview, returnLabel, referenceNames, generationAngles, explicitPictures, lasting, saving }: {
+  lasting?: boolean
+  saving?: boolean
   explicitPictures?: boolean
   generationAngles: readonly string[]
   referenceNames?: Record<string, string>
@@ -72,7 +74,7 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
     return () => { active = false }
   }, [uiText, sourceKind, scope, projectId, query, page, retry])
   const rememberNames = (next: Record<string, string>) => { setNames(current => ({ ...current, ...next })); onNames?.(next) }
-  const referenceFrom = (picture: ResourcePicture, sourceKind: ResourceKind, sourceId: string): AssetPromptReference => ({ file_id: picture.file_id!, role, source_kind: sourceKind, source_id: sourceId, source_image_id: picture.id, view_angle: picture.view_angle })
+  const referenceFrom = (picture: ResourcePicture, sourceKind: ResourceKind, sourceId: string): AssetPromptReference => ({ file_id: picture.file_id!, role, source_kind: sourceKind, source_id: sourceId, source_image_id: picture.id, view_angle: picture.view_angle === 'UNKNOWN' ? undefined : picture.view_angle })
   const chooseSource = async (next: LibraryAsset) => {
     if (!explicitPictures && chosen.some(item => item.source_kind === sourceKind && item.source_id === next.id)) return
     const token = ++request.current
@@ -122,14 +124,14 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
       return remaining.some(item => belongs(item) && item.file_id === next.file_id) ? remaining : [...remaining, next]
     })
   }
-  const actions = <div className="reference-picker-footer"><Space><span>{uiText("已选")} {chosen.length} {uiText("张")}</span><Button disabled={uploading || busy} onClick={() => { if (view === 'resources') scroll.current = content.current?.scrollTop ?? 0; request.current++; setBusy(false); setError(''); setView('selected') }}>{uiText("查看已选")}</Button></Space><Space><Button disabled={uploading} onClick={onCancel}>{returnLabel ?? uiText("返回生成")}</Button><Button type="primary" disabled={uploading || busy || (!chosen.length && !value.some(belongs))} onClick={() => onApply(selected)}>{uiText("应用参考")}</Button></Space></div>
+  const actions = <div className="reference-picker-footer"><Space><span>{uiText("已选")} {chosen.length} {uiText("张")}</span><Button disabled={uploading || busy} onClick={() => { if (view === 'resources') scroll.current = content.current?.scrollTop ?? 0; request.current++; setBusy(false); setError(''); setView('selected') }}>{uiText("查看已选")}</Button></Space><Space><Button disabled={uploading || saving} onClick={onCancel}>{returnLabel ?? uiText("返回生成")}</Button><Button type="primary" loading={saving} disabled={uploading || busy || (!chosen.length && !value.some(belongs))} onClick={() => onApply(selected)}>{lasting ? uiText("保存长期参考") : uiText("应用参考")}</Button></Space></div>
   return <div className="resource-editor-fields resource-reference-page" ref={root} tabIndex={-1}>
     <div className="resource-reference-toolbar">
       {view === 'resources' ? <><Space wrap><Segmented aria-label={uiText("参考来源范围")} value={scope} disabled={uploading || (explicitPictures && busy)} options={[...(projectId ? [{ value: 'project', label: uiText("项目资源") }] : []), { value: 'library', label: uiText("资产库") }]} onChange={next => { setScope(next as typeof scope); setSearch(''); setQuery(''); setPage(1); if (purpose === 'subject' && kind === 'character') setSourceKind(next === 'project' ? 'character' : 'actor'); else if (next === 'library' && sourceKind === 'character') setSourceKind('actor') }} />
-        {purpose === 'subject' && (kind === 'actor' || kind === 'character') && <Select aria-label={uiText("参考主体类别")} value={sourceKind} disabled={uploading || (explicitPictures && busy)} options={[{ value: 'actor', label: uiText("演员") }, ...(projectId && scope === 'project' ? [{ value: 'character', label: uiText("角色") }] : [])]} onChange={next => { setSourceKind(next); setPage(1) }} />}
-        {!explicitPictures && <Upload accept="image/*" showUploadList={false} disabled={uploading} beforeUpload={file => {
+        {purpose === 'subject' && (kind === 'actor' || kind === 'character') && <Select aria-label={uiText("参考主体类别")} value={sourceKind} disabled={uploading || (explicitPictures && busy)} options={[{ value: 'actor', label: uiText("演员") }, ...(projectId && scope === 'project' ? [{ value: 'character', label: uiText("制作角色") }] : [])]} onChange={next => { setSourceKind(next); setPage(1) }} />}
+        {(!explicitPictures || lasting) && <Upload accept="image/*" showUploadList={false} disabled={uploading} beforeUpload={file => {
           setUploading(true); onUploading?.(true); setError(''); setUploadError(false)
-          void StudioFilesService.uploadFileApiApiV1StudioFilesUploadPost({ formData: { file: file as unknown as string } })
+          void StudioFilesService.uploadFileApiApiV1StudioFilesUploadPost({ formData: { ...(lasting ? { project_id: projectId } : {}), file: file as unknown as string } })
             .then(response => { if (mounted.current && response.data) { rememberNames({ [response.data.id]: file.name }); setSelected(current => [...current, { file_id: response.data!.id, role }]) } })
             .catch(() => { if (mounted.current) { setError(uiText("上传参考图失败，请重新上传")); setUploadError(true) } }).finally(() => { if (mounted.current) { setUploading(false); onUploading?.(false) } })
           return false
@@ -155,7 +157,7 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
                 const next = referenceFrom(row, sourceKind, source.id)
                 setSelected(previous ? selected.map(item => item === previous ? next : item) : [...selected, next])
               }
-              const label = uiText(angleLabels[row.view_angle ?? ''] ?? '图片') + ' #' + row.id
+              const label = uiText(row.view_angle === 'UNKNOWN' ? '角度未定' : angleLabels[row.view_angle ?? ''] ?? '图片') + ' #' + row.id
               return <div className="reference-picture" key={row.id}>
                 <Image src={buildFileDownloadUrl(row.file_id!)} alt={source.name} />
                 <Button aria-pressed={checked} type={checked ? 'primary' : 'default'} onClick={toggle}>{label}</Button>

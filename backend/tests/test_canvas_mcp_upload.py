@@ -146,8 +146,8 @@ async def test_mcp_stops_replaying_upload_after_project_use(runtime, image_stora
         file_id = uploaded.json()['file_id']
         preview = f'/mcp/media/{file_id}'
         assert (await http.get(preview, headers=AUTHORIZATION)).content == b'photo'
-        entities = '/api/v1/studio/entities/character'
-        created = await http.post(entities, json={'id': 'role', 'project_id': runtime.project_id, 'name': '角色'})
+        entities = '/api/v1/studio/entities/prop'
+        created = await http.post(entities, json={'id': 'role', 'project_id': runtime.project_id, 'name': '道具'})
         assert created.status_code == 201, created.text
         added = await http.post(entities + '/role/images', json={'file_id': file_id, 'view_angle': 'FRONT'})
         assert added.status_code == 201, added.text

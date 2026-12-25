@@ -203,7 +203,7 @@ try {
  for(const[kind,tab,label]of [...kinds.map(([kind,plural,label])=>[kind,plural,label]),['character','roles','角色']]) {
   importMode=false
   await page.goto(`http://127.0.0.1:4933/projects/p?tab=${tab}`)
-  await page.getByRole('button',{name:kind==='character'?'新建角色':'新建',exact:true}).first().click()
+  await page.getByRole('button',{name:kind==='character'?'新建制作角色':'新建',exact:true}).first().click()
   importMode=true
   await page.getByRole('button',{name:/^从资产库导入/}).click()
   const form=page.getByRole('dialog',{name:'从资产库导入',exact:true})

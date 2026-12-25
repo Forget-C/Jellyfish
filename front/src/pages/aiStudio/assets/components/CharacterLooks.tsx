@@ -9,7 +9,6 @@ import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
 import { DefaultActor } from './DefaultActor'
 import { buildFileDownloadUrl } from '../utils'
 
-import type { ProfileSelection } from './ProfileImageDialog'
 import { LookReferences } from './LookReferences'
 import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
 import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
@@ -17,8 +16,7 @@ import { LookUploadForm } from './LookUploadForm'
 import { DeriveLookForm, notes } from './DeriveLookForm'
 
 /** 定妆照单独提交，上传中的文件不进入正式套别。 */
-export function CharacterLooks({ onProfile, projectId, characterId, characterName, views, selectionDisabled, generationDisabled, onGenerate, open, onClose, onState, saveRef }: {
-  onProfile: (image: ProfileSelection) => void
+export function CharacterLooks({ projectId, characterId, characterName, views, selectionDisabled, generationDisabled, onGenerate, open, onClose, onState, saveRef }: {
   open: boolean
   onClose: () => void
   onState: (state: { dirty: boolean; busy: boolean }) => void
@@ -39,6 +37,8 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   const [error, setError] = useState('')
   const [params] = useSearchParams()
   const requested = params.has('file') && !params.has('borrowed') ? params.get('look') : null
+  // 缩略图打开时由预览组定位，独立放大按钮才需要指定起始图。
+  const [zoom, setZoom] = useState<{ index?: number }>()
   const [selectedId, setSelectedId] = useState(requested ?? '')
   const locating = !!requested && selectedId === requested
   const selected = looks?.find(item => item.id === selectedId) ?? (locating ? undefined : looks?.[0])
@@ -419,6 +419,21 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
           setEditor(undefined)
         }} /> : !looks ? !error && <Spin /> : !selected ? !missing && t('暂无定妆照') :
         <section className="mb-3">
+          {!!selected.images.length && <Button disabled={saving || selectionDisabled} onClick={async () => {
+            setSaving(true)
+            setError('')
+            try {
+              await StudioCharacterLooksService.setPreferredCharacterLook({ characterId, requestBody: {
+                look_id: selected.preferred ? null : selected.id,
+                expected_look_id: looks.find(item => item.preferred)?.id ?? null,
+              } })
+              setLooks(looks.map(item => ({ ...item, preferred: !selected.preferred && item.id === selected.id })))
+            } catch (e) {
+              setError(apiErrorMessage(e))
+            } finally {
+              setSaving(false)
+            }
+          }}>{t(selected.preferred ? '取消常用造型' : '设为常用造型')}</Button>}
           <Popconfirm key={'remove-' + selected.id} disabled={saving || selectionDisabled}
             title={<span className="break-all">{characterName} · {removal?.name ?? selected.name}</span>}
             description={t('移除全套 {{count}} 张图片及套内参考，原件保留在项目文件中。', { count: (removal ?? selected).images.length })}
@@ -449,15 +464,30 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
               }}>{t('重试此角度')}</Button>}
             {task.generation && <Button type="link" onClick={() => setRecordId(task.task_id)}>{t('生成记录')}</Button>}
           </div>)}
-          <Image.PreviewGroup key={selected.id}>
+          <Image.PreviewGroup key={selected.id} preview={{
+            open: zoom !== undefined, current: zoom?.index,
+            onOpenChange: visible => setZoom(visible ? {} : undefined),
+            onChange: index => setZoom({ index }),
+            actionsRender: (actions, { current }) => {
+              const image = selected.images[current]
+              if (!image) return actions
+              const label = t(views.find(([value]) => value === image.view_angle)?.[1] ?? image.view_angle)
+              const member = t('{{label}}图片 {{value2}}', { label, value2: current + 1 })
+              const caption = [characterName, selected.name, member, image.is_primary && t('主图'),
+                image.is_view_default && t('视角默认')].filter(Boolean).join(' · ')
+              return <><span className="actor-zoom-caption">{caption}</span>{actions}</>
+            },
+          }}>
             {selected.images.map((image, index) => {
               const difference = differences.find(row => row.image_id === image.id)
               const batch = image.source === 'generation' && selected.tasks?.find(task => task.generation?.file_id === image.file_id)
               const label = t(views.find(([value]) => value === image.view_angle)?.[1] ?? image.view_angle)
-              return <div key={image.id} role="group" aria-label={t('{{label}}图片 {{value2}}', { label, value2: index + 1 })}
+              const member = t('{{label}}图片 {{value2}}', { label, value2: index + 1 })
+              return <div key={image.id} role="group" aria-label={member}
                 className="mb-3 flex flex-wrap items-center gap-2">
                 {targetImage === image && <Tag color="blue">{t('文件定位')}</Tag>}
                 <Image width={90} alt={selected.name} src={buildFileDownloadUrl(image.file_id)} />
+                <Button aria-label={t('放大{{alt}}', { alt: member })} onClick={() => setZoom({ index })}>{t('放大')}</Button>
                 {label}
                 <Button disabled={saving || generationDisabled ||
                   selected.tasks?.some(task => ['queued', 'running'].includes(task.status))} onClick={() => {
@@ -475,12 +505,8 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
                   <Button disabled={saving || selectionDisabled} onClick={() => changeImage(image.id, 'view-default')}>
                     {t('设为{{label}}默认图', { label })}
                   </Button>}
-                <Button disabled={saving || selectionDisabled} onClick={() => onProfile({
-                  source: { look_id: selected.id, image_id: image.id, file_id: image.file_id },
-                  name: selected.name, angle: image.view_angle,
-                })}>{t('补入档案照')}</Button>
                 <Popconfirm
-                  title={<span className="break-all">{selected.name} · {t('{{label}}图片 {{value2}}', { label, value2: index + 1 })}</span>}
+                  title={<span className="break-all">{selected.name} · {member}</span>}
                   onOpenChange={visible => setImageRemoval(visible ? selected : undefined)}
                   description={t((imageRemoval ?? selected).images.length === 1
                     ? '移除最后一张图片后，这套造型将不可用，套内参考将解除。原件保留在项目文件中。'
@@ -490,6 +516,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
                   disabled={saving || selectionDisabled} onConfirm={() => changeImage(image.id, 'remove')}>
                   <Button danger disabled={saving || selectionDisabled}>{t('移除图片')}</Button>
                 </Popconfirm>
+                {!image.actual_actor && <Tag>{t('实际演员未记录')}</Tag>}
                 {image.actual_actor ? <div className="break-all">
                   <div>{t('实际演员 · {{name}}', { name: image.actual_actor.name })}</div>
                   <Tag>{t(({ created: '设定创建', upload: '上传', library: '资产库导入', project: '项目转化' } as Record<string, string>)[image.actual_actor.origin] ?? '来源未提供')}</Tag>

@@ -53,6 +53,12 @@ class ActorCreate(ActorFields, ActorBase):
 class ActorUpdate(ActorFields):
     """局部更新演员设定，区分未传与显式清空。"""
 
+    expected_references: list[AssetPromptReference] = Field(
+        default_factory=list, description="更新长期参考时必须提供原列表，原先为空时传 []",
+    )
+    expected_settings: dict[str, str | list[str] | None] = Field(
+        default_factory=dict, description="更新文字、标签或风格时逐字段提供对应原值，不含图片参考和详情开放标记",
+    )
     references: list[AssetPromptReference] = Field(default_factory=list)
 
     details_editable: bool | None = None
@@ -131,6 +137,12 @@ class CharacterCreate(CharacterBase):
 class CharacterUpdate(BaseModel):
     """更新角色自身设定和明确参考，拒绝未知分类字段。"""
 
+    expected_references: list[AssetPromptReference] = Field(
+        default_factory=list, description="更新长期参考时必须提供原列表，原先为空时传 []",
+    )
+    expected_settings: dict[str, str | list[str] | None] = Field(
+        default_factory=dict, description="更新文字、标签或风格时逐字段提供对应原值，不含图片参考和详情开放标记",
+    )
     references: list[AssetPromptReference] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid")
@@ -142,7 +154,20 @@ class CharacterUpdate(BaseModel):
     visual_style: ProjectVisualStyle | None = None
 
 
+class RoleCover(BaseModel):
+    """角色列表展示专用，不代表选用图片。"""
+
+    actor_name: str | None = None
+    look_count: int = 0
+    url: str = ""
+    look_name: str | None = None
+    preferred: bool = False
+    actual_actor_name: str | None = None
+    different_actor: bool = False
+
+
 class CharacterRead(SourceInfo, CharacterBase):
+    role_cover: RoleCover | None = None
     default_actor_id: str | None = None
     details_editable: bool = False
     created_at: datetime | None = None
@@ -166,6 +191,8 @@ class RemovalLook(BaseModel):
 class CastRemoval(BaseModel):
     """删除项影响按实际归属列出。"""
 
+    references: list[AssetPromptReference]
+    performer_credits: list[str]
     roles: list[str]
     looks: list[RemovalLook]
     name: str

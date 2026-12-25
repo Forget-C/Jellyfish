@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 from fastapi import HTTPException
+from app.services.studio.person_receipts import claim_person_request
 
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.project_access import require_project
@@ -14,11 +15,13 @@ from sqlalchemy import case, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
+from app.core.contracts.asset_prompts import AssetPromptReference
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.models.studio import Actor, Character, Chapter, Project, PromptTemplate
 from app.services.common import entity_already_exists, entity_not_found
+from app.services.studio.entity_images import require_image_writable
 from app.services.studio.entity_specs import DEFAULT_VIEW_ANGLES, LINK_MODEL_BY_ENTITY, entity_spec, normalize_entity_type
-from app.services.studio.entity_thumbnails import resolve_thumbnails
+from app.services.studio.entity_thumbnails import actor_portrait_summary, resolve_thumbnails, role_covers
 from app.services.studio.project_access import allows_project
 from app.utils.project_links import upsert_project_link
 
@@ -97,7 +100,11 @@ async def list_entities_paginated(
         if entity_type_norm == "actor":
             card_source = case((spec.model.source_character_id.is_not(None), "role_conversion"), else_=card_source)
         stmt = stmt.where(card_source.in_(source))
-    if has_cover is not None:
+    covers = {}
+    if has_cover is not None and entity_type_norm == "character":
+        covers = await role_covers(db, (await db.scalars(stmt)).all())
+        stmt = stmt.where(Character.id.in_([key for key, cover in covers.items() if bool(cover.url) == has_cover]))
+    elif has_cover is not None:
         image_parent = getattr(spec.image_model, spec.id_field)
         cover_exists = select(image_parent).where(
             image_parent == spec.model.id, spec.image_model.file_id != "",
@@ -121,6 +128,14 @@ async def list_entities_paginated(
         stmt = stmt.order_by(spec.model.id)
     items, total = await paginate(db, stmt=stmt, page=page, page_size=page_size)
 
+    if entity_type_norm == "actor":
+        portraits = await actor_portrait_summary(db, [item.id for item in items])
+        payload = [spec.read_model.model_validate(item).model_dump() | portraits[item.id] for item in items]
+        await _filter_project_sources(db, payload)
+        return payload, total
+
+    if entity_type_norm == "character" and not covers:
+        covers = await role_covers(db, items)
     thumbnails = await resolve_thumbnails(
         db,
         image_model=spec.image_model,
@@ -130,9 +145,9 @@ async def list_entities_paginated(
     payload: list[dict[str, Any]] = []
     for item in items:
         thumbnail = thumbnails.get(item.id, "")
-        if entity_type_norm in {"actor", "character"}:
+        if entity_type_norm == "character":
             read_model = spec.read_model
-            payload.append(read_model.model_validate(item).model_copy(update={"thumbnail": thumbnail}).model_dump())
+            payload.append(read_model.model_validate(item).model_copy(update={"thumbnail": thumbnail, "role_cover": covers[item.id]}).model_dump())
         else:
             payload.append(_asset_read_payload(item, thumbnail))
     await _filter_project_sources(db, payload)
@@ -150,6 +165,13 @@ async def _check_template(db: AsyncSession, kind: str, template_id: str | None) 
         raise HTTPException(400, "所选模板不属于当前资产类别")
 
 
+def _resource_name(value: object) -> str:
+    name = value.strip() if isinstance(value, str) else ""
+    if not name or len(name) > 255:
+        raise HTTPException(422, "名称不能为空且不能超过255字符")
+    return name
+
+
 async def create_entity(
     db: AsyncSession,
     *,
@@ -158,6 +180,9 @@ async def create_entity(
 ) -> dict[str, Any]:
     entity_type_norm = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type_norm)
+    # 通用入口允许库演员省略项目，制作角色必须在所属项目内建档。
+    if entity_type_norm == "character" and not (body.get("project_id") or "").strip():
+        raise HTTPException(422, "制作角色必须指定所属项目")
     parsed = spec.create_model.model_validate(body)
     data = parsed.model_dump()
     adopt_reference = data.pop("adopt_reference", None)
@@ -176,9 +201,20 @@ async def create_entity(
         Project, link_project_id, with_for_update=bool(data.get("references")),
     ) is None:
         raise HTTPException(status_code=400, detail=entity_not_found("Project"))
+    if entity_type_norm in {"actor", "character"}:
+        if link_project_id:
+            await require_project(db, link_project_id, "create", lock=True)
+        else:
+            await require_asset_scope(db, link_project_id, "create")
+        _, replay = await claim_person_request(
+            db, f"{entity_type_norm}:{data['id']}", "create", parsed.model_dump(mode="json"),
+        )
+        if replay:
+            return await get_entity(db, entity_type=entity_type_norm, entity_id=data["id"])
     if entity_type_norm == "character":
         # 建档身份由客户端分配。在项目锁内核对原始请求，重试只读当前资料，绝不重设选角。
-        await require_project(db, data["project_id"], "create", lock=True)
+        if adopt_reference is not None:
+            require_image_writable(entity_type_norm)
         fingerprint = sha256(json.dumps(parsed.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
         existing = await db.get(Character, data["id"], with_for_update=True, populate_existing=True)
         if existing is not None:
@@ -186,8 +222,10 @@ async def create_entity(
                 raise HTTPException(409, "该创建请求已用于其他内容")
             return await get_entity(db, entity_type="character", entity_id=existing.id)
         data["source_request_hash"] = fingerprint
-    else:
+    elif entity_type_norm != "actor":
         await require_asset_scope(db, link_project_id, "create")
+    if entity_type_norm in {"actor", "character"}:
+        data["name"] = _resource_name(data["name"])
     duplicate = await db.scalar(select(spec.model.id).where(
         spec.model.name == data["name"], spec.model.project_id == link_project_id,
     ))
@@ -208,7 +246,8 @@ async def create_entity(
                 raise HTTPException(status_code=400, detail="Chapter does not belong to the same project")
 
     from app.services.studio.resource_references import validate_resource_references
-    await validate_resource_references(db, entity_type_norm, link_project_id, data.get("references", []), saving=True)
+    await validate_resource_references(db, entity_type_norm, link_project_id, data.get("references", []),
+                                       saving=True, saved_references=())
     await _check_template(db, entity_type_norm, data.get("prompt_template_id"))
     obj = spec.model(**data)
     db.add(obj)
@@ -285,12 +324,16 @@ async def update_entity(
 ) -> dict[str, Any]:
     entity_type_norm = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type_norm)
-    obj = await db.get(spec.model, entity_id)
+    person = entity_type_norm in {"actor", "character"}
+    obj = await db.get(spec.model, entity_id, with_for_update=person, populate_existing=person)
     if obj is None:
         raise HTTPException(status_code=404, detail=entity_not_found(spec.model.__name__))
 
     await require_asset_scope(db, obj.project_id, "update")
     update_data = spec.update_model.model_validate(body).model_dump(exclude_unset=True)
+    # 原值只用于并发核对，不计入图片来源对象的可编辑字段。
+    expected = update_data.pop("expected_settings", {}) if person else {}
+    original = update_data.pop("expected_references", None)
     opening = update_data.pop("details_editable", None)
     can_open = bool(getattr(obj, "source_character_id", None)) or obj.origin == "upload"
     if opening is not None and (opening is not True or not can_open):
@@ -301,16 +344,29 @@ async def update_entity(
         obj.details_editable = True
     if obj.origin != "created" and not getattr(obj, "details_editable", False) and set(update_data) - {"name"}:
         raise HTTPException(403, "图片来源对象仅允许修改名称")
-    if obj.origin != "created" and "name" in update_data:
-        name = update_data["name"]
-        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 255:
-            raise HTTPException(422, "名称不能为空且不能超过255字符")
-        update_data["name"] = name.strip()
+    if "name" in update_data and (obj.origin != "created" or entity_type_norm in {"actor", "character"}):
+        update_data["name"] = _resource_name(update_data["name"])
     if obj.origin == "created" and any(key in update_data and update_data[key] is None for key in ("style", "visual_style")):
         raise HTTPException(422, "设定创建对象需要保留风格")
+    if person:
+        # 参考与文字独立核对。旧数据可能省略空属性，按公开读模型比较。
+        if ("references" in update_data) != (original is not None):
+            raise HTTPException(422, "更新长期参考时请提供原列表")
+        if original is not None:
+            saved = [AssetPromptReference.model_validate(row) for row in obj.references or ()]
+            if saved != [AssetPromptReference.model_validate(row) for row in original]:
+                raise HTTPException(409, "长期参考已变化，请重新核对")
+        keys = update_data.keys() - {"references", "view_count", "prompt_template_id"}
+        if expected.keys() != keys:
+            raise HTTPException(422, "请逐项提供本次修改设定的原值")
+        if any(getattr(obj, key) != expected[key] for key in keys):
+            raise HTTPException(409, "设定已变更，请核对最新资料")
     if "references" in update_data:
         from app.services.studio.resource_references import validate_resource_references
-        await validate_resource_references(db, entity_type_norm, obj.project_id, update_data["references"], saving=True)
+        await validate_resource_references(
+            db, entity_type_norm, obj.project_id, update_data["references"], saving=True,
+            saved_references=obj.references or (),
+        )
 
     await _check_template(db, entity_type_norm, update_data.get("prompt_template_id"))
     for key, value in update_data.items():
@@ -379,7 +435,7 @@ async def _require_project_actor(db: AsyncSession, project_id: str, actor_id: st
 
 
 async def set_default_actor(db: AsyncSession, character_id: str, actor_id: str | None,
-                            expected_actor_id: str | None) -> None:
+                            expected_actor_id: str | None, request_id=None) -> None:
     """锁定角色与明确指定的项目演员，选角独立于图片来源的详情编辑权限。"""
     character = await db.get(Character, character_id, with_for_update=True, populate_existing=True)
     if character is None or character.id != character_id:
@@ -387,6 +443,10 @@ async def set_default_actor(db: AsyncSession, character_id: str, actor_id: str |
     await require_asset_scope(db, character.project_id, "update")
     await _require_project_actor(db, character.project_id, actor_id)
     await require_asset_scope(db, character.project_id, "update")
+    if request_id:
+        _, replay = await claim_person_request(db, str(request_id), "cast", character_id, actor_id, expected_actor_id)
+        if replay:
+            return
     if character.default_actor_id != expected_actor_id:
         raise HTTPException(409, "当前选角已变化，请核对后重试。")
     character.default_actor_id = actor_id

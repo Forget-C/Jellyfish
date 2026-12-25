@@ -52,11 +52,11 @@ try {
   })
   const reference = { role: 'identity', source_kind: 'actor', source_id: library.id,
     source_image_id: member.id, file_id: member.file_id, view_angle: 'FRONT' }
-  await send(role, { references: [reference] }, 'PATCH')
+  await send(role, { expected_references: [], references: [reference] }, 'PATCH')
   for (const actor of [foreign, library]) {
     await assert.rejects(record(dinner, actor.id), /^AssertionError.*422/)
   }
-  await send(entities + 'actor/' + a.id, { name: '江帆' }, 'PATCH')
+  await send(entities + 'actor/' + a.id, { name: '江帆', expected_settings: { name: a.name } }, 'PATCH')
   await record(work, a.id)
   await assert.rejects(record(work, b.id), /^AssertionError.*409/)
   assert.deepEqual((await read(work)).actual_actor, snapshot)

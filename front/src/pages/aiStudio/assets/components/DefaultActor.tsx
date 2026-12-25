@@ -1,23 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, Input, Modal, Pagination, Radio, Space, Spin } from 'antd'
+import { Alert, Button, Image, Input, Modal, Pagination, Radio, Space, Spin } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { ApiError, StudioEntitiesService } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { LibraryImportDrawer } from './ResourceCreateButton'
+import { readResourceImages } from '../resourceImages'
+import { buildFileDownloadUrl } from '../utils'
 
 type Actor = { id: string; name: string }
 
-type ActorPickerProps = { projectId: string; disabled: boolean } & (
+type ActorPickerProps = { onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
   | { actorId: string | null; batch?: boolean; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
   | { actorId: null; batch?: never; characterId?: never; characterName?: never; onSaved?: never; onRecord: (id: string) => Promise<void> }
 )
 
 /** 复用项目演员检索。补记定妆照时不提供导入、改选或解除默认选角。 */
-export function DefaultActor({ projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
+export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
   const [importing, setImporting] = useState(false)
-  const [current, setCurrent] = useState<Actor>()
+  const [missing, setMissing] = useState(false)
+  const [photos, setPhotos] = useState<string[] | null>()
+  const [current, setCurrent] = useState<Actor & { failed?: boolean }>()
   const [open, setOpen] = useState(false)
   const [choice, setChoice] = useState<Actor | null>(null)
   const [expected, setExpected] = useState(actorId)
@@ -31,13 +35,24 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   useEffect(() => {
+    setMissing(false)
+    setPhotos(undefined)
+    setCurrent(undefined)
     if (!actorId) return
     const request = StudioEntitiesApi.get('actor', actorId)
-    request.then(({ data }) => setCurrent(data as Actor)).catch(() => {
-      if (!request.isCancelled) setCurrent({ id: actorId, name: t('加载失败') })
+    let active = true
+    request.then(({ data }) => {
+      if (!active) return
+      if (!data || data.project_id !== projectId) throw new Error()
+      setCurrent(data as Actor)
+      if (onManage) void readResourceImages('actor', actorId).then(rows => {
+        if (active) setPhotos(rows.flatMap(row => row.file_id ? [row.file_id] : []))
+      }).catch(() => { if (active) setPhotos(null) })
+    }).catch(() => {
+      if (active) setCurrent({ id: actorId, name: t('加载失败'), failed: true })
     })
-    return () => request.cancel()
-  }, [actorId, t])
+    return () => { active = false; request.cancel() }
+  }, [actorId, projectId, onManage, t])
   useEffect(() => {
     if (!open) return
     setLoading(true)
@@ -54,7 +69,28 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
     }).finally(() => { if (!request.isCancelled) setLoading(false) })
     return () => request.cancel()
   }, [projectId, open, query, page])
+  // 冲突后先拿到当前人选的姓名，才能让用户确认覆盖。
+  const awaitingReview = conflict && expected !== null && (current?.id !== expected || current.failed)
+  const pending = useRef<{ input: string; id: string } | null>(null)
+  async function assign(entityId: string, actor_id: string | null, expected_actor_id: string | null) {
+    const input = JSON.stringify([entityId, actor_id, expected_actor_id])
+    const retry = pending.current?.input === input
+    if (!retry) pending.current = { input, id: crypto.randomUUID() }
+    await StudioEntitiesService.setCharacterDefaultActor({
+      entityId, requestBody: { actor_id, expected_actor_id, request_id: pending.current!.id },
+    })
+    // 上次成功后可能已经换角，旧回执不能作为当前人选展示。
+    if (retry) {
+      const { data } = await StudioEntitiesApi.get('character', entityId)
+      if (!data) throw new Error(t('加载失败'))
+      pending.current = null
+      return data.default_actor_id ?? null
+    }
+    pending.current = null
+    return actor_id
+  }
   const save = async () => {
+    if (awaitingReview) return
     setSaving(true)
     try {
       const id = choice?.id ?? null
@@ -64,9 +100,10 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
         setOpen(false)
         return
       }
-      if (characterId) await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id, expected_actor_id: expected } })
-      onSaved(id)
-      setExpected(id)
+      const saved = characterId ? await assign(characterId, id, expected) : id
+      if (characterId) onConfirmed?.()
+      onSaved(saved)
+      setExpected(saved)
       setConflict(false)
       if (!characterId || choiceRef.current === choice) setOpen(false)
     } catch (reason) {
@@ -93,6 +130,7 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
   const name = actorId ? current?.id === actorId ? current.name : '…' : t('未选角')
   return <>
     <Button block className="mb-2" disabled={disabled || !!actorId && current?.id !== actorId} onClick={() => {
+      pending.current = null
       setPage(1)
       setQuery('')
       setExpected(actorId)
@@ -101,10 +139,26 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
       setChoice(choiceRef.current)
       setOpen(true)
     }}><span className="truncate" title={onRecord ? undefined : name}>{onRecord ? t('记录实际演员') : batch ? t('本次演员 · {{name}}', { name }) : t('默认演员 · {{name}}', { name })}</span></Button>
+    {onManage && actorId && current?.id === actorId && <div>
+      {photos === null ? t('档案照不可用，请重新选择图片') : photos && <>
+        <Space wrap>
+          {missing && <small>{t('部分档案照不可用，请重新选择图片')}</small>}
+          {!missing && !photos.length && <small>{t('暂无档案照，请补充图片')}</small>}
+          <Image.PreviewGroup>
+            {photos.map(id => <Image key={id} src={buildFileDownloadUrl(id)} alt={name}
+              width={56} height={56} style={{ objectFit: 'contain' }} onError={() => {
+                setMissing(true)
+                setPhotos(previous => previous?.filter(file => file !== id))
+              }} />)}
+          </Image.PreviewGroup>
+        </Space>
+        <Button block className="!h-auto whitespace-normal break-all" disabled={disabled} onClick={() => onManage(actorId)}>{t('管理{{name}}的档案照', { name })}</Button>
+      </>}
+    </div>}
     <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
       okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? conflict ? t('核对后保存') : t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
-      okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading }}>
+      okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading || awaitingReview }}>
       <Space direction="vertical" className="w-full">
         {onRecord && <div>{t('记录后保留当时的演员信息，不会更改默认选角。')}</div>}
         {characterId && <Button disabled={saving} onClick={() => { setOpen(false); setImporting(true) }}>{t('从资产库导入演员')}</Button>}
@@ -113,13 +167,19 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
         {error && <Alert type="error" message={error} />}
         {loading ? <Spin /> : <Radio.Group value={choice?.id ?? null} disabled={saving && !characterId}
           onChange={e => {
+            setError('')
             choiceRef.current = actors.find(item => item.id === e.target.value) ?? null
             setChoice(choiceRef.current)
           }}>
           <Space direction="vertical">
             {actors.map(item => <Radio key={item.id} value={item.id} className="break-all">{item.name}</Radio>)}
             {!actors.length && !error && <span>{t('暂无数据')}</span>}
-            {actorId && <Radio value={null}>{batch ? t('未选角') : t('解除选角')}</Radio>}
+            {actorId && (characterId ? (
+              <div className="mt-2 border-t border-solid border-[#e5eaf0] pt-2 text-sm">
+                <Radio value={null}>{t('解除选角')}</Radio>
+                {!choice && <div role="status">{t('保存后将解除选角，演员和照片仍会保留。')}</div>}
+              </div>
+            ) : <Radio value={null}>{batch ? t('未选角') : t('解除选角')}</Radio>)}
           </Space>
         </Radio.Group>}
         <Pagination simple hideOnSinglePage current={page} pageSize={8} total={total} onChange={setPage} disabled={saving} />
@@ -137,10 +197,9 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
           onSaved(latest)
           throw new Error(t('当前选角已变化，请核对后重试。'))
         }
-        if (latest !== id) {
-          await StudioEntitiesService.setCharacterDefaultActor({ entityId: characterId, requestBody: { actor_id: id, expected_actor_id: latest } })
-        }
-        onSaved(id)
+        const saved = latest === id ? id : await assign(characterId, id, latest)
+        onConfirmed?.()
+        onSaved(saved)
       }} />}
   </>
 }

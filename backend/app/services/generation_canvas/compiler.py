@@ -128,7 +128,9 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             issue('SOURCE_NOT_CONNECTED', '引用来源未连接，请手动连接或替换', ref.id, path)
         elif not source.available:
             message = '引用的来源位置暂无实际输出'
-            if source.frame_selection:
+            if ref.source.card_id in prepared.scene_image_sources:
+                message = '场次对象的所选图片不可用，请重新选择资源或图片'
+            elif source.frame_selection:
                 message = '等待选帧' if source.processing_status == 'awaiting_selection' else source.processing_error or '等待源视频'
             issue('OUTPUT_MISSING', message, ref.id, path)
             if source.processing_status:

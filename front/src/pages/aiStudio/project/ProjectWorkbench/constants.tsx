@@ -37,7 +37,7 @@ export const projectNavigationGroups: { label: string; items: ProjectNavigationI
   ] },
   { label: '项目资源', items: [
     { key: 'actors', label: '演员', icon: <UserOutlined /> },
-    { key: 'roles', label: '角色', icon: <UserOutlined /> },
+    { key: 'roles', label: '制作角色', icon: <UserOutlined /> },
     { key: 'scenes', label: '场景', icon: <PictureOutlined /> },
     { key: 'props', label: '道具', icon: <ScissorOutlined /> },
     { key: 'costumes', label: '服装', icon: <ScissorOutlined /> },

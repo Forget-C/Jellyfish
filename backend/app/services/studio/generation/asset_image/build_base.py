@@ -126,11 +126,23 @@ def _resolve_edit_options(options: AssetPromptOptions, image_row: Any) -> AssetP
     return options.model_copy(update={"references": references})
 
 
+def prompt_description(entity_type, asset):
+    """旧上传和角色转化演员的外貌须首次确认后才能参与生成。"""
+    if entity_type == "actor" and not asset.details_editable and (
+        asset.origin == "upload" or asset.source_character_id
+    ):
+        return ""
+    return asset.description
+
+
 async def resolve_source_options(db, entity_type, asset, options):
     """图片来源必须有主体参考，风格属于单次生成而非不可编辑的档案。"""
     if (asset.origin or "created") == "created" or asset.details_editable:
         if entity_type != "character" and (options.style is not None or options.visual_style is not None):
             raise HTTPException(422, "设定创建对象的风格由档案维护")
+        # 制作角色的长期参考仅在本次明确选用时参与生成。
+        if entity_type == "character" and options.references is None:
+            return options.model_copy(update={"references": []})
         return options
     from app.services.studio.entity_specs import entity_spec  # pylint: disable=import-outside-toplevel
     from app.models.studio import Project, ProjectStyle, ProjectVisualStyle  # pylint: disable=import-outside-toplevel
@@ -183,7 +195,7 @@ async def build_resource_image_base_draft(db, *, entity_type, entity_id, image_i
         [reference.model_dump(exclude_none=True) for reference in references])
     refs, instruction = await resolve_prompt_references(db, references)
     prompt, template_id, template_version, variables = await _build_asset_prompt(
-        db, relation_type=f"{entity_type}_image", name=asset.name, description="" if getattr(asset, "source_character_id", None) and not asset.details_editable else asset.description,
+        db, relation_type=f"{entity_type}_image", name=asset.name, description=prompt_description(entity_type, asset),
         tags=getattr(asset, "tags", None), visual_style=options.visual_style or asset.visual_style, style=options.style or asset.style,
         image_row=image, template_id=getattr(asset, "prompt_template_id", None),
         reference_instruction=instruction, options=options,

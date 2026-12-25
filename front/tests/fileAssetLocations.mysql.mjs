@@ -50,7 +50,9 @@ try {
   await data(await admin.post(studio + '/entities/character', { data: { id: run, name: run, project_id: a, references } }))
   const alternate = await upload('primary')
   const primary = await add(actor, alternate.id)
-  await data(await admin.patch(actor + '/images/' + primary.id, { data: { is_primary: true } }))
+  await data(await admin.patch(actor + '/images/' + primary.id, { data: {
+    is_primary: true, expected_choice: { file_id: primary.file_id, view_angle: primary.view_angle, primary: first.id },
+  } }))
   assert.deepEqual((await locations()).map(row => [row.kind, row.image_id, row.reference_role]), [
     ['actor', first.id, null], ['actor', second.id, null], ['character', null, 'identity'], ['character', null, 'style'],
   ])
@@ -60,12 +62,16 @@ try {
     await add(url + '/' + run, image.id)
   }
   await add(role, image.id)
-  await data(await admin.patch(actor, { data: { name: 'renamed-' + run } }))
+  await data(await admin.patch(actor, { data: { name: 'renamed-' + run, expected_settings: { name: run } } }))
   assert.equal((await locations())[0].asset_name, 'renamed-' + run)
   assert.equal((await locations()).length, 8)
   assert.equal((await data(await admin.get(path))).usage_count, 8)
-  assert.equal((await admin.delete(actor + '/images/' + first.id)).status(), 409)
-  await data(await admin.delete(actor + '/images/' + second.id))
+  const protectedPhotoPath = actor + '/images/' + first.id
+  const protectedPhotoPathReview = await data(await admin.get(protectedPhotoPath + '/removal'))
+  assert.equal((await admin.delete(protectedPhotoPath, { params: { review: protectedPhotoPathReview.review } })).status(), 409)
+  const removedPhotoPath = actor + '/images/' + second.id
+  const removedPhotoPathReview = await data(await admin.get(removedPhotoPath + '/removal'))
+  await data(await admin.delete(removedPhotoPath, { params: { review: removedPhotoPathReview.review } }))
   assert.equal((await locations()).length, 7)
   assert.equal((await data(await admin.get(path))).usage_count, 7)
   assert.ok(!(await locations()).some(row => row.kind === 'actor' && row.image_id === second.id))
