@@ -56,6 +56,11 @@ try {
   const start = await snapshot()
   const open = async (actor, reverse) => {
     await page.goto(origin + '/projects/' + second.id + '?tab=actors')
+    if (page.viewportSize().width === 390) {
+      const search = page.getByLabel('搜索项目资源', { exact: true })
+      await search.fill(actor.name)
+      await search.press('Enter')
+    }
     await button(actor.name).click()
     await button('更多操作').click()
     await page.getByRole('menuitem', { name: reverse ? '从导入来源更新项目' : '更新导入来源', exact: true }).click()
@@ -100,8 +105,8 @@ try {
   await button('更多操作').click()
   await page.getByRole('menuitem', { name: '另建库演员', exact: true }).click()
   await page.getByText(/另建后独立维护/).waitFor()
-  await open(two, true)
   await page.setViewportSize({ width: 390, height: 844 })
+  await open(two, true)
   await preview(true)
   const end = await confirm(library, two, pushed)
   for (const [source, target] of [[one, two], [one, local], [derived, library], [one, other], [local, other],
