@@ -2,6 +2,7 @@
 import httpx
 import pytest
 from tests.test_project_cover_api import PNG
+from tests.test_generation_canvas_check_reference_media import solid_png
 
 from app import dependencies
 from app.models.llm import Model
@@ -44,18 +45,19 @@ async def test_mcp_can_select_published_copy_but_cannot_use_project_original(run
         transport=httpx.ASGITransport(app=app), base_url='http://test',
     ) as web:
         entities = '/api/v1/studio/entities'
-        role_path = f'{entities}/character/project-role'
-        created = await web.post(f'{entities}/character', json={
-            'id': 'project-role', 'name': 'Private captain', 'project_id': runtime.project_id,
+        actor_path = f'{entities}/actor/project-captain'
+        created = await web.post(f'{entities}/actor', json={
+            'id': 'project-captain', 'name': 'Private captain', 'project_id': runtime.project_id,
         })
         assert created.status_code == 201, created.text
         original_ids = []
-        for angle, pixels in (('FRONT', b'captain front'), ('LEFT', b'captain profile')):
+        profile = solid_png((20, 150, 20))
+        for angle, pixels in (('FRONT', solid_png((160, 20, 20))), ('LEFT', profile)):
             upload = await web.post('/api/v1/studio/files/upload', files={'file': ('captain.png', pixels, 'image/png')})
             assert upload.status_code == 201, upload.text
             original_id = upload.json()['data']['id']
             original_ids.append(original_id)
-            created_image = await web.post(role_path + '/images', json={'file_id': original_id, 'view_angle': angle})
+            created_image = await web.post(actor_path + '/images', json={'file_id': original_id, 'view_angle': angle})
             assert created_image.status_code == 201, created_image.text
 
         private = await web.post(f'{entities}/actor', json={
@@ -68,11 +70,7 @@ async def test_mcp_can_select_published_copy_but_cannot_use_project_original(run
             assert denied.isError and '404' in denied.content[0].text
         assert all('publish' not in tool.name for tool in (await mcp.list_tools()).tools)
 
-        photos = (await web.get(role_path + '/images')).json()['data']['items']
-        published = await web.post(role_path + '/publish-to-library', json={
-            'name': 'Shared captain',
-            'expected_profile_images': [{key: row[key] for key in ("id", "file_id", "view_angle", "is_primary", "is_view_default")} for row in photos],
-        })
+        published = await web.post(actor_path + '/publish-to-library', json={'name': 'Shared captain'})
         assert published.status_code == 201, published.text
         shared_id = published.json()['data']['id']
         summary = await invoke(mcp, 'shared_asset_read', kind='actor', asset_id=shared_id)
@@ -88,7 +86,7 @@ async def test_mcp_can_select_published_copy_but_cannot_use_project_original(run
         assert legacy.status_code == 403, legacy.text
         original = await web.post('/api/v1/studio/files/upload', files={'file': ('back.png', PNG, 'image/png')})
         back = original.json()['data']['id']
-        for parent in (f'{entities}/actor/{shared_id}', role_path):
+        for parent in (f'{entities}/actor/{shared_id}', actor_path):
             response = await web.post(parent + '/images', json={'file_id': back, 'view_angle': 'BACK'})
             assert response.status_code == 201, response.text
         images = (await invoke(mcp, 'shared_asset_list_images', kind='actor', asset_id=shared_id))['items']
@@ -100,7 +98,7 @@ async def test_mcp_can_select_published_copy_but_cannot_use_project_original(run
         private_path = selected['preview_path'].replace(selected['file_id'], original_ids[0])
         assert (await web.get(private_path, headers=AUTHORIZATION)).status_code == 404
         preview = await web.get(selected['preview_path'], headers=AUTHORIZATION)
-        assert preview.status_code == 200 and preview.content == b'captain profile'
+        assert preview.status_code == 200 and preview.content == profile
 
         canvas = await invoke(mcp, 'canvas_create_free', command={'name': 'Select an asset image'})
         ref, document = canvas['canvas_ref'], canvas['document']

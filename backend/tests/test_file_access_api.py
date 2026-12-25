@@ -344,6 +344,10 @@ async def test_library_transfer_requires_both_scopes_and_independent_files(api):
     copied = {file_id, shared}
     for kind, project in (("actor", first), ("character", second)):
         imported = await client.post(f"entities/{kind}/image-source", json={**body, "project_id": project})
+        if kind == "character":
+            assert imported.status_code == 409, imported.text
+            assert (await client.get(f"entities/character/{target}")).status_code == 404
+            continue
         assert imported.status_code == 201, imported.text
         key = await image(kind, target)
         assert key not in copied

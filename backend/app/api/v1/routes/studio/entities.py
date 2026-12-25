@@ -87,6 +87,7 @@ async def create_asset_analysis_task(
 
 
 @router.post("/{entity_type}/image-source", response_model=ApiResponse[dict[str, Any]], status_code=201,
+             responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写或请求与已有记录冲突"}},
              summary="从上传图片或资产库创建独立图片来源对象")
 async def create_image_source_entity(
     entity_type: str, body: ImageSourceRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
@@ -112,6 +113,7 @@ class AdoptReferenceMainRequest(BaseModel):
 
 
 @router.post("/{entity_type}/{entity_id}/adopt-reference-main", response_model=ApiResponse[dict[str, Any]],
+             responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写或请求与已有记录冲突"}},
              summary="采用参考图的独立副本作为对象主图")
 async def adopt_entity_reference_main(
     entity_type: str, entity_id: str, body: AdoptReferenceMainRequest,
@@ -193,7 +195,8 @@ async def list_entities(
     return paginated_response(payload, page=page, page_size=page_size, total=total)
 
 
-@router.post("/{entity_type}", response_model=ApiResponse[dict[str, Any]], status_code=status.HTTP_201_CREATED, summary="统一创建实体")
+@router.post("/{entity_type}", response_model=ApiResponse[dict[str, Any]], status_code=status.HTTP_201_CREATED,
+             responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写或请求与已有记录冲突"}}, summary="统一创建实体")
 async def create_entity(
     entity_type: str,
     body: ActorCreate | CharacterCreate | SceneCreate | PropCreate | CostumeCreate,

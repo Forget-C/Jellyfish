@@ -50,10 +50,10 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, kind, object
   useEffect(() => {
     let current = true
     setLoading(true); setError('')
-    const sources = sameName ? ['project', 'library'] as const : [source]
+    const sources = kind === 'character' ? ['project'] as const : sameName ? ['project', 'library'] as const : [source]
     void Promise.all(sources.map(async currentSource => {
       const response = await StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
-        entityType: currentSource === 'library' && kind === 'character' ? 'actor' : kind,
+        entityType: kind,
         projectId: currentSource === 'project' ? projectId : undefined,
         q: query, exactName: sameName ? objectName : undefined, page, pageSize: 12 })
       return { items: ((response.data?.items ?? []) as ResourceChoice[]).map(row => ({ ...row, source: currentSource })), total: response.data?.pagination.total ?? 0 }
@@ -66,7 +66,7 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, kind, object
     if (!selected) return
     let current = true
     setPictures([]); setPicturesLoading(true); setPictureError('')
-    void readResourceImages(selected.source === 'library' && kind === 'character' ? 'actor' : kind, selected.id).then(value => { if (current) setPictures(value.filter(image => image.file_id)) })
+    void readResourceImages(kind, selected.id).then(value => { if (current) setPictures(value.filter(image => image.file_id)) })
       .catch(cause => { if (current) setPictureError(apiErrorMessage(cause)) })
       .finally(() => { if (current) setPicturesLoading(false) })
     return () => { current = false }
@@ -99,7 +99,7 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, kind, object
       <div className="object-resource-picker-toolbar">
       {importing && !casting && <p>{uiText("复制全部有效图片，后续修改与资产库独立保存。")}</p>}
       {assetId && <Alert type="info" showIcon message={uiText("重新选用将更新本场及沿用它的画布动态参考。原资源、固定图片与已受理任务会保留。")} />}
-      {!importing && !sameName && <Segmented aria-label={uiText("资源来源")} value={source} options={[{ value: 'project', label: uiText("项目资源") }, { value: 'library', label: uiText("资产库") }]} disabled={pending || created} onChange={value => {
+      {kind !== 'character' && !importing && !sameName && <Segmented aria-label={uiText("资源来源")} value={source} options={[{ value: 'project', label: uiText("项目资源") }, { value: 'library', label: uiText("资产库") }]} disabled={pending || created} onChange={value => {
         setSource(value as typeof source); setSearch(''); setQuery(''); setPage(1); setSelected(undefined); setPictures([])
       }} />}
       {!sameName && <Input.Search value={search} aria-label={importing ? uiText("搜索来源资产") : source === 'library' ? uiText("搜索资产库资源") : uiText("搜索项目资源")} placeholder={uiText("搜索名称或描述")} allowClear onSearch={value => { setQuery(value.trim()); setPage(1) }} onChange={event => { setSearch(event.target.value); if (!event.target.value) { setQuery(''); setPage(1) } }} disabled={pending || created} />}
