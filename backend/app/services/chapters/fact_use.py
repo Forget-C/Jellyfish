@@ -1,5 +1,6 @@
 """只投影指定章节、版本和事件的用途依据，不传递分析回包。"""
 from contextvars import ContextVar
+from itertools import islice
 from typing import Literal
 
 from pydantic import BaseModel
@@ -189,22 +190,61 @@ async def read_use(db, chapter, use, index, purpose, person):
     return project_event(state, index, purpose, person).model_copy(update={'revision': revision})
 
 
+def _item_evidence(state, name):
+    """按物件逐项取证。持有变化和拥有各自取自正式判断，不从人物认知反推。"""
+    people = {p['id']: p for p in [*(state.get('identity_reading') or {}).get('identities', []),
+                                   *state.get('identities', [])]}
+    targets = {key for key, person in people.items() if name == person['name']
+               or any(alias['excerpt'] == name for alias in person.get('aliases', []))}
+    for index, event in enumerate(state.get('events', [])):
+        transfer = event.get('transfer')
+        fact = project_event(state, index, 'action')
+        if fact.status != '可用' or not any(
+                p.identity_id in targets and {'被递交物', '保管物', '持有物'}.intersection([p.role, *p.additional_roles])
+                for p in fact.participants):
+            continue
+        evidence = dict(event=index + 1, source=fact.model_dump(exclude_none=True))
+        judgments = event.get('judgments', {})
+        if transfer and transfer['item'] in targets and not judgments.get('transfer', {}).get('pending_review'):
+            evidence['transfer'] = transfer
+        if event.get('outcome') and not judgments.get('outcome', {}).get('pending_review'):
+            evidence['outcome'] = FactSource(**event['outcome']).model_dump()
+        yield evidence
+    for row in state.get('relations', []):
+        if (row['target'] not in targets or row['code'] not in ('owns', 'keeps', 'holds')
+                or row.get('needs_review') or row.get('pending_review')):
+            continue
+        fields = ('source', 'target', 'code', 'start', 'excerpt', 'joint_sources',
+                  'scope', 'period', 'restriction', 'qualifiers', 'decision')
+        yield dict(name=people[row['source']]['name'], **{k: row[k] for k in fields if k in row})
+
+
 async def search_saved(db, project_id, query, *, lock=False):
-    """限定章序及本章可读原词，只给候选位置。直达时也须匹配同一线索。"""
+    """限定章序及本章可读原词，按需查物件依据或候选位置。直达时也须匹配同一线索。"""
     if query.full_text:
         return dict(status='读取受限', reason='超出正式出处的正文需另获授权')
-    if not query.chapter_indices or (query.event and len(query.chapter_indices) != 1):
+    if not query.chapter_indices or (query.event and (len(query.chapter_indices) != 1 or query.item_evidence)):
         return dict(status='查询失败')
     stmt = select(Chapter).where(
         Chapter.project_id == project_id, Chapter.index.in_(query.chapter_indices)).order_by(Chapter.index)
     chapters = (await db.scalars(stmt.with_for_update() if lock else stmt)).all()
+    limit = query.page_size or 10
     items = []
     available = False
     for chapter in chapters:
+        if len(items) > limit:
+            break
         if chapter.project_id != project_id or not await allows_chapter(db, chapter, "read"):
             return dict(status='读取受限')
         revision, state = await _saved(db, chapter, lock)
         if state is None:
+            continue
+        if query.item_evidence:
+            available |= bool(state.get('events') or state.get('relations'))
+            remaining = limit - len(items)
+            evidence = islice(_item_evidence(state, query.name), remaining + 1)
+            items.extend(dict(chapter_id=chapter.id, chapter_index=chapter.index, revision=revision, **item)
+                         for item in evidence)
             continue
         for index in range(len(state.get('events', []))):
             fact = project_event(state, index, 'action')
@@ -219,7 +259,9 @@ async def search_saved(db, project_id, query, *, lock=False):
                        revision=revision, action=fact.action)
             if query.event:
                 return dict(status='完整', **row, source=fact.model_dump(exclude_none=True))
-            if len(items) == (query.page_size or 10):
-                return dict(status='仍有剩余', items=items)
             items.append(row)
+            if len(items) > limit:
+                break
+    if len(items) > limit:
+        return dict(status='仍有剩余', items=items[:-1])
     return dict(status='完整' if items else '范围内无匹配' if available else '资料未建立', items=items)

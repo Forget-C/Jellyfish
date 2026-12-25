@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
-import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
+import { analyzeChapter, createChapter, enterUnderstanding } from './chapter-entry.mjs'
 import { singleEnv, lines, raw as source, events, claim, quote, outline } from './chapter-single-fixture.mjs'
 
 const large = process.argv.includes('--large')
@@ -49,9 +49,15 @@ if (review) {
 
 const third = process.argv.includes('--third')
 const verifySource = process.argv.includes('--source')
-const handoff = third || verifySource || process.argv.includes('--handoff')
+const items = process.argv.includes('--items')
+const question = '谁接住了眼镜？'
+if (items) singleEnv.CANVAS_BROWSER_REVISION = JSON.stringify({ text: question, edited: {
+  IDENTITY_CLUES: [{ name: '眼镜', project: true, chapter_indices: [1], item_evidence: true }],
+  ANALYSIS: { identities: [{ name: '眼镜', unit: 1, excerpt: '眼镜', reason: '交接物件', attributes: { kind: 'object' } }] },
+} })
+const handoff = items || third || verifySource || process.argv.includes('--handoff')
 const projectOutline = process.argv.includes('--project-outline')
-const suffix = projectOutline ? 404 : third ? 401 : verifySource ? 202 : handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
+const suffix = items ? 407 : projectOutline ? 404 : third ? 401 : verifySource ? 202 : handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-single-', port: 35600 + suffix, apiPort: 38600 + suffix,
   env: { ...singleEnv,
@@ -317,6 +323,22 @@ try {
       assert.deepEqual(await snapshot(), before)
       assert.equal((await get(tasks)).items.length, 5)
       assert.equal((await get(controls)).analysis_calls.length, 6)
+    }
+    if (items) {
+      const other = await device()
+      const next = await enterUnderstanding({ page: other, url, index: 2, title: '次日', raw: question })
+      await other.getByRole('button', { name: '故事身份', exact: true }).click()
+      await analyzeChapter(other, { id: next.id, api, send: get }, '仅全文身份')
+      const { analysis_calls, identity_feedback } = await get(controls)
+      assert.ok(!analysis_calls.at(-2).includes('工程师'))
+      const [delivery, owner] = identity_feedback.results[0].project.items
+      assert.equal(delivery.revision, records[0].id)
+      assert.deepEqual(delivery.transfer, { ended: ids.林渡, started: ids.阿旧, item: ids.眼镜 })
+      assert.equal(delivery.outcome.excerpt, '阿旧接住了')
+      assert.deepEqual([owner.code, owner.source, owner.target, owner.excerpt], ['owns', ids.工程师, ids.眼镜, lines[1]])
+      assert.equal(identity_feedback.results[0].project.items.length, 2)
+      assert.deepEqual(await history(), records)
+      assert.deepEqual((await get(studio + '/projects/canvas-project/story-identities')).items, [])
     }
     if (verifySource) {
       const lookup = studio + '/chapters/saved-source?project_id=canvas-project&chapter_index=1&event='
