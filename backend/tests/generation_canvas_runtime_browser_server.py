@@ -132,7 +132,9 @@ class ControlledModel:
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
         if (fixture := os.getenv("CANVAS_TEST_SOURCE_REVIEW")) and (
-                not os.getenv('CANVAS_BROWSER_ANALYSIS') or 'idea' in json.loads(messages[1].content)):
+                not os.getenv('CANVAS_BROWSER_ANALYSIS')
+                or messages[1].content.startswith(('## 原文剧本', '## 一致性检查结果'))
+                or 'idea' in json.loads(messages[1].content)):
             prompt = messages[1].content
             control.setdefault("source_calls", []).append(prompt)
             if control["fail_next"]:
@@ -142,6 +144,12 @@ class ControlledModel:
                 key = 'idea'
             elif 'ScriptSimplificationResult' in messages[0].content:
                 key = 'simplify'
+            if (expected := os.getenv('CANVAS_BROWSER_EXPECT_SOURCE')) and key in ('check', 'repair'):
+                assert f'## 原文剧本\n{expected}\n\n##' in prompt
+                if key == 'repair':
+                    selected = json.loads(prompt.split('\n', 1)[1].split('\n\n## 原文剧本')[0])['issues']
+                    assert [item['excerpt'] for item in selected] == [
+                        item['excerpt'] for item in json.loads(fixture)['check']['issues']]
             response = json.loads(fixture)[key]
             if key == 'idea' and 'variants' in response:
                 response = {'candidate': response['variants'][json.loads(prompt)['suggestion']]}
@@ -1399,7 +1407,8 @@ class HarnessProvider(BaseChatModel):
         return self.bind(tools=tools, **kwargs)
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        if os.getenv('CANVAS_BROWSER_ANALYSIS') and os.getenv('JELLYFISH_SOURCE_AGENT') == '1':
+        if (os.getenv('CANVAS_BROWSER_ANALYSIS') and os.getenv('JELLYFISH_SOURCE_AGENT') == '1'
+                and not messages[1].content.startswith('## 一致性检查结果')):
             control['classification_tools'] = [tool['function']['name'] for tool in kwargs.get('tools', [])]
             control['classification_prompt'] = messages[0].content
             return ChatResult(generations=[ChatGeneration(message=self._controlled.invoke(messages))])

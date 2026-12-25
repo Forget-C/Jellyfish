@@ -35,14 +35,25 @@ const start = raw.indexOf('他敲门')
 const events = [{ start, excerpt: '他敲门。', action: '敲门', nature: '实际发生', layer: '现实',
   audience: '可见', story_time: '首镜', participants: [{ identity_id: 0, role: '敲门者', start, excerpt: '他' }],
   accounts: [{ start: raw.indexOf('场记'), excerpt: lines[6], viewpoint: '场记' }] }]
+const repair = process.argv.find(arg => arg.startsWith('--repair='))?.split('=')[1]
+const port = { long: 31918, outside: 31618, legal: 31718, late: 31818 }[repair] ?? 31603
+const excerpt = raw.slice(raw.lastIndexOf('黑衣人：'), raw.indexOf('片尾') - 1)
+const legal = raw.replace(excerpt, excerpt.replace('在吗', '有人吗'))
+const outside = repair === 'outside' || repair === 'long'
+const candidate = outside ? legal.replace('在吗', repair === 'long' ? '开门' + '风吹过。'.repeat(450) : '开门') : legal
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-mixed-', port: 31603, apiPort: 32603,
+  prefix: 'chapter-mixed-', port, apiPort: port + 1000,
   env: { CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
+    ...(repair && { CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
+      check: { has_issues: true, issues: [{ excerpt, issue_type: 'fact', classification: 'ambiguity',
+        description: '第二声询问不清楚', suggestion: '明确询问屋里是否有人' }] },
+      repair: { optimized_script_text: candidate, change_summary: '调整对白' },
+    }) }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }) },
 })
-try {
+async function run() {
   let page = await device()
   const controls = api + '/test/runtime-controls'
   const { send, track } = storyboardRequests(page, controls)
@@ -161,6 +172,100 @@ try {
   assert.deepEqual(history[0].understanding.events, facts.events)
   assert.equal(history[0].understanding.classifications[8].question, '第二次是否为回声？')
   assert.deepEqual((await send(studio + '/chapters?project_id=' + project.id)).items.map(row => row.id), [id])
+  if (repair) {
+    await page.context().close()
+    page = await device()
+    track(page)
+    await open()
+    await button('原文一致性检查').click()
+    await button('检查结果').click()
+    const report = page.getByRole('dialog', { name: '原文一致性检查结果' })
+    await report.getByRole('combobox', { name: '问题1性质' }).click()
+    await page.locator('.ant-select-dropdown:visible').getByText('原文异常，需要修复', { exact: true }).click()
+    await report.getByLabel('问题1处理意见').fill('只改第二声')
+    const receipt = page.waitForResponse(r => r.url().endsWith('/text/optimization/tasks') && r.request().method() === 'POST')
+    if (repair === 'late') await send(controls, { report_mode: 'hold-repair' })
+    await button('生成修复建议').click()
+    const response = await receipt
+    const task = (await response.json()).data.task_id
+    const submitted = response.request().postDataJSON()
+    const preview = report.getByRole('region', { name: '江边 · 原文异常修复预览' })
+    const close = async () => {
+      await report.getByRole('button', { name: '关闭', exact: true }).last().click()
+      await report.waitFor({ state: 'hidden' })
+    }
+    const result = () => send(api + '/api/v1/film/tasks/' + task + '/result')
+    const manual = raw + '手写续稿。'
+    if (repair === 'late') {
+      assert.ok(await editor().isDisabled())
+      const other = await device()
+      await storyboardRequests(other, controls).send(path, { raw_text: manual }, 'PATCH')
+      await other.context().close()
+      assert.equal((await send(api + '/api/v1/film/tasks/' + task + '/status')).status, 'running')
+      await send(controls, { report_mode: '' })
+      await preview.waitFor()
+      assert.equal((await result()).result.optimized_script_text, legal)
+      await button('应用修复稿').click()
+      await report.getByText('正式章节已更新').waitFor()
+      assert.equal(await report.getByRole('button', { name: '应用修复稿', disabled: false }).count(), 0)
+      assert.equal(await editor().inputValue(), raw)
+    } else {
+      await preview.waitFor()
+      const verify = async () => {
+        await report.getByText(/修改超出所选范围，整份建议未应用且不可应用/).waitFor()
+        assert.equal(await preview.getByLabel('修改前').textContent(), raw)
+        assert.equal(await preview.getByLabel('修改后').textContent(), candidate)
+        assert.equal(await report.getByRole('button', { name: /应用|采用/ }).count(), 0)
+        assert.equal(await editor().inputValue(), raw)
+      }
+      if (outside) {
+        await verify()
+        assert.deepEqual((await result()).result, { rejection_reason: 'outside_selection', applicable: false })
+        if (repair === 'long') {
+          await preview.getByText('无法可靠定位变化，请对照两侧全文').waitFor()
+          assert.equal(await preview.locator('mark').count(), 0)
+        } else {
+          assert.match(await preview.getByRole('status').innerText(), /越界/)
+          await preview.getByRole('button', { name: '下一处' }).click()
+          assert.match(await preview.getByRole('status').innerText(), /选中范围内/)
+        }
+        await close()
+        await button('检查结果').click()
+        await verify()
+        assert.equal((await send(response.url(), submitted)).task_id, task)
+        for (const script_text of [candidate, legal]) {
+          const replay = await page.request.post(response.url(), { data: { ...submitted, script_text } })
+          assert.equal(replay.status(), 409, await replay.text())
+        }
+        await verify()
+      } else {
+        await button('应用修复稿').click()
+        await report.waitFor({ state: 'hidden' })
+        assert.equal(await editor().inputValue(), legal)
+      }
+    }
+    await page.context().close()
+    page = await device()
+    track(page)
+    await open()
+    assert.equal(await editor().inputValue(), repair === 'late' ? manual : raw)
+    const prompts = (await send(controls)).source_calls
+    assert.equal(prompts.length, 2)
+    assert.ok(prompts.every(text => text.includes(raw)))
+    const selection = JSON.parse(prompts[1].split('## 一致性检查结果\n')[1].split('\n\n## 原文剧本')[0])
+    assert.deepEqual(selection.issues.map(i => [i.excerpt, i.instruction]), [[excerpt, '只改第二声']])
+    const revisions = await send(path + '/history')
+    if (repair === 'late') {
+      assert.equal(revisions[0].raw_text, manual)
+      assert.deepEqual(revisions.slice(1), history)
+    } else {
+      assert.deepEqual((await send(path)).understanding, saved.understanding)
+      assert.deepEqual(revisions, history)
+    }
+    assert.deepEqual(await calls(), received)
+    console.log(repair, id, task)
+    return
+  }
   const viewport = page.viewportSize()
   const position = await selection()
   await page.setViewportSize({ ...viewport, width: 390 })
@@ -228,6 +333,10 @@ try {
   assert.equal(records[0].understanding.classifications.find(row => row.excerpt === lines[4]).question, '旧屋在哪一岸？')
   assert.ok(!records[2].understanding.classifications.find(row => row.excerpt === lines[4]).question)
   assert.deepEqual(await calls(), received)
+}
+
+try {
+  await run()
 } finally {
   await cleanup()
 }
