@@ -8,7 +8,7 @@ from app.services.studio.entity_specs import entity_spec
 from app.services.studio.files import require_available_file
 
 
-async def validate_resource_references(db, kind, project_id, references, *, saving=False,
+async def validate_resource_references(db, kind, project_id, references, *, saving=False, saved_references=(),
                                        missing_image="参考图片不属于所选对象"):
     """校验明确图片来源；选择参考不创建资产或项目关联。"""
     subjects, costumes = set(), set()
@@ -68,7 +68,9 @@ async def validate_resource_references(db, kind, project_id, references, *, savi
         )
         if reference.get("source_image_id") is not None:
             query = query.where(spec.image_model.id == reference["source_image_id"])
-        if reference.get("view_angle") is not None:
+        # 保留同一用途的原选图角度，成员和文件仍须逐项核实。
+        retained = source_kind == "actor" and reference.get("source_image_id") is not None and reference in saved_references
+        if reference.get("view_angle") is not None and not retained:
             query = query.where(spec.image_model.view_angle == reference["view_angle"])
         image = await db.scalar(query.limit(1))
         if image is None:
