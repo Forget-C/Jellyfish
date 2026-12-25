@@ -8,10 +8,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.contracts.task import TaskStatus
+from app.core.permissions import PermissionResource
 from app.core.tenant_access import request_initiator
 from app.models.studio import Chapter
 from app.models.task import Task
 from app.services.chapters.analysis import basis
+from app.services.chapters.batch_basis import batch_dependencies, changed_questions
 from app.services.chapters.batch_usage import BatchUsage, batch_usage
 from app.services.chapters.project_impacts import ChapterImpact, chapter_impacts
 from app.services.one_shot_agents import SOURCE_ANALYSIS
@@ -90,9 +92,17 @@ async def progress(db, project_id, batch_id=None):
         for task in tasks:
             if task.target_removed:
                 continue
+            resource = PermissionResource(kind='task', tenant_id=task.tenant_id, project_id=project_id, resource_id=task.id)
+            if not await db.access.policy.allows(db.access.principal, 'read', resource):
+                continue
             chapter = await db.get(Chapter, task.input_snapshot['task_public_metadata']['chapter_id'])
             if chapter and chapter.project_id == project_id and await allows_chapter(db, chapter, 'read'):
-                rows.append(_progress(task, chapters[task.id], total))
+                row = _progress(task, chapters[task.id], total)
+                for name in await changed_questions(db, chapter, task):
+                    row.unresolved.append(f'{name} · 依据已变化，请重新选择')
+                if task.error_code == 'task_access_denied':
+                    row.unresolved.append('执行资格已失效，请重新确认授权')
+                rows.append(row)
     return rows
 
 
@@ -132,14 +142,16 @@ async def start(db, project_id, body):
         inputs.prior['confirmations'] = state.get('confirmations', [])
         inputs.batch_questions = [row.model_dump(include={'name', 'original', 'current', 'question'})
                                   for row in questions]
+        frozen = [row.model_dump() for row in questions]
+        snapshot = dict(id=batch_id, digest=digest, questions=frozen,
+                        dependencies=await batch_dependencies(db, chapter, frozen))
         target = str(uuid5(body.request_id, key))
         receipt = await create_one_shot_task(
             db, operation=SOURCE_ANALYSIS, target_type='chapter_draft_analysis', target_id=target,
             request_id=target, project_id=project_id, reject_active=True, inputs=inputs,
             request_payload={'scope': 'identity_reading'}, title=f'旧章核对 · {chapter.title}',
             metadata=dict(project_id=project_id, chapter_id=key, draft_id=target),
-            snapshot_metadata={'chapter_batch': dict(id=batch_id, digest=digest,
-                                                     questions=[row.model_dump() for row in questions])})
+            snapshot_metadata={'chapter_batch': snapshot})
         # 首章任务承载整批共享账。与所有章节一并提交，Worker 只能看到已绑定的快照。
         root_id = root_id or receipt.task_id
         task = await db.get(Task, receipt.task_id)

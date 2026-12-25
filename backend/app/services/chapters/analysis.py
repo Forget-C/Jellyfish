@@ -430,6 +430,7 @@ def matches_analysis_basis(chapter, task):
                 and ChapterRead.model_validate(chapter).basis_version == version)
     snapshot = dict(task.input_snapshot['agent_input'])
     snapshot.pop('authorized', None)
+    snapshot.pop('batch_questions', None)
     snapshot.pop('fact_target', None)
     snapshot.pop('clue_project', None)
     if chapter is None or chapter.project_id != task.project_id:
@@ -605,6 +606,9 @@ async def deliver_analysis(db, task, result):
     """终态事务内核对依据，保留已有人工分类，不覆盖期间发生的编辑。"""
     from app.services.chapters.identity_clues import current_clues
 
+    if task.input_snapshot.get('chapter_batch'):
+        from app.services.chapters.batch_basis import require_batch_basis
+        await require_batch_basis(db, task, lock=True)
     inputs = task.input_snapshot['agent_input']
     checks = (result.get('identity_reading') or {}).get('project_checks')
     if inputs.get('facts_only') or inputs.get('outline_only'):

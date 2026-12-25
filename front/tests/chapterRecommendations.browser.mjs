@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const recheck = process.argv.includes('--recheck')
 const shared = process.argv.includes('--shared-limit')
 const outage = process.argv.includes('--outage')
 const single = process.argv.includes('--one-limit')
@@ -14,13 +15,107 @@ const identities = names.map((name, i) => ({
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-recommend-', port: metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
+  prefix: 'chapter-recommend-', port: recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: recheck ? 38845 : metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
   env: {
+    CHAPTER_IDENTITY_TEST: recheck ? '1' : '',
     CANVAS_BATCH_LIMIT: outage ? 'outage' : single ? 'single' : shared ? 'shared' : '',
     JELLYFISH_SOURCE_LIMITS: JSON.stringify(shared ? { operation: { requests: 2 } } : {}),
     CANVAS_BROWSER_BATCH_REVIEW: batch ? '1' : '', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
-try {
+async function verifyBatchAccess({
+  page, api, studio, story, send, create, adjust, targets, revised, list, endpoint, body, path, before, second,
+}) {
+  const calls = async () => (await (await page.request.get(api + '/test/runtime-controls')).json())
+    .analysis_calls.map(value => JSON.parse(value)).filter(row => row.review_questions)
+  const finished = async id => {
+    for (let i = 0; i < 150; i++) {
+      const rows = (await send(endpoint)).filter(row => row.batch_id === id)
+      if (rows.length === 2 && rows.every(row => ['succeeded', 'failed'].includes(row.status))) return rows
+      await page.waitForTimeout(200)
+    }
+    throw Error('批次未完成')
+  }
+  await create(0, '作家', revised)
+  await adjust({ pause_worker: false })
+  const outdated = await finished(body.request_id)
+  assert.equal((await calls()).length, 0)
+  assert.ok(outdated.every(row => row.status === 'failed' && !row.findings.length))
+  await list.getByText(/林渡.*依据已变化/).first().waitFor({ timeout: 5000 })
+  const retry = async mode => {
+    const questions = await send(studio + '/chapters/project-impacts?project_id=canvas-project')
+    await adjust({ report_mode: mode })
+    const rows = await send(endpoint, { request_id: crypto.randomUUID(), questions })
+    for (let i = 0; i < 120; i++) {
+      const state = await (await page.request.get(api + '/test/runtime-controls')).json()
+      if (state.batch_waiting === mode) return rows
+      await page.waitForTimeout(150)
+    }
+    throw Error('未到达受控外发点')
+  }
+  const admin = ['default', 'admin']
+  // 第一轮工具反馈前撤回一章，另一章可继续。
+  const held = await retry('hold-batch-query')
+  const blocked = held.find(row => row.questions[0].chapter_id === 'recommend')
+  const receipt = api + '/api/v1/film/tasks/' + blocked.task_id + '/result'
+  await adjust({ subject: admin, denied_chapter: 'recommend', report_mode: '' })
+  assert.ok(!(await send(endpoint)).some(row => row.task_id === blocked.task_id))
+  assert.equal((await page.request.get(receipt)).status(), 404)
+  for (let i = 0; i < 100; i++) {
+    const rows = await send(endpoint)
+    if (rows.some(row => row.batch_id === blocked.batch_id && row.status === 'succeeded')) break
+    await page.waitForTimeout(150)
+  }
+  await adjust({ subject: admin })
+  const done = await finished(blocked.batch_id)
+  assert.equal(done.find(row => row.task_id === blocked.task_id).status, 'failed')
+  assert.match(done.find(row => row.task_id !== blocked.task_id).findings[0], /同名章新判断/)
+  assert.equal((await calls()).length, 3)
+  // 最后一次外发已发生，撤回后只保留实际消耗。
+  const late = await retry('hold-batch-result')
+  await create(3, '经理')
+  await adjust({ subject: admin, denied_execution: 'recommend', report_mode: '' })
+  const settled = await finished(late[0].batch_id)
+  await adjust({ subject: admin })
+  const lost = settled.find(row => row.questions[0].chapter_id === 'recommend')
+  assert.equal(lost.status, 'failed')
+  assert.deepEqual(lost.findings, [])
+  const lateReceipt = await send(api + '/api/v1/film/tasks/' + lost.task_id + '/result')
+  assert.equal(lateReceipt.error_code, 'task_access_denied')
+  assert.equal(Object.values(lateReceipt.usage.stages).reduce((n, stage) => n + stage.requests, 0), 2)
+  assert.match(settled.find(row => row.task_id !== lost.task_id).findings[0], /同名章新判断/)
+  assert.equal((await calls()).length, 7)
+  // 保持同一个身份和原姓名，单独改变人工决定。
+  const pending = await retry('hold-batch-query')
+  const selected = pending.find(row => row.questions[0].chapter_id === 'recommend')
+  const evidence = studio + story + '/story-evidence/identity/' + targets[0].id
+  const fact = (await send(evidence)).items.find(row => row.field === 'identity')
+  await send(evidence + '/review', {
+    request_id: crypto.randomUUID(), fact_id: fact.id, expected_count: 0, action: 'exclude',
+    reason: '须核对同名', scope: fact.scope,
+  })
+  await adjust({ report_mode: '' })
+  const changed = (await finished(selected.batch_id)).find(row => row.task_id === selected.task_id)
+  assert.equal(changed.status, 'failed')
+  assert.ok(changed.unresolved.some(value => value.includes('依据已变化')))
+  assert.equal((await calls()).filter(row => row.units.some(unit => unit.text.includes('见面'))).length, 4)
+  await adjust({ subject: ['default', 'other'] })
+  assert.deepEqual(await send(endpoint), [])
+  assert.equal((await page.request.post(endpoint, { data: body })).status(), 409)
+  assert.equal((await page.request.get(receipt)).status(), 404)
+  await adjust({ subject: admin, denied_projects: ['canvas-project'] })
+  assert.equal((await page.request.get(endpoint)).status(), 403)
+  assert.equal((await page.request.get(receipt)).status(), 404)
+  await adjust({ subject: admin })
+  assert.deepEqual(await send(path), before)
+  assert.deepEqual(await send(studio + '/chapters/similar'), second)
+  await send(studio + '/projects', { id: 'different', name: '其他项目', style: '真人都市' })
+  const other = endpoint.replace('canvas-project', 'different')
+  assert.deepEqual(await send(other), [])
+  assert.equal((await page.request.post(other, { data: body })).status(), 403)
+  assert.deepEqual(await send(other), [])
+}
+
+async function journey() {
   const page = await device()
   const { send } = storyboardRequests(page)
   const story = '/projects/canvas-project'
@@ -133,11 +228,18 @@ try {
         const start = list.getByRole('button', { name: '开始核对' })
         const endpoint = studio + '/chapters/analysis-batches?project_id=canvas-project'
         const acceptedBatch = project.waitForResponse(r => r.url().includes('analysis-batches') && r.request().method() === 'POST')
+        const adjust = async data => {
+          assert.ok((await page.request.post(api + '/test/runtime-controls', { data })).ok())
+        }
+        if (recheck) await adjust({ pause_worker: true })
         await start.click({ timeout: 4000 })
         const response = await acceptedBatch
         assert.equal(response.status(), 201)
         const body = response.request().postDataJSON()
         const first = (await response.json()).data
+        if (recheck) return verifyBatchAccess({
+          page, api, studio, story, send, create, adjust, targets, revised, list, endpoint, body, path, before, second,
+        })
         if (metered) {
           await list.getByText(outage ? /服务异常/ : shared ? /整批额度不足/ : /本章额度不足/).first().waitFor({ timeout: 20000 })
           if (!outage) await list.getByText(/· 已完成 ·/).waitFor()
@@ -264,6 +366,10 @@ try {
   assert.deepEqual((await send(path + '/project-differences')).filter(row => row.kind === '关联')
     .map(row => row.target), [targets[0].id])
   console.log('已核对取消、排除、重析、反证与目标拆分')
+}
+
+try {
+  await journey()
 } finally {
   await cleanup()
 }

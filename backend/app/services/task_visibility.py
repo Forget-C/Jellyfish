@@ -9,7 +9,7 @@ from app.core.permissions import PermissionResource, PermissionUnavailable
 from app.core.tenant_access import TenantAsyncSession
 from app.models.experiment_sessions import ExperimentSession
 from app.models.generation_canvas import GenerationCanvas
-from app.models.studio import Project
+from app.models.studio import Chapter, Project
 from app.models.task import Task
 from app.services.studio.asset_task_access import ASSET_IMAGE_TARGETS, ASSET_TASK_TARGETS, verified_task_project
 from app.services.task_sources import resolve_task_sources
@@ -28,6 +28,8 @@ TARGET_COLUMNS = (
     select(ExperimentSession.owner_user_id).where(
         ExperimentSession.id == Task.target_id, Task.target_type == "experiment_session",
     ).correlate(Task).scalar_subquery().label("session_owner"),
+    Task.input_snapshot["chapter_batch"]["id"].as_string().label("batch_id"),
+    Task.input_snapshot["task_public_metadata"]["chapter_id"].as_string().label("batch_chapter_id"),
     Task.is_legacy, Task.target_removed, Task.created_at, Task.input_snapshot["target_parent_id"].as_string().label("target_parent_id"),
 )
 _SHARED = {*ASSET_IMAGE_TARGETS, "directing_chapter", "directing_sequence", "directing_unit", "directing_image",
@@ -49,6 +51,10 @@ async def task_reads(db: TenantAsyncSession, rows) -> dict[str, TaskRead]:
     existing = {}
     if projects:
         existing = dict((await db.execute(select(Project.id, Project.created_at).where(Project.id.in_(projects)))).all())
+    # 私有批次回执也含原句和项目依据，逐章撤权后不能通过通用任务入口绕过。
+    chapters = {r.batch_chapter_id for r in rows if r.batch_id}
+    parents = dict((await db.execute(select(Chapter.id, Chapter.project_id).where(
+        Chapter.id.in_(chapters)))).all()) if chapters else {}
     allowed = {}
     for row in rows:
         owner = row.initiator_user_id == principal.user.user_id
@@ -100,6 +106,16 @@ async def task_reads(db: TenantAsyncSession, rows) -> dict[str, TaskRead]:
             if legacy_admin:
                 allowed[row.id] = TaskRead.LEGACY
             continue
+        if row.batch_id:
+            if not owner or not project or parents.get(row.batch_chapter_id) != project:
+                continue
+            chapter = PermissionResource(kind="chapter", tenant_id=principal.membership.tenant_id,
+                                         project_id=project, resource_id=row.batch_chapter_id)
+            story = PermissionResource(kind="story", tenant_id=principal.membership.tenant_id,
+                                       project_id=project, resource_id=project)
+            if not await access.policy.allows(principal, "read", chapter) or not await access.policy.allows(
+                    principal, "read", story):
+                continue
         if owner:
             allowed[row.id] = TaskRead.PRIVATE
         elif project and row.target_type in _SHARED:
