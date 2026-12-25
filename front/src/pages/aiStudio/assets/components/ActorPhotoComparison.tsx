@@ -1,12 +1,12 @@
 import { Checkbox, Image } from 'antd'
 import { useEffect, useState } from 'react'
 import { ResourceComparison } from '../../../../components/ResourceComparison'
-import { ApiError, StudioFilesService } from '../../../../services/generated'
+import { type ActorDisplayChoice, ApiError, StudioFilesService } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { profileSnapshot, readResourceImages, type ResourcePicture } from '../resourceImages'
 
 type Photo = ResourcePicture & { url?: string; digest?: string }
-const angles: Record<string, string> = { FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面', UNKNOWN: '角度未定' }
+export const photoAngles: Record<string, string> = { FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面', UNKNOWN: '角度未定' }
 
 // 摘要只用于提示，缺少浏览器摘要能力时仍展示已获准的原图。
 async function digest(blob: Blob) {
@@ -51,7 +51,7 @@ function usePhotos(id: string) {
   return photos
 }
 
-export type PhotoSelection = { selected: ReturnType<typeof profileSnapshot>; retained: ReturnType<typeof profileSnapshot> }
+export type PhotoSelection = { display: ActorDisplayChoice[]; selected: ReturnType<typeof profileSnapshot>; retained: ReturnType<typeof profileSnapshot> }
 
 export function ActorPhotoComparison({ selection, onSelection, beforeId, afterId, beforeLabel, afterLabel, previewOpen, onPreview }: {
   selection: PhotoSelection; onSelection: (next: PhotoSelection) => void
@@ -63,6 +63,20 @@ export function ActorPhotoComparison({ selection, onSelection, beforeId, afterId
   const after = usePhotos(afterId)
   const [angle, setAngle] = useState('')
   const choices = new Set([...(before ?? []), ...(after ?? [])].map(row => row.view_angle ?? 'UNKNOWN'))
+  function displayOption(row: Photo, position: ActorDisplayChoice['position']) {
+    const primary = position === 'primary'
+    const { id, file_id, view_angle } = row
+    if (!file_id || !view_angle || (!primary && view_angle === 'UNKNOWN')) return null
+    const previous = before?.find(item => primary ? item.is_primary : item.is_view_default && item.view_angle === view_angle)
+    if (previous?.id === id) return null
+    const matches = (item: ActorDisplayChoice) => item.position === position && (primary || item.view_angle === view_angle)
+    return <Checkbox disabled={!row.url} checked={selection.display.some(item => matches(item) && item.id === id)}
+      onChange={event => {
+        const display = selection.display.filter(item => !matches(item))
+        if (event.target.checked) display.push({ position, id, file_id, view_angle, previous_id: previous?.id ?? null })
+        onSelection({ ...selection, display })
+      }}>{primary ? t('设为主图') : t('设为视角默认')} #{id}</Checkbox>
+  }
   function side(id: string, photos: typeof before, other: typeof before) {
     if (photos === null) return { error: t('图片无法读取') }
     const rows = photos?.filter(row => !angle || (row.view_angle ?? 'UNKNOWN') === angle)
@@ -75,14 +89,16 @@ export function ActorPhotoComparison({ selection, onSelection, beforeId, afterId
         return <figure key={row.id}>
           {row.url && <Image src={row.url} alt={name + ' #' + row.id} />}
           <figcaption>
+            {id === beforeId && <>{displayOption(row, 'primary')}{displayOption(row, 'view_default')}</>}
             {id === afterId && <Checkbox disabled={!row.url || !before}
               checked={selection.selected.some(item => item.id === row.id)}
               onChange={event => onSelection({
+                ...selection,
                 retained: profileSnapshot(before ?? []),
                 selected: event.target.checked ? [...selection.selected, ...profileSnapshot([row])]
                   : selection.selected.filter(item => item.id !== row.id),
               })}>{t('追加档案照')} #{row.id}</Checkbox>}
-            <div>#{row.id} · {t(angles[view] ?? view)} {row.is_primary && t('主图')} {row.is_view_default && t('视角默认')}</div>
+            <div>#{row.id} · {t(photoAngles[view] ?? view)} {row.is_primary && t('主图')} {row.is_view_default && t('视角默认')}</div>
             <div>{row.file_id}</div>
             <div>{!row.url ? t('图片无法读取') : matches?.length
               ? t('对端相同内容') + ' ' + matches.map(item => '#' + item.id).join(', ')
@@ -96,7 +112,7 @@ export function ActorPhotoComparison({ selection, onSelection, beforeId, afterId
   return <>
     <select aria-label={t('全部视角')} value={angle} onChange={event => setAngle(event.target.value)}>
       <option value="">{t('全部视角')}</option>
-      {[...choices].map(view => <option key={view} value={view}>{t(angles[view] ?? view)}</option>)}
+      {[...choices].map(view => <option key={view} value={view}>{t(photoAngles[view] ?? view)}</option>)}
     </select>
     <Image.PreviewGroup preview={{ visible: previewOpen, onVisibleChange: onPreview }}>
       <ResourceComparison location={t('档案照对照')} beforeLabel={beforeLabel} afterLabel={afterLabel}

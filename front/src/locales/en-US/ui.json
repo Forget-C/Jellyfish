@@ -5936,6 +5936,7 @@
   "设为": "Set as",
   "设为{{label}}默认图": "Set as default {{label}} image",
   "设为{{label}}默认图 {{id}}": "Set {{id}} as default {{label}} image",
+  "设为视角默认": "Set as default for this angle",
   "设为主图": "Set as primary image",
   "设为主图{{label}}图片 {{value2}}": "Set {{label}} image {{value2}} as primary",
   "设为本地参考": "Use as local reference",

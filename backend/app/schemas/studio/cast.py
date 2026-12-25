@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Self
+from typing import Literal, Self
 from uuid import UUID
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.studio.cast_images import ActorViewAngle
 from app.schemas.studio.asset_fields import ActorFields
 from app.schemas.studio.profile_images import ReviewedProfileImage
 
@@ -224,6 +225,17 @@ class CastRemoval(BaseModel):
     review: str
 
 
+class ActorDisplayChoice(BaseModel):
+    """单独核对目标已有成员和即将替换的显示位置。"""
+
+    model_config = ConfigDict(extra="forbid")
+    position: Literal["primary", "view_default"]
+    previous_id: int | None = Field(gt=0, strict=True)
+    id: int = Field(gt=0, strict=True)
+    file_id: str = Field(min_length=1, max_length=64)
+    view_angle: ActorViewAngle
+
+
 class ActorLibraryUpdate(BaseModel):
     """逐项核对双方已保存的演员资料。最终非空值与明确清空的字段分开提交。"""
 
@@ -234,6 +246,7 @@ class ActorLibraryUpdate(BaseModel):
     expected_target: ActorCopyFields
     values: ActorCopyFields
     clear: list[str] = Field(default_factory=list)
+    display_choices: list[ActorDisplayChoice] = Field(default_factory=list)
     append_images: list[ReviewedProfileImage] = Field(default_factory=list)
     retained_images: list[ReviewedProfileImage] | None = None
 
@@ -246,7 +259,10 @@ class ActorLibraryUpdate(BaseModel):
         if any(row.copy_primary is not None or row.copy_view_default is not None
                for row in self.append_images + (self.retained_images or [])):
             raise ValueError("追加不能指定默认图")
-        if (not keys and not self.append_images) or len(keys) != len(self.clear) + len(values):
+        positions = [None if row.position == "primary" else row.view_angle for row in self.display_choices]
+        if "UNKNOWN" in positions or len(set(positions)) != len(positions):
+            raise ValueError("请为主图和每个明确视角分别选择一张档案照")
+        if not (keys or self.append_images or self.display_choices) or len(keys) != len(self.clear) + len(values):
             raise ValueError("请选择变化，清空项不能重复或同时赋值")
         if keys != self.expected_source.model_fields_set or keys != self.expected_target.model_fields_set:
             raise ValueError("请逐项核对双方原值")

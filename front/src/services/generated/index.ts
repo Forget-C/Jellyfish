@@ -13,6 +13,7 @@ export type { AcceptanceRequirementEdit } from './models/AcceptanceRequirementEd
 export type { ActorCopyFields } from './models/ActorCopyFields';
 export type { ActorCreate } from './models/ActorCreate';
 export type { ActorDerive } from './models/ActorDerive';
+export type { ActorDisplayChoice } from './models/ActorDisplayChoice';
 export type { ActorImageParametersRead } from './models/ActorImageParametersRead';
 export type { ActorLibraryUpdate } from './models/ActorLibraryUpdate';
 export type { ActorPhotoRemoval } from './models/ActorPhotoRemoval';

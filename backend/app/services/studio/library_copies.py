@@ -115,6 +115,8 @@ async def update_actor_library_copy(db: AsyncSession, entity_id: str, body: Acto
         async with AsyncExitStack() as cleanup:
             if body.append_images:
                 await _append_photos(db, source, target, body, cleanup)
+            if body.display_choices:
+                await _update_display_choices(db, target, body.display_choices)
             await require_asset_scope(db, project.project_id, "update")
             await require_asset_scope(db, None, library_action)
             for key, value in changes.items():
@@ -138,3 +140,26 @@ async def _append_photos(db, source, target, body, cleanup):
                           project_id=target.project_id, actor_source=source, append_cleanup=cleanup)
     except StorageFailure as exc:
         raise HTTPException(503, "图片复制中断，请重新核对原图") from exc
+
+
+async def _update_display_choices(db, target, choices):
+    """在目标演员锁内仅核对并更改指定位置。文件摘要不参与成员匹配。"""
+    from app.services.studio.entity_images import checked_asset_file_id, require_image_writable
+    from app.services.studio.image_sources import source_images
+
+    require_image_writable("actor")
+    rows = await source_images(db, entity_spec("actor"), target.id)
+    members = {row.id: row for row in rows}
+    for choice in choices:
+        selected = members.get(choice.id)
+        if not selected or (selected.file_id, selected.view_angle) != (choice.file_id, choice.view_angle):
+            raise HTTPException(409, "档案照已变化，请重新核对")
+        primary = choice.position == "primary"
+        field = "is_primary" if primary else "is_view_default"
+        current = [row.id for row in rows if getattr(row, field) and (primary or row.view_angle == choice.view_angle)]
+        if choice.id == choice.previous_id or current != ([choice.previous_id] if choice.previous_id else []):
+            raise HTTPException(409, "档案照选择已变化，请重新核对")
+        await checked_asset_file_id(db, "actor", target.project_id, selected.file_id)
+        if current:
+            setattr(members[current[0]], field, False)
+        setattr(selected, field, True)

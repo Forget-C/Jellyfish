@@ -1,4 +1,4 @@
-import { ActorPhotoComparison, type PhotoSelection } from './ActorPhotoComparison'
+import { ActorPhotoComparison, photoAngles, type PhotoSelection } from './ActorPhotoComparison'
 import { loadCurrentUser } from '../../../../store/useCurrentUser'
 import { readWorkDraft, removeWorkDraft, workDraftPrefix, writeWorkDraft } from '../../../../store/workDraft'
 import { Alert, Button, Space } from 'antd'
@@ -34,7 +34,8 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
   const [pair, setPair] = useState<[Resource, Resource]>()
   const [failed, setFailed] = useState(false)
   const { options } = useProjectStyleOptions()
-  const [photos, setPhotos] = useState<PhotoSelection>({ selected: [], retained: [] })
+  const [photos, setPhotos] = useState<PhotoSelection>({ selected: [], retained: [], display: [] })
+  const photoChanged = !!(photos.selected.length || photos.display.length)
   const [preview, setPreview] = useState<Change[]>()
   const [feedback, setFeedback] = useState('')
   const [done, setDone] = useState(false)
@@ -140,6 +141,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
       request_id: requestId, target_id: targetId, expected_source: selected(source), expected_target: selected(target),
       values: Object.fromEntries(changes.filter(change => !clear.includes(change.key)).map(item => [item.key, item.value])),
       clear,
+      ...(photos.display.length ? { display_choices: photos.display } : {}),
       ...(photos.selected.length ? { append_images: photos.selected, retained_images: photos.retained } : {}),
     }
     setBusy(true)
@@ -178,7 +180,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
     {!!same.length && <p>{t('两侧内容相同')} · {same.join('、')}</p>}
     <div hidden={!!preview}><ActorPhotoComparison selection={photos} onSelection={setPhotos} beforeId={targetId} afterId={sourceId} beforeLabel={beforeLabel} afterLabel={afterLabel}
       previewOpen={previewOpen} onPreview={onPreview} /></div>
-    {!groups.length && !preview && !!photos.selected.length &&
+    {!groups.length && !preview && photoChanged &&
       <Button onClick={() => setPreview([])}>{t('预览更新')}</Button>}
     {preview && <>
       {!!photos.selected.length && <>
@@ -186,6 +188,9 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
         <p>{photos.selected.map(row => '#' + row.id).join('、')}</p>
         {photos.retained.map(row => <div key={row.id}>{t('保留档案照')} · #{row.id}</div>)}
       </>}
+      {photos.display.map(item => <div key={item.position + item.id}>
+        {t(photoAngles[item.view_angle] ?? item.view_angle)} · {item.position === 'primary' ? t('设为主图') : t('设为视角默认')} · {item.previous_id ? '#' + item.previous_id : '—'} → #{item.id}
+      </div>)}
       {preview.map(({ key, label, before, value }) => <TextComparison key={key} title={label} compact
         beforeLabel={beforeLabel} afterLabel={t('更新后') + ' · ' + target.name}
         state={{ before, after: display(value) }} />)}
@@ -218,7 +223,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
             [...new Set(input.split('\n').map(tag => tag.trim()).filter(Boolean))]
           if (JSON.stringify(value) !== JSON.stringify(target[key])) changes.push({ key, label, before: display(target[key]), value })
         }
-        if (errors.length || (!changes.length && !photos.selected.length)) setFeedback(errors.join(' / ') || t('没有选中变化'))
+        if (errors.length || (!changes.length && !photoChanged)) setFeedback(errors.join(' / ') || t('没有选中变化'))
         else { setFeedback(''); setPreview(changes) }
       }} /></div>}
   </div>
