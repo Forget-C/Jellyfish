@@ -136,6 +136,9 @@ async def test_mcp_can_select_published_copy_but_cannot_use_project_original(run
         assert denied.isError and 'INVALID_MEDIA_FILE' in denied.content[0].text
         assert (await invoke(mcp, 'shared_asset_list_images', kind='actor', asset_id=shared_id))['items'] == images
         # Removing a shared member revokes its scoped preview while Studio handles the saved file normally.
-        removed = await web.delete(f'{entities}/actor/{shared_id}/images/{selected["id"]}')
+        path = f'{entities}/actor/{shared_id}/images/{selected["id"]}'
+        check = await web.get(path + "/removal")
+        params = {"review": check.json()["data"]["review"]}
+        removed = await web.delete(path, params=params)
         assert removed.is_success, removed.text
         assert (await web.get(selected['preview_path'], headers=AUTHORIZATION)).status_code == 404

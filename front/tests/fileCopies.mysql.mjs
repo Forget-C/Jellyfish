@@ -123,7 +123,9 @@ try {
     const references = [{ role: 'identity', file_id: image.id, source_kind: 'actor', source_id: source, source_image_id: sourceImage }]
     await data(await admin.post(studio + '/entities/character', { data: { id: run, name: run, project_id: a, references } }))
     assert.equal((await data(await admin.get(files + '/' + image.id))).usage_count, 2)
-    assert.equal((await admin.delete(actors + '/' + source + '/images/' + sourceImage)).status(), 409)
+    const protectedPhotoPath = actors + '/' + source + '/images/' + sourceImage
+    const protectedPhotoPathReview = await data(await admin.get(protectedPhotoPath + '/removal'))
+    assert.equal((await admin.delete(protectedPhotoPath, { params: { review: protectedPhotoPathReview.review } })).status(), 409)
     assert.deepEqual(await (await admin.get(files + '/' + image.id + '/download')).body(), buffer)
 
     const ordinary = await upload('original')

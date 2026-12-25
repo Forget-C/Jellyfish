@@ -5,6 +5,7 @@
 import type { ActorCreate } from '../models/ActorCreate';
 import type { ActorUpdate } from '../models/ActorUpdate';
 import type { AdoptReferenceMainRequest } from '../models/AdoptReferenceMainRequest';
+import type { ApiResponse_ActorPhotoRemoval_ } from '../models/ApiResponse_ActorPhotoRemoval_';
 import type { ApiResponse_CastRemoval_ } from '../models/ApiResponse_CastRemoval_';
 import type { ApiResponse_CharacterImageRead_ } from '../models/ApiResponse_CharacterImageRead_';
 import type { ApiResponse_dict_str__Any__ } from '../models/ApiResponse_dict_str__Any__';
@@ -531,10 +532,15 @@ export class StudioEntitiesService {
         entityType,
         entityId,
         imageId,
+        review,
     }: {
         entityType: string,
         entityId: string,
         imageId: number,
+        /**
+         * 演员档案照必填移除核对值
+         */
+        review?: (string | null),
     }): CancelablePromise<ApiResponse_NoneType_> {
         return __request(OpenAPI, {
             method: 'DELETE',
@@ -544,8 +550,36 @@ export class StudioEntitiesService {
                 'entity_id': entityId,
                 'image_id': imageId,
             },
+            query: {
+                'review': review,
+            },
             errors: {
-                409: `来源仍被长期参考使用，请先更换或解除参考`,
+                409: `存在依赖或档案照移除范围未经核对`,
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Inspect Actor Photo Removal
+     * 预览移除档案照的范围，提交时须携带本次核对结果。
+     * @returns ApiResponse_ActorPhotoRemoval_ Successful Response
+     * @throws ApiError
+     */
+    public static inspectActorPhotoRemoval({
+        entityId,
+        imageId,
+    }: {
+        entityId: string,
+        imageId: number,
+    }): CancelablePromise<ApiResponse_ActorPhotoRemoval_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/entities/actor/{entity_id}/images/{image_id}/removal',
+            path: {
+                'entity_id': entityId,
+                'image_id': imageId,
+            },
+            errors: {
                 422: `Validation Error`,
             },
         });
