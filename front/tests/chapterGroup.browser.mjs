@@ -48,6 +48,10 @@ export async function checkGroup({ device, origin, studio, read, chapter, ids })
   assert.deepEqual((await read(path)).understanding, before.understanding)
   assert.deepEqual((await read(people)).items, [])
   const confirm = () => dialog.getByRole('button', { name: '确认新建并关联' }).click()
+  if (process.argv.includes('--replay')) {
+    const { replayChapter } = await import('./chapterReceiptReplay.mjs')
+    return replayChapter({ device, studio, path, before, identities, dependent })
+  }
   const receipts = process.argv.includes('--receipts')
   if (receipts) {
     await choice(/新建身份 · 林渡/).check()
