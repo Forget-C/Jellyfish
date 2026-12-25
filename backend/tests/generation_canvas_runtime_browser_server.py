@@ -195,6 +195,8 @@ class ControlledModel:
                     ], response_metadata={'finish_reason': 'tool_calls'})
                 control.setdefault('batch_tools', []).append(tools)
                 reply = json.loads(os.environ['CANVAS_BROWSER_ANALYSIS'])
+                if '大家叫他林工' in messages[1].content:
+                    reply['identities'][0]['aliases'] = [dict(excerpt='林工', unit=1)]
                 reply['identities'][0]['reason'] = '同名章新判断' if '散场' in messages[1].content else '见面章新判断'
                 return AIMessage(content=json.dumps(reply), response_metadata={'finish_reason': 'stop'},
                                  usage_metadata={'input_tokens': 30, 'output_tokens': 10, 'total_tokens': 40})

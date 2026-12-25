@@ -12,7 +12,9 @@ from app.core.permissions import PermissionResource
 from app.core.tenant_access import request_initiator
 from app.models.studio import Chapter
 from app.models.task import Task
+from app.schemas.studio.projects import ChapterRead
 from app.services.chapters.analysis import basis
+from app.services.chapters.batch_review import finding, saved_result, selected_reading
 from app.services.chapters.batch_basis import batch_dependencies, changed_questions, require_batch_basis
 from app.services.chapters.batch_usage import BatchUsage, batch_usage
 from app.services.chapters.project_impacts import ChapterImpact, chapter_impacts
@@ -44,6 +46,9 @@ class BatchChapter(BaseModel):
     revision: int
     failure: str
     retryable: bool
+    saved: bool = False
+    draft_id: str | None = None
+    basis_version: str | None = None
 
 
 class BatchRetry(BaseModel, extra='forbid'):
@@ -131,9 +136,12 @@ def _progress(task, chapter_usage, total):
     findings = []
     unresolved = [item['reason'] for item in reading.get('questions', []) if item.get('reason')]
     for row in questions:
-        matches = [item for item in reading.get('identities', []) if item['name'] == row.name]
-        for item in matches:
-            findings.append(f"{row.name} · {item['excerpt']} · {item.get('reason', '')}")
+        matches = [value for item in reading.get('identities', []) for value in [item, *item.get('roles', [])]
+                   if value['id'] == row.owner]
+        if task.status == TaskStatus.failed and not matches:
+            # 中断时核验通过的初判可能尚未与正式编号对齐，只作展示。
+            matches = [item for item in reading.get('identities', []) if item['name'] == row.name]
+        findings.extend(finding(item) for item in matches)
         if len(matches) != 1 or not reading.get('complete'):
             unresolved.append(f'{row.name} · {row.question}')
     stop = ''
@@ -193,7 +201,17 @@ async def progress(db, project_id, batch_id=None):
             chapter = await db.get(Chapter, task.input_snapshot['task_public_metadata']['chapter_id'])
             if chapter and chapter.project_id == project_id and await allows_chapter(db, chapter, 'read'):
                 row = _progress(task, chapters[task.id], total)
+                if task.status == TaskStatus.succeeded and (version := task.input_snapshot['chapter_batch'].get('basis_version')):
+                    row.saved = await saved_result(db, task, chapter)
+                    if row.saved:
+                        rows.append(row)
+                        continue
+                    if chapter.understanding_unsaved or version != ChapterRead.model_validate(chapter).basis_version:
+                        row.unresolved.append('章节已有改动，请重新核对')
+                    elif not row.unresolved and selected_reading(task):
+                        row.draft_id, row.basis_version = task.target_id, version
                 for name in await changed_questions(db, chapter, task):
+                    row.draft_id = None
                     row.retryable = False
                     row.unresolved.append(f'{name} · 依据已变化，请重新选择')
                 if task.error_code == 'task_access_denied':
@@ -239,7 +257,7 @@ async def start(db, project_id, body):
         inputs.batch_questions = [row.model_dump(include={'name', 'original', 'current', 'question'})
                                   for row in questions]
         frozen = [row.model_dump() for row in questions]
-        snapshot = dict(id=batch_id, digest=digest, questions=frozen,
+        snapshot = dict(id=batch_id, digest=digest, questions=frozen, basis_version=ChapterRead.model_validate(chapter).basis_version,
                         dependencies=await batch_dependencies(db, chapter, frozen))
         target = str(uuid5(body.request_id, key))
         receipt = await create_one_shot_task(

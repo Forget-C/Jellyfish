@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const publishBatch = process.argv.includes('--publish-batch')
 const retryBatch = process.argv.includes('--retry-batch')
 const pauseBatch = process.argv.includes('--pause-batch')
 const recheck = process.argv.includes('--recheck')
@@ -17,7 +18,7 @@ const identities = names.map((name, i) => ({
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-recommend-', port: retryBatch ? 35847 : pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: retryBatch ? 38847 : pauseBatch ? 38846 : recheck ? 38845 : metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
+  prefix: 'chapter-recommend-', port: publishBatch ? 35849 : retryBatch ? 35847 : pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: publishBatch ? 38849 : retryBatch ? 38847 : pauseBatch ? 38846 : recheck ? 38845 : metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
   env: {
     CHAPTER_IDENTITY_TEST: recheck ? '1' : '',
     CANVAS_BATCH_LIMIT: outage ? 'outage' : single ? 'single' : shared ? 'shared' : '',
@@ -133,7 +134,7 @@ async function journey() {
   const project = await device()
   await project.goto(origin + story + '?tab=story')
   await project.getByText(/工程师/).first().waitFor()
-  const raw_text = identities.map(row => row.attributes.identification + row.name).join('和') + '见面。'
+  const raw_text = identities.map(row => row.attributes.identification + row.name).join('和') + (publishBatch ? '见面，大家叫他林工。' : '见面。')
   await send(studio + '/chapters', { id: 'recommend', project_id: 'canvas-project', title: '见面', index: 97, raw_text })
   const button = name => page.getByRole('button', { name, exact: true })
   const open = async () => {
@@ -396,6 +397,10 @@ async function journey() {
           await list.getByText(/整批用量/).waitFor()
           assert.deepEqual((await send(endpoint, body))[0].batch_usage, rows[0].batch_usage)
         } else {
+          if (publishBatch) {
+            await list.getByText(/见面 · (已完成|失败)/).first().waitFor({ timeout: 30000 })
+            assert.match(await list.innerText(), /见面 · 已完成/)
+          }
           await list.getByText(/见面 · 已完成/).waitFor({ timeout: 30000 })
           await list.getByText(/同名 · 已完成/).waitFor({ timeout: 30000 })
           assert.deepEqual(await send(path), before)
@@ -439,6 +444,67 @@ async function journey() {
           }
           assert.match(await list.innerText(), /同名章新判断/)
           assert.match(await list.innerText(), /见面章新判断/)
+          if (publishBatch) {
+            await list.getByText(/共同依据.*2 章/).waitFor({ timeout: 3000 })
+            assert.match(await list.innerText(), /章内结果.*见面章新判断.*林工/)
+            const applied = project.waitForResponse(r => r.url().endsWith('/chapters/recommend') && r.request().method() === 'PATCH')
+            await list.getByRole('button', { name: '正式保存见面' }).click({ timeout: 3000 })
+            assert.equal((await applied).status(), 200, (await applied).ok() ? '' : await (await applied).text())
+            await list.getByText('见面已正式保存').waitFor({ timeout: 5000 })
+            const saved = await send(path)
+            assert.match(JSON.stringify(saved.understanding.identity_reading), /见面章新判断/)
+            assert.deepEqual(await send(studio + '/chapters/similar'), second)
+            assert.deepEqual(saved.understanding.project_matches, before.understanding.project_matches)
+            assert.deepEqual(saved.understanding.identity_reading.identities.slice(1),
+              before.understanding.identity_reading.identities.slice(1))
+            const history = await send(path + '/history')
+            const patch = (await applied).request().postDataJSON()
+            assert.ok((await page.request.patch(path, { data: patch })).ok())
+            assert.equal((await page.request.patch(path, { data: { ...patch, title: '旧请求改写' } })).status(), 409)
+            assert.deepEqual(await send(path + '/history'), history)
+            const otherPath = studio + '/chapters/similar'
+            await send(otherPath, { title: '同名改题' }, 'PATCH')
+            const conflict = project.waitForResponse(r => r.url().endsWith('/chapters/similar') && r.request().method() === 'PATCH')
+            await list.getByRole('button', { name: '正式保存同名' }).click({ timeout: 3000 })
+            assert.equal((await conflict).status(), 409)
+            await list.getByText(/正式章节已更新|已有改动/).first().waitFor({ timeout: 3000 })
+            assert.equal((await send(otherPath)).title, '同名改题')
+            assert.deepEqual(await send(path), saved)
+            await create(0, '工程师', revised)
+            const alias = (await send(path + '/project-differences')).find(item => item.value === '林工')
+            assert.equal(alias?.kind, '补充')
+            assert.equal(alias.decision, '')
+            const reviewButton = list.getByRole('button', { name: '核对已保存章的项目更新' })
+            const review = project.getByRole('dialog', { name: '批次项目更新' })
+            const decide = project.getByRole('dialog', { name: '采用称谓' })
+            const adopt = async () => {
+              if (!await review.isVisible()) await reviewButton.click()
+              await review.getByRole('button', { name: '采用称谓' }).click({ timeout: 4000 })
+              await decide.getByRole('textbox').fill('原文明确称谓')
+            }
+            await adopt()
+            await send(path + '/suggestion-decisions?project_id=canvas-project',
+              { token: alias.token, action: '暂缓', reason: '另一入口核对中' })
+            await decide.getByRole('button', { name: '确认决定' }).click()
+            await decide.getByText(/未能确认结果/).waitFor({ timeout: 3000 })
+            await project.keyboard.press('Escape')
+            await decide.waitFor({ state: 'hidden' })
+            await review.getByRole('button', { name: '重新核对当前建议' }).click()
+            await review.getByText(/另一入口核对中/).waitFor({ timeout: 4000 })
+            await adopt()
+            await decide.getByRole('button', { name: '确认决定' }).click()
+            await review.getByText(/已正式更新/).waitFor({ timeout: 4000 })
+            assert.equal((await send(path + '/project-differences')).find(item => item.value === '林工').decision, '采用称谓')
+            assert.deepEqual(await send(path + '/history'), history)
+            await open()
+            await button('旧章影响').click()
+            await local.getByText('见面已正式保存').waitFor({ timeout: 4000 })
+            assert.equal((await send(endpoint)).length, 2)
+            const final = await (await page.request.get(api + '/test/runtime-controls')).json()
+            assert.equal(final.analysis_calls.length, controls.analysis_calls.length)
+            console.log('批次单章正式保存、重放、独立冲突、项目重核和双端重开通过')
+            return
+          }
           const replay = await send(endpoint, body)
           assert.deepEqual(first.map(row => row.task_id).sort(), replay.map(row => row.task_id).sort())
           body.questions[0].current = '过时依据'
