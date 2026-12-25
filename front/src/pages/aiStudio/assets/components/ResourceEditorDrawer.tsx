@@ -706,7 +706,7 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
     finally { setBusy(false) }
   }
   const [savingViewDefault, setSavingViewDefault] = useState<number>()
-  const correctAngle = async (image: Picture, angle: string) => {
+  const correctAngle = async (image: Picture, angle: string, targetDefault?: number) => {
     if (!resource || kind !== 'actor' || blockImageChoice || busy || generating || analysisBusy) return false
     const epoch = loadEpoch.current
     const selected = (value?: string) => images.find(row => row.view_angle === value && row.is_view_default)?.id ?? null
@@ -717,7 +717,7 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
         entityType: kind, entityId: resource.id, imageId: image.id,
         requestBody: { view_angle: angle, expected: {
           file_id: image.file_id, view_angle: image.view_angle,
-          source_default: selected(image.view_angle), target_default: selected(angle),
+          source_default: selected(image.view_angle), target_default: targetDefault ?? selected(angle),
         } },
       })
       saved = true

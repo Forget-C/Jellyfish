@@ -5,7 +5,7 @@ import { storyboardRequests } from './browser-runtime.mjs'
 
 process.env.S05A_NO_GENERATION = '1'
 const { api, studio, origin, device, cleanup } = await storyRuntime({
-  prefix: 's05a1_t25-', port: 28125, apiPort: 29125, env: { CHAPTER_IDENTITY_TEST: '1', LOOK_ANGLE_FIXTURE: '1' },
+  prefix: 's05a1_t25-', port: 28125, apiPort: 29125, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -59,12 +59,91 @@ try {
   }
   const pick = photo => page.getByRole('checkbox', { name: '选择档案照 ' + photo.id, exact: true }).check()
   const initial = await rows(local)
-  await start()
+  await reopen(local)
+  await button('预览侧面图片 ' + a.id).click()
+  assert.equal(await button('预览侧面图片 ' + a.id).getAttribute('aria-pressed'), 'true')
+  await button('查看多角度图片').click()
+  await button('批量操作').click()
   await pick(front)
   await button('退出批量').click()
   await button('批量操作').click()
   assert.equal(await page.getByRole('checkbox', { checked: true }).count(), 0)
   assert.deepEqual(await rows(local), initial)
+  await pick(alternative)
+  await pick(b)
+  await button('批量校正视角').click({ timeout: 4000 })
+  await page.getByRole('menuitem', { name: '背面' }).click()
+  await button('确认校正').click()
+  await page.getByText('#' + b.id + ' · 已校正').waitFor()
+  await start()
+  const current = await rows(local)
+  for (const photo of [alternative, b]) assert.equal(current.find(item => item.id === photo.id).view_angle, 'BACK')
+  for (const photo of [front, a]) assert.deepEqual(current.find(item => item.id === photo.id), initial.find(item => item.id === photo.id))
+  await pick(b)
+  await pick(a)
+  await button('移除所选').click()
+  await page.getByText('移除后此视角无默认图').waitFor()
+  const other = await device({ viewport: { width: 1280, height: 800 } })
+  const { send: concurrent } = storyboardRequests(other, api + '/test/runtime-controls')
+  const role = await concurrent(studio + '/entities/character', {
+    id: crypto.randomUUID(), project_id: project.id, name: '林渡',
+    references: [{ role: 'identity', source_kind: 'actor', source_id: local.id,
+      source_image_id: a.id, file_id: a.file_id, view_angle: 'LEFT' }],
+  })
+  console.log(project.id, role.id)
+  const statuses = []
+  page.on('response', response => {
+    if (response.request().method() === 'DELETE') statuses.push(response.status())
+  })
+  await button('确认移除').click()
+  await page.getByText(/长期参考.*林渡/).waitFor()
+  await page.getByText('#' + b.id + ' · 已移除').waitFor()
+  assert.deepEqual(statuses, [200, 409])
+  await start()
+  await pick(a)
+  await button('移除所选').click()
+  await page.getByText(/长期参考.*林渡/).waitFor()
+  assert.ok(await button('确认移除').isDisabled())
+  await page.getByRole('button', { name: /取.*消/ }).click()
+  await button('批量操作').click()
+  assert.equal(await page.getByRole('checkbox', { checked: true }).count(), 0)
+  await pick(front)
+  await page.getByRole('dialog', { name: /图片集合/ }).getByRole('button', { name: '关闭', exact: true }).last().click()
+  await button('返回').last().click()
+  await button('江涛').waitFor({ timeout: 5000 })
+  await start()
+  assert.equal(await page.getByRole('checkbox', { checked: true }).count(), 0)
+  const controls = api + '/test/runtime-controls'
+  await pick(front)
+  await button('移除所选').click()
+  await page.getByText(/主图将改为/).waitFor()
+  await send(controls, { subject: ['default', 'member'], denied_projects: [project.id] })
+  const denied = page.waitForResponse(r => r.request().method() === 'DELETE')
+  await button('确认移除').click()
+  assert.equal((await denied).status(), 403)
+  await send(controls, { subject: ['default', 'admin'] })
+  assert.deepEqual(await rows(local), current.filter(item => item.id !== b.id))
+  const last = await add('purple', '正面', library)
+  await start(library)
+  assert.equal(await page.getByRole('checkbox', { checked: true }).count(), 0)
+  await pick(last)
+  await button('移除所选').click()
+  await page.getByText(/最后一张可用档案照/).waitFor()
+  await button('确认移除').click()
+  await page.getByText('#' + last.id + ' · 已移除').waitFor()
+  await reopen(library)
+  assert.deepEqual(await rows(library), [])
+  await reopen(local)
+  assert.deepEqual(await rows(local), current.filter(item => item.id !== b.id))
+  assert.deepEqual((await send(studio + '/entities/character/' + role.id)).references, role.references)
+  for (const photo of [front, alternative, a, b, last]) {
+    const path = studio + '/files/' + photo.file_id
+    const detail = await send(path)
+    assert.equal(detail.usage_count, photo === a ? 2 : photo === b || photo === last ? 0 : 1)
+    assert.deepEqual(Object.keys(detail.projects), photo === last ? [] : [project.id])
+    assert.deepEqual(await (await page.request.get(path + '/download')).body(), originals.get(photo.file_id))
+  }
+  assert.deepEqual(await send(tasks), before)
 } finally {
   await cleanup()
 }
