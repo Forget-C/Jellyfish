@@ -89,6 +89,7 @@ try {
   const result = await response
   assert.equal(result.status(), 201, await result.text())
   const copy = (await result.json()).data
+  assert.equal(copy.details_editable, true)
   assert.equal(copy.project_id, null)
   assert.equal(copy.source_id, local.id)
   assert.equal((await send(path)).library_copy_id, copy.id)

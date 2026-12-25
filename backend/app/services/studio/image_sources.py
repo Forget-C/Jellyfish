@@ -214,7 +214,8 @@ async def create_image_source(db, *, entity_type, request):
     target = spec.model(id=request.id, name=request.name, project_id=request.project_id,
         origin="library" if request.source_id else "upload", source_kind=entity_type if request.source_id else None,
         source_id=request.source_id, source_request_hash=fingerprint, **fields)
-    if fields:
+    # 经核对的演员副本可独立编辑，包括只选择档案照的情况。
+    if review is not None or photos is not None:
         target.details_editable = True
     if request.supplementary_info is not None:
         target.supplementary_info = request.supplementary_info.strip()

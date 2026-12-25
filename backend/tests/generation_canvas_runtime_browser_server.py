@@ -1676,6 +1676,12 @@ async def prepare():
                          source_kind="character", source_id="legacy-role", name="转化旧档"))
             db.add(Actor(tenant_id="default", id="legacy-upload", origin="upload",
                          name="上传旧档", supplementary_info="旧档蓝痣", age_appearance="四十七岁"))
+            if os.getenv("CANVAS_TEST_LEGACY_ACTOR") == "reuse":
+                db.add(Actor(tenant_id="default", id="legacy-pending", origin="project",
+                             source_kind="character", source_id="legacy-role", name="待确认旧档", hair="旧黑发"))
+                db.add(Actor(tenant_id="default", id="legacy-active", origin="project",
+                             source_kind="character", source_id="legacy-role", name="已确认旧档",
+                             hair="银发", age_appearance="中年", details_editable=True))
         if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS"):
             from tests.legacy_chapters import legacy_chapters
             db.add_all(legacy_chapters(project_id))

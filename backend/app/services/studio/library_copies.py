@@ -57,7 +57,7 @@ async def publish_to_library(
         raise HTTPException(422, "入库前需要至少一张有效图片")
     target = spec.model(id=uuid4().hex, name=copy_name, project_id=None,
                                origin="project", source_kind=entity_type, source_id=source.id,
-                               details_editable=bool(fields), **fields)
+                               details_editable=expected_actor_fields is not None or expected_profile_images is not None, **fields)
     db.add(target)
     await flush_resource(db)
     try:
