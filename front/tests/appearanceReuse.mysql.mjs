@@ -33,7 +33,7 @@ try {
     const task = await result(data.task_id)
     const file = task.outputs[0].file_id
     const bytes = await download(file)
-    console.log({ project: project.id, ...data, file, width: bytes.readUInt32BE(16) })
+    process.stdout.write(JSON.stringify({ project: project.id, ...data, file, width: bytes.readUInt32BE(16) }) + '\n')
     return { ...data, file, bytes, basis: task.metadata.appearance_candidate }
   }
   await page.goto(origin + '/projects/' + project.id + '?tab=actors')
@@ -50,8 +50,8 @@ try {
   await button('选用这张图片').click()
   await button('生成与选择').click()
   const old = page.getByRole('group', { name: '左侧', exact: true })
-  const useOld = () => old.getByRole('button', { name: '用作参考', exact: true }).click({ timeout: 4000 })
-  await useOld()
+  const chooseEarlierReference = () => old.getByRole('button', { name: '用作参考', exact: true }).click({ timeout: 4000 })
+  await chooseEarlierReference()
   assert.equal(await field('外貌要求').inputValue(), '短发')
   assert.ok((await page.getByRole('img', { name: '参考图 1' }).getAttribute('src')).includes(first.file))
   // 取消用图、切到第一批并从单图重新选取；已选建档的第二张不进入本次参考。
@@ -78,7 +78,8 @@ try {
   assert.deepEqual((await send(controls)).media_calls, initial)
   const subject = ['default', 'admin']
   await send(controls, { subject, denied_projects: [project.id] })
-  await submit(404)
+  // 带防重标识时先核实项目创建资格，未获准时不会进入原分组读取。
+  await submit(403)
   await page.getByText(/失效图片请重新选择/).waitFor({ timeout: 4000 })
   await send(controls, { subject, unavailable_media_key: 'generated/' + first.task_id + '/0' })
   await submit(409)
@@ -88,7 +89,7 @@ try {
   await button('生成与选择').click()
   await button('第 2 批 · 1 张').click()
   await page.getByText('任务编号 · ' + second.task_id).waitFor()
-  await useOld()
+  await chooseEarlierReference()
   assert.equal(await field('最终提示词').inputValue(), prompt)
   assert.deepEqual((await send(controls)).media_calls, initial)
   const third = await submit()
@@ -120,7 +121,7 @@ try {
       images: [buffer, first.bytes].map(bytes => ({ image_url: 'data:image/png;base64,' + bytes.toString('base64') })),
     },
   }])
-  console.log({ prompt, references: third.basis.references, media: media_calls.length, calls })
+  process.stdout.write(JSON.stringify({ prompt, references: third.basis.references, media: media_calls.length, calls }) + '\n')
 } finally {
   await cleanup()
 }

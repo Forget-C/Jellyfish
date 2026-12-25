@@ -18,7 +18,10 @@ try {
   const step = async name => {
     await dialog.getByText(/潮汐.*候选.*1 张辨识图/).waitFor()
     await button(name).and(page.locator('[aria-current="step"]')).waitFor({ timeout: 4000 })
-    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth))
+    // 步骤变化时等抽屉结束布局，再检查容器和内容区均无横向溢出。
+    for (const scope of [dialog, dialog.locator('.ant-drawer-body')]) {
+      await page.waitForFunction(node => node.scrollWidth <= node.clientWidth, await scope.elementHandle(), { timeout: 4000 })
+    }
   }
   const open = async () => {
     await page.getByRole('button', { name: '新建', exact: true }).first().click()
@@ -98,7 +101,7 @@ try {
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.deepEqual(media_calls.map(row => row.body.prompt), [defaultPrompt(appearance)])
-  console.log({ project: project.id, task_id, file: file.id, media: media_calls.length, calls })
+  process.stdout.write(JSON.stringify({ project: project.id, task_id, file: file.id, media: media_calls.length, calls }) + '\n')
 } finally {
   await cleanup()
 }
