@@ -1,4 +1,4 @@
-import { personChanges, personDrafts, personDraftScope, type PersonDraft } from './personDraft'
+import { personChanges, personDrafts, personDraftScope, type PersonDraft, type Fields } from './personDraft'
 import { readWorkDraft, removeWorkDraft, writeWorkDraft } from '../../../../store/workDraft'
 import { useUiText } from '../../../../uiText'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -241,23 +241,71 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
 
   const [draftScope, setDraftScope] = useState('')
   const [recoverable, setRecoverable] = useState<PersonDraft[]>([])
+  const [conflicts, setConflicts] = useState<Fields>({})
+  const [refreshVersion, setRefreshVersion] = useState(0)
+  const personSettings = (value: Resource & Fields): Fields & { references: AssetPromptReference[] } => ({
+    name: value.name.trim(),
+    ...(kind === 'character' ? { description: value.description ?? '' } :
+      { ...pickAssetFacts('actor', value), supplementary_info: value.supplementary_info ?? '', tags: value.tags ?? [] }),
+    visual_style: value.visual_style, style: value.style, references: value.references ?? [],
+  })
+  const comparison = openingUnsaved && resource ? JSON.stringify(personSettings(resource)) : baseline
+  const applyFields = (fields: Fields) => {
+    setName(fields.name ?? '')
+    if (!('style' in fields)) return
+    setDescription((kind === 'character' ? fields.description : fields.supplementary_info) ?? '')
+    setTags(fields.tags ?? [])
+    if (kind === 'actor') setFacts(pickAssetFacts('actor', fields))
+    setVisualStyle(fields.visual_style ?? null)
+    setStyle(fields.style ?? null)
+  }
+  // 未核对的字段保留修改前的依据，刷新后仍须明确选择。
+  const pending = () => {
+    const diff = personChanges(comparison, serialized)
+    return { ...diff, original: { ...diff.original, ...conflicts } }
+  }
+  const reconcile = (latest: Resource | undefined, draft: Pick<PersonDraft, 'changes' | 'original' | 'reselect'>) => {
+    const saved = latest ? personSettings(latest) : JSON.parse(baseline)
+    if (latest) {
+      savedResource.current = latest
+      setResource(latest)
+      setReferences(saved.references)
+      setReferenceNames({})
+      setRefreshVersion(version => version + 1)
+      setBaseline(JSON.stringify(!latest.details_editable && latest.origin && latest.origin !== 'created'
+        ? { name: latest.name } : saved))
+    }
+    const disputed = Object.entries(draft.changes).filter(([key, value]) => {
+      const current = JSON.stringify(saved[key])
+      return current !== JSON.stringify(value) && current !== JSON.stringify(draft.original[key as keyof Fields])
+    })
+    setConflicts(Object.fromEntries(disputed.map(([key]) => [key, draft.original[key as keyof Fields]])))
+    applyFields({ ...saved, ...draft.changes })
+    if (draft.reselect) void message.warning(uiText('未保存的图片需重新选择'))
+  }
+  const decide = (key: string, useSaved: boolean) => {
+    setError('')
+    if (useSaved && resource) applyFields({ ...payload, [key]: personSettings(resource)[key as keyof Fields] })
+    setConflicts(previous => Object.fromEntries(Object.entries(previous).filter(([field]) => field !== key)))
+  }
   const activeDraft = useRef('')
-  const clearDraft = () => {
+  const clearDraft = useCallback(() => {
     if (!activeDraft.current) return
     try { removeWorkDraft(activeDraft.current) }
     catch { void message.warning(uiText('无法清理本机草稿')) }
     activeDraft.current = ''
-  }
+  }, [uiText])
   useEffect(() => {
     if (!open || !baseline || !draftScope || loadFailed) return
     if (!dirty) { clearDraft(); return }
-    const diff = personChanges(baseline, serialized)
-    if (!Object.keys(diff.changes).length && !creatingWithActor && !openingUnsaved) { clearDraft(); return }
+    const diff = personChanges(comparison, serialized)
+    Object.assign(diff.original, conflicts)
+    if (!Object.keys(diff.changes).length && !creatingWithActor && !openingUnsaved && !diff.reselect) { clearDraft(); return }
     activeDraft.current ||= draftScope + draftId.current
     try {
       writeWorkDraft(activeDraft.current, { ...diff, actorId: creatingWithActor ? draftActor : null, opening: openingUnsaved, updated: Date.now() })
     } catch { void message.warning(uiText('无法暂存到本机，请及时保存')) }
-  }, [open, baseline, serialized, draftScope, loadFailed, dirty, creatingWithActor, draftActor, openingUnsaved, uiText])
+  }, [open, baseline, comparison, conflicts, clearDraft, serialized, draftScope, loadFailed, dirty, creatingWithActor, draftActor, openingUnsaved, uiText])
 
   const recover = async (entry: PersonDraft) => {
     if (busy || lock.current || dirty) return
@@ -265,12 +313,15 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
     lock.current = true
     setBusy(true)
     try {
+      let latest: Resource | undefined
       if (resource) {
         const current = await StudioEntitiesApi.get(kind, resource.id)
         if (!current.data || current.data.project_id !== resource.project_id) throw new Error()
+        latest = current.data as Resource
       }
       const scope = await personDraftScope(kind, resource?.project_id ?? projectId, resource?.id)
-      if (epoch !== loadEpoch.current || scope !== draftScope) return
+      if (epoch !== loadEpoch.current) return
+      if (scope !== draftScope) throw new Error()
       const draft: PersonDraft = readWorkDraft(entry.draftKey)
       if (!draft || draft.updated !== entry.updated) throw new Error()
       let actorId = draft.actorId
@@ -291,15 +342,8 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
         setDraftActor(actorId)
       }
       setOpeningDetails(draft.opening)
-      const fields = { ...JSON.parse(baseline), ...draft.changes }
-      setName(fields.name)
-      if (!imageBased || draft.opening) {
-        setDescription((kind === 'character' ? fields.description : fields.supplementary_info) ?? '')
-        setTags(fields.tags ?? [])
-        if (kind === 'actor') setFacts(pickAssetFacts('actor', fields))
-        setVisualStyle(fields.visual_style ?? visualStyle)
-        setStyle(fields.style ?? style)
-      }
+      reconcile(latest, draft)
+      if (latest && kind === 'actor') void reloadImages(latest.id)
       setRecoverable(previous => previous.filter(item => item.draftKey !== draft.draftKey))
     } catch {
       if (epoch === loadEpoch.current) {
@@ -321,6 +365,7 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
     draftId.current = crypto.randomUUID()
     activeDraft.current = ''
     setDraftScope('')
+    setConflicts({})
     setRecoverable([])
     setActorEditor(undefined)
     setCreatingRole(false)
@@ -398,12 +443,21 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
   }, [uiText, open, assetId, kind, initialPage, projectId, loadRetry])
 
   const save = async (adoptReference?: AssetPromptReference) => {
-    if ((lock.current || loadFailed) || analysisBusy) return false
+    if (lock.current || loadFailed || castUnavailable || analysisBusy) return false
+    if (Object.keys(conflicts).length) { setError(uiText('请先核对冲突的设定')); return false }
     if (!payload.name) { setSection('settings'); setError(uiText("请输入名称")); requestAnimationFrame(() => nameInput.current?.focus()); return false }
     lock.current = true; setBusy(true); setError('')
     try {
       let response
-      if (resource) response = await StudioEntitiesApi.update(kind, resource.id, { ...payload, ...(lasting ? { references: undefined } : {}), ...(openingDetails ? { details_editable: true } : {}) })
+      if (resource) {
+        const diff = personChanges(comparison, serialized)
+        const update = kind === 'actor' || kind === 'character'
+          ? { ...diff.changes, expected_settings: diff.original, ...(!lasting && diff.reselect ? { references } : {}) }
+          : payload
+        response = await StudioEntitiesApi.update(kind, resource.id, {
+          ...update, ...(openingDetails ? { details_editable: true } : {}),
+        })
+      }
       else {
         try { response = await StudioEntitiesApi.create(kind, { id: draftId.current, ...payload,
           ...(kind === 'character' && draftActor ? { default_actor_id: draftActor } : {}),
@@ -413,7 +467,9 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
           let existing
           try { existing = await StudioEntitiesApi.get(kind, draftId.current) } catch { throw cause }
           if (!existing.data || (existing.data.project_id ?? undefined) !== projectId) throw cause
-          response = await StudioEntitiesApi.update(kind, draftId.current, payload)
+          const prior = kind === 'actor' ? personChanges(JSON.stringify(personSettings(existing.data as Resource)), serialized) : null
+          if (prior && Object.keys(prior.changes).length) throw cause
+          response = prior ? existing : await StudioEntitiesApi.update(kind, draftId.current, payload)
           if (adoptReference) await StudioEntitiesService.adoptEntityReferenceMainApiV1StudioEntitiesEntityTypeEntityIdAdoptReferenceMainPost({
             entityType: kind, entityId: draftId.current, requestBody: { reference: adoptReference },
           })
@@ -436,11 +492,22 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
           setDraftScope(await personDraftScope(kind, next.project_id ?? undefined, next.id))
         } catch { void message.warning(uiText('暂时无法核实本机草稿，重新打开后可重试')) }
       }
-      setResource(next); savedResource.current = next; setBaseline(serialized); setPage('editor')
+      if (resource && (kind === 'actor' || kind === 'character')) reconcile(next, { changes: {}, original: {} })
+      else { setResource(next); savedResource.current = next; setBaseline(serialized) }
+      setPage('editor')
       try { await onSaved?.(next); setFollowupPending(false) }
       catch { setFollowupPending(true); setError(uiText("对象已保存，但场次关联或列表刷新未完成；请重试保存，不会重复创建对象")); return false }
       return true
-    } catch (cause) { setError(uiText(apiErrorMessage(cause))); return false }
+    } catch (cause) {
+      if (resource && cause instanceof ApiError && cause.status === 409 && (kind === 'actor' || kind === 'character')) {
+        const current = await StudioEntitiesApi.get(kind, resource.id).catch(() => null)
+        if (current?.data && savedResource.current?.id === resource.id && current.data.project_id === resource.project_id) {
+          reconcile(current.data as Resource, pending())
+        }
+      }
+      setError(uiText(apiErrorMessage(cause)))
+      return false
+    }
     finally { lock.current = false; setBusy(false) }
   }
   // 定妆照独立保存，离开页面时与角色档案共用一个路由拦截器。
@@ -464,6 +531,7 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
       clearDraft()
       if (!baseline) return
       setDraftActor(null)
+      setConflicts({})
       const saved = JSON.parse(baseline)
       if (imageBased) { setName(saved.name); return }
       setName(saved.name); setDescription(kind === 'character' ? saved.description : saved.supplementary_info)
@@ -962,20 +1030,28 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
   const analysis = <ResourceAnalysis key={`${kind}:${resource?.id}`} request={analysisRequest} kind={kind === 'character' ? 'actor' : kind} id={resource?.id ?? ''} name={name} facts={facts} supplement={description} disabled={busy || generating}
     onApply={(nextFacts, nextDescription) => { setFacts(nextFacts); setDescription(nextDescription) }} onState={onAnalysisState} />
   const detailStyles = detailsLocked ? <div className="grid grid-cols-2 gap-3"><label>{uiText("视觉风格")}<Input disabled value={(resource as Resource & { visual_style?: string })?.visual_style ?? ''} placeholder={uiText("未提供")} /></label><label>{uiText("视频风格")}<Input disabled value={(resource as Resource & { style?: string })?.style ?? ''} placeholder={uiText("未提供")} /></label></div> : imageBased ? <div className="grid grid-cols-2 gap-3"><label>{uiText("视觉风格")}<Input disabled placeholder={uiText("未提供")} /></label><label>{uiText("视频风格")}<Input disabled placeholder={uiText("未提供")} /></label></div> : <ProjectVisualStyleAndStyleFields layout="horizontal" disabled={detailsLocked || imageBased || busy || generating || analysisBusy || loadFailed} visual_style={visualStyle} style={style} options={options} onChange={next => { setVisualStyle(next.visual_style); setStyle(next.style) }} />
-  // 返回只同步选角，不用服务端文字覆盖正在编辑的角色设定。
+  // 返回先核对读取资格和主体，再合并人物设定并刷新选角、档案照。
   const refreshCast = async () => {
     if (!resource) return
     const epoch = loadEpoch.current
     setCastUnavailable(true)
+    setError('')
+    setBusy(true)
     setManagedActor(undefined)
     try {
       const { data } = await StudioEntitiesApi.get('character', resource.id)
-      if (epoch !== loadEpoch.current || !data || data.project_id !== resource.project_id || savedResource.current?.id !== resource.id) return
-      const next = { ...savedResource.current, default_actor_id: data.default_actor_id ?? null }
-      savedResource.current = next
-      setResource(next)
+      if (epoch !== loadEpoch.current) return
+      if (!data || data.project_id !== resource.project_id || savedResource.current?.id !== resource.id) throw new Error()
+      if (dirty && !draftScope) throw new Error()
+      if (draftScope && await personDraftScope(kind, resource.project_id ?? undefined, resource.id) !== draftScope) throw new Error()
+      if (epoch !== loadEpoch.current) return
+      reconcile(data as Resource, pending())
       setCastUnavailable(false)
-    } catch { /* 无法核对人选时不再展示旧档案。 */ }
+    } catch {
+      if (epoch === loadEpoch.current) setError(uiText('暂时无法核对资料，请重新打开'))
+    } finally {
+      if (epoch === loadEpoch.current) setBusy(false)
+    }
   }
   const controlsBusy = busy || generating || analysisBusy || loadFailed
   const detailFields = (kind === 'character' ? <CharacterFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} name={name} onName={setName} description={description} onDescription={setDescription} disabled={busy || generating || analysisBusy || loadFailed} styles={<>
@@ -985,9 +1061,8 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
       <Button block disabled={controlsBusy} onClick={() => setActorEditor({})}>{uiText("新建项目演员并待选")}</Button>
       {savedActions.includes(uiText("项目演员")) && <Alert type="info" message={uiText("演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。")} />}
     </>}
-    {resource?.project_id && (!assetId || resource.id === assetId) && (castUnavailable ?
-      <Button onClick={refreshCast}>{uiText('重新读取选角')}</Button> :
-      <DefaultActor onManage={setManagedActor} key={resource.id} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
+    {resource?.project_id && (!assetId || resource.id === assetId) && (
+      <DefaultActor onManage={setManagedActor} key={resource.id + refreshVersion} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
       disabled={controlsBusy} onConfirmed={() => recordSave(uiText("选角"))} onSaved={actorId => {
         if (savedResource.current?.id !== resource.id) return
         const next = { ...savedResource.current, default_actor_id: actorId }
@@ -1039,6 +1114,12 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
     {detailFields}
     {lasting && <section><h3>{uiText("长期参考")}</h3>{referenceSection()}</section>}
   </>} pictures={detailPictures} />
+  if (castUnavailable) return <ResourceEditorFrame id={drawerId} drawer={isDrawer} inline={inline}
+    open={open} title={uiText('角色设定')} backLabel={uiText('返回')} onClose={onClose}
+    actions={null} renderToolbar={renderToolbar}>
+    <Alert type="info" message={busy ? uiText('正在核对资料') : error}
+      action={!busy && <Button onClick={refreshCast}>{uiText('重新读取选角')}</Button>} />
+  </ResourceEditorFrame>
   return <>
     <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={open} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}</>}
       escapeToParent={page !== 'editor' && (!fullDetail || page === 'publish')}
@@ -1066,6 +1147,20 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
           : <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => { setPublishName(resource.name); setPage('publish') }}>{uiText("进入资产库")}</Button>}
         {dirty && <span>{uiText("保存设定后可进入资产库。")}</span>}
       </Space>}
+      {resource && page === 'editor' && Object.keys(conflicts).map(key => {
+        const labels: Record<string, string> = { name: '名称', description: '角色设定', supplementary_info: '补充信息',
+          tags: '标签', visual_style: '画面风格', style: '题材风格' }
+        const label = labels[key] ?? ASSET_FIELDS.actor.find(field => field.key === key)?.label ?? key
+        const current = personSettings(resource)[key as keyof Fields]
+        const mine = (payload as Fields)[key as keyof Fields]
+        return <Alert key={key} type="warning" showIcon message={uiText(label)}
+          description={<><div>{uiText('最新资料')} {String(current ?? '') || uiText('空')}</div>
+            <div>{uiText('我的修改')} {String(mine ?? '') || uiText('空')}</div></>}
+          action={<Space wrap>
+            <Button onClick={() => decide(key, true)}>{uiText('采用最新资料')}</Button>
+            <Button onClick={() => decide(key, false)}>{uiText('保留我的修改')}</Button>
+          </Space>} />
+      })}
       {!busy && !dirty && page === 'editor' && recoverable.map(entry =>
         <Alert key={entry.draftKey} type="info" showIcon message={uiText('本机未保存的设定')}
           description={[new Date(entry.updated).toLocaleString(), ...Object.values(entry.changes)].filter(Boolean).join(' · ')}

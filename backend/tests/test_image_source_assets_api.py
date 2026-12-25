@@ -97,6 +97,8 @@ async def test_uploaded_details_open_once_and_participate_in_generation(client, 
     assert rejected.status_code in {400, 404, 422}
     assert (await client.get(identity)).json()["data"]["details_editable"] is False
     fields = {"details_editable": True, "name": "开放对象", "supplementary_info": "保持窗边自然光", "style": "国漫", "visual_style": "动漫"}
+    if kind == "actor":
+        fields["expected_settings"] = {key: created.json()["data"][key] for key in fields if key != "details_editable"}
     opened = await client.patch(identity, json=fields)
     assert opened.status_code == 200, opened.text
     saved = (await client.get(identity)).json()["data"]
@@ -109,7 +111,10 @@ async def test_uploaded_details_open_once_and_participate_in_generation(client, 
     rendered = await client.post(f"/api/v1/studio/generation-prompts/assets/{kind}/editable-upload/slots/{images[0]['id']}/render", json={"references": [{"file_id": file_id, "role": "design"}]})
     assert rendered.status_code == 200, rendered.text
     assert fields["supplementary_info"] in rendered.json()["data"]["execution_prompt"]
-    assert (await client.patch(identity, json={"supplementary_info": "后续修改"})).status_code == 200
+    later = {"supplementary_info": "后续修改"}
+    if kind == "actor":
+        later["expected_settings"] = {"supplementary_info": saved["supplementary_info"]}
+    assert (await client.patch(identity, json=later)).status_code == 200
     assert (await client.patch(identity, json={"details_editable": False})).status_code == 422
 
 
@@ -122,7 +127,7 @@ async def test_opening_uploaded_details_retains_unspecified_style(client):
         "id": "uploaded", "name": "图片演员", "images": [{"file_id": file_id, "view_angle": "FRONT"}],
     })
     assert created.status_code == 201, created.text
-    opened = await client.patch(path + "/uploaded", json={"details_editable": True, "age_appearance": "30岁"})
+    opened = await client.patch(path + "/uploaded", json={"details_editable": True, "age_appearance": "30岁", "expected_settings": {"age_appearance": None}})
     assert opened.status_code == 200, opened.text
 
     saved = (await client.get(path + "/uploaded")).json()["data"]
@@ -260,14 +265,14 @@ async def test_role_conversion_permissions_and_generation(client):
     assert defaults.json()["data"]["variables_snapshot"]["style"] == "真人都市"
     assert defaults.json()["data"]["variables_snapshot"]["visual_style"] == "现实"
     assert (await client.post(path, json={"references": []})).status_code == 422
-    opened = await client.patch("/api/v1/studio/entities/actor/converted", json={"details_editable": True, "age_appearance": "30岁"})
+    opened = await client.patch("/api/v1/studio/entities/actor/converted", json={"details_editable": True, "age_appearance": "30岁", "expected_settings": {"age_appearance": None}})
     assert opened.status_code == 200, opened.text
     assert opened.json()["data"]["details_editable"] is True
     assert opened.json()["data"]["source_character_id"] == "role"
     rendered = await client.post(path, json={"references": [{"file_id": file_id, "role": "identity"}]})
     assert rendered.status_code == 200, rendered.text
     assert "30岁" in rendered.json()["data"]["execution_prompt"]
-    assert (await client.patch("/api/v1/studio/entities/actor/converted", json={"age_appearance": "35岁"})).status_code == 200
+    assert (await client.patch("/api/v1/studio/entities/actor/converted", json={"age_appearance": "35岁", "expected_settings": {"age_appearance": "30岁"}})).status_code == 200
     assert (await client.patch("/api/v1/studio/entities/actor/converted", json={"details_editable": False})).status_code == 422
 
 
@@ -399,12 +404,18 @@ async def test_project_upload_details_confirm_then_save_and_reopen(client, kind)
     assert not created.json()['data']['details_editable']
     fields = {'description': '自己的角色设定'} if kind == 'character' else {'supplementary_info': '自己的对象设定'}
     assert (await client.patch(path, json=fields)).status_code == 403
+    if kind == 'character':
+        fields['expected_settings'] = {'description': created.json()['data']['description']}
     opened = await client.patch(path, json={**fields, 'details_editable': True})
     assert opened.status_code == 200, opened.text
     saved = (await client.get(path)).json()['data']
     assert saved['details_editable'] is True
     assert saved['style'] is None and saved['visual_style'] is None
-    assert (await client.patch(path, json={'style': '国漫', 'visual_style': '动漫'})).status_code == 200
+    style = {'style': '国漫', 'visual_style': '动漫'}
+    if kind == 'character':
+        style['expected_settings'] = {'style': None, 'visual_style': None}
+        fields['expected_settings'] = {'description': saved['description']}
+    assert (await client.patch(path, json=style)).status_code == 200
     listed = (await client.get(f'/api/v1/studio/entities/{kind}', params={'project_id': project, 'style': '国漫'})).json()['data']['items']
     assert any(item['id'] == 'project-detail' for item in listed)
     images = (await client.get(path + '/images')).json()['data']['items']

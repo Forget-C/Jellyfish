@@ -139,7 +139,7 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 json={"name": "入库副本"},
             )
             assert retry.json()["data"]["id"] == copy["id"]
-            edited = await client.patch(f"/api/v1/studio/entities/{kind}/private-actor", json={"name": "项目内改名"})
+            edited = await client.patch(f"/api/v1/studio/entities/{kind}/private-actor", json={"name": "项目内改名", **({"expected_settings": {"name": "同名演员"}} if kind == "actor" else {})})
             assert edited.status_code == 200, edited.text
             independent = await client.get(f"/api/v1/studio/entities/{kind}/{copy['id']}")
             assert independent.json()["data"]["name"] == "入库副本"
@@ -291,7 +291,7 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 assert rejected_generation.status_code == 409, rejected_generation.text
                 linked = await client.post("/api/v1/studio/project-assets/actor", json={"project_id": "project-a", "asset_id": actor_id})
                 assert linked.status_code == 400, linked.text
-                await client.patch("/api/v1/studio/entities/actor/shared-actor", json={"supplementary_info": "不应继承的演员文字"})
+                await client.patch("/api/v1/studio/entities/actor/shared-actor", json={"supplementary_info": "不应继承的演员文字", "expected_settings": {"supplementary_info": ""}})
                 role_references = [{"file_id": shared_upload.json()["data"]["id"], "role": "identity", "source_kind": "actor", "source_id": "shared-actor", "source_image_id": shared_image.json()["data"]["id"]}]
                 for source_kind in ("costume", "prop"):
                     source_id = f"reference-{source_kind}"
