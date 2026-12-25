@@ -84,7 +84,9 @@ try {
   await button('用此演员新建制作角色').click({ timeout: 5000 })
   const draft = page.getByRole('dialog', { name: '新建制作角色', exact: true })
   await draft.getByRole('button', { name: '默认演员 · ' + a.name }).waitFor()
+  await draft.locator('input[value="江涛"]:enabled').waitFor()
   assert.equal(await draft.getByRole('textbox', { name: '名称', exact: true }).inputValue(), a.name)
+  await choose(a.name, b.name)
   await back('新建制作角色')
   assert.equal((await list()).length, 1)
   const writes = []
@@ -137,6 +139,7 @@ try {
   await button(a.name).click()
   await button('用此演员新建制作角色').click()
   await draft.getByRole('button', { name: '默认演员 · ' + a.name }).waitFor()
+  await draft.locator('input[value="江涛"]:enabled').waitFor()
   await draft.getByRole('textbox', { name: '名称', exact: true }).fill('青年林渡')
   await draft.getByRole('textbox', { name: '角色设定' }).fill('二十二岁')
   const other = await device({ viewport: { width: 1440, height: 900 } })
