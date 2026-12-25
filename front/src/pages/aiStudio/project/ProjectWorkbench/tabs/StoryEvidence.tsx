@@ -33,6 +33,7 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
   const [opened, setOpened] = useState(!!initialFact)
   const [report, setReport] = useState<EvidenceReport>()
   const [change, setChange] = useState(() => draft(initialFact ?? ''))
+  const [unavailable, setUnavailable] = useState<string>()
   const [sourceReceipt, setSourceReceipt] = useState('')
   const [saved, setSaved] = useState('')
   const [error, setError] = useState('')
@@ -136,9 +137,10 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
             return <details key={ref.kind + ref.request_id}>
               <summary className="story-source">{ref.kind === 'setting' && t('独立项目设定') + ' · '}{ref.request_id}{withdrawn && ' · ' + t('已撤回')}</summary>
               {citation ? <p>{t('第')} {citation.chapter_index} {t('章')} · #{citation.start + 1}「{citation.sentence}」</p>
-                : (ref.kind === 'chapter' || (fact.origin === 'chapter' && ref.request_id === fact.decision_id)) && <p>{t('原章出处暂不可读')}</p>}
+                : (ref.request_id === unavailable || ref.kind === 'chapter' || (fact.origin === 'chapter' && ref.request_id === fact.decision_id)) && <p>{t('原章出处暂不可读')}</p>}
               {citation && !withdrawn && <ChapterSourceLink chapterId={citation.chapter_id} projectId={subject.project_id}
                 onUnavailable={() => {
+                  setUnavailable(ref.request_id)
                   setReport(current => current && { ...current, citations: {} })
                   reload(n => n + 1)
                 }}
