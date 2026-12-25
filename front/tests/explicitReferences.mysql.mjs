@@ -11,6 +11,7 @@ try {
   const page = await device({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
+  const tasks = await send(api + '/api/v1/film/tasks')
   const entities = studio + '/entities/'
   const project = async () => (await send(studio + '/projects', {
     id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
@@ -55,6 +56,10 @@ try {
   const otherId = await project()
   const other = await create('actor', '江涛', otherId)
   const foreign = await add(other, 'blue', 'FRONT', otherId)
+  await send(library, { references: [{ file_id: main.file_id, role: 'style' }] }, 'PATCH')
+  const libraryBefore = await send(library)
+  const sourceBefore = await send(library + '/images')
+  const ownership = (await send(studio + '/files/' + photo.file_id)).usages
   const url = await create('character', '林渡')
   const open = async () => {
     await page.goto(roles)
@@ -62,6 +67,8 @@ try {
     await button('选择参考主体').waitFor({ timeout: 6000 })
   }
   const file = id => studio + '/files/' + id
+  const locations = async fileId => (await send(file(fileId))).asset_locations.map(row =>
+    [row.kind, row.project_id, row.asset_id, row.image_id, row.reference_role, row.source_image_id])
   const check = async references => {
     const role = await send(url)
     assert.equal(role.default_actor_id, null)
@@ -69,7 +76,13 @@ try {
     assert.deepEqual(role.references, references)
     assert.deepEqual((await send(url + '/images')).items, [])
     assert.deepEqual((await list('actor')).map(item => item.id), [actorId])
-    assert.equal((await send(file(photo.file_id))).usage_count, references.length ? 2 : 1)
+    assert.deepEqual((await send(file(photo.file_id))).usages, ownership)
+    const expected = [['actor', null, libId, photo.id, null, null]]
+    if (references.length) expected.push(['character', id, role.id, null, 'identity', photo.id])
+    assert.deepEqual(await locations(photo.file_id), expected)
+    for (const ref of references.filter(item => item.role === 'costume')) {
+      assert.deepEqual(await locations(ref.file_id), [['character', id, role.id, null, 'costume', null]])
+    }
   }
   await open()
   await check([])
@@ -106,7 +119,7 @@ try {
   const buffer = originals.get(main.file_id)
   await page.locator('.resource-reference-page input[type=file]').setInputFiles({ name: 'purple.png', mimeType: 'image/png', buffer })
   const uploaded = (await (await upload).json()).data.id
-  const costume = { role: 'costume', file_id: uploaded }
+  const costume = { role: 'costume', file_id: uploaded, source_kind: null, source_id: null, source_image_id: null, view_angle: null }
   await save()
   await draft.fill('青年')
   await open()
@@ -114,7 +127,7 @@ try {
   for (const id of [photo.file_id, uploaded]) {
     await page.locator('section img[src*="' + id + '"]').first().waitFor()
     assert.deepEqual(await (await page.request.get(file(id) + '/download')).body(), originals.get(id) ?? buffer)
-    console.log(id, (await send(file(id))).usages)
+    console.log(id, await locations(id))
   }
   const preview = async references => (await send(studio + '/generation-prompts/assets/draft/render', {
     asset_type: 'character', view_angle: 'FRONT', model_id: 'story-image-model', references,
@@ -143,6 +156,9 @@ try {
     assert.equal((await send(file(uploaded))).usage_count, 0)
   }
   assert.deepEqual(await (await page.request.get(file(photo.file_id) + '/download')).body(), originals.get(photo.file_id))
+  assert.deepEqual(await send(library), libraryBefore)
+  assert.deepEqual(await send(library + '/images'), sourceBefore)
+  assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   console.log(id, reference, costume)
 } finally {
   await cleanup()
