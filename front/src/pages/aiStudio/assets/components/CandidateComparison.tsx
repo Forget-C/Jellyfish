@@ -1,0 +1,67 @@
+import { useState } from 'react'
+import { Button, Image } from 'antd'
+import type { CandidateRound, TaskResultRead } from '../../../../services/generated'
+import { useUiText } from '../../../../uiText'
+import { buildFileDownloadUrl } from '../utils'
+import { CandidateDestinations } from '../../components/CandidateDestinations'
+import { viewNames } from './CandidateViews'
+
+export type Comparison = Partial<Record<'left' | 'right', string>>
+
+/** 视角、批次序号仅用于显示。相同原件也按实际任务和输出位置区分。 */
+export function candidatePhoto(item: TaskResultRead | undefined, rounds: CandidateRound[]) {
+  const output = item?.outputs?.[0]
+  if (!item || !output || output.deleted) return
+  const index = rounds.findIndex(round => round.task_ids.includes(item.task_id))
+  const view = item.metadata?.appearance_candidate?.view
+  return {
+    key: [item.task_id, output.ordinal, output.file_id].join(':'),
+    taskId: item.task_id, fileId: output.file_id,
+    batch: index < 0 ? undefined : rounds.length - index,
+    position: view?.position ?? 1,
+    angle: viewNames[view?.angle as keyof typeof viewNames] ?? '角度未定',
+  }
+}
+
+type Photo = NonNullable<ReturnType<typeof candidatePhoto>>
+
+export function CandidateCaption({ photo }: { photo: Photo }) {
+  const t = useUiText()
+  return <span>{photo.batch && t('第 {{number}} 批', { number: photo.batch }) + ' · '}#{photo.position} · {t(photo.angle)}</span>
+}
+
+export function CandidateComparison({ photos, pair, onChange, selected, onSelect }: {
+  photos: Photo[]
+  selected: string
+  onSelect: (key: string) => void
+  pair: Comparison
+  onChange: (value: Comparison) => void
+}) {
+  const t = useUiText()
+  const [preview, setPreview] = useState('')
+  if (!pair.left && !pair.right) return null
+  return <section className="space-y-2" aria-label={t('双图比较')}>
+    <strong>{t('双图比较')}</strong>
+    <div className="grid grid-cols-2 gap-2">
+      {(['left', 'right'] as const).map(side => {
+        const photo = photos.find(row => row.key === pair[side])
+        const label = side === 'left' ? t('左侧') : t('右侧')
+        return <div key={side} role="group" aria-label={label} className="min-w-0 rounded-lg border border-solid border-slate-200 p-2">
+          <strong>{label}</strong>
+          {photo ? <div className="grid grid-cols-1 gap-2" key={photo.key}>
+            <Image width="100%" height="min(30vh, 240px)" className="object-contain"
+              src={buildFileDownloadUrl(photo.fileId)} alt={t('对比照片')}
+              preview={{ open: preview === side, onOpenChange: open => setPreview(open ? side : '') }} />
+            <CandidateCaption photo={photo} />
+            <Button aria-label={t('放大')} onClick={() => setPreview(side)}>{t('放大')}</Button>
+            <CandidateDestinations fileId={photo.fileId}>
+              <Button className="!px-1" type={selected === photo.key ? 'primary' : 'default'} aria-pressed={selected === photo.key}
+                onClick={() => onSelect(photo.key)}>{selected === photo.key ? t('取消选用') : t('选用此图')}</Button>
+            </CandidateDestinations>
+            <Button type="text" onClick={() => onChange({ ...pair, [side]: undefined })}>{t('移出对比')}</Button>
+          </div> : <p>{t('从任一批次放入候选')}</p>}
+        </div>
+      })}
+    </div>
+  </section>
+}

@@ -105,6 +105,14 @@ try {
   assert.deepEqual(body.images, [blue].map(file => ({ image_url: 'data:image/png;base64,' + file.buffer.toString('base64') })))
 
   const output = result.outputs[0].file_id
+  const region = name => page.getByRole('region', { name, exact: true })
+  const album = region('正式相册')
+  await album.waitFor({ timeout: 4000 })
+  const photos = await album.getByRole('img').evaluateAll(images => images.map(image => image.src))
+  assert.equal(photos.length, 3)
+  assert.ok([red, blue, green].every(file => photos.some(url => url.includes(file.id))))
+  assert.ok((await region('外貌候选').getByRole('img').getAttribute('src')).includes(output))
+  await region('任务执行记录').getByText('任务编号 · ' + task_id).waitFor({ timeout: 4000 })
   assert.equal((await send(studio + '/files/' + output)).usage_status, 'history')
   await open('江涛')
   assert.deepEqual(await reread(), initial)

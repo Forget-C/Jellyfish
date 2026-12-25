@@ -13,6 +13,7 @@ import { CandidateDirection, candidatePrompt, portraitTemplate, type CandidateCh
 import { CandidateAssistance } from './CandidateAssistance'
 import { CandidateReferences, referencePrompt } from './CandidateReferences'
 import { CandidateViews, useCandidateViews, viewNames } from './CandidateViews'
+import { CandidateCaption, CandidateComparison, candidatePhoto, type Comparison } from './CandidateComparison'
 import { CandidateHistory } from './CandidateHistory'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
 
@@ -69,6 +70,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
     actor_features: direction.actor_features.trim(), performance: direction.performance.trim(), suggestion: direction.suggestion.trim(),
   }
   const prompt = [candidatePrompt(appearance, confirmed), ...referencePrompt(references)].join('\n')
+  const [pair, setPair] = useState<Comparison>({})
   const [selected, setSelected] = useState('')
   useEffect(() => {
     if (!projectId) return
@@ -84,13 +86,21 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
   useEffect(() => {
     let active = true
     const timers = new Map<string, number>()
+    const unavailable = (taskId: string, message: string) => {
+      setResults(current => {
+        const next = { ...current }
+        delete next[taskId]
+        return next
+      })
+      setError(message)
+    }
     const read = async (taskId: string) => {
       try {
         const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
         if (!active) return
         const basis = data?.metadata?.appearance_candidate
         if (!data || basis?.project_id !== (projectId ?? null) || typeof basis.appearance !== 'string') {
-          setError(projectId ? t('无法在当前项目找回这项候选任务') : t('无法在资产库找回这项候选任务'))
+          unavailable(taskId, projectId ? t('无法在当前项目找回这项候选任务') : t('无法在资产库找回这项候选任务'))
           return
         }
         setResults(current => ({ ...current, [taskId]: data }))
@@ -98,7 +108,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
           timers.set(taskId, window.setTimeout(() => read(taskId), 1500))
         }
       } catch (cause) {
-        if (active) setError(apiErrorMessage(cause))
+        if (active) unavailable(taskId, apiErrorMessage(cause))
       }
     }
     taskIds.forEach(id => void read(id))
@@ -120,6 +130,16 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
     return () => request.cancel()
   }, [creationId, projectId, taskId, taskIds.length])
 
+  // 只跨批保留仍在对比或已选的原输出，其余结果回到该批时重新核权读取。
+  const openBatch = (ids: string[]) => {
+    const keep = [pair.left, pair.right, selected]
+    setResults(current => Object.fromEntries(Object.entries(current).filter(([, result]) => {
+      const photo = candidatePhoto(result, rounds)
+      return photo && keep.includes(photo.key)
+    })))
+    setTaskIds(ids)
+  }
+
   const submit = async () => {
     if (locked.current || !plan.valid) return
     locked.current = true
@@ -133,14 +153,11 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
         : await StudioGenerationTasksService.submitLibraryAppearanceCandidate({ requestBody })
       if (!data) throw new Error(t('未收到任务编号'))
       setRounds([])
-      setResults({})
-      setSelected('')
-      adoption.clearSelection()
       setDraft(undefined)
       setOverrides(undefined)
       setReferences([])
       plan.setViews(['UNKNOWN'])
-      setTaskIds(data.task_ids)
+      openBatch(data.task_ids)
       setStep('select')
     } catch (cause) {
       setError(references.length && [403, 404, 409, 410, 422].includes((cause as { status?: number }).status ?? 0)
@@ -148,11 +165,19 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
         : apiErrorMessage(cause))
     } finally { locked.current = false; setBusy(false) }
   }
-  const chosen = Object.values(results).flatMap(item => item.outputs ?? []).find(item => item.file_id === selected && !item.deleted)
+  const photos = Object.values(results).flatMap(item => candidatePhoto(item, rounds) ?? [])
+  const chosen = photos.find(photo => photo.key === selected)
   const adoption = useActorPhotoConfirmation({
-    projectId, fileId: chosen?.file_id ?? '',
+    projectId, fileId: chosen?.fileId ?? '',
     onCreated, onClose,
   })
+  const selectPhoto = (key: string) => {
+    adoption.clearSelection()
+    const cancel = selected === key
+    setSelected(cancel ? '' : key)
+    setStep(cancel ? 'select' : 'confirm')
+    setError('')
+  }
   const leave = () => {
     if (busy || adoption.busy || discardOpen) return
     if (edited || adoption.dirty) setDiscardOpen(true)
@@ -163,9 +188,11 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
   const steps: [Step, string, boolean][] = [
     ['edit', t('外貌要求'), !!taskId && !basis && !error],
     ['select', t('生成与选择'), !taskId],
-    ['confirm', t('核对建档'), !selected],
+    ['confirm', t('核对建档'), !chosen],
   ]
-  const count = editing ? plan.views.length : taskIds.length
+  const shownTasks = confirming && chosen ? [chosen.taskId] : taskIds
+  const source = results[shownTasks[0]]?.metadata?.appearance_candidate
+  const count = editing ? plan.views.length : shownTasks.length
   return <ResourceEditorFrame id={id} className="resource-upload-drawer" open drawer drawerWidth={720}
     title={t('智能创建')} backLabel={t('返回')} onClose={leave}
     actions={confirming ? adoption.action : editing ?
@@ -181,12 +208,12 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
         </Button>)}
       </Space>
       <strong>{projectId ? project : t('资产库')} · {count === 1 ? t('外貌候选 · 1 张辨识图') : t('外貌候选 · {{count}} 张', { count })}</strong>
-      {!editing && projectId && basis?.source_character_id && (basis.source_character_name
-        ? <a target="_blank" rel="noopener noreferrer" href={`/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(basis.source_character_id)}/edit`}>
-          {t('来源角色')} · {basis.source_character_name}
+      {!editing && projectId && source?.source_character_id && (source.source_character_name
+        ? <a target="_blank" rel="noopener noreferrer" href={`/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(source.source_character_id)}/edit`}>
+          {t('来源角色')} · {source.source_character_name}
         </a> : <p>{t('来源角色已不可用')}</p>)}
       {editing && actor && <CandidateActor actor={actor} references={references} disabled={busy} onChange={setReferences} />}
-      {!editing && basis?.actor && <p>{t('参考演员')} · {basis.actor.name} · {basis.actor.id}</p>}
+      {!editing && source?.actor && <p>{t('参考演员')} · {source.actor.name} · {source.actor.id}</p>}
       {editing && character && <>
         <p>{character.id ? t('来源角色') + ' · ' + character.name : t('未保存的角色')} · {t('仅发送确认的外貌要求，不保存角色或选角。')}</p>
         {!!fragments.length && <details><summary>{t('选取角色设定片段')}</summary>
@@ -214,6 +241,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
         setError('')
         if (!edited) setDraft(undefined)
         setRounds([])
+        setPair({})
         setResults({})
         setTaskIds([id])
         setStep('select')
@@ -222,10 +250,9 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
         {rounds.map((round, index) => {
           const active = round.task_ids.includes(taskId)
           return <Button key={round.batch_id} aria-expanded={active} type={active ? 'primary' : 'default'}
-            disabled={active || !!selected} onClick={() => {
+            disabled={active} onClick={() => {
               setError('')
-              setResults({})
-              setTaskIds(round.task_ids)
+              openBatch(round.task_ids)
             }}>
             {t('第 {{number}} 批', { number: rounds.length - index })} · {t('{{count}} 张', { count: round.task_ids.length })}
           </Button>
@@ -233,34 +260,50 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
       </Space>}
       {step === 'select' && <p>{t('任务仅保留已提交的内容，无法恢复未提交的输入。')}</p>}
       {error && <Alert type="error" message={error} />}
-      {!editing && taskIds.map(id => {
+      {step === 'select' && actor && actor.photos.length > 0 && <section aria-label={t('正式相册')}>
+        <strong>{t('正式相册')} · {actor.name}</strong>
+        <div className="resource-import-pictures">
+          {actor.photos.map(photo => <figure key={photo.id}>
+            <Image src={buildFileDownloadUrl(photo.file_id)} alt={t('档案照')} />
+            <figcaption>{t(viewNames[photo.view_angle as keyof typeof viewNames] ?? '角度未定')} #{photo.id}</figcaption>
+          </figure>)}
+        </div>
+      </section>}
+      {step === 'select' && <CandidateComparison photos={photos} pair={pair} onChange={setPair}
+        selected={selected} onSelect={selectPhoto} />}
+      {!editing && shownTasks.map(id => {
         const item = results[id]
         const output = item?.outputs?.[0]
-        if (confirming && output?.file_id !== selected) return null
+        const photo = candidatePhoto(item, rounds)
+        if (confirming && photo?.key !== selected) return null
         const submission = item?.metadata?.appearance_candidate
         const view = submission?.view
-        return <div key={id} role="status">
-          <p>{t('任务编号')} · {id}</p>
-          {submission && <>
-            <p>{submission.model_name} · {t('目标比例')} {submission.target_ratio} {view && <>· {view.position}/{view.total} · {t(viewNames[view.angle as keyof typeof viewNames])}</>}</p>
-            {!confirming && <label>{t('最终提示词')}
-              <Input.TextArea aria-label={t('最终提示词')} value={submission.execution_prompt} readOnly autoSize={{ minRows: 2, maxRows: 6 }} />
-            </label>}
-          </>}
-          {output && !output.deleted ? <>
+        return <div key={id} role="status" className="grid min-w-0 gap-3">
+          <section aria-label={t('任务执行记录')} className="min-w-0 space-y-1">
+            <strong>{t('任务执行记录')}</strong>
+            <p>{t('任务编号')} · {id}</p>
+            {submission && <>
+              <p>{submission.model_name} · {t('目标比例')} {submission.target_ratio} {view && <>· {view.position}/{view.total} · {t(viewNames[view.angle as keyof typeof viewNames])}</>}</p>
+              {!confirming && <label>{t('最终提示词')}
+                <Input.TextArea aria-label={t('最终提示词')} value={submission.execution_prompt} readOnly autoSize={{ minRows: 2, maxRows: 6 }} />
+              </label>}
+            </>}
+          </section>
+          {output && photo ? <section aria-label={t('外貌候选')} className="min-w-0 space-y-2">
+            <p><strong>{t('外貌候选')}</strong> · <CandidateCaption photo={photo} /></p>
             <Image width={200} src={buildFileDownloadUrl(output.file_id)} alt={t('外貌候选')}
               preview={{ open: preview === output.file_id, onOpenChange: open => setPreview(open ? output.file_id : '') }} />
             <div><Button onClick={() => setPreview(output.file_id)}>{t('查看大图')}</Button></div>
+            {!confirming && <Space wrap>
+              <Button disabled={Object.values(pair).includes(photo.key)} onClick={() => setPair({ ...pair, left: photo.key })}>{t('放到左侧')}</Button>
+              <Button disabled={Object.values(pair).includes(photo.key)} onClick={() => setPair({ ...pair, right: photo.key })}>{t('放到右侧')}</Button>
+            </Space>}
             {adoption.created ? <p>{t('已加入演员档案')}</p> : <CandidateDestinations key={output.file_id} fileId={output.file_id}>
-              <Button disabled={adoption.busy} onClick={() => {
-                adoption.clearSelection()
-                const cancel = selected === output.file_id
-                setSelected(cancel ? '' : output.file_id)
-                setStep(cancel ? 'select' : 'confirm')
-                setError('')
-              }}>{selected === output.file_id ? t('取消选择') : t('选用这张图片')}</Button>
+              <Button disabled={adoption.busy} onClick={() => selectPhoto(photo.key)}>
+                {selected === photo.key ? t('取消选择') : t('选用这张图片')}
+              </Button>
             </CandidateDestinations>}
-          </> : item && !['running', 'queued'].includes(item.status)
+          </section> : item && !['running', 'queued'].includes(item.status)
             ? <Alert type="warning" message={item.error || t('暂无可用图片')} />
             : !error && <><Spin size="small" /> {t('等待生成和归档')}</>}
         </div>
