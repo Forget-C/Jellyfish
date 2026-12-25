@@ -58,4 +58,21 @@ export async function checkRelations({ device, origin, studio, read, chapter }) 
   assert.equal(disputed.items.find(row => row.id === fact.id).reviews[0].reason, '后章有相反凭据')
   assert.ok(disputed.citations[edge.request_id].sentence.includes(rows[0].excerpt))
   assert.deepEqual((await read(edges + item)).items, [])
+  if (process.argv.includes('--correct')) {
+    const { id } = await read(studio + project + '/story-identities', {
+      request_id: crypto.randomUUID(), expected_revision: 0,
+      attributes: { display_name: '备用眼镜', kind: 'object' },
+    })
+    const key = evidence.find(row => row.kind === 'identity' && row.name === '眼镜').key
+    const changes = { edits: {}, correct_from: item, project_matches: { [key]: id } }
+    const plan = await preview(changes)
+    assert.equal(plan.evidence[0].correction.sources[0].excerpt, rows[0].excerpt)
+    assert.equal(plan.evidence[0].correction.sources[0].kind, '关系')
+    await read(path, { role_changes: { ...changes, confirmation: plan.confirmation } }, 'PATCH')
+    assert.equal((await read(evidenceUrl)).items.find(row => row.id === fact.id).pending, true)
+    assert.deepEqual((await read(edges + id)).items, [])
+    const [candidate] = await suggestions()
+    assert.equal(candidate.peer_id, id)
+    assert.equal(candidate.decision, '')
+  }
 }

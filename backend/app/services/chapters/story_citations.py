@@ -7,6 +7,7 @@ from sqlalchemy import select
 from app.models.story_relations import StoryRelationDecision
 from app.models.story_evidence import StoryChapterSource
 from app.models.studio_projects import Chapter, ChapterHistory
+from app.schemas.studio.story_identities import StoryDetails
 from app.schemas.studio.story_evidence import ChapterCitation, SourceWrite
 from app.services.chapters.explanations import storyboard_explanations
 from app.services.chapters.revision import locate_quote, sentence_context
@@ -133,3 +134,45 @@ async def maintain_sources(db, record, project_id):
             source.history_id = record.id
         else:
             await _withdraw(graph, target, source, relation)
+
+
+async def correction_preview(graph, chapter, old, state, person, options):
+    """列出实际会撤回的本章支持。新目标的称谓、角色和关系另由创作者核对。"""
+    owner = old['owner']
+    origin = old['project_identity_id']
+    prior_person, = (await graph.details(StoryDetails(ids=(origin,)))).items
+    current = await report(graph, 'identity', UUID(origin))
+    sources = []
+    rows = await graph.db.scalars(select(StoryChapterSource).where(
+        StoryChapterSource.project_id == chapter.project_id, StoryChapterSource.chapter_id == chapter.id
+    ).order_by(StoryChapterSource.request_id))
+    for source in rows:
+        relation = await graph.db.get(StoryRelationDecision, (chapter.project_id, source.request_id))
+        if relation:
+            if origin not in (relation.source_id, relation.target_id):
+                continue
+            evidence = await report(graph, 'relation', UUID(relation.relation_id))
+        elif source.owner == owner:
+            evidence = current
+        else:
+            continue
+        fact = next((item for item in evidence.items if item.id == source.fact_id), None)
+        if not fact:
+            continue
+        groups = [group for group in fact.groups if any(
+            str(ref.request_id) == source.request_id and ref not in fact.withdrawn for ref in group.sources)]
+        if not groups:
+            continue
+        prior = await graph.db.get(ChapterHistory, source.history_id)
+        if not prior or prior.chapter_id != chapter.id:
+            raise HTTPException(409, '原出处已变化，请重新核对')
+        sources.append(dict(history=source.history_id, start=source.start,
+                            excerpt=prior.content['raw_text'][source.start:source.end],
+                            kind='关系' if relation else '身份', value=fact.value,
+                            groups=[len(group.sources) for group in groups],
+                            request=source.request_id, changes=len(fact.changes)))
+    return dict(original=old, revision=prior_person.revision, before=prior_person.attributes,
+                sources=sources, aliases=person.get('aliases', []),
+                attributes=person.get('attributes', {}),
+                roles=[row for row in options if row['kind'] == 'role' and row['owner'] == owner],
+                relations=[row for row in state.get('relations', []) if owner in (row['source'], row['target'])])

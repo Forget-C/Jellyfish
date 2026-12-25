@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const revision = process.argv.includes('--revision')
+const correct = process.argv.includes('--correct')
+const revision = correct || process.argv.includes('--revision')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   env: { STORY_ACCESS_TEST: '1' },
-  prefix: 'chapter-groups-', port: revision ? 35831 : 35823, apiPort: revision ? 38831 : 38823,
+  prefix: 'chapter-groups-', port: correct ? 35837 : revision ? 35831 : 35823, apiPort: correct ? 38837 : revision ? 38831 : 38823,
 })
 try {
   const page = await device()
@@ -30,7 +31,7 @@ try {
   const name = '林先生'
   for (const [index, title] of ['早班', '晚班', '夜班', '原句复述'].entries()) {
     const shift = index === 3 ? '早班' : title
-    const raw_text = name + '遇到路人。' + shift + '工友叫他老林。' + shift + '经理叫他小林。'
+    const raw_text = name + '遇到路人。' + shift + '工友叫他老林。' + shift + '经理叫他小林。' + (correct ? '短发青年走进来。' : '')
     const source_identities = [name, '路人'].map((excerpt, i) => ({
       name: excerpt, id: 'local-' + i, source: 'manual', mentioned_only: false,
       start: raw_text.indexOf(excerpt), end: raw_text.indexOf(excerpt) + excerpt.length, excerpt,
@@ -40,7 +41,7 @@ try {
       conditions: index === 2 ? '去年' : '今年',
     }))
     const id = crypto.randomUUID()
-    await send(chapters, { id, project_id, index: index + 1, title, raw_text, source_identities })
+    await send(chapters, { id, project_id, index: correct ? [1, 3, 4, 5][index] : index + 1, title, raw_text, source_identities })
     const path = chapters + '/' + id
     const preview = changes => send(path + '/identity-preview', { role_changes: { edits: {}, ...changes } })
     const [local] = (await preview({ selections: [] })).evidence
@@ -75,8 +76,8 @@ try {
     const alias = index ? '小林' : '老林'
     const group = page.locator('fieldset').filter({ hasText: alias }).filter({ hasText: '今年' })
     await group.getByText(/第 1 章/).waitFor()
-    await group.getByText(/第 2 章/).waitFor()
-    assert.equal(await group.getByText(/第 [34] 章/).count(), 0)
+    await group.getByText(correct ? /第 3 章/ : /第 2 章/).waitFor()
+    assert.equal(await group.getByText(correct ? /第 [45] 章/ : /第 [34] 章/).count(), 0)
     await group.getByRole('button', { name: mode }).click()
     const confirm = page.getByRole('dialog', { name: '采用称谓' })
     await confirm.getByRole('textbox').fill(mode)
@@ -85,7 +86,7 @@ try {
     const report = await send(evidence)
     const fact = report.items.find(row => row.value === alias)
     assert.deepEqual(fact.groups.map(g => g.sources.length), index ? [2] : [1, 1])
-    assert.deepEqual(fact.groups.flatMap(g => g.sources.map(s => report.citations[s.request_id].chapter_index)), [1, 2])
+    assert.deepEqual(fact.groups.flatMap(g => g.sources.map(s => report.citations[s.request_id].chapter_index)), correct ? [1, 3] : [1, 2])
     const copy = fact.groups.at(-1).sources.at(-1)
     const duplicate = await page.request.post(evidence, { data: {
       request_id: crypto.randomUUID(), fact_id: report.items.find(row => row.value === '大林').id,
@@ -104,7 +105,68 @@ try {
     await page.getByText(/已更新出处/).waitFor()
     assert.equal((await send(evidence)).items.find(row => row.id === fact.id).pending, !!index)
   }
-  if (revision) {
+  if (correct) {
+    const doctor = await send(people, {
+      request_id: crypto.randomUUID(), expected_revision: 0,
+      attributes: { display_name: name, kind: 'person', identification: '急诊医生' },
+    })
+    const { path, raw_text } = rows[1]
+    const before = await send(rows[0].path)
+    const preview = role_changes => send(path + '/identity-preview', { role_changes })
+    const excerpt = '短发青年'
+    const stage = { edits: { 'local-0': [{
+      id: 'young', name: '青年', traits: ['短发'], start: raw_text.indexOf(excerpt), end: raw_text.indexOf(excerpt) + excerpt.length, excerpt, scope: '初遇', reason: '回忆',
+    }] } }
+    await send(path, { role_changes: { ...stage, confirmation: (await preview(stage)).confirmation } }, 'PATCH')
+    const [local] = (await preview({ edits: {}, selections: [] })).evidence
+    const changes = { edits: {}, project_matches: { [local.key]: doctor.id }, correct_from: engineer.id }
+    const plan = await preview(changes)
+    assert.equal(plan.reason, '改派本章身份')
+    assert.equal(plan.evidence[0].correction.sources.length, 2)
+    assert.equal((await send(path)).understanding.project_matches[0].project_identity_id, engineer.id)
+    await assert.rejects(preview({ ...changes, correct_from: doctor.id }), /409/)
+    await send(people, { request_id: crypto.randomUUID(), identity_id: doctor.id, expected_revision: doctor.revision,
+      attributes: { ...doctor.attributes, identification: '门诊医生' } })
+    await assert.rejects(send(path, { role_changes: { ...changes, confirmation: plan.confirmation } }, 'PATCH'), /409/)
+    await page.goto(origin + story + '?tab=chapters')
+    await button(/晚班 · 编辑章节/).click()
+    await button('故事理解').click()
+    await button('故事身份').click()
+    await button('确认本章').click()
+    const dialog = page.getByRole('dialog', { name: '确认本章' })
+    const card = dialog.getByRole('article').filter({ has: page.getByRole('checkbox', { name: /身份.*林先生/ }) })
+    await card.getByText('查看明细').click()
+    await card.getByRole('button', { name: '改派本章身份' }).click()
+    await card.getByRole('button', { name: '查找项目身份' }).click()
+    await card.getByRole('radio', { name: /门诊医生/ }).check()
+    const review = page.getByRole('dialog', { name: '核对本章改派' })
+    await button('预览改派').click()
+    await review.getByText(/撤回.*老林/).first().waitFor()
+    await review.getByText(/撤回.*小林/).first().waitFor()
+    await review.getByText(/角色.*青年.*初遇/).waitFor()
+    await review.getByRole('button', { name: /取\s*消/ }).click()
+    assert.equal((await send(path)).understanding.project_matches[0].project_identity_id, engineer.id)
+    await button('预览改派').click()
+    await review.getByRole('button', { name: '确认改派到草稿' }).click()
+    await button('撤销待保存关联').waitFor()
+    await button('保存').click()
+    await page.getByText('章节已保存').waitFor()
+    const saved = await send(path)
+    assert.deepEqual(saved.understanding.project_matches.map(row => row.project_identity_id), [doctor.id])
+    assert.equal(saved.raw_text, raw_text)
+    assert.equal(saved.project_id, project_id)
+    assert.deepEqual(await send(rows[0].path), before)
+    const facts = (await send(evidence)).items
+    assert.equal(facts.find(f => f.value === '老林').pending, false)
+    assert.equal(facts.find(f => f.value === '小林').pending, true)
+    const pending = (await send(inbox)).filter(row => row.chapter_index === 3)
+    assert.equal(pending.find(row => row.value === '老林').target, doctor.id)
+    assert.equal(pending.find(row => row.value === '青年').target, doctor.id)
+    await page.goto(origin + story + '?tab=story')
+    await button('章节建议').click()
+    await button('查看明细').click()
+    await page.getByText(/第 3 章.*老林/).first().waitFor()
+  } else if (revision) {
     const { path, raw_text } = rows[0]
     await page.goto(origin + story + '?tab=chapters')
     await button(/早班 · 编辑章节/).click()
