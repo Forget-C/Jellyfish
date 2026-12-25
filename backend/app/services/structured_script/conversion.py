@@ -33,12 +33,14 @@ def _participants(inputs, start, end):
         if not start <= ref['start'] < ref['end'] <= end:
             continue
         usable = current(ref) and all(map(current, ref.get('evidence', [])))
+        pending = (usable and ref.get('certainty') in ('多候选', '有倾向', '未知')
+                   and set(ref.get('targets') or []) <= valid)
         if ref.get('certainty') == '有意留白':
             usable = usable and not ref.get('targets') and ref.get('origin') in ('原文明示', '人工决定')
         else:
             usable = (usable and ref.get('certainty', '已确定') == '已确定' and ref.get('targets')
                       and set(ref['targets']) <= valid)
-        yield ref, bool(usable)
+        yield ref, bool(usable), pending
 
 
 def _end_of_layer(rows, index, end):
@@ -64,21 +66,21 @@ def _available_rows(inputs, rows, start, end):
         # 照录原话不推定话中所指，明示参与者的指代则需要逐处核对。
         spans = ([row.fields[k].span for k in _DIALOGUE_ROLES if k in row.fields]
                  if row.kind == 'dialogue' else [(left, right)])
-        blockers = [ref for ref, usable in checks if not usable and any(
+        blockers = [(ref, pending) for ref, usable, pending in checks if not usable and any(
             ref['start'] < last and ref['end'] > first for first, last in spans)]
         if not blockers or row.kind == 'screen_text':
             ready.append(row)
             continue
         structural = row.kind == 'scene'
         paused_until = _end_of_layer(rows, index, end) if structural else right
-        for ref in blockers:
+        for ref, pending in blockers:
             waits.append(dict(start=left, end=paused_until, structural=structural,
-                              reference=ref, excerpt=inputs.raw_text[left:paused_until]))
+                              reference=ref, retainable=pending and not structural, excerpt=inputs.raw_text[left:paused_until]))
     if waits:
         # 若场内全部内容等待，不能为该场交付一个空壳。
         populated = {row.scene_id for row in ready if row.kind != 'scene'}
         ready = [row for row in ready if row.scene_id in populated]
-    refs = [ref for ref, usable in checks if usable and any(
+    refs = [ref for ref, usable, _ in checks if usable and any(
         row.line.span[0] <= ref['start'] < ref['end'] <= row.line.span[1] for row in ready)]
     return ready, refs, waits
 
@@ -111,6 +113,8 @@ def _bind(item, span, refs, members, role=None):
     if role in _DIALOGUE_ROLES and not matches:
         raise DirectingOutputError('请先核对对白参与者的指代：' + item['attributes'][role])
     for ref in matches:
+        if ref.get('certainty') in ('多候选', '有倾向', '未知'):
+            continue
         for identity in ref['targets']:
             key = identity, ref.get('role_id'), ref['excerpt']
             member = members.setdefault(key, dict(id=str(uuid4()), identity_id=identity,
@@ -129,7 +133,7 @@ def _bind(item, span, refs, members, role=None):
 def convert_script(inputs, llm):
     """按获准范围转换完整场次，拒绝把未识别行当作已转换。"""
     if inputs.script_resume:
-        return _resume(**deepcopy(inputs.script_resume))
+        return (*_resume(**deepcopy(inputs.script_resume)), None)
     start, end = inputs.authorized[0]
     text = inputs.raw_text
     for row in inputs.classifications:
@@ -146,20 +150,27 @@ def convert_script(inputs, llm):
     repairs = [dict(field=key, original=value.original_span[0], corrected=value.span[0], excerpt=value.evidence.quote)
                for row in rows for key, value in row.fields.items()
                if key == 'location' and value.original_span and value.original_span[0] != value.span[0]]
+    complete = rows
     rows, refs, waits = _available_rows(inputs, rows, start, end)
     rows, boundary_waits = _pending_boundaries(inputs, rows, refs)
     waits.extend(boundary_waits)
     waits.extend(format_waits)
+    deferred = None
+    # 保留原句只适用于有效但未能确定唯一指向的注解，不能补齐结构、格式或缺失依据。
+    if waits and all(w.get('retainable') for w in waits) and not any(row.boundary_question for row in complete):
+        known = [ref for ref, usable, _ in _participants(inputs, start, end) if usable]
+        deferred = _candidate(inputs, complete, known, start, end, waits)
     if waits and not rows:
-        return None, waits, repairs
+        return None, waits, repairs, deferred
     refs = [ref for ref in refs if not any(w['start'] <= ref['start'] < w['end'] for w in boundary_waits)]
-    return _candidate(inputs, rows, refs, start, end), waits, repairs
+    return _candidate(inputs, rows, refs, start, end), waits, repairs, deferred
 
 
-def _candidate(inputs, rows, refs, start, end):
+def _candidate(inputs, rows, refs, start, end, waits=()):
     text = inputs.raw_text
     scenes, targets, fields = [], {}, {}
     members = {}
+    bindings = [*refs, *(w['reference'] for w in waits)]
     scene_id = None
     for row in rows:
         if (row.issue or not row.scene_id or row.kind not in ('scene', 'action', 'dialogue', 'screen_text', 'description', 'note', 'sound')
@@ -177,7 +188,7 @@ def _candidate(inputs, rows, refs, start, end):
             for field, value in row.fields.items():
                 target['source_number' if field == 'scene_number' else field] = value.evidence.quote
         else:
-            target = _content(row, refs, members)
+            target = _content(row, bindings, members)
             scenes[-1]['items'].append(target)
             scenes[-1]['participants'] = list(members.values())
         targets[row.line.span[0]] = target['id']
@@ -211,6 +222,7 @@ def _candidate(inputs, rows, refs, start, end):
     continuity = [dict(rule, source=targets[rule['source']], target=targets[row.line.span[0]])
                   for row in rows for rule in row.continuity if rule['source'] in targets]
     return ScriptDraft(scenes=scenes, conversion=dict(task_id='', basis_version=inputs.script_basis,
+                       pending_participants=[dict(target=targets[w['start']], reference=w['reference']) for w in waits],
                        guidance=list(guidance_record(inputs, links, rows)),
                        start=start, end=end, explanations=notes, references=refs, links=links, continuity=continuity, **facts)).model_dump()
 

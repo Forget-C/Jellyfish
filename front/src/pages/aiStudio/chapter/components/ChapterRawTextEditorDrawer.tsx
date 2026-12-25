@@ -544,6 +544,7 @@ function ChapterEditor({
   const [semanticReport, setSemanticReport] = useState<SemanticReport>()
   const [scriptRepairs, setScriptRepairs] = useState<ScriptRepair[]>([])
   const [scriptWaits, setScriptWaits] = useState<ScriptWait[]>([])
+  const [deferredScript, setDeferredScript] = useState<ScriptDraft>()
   const [scriptCandidate, setScriptCandidate] = useState<ScriptDraft>()
   const [preparing, setPreparing] = useState(false)
   const [guidance, setGuidance] = useState(local?.guidance)
@@ -1087,7 +1088,7 @@ function ChapterEditor({
             const reading = result as AutomaticReading & FactReceipt & {
               classification_progress?: ClassificationReceipt; project_id?: string; chapter_id?: string
               semantic_report?: SemanticReport
-              script_repairs?: ScriptRepair[]; script_waits?: ScriptWait[]; script_candidate?: ScriptDraft
+              script_repairs?: ScriptRepair[]; script_waits?: ScriptWait[]; script_candidate?: ScriptDraft; script_deferred?: ScriptDraft
               applied: boolean; classifications: SourceClassification[]
             }
             if (reading.semantic_report) {
@@ -1098,6 +1099,7 @@ function ChapterEditor({
             if (reading.script_candidate || reading.script_waits?.length) {
               setScriptRepairs(reading.script_repairs ?? [])
               setScriptWaits(reading.script_waits ?? [])
+              setDeferredScript(reading.script_deferred)
               setScriptCandidate(reading.script_candidate)
               setPreviewScript(true)
               setAnalysisId(undefined)
@@ -2223,8 +2225,9 @@ function ChapterEditor({
         setSaveError(uiText('请补齐对象名称和参与者的称呼与关联。'))
         return false
       }
-      if (script.scenes.some(scene => !scene.items.length || scene.items.some(item => !item.text.trim()))) {
-        setSaveError(uiText('请补齐或移除空场。每场需要有效内容。'))
+      const empty = script.scenes.findIndex(scene => !scene.items.length || scene.items.some(item => !item.text.trim()))
+      if (empty >= 0) {
+        setSaveError(uiText('第 {{count}} 场', { count: empty + 1 }) + ' · ' + uiText('请补齐或移除空场。每场需要有效内容。'))
         return false
       }
     }
@@ -2955,6 +2958,14 @@ function ChapterEditor({
               {scriptCandidate && <ScriptOrigins semantic={semantic} draft={scriptCandidate} raw={rawText} waits={scriptWaits}
                 classifications={classifications} locateSource={selectInRaw} />}
               <Space wrap>
+                {deferredScript && <Button disabled={actionsLoading || analysisBusy || !!conflict || hasUnsavedChanges ||
+                  !ownership.editable || !!base?.structured_script || deferredScript.conversion?.basis_version !== base?.basis_version}
+                  onClick={() => {
+                    if (!canWrite()) return
+                    setScript(deferredScript)
+                    setPreparing(false)
+                    setArea('script')
+                  }}>{uiText('按原文保留参与者未决并应用到本机稿')}</Button>}
                 {scriptCandidate && <Button type="primary" disabled={actionsLoading || analysisBusy || !!conflict || hasUnsavedChanges ||
                   !ownership.editable || !!base?.structured_script || scriptCandidate.conversion?.basis_version !== base?.basis_version}
                   onClick={() => {

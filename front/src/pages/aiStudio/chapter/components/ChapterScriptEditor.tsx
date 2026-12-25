@@ -200,6 +200,13 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
     {adopted && <Button onClick={prepare} disabled={disabled}>{t('生成剧本')}</Button>}
     <strong>{editing ? t('仅本机草稿') : t('当前正式剧本')}</strong> · <span>{draft.conversion ? t('原稿转换') : t('人工创作')}</span>
     {editing && draft.conversion && <p>{t('保存即采用本机剧本及所列正式原文、解释与身份依据。')}</p>}
+    {draft.conversion?.pending_participants?.map(({ target, reference }) => {
+      const item = scenes.flatMap(scene => scene.items).find(row => row.id === target)
+      return item && <p key={target + ':' + reference.start}>
+        <Button type="link" onClick={() => focus(target)}>{t('参与者未决，仅暂停依赖该身份的操作')} · {item.text}</Button>
+        [{reference.start},{reference.end}) {reference.excerpt} · {reference.reason}
+      </p>
+    })}
     {draft.removals?.map(({ scene, intentional }, n) => <div key={scene.id} className="chapter-source-card">
       <strong>{intentional ? t('主动删减') : t('唯一表达缺口')}</strong> · {scene.heading || scene.items[0]?.text}
       {!intentional && <Button disabled={disabled} onClick={() => edit({

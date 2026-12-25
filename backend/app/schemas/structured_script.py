@@ -156,6 +156,12 @@ class ScriptContinuity(BaseModel):
     end: int = Field(gt=0)
 
 
+class PendingParticipant(BaseModel, extra='forbid'):
+    """未决指代对应真实原处和剧本项。多个候选身份均不绑定。"""
+    target: str
+    reference: dict
+
+
 class ScriptConversion(BaseModel):
     """候选首次生成时的范围、解释和原始映射，采用前对照任务回执。"""
     model_config = ConfigDict(extra='forbid')
@@ -165,6 +171,7 @@ class ScriptConversion(BaseModel):
     end: int
     explanations: list[dict]
     references: list[dict]
+    pending_participants: Annotated[list[PendingParticipant], Field(default_factory=list, exclude_if=lambda v: not v)]
     links: list[ScriptLink]
     guidance: Annotated[list[dict], Field(default_factory=list, exclude_if=lambda value: not value)]
     continuity: Annotated[list[ScriptContinuity], Field(default_factory=list)]

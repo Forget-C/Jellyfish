@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { PendingParticipant } from './PendingParticipant';
 import type { ScriptContinuity } from './ScriptContinuity';
 import type { ScriptFact } from './ScriptFact';
 import type { ScriptLink } from './ScriptLink';
@@ -15,6 +16,7 @@ export type ScriptConversion = {
     end: number;
     explanations: Array<Record<string, any>>;
     references: Array<Record<string, any>>;
+    pending_participants?: Array<PendingParticipant>;
     links: Array<ScriptLink>;
     guidance?: Array<Record<string, any>>;
     continuity?: Array<ScriptContinuity>;

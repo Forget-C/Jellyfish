@@ -234,8 +234,9 @@ def analyze(llm, inputs):
         return AnalysisResult(classifications=[], semantic_report=review(llm, inputs))
     if inputs.script_basis:
         from app.services.structured_script.conversion import convert_script
-        candidate, waits, repairs = convert_script(inputs, llm)
-        return AnalysisResult(classifications=[], script_candidate=candidate, script_waits=waits, script_repairs=repairs)
+        candidate, waits, repairs, deferred = convert_script(inputs, llm)
+        return AnalysisResult(classifications=[], script_candidate=candidate, script_waits=waits,
+                              script_repairs=repairs, script_deferred=deferred)
     return _analyze_story(llm, inputs)
 
 
@@ -619,8 +620,9 @@ async def deliver_analysis(db, task, result):
     inputs = task.input_snapshot['agent_input']
     if inputs.get('script_basis'):
         # 只交付候选。正式保存时再核验任务归属及章节版本。
-        if candidate := result.get('script_candidate'):
-            candidate['conversion']['task_id'] = task.id
+        for key in ('script_candidate', 'script_deferred'):
+            if candidate := result.get(key):
+                candidate['conversion']['task_id'] = task.id
         result['applied'] = False
         return
     checks = (result.get('identity_reading') or {}).get('project_checks')

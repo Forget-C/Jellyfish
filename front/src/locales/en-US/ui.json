@@ -1,4 +1,6 @@
 {
+  "参与者未决，仅暂停依赖该身份的操作": "Participant unresolved. Only tasks that require this identity are on hold.",
+  "按原文保留参与者未决并应用到本机稿": "Keep the original wording with unresolved participants and apply locally",
   "核对接收人": "Review recipient",
   "接收人及关联差异": "Recipient and related changes",
   "新接收人": "New recipient",

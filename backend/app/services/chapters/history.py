@@ -622,14 +622,38 @@ def check_script_participants(script: dict, understanding: dict):
                        if not role.get('needs_review')}
         for person in people if not person.get('needs_review')
     }
-    for scene in script['scenes']:
+    for index, scene in enumerate(script['scenes'], 1):
         for member in scene.get('participants', []):
             if member.get('object_id') is not None:
                 continue
             options = roles.get(member['identity_id'])
             role = member.get('role_id')
             if options is None or (role is not None and role not in options):
-                raise HTTPException(422, '参与者身份或适用角色已变化，请重新核对。')
+                raise HTTPException(422, f'第 {index} 场 · {member["name"]} · 参与者身份或适用角色已变化，请重新核对。')
+
+
+def _check_pending_participants(script, original):
+    """仅可保留完整原项与已有明确指向，不能把候选身份当作已确定的人选。"""
+    pending = {row['target'] for row in script['conversion'].get('pending_participants', [])}
+    if not pending:
+        return
+
+    def entries(draft):
+        for index, scene in enumerate(draft['scenes'], 1):
+            people = {p['id']: (p.get('identity_id'), p.get('role_id')) for p in scene['participants']}
+            for item in scene['items']:
+                if item['id'] in pending:
+                    yield item['id'], (index, item['kind'], item['text'], item['attributes'],
+                                       [people[key] for key in item['participant_ids']])
+
+    prior = dict(entries(original))
+    removed = {item['id'] for row in script['removals'] for item in row['scene']['items']}
+    for key, (index, *content) in entries(script):
+        if key not in prior or tuple(content) != prior[key][1:]:
+            raise HTTPException(422, f'第 {index} 场 · 未决项须保留原句和已确定的参与者，请核对指代。')
+        pending.remove(key)
+    if pending - removed:
+        raise HTTPException(422, '请核对未决项缺口及删减决定。')
 
 
 async def _adopt_script(db, chapter, script):
@@ -644,19 +668,23 @@ async def _adopt_script(db, chapter, script):
             raise HTTPException(409, '请保留原剧本的转换依据与删减决定')
         return dict(script, origin='manual', source_text=source)
     if adopted.get('conversion') == proof:
+        original = adopted
         source = adopted['source_text']
     else:
         task = await db.get(Task, proof['task_id'])
         if (not task or task.target_removed or task.status != 'succeeded'
                 or task.target_type != 'chapter_analysis'):
             raise HTTPException(409, '剧本候选不可用')
+        key = 'script_deferred' if proof.get('pending_participants') else 'script_candidate'
+        original = (task.result or {}).get(key) or {}
         if (task.target_id != chapter.id or task.project_id != chapter.project_id or chapter.understanding_unsaved
                 or proof['basis_version'] != ChapterRead.model_validate(chapter).basis_version
-                or ((task.result or {}).get('script_candidate') or {}).get('conversion') != proof):
+                or original.get('conversion') != proof):
             raise HTTPException(409, '剧本候选或正式依据已变化，请重新核对')
         require_task_initiator(db, task)
-        if task.result.get('script_waits'):
+        if key == 'script_candidate' and task.result.get('script_waits'):
             raise HTTPException(409, '请先核对剧本候选中标出的原稿格式、场界或指代，再正式采用')
+    _check_pending_participants(script, original)
     return dict(script, origin='converted', source_text=source)
 
 

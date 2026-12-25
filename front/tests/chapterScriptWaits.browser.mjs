@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const raw = ['第1场 门口 夜', '动作：林渡和阿旧站在门边。', '动作：门外传来一个声音。', '动作：他开枪。',
+const full = ['第1场 门口 夜', '动作：林渡和阿旧站在门边。', '动作：门外传来一个声音。', '动作：他开枪。',
   '第2场 车间 夜', '动作：铃响。', '动作：黑衣人就是林渡，此时不能露脸。', '黑衣人：那人是谁？', '第3场 那人的梦', '动作：风停。', '第4场 梦境延续', '动作：雨落。'].join('\n')
 const identities = ['林渡', '阿旧'].map(name => ({
   name, unit: 2, excerpt: name, attributes: { kind: 'person' }, reason: '具名人物',
@@ -22,12 +22,13 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
-try {
+async function run(structural) {
+  const raw = structural ? full : full.split('\n第3场')[0] + '那人呢？'
   const page = await device()
   const { send } = storyboardRequests(page)
   const url = origin + '/projects/canvas-project?tab=chapters'
   const button = name => page.getByRole('button', { name, exact: true })
-  const { id, open } = await enterUnderstanding({ page, url, index: 2, title: '车间', raw })
+  const { id, open } = await enterUnderstanding({ page, url, index: 2, title: structural ? '车间' : '门口', raw })
   const read = () => send(studio + '/chapters/' + id)
   await button('剧本').click()
   await button('生成剧本').click()
@@ -48,10 +49,59 @@ try {
   const candidate = result.script_candidate
   assert.equal(result.budget.task.used.requests, 0)
   assert.deepEqual(candidate.scenes.map(scene => scene.items.map(item => item.text)),
-    [['林渡和阿旧站在门边。', '门外传来一个声音。'], ['铃响。', '黑衣人就是林渡，此时不能露脸。', '那人是谁？']])
+    [['林渡和阿旧站在门边。', '门外传来一个声音。'], ['铃响。', '黑衣人就是林渡，此时不能露脸。', structural ? '那人是谁？' : '那人是谁？那人呢？']])
   assert.equal(candidate.scenes[1].participants[0].name, '黑衣人')
   assert.equal(candidate.conversion.references.find(row => row.excerpt === '黑衣人').concealed, true)
   assert.deepEqual(candidate.scenes[0].items[1].participant_ids, [])
+  const defer = button('按原文保留参与者未决并应用到本机稿')
+  if (!structural) {
+    await defer.click({ timeout: 4000 })
+    // 未决只限制开枪者的身份，另一场仍可手改和采用。
+    await page.getByRole('textbox', { name: '动作', exact: true }).nth(3).fill('铃声响起。')
+    await button('保存').click()
+    await page.getByText('当前正式剧本', { exact: true }).waitFor({ timeout: 5000 })
+    const saved = await read()
+    const script = saved.structured_script
+    assert.equal(script.scenes[1].items[0].text, '铃声响起。')
+    const shot = script.scenes[0].items.at(-1)
+    assert.equal(shot.text, '他开枪。')
+    assert.deepEqual(shot.participant_ids, [])
+    const [held] = script.conversion.pending_participants
+    assert.equal(held.target, shot.id)
+    assert.deepEqual(held.reference, result.script_waits[0].reference)
+    assert.deepEqual(saved.understanding, before.understanding)
+    await open()
+    await page.getByText(/参与者未决.*他开枪/).first().waitFor({ timeout: 3000 })
+    const { origin: kind, source_text, ...draft } = script
+    assert.equal(kind, 'converted')
+    assert.equal(source_text, raw)
+    for (const invalidate of [
+      row => { row.scenes = [] },
+      row => { row.scenes[1].items = [] },
+      row => { row.scenes[0].participants[0].identity_id = 'missing' },
+      row => { row.scenes[0].items.pop() },
+      row => { row.scenes[0].items.at(-1).text = '他开' },
+      row => { row.scenes[0].items.at(-1).participant_ids = [row.scenes[0].participants[0].id] },
+    ]) {
+      const invalid = structuredClone(draft)
+      invalidate(invalid)
+      const rejected = await page.request.patch(studio + '/chapters/' + id, { data: {
+        expected_basis_version: saved.basis_version, structured_script: invalid,
+      } })
+      assert.equal(rejected.status(), 422, invalidate.toString())
+      assert.deepEqual(await read(), saved)
+    }
+    const shotInput = page.getByRole('textbox', { name: '动作', exact: true }).nth(2)
+    await shotInput.fill('他开')
+    await button('保存').click()
+    await page.getByText(/第 1 场.*未决项须保留原句/).first().waitFor({ timeout: 3000 })
+    assert.equal(await shotInput.inputValue(), '他开')
+    assert.deepEqual(await read(), saved)
+    await shotInput.fill('他开枪。')
+    console.log(id, script.conversion.task_id, held)
+    return
+  }
+  assert.equal(await defer.count(), 0)
   assert.deepEqual(result.script_waits.map(wait => raw.slice(wait.start, wait.end)),
     ['动作：他开枪。', raw.slice(raw.indexOf('第3场'))])
   assert.equal(result.script_waits[1].structural, true)
@@ -67,6 +117,10 @@ try {
   assert.equal(denied.status(), 409)
   assert.deepEqual(await read(), before)
   console.log(id, candidate.conversion.task_id, result.script_waits)
+}
+try {
+  await run(false)
+  await run(true)
 } finally {
   await cleanup()
 }

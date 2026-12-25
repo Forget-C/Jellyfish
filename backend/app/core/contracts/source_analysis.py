@@ -449,6 +449,7 @@ class AnalysisResult(BaseModel):
     semantic_report: dict | None = Field(None, exclude_if=lambda value: value is None)
     script_repairs: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     script_waits: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    script_deferred: dict | None = Field(None, exclude_if=lambda value: value is None)
     script_candidate: dict | None = Field(None, exclude_if=lambda value: value is None)
     outline: dict | None = Field(None, exclude_if=lambda value: value is None)
     fact_target: FactTarget | None = Field(None, exclude_if=lambda value: value is None)

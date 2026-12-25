@@ -646,6 +646,7 @@ export type { Pagination } from './models/Pagination';
 export type { PathPeriod } from './models/PathPeriod';
 export type { PathQuery } from './models/PathQuery';
 export type { PathStep } from './models/PathStep';
+export type { PendingParticipant } from './models/PendingParticipant';
 export type { PickFrameCard } from './models/PickFrameCard';
 export type { PlaceDescriptionCard } from './models/PlaceDescriptionCard';
 export type { PlanDecision } from './models/PlanDecision';
