@@ -48,7 +48,7 @@ export function ChapterBatchReview({ rows, readOnly }: { rows: BatchChapter[]; r
     {error && <Alert type="warning" message={error} />}
     {items && !readOnly && <Modal title={t('批次项目更新')} open width={760} footer={null} onCancel={() => setItems(undefined)}>
       <Button loading={loading} onClick={() => void review()}>{t('重新核对当前建议')}</Button>
-      {items.length ? <ProjectDifferenceReview items={items} refresh={review} /> : t('暂无章节建议')}
+      {items.length ? <ProjectDifferenceReview items={items} refresh={review} onUnavailable={() => { setItems([]); void review() }} /> : t('暂无章节建议')}
     </Modal>}
   </>
 }

@@ -2,7 +2,7 @@
 from hashlib import sha256
 from json import dumps
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -23,6 +23,8 @@ from app.services.chapters.identity_clues import current_clues
 from app.services.chapters.project_recommendations import review_match
 from app.services.chapters.revision import sentence_context
 from app.services.chapters.role_changes import assignment_options
+from app.services.chapters.story_citations import with_citations
+from app.services.studio.story_evidence import active_exclusion, report
 from app.services.studio.project_access import allows_chapter, require_chapter
 from app.services.studio.story_identities import ProjectStoryGraph, alias_conditions
 
@@ -39,7 +41,7 @@ class SuggestionChoice(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     token: str = Field(pattern='^[0-9a-f]{64}$')
     expected_basis_version: str | None = Field(None, pattern='^[0-9a-f]{64}$')
-    action: Literal['采用属性', '新建故事角色', '更新故事角色', '采用关系', '采用称谓', '仅保留本章', '暂缓', '拒绝本次', '明确排除', '修订决定']
+    action: Literal['追加出处', '采用属性', '新建故事角色', '更新故事角色', '采用关系', '采用称谓', '仅保留本章', '暂缓', '拒绝本次', '明确排除', '修订决定']
     reason: str = Field(min_length=1, max_length=255)
     additional: list[AdditionalSource] = Field(default_factory=list, max_length=31)
     grouping: Literal['各章独立支持', '各章须合读'] | None = None
@@ -57,6 +59,9 @@ class ProjectDifference(BaseModel):
     owner: str
     target: str
     role: project_roles.ChapterRolePreview | None = None
+    fact_id: str = ''
+    relation_id: str = ''
+    relation_decision: str = ''
     peer_id: str = ''
     semantic: str = ''
     name: str
@@ -101,7 +106,8 @@ def _compare(person, local, field, value, anchor):
     if any(f.value == value for f in negative):
         kind, reason, impact = '冲突', '项目中有否定或争议记录', '先核对反证，保留已有设定'
     elif same:
-        if field != 'kind' and anchor is not local and value == anchor['excerpt']:
+        explicit_alias = field == 'aliases' and anchor is not local and value == anchor['excerpt']
+        if explicit_alias and len(same) == 1 and same[0].field == field and same[0].validity == 'valid':
             kind, reason, impact = '追加出处', '原文与项目具体值一致', '仅核对新增依据，不更改原值'
         else:
             kind, reason, impact = '一致', '已有相同值和条件', '保留已有设定'
@@ -116,7 +122,8 @@ def _compare(person, local, field, value, anchor):
     else:
         kind, reason, impact = '修正', '同一属性的值不同', '采用将替换该属性的原值'
     return ProjectDifference(
-        kind=kind, owner=local['id'], target=person.id, name=person.attributes['display_name'],
+        kind=kind, fact_id=same[0].id if kind == '追加出处' else '',
+        owner=local['id'], target=person.id, name=person.attributes['display_name'],
         field=field, before=[f.value for f in facts], value=value,
         start=anchor['start'], excerpt=anchor['excerpt'], conditions=conditions,
         reason=reason, impact=impact, support=[_basis(f) for f in positive], against=[_basis(f) for f in negative])
@@ -233,7 +240,7 @@ async def differences(db, chapter, *, role_links=None):
                 rows.append(proposal)
                 seen.add(key)
     for row in rows:
-        if row.field == 'aliases' and row.value == row.excerpt:
+        if row.kind == '追加出处' or row.field == 'aliases' and row.value == row.excerpt:
             left, right = sentence_context(text, row.start, row.start + len(row.excerpt))
             row.sentence = left + row.excerpt + ''.join(right)
         row.project_id = chapter.project_id
@@ -250,7 +257,7 @@ async def project_suggestions(db, project_id):
     role_links = {}
     for chapter in chapters:
         if await allows_chapter(db, chapter, "read"):
-            items.extend(row for row in await differences(db, chapter, role_links=role_links) if row.kind != '一致' or row.decision in ('采用称谓', '采用关系', '采用属性', '新建故事角色', '更新故事角色'))
+            items.extend(row for row in await differences(db, chapter, role_links=role_links) if row.kind != '一致' or row.decision in ('追加出处', '采用称谓', '采用关系', '采用属性', '新建故事角色', '更新故事角色'))
     return items
 
 
@@ -324,12 +331,14 @@ async def decide(db, chapter, choice):
     item = next((row for row in items if row.token == choice.token and row.kind != '一致'), None)
     if not item:
         raise HTTPException(409, '建议已变化，请重新核对')
-    if (choice.action == '修订决定') != (item.decision == '明确排除') or item.decision in ('拒绝本次', '仅保留本章', '采用称谓', '采用关系', '采用属性', '新建故事角色', '更新故事角色'):
+    if (choice.action == '修订决定') != (item.decision == '明确排除') or item.decision in ('拒绝本次', '仅保留本章', '追加出处', '采用称谓', '采用关系', '采用属性', '新建故事角色', '更新故事角色'):
         raise HTTPException(409, '此项已处理，请先核对已有决定')
     if bool(choice.grouping) != bool(choice.additional) or choice.additional and choice.action != '采用称谓':
         raise HTTPException(422, '请选择要一并采用的称谓和依据组')
     if choice.action in ('新建故事角色', '更新故事角色'):
         await project_roles.adopt(db, chapter, item, choice.action, await _source_position(db, chapter, item))
+    if choice.action == '追加出处':
+        await _append_source(db, chapter, item)
     if choice.action == '采用属性':
         await _adopt_attribute(db, chapter, item)
     if choice.action == '采用关系':
@@ -362,6 +371,40 @@ async def _source_position(db, chapter, item):
     return StoryChapterSource(project_id=chapter.project_id, request_id=str(uuid4()),
                               chapter_id=chapter.id, history_id=record.id, owner=item.owner,
                               start=item.start, end=end)
+
+
+async def _append_source(db, chapter, item):
+    """只给刚核对的有效事实增加一个独立组，不改原决定，不恢复已撤回的出处。"""
+    if item.kind != '追加出处' or not item.sentence:
+        raise HTTPException(409, '请核对已有事实与独立出处')
+    graph = ProjectStoryGraph(db, chapter.project_id)
+    existing = None
+    if item.relation_id:
+        current = await report(graph, 'relation', UUID(item.relation_id))
+        existing = next((r for r in current.decisions if str(r.request_id) == item.relation_decision), None)
+        if not existing:
+            raise HTTPException(409, '关系已变化，请重新核对')
+        facts = current.items
+    else:
+        current = await report(graph, 'identity', UUID(item.target))
+        facts = [f for f in current.items if f.id == item.fact_id]
+    if not facts or any(f.pending or f.blocked or active_exclusion(f) for f in facts):
+        raise HTTPException(409, '原事实需重新核对')
+    await with_citations(db, current)
+    refs = [ref for fact in facts for group in fact.groups for ref in group.sources if ref not in fact.withdrawn]
+    keys = await db.scalars(select(StoryChapterSource.request_id).where(
+        StoryChapterSource.project_id == item.project_id,
+        StoryChapterSource.request_id.in_([str(ref.request_id) for ref in refs])))
+    for key in keys:
+        citation = current.citations.get(key)
+        if not citation or citation.sentence.strip() == item.sentence.strip():
+            raise HTTPException(409, '请核对原句，不能重复引用或使用无法核实的出处')
+    source = await _source_position(db, chapter, item)
+    if existing:
+        source.fact_id = next(f.id for f in facts if f.field == 'semantic')
+        await project_relations.adopt(db, item, source, existing=existing)
+    else:
+        await add_chapter_groups(db, item, item.fact_id, [source])
 
 
 async def _companions(db, item, choice):

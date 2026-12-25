@@ -1,4 +1,9 @@
 {
+  "定位章内原句": "Find passage in chapter",
+  "章内原句": "Chapter passage",
+  "返回原条目": "Back to entry",
+  "原位置或判断已变更，请返回重新核对": "The passage or finding has changed. Go back and review it again.",
+  "原章已移除或无权查阅": "The chapter has been removed or you no longer have access.",
   "只重试失败部分": "Retry failed work only",
   "撤回反证": "Withdraw counterevidence",
   "预览删章": "Preview deletion",
@@ -7620,6 +7625,7 @@
   "人工确认": "Manually confirmed",
   "项目对应": "Project match",
   "补充": "Supplement",
+  "请确认原句能独立支持该事实。只追加出处，不修改原值或适用条件。": "Confirm that the passage independently supports the fact. Only the source will be added. The value and scope will stay the same.",
   "追加出处": "Add source",
   "冲突": "Conflict",
   "一致": "Matches",

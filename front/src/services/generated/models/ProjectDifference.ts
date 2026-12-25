@@ -17,6 +17,9 @@ export type ProjectDifference = {
     owner: string;
     target: string;
     role?: (ChapterRolePreview | null);
+    fact_id?: string;
+    relation_id?: string;
+    relation_decision?: string;
     peer_id?: string;
     semantic?: string;
     name: string;
