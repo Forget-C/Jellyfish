@@ -19,7 +19,7 @@ from app.services.studio.asset_access import require_asset_scope
 from app.services.generation.prompts.types import PromptRendererName, RenderedPromptSnapshot
 from app.services.studio.entity_specs import entity_spec
 from app.services.studio.resource_references import validate_resource_references
-from app.services.studio.generation.asset_image.build_base import _build_asset_prompt, _resolve_edit_options, resolve_source_options
+from app.services.studio.generation.asset_image.build_base import _build_asset_prompt, _resolve_edit_options, prompt_description, resolve_source_options
 from app.services.studio.generation.asset_image.prompt_rules import resolve_prompt_references
 
 
@@ -89,7 +89,7 @@ async def render_draft_preview(db, *, entity_type, resource, view_angle, options
         asset.details_editable = saved.details_editable
         asset.prompt_template_id = getattr(saved, "prompt_template_id", None)
         asset.project_id = saved.project_id
-    description = "" if getattr(asset, "source_character_id", None) and not asset.details_editable else asset.description
+    description = prompt_description(entity_type, asset)
     if look_image_id is not None and (not look_id or options.mode != "edit"):
         raise HTTPException(422, "请选择待修改图片所属的定妆照")
     if look_id is not None:

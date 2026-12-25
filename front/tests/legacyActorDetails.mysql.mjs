@@ -23,4 +23,9 @@ try {
   const prompt = async () => (await send(render + 'actor/legacy-upload/slots/' + image.id + '/render',
     { visual_style: '动漫', style: '国漫' })).execution_prompt
   assert.doesNotMatch(await prompt(), /旧档蓝痣|四十七岁/)
+  const draft = async () => (await send(render + 'draft/render', {
+    asset_type: 'actor', view_angle: 'FRONT', resource: { id: 'legacy-upload', name: '上传旧档' },
+    visual_style: '动漫', style: '国漫',
+  })).execution_prompt
+  assert.doesNotMatch(await draft(), /旧档蓝痣|四十七岁/)
 } finally { await cleanup() }
