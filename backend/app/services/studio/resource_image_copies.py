@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from hashlib import sha256
+import logging
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -18,6 +19,17 @@ from app.services.studio.entity_images import maintain_primary_image, maintain_v
 from app.services.studio.files import require_available_file
 from app.services.studio.person_receipts import claim_person_request
 from app.services.studio.resource_references import validate_resource_references
+
+
+logger = logging.getLogger(__name__)
+
+
+async def _discard_copy(backend, key):
+    """补偿失败时保留原业务异常，未登记的对象由租户孤儿扫描兜底。"""
+    try:
+        await backend.delete_file(key=key)
+    except StorageFailure as error:
+        logger.warning("image copy cleanup failed: error=%s", type(error).__name__)
 
 
 async def copy_image_file(db: TenantAsyncSession, *, file_id, copy_id=None, project_id=None, cleanup=None):
@@ -37,7 +49,7 @@ async def copy_image_file(db: TenantAsyncSession, *, file_id, copy_id=None, proj
         raise StorageFailure("来源图片校验失败")
     await backend.upload_file(key=key, data=contents, content_type=original.content_type)
     if cleanup is not None:
-        cleanup.push_async_callback(backend.delete_file, key=key)
+        cleanup.push_async_callback(_discard_copy, backend, key)
     target = FileItem(id=target_id, type=original.type, name=original.display_name, tags=deepcopy(original.tags),
         storage_key=key, content_type=original.content_type, size_bytes=len(contents),
         width=original.width, height=original.height, content_hash=digest)
