@@ -86,7 +86,8 @@ def test_saved_items():
         found, kept, failed, invalid, more = json.loads(feedback['messages'][-1]['content'])['results']
         transfer, owner = found['project']['items']
         assert invalid['project'] == {'status': '查询失败'}
-        assert more['project'] == {'status': '仍有剩余', 'items': [transfer]}
+        assert more['project']['status'] == '仍有剩余' and more['project']['items'] == [transfer]
+        assert more['project']['next_cursor']
         assert transfer['transfer'] == dict(ended=ids['林渡'], started=ids['阿旧'], item=ids['眼镜'])
         assert owner['code'] == 'owns' and owner['source'] == ids['工程师'] and owner['name'] == '工程师'
         assert owner['excerpt'] == '林渡把工程师的眼镜递给阿旧。' and owner['start'] == 8

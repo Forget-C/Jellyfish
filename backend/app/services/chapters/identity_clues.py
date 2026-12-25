@@ -1,5 +1,6 @@
 """章内优先的辨识查证。项目只读，同名命中始终是候选。"""
 import asyncio
+import re
 from hashlib import sha256
 from typing import Annotated
 import json
@@ -20,6 +21,7 @@ from app.schemas.studio.story_relations import Year
 from app.schemas.studio.story_search import CandidateQuery, StorySearchBatch
 from app.schemas.studio.story_identities import StoryIdentity
 from app.services.chapters.analysis_scope import covered
+from app.services.chapters.clue_references import ClueReferences
 from app.services.chapters.relation_clues import relation_clues
 from app.services.studio.project_access import allows_chapter, allows_story
 from app.services.studio.story_evidence import active_exclusion
@@ -119,13 +121,13 @@ async def lookup_project(db, project_id, query, *, lock=False):
     timed = query.simultaneous or query.year_from is not None or query.year_to is not None
     if (timed and query.relation not in ('common', 'paths')) or (query.peer_id and not query.relation):
         return dict(status="查询失败")
-    candidate_options = query.relation or query.source_id or query.cursor or query.keyword or query.candidate_id
+    candidate_options = query.relation or query.source_id or query.keyword or query.candidate_id
     if any((query.chapter_indices, query.event, query.page_size, query.full_text, query.item_evidence, query.outline)):
         if candidate_options or query.summary_index or query.summary_line:
             return dict(status='查询失败')
         from app.services.chapters.fact_use import search_saved
         return await search_saved(db, project_id, query, lock=lock)
-    if (query.summary_index and candidate_options) or (query.summary_line and not query.summary_index):
+    if (query.summary_index and (candidate_options or query.cursor)) or (query.summary_line and not query.summary_index):
         return dict(status='查询失败')
     if query.summary_index:
         return await summary_clue(db, project_id, query, lock=lock)
@@ -180,7 +182,7 @@ async def candidate_clues(graph, query):
         items.append(candidate)
     if (query.candidate_id and not items) or (query.source_id and page.status not in ('more', 'limited')):
         return dict(status='引用失效')
-    status = {'complete': '完整', 'no_match': '范围内无匹配', 'more': '仍有剩余', 'limited': '仍有剩余'}
+    status = {'complete': '完整', 'no_match': '范围内无匹配', 'more': '仍有剩余', 'limited': '触限'}
     return dict(status=status[page.status], items=items, next_cursor=page.next_cursor)
 
 
@@ -222,7 +224,10 @@ class IdentityClues:
         self.llm = llm
         self.inputs = inputs
         self.spans = spans
+        self.refs = ClueReferences()
         self.visible = []
+        self.delivered = set()
+        self.cursors = set()
         self.prior = set()
         self.checks = []
 
@@ -243,6 +248,7 @@ class IdentityClues:
         rows = [row for msg in messages
                 if isinstance(msg, ToolMessage) and msg.name == 'identity_clues' and msg.status == 'success'
                 for row in json.loads(msg.content).get('results', [])]
+        self.delivered = {row['delivery'] for row in rows if 'delivery' in row}
         self.visible = [row['project'] for row in rows if 'project' in row]
         self.prior = {item['id'] for row in rows for item in row.get('prior', [])}
 
@@ -281,13 +287,19 @@ class IdentityClues:
         else:
             result['status'] = '完整' if prior else '已提供' if positions or local else '范围内无匹配'
         if not question.project:
+            self.refs.describe(result, {})
             return result
+        question = self.refs.resolve(question)
         if not self.inputs.clue_project or not (positions or local or prior):
             result['project'] = dict(status='无权访问')
             return result
+        if question.cursor and question.cursor not in self.cursors:
+            valid = re.fullmatch(r'[0-9]{1,10}-[0-9a-f]{64}', question.cursor)
+            result['project'] = dict(status='引用失效' if valid else '查询失败')
+            return result
         if question.relation:
             seen = {item['id'] for page in self.visible if not page.get('relation')
-                    for item in page.get('items', [])}
+                    for item in page.get('items', []) if 'id' in item}
             if question.candidate_id not in seen or (question.peer_id and question.peer_id not in seen):
                 result['project'] = dict(status='无权访问')
                 return result
@@ -298,21 +310,26 @@ class IdentityClues:
             matches = dict(status={403: '无权访问', 404: '引用失效', 409: '引用失效'}.get(exc.status_code, '查询失败'))
         except (SQLAlchemyError, ValidationError, TimeoutError, PermissionUnavailable):
             matches = dict(status='查询失败')
-        if any(matches.get(key) for key in ('items', 'summary', 'source', 'paths', 'uncertain_paths')):
-            check = dict(query=question.model_dump(exclude_defaults=True), digest=fingerprint(matches))
-            if check not in self.checks:
-                self.checks.append(check)
-        if question.chapter_indices:
-            result['project'] = matches
-        elif matches.get('source') and matches in self.visible:
-            result['project'] = dict(status='已提供', reference=question.source_id)
-        elif matches.get('summary') and matches in self.visible:
-            result['project'] = dict(status='已提供', index=matches['index'], line=matches['line'])
-        elif not question.relation and matches.get('items') and matches in self.visible:
-            result['project'] = dict(status='已提供', references=[item['id'] for item in matches['items']])
+        self.refs.describe(result, matches)
+        result['project'] = matches
+        if cursor := matches.get('next_cursor'):
+            self.cursors.add(cursor)
+        if not any(matches.get(key) for key in ('items', 'summary', 'source', 'paths', 'uncertain_paths')):
+            return result
+        check = dict(query=question.model_dump(exclude_defaults=True), digest=fingerprint(matches))
+        if check not in self.checks:
+            self.checks.append(check)
+        # 同一结果也可能来自不同查证条件。只省略当前上下文已有的完整同参回包。
+        delivery = fingerprint(check)
+        if delivery in self.delivered:
+            result['project'] = dict(status='已提供', original_status=matches['status'])
+            for key in ('next_cursor', 'next_line', 'index', 'line'):
+                if matches.get(key):
+                    result['project'][key] = matches[key]
         else:
+            result['delivery'] = delivery
+            self.delivered.add(delivery)
             self.visible.append(matches)
-            result['project'] = matches
         return result
 
     def as_tool(self):

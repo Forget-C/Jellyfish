@@ -1,17 +1,24 @@
 """仅供用户主动打开项目事实依据时回查原章，不向工具自动发送引文。"""
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.models.story_relations import StoryRelationDecision
 from app.models.story_evidence import StoryChapterSource
 from app.models.studio_projects import Chapter, ChapterHistory
-from app.schemas.studio.story_evidence import ChapterCitation
-from app.services.chapters.revision import sentence_context
-from app.services.studio.project_access import allows_chapter
+from app.schemas.studio.story_evidence import ChapterCitation, SourceWrite
+from app.services.chapters.explanations import storyboard_explanations
+from app.services.chapters.revision import locate_quote, sentence_context
+from app.services.studio.story_evidence import change_source, report
+from app.services.studio.story_identities import ProjectStoryGraph
+from app.services.studio.project_access import allows_chapter, allows_story
 
 
 async def with_citations(db, evidence):
     """按被引用的正式版本定位原句，失权或原章已删时保留决定但不返回引文。"""
     ids = {str(ref.request_id) for fact in evidence.items for group in fact.groups
-           for ref in group.sources if ref.kind in ('identity', 'chapter', 'relation')}
+           for ref in group.sources if ref not in fact.withdrawn}
     if not ids:
         return evidence
     rows = await db.execute(select(StoryChapterSource, Chapter).join(
@@ -31,3 +38,98 @@ async def with_citations(db, evidence):
         evidence.citations[source.request_id] = ChapterCitation(
             chapter_index=chapter.index, start=source.start, sentence=sentence)
     return evidence
+
+
+def _target(content, owner):
+    state = content.get('understanding') or {}
+    return next((row['project_identity_id'] for row in state.get('project_matches', [])
+                 if row['owner'] == owner and not row.get('needs_review')), None)
+
+
+def _relation(state, owner, start, end):
+    """仅跟踪原关系及两端，不把附近同名实体或邻接关系当作原依据。"""
+    for row in state.get('relations', []):
+        if (row['source'] == owner and (row['start'], row['end']) == (start, end)
+                and not row.get('needs_review') and not row.get('pending_review')):
+            other = _target({'understanding': state}, row['target'])
+            if other:
+                return (other, *(row.get(key) for key in ('target', 'code', 'scope', 'restriction', 'qualifiers', 'period')))
+    return None
+
+
+def _meaning(content, owner, start, end, relation):
+    """只核对本句涉及的解释、所指和限定，不把位置或其他称谓变化当成反证。"""
+    text = content['raw_text']
+    state = content.get('understanding') or {}
+    people = [*(state.get('identity_reading') or {}).get('identities', []), *state.get('identities', [])]
+    person = next((p for p in people if p['id'] == owner and not p.get('needs_review')), None)
+    if not person:
+        return None
+    anchor = next((a for a in [person, *person.get('aliases', [])]
+                   if (a['start'], a['end']) == (start, end) and not a.get('needs_review')), None)
+    if relation:
+        basis = _relation(state, owner, start, end)
+    elif anchor and anchor['excerpt'] == text[start:end]:
+        basis = ('称谓', anchor.get('conditions'))
+    else:
+        return None
+    if not basis:
+        return None
+    left, right = sentence_context(text, start, end)
+    lo, hi = start - len(left), end + len(''.join(right))
+
+    def intersects(row):
+        return 'start' not in row or (row['start'] < hi and row['end'] > lo)
+
+    chapter = Chapter(raw_text=text, source_explanations=content.get('source_explanations'))
+    notes = [(row['excerpt'], row['text']) for row in storyboard_explanations(chapter) if intersects(row)]
+    refs = [(p['id'], r['excerpt'], r.get('targets'), r.get('excluded'), r.get('certainty'), r.get('needs_review'))
+            for p in people for r in p.get('references', []) if intersects(r)]
+    return left.strip(), ''.join(right).strip(), basis, notes, refs
+
+
+async def _withdraw(graph, target, source, relation):
+    """复用单项出处变更协议，合读组和独立组沿用同一套可用性判断。"""
+    kind = 'relation' if relation else 'identity'
+    subject = UUID(relation.relation_id if relation else target)
+    current = await report(graph, kind, subject)
+    fact = next((f for f in current.items if f.id == source.fact_id), None)
+    if not fact:
+        # 项目已换成新的事实，原决定只留作历史。
+        return
+    ref = next((r for group in fact.groups for r in group.sources if str(r.request_id) == source.request_id), None)
+    if not ref:
+        raise HTTPException(409, '无法核实原出处，未保存章节')
+    if ref not in fact.withdrawn:
+        await change_source(graph, kind, subject, SourceWrite(
+            request_id=uuid4(), source=ref, fact_id=fact.id, withdrawn=True, expected_count=len(fact.changes)))
+
+
+async def maintain_sources(db, record, project_id):
+    """章节锁下同步维护已采用的出处，无法核实时连同新章史一并回滚。"""
+    sources = (await db.scalars(select(StoryChapterSource).where(
+        StoryChapterSource.project_id == project_id,
+        StoryChapterSource.chapter_id == record.chapter_id).with_for_update())).all()
+    if not sources:
+        return
+    graph = ProjectStoryGraph(db, project_id)
+    await graph.project(lock=True)
+    if not await allows_story(db, project_id, 'read'):
+        raise HTTPException(409, '无法核实项目出处，未保存章节')
+    text = record.content['raw_text']
+    for source in sources:
+        prior = await db.get(ChapterHistory, source.history_id)
+        if not prior or prior.chapter_id != record.chapter_id or not (target := _target(prior.content, source.owner)):
+            raise HTTPException(409, '无法核实原出处，未保存章节')
+        before = prior.content['raw_text']
+        quote = before[source.start:source.end]
+        expected = sentence_context(before, source.start, source.end)
+        start = source.start if text == before else locate_quote(text, quote, expected, sentence_context)
+        relation = await db.get(StoryRelationDecision, (project_id, source.request_id))
+        original = _meaning(prior.content, source.owner, source.start, source.end, relation)
+        if (start is not None and original and target == _target(record.content, source.owner)
+                and _meaning(record.content, source.owner, start, start + len(quote), relation) == original):
+            source.start, source.end = start, start + len(quote)
+            source.history_id = record.id
+        else:
+            await _withdraw(graph, target, source, relation)

@@ -308,6 +308,13 @@ def message(data):
     return HumanMessage(content=json.dumps(data, ensure_ascii=False, separators=(',', ':')))
 
 
+def batch_prompt(system):
+    """分段只开放原文工具，估算与实发都不携带本轮不可用的项目查证说明。"""
+    before, _, rest = system.content.partition('## 项目查证')
+    _, output, after = rest.partition('## 身份输出')
+    return SystemMessage(content=before + output + after) if output else system
+
+
 def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
     """按实发消息估算，留出身份输出和必要的全局核验；不携带先前对话。"""
     candidates, empty, questions = [], [], []
@@ -329,7 +336,8 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
         envelope = dict(payload, units=[], batch=True, project_lookup_allowed=False)
         def fitting_end(definitions):
             """按本次实际开放的工具估算单元上界。"""
-            cost = sum(len(str(m).encode()) for m in (budget.model_system_message(system), message(envelope), definitions))
+            prompt = batch_prompt(system) if len(definitions) == 1 else system
+            cost = sum(len(str(m).encode()) for m in (budget.model_system_message(prompt), message(envelope), definitions))
             capacity = min(budget.input_cap, remaining['input']) - cost
             size = 0
             stop = cursor
@@ -651,7 +659,8 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
             if results and not any(result.get('matches') for result in results):
                 if watch.observe([(method,)], 'search_source', results[0]):
                     raise DirectingOutputError('补查无进展，请核对原文依据后再继续')
-        response = llm.invoke([system, *request.messages], tools=active, evidence=evidence if watch else None,
+        prompt = batch_prompt(system) if clues and len(active) == 1 else system
+        response = llm.invoke([prompt, *request.messages], tools=active, evidence=evidence if watch else None,
                               semantic=bool(submissions and submissions.correcting)
                               or (ownership_review and len(request.messages) == 1),
                               identity_round=correcting and len(request.messages) == 1)
