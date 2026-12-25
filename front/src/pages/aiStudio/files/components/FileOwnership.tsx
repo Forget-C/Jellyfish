@@ -65,7 +65,7 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
   const count = detail.visible_usage_count ?? 0
   const summary = detail.usage_count === 0
     ? uiText(detail.task_locations?.length ? '仅历史使用' : '未使用 · 0 处')
-    : detail.usage_count != null
+    : typeof detail.usage_count === 'number'
       ? uiText('使用中 · {{count}} 处', { count: detail.usage_count })
       : count > 0
         ? uiText('使用中 · 可见位置 {{count}} 处，完整使用情况未核清', { count })
@@ -75,11 +75,11 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
       {uiText('在文件管理中查看当前画布')}
     </a></p>}
     <p style={{ overflowWrap: 'anywhere' }}>#{detail.id}</p>
-    <p>{uiText("项目归属")}　{Object.entries(detail.projects ?? {}).map(([id, name]) =>
+    <p><span style={{ marginInlineEnd: 8 }}>{uiText("项目归属")}</span>{Object.entries(detail.projects ?? {}).map(([id, name]) =>
       <a key={id} target={canvasFilesHref ? '_blank' : undefined} rel="noopener noreferrer" href={`/projects/${encodeURIComponent(id)}?tab=files`} style={{ marginInlineEnd: 8, overflowWrap: 'anywhere' }}>{name}</a>)}</p>
     <p>{detail.generated_at ? uiText('生成时间（UTC）') + ' ' + detail.generated_at.slice(0, 19).replace('T', ' ')
       : uiText('生成时间未知')}</p>
-    <p>{detail.size_bytes == null ? uiText('文件大小未知') : uiText('文件大小') + ' ' + detail.size_bytes + ' B'}</p>
+    <p>{typeof detail.size_bytes !== 'number' ? uiText('文件大小未知') : uiText('文件大小') + ' ' + detail.size_bytes + ' B'}</p>
     <p>{summary}</p>
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />

@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from app.core.contracts.file_service import FileConflict, FileDeleted, FileNotFound
 from app.core.contracts.storage import StoredFileMissing
 from app.core.tenant_access import TenantAsyncSession
-from app.services.studio.file_usages import ordinary_ownership, verified_canvas_usage
+from app.services.studio.file_usages import ordinary_ownership, removable_upload, verified_canvas_usage
 from app.models.task import Task, TaskInput, TaskOutput
 from app.models.generation_canvas import GenerationCanvas
 from app.services.generation_canvas.file_usage import current_file_usage
@@ -101,8 +101,7 @@ async def remove_file_project(db: TenantAsyncSession, file_id: str, project_id: 
     )))
     if not usages:
         raise HTTPException(404, "File not found")
-    ids = tuple(row.id for row in usages if row.usage_kind in {"upload", "generation_upload"}
-                and not row.source_ref and row.project_id == project_id)
+    ids = tuple(row.id for row in usages if removable_upload(row) and row.project_id == project_id)
     await metadata.require_unreferenced(record, project_id=project_id, ignored_usage_ids=ids)
     await _require_project_released(db, file_id, project_id)
     await metadata.remove_upload_retention(ids)

@@ -38,6 +38,12 @@ try {
   await grant('read', 'operate')
   assert.deepEqual(await (await member.get(path + '/download')).body(), buffer)
   const privateImage = await upload('exclusive')
+  async function clip(ext, mimeType, source, ...options) {
+    const media = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', source, ...options, '-f', ext, 'pipe:1'])
+    return upload('clip', { file: { name: run + '-' + ext + '.' + ext, mimeType, buffer: media } })
+  }
+  const audio = await clip('wav', 'audio/wav', 'sine=frequency=440:duration=1')
+  const video = await clip('webm', 'video/webm', 'testsrc2=s=128x72:r=10:d=1', '-c:v', 'libvpx')
   const entity = randomUUID()
   await data(await admin.post(studio + '/entities/actor', { data: { id: entity, name: entity, project_id: a } }))
   await data(await admin.post(studio + '/entities/actor/' + entity + '/images', { data: { file_id: privateImage.id } }))
@@ -104,7 +110,8 @@ try {
     await search.fill(run)
     const query = page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes(files + '?q=' + run))
     await search.press('Enter')
-    await data(await query)
+    const images = await data(await query)
+    assert.deepEqual(images.items.map(row => row.id).sort(), [image.id, privateImage.id, copy.file_id].sort())
     await candidate(image).click()
     await confirm.waitFor()
     for (const [source, target] of [['none', 'operate'], ['operate', 'read']]) {
@@ -144,6 +151,22 @@ try {
       assert.equal((await data(await admin.get(studio + '/entities/' + kind, { params: { project_id: b } }))).pagination.total, 0)
     }
     assert.ok(!(await data(await admin.get(route))).document.cards.some(row => row.file_id === image.id))
+    for (const [label, media, other] of [['音频卡', audio, video], ['视频卡', video, audio]]) {
+      await page.reload()
+      await openCardList(page)
+      await page.getByRole('button', { name: label, exact: true }).click()
+      const editor = page.getByRole('complementary', { name: label === '音频卡' ? '音频内容卡' : '视频内容卡', exact: true })
+      await editor.getByRole('button', { name: '添加媒体', exact: true }).click()
+      await page.getByRole('menuitem', { name: '从项目文件选择' }).click()
+      await browse.click()
+      await candidate(media).waitFor()
+      for (const hidden of [image, privateImage, other]) assert.equal(await candidate(hidden).count(), 0)
+      await candidate(media).click()
+      await confirm.waitFor()
+      await page.keyboard.press('Escape')
+      await modal.waitFor({ state: 'hidden' })
+      assert.deepEqual(Object.keys((await data(await admin.get(files + '/' + media.id))).projects), [a])
+    }
     await page.close()
     const reopened = await browser.newPage({ locale: 'zh-CN', extraHTTPHeaders: headers })
     await reopened.addInitScript(url => { window.__ENV = { BACKEND_URL: url } }, baseURL)

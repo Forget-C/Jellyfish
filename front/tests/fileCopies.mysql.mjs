@@ -138,7 +138,13 @@ try {
     // 角色转化演员还有单独的来源字段，撤权时也不能保留角色编号。
     const role = studio + '/entities/character/' + run
     await data(await admin.post(role + '/images', { data: { file_id: image.id } }))
-    const converted = await data(await admin.post(role + '/publish-to-library', { data: { name: 'converted-' + run } }))
+    const profile = await data(await admin.get(role + '/images'))
+    const expected_profile_images = profile.items.filter(row => row.file_id)
+      .map(({ id, file_id, view_angle, is_primary, is_view_default }) =>
+        ({ id, file_id, view_angle, is_primary, is_view_default }))
+    const converted = await data(await admin.post(role + '/publish-to-library', {
+      data: { name: 'converted-' + run, expected_profile_images },
+    }))
     assert.equal(converted.source_character_id, run)
     const limited = await data(await member.get(actors + '/' + converted.id))
     assert.equal(limited.source_character_id, null)

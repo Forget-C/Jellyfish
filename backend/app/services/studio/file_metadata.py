@@ -13,9 +13,10 @@ from app.core.contracts.file_service import (
     FileConflict, FileListQuery, FileNotFound, FilePatch, FileRecord, FileUpload, FileUsageRecord, InvalidGeneratedOutput, PendingFileDeletion,
 )
 from app.core.tenant_access import TenantAsyncSession, TenantSession
+from app.models.character_looks import BorrowedLookImage, CharacterLook, CharacterLookImage
 from app.models.directing import CutFrame, Sequence, Take
-from app.models.studio import Chapter, FileItem, FileUsage, Project
-from app.services.studio.entity_specs import entity_spec
+from app.models.studio import Chapter, Character, FileItem, FileUsage, Project
+from app.services.studio.entity_specs import ASSET_IMAGE_KINDS, entity_spec
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.common import entity_not_found, flush_and_refresh, patch_model
 from app.services.studio.file_access import file_condition, visible_file
@@ -183,7 +184,7 @@ class SqlAlchemyFileMetadataRepository:
         if await self._db.scalar(usage.limit(1)) is not None:
             raise FileConflict("素材仍被业务使用")
 
-        for kind in ("actor", "character", "scene", "prop", "costume"):
+        for kind in ASSET_IMAGE_KINDS:
             spec = entity_spec(kind)
             image = spec.image_model
             refs = select(image.id).where(image.file_id == record.id)
@@ -191,6 +192,18 @@ class SqlAlchemyFileMetadataRepository:
                 refs = refs.join(spec.model, spec.model.id == getattr(image, spec.id_field)).where(
                     spec.model.project_id == project_id,
                 )
+            if await self._db.scalar(refs.limit(1)) is not None:
+                raise FileConflict("素材仍被业务使用")
+
+        for member in (CharacterLookImage, BorrowedLookImage):
+            refs = select(member.file_id).where(member.file_id == record.id)
+            if project_id is not None:
+                if member is CharacterLookImage:
+                    refs = refs.join(CharacterLook, CharacterLook.id == member.look_id)
+                    owner = CharacterLook.character_id
+                else:
+                    owner = member.character_id
+                refs = refs.join(Character, Character.id == owner).where(Character.project_id == project_id)
             if await self._db.scalar(refs.limit(1)) is not None:
                 raise FileConflict("素材仍被业务使用")
 

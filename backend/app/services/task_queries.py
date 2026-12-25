@@ -125,8 +125,7 @@ class TaskQueries:
     async def file_locations(self, file_id: str) -> tuple[list[FileTaskLocation], str | None]:
         """按实际任务目标授权。共享进度不授予查看输入或未发布成果的资格。"""
         locations, generated, _ = await self.files_locations({file_id})
-        ids = generated[file_id]
-        return locations[file_id], ids[0] if len(ids) == 1 else None
+        return locations[file_id], generated.get(file_id)
 
     async def files_locations(self, file_ids):
         """批量按任务授权，未能完整读取的关联只能用于阻止错误的闲置判断。"""
@@ -154,10 +153,10 @@ class TaskQueries:
                         incomplete.add(file_id)
                         continue
                     locations[file_id].append(FileTaskLocation(task_id=row.id, role=role, state=row.state))
-                    if role == "output" and row.project_id and row.kind in MEDIA_KINDS:
+                    if role == "output" and row.kind in MEDIA_KINDS:
                         generated[file_id].append(row.id)
             incomplete.update(key for missing in links.values() for key, _ in missing)
-        return locations, generated, incomplete
+        return locations, {key: tasks[0] for key, tasks in generated.items() if len(tasks) == 1}, incomplete
 
     async def list(
         self, *, statuses: list[str] | None = None, task_kind: str | None = None,

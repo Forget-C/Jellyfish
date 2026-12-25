@@ -12,14 +12,14 @@ from sqlalchemy import select
 
 from app.core.contracts.storage import StorageFailure
 from app.core.tenant_access import TenantAsyncSession
-from app.models.studio import FileItem
+from app.models.studio import FileItem, FileUsage
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type
 from app.services.studio.entity_images import maintain_primary_image, maintain_view_defaults
 from app.services.studio.files import require_available_file
 from app.services.studio.resource_references import validate_resource_references
 
 
-async def copy_image_file(db: TenantAsyncSession, *, file_id, copy_id=None):
+async def copy_image_file(db: TenantAsyncSession, *, file_id, copy_id=None, project_id=None):
     """复制文件身份、信息与实际内容；稳定 copy_id 支持重试复用。"""
     original = await require_available_file(db, file_id=file_id, expected_type="image")
     target_id = copy_id or uuid4().hex
@@ -35,10 +35,12 @@ async def copy_image_file(db: TenantAsyncSession, *, file_id, copy_id=None):
     if original.content_hash and digest != original.content_hash:
         raise StorageFailure("来源图片校验失败")
     await backend.upload_file(key=key, data=contents, content_type=original.content_type)
-    target = FileItem(id=target_id, type=original.type, name=original.name, tags=deepcopy(original.tags),
+    target = FileItem(id=target_id, type=original.type, name=original.display_name, tags=deepcopy(original.tags),
         storage_key=key, content_type=original.content_type, size_bytes=len(contents),
         width=original.width, height=original.height, content_hash=digest)
     db.add(target)
+    if project_id:
+        target.usages.append(FileUsage(project_id=project_id, usage_kind="upload", source_ref=""))
     await db.flush()
     return target
 
@@ -55,7 +57,7 @@ async def adopt_reference_main(db, *, entity_type, entity_id, reference):
     await require_asset_scope(db, target.project_id, "update")
     await validate_resource_references(db, entity_type, target.project_id, [reference])
     copy_id = uuid5(NAMESPACE_URL, f"object-main:{entity_type}:{entity_id}:{reference['file_id']}").hex
-    file = await copy_image_file(db, file_id=reference["file_id"], copy_id=copy_id)
+    file = await copy_image_file(db, file_id=reference["file_id"], copy_id=copy_id, project_id=target.project_id)
     angle = reference.get("view_angle") or "FRONT"
     if reference.get("source_kind"):
         source_spec = entity_spec(reference["source_kind"])

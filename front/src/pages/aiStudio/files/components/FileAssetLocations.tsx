@@ -1,3 +1,4 @@
+import { angleLabels } from '../../assets/components/ResourceReferencePage'
 import type { FileAssetLocation, FileDetailRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
@@ -14,8 +15,16 @@ function destination(row: FileAssetLocation, fileId: string) {
   if (row.kind === 'cover') return project ? project + '?tab=settings' : undefined
   if (row.kind === 'character' && !project) return undefined
   const path = row.kind === 'character' ? project + '/roles/' + id : '/assets/' + row.kind + 's/' + id
-  const params = row.image_id ? '?' + new URLSearchParams({ image: String(row.image_id), file: fileId }) : ''
-  return path + '/edit' + params
+  const params = new URLSearchParams()
+  if (row.look_id) {
+    params.set('look', row.look_id)
+    if (row.look_image_id) params.set('member', row.look_image_id)
+    if (row.borrowed) params.set('borrowed', '1')
+    if (row.reference_role) params.set('reference', row.reference_role)
+    if (typeof row.source_image_id === 'number') params.set('sourceImage', String(row.source_image_id))
+  } else if (row.image_id) params.set('image', String(row.image_id))
+  if (params.size) params.set('file', fileId)
+  return path + '/edit' + (params.size ? '?' + params : '')
 }
 
 export function FileAssetLocations({ detail }: { detail: FileDetailRead }) {
@@ -29,11 +38,15 @@ export function FileAssetLocations({ detail }: { detail: FileDetailRead }) {
       const label = row.kind === 'cover' ? uiText("项目设置") : role
         ? uiText("长期参考（{{role}}）· 打开资产详情", { role: uiText(roles[role] ?? role) })
         : uiText(row.kind === 'character' ? '角色档案照' : '图片')
-      const member = row.image_id ?? row.source_image_id
-      return <div key={JSON.stringify([row.kind, row.asset_id, member, role])}>
+      const member = row.look_image_id ?? row.image_id ?? row.source_image_id
+      const usage = row.look_id ? [
+        uiText(row.borrowed ? '借用定妆照' : '定妆照'), row.look_name,
+        row.view_angle && uiText(angleLabels[row.view_angle] ?? row.view_angle), role && label,
+      ].filter(Boolean).join(' · ') : label
+      return <div key={JSON.stringify([row.kind, row.asset_id, row.look_id, member, role])}>
         <a target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', paddingBlock: 6 }}
           href={destination(row, detail.id)}>
-          {row.project_name ?? uiText("共享库")} › {uiText(kinds[row.kind])} · {row.asset_name} › {label}{member && ' #' + member}
+          {row.project_name ?? uiText("共享库")} › {uiText(kinds[row.kind])} · {row.asset_name} › {usage}{member && ' #' + member}
         </a>
       </div>
     })}

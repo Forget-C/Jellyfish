@@ -101,7 +101,7 @@ try {
   await data(await admin.put(join(hidden)[1]))
   await data(await admin.post(scenes, { data: reference(hidden, b)[2] }))
   await dialog.getByRole('button', { name: '确认删除' }).click()
-  await dialog.getByText(/未能确认删除结果/).waitFor()
+  await dialog.getByText(/请重新核对文件归属和使用/).waitFor()
   await page.reload()
   await open.click()
   await dialog.getByRole('button', { name: '从项目移除' }).waitFor()

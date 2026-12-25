@@ -66,7 +66,7 @@ try {
   const membershipB = orphan + '/projects/' + b + '?request_id='
   await data(await admin.put(membershipB + randomUUID()))
   await modalA.getByRole('button', { name: '确认删除' }).click()
-  await modalA.getByText(/未能确认删除结果/).waitFor()
+  await modalA.getByText(/请重新核对文件归属和使用/).waitFor()
   assert.equal((await admin.delete(projectPath)).status(), 409)
   assert.equal((await admin.delete(orphan)).status(), 409)
   for (const permission of ['read', 'operate', 'none']) {
@@ -89,7 +89,7 @@ try {
     data: { id: a, name: 'scene-' + a, project_id: a, references: [{ file_id: retained.id, role: 'design' }] },
   }))
   await modalA.getByRole('button', { name: '确认删除' }).click()
-  await modalA.getByText(/未能确认删除结果/).waitFor()
+  await modalA.getByText(/请重新核对文件归属和使用/).waitFor()
   assert.deepEqual((await data(await admin.get(orphan))).projects, { [a]: a })
   await data(await admin.patch(studio + '/entities/scene/' + a, { data: { references: [] } }))
   const disposable = await data(await admin.post(files + '/upload', {
@@ -177,7 +177,7 @@ try {
   assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
   await data(await admin.put(path + '/projects/' + b + '?request_id=' + randomUUID()))
   await confirm.click()
-  await dialog.getByText(/未能确认删除结果/).waitFor()
+  await dialog.getByText(/素材仍被业务使用/).waitFor()
   await data(await admin.post(studio + '/entities/scene', {
     data: { id: b, name: 'scene-' + b, project_id: b, references: [{ file_id: image.id, role: 'design' }] },
   }))

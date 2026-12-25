@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * 一张可读画布上一张卡的一个实际用途。
+ * 可读画布中的卡片用途或画布封面。
  */
 export type FileCanvasLocation = {
     project_id: (string | null);
@@ -13,5 +13,5 @@ export type FileCanvasLocation = {
     canvas_name: string;
     card_id: string;
     card_name: string;
-    kind: 'current_output' | 'card_content' | 'reference_image' | 'adopted_input' | 'first_frame' | 'last_frame' | 'key_frame' | 'subject_reference' | 'ordinary_reference';
+    kind: 'current_output' | 'card_content' | 'reference_image' | 'adopted_input' | 'first_frame' | 'last_frame' | 'key_frame' | 'subject_reference' | 'ordinary_reference' | 'cover';
 };

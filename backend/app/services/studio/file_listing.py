@@ -11,12 +11,13 @@ from app.models.directing import CutFrame, Take
 from app.models.studio import FileItem, FileUsage, Project
 from app.schemas.studio.files import FileRead
 from app.services.generation_canvas.files import canvas_locations
-from app.services.studio.entity_specs import entity_spec
+from app.services.studio.entity_specs import ASSET_IMAGE_KINDS, entity_spec
 from app.services.studio.file_access import file_condition
 from app.services.studio.file_locations import file_measurements, fixed_locations, usage_status, verified_registrations
 from app.services.studio.file_receipts import known_upload_ids
 from app.services.studio.files import build_file_service
 from app.services.studio.project_access import readable_projects
+from app.services.studio.look_file_locations import look_file_locations
 from app.services.task_queries import TaskQueries
 
 
@@ -60,8 +61,9 @@ async def _assets(db, ids, projects):
     used = set(await db.scalars(select(Project.cover_file_id).where(
         Project.id.in_(projects), Project.cover_file_id.in_(ids),
     )))
-    blocked = set()
-    for kind in ("actor", "character", "scene", "prop", "costume"):
+    locations, blocked = await look_file_locations(db, ids, projects)
+    used.update(locations)
+    for kind in ASSET_IMAGE_KINDS:
         spec = entity_spec(kind)
         model, image = spec.model, spec.image_model
         members = select(image.file_id, model.id, model.project_id).select_from(image).outerjoin(
@@ -119,7 +121,7 @@ async def _directory_metadata(db, ids):
             complete = known and await verified_registrations(db, canvases[key], fixed, usages[key])
         states[key] = usage_status(active, complete, tasks[key])
     measurements = await file_measurements(db, {
-        key: generated[key][0] if len(generated[key]) == 1 else None for key in ids
+        key: generated.get(key) for key in ids
     })
     return states, measurements
 

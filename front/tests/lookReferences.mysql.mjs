@@ -59,7 +59,32 @@ try {
   await assert.rejects(save(all), /409/)
   assert.deepEqual((await read()).references, [])
   await send(controls, { unavailable_media_key: null })
+  const standalone = await page.request.post(studio + '/files/upload', {
+    multipart: { project_id: id, file: await picture('独立参考', 'purple') },
+  })
+  const standaloneId = (await standalone.json()).data.id
+  await save([{ file_id: standaloneId, role: 'identity' }])
+  const standalonePath = studio + '/files/' + standaloneId
+  const detail = await send(standalonePath)
+  assert.equal(detail.usage_count, 1)
+  assert.equal(detail.asset_locations[0].look_id, look.id)
+  const filtered = async state => (await send(studio + '/files?project_id=' + id + '&usage_status=' + state))
+    .items.some(item => item.id === standaloneId)
+  assert.ok(await filtered('in_use'))
+  assert.ok(!await filtered('unused'))
+  assert.equal((await page.request.delete(standalonePath + '/projects/' + id + '?request_id=' + crypto.randomUUID())).status(), 409)
   await save(all)
+  assert.ok(await filtered('unused'))
+  const target = await project()
+  const membership = standalonePath + '/projects/' + target.id
+  const join = membership + '?request_id=' + crypto.randomUUID()
+  for (let attempt = 0; attempt < 2; attempt++) assert.ok((await page.request.put(join)).ok())
+  assert.deepEqual(Object.keys((await send(standalonePath)).projects).sort(), [id, target.id].sort())
+  assert.ok((await page.request.delete(membership + '?request_id=' + crypto.randomUUID())).ok())
+  assert.deepEqual(Object.keys((await send(standalonePath)).projects), [id])
+  const runtime = await send(controls)
+  assert.deepEqual(runtime.media_calls, [])
+  assert.deepEqual(runtime.calls, [])
   await send(controls, missing)
   const member = look.images[0]
   await assert.rejects(send(looks + '/' + look.id + '/derive', {
@@ -86,7 +111,22 @@ try {
   assert.equal((await page.request.delete(imageUrl(glasses))).status(), 409)
   assert.equal((await page.request.delete(entities + 'prop/' + glasses.source_id)).status(), 409)
   assert.equal((await page.request.delete(studio + '/files/' + glasses.file_id)).status(), 409)
+  const directory = await device({ viewport: { width: 1440, height: 900 } })
+  await directory.context().addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  await directory.goto(origin + '/files')
+  await directory.getByRole('button', { name: '预览眼镜FRONT', exact: true }).click()
+  const [linked] = await Promise.all([
+    directory.waitForEvent('popup'),
+    directory.getByRole('link', { name: /林渡.*定妆照.*工装.*长期参考/ }).click(),
+  ])
+  await linked.getByText('文件定位', { exact: true }).waitFor({ timeout: 10000 })
+  assert.equal(new URL(linked.url()).searchParams.get('sourceImage'), String(glasses.source_image_id))
   await save([front])
+  await linked.reload()
+  await linked.getByText('未找到指定图片，请重新核对用途').waitFor({ timeout: 10000 })
+  assert.equal(await linked.getByText('文件定位', { exact: true }).count(), 0)
+  await linked.close()
+  await directory.close()
   assert.deepEqual((await read()).references, [front])
   assert.equal((await page.request.delete(imageUrl(bag))).status(), 409)
   await send(entities + 'prop/' + glasses.source_id, { references: [] }, 'PATCH')

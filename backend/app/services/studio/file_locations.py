@@ -17,14 +17,15 @@ from app.services.generation_canvas.files import canvas_locations
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.studio.file_receipts import known_upload_ids
 from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_USAGE, mcp_upload_origin
-from app.services.studio.file_usages import ordinary_ownership, verified_canvas_usage
+from app.services.studio.file_usages import ordinary_ownership, removable_upload, verified_canvas_usage
+from app.services.studio.look_file_locations import look_file_locations
 from app.services.task_queries import TaskQueries
-from app.services.studio.entity_specs import entity_spec
+from app.services.studio.entity_specs import ASSET_IMAGE_KINDS, entity_spec
 from app.services.studio.project_access import allows_project, readable_projects, require_project
 from app.services.studio.resource_references import saved_reference_matches
 
 
-async def asset_locations(db: TenantAsyncSession, file_id: str) -> list[FileAssetLocation]:
+async def asset_locations(db: TenantAsyncSession, file_id: str) -> tuple[list[FileAssetLocation], bool]:
     """按图片成员定位，使用方所属项目与文件本身的归属分别授权。"""
     projects = await readable_projects(db)
     covers = select(Project.id, Project.name).where(
@@ -34,7 +35,7 @@ async def asset_locations(db: TenantAsyncSession, file_id: str) -> list[FileAsse
         FileAssetLocation(kind="cover", project_id=pid, project_name=name, asset_id=pid, asset_name=name)
         for pid, name in await db.execute(covers)
     ]
-    for kind in ("actor", "character", "scene", "prop", "costume"):
+    for kind in ASSET_IMAGE_KINDS:
         spec = entity_spec(kind)
         model, image = spec.model, spec.image_model
         owners = select(model.id, model.name, model.project_id, Project.name).select_from(model).outerjoin(
@@ -63,7 +64,9 @@ async def asset_locations(db: TenantAsyncSession, file_id: str) -> list[FileAsse
                     kind=kind, project_id=pid, project_name=project, asset_id=owner, asset_name=name,
                     reference_role=role, source_image_id=source,
                 ))
-    return result
+    looks, blocked = await look_file_locations(db, {file_id}, projects)
+    result.extend(looks[file_id])
+    return result, bool(blocked)
 
 
 def _mentions_file(value, file_id: str) -> bool:
@@ -196,7 +199,7 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
     )).all()) if ids else {}
     locations, incomplete = await canvas_locations(db, {view.id: set(projects)})
     canvases = locations[view.id]
-    assets = await asset_locations(db, view.id)
+    assets, blocked = await asset_locations(db, view.id)
     fixed, unverified = await fixed_locations(db, view.id, usages)
     count = len(assets) + len(fixed) + len(canvases) + sum(task.state != "history" for task in tasks)
     admin = db.access.principal.membership.is_tenant_admin
@@ -210,7 +213,7 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
         task_locations=tasks, generation_task_id=generation_task_id,
         asset_locations=assets, visible_usage_count=count,
     )
-    complete = admin and ids == projects.keys() and view.id not in incomplete and not unverified and not view.deleted
+    complete = admin and not blocked and ids == projects.keys() and view.id not in incomplete and not unverified and not view.deleted
     if complete and await _verified_dependencies(db, detail, usages):
         detail.usage_count = count
     detail.usage_status = usage_status(bool(count), detail.usage_count is not None, tasks)
@@ -251,7 +254,7 @@ async def _verified_dependencies(db, detail: FileDetailRead, usages: list[FileUs
     file_id = detail.id
     tasks = detail.task_locations
     if any(task.state == "unknown" for task in tasks) or not await verified_registrations(
-            db, detail.canvas_locations, detail.fixed_locations, usages,
+            db, detail.canvas_locations, detail.fixed_locations, usages, detail.asset_locations,
     ):
         return False
     metadata = SqlAlchemyFileMetadataRepository(db)
@@ -273,7 +276,7 @@ async def _verified_dependencies(db, detail: FileDetailRead, usages: list[FileUs
     return True
 
 
-async def verified_registrations(db, canvases, fixed, usages):
+async def verified_registrations(db, canvases, fixed, usages, assets=()):
     """核实已登记来源。制作记录在 fixed_locations 已逐项对照，未匹配时不会进入此处。"""
     card_refs = {
         (location.project_id, "canvas_content", f"{location.canvas_id}:{location.card_id}")
@@ -283,7 +286,13 @@ async def verified_registrations(db, canvases, fixed, usages):
         (location.project_id, "generation_upload", f"{location.canvas_id}:media:{location.card_id}")
         for location in canvases if location.kind == "current_output"
     )
+    card_refs.update((location.project_id, "canvas_content", f"{location.canvas_id}:cover")
+                     for location in canvases if location.kind == "cover")
+    members = {(asset.project_id, asset.look_image_id) for asset in assets
+               if asset.look_image_id and not asset.borrowed}
     for row in usages:
+        if row.usage_kind == "character_look" and (row.project_id, row.source_ref) in members:
+            continue
         if row.usage_kind == CANVAS_MCP_UPLOAD_USAGE:
             origin = select(FileUsage.id).join(FileItem, FileItem.id == FileUsage.file_id).where(
                 FileUsage.id == row.id, FileUsage.file_id == row.file_id, mcp_upload_origin(FileUsage.source_ref),
@@ -291,7 +300,7 @@ async def verified_registrations(db, canvases, fixed, usages):
             if await db.scalar(origin) is None:
                 return False
             continue
-        if row.project_id and not row.source_ref and row.usage_kind in {"upload", "generated", "generation_upload"}:
+        if row.project_id and (removable_upload(row) or (row.usage_kind == "generated" and not row.source_ref)):
             continue
         if row.usage_kind in {"directing_take", "directing_reference"} and fixed:
             continue

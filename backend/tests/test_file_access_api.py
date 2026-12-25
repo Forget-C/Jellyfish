@@ -23,6 +23,7 @@ from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
 from app.core.tenant_access import TenantAccess
 from app.dependencies import get_db
 from app.main import app
+from app.models.studio import FileItem
 from tests.isolated_mysql import TARGET_ENV, isolated_mysql_url, require_separate_mysql_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -120,6 +121,37 @@ async def create_project(client):
     response = await client.post("projects", json={"id": key, "name": key, "style": "真人都市"})
     assert response.status_code == 201, response.text
     return key
+
+
+async def test_legacy_thumbnail_and_unknown_size_follow_original_access(api):
+    client, members = api
+    project = await create_project(client)
+    key = (await upload(client, project_id=project)).json()["data"]["id"]
+    path = "files/" + key
+    # 公开上传不产生未知大小或单独缩略图。仅在隔离库补齐这两个旧资料条件。
+    tenant = TenantAccess(members.current(), members.engine, policy=members)
+    preview = f"previews/{key}.png"
+    await tenant.storage.upload_file(key=preview, data=b"preview", content_type="image/png")
+    async with tenant.session() as db:
+        item = await db.get(FileItem, key)
+        item.thumbnail_key = preview
+        item.size_bytes = None
+        await db.commit()
+    for scope in ({}, {"project_id": project}):
+        listing = (await client.get("files", params=scope)).json()["data"]
+        assert [entry["id"] for entry in listing["items"]] == [key]
+        assert "size_bytes" not in listing["items"][0]
+        large_unused = {"min_size_bytes": 10 * 1024 * 1024, "usage_status": "unused"}
+        for condition in ({"min_size_bytes": 0}, {"max_size_bytes": 0}, large_unused):
+            result = await client.get("files", params=scope | condition)
+            assert result.json()["data"]["pagination"]["total"] == 0
+    members.user = "reader"
+    members.read = {project}
+    assert (await client.get(path + "/thumbnail")).content == b"preview"
+    assert (await client.get(path + "/download")).content == b"sample"
+    members.read.clear()
+    assert (await client.get(path + "/thumbnail")).status_code == 404
+    assert (await client.get(path + "/download", headers={"Range": "bytes=1-3"})).status_code == 404
 
 
 async def test_one_authorized_usage_does_not_disclose_others(api):

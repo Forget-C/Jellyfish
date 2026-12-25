@@ -57,6 +57,23 @@ try {
     assert.equal(response.status(), status, await response.text())
   }
   await borrow(target, body, 200)
+  const location = await send(studio + '/files/' + file)
+  assert.equal(location.usage_status, 'in_use')
+  assert.equal(location.usage_count, 2)
+  assert.deepEqual(location.asset_locations.map(row =>
+    [row.asset_id, row.look_id, row.look_image_id, row.view_angle, row.borrowed]),
+  [[role.id, saved.id, d, 'LEFT', false], [target.id, saved.id, d, 'LEFT', true]])
+  const linked = await device({ viewport: { width: 1440, height: 900 } })
+  await linked.context().addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  await linked.goto(origin + '/projects/' + project.id + '?tab=files')
+  await linked.getByRole('button', { name: '预览' + location.name, exact: true }).click()
+  for (const label of [/林渡.*定妆照.*工装.*侧面/, /叶青.*借用定妆照.*工装.*侧面/]) {
+    const [detail] = await Promise.all([linked.waitForEvent('popup'), linked.getByRole('link', { name: label }).click()])
+    await detail.getByText('文件定位', { exact: true }).waitFor({ timeout: 10000 })
+    assert.equal(new URL(detail.url()).searchParams.get('member'), d)
+    await detail.close()
+  }
+  await linked.close()
   const [reference] = await send(path(target))
   assert.deepEqual(reference, { ...body, character_id: target.id, source_name: '林渡', look_name: '工装', borrowed_source_name: '林渡', borrowed_look_name: '工装', view_angle: 'LEFT' })
   assert.deepEqual(await send(roles + '/' + target.id + '/looks'), [])
@@ -144,6 +161,11 @@ try {
   assert.equal((await page.request.delete(path(third) + '/' + d)).status(), 200)
   assert.equal((await page.request.delete(member)).status(), 200)
   assert.deepEqual(await (await page.request.get(fileUrl + '/download')).body(), files[3].buffer)
+  assert.equal((await send(fileUrl)).usage_status, 'unused')
+  const removeProject = fileUrl + '/projects/' + project.id + '?request_id=' + crypto.randomUUID()
+  assert.equal((await page.request.delete(removeProject)).status(), 200)
+  assert.equal((await page.request.delete(removeProject)).status(), 200)
+  assert.deepEqual((await send(fileUrl)).projects, {})
   assert.equal((await send(targetUrl)).default_actor_id, actor.id)
   assert.equal((await remove(before)).status(), 409)
   const remaining = await current()

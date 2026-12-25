@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Alert, message, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
@@ -36,8 +37,17 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
   const [differences, setDifferences] = useState<CastingDifference[]>([])
   const [looks, setLooks] = useState<CharacterLookRead[]>()
   const [error, setError] = useState('')
-  const [selectedId, setSelectedId] = useState('')
-  const selected = looks?.find(item => item.id === selectedId) ?? looks?.[0]
+  const [params] = useSearchParams()
+  const requested = params.has('file') && !params.has('borrowed') ? params.get('look') : null
+  const [selectedId, setSelectedId] = useState(requested ?? '')
+  const locating = !!requested && selectedId === requested
+  const selected = looks?.find(item => item.id === selectedId) ?? (locating ? undefined : looks?.[0])
+  const targetImage = locating && selected?.images.find(image =>
+    image.id === params.get('member') && image.file_id === params.get('file'))
+  const targetReference = locating ? selected?.references?.find(ref =>
+    ref.role === params.get('reference') && ref.file_id === params.get('file') &&
+    String(ref.source_image_id ?? '') === (params.get('sourceImage') ?? '')) : undefined
+  const missing = locating && looks && !targetImage && !targetReference
   const [recordId, setRecordId] = useState<string>()
   const record = selected?.tasks?.find(task => task.task_id === recordId)
   const generation = record?.generation
@@ -370,11 +380,12 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
           setUpload({ id: crypto.randomUUID() })
         }}>{t('新建定妆照')}</Button>
       </Space>}>
-      {selected && looks && !derivation && !borrow && !upload && !preparation && (
+      {missing && <Alert type="warning" message={t('未找到指定图片，请重新核对用途')} />}
+      {looks && !!looks.length && !derivation && !borrow && !upload && !preparation && (
         <div className="mb-3 flex flex-wrap gap-2">
-          {looks.map(look => <Button key={look.id} autoInsertSpace={false} aria-pressed={look.id === selected.id}
+          {looks.map(look => <Button key={look.id} autoInsertSpace={false} aria-pressed={look.id === selected?.id}
             className="h-auto max-w-full whitespace-normal break-all"
-            type={look.id === selected.id ? 'primary' : 'default'}
+            type={look.id === selected?.id ? 'primary' : 'default'}
             disabled={saving} onClick={() => requestLeave(look.id)}>{look.name}</Button>)}
         </div>
       )}
@@ -406,7 +417,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
           setSelectedId(data.id)
           setUploadDirty(false)
           setEditor(undefined)
-        }} /> : !looks ? !error && <Spin /> : !selected ? t('暂无定妆照') :
+        }} /> : !looks ? !error && <Spin /> : !selected ? !missing && t('暂无定妆照') :
         <section className="mb-3">
           <Popconfirm key={'remove-' + selected.id} disabled={saving || selectionDisabled}
             title={<span className="break-all">{characterName} · {removal?.name ?? selected.name}</span>}
@@ -445,6 +456,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
               const label = t(views.find(([value]) => value === image.view_angle)?.[1] ?? image.view_angle)
               return <div key={image.id} role="group" aria-label={t('{{label}}图片 {{value2}}', { label, value2: index + 1 })}
                 className="mb-3 flex flex-wrap items-center gap-2">
+                {targetImage === image && <Tag color="blue">{t('文件定位')}</Tag>}
                 <Image width={90} alt={selected.name} src={buildFileDownloadUrl(image.file_id)} />
                 {label}
                 <Button disabled={saving || generationDisabled ||
@@ -508,7 +520,7 @@ export function CharacterLooks({ onProfile, projectId, characterId, characterNam
               </div>
             })}
           </Image.PreviewGroup>
-          <LookReferences value={selected.references} />
+          <LookReferences value={selected.references} located={targetReference} />
           <dl>{notes.map(([field, label]) => selected[field] && <div key={field} className="mt-2">
             <dt className="font-medium">{t(label)}</dt>
             <dd className="whitespace-pre-wrap break-all">{selected[field]}</dd>

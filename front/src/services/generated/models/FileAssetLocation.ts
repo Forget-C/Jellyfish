@@ -14,4 +14,9 @@ export type FileAssetLocation = {
     image_id?: (number | null);
     reference_role?: (string | null);
     source_image_id?: (number | null);
+    look_id?: (string | null);
+    look_name?: (string | null);
+    look_image_id?: (string | null);
+    view_angle?: (string | null);
+    borrowed?: boolean;
 };

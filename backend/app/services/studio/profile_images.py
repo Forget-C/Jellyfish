@@ -38,7 +38,7 @@ async def _profile_file(db, role, source):
         await require_look_file(db, source.file_id)
         copy_id = uuid5(NAMESPACE_URL, f"character-profile:{role.id}:{source.file_id}").hex
         try:
-            file = await copy_image_file(db, file_id=source.file_id, copy_id=copy_id)
+            file = await copy_image_file(db, file_id=source.file_id, copy_id=copy_id, project_id=role.project_id)
         except (StorageFailure, OSError) as exc:
             raise HTTPException(409, "图片复制失败，请重试") from exc
         await require_look_file(db, file.id)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from sqlalchemy import Select, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +21,20 @@ from app.models.studio import (
     Scene,
 )
 from app.models.types import FileUsageKind
+
+
+def removable_upload(row: FileUsage | FileUsageRecord) -> bool:
+    """普通上传、定妆照暂存和已解除的套图保留，不含画布处理结果及未知来源。"""
+    if not row.source_ref:
+        return row.usage_kind in {"upload", "generation_upload"}
+    if row.usage_kind != "generation_upload":
+        return False
+    member = row.source_ref.removeprefix("removed-look:")
+    try:
+        parsed = UUID(member)
+    except ValueError:
+        return False
+    return str(parsed) == member and parsed.version == 4
 
 
 def ordinary_ownership(row: FileUsage | FileUsageRecord) -> bool:

@@ -152,26 +152,40 @@ try {
   assert.equal((await readImage(nextOutput)).readUInt32BE(16), 82)
   assert.deepEqual((await send(file)).usages, [])
 
-  // 文件详情已显示没有使用，此时另一客户端又保存了参考。
+  // 任务完成后，原件仍是历史输入。没有 S12b 的释放决定，不能按普通闲置文件删除。
+  const protectedInput = await send(file)
+  assert.equal(protectedInput.usage_status, 'unknown')
+  assert.equal(protectedInput.can_request_deletion, false)
+  assert.ok(protectedInput.task_locations.some(row =>
+    row.task_id === temporary.task_id && row.role === 'input' && row.state === 'history'))
+  await expect(page.request.delete(file), 409)
+  await download()
   await expect(patch([ref]), 200)
   await expect(page.request.delete(file), 409, /长期参考/)
   await download()
   await expect(patch([]), 200)
-  const [save, deletion] = await Promise.all([patch([ref]), page.request.delete(file)])
+  // 用没有任务历史的另一份独立原件保留最后一次写入与删除的竞争验证。
+  const fresh = await page.request.post(studio + '/files/upload', { multipart: { file: files[1] } })
+  assert.ok(fresh.ok(), await fresh.text())
+  const candidate = (await fresh.json()).data.id
+  const path = studio + '/files/' + candidate
+  assert.equal((await send(path)).can_request_deletion, true)
+  const [save, deletion] = await Promise.all([patch([{ ...ref, file_id: candidate }]), page.request.delete(path)])
   const saved = (await send(owner)).references ?? []
   if (save.ok()) {
     assert.equal(deletion.status(), 409, await deletion.text())
-    assert.deepEqual(saved.map(item => item.file_id), [source.file_id])
-    await download()
+    assert.deepEqual(saved.map(item => item.file_id), [candidate])
+    assert.deepEqual(await readImage(path + '/download'), files[1].buffer)
     await expect(patch([]), 200)
-    await expect(page.request.delete(file), 200)
+    await expect(page.request.delete(path), 200)
   } else {
     assert.ok([404, 410].includes(save.status()), await save.text())
     assert.equal(deletion.status(), 200, await deletion.text())
     assert.deepEqual(saved, [])
   }
-  assert.equal((await send(file)).deleted, true)
-  await expect(page.request.get(file + '/download'), 410)
+  assert.equal((await send(path)).deleted, true)
+  await expect(page.request.get(path + '/download'), 410)
+  await download()
   assert.deepEqual(await send(url), [])
   assert.deepEqual(await readImage(output), generated)
   assert.equal((await calls()).length, 2)

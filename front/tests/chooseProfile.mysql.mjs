@@ -5,7 +5,7 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, output, cleanup } = await storyRuntime({
-  env: { PORTRAIT_BROWSER_FIXTURE: '1' },
+  env: { CHAPTER_IDENTITY_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1' },
   prefix: 'jellyfish-s05a13-', port: 15113, apiPort: 18113,
 })
 try {
@@ -59,7 +59,10 @@ try {
   } finally {
     await chmod(media, mode)
   }
+  await send(controls, { subject: ['default', 'member'] })
   const copy = await send(pick, external)
+  assert.deepEqual(Object.keys((await send(studio + '/files/' + copy.file_id)).projects), [id])
+  await send(controls, { subject: ['default', 'admin'] })
   assert.notEqual(copy.file_id, photo.file_id)
   assert.ok(!copy.is_primary && !copy.is_view_default)
   assert.deepEqual(await send(pick, external), copy)

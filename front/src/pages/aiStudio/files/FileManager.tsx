@@ -105,10 +105,11 @@ export default function FileManager() {
     const file = visible.find(item => item.id === target && !item.deleted)
     if (file) {
       fileReturn.remember(file.id)
+      setPreviewFailed(false)
       setTarget(null)
       setPreview(file)
     }
-  }, [visible, busy, error, target])
+  }, [visible, busy, error, target, fileReturn])
   const loadStatus = busy ? 'loading' : error ? 'error' : 'loaded'
   const viewport = useFileViewport(root, visible.length)
   useEffect(() => { if (viewport.scrolling) setHintUsed(true) }, [viewport.scrolling])

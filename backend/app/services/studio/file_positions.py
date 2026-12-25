@@ -72,6 +72,8 @@ async def position_file_ids(db, project_id, chapter_id, chapter_title, canvas_id
                     ids.add(key)
             continue
         ids.update(await current_file_usage(db, canvas, None))
+        if cover := canvas.document.get("cover_file_id"):
+            ids.add(cover)
         ids.update(key for key, cards in (await canvas_file_origins(db, canvas)).items() if cards)
     return ids
 

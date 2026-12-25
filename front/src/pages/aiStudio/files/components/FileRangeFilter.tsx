@@ -28,12 +28,12 @@ export function FileRangeFilter({ value, onChange }: {
         const generatedFrom = time('from'), generatedUntil = time('until')
         const minSizeBytes = size('min'), maxSizeBytes = size('max')
         if ((generatedFrom && generatedUntil && generatedFrom > generatedUntil)
-          || (minSizeBytes != null && maxSizeBytes != null && minSizeBytes > maxSizeBytes)) {
+          || (minSizeBytes !== undefined && maxSizeBytes !== undefined && minSizeBytes > maxSizeBytes)) {
           setInvalid(true)
           return
         }
         const next = { generatedFrom, generatedUntil, minSizeBytes, maxSizeBytes }
-        onChange(Object.values(next).some(v => v != null) ? next : undefined)
+        onChange(Object.values(next).some(v => v !== undefined) ? next : undefined)
         setOpen(false)
       }}>
         <small>{uiText('按完整生成输出登记时间（UTC）筛选。包含边界，未知值不参与对应范围筛选。')}</small>

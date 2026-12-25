@@ -45,6 +45,7 @@ export function FilesTab() {
   const [batchMode, setBatchMode] = useState(false)
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [previewFailed, setPreviewFailed] = useState(false)
   const [previewVideo, setPreviewVideo] = useState<FileRead | null>(null)
   const [focusedId, setFocusedId] = useState<string>()
   const [hintUsed, setHintUsed] = useState(false)
@@ -65,6 +66,7 @@ export function FilesTab() {
   const viewport = useFileViewport(pageRoot, files.length)
   const openPreview = (file: FileRead) => {
     fileReturn.remember()
+    setPreviewFailed(false)
     setPreviewVideo(file)
   }
   const hintVisible = files.length > 0 && !previewVideo && !error && !filesLoading && viewport.remaining > 80 && !viewport.scrolling && !viewport.blocked
@@ -249,11 +251,11 @@ export function FilesTab() {
         onCancel={() => { setFocusedId(previewVideo?.id); setPreviewVideo(null) }}
         destroyOnHidden
       >
-        {fileReturn.unavailable ? null : previewVideo?.type === 'image' ? <img className="project-resource-preview" alt={previewVideo.name} src={buildFileDownloadUrl(previewVideo.id)} /> : previewVideo?.type === 'audio' ? <audio aria-label={uiText("音频预览")} src={buildFileDownloadUrl(previewVideo.id)} controls style={{ width: '100%' }} /> : previewVideo ? (
+        {fileReturn.unavailable ? null : previewFailed ? <Alert type="error" showIcon message={uiText("无法预览此文件")} /> : previewVideo?.type === 'image' ? <img className="project-resource-preview" alt={previewVideo.name} src={buildFileDownloadUrl(previewVideo.id)} onError={() => setPreviewFailed(true)} /> : previewVideo?.type === 'audio' ? <audio aria-label={uiText("音频预览")} src={buildFileDownloadUrl(previewVideo.id)} onError={() => setPreviewFailed(true)} controls style={{ width: '100%' }} /> : previewVideo ? (
           <video
             aria-label={uiText("视频预览")}
             className="w-full max-h-[70vh] bg-black rounded"
-            src={buildFileDownloadUrl(previewVideo.id)}
+            src={buildFileDownloadUrl(previewVideo.id)} onError={() => setPreviewFailed(true)}
             controls
             playsInline
           >

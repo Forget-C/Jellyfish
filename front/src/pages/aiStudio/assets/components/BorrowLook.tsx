@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Alert, Button, Image, Input, Pagination, Popconfirm, Space, Spin } from 'antd'
+import { useSearchParams } from 'react-router-dom'
 import { useUiText } from '../../../../uiText'
 import { StudioCharacterLooksService, type BorrowedLookRead, type BorrowLookImage, type CharacterLookRead } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
@@ -97,7 +98,10 @@ export function BorrowedImages({ characterId, disabled, setSaving, onReplace }: 
   characterId: string; disabled: boolean; setSaving: (busy: boolean) => void
 }) {
   const t = useUiText()
-  const [items, setItems] = useState<BorrowedLookRead[]>([])
+  const [params] = useSearchParams()
+  const [items, setItems] = useState<BorrowedLookRead[]>()
+  const target = params.has('borrowed') && items?.find(item =>
+    item.image_id === params.get('member') && item.look_id === params.get('look') && item.file_id === params.get('file'))
   const [error, setError] = useState('')
   useEffect(() => {
     const request = StudioCharacterLooksService.listBorrowedLookImages({ characterId })
@@ -110,13 +114,15 @@ export function BorrowedImages({ characterId, disabled, setSaving, onReplace }: 
     setError('')
     try {
       await StudioCharacterLooksService.releaseLookImage({ characterId, imageId })
-      setItems(current => current.filter(item => item.image_id !== imageId))
+      setItems(current => current?.filter(item => item.image_id !== imageId))
     } catch (e) { setError(apiErrorMessage(e)) }
     finally { setSaving(false) }
   }
   return <>
     {error && <Alert type="error" message={error} />}
-    {items.map(item => <div key={item.image_id} className="mb-3 flex flex-wrap items-center gap-2 break-all">
+    {params.has('borrowed') && items && !target && <Alert type="warning" message={t('未找到指定图片，请重新核对用途')} />}
+    {items?.map(item => <div key={item.image_id} className="mb-3 flex flex-wrap items-center gap-2 break-all">
+      {target === item && <strong>{t('文件定位')}</strong>}
       <Image width={80} src={buildFileDownloadUrl(item.file_id)} alt={item.look_name} />
       <div><div>{item.source_name} · {item.look_name} · {t(angleLabels[item.view_angle] ?? item.view_angle)}</div>
         {(item.borrowed_source_name !== item.source_name || item.borrowed_look_name !== item.look_name) &&

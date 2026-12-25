@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Image, Modal, Space } from 'antd'
+import { Button, Image, Modal, Space, Tag } from 'antd'
 import type { AssetPromptReference } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { buildFileDownloadUrl } from '../utils'
@@ -10,7 +10,8 @@ const labels = { subject: '参考主体', costume: '参考服装', prop: '参考
 type Purpose = keyof typeof labels
 
 /** 选择只应用到套别草稿，正式保存前允许继续核对或取消。 */
-export function LookReferences({ projectId, value = [], onChange, disabled, historicalNames }: {
+export function LookReferences({ projectId, value = [], onChange, disabled, historicalNames, located }: {
+  located?: AssetPromptReference
   historicalNames?: Record<string, string>
   projectId?: string
   value?: AssetPromptReference[]
@@ -30,6 +31,7 @@ export function LookReferences({ projectId, value = [], onChange, disabled, hist
       return <div key={i} className="mt-2 flex items-center gap-2">
         <Image width={64} src={buildFileDownloadUrl(ref.file_id)} alt={label + ' #' + (ref.source_image_id ?? i + 1)} />
         <div className="min-w-0 break-all">
+          {ref === located && <Tag color="blue">{t('文件定位')}</Tag>}
           {label} · {t(angleLabels[ref.view_angle ?? ''] ?? '图片')} {ref.source_image_id && '#' + ref.source_image_id}
           {ref.source_kind && <div>{t(({ actor: '演员', character: '角色', costume: '服装', prop: '道具', scene: '场所' })[ref.source_kind])} · {names[source]}
             {historicalNames && <div>{t('提交时')} · {historicalNames[source] ?? t('未记录')}</div>}

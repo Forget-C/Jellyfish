@@ -90,10 +90,15 @@ class FileAssetLocation(BaseModel):
     image_id: int | None = None
     reference_role: str | None = None
     source_image_id: int | None = None
+    look_id: str | None = None
+    look_name: str | None = None
+    look_image_id: str | None = None
+    view_angle: str | None = None
+    borrowed: bool = False
 
 
 class FileCanvasLocation(BaseModel):
-    """一张可读画布上一张卡的一个实际用途。"""
+    """可读画布中的卡片用途或画布封面。"""
 
     project_id: str | None
     chapter_id: str | None
@@ -102,7 +107,7 @@ class FileCanvasLocation(BaseModel):
     canvas_name: str
     card_id: str
     card_name: str
-    kind: CanvasFileUsageReason
+    kind: Literal[CanvasFileUsageReason, "cover"]
 
 
 class FileFixedLocation(BaseModel):

@@ -226,3 +226,29 @@ async def test_canvas_upload_and_retention_http_success_waits_for_real_database_
         server.should_exit = True
         await serving
         runtime.app.dependency_overrides[get_db] = original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', [None, 'mysql'], indirect=True)
+async def test_file_directory_tracks_cover_independently_of_cards(runtime, image_storage):
+    from app.api.v1.routes.studio.files import router
+    from tests.test_generation_canvas_dag import save
+    runtime.app.include_router(router, prefix='/files')
+    uploaded = await runtime.client.post('/files/upload', files={'file': ('cover.png', b'cover', 'image/png')},
+                                         data={'project_id': runtime.project_id})
+    key = uploaded.json()['data']['id']
+    path = '/files/' + key
+    document = {**runtime.document, 'cover_file_id': key}
+    await save(runtime, document)
+    detail = (await runtime.client.get(path)).json()['data']
+    assert detail['usage_count'] == 1 and detail['usage_status'] == 'in_use'
+    assert detail['canvas_locations'][0]['kind'] == 'cover'
+    assert detail['canvas_locations'][0]['canvas_id'] == runtime.canvas_id
+    query = {'project_id': runtime.project_id, 'canvas_id': runtime.canvas_id}
+    assert [item['id'] for item in (await runtime.client.get('/files', params=query)).json()['data']['items']] == [key]
+    await save(runtime, {**document, 'cards': [{'id': 'content', 'type': 'content.image', 'file_id': key}]})
+    detail = (await runtime.client.get(path)).json()['data']
+    assert sorted(row['kind'] for row in detail['canvas_locations']) == ['card_content', 'cover']
+    assert detail['usage_count'] == 2
+    await save(runtime, {**document, 'cover_file_id': None})
+    assert (await runtime.client.get(path)).json()['data']['usage_status'] == 'unused'

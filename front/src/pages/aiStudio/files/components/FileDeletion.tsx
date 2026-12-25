@@ -2,7 +2,8 @@ import { FileDeletionProgress } from './FileDeletionProgress'
 import { hasFileDraft } from '../fileDraft'
 import { useRef, useState } from 'react'
 import { Alert, Button, Space, notification } from 'antd'
-import { StudioFilesService, type FileDetailRead } from '../../../../services/generated'
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { ApiError, StudioFilesService, type FileDetailRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 export function FileDeletion({ file, projectId, onAccepted }: {
@@ -10,6 +11,7 @@ export function FileDeletion({ file, projectId, onAccepted }: {
 }) {
   const uiText = useUiText()
   const [status, setStatus] = useState<'idle' | 'confirm' | 'saving' | 'failed' | 'draft'>('idle')
+  const [reason, setReason] = useState('')
   const trigger = useRef<HTMLButtonElement>(null)
   const saving = status === 'saving'
 
@@ -28,7 +30,8 @@ export function FileDeletion({ file, projectId, onAccepted }: {
           <FileDeletionProgress fileId={file.id} /></>,
       })
       onAccepted()
-    } catch {
+    } catch (error) {
+      setReason(error instanceof ApiError && error.status >= 400 && error.status < 500 ? uiText(apiErrorMessage(error)) : '')
       setStatus('failed')
     }
   }
@@ -42,7 +45,7 @@ export function FileDeletion({ file, projectId, onAccepted }: {
         ? uiText("将解除本项目归属并永久删除原件。所有人都无法再使用原件，且不可恢复。")
         : uiText("无项目归属。删除后所有人都无法再使用原件，且不可恢复。")}</p>
       {status === 'draft' && <Alert type="warning" message={uiText("请先保存或放弃其他标签页中未保存的选图，再重新核对删除。")} />}
-      {status === 'failed' && <Alert type="warning" message={uiText("未能确认删除结果，请重新打开文件核对归属、使用和权限。")} />}
+      {status === 'failed' && <Alert type="warning" message={reason || uiText("未能确认删除结果，请重新打开文件核对归属、使用和权限。")} />}
       <Space wrap>
         <Button autoFocus disabled={saving} onClick={() => {
           setStatus('idle')

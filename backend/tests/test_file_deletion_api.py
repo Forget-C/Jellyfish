@@ -73,6 +73,14 @@ async def test_retention_and_requested_deletion_survive_worker_failures(tmp_path
     original, thumbnail = list(backend.objects)
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            # 派生缩略图不能作为第二个文件列出，未知大小也不能按零字节参与筛选。
+            directory = path.rsplit("/", 1)[0]
+            listing = (await client.get(directory)).json()["data"]
+            assert [item["id"] for item in listing["items"]] == ["file"]
+            assert "size_bytes" not in listing["items"][0]
+            for query in ({"min_size_bytes": 0}, {"max_size_bytes": 0}):
+                assert (await client.get(directory, params=query)).json()["data"]["items"] == []
+            assert (await client.get(f"{path}/thumbnail")).content == b"thumbnail"
             missing = await client.delete("/api/v1/studio/files/missing")
             assert missing.status_code == 200
             assert missing.json() == {"code": 200, "message": "success", "data": None, "meta": None}
@@ -85,6 +93,7 @@ async def test_retention_and_requested_deletion_survive_worker_failures(tmp_path
             response = await client.delete(path)
             assert response.status_code == 200
             assert (await client.get(f"{path}/download")).status_code == 410
+            assert (await client.get(f"{path}/thumbnail")).status_code == 410
             assert backend.deletes == []
 
             cleaner = FileCleaner(sessions)

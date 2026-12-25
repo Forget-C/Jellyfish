@@ -26,10 +26,7 @@ async def source_images(db, spec, source_id):
 async def copy_images(db, *, source_rows, target_spec, target_id, project_id=None):
     """每次新建独立文件，重试由已提交的目标对象判重，避免同号重建继承旧图。"""
     for index, image in enumerate(source_rows):
-        file = await copy_image_file(db, file_id=image.file_id)
-        if project_id:
-            # 新副本在目标项目单独保留，成员解除后仍可从项目文件找回。
-            db.add(FileUsage(file_id=file.id, project_id=project_id, usage_kind="upload", source_ref=""))
+        file = await copy_image_file(db, file_id=image.file_id, project_id=project_id)
         db.add(target_spec.image_model(**{target_spec.id_field: target_id, "file_id": file.id,
             "view_angle": image.view_angle, "is_primary": image.is_primary or (not any(row.is_primary for row in source_rows) and index == 0),
             "is_view_default": image.is_view_default or (not any(row.is_view_default and row.view_angle == image.view_angle for row in source_rows) and not any(row.view_angle == image.view_angle for row in source_rows[:index]))}))

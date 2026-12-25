@@ -45,6 +45,8 @@ DEFAULT_VIEW_ANGLES: tuple[AssetViewAngle, ...] = (
     AssetViewAngle.back,
 )
 
+ASSET_IMAGE_KINDS = ("actor", "character", "scene", "prop", "costume")
+
 LINK_MODEL_BY_ENTITY: dict[str, tuple[type, str]] = {
     "actor": (ProjectActorLink, "actor_id"),
     "scene": (ProjectSceneLink, "scene_id"),

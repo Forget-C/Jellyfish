@@ -1,7 +1,7 @@
 import { useUiText } from '../../../../uiText'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PlusOutlined, ReloadOutlined, CloseOutlined } from '@ant-design/icons'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import type { InputRef } from 'antd'
 import { Alert, Button, Collapse, Input, Image, Checkbox, Tag, Space, Tabs, Modal, Select, Dropdown, Tooltip, message } from 'antd'
 import { StudioCharacterLooksService, LlmService, FilmService, StudioProjectsService, StudioEntitiesService, StudioGenerationPromptsService, type AssetViewAngle, type CharacterLookRead, type LookTaskRead, type DraftAssetPromptRenderBody, type RenderedPromptSnapshot, type AssetPromptReference, type AssetImagePromptRenderBody, type TaskOutputHistoryRead } from '../../../../services/generated'
@@ -316,7 +316,12 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   // 定妆照独立保存，离开页面时与角色档案共用一个路由拦截器。
   const [profile, setProfile] = useState<{ id: string; image?: ProfileSelection }>()
   useEffect(() => { setProfile(undefined) }, [open, assetId])
+  const [locationParams] = useSearchParams()
+  const requestedLook = kind === 'character' && fullDetail && locationParams.has('file') ? locationParams.get('look') : null
   const [looksOpen, setLooksOpen] = useState(false)
+  useEffect(() => {
+    if (open && requestedLook && resource?.id === assetId) setLooksOpen(true)
+  }, [open, requestedLook, resource?.id, assetId])
   const [lookState, setLookState] = useState({ dirty: false, busy: false })
   const saveLook = useRef<() => Promise<boolean>>(null)
   const saveBeforeLeaving = async () => {

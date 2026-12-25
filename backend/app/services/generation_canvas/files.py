@@ -163,6 +163,13 @@ async def canvas_locations(db, scopes: dict[str, set[str]]) -> tuple[dict[str, l
             incomplete.update(ids)
             continue
         cards = {card['id']: card for card in canvas.document['cards']}
+        cover = canvas.document.get("cover_file_id")
+        if cover and cover in ids:
+            locations[cover].append(FileCanvasLocation(
+                project_id=canvas.project_id, chapter_id=chapter.id if chapter else None,
+                chapter_title=chapter.title if chapter else None, canvas_id=canvas.id,
+                canvas_name=canvas.document["name"], card_id="", card_name="", kind="cover",
+            ))
         for file_id, uses in usage.items():
             for card_id, reasons in uses.items():
                 for reason in sorted(reasons):

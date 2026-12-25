@@ -67,6 +67,24 @@ try {
     }
   }
   await download()
+  // 使用同一张图片的字节建立独立的项目造型，删除来源章节后核实成员和文件均仍有效。
+  const roleId = randomUUID()
+  const roles = studio + '/entities/character'
+  await post(roles, { id: roleId, project_id: id, name: '林渡' })
+  const looks = roles + '/' + roleId + '/looks'
+  const suit = await data(await client.post(looks, { multipart: {
+    request_id: randomUUID(), name: '工装', view_angle: 'FRONT',
+    file: { name: 'costume.png', mimeType: 'image/png', buffer: images[0] },
+  } }))
+  const lookFile = suit.images[0].file_id
+  assert.ok(!items.some(item => item.id === lookFile))
+  const checkLook = async () => {
+    assert.deepEqual((await get(looks))[0].images, suit.images)
+    assert.equal((await detail(lookFile)).asset_locations[0].look_id, suit.id)
+    assert.deepEqual(await (await client.get(files + '/' + lookFile + '/download')).body(), images[0])
+    assert.equal(calls.length, 1)
+  }
+  await checkLook()
   console.log('source', id, canvas.id, result.task_id, original.id)
   const other = id + '-other'
   await post(studio + '/chapters', { id: other, project_id: id, index: 2, title: other, raw_text: '下场。' })
@@ -102,7 +120,8 @@ try {
   assert.equal((await client.get(source)).status(), 404)
   assert.equal((await client.get(path + query)).status(), 404)
   await download()
-  assert.deepEqual((await media()).map(row => row.id).sort(), items.map(row => row.id).sort())
+  await checkLook()
+  assert.deepEqual((await media()).map(row => row.id).sort(), [...items.map(row => row.id), lookFile].sort())
   assert.deepEqual(await locations(), [saved])
   for (const item of items) {
     const kept = await detail(item.id)
@@ -139,6 +158,12 @@ try {
   assert.equal(calls.length, 1)
   console.log('reused, same-name replacement isolated', selected)
 
+  await checkLook()
+  assert.equal((await client.delete(studio + '/projects/' + id)).status(), 409)
+  await checkLook()
+  await post(looks + '/' + suit.id + '/remove', suit)
+  assert.deepEqual(await get(looks), [])
+  assert.deepEqual(await (await client.get(files + '/' + lookFile + '/download')).body(), images[0])
   await data(await client.delete(studio + '/projects/' + id))
   await post(studio + '/projects', { id, name: id, style: '真人都市' })
   await post(studio + '/chapters', { id: chapter, project_id: id, index: 1, title: chapter, raw_text: '另一个项目。' })
