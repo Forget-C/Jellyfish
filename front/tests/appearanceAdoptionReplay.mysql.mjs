@@ -1,4 +1,5 @@
 // 样本 L：服务端已返回成功后只丢弃浏览器响应，独立公开读取核实每一步。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -41,7 +42,7 @@ try {
     const response = await route.fetch()
     assert.equal(response.status(), expected, await response.text())
     const body = route.request().postDataJSON()
-    console.log('dropping', url, response.status(), body.request_id ?? body.id)
+    recordEvidence({ dropping: url, status: response.status(), request: body.request_id ?? body.id })
     await route.abort('failed')
     if (expected === 201) await page.getByText(/未收到采用回执/).waitFor({ timeout: 4000 })
     return body
@@ -132,7 +133,7 @@ try {
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(media_calls.map(row => row.body.n), [1, 1])
   assert.deepEqual(calls, [])
-  console.log({ created, assigned, append: added.request_id, member: member.id, images: media_calls.length, calls })
+  recordEvidence({ created, assigned, append: added.request_id, member: member.id, images: media_calls.length, calls })
 } finally {
   await cleanup()
 }

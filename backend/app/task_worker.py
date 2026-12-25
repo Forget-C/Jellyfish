@@ -31,6 +31,7 @@ from app.services.chat.turn_recovery import abandoned, restore_access
 from app.services.chat.laboratory import recover_turn
 from app.core.db import async_session_maker, close_db
 from app.core.dev_runtime import process_identity
+from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS
 from app.core.contracts.provider_media import REMOTE_TASK_ACCESS_STATUSES, RemoteTaskReference
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_execution import ModelExecutionBasis
@@ -100,7 +101,6 @@ from app.services.task_service import (
 )
 
 logger = logging.getLogger(__name__)
-_APPEARANCE_IMAGES = {"appearance_candidate", "library_appearance_candidate", "actor_portrait"}
 
 
 class ScriptStopHandler(BaseCallbackHandler):
@@ -559,7 +559,7 @@ class TaskWorker:
 
     async def _invoke_media(self, task, provider, inp, tracks_external_id):
         """仅在创建调用处区分明确拒绝和回执不明，后续下载、保存错误仍按对应阶段处理。"""
-        appearance = task.target_type in _APPEARANCE_IMAGES
+        appearance = task.target_type in APPEARANCE_IMAGE_TARGETS
         # 同步图片没有远端号。外发前持久化边界，断线或进程退出后不能推断为未提交。
         if appearance and task.execution_mode == TaskExecutionMode.direct:
             async with self.sessions.begin() as db:
@@ -606,7 +606,7 @@ class TaskWorker:
             task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
             if task and (task.storyboard_interaction or {}).get('request_state') == 'pending':
                 return await TaskService(db).requeue_storyboard(task_id, worker_id=self.worker_id)
-            if task is None or (task.execution_mode != "remote" and task.target_type not in _APPEARANCE_IMAGES):
+            if task is None or (task.execution_mode != "remote" and task.target_type not in APPEARANCE_IMAGE_TARGETS):
                 return False
             return bool(task.provider_task_id) or await TaskService(db).mark_provider_submission_unknown(task_id)
 

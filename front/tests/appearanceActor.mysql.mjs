@@ -1,4 +1,5 @@
 // 样本 D、H。已有演员试验仅产出候选。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { storyRuntime } from './story-runtime.mjs'
@@ -163,7 +164,7 @@ try {
   assert.deepEqual(totals.calls, [])
   assert.equal(totals.media_calls.length, 3)
   assert.deepEqual(totals.media_calls[2].body.images, [{ image_url: 'data:image/png;base64,' + purple.buffer.toString('base64') }])
-  console.log({ libraryTask, project: project.id, task_id, output, actor: result.metadata.appearance_candidate.actor, prompt, path, count: totals.media_calls.length })
+  recordEvidence({ libraryTask, project: project.id, task_id, output, actor: result.metadata.appearance_candidate.actor, prompt, path, count: totals.media_calls.length })
   // J。暂停领取后才更改演员和角色，再从历史预览两次单张新任务。
   await send(controls, { pause_worker: true })
   await open('江涛')
@@ -230,7 +231,7 @@ try {
   assert.deepEqual(prior.images, [{ image_url: 'data:image/png;base64,' + red.buffer.toString('base64') }])
   assert.deepEqual(repeat, prior)
   assert.deepEqual(latest, {...prior, prompt:updated, images:[{image_url:'data:image/png;base64,' + blue.buffer.toString('base64')}]})
-  console.log({resumed:resumed.task_id, classic:classic.task_id, current:current.task_id, images:end.media_calls.length})
+  recordEvidence({resumed:resumed.task_id, classic:classic.task_id, current:current.task_id, images:end.media_calls.length})
 } finally {
   await cleanup()
 }

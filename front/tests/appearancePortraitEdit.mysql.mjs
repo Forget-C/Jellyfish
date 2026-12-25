@@ -1,4 +1,5 @@
 // 样本 F、H。对指定的非主图局改，不替换其他引用。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { storyRuntime } from './story-runtime.mjs'
@@ -196,5 +197,5 @@ try {
   } }
   assert.deepEqual(media_calls, [expected, expected])
   assert.deepEqual(calls, [])
-  console.log({ project: project.id, actor: actor.id, other: other.id, source, cancelled, failed, changed, file, member: member.id, stale, count: media_calls.length, calls })
+  recordEvidence({ project: project.id, actor: actor.id, other: other.id, source, cancelled, failed, changed, file, member: member.id, stale, count: media_calls.length, calls })
 } finally { await cleanup() }

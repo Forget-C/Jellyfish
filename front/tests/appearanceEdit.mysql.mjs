@@ -1,4 +1,5 @@
 // 样本 F。用第一批图片局改，第二批建档选择不进入请求。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -32,7 +33,7 @@ try {
     const task = await result(data.task_id)
     const file = task.outputs[0].file_id
     const bytes = await download(file)
-    console.log({ project: project.id, ...data, file, width: bytes.readUInt32BE(16) })
+    recordEvidence({ project: project.id, ...data, file, width: bytes.readUInt32BE(16) })
     return { ...data, file, bytes, basis: task.metadata.appearance_candidate }
   }
   await page.goto(origin + '/projects/' + project.id + '?tab=actors')
@@ -170,7 +171,7 @@ try {
     path: '/v1/images/generations', body: { model: 'gpt-image-1', prompt: defaultPrompt(text), n: 1, response_format: 'url' },
   })), received, received])
   assert.deepEqual(calls, [])
-  console.log({ source, actor: actor.id, member: before[0].id, failed, changed, file, width: bytes.readUInt32BE(16), media: media_calls.length, calls })
+  recordEvidence({ source, actor: actor.id, member: before[0].id, failed, changed, file, width: bytes.readUInt32BE(16), media: media_calls.length, calls })
 } finally {
   await cleanup()
 }

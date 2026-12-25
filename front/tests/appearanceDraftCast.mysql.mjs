@@ -1,4 +1,5 @@
 // 样本 C：独立建档与未保存角色的待选人选。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -119,7 +120,7 @@ try {
     assert.doesNotMatch(call.body.prompt, /未存秘密/)
   }
   assert.deepEqual(calls, [])
-  console.log({ project: project.id, first, second, third, role: saved.id, images: media_calls.length, calls })
+  recordEvidence({ project: project.id, first, second, third, role: saved.id, images: media_calls.length, calls })
 } finally {
   await cleanup()
 }

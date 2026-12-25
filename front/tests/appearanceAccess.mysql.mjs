@@ -101,7 +101,10 @@ try {
   assert.equal(afterSend.metadata.appearance_candidate.external_status, 'succeeded')
   assert.deepEqual(afterSend.outputs, [])
   const delivery = await submit()
+  // 写入后重读校验原件。登记前暂停时不可采用，下一次在正式交付前暂停。
   await hold(delivery, 6)
+  assert.deepEqual((await read(delivery)).outputs, [])
+  await hold(delivery, 7)
   const archived = await read(delivery)
   record({ delivery, archived: archived.outputs, stage: archived.stage })
   assert.equal(archived.outputs.length, 1)

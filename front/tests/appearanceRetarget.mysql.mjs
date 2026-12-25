@@ -1,4 +1,5 @@
 // 样本 G、J。将同一归档原件另投演员或另建，保留第一次采用及原任务。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { appearanceSelection } from './appearance-selection.mjs'
 import { storyRuntime } from './story-runtime.mjs'
@@ -126,7 +127,7 @@ try {
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.deepEqual(media_calls.map(row => row.body.n), [1])
-  console.log({ project: project.id, first: first.id, actor: actor.id, second: second.id, receipt: added.request_id,
+  recordEvidence({ project: project.id, first: first.id, actor: actor.id, second: second.id, receipt: added.request_id,
     member: member.id, media: media_calls.length, calls })
 } finally {
   await cleanup()

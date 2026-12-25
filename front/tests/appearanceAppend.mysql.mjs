@@ -1,4 +1,5 @@
 // 样本 E/G：按指定目标补入候选，核对成员与原任务。
+import { recordEvidence } from './appearance-evidence.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -156,7 +157,7 @@ try {
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.deepEqual(media_calls.map(row => row.body.n), [1, 1, 1, 1])
-  console.log({ project: project.id, actor: actor.id, members: after.map(item => item.id), media: media_calls.length, calls })
+  recordEvidence({ project: project.id, actor: actor.id, members: after.map(item => item.id), media: media_calls.length, calls })
 } finally {
   await cleanup()
 }

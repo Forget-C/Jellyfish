@@ -41,6 +41,13 @@ class GenerationTargetKind(str, Enum):
     directing_image = "directing_image"
 
 
+# 外貌试验与指定演员补图共享图片执行边界，交付与可见范围仍按具体目标核对。
+APPEARANCE_IMAGE_TARGETS = frozenset({
+    GenerationTargetKind.appearance_candidate, GenerationTargetKind.library_appearance_candidate,
+    GenerationTargetKind.actor_portrait,
+})
+
+
 class GenerationOperation(str, Enum):
     """由路由 Binder 派生的生成 operation。"""
 

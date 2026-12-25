@@ -1,4 +1,5 @@
 // 样本 A：从产品入口生成，经公开任务、原件与提供方实收核对，先核对待采用，再确认单图建档。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -157,7 +158,7 @@ try {
   assert.equal((await page.request.delete(file)).status(), 409)
   assert.equal((await page.request.delete(file + '?project_id=' + project.id)).status(), 409)
   assert.deepEqual((await send(api + '/api/v1/film/tasks/' + task_id + '/result')).outputs, result.outputs)
-  console.log({ actor: actor.id, member: member.id, location: adopted.asset_locations[0] })
+  recordEvidence({ actor: actor.id, member: member.id, location: adopted.asset_locations[0] })
   await page.goto(origin)
   await button('任务中心').click()
   await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
@@ -178,7 +179,7 @@ try {
   assert.equal(media_calls[0].body.n, 1)
   assert.equal(media_calls[0].body.model, 'gpt-image-1')
   assert.equal(media_calls[0].body.prompt, defaultPrompt(appearance))
-  console.log({ project: project.id, task_id, file: detail.id, media: media_calls[0].body, calls })
+  recordEvidence({ project: project.id, task_id, file: detail.id, media: media_calls[0].body, calls })
 } finally {
   await cleanup()
 }

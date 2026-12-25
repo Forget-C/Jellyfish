@@ -8,6 +8,17 @@ import { viewNames } from './CandidateViews'
 
 export type Comparison = Partial<Record<'left' | 'right', string>>
 
+/** 暂存、任务回跳都只恢复当前范围的同类任务。 */
+export function matchesCandidateScope(item: TaskResultRead, projectId?: string, portraitActorId?: string) {
+  const basis = item.metadata?.appearance_candidate
+  return basis?.portrait_actor_id === portraitActorId && basis?.project_id === (projectId ?? null) && typeof basis.appearance === 'string'
+}
+
+/** 与下方照片键一起维护本机暂存格式，恢复后仍须核对完整键。 */
+export function taskFromPhotoKey(key: string) {
+  return key.split(':')[0]
+}
+
 /** 视角、批次序号仅用于显示。相同原件也按实际任务和输出位置区分。 */
 export function candidatePhoto(item: TaskResultRead | undefined, rounds: CandidateRound[]) {
   const output = item?.outputs?.[0]

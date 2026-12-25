@@ -18,7 +18,7 @@ import { CandidateDirection, candidatePrompt, portraitTemplate, type CandidateCh
 import { CandidateAssistance } from './CandidateAssistance'
 import { CandidateReferences, referencePrompt } from './CandidateReferences'
 import { CandidateViews, useCandidateViews, portraitViewNames } from './CandidateViews'
-import { CandidateCaption, CandidateComparison, candidatePhoto, type Comparison, type Photo } from './CandidateComparison'
+import { CandidateCaption, CandidateComparison, candidatePhoto, matchesCandidateScope, type Comparison, type Photo } from './CandidateComparison'
 import { CandidateEditDialog } from './CandidateEditDialog'
 import { CandidateHistory } from './CandidateHistory'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
@@ -111,8 +111,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, ini
       try {
         const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
         if (!active) return
-        const basis = data?.metadata?.appearance_candidate
-        if (!data || basis?.portrait_actor_id !== (portrait ? actor?.id : undefined) || basis?.project_id !== (projectId ?? null) || typeof basis.appearance !== 'string') {
+        if (!data || !matchesCandidateScope(data, projectId, portrait ? actor?.id : undefined)) {
           unavailable(taskId, projectId ? t('无法在当前项目找回这项候选任务') : t('无法在资产库找回这项候选任务'))
           return
         }
@@ -197,7 +196,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, ini
   // 重读失败时不能将未取回的选项从本次确认中静默删去。
   const complete = chosen.length === selected.length
   const adoption = useActorPhotoConfirmation({
-    projectId, casting, photos: complete ? chosen : [],
+    projectId, casting, photos: complete ? chosen : [], hasSelection: selected.length > 0,
     onCreated, onClose: () => { local.clear(); onClose() }, onAppended: onAppended ?? onCreated,
   })
   const local = useAppearanceDraft({

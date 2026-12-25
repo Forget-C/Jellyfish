@@ -1,4 +1,5 @@
 // 样本 C：仅把已确认的外貌文字送至受控提供方。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -114,7 +115,7 @@ try {
   assert.deepEqual(calls.map(call => call.messages[1].content), ['短发，清瘦', '短发，清瘦', '清瘦，短发', '方脸，短发'])
   assert.ok(!JSON.stringify(calls).includes('保密身份') && !JSON.stringify(calls).includes('大衣'))
   assert.deepEqual(media_calls.map(call => call.body.prompt), [expected])
-  console.log({ project: project.id, role: role.id, textTasks, image, file, expected, texts: calls.map(call => call.messages[1].content) })
+  recordEvidence({ project: project.id, role: role.id, textTasks, image, file, expected, texts: calls.map(call => call.messages[1].content) })
 } finally {
   await cleanup()
 }

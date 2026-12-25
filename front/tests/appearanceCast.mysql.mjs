@@ -1,4 +1,5 @@
 // 样本 C/L：保存项目演员后另办选角，冲突时只补办已核对的选择。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -124,7 +125,7 @@ try {
   const { media_calls, calls } = await send(controls)
   assert.equal(media_calls.length, 3)
   assert.deepEqual(calls, [])
-  console.log({ project: project.id, character: role.id, actors: (await actors()).map(item => item.id),
+  recordEvidence({ project: project.id, character: role.id, actors: (await actors()).map(item => item.id),
     selected, replay: replay.status(), images: media_calls.length, calls })
 } finally {
   await cleanup()

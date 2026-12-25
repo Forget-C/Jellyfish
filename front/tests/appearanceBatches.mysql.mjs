@@ -1,4 +1,5 @@
 // 样本 E：一批在途，继续生成另一批。使用新的浏览器从实际任务重开。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -26,7 +27,7 @@ try {
     const response = await pending
     assert.equal(response.status(), 201, await response.text())
     const { data } = await response.json()
-    console.log(text, data)
+    recordEvidence({ text, data })
     return data
   }
   await open()
@@ -81,7 +82,7 @@ try {
     const original = await page.request.get(studio + '/files/' + id + '/download')
     assert.equal(original.status(), 200)
     assert.equal((await original.body()).readUInt32BE(16), width)
-    console.log({ task: item.task_id, file: id, width })
+    recordEvidence({ task: item.task_id, file: id, width })
     return id
   }
   const firstShown = await read(b, 92)
@@ -199,7 +200,7 @@ try {
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.deepEqual(media_calls.map(call => call.body.prompt), [defaultPrompt('卷发') + '\n视角：正面', defaultPrompt('短发'), defaultPrompt('浅发'), defaultPrompt('长发')])
-  console.log({ project: project.id, media: media_calls.map(call => call.body), calls })
+  recordEvidence({ project: project.id, media: media_calls.map(call => call.body), calls })
 } finally {
   await cleanup()
 }

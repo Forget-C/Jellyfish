@@ -1,4 +1,5 @@
 // 样本 L：请求实际提交后在 Chrome 收到回执前丢弃响应，不模拟提供方断网。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -111,7 +112,7 @@ try {
   assert.deepEqual(calls, [])
   assert.equal(media_calls.length, 1)
   assert.equal(media_calls[0].body.prompt, defaultPrompt(appearance))
-  console.log({ project: project.id, key, a, b, cancelled, file, media: media_calls[0].body, calls })
+  recordEvidence({ project: project.id, key, a, b, cancelled, file, media: media_calls[0].body, calls })
 } finally {
   await cleanup()
 }

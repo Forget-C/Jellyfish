@@ -25,8 +25,9 @@ export type CandidateCasting = {
 }
 
 /** 候选与已有图共用确认内容和建档回执，刷新失败只重试重读。 */
-export function useActorPhotoConfirmation({ projectId, photos, casting, onCreated, onAppended, onClose }: {
+export function useActorPhotoConfirmation({ projectId, photos, hasSelection = photos.length > 0, casting, onCreated, onAppended, onClose }: {
   projectId?: string
+  hasSelection?: boolean
   casting?: CandidateCasting
   photos: { fileId: string; viewAngle: string; taskId?: string; ordinal?: number }[]
   onAppended?: (id: string) => void | Promise<unknown>
@@ -175,7 +176,7 @@ export function useActorPhotoConfirmation({ projectId, photos, casting, onCreate
     setAngles(Object.fromEntries(Object.entries(angles).filter(([id]) => fileId && id !== fileId)))
     setDefaults(Object.fromEntries(Object.entries(defaults).filter(([, id]) => fileId && id !== fileId)))
   }
-  const dirty = !created && (!!target || !!appendRequest && appending || !!name || !!supplement || !!primary || Object.keys(angles).length > 0 || photos.length > 1)
+  const dirty = !created && (!!target || !!appendRequest && appending || !!name || !!supplement || !!primary || Object.keys(angles).length > 0 || hasSelection)
   const draft = { name, supplement, angles, primary, defaults, appending, requestId, appendRequest }
   const restore = (value: PhotoDraft) => {
     // 恢复同一次确认的请求身份。服务端重核主体、范围和内容，不能按姓名猜测结果。

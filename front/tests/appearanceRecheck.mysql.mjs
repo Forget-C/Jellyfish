@@ -1,4 +1,5 @@
 // 样本 G/M：核对完成后失去一张原件，整组暂停，重新确认后拒绝旧请求。
+import { recordEvidence } from './appearance-evidence.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -47,7 +48,7 @@ try {
   const failed = await confirm()
   const original = failed.request().postDataJSON()
   assert.equal(failed.status(), 409, await failed.text())
-  console.log({ project: project.id, first: await failed.json(), original })
+  recordEvidence({ project: project.id, first: await failed.json(), original })
   assert.deepEqual(original.images.map(image => image.file_id), [front.file, side.file])
   assert.equal(original.primary_file_id, side.file)
   assert.deepEqual((await send(actors + '?project_id=' + project.id)).items, [])
@@ -119,7 +120,7 @@ try {
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.deepEqual(media_calls.map(row => row.body.n), [1, 1])
-  console.log({ reduced, member: member.id, stale: stale.status(), media: media_calls.length, calls })
+  recordEvidence({ reduced, member: member.id, stale: stale.status(), media: media_calls.length, calls })
 } finally {
   await cleanup()
 }

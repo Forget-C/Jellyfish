@@ -1,4 +1,5 @@
 // D、M：逐个确认视角，后一个先归档，不能按返回顺序标注。
+import { recordEvidence } from './appearance-evidence.mjs'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -89,7 +90,7 @@ try {
     assert.equal(basis.target_ratio, '1:1')
     assert.equal(basis.count, 1)
     assert.deepEqual(basis.view, { batch_id: first.metadata.appearance_candidate.view.batch_id, position: i + 1, total: 2, angle: ['FRONT', 'LEFT'][i] })
-    console.log({ project: project.id, task: task_ids[i], file: output.file_id, view: basis.view })
+    recordEvidence({ project: project.id, task: task_ids[i], file: output.file_id, view: basis.view })
   }
   await read(1, early)
   // 第二项已归档、第一项仍运行时，重放按原顺序找回整组。
@@ -110,7 +111,7 @@ try {
   assert.equal(media_calls.length, 2)
   assert.deepEqual(media_calls.map(({ body }) => body.prompt).sort(), [...expected].sort())
   assert.ok(media_calls.every(({ body }) => body.n === 1 && body.model === 'gpt-image-1'))
-  console.log({ media_calls: media_calls.map(call => call.body), calls })
+  recordEvidence({ media_calls: media_calls.map(call => call.body), calls })
 } finally {
   await cleanup()
 }

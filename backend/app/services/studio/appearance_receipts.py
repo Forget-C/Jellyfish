@@ -4,6 +4,7 @@ from hashlib import sha256
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS
 from app.core.contracts.task import TASK_STATUS_EVENT
 from app.core.tenant_access import TenantAsyncSession, request_initiator
 from app.core.integrations.media_provider import ProviderDataError
@@ -63,7 +64,7 @@ async def _failed_image(db: TenantAsyncSession, task_id: str) -> Task:
     """锁定本人实际失败的单张任务，避免重试和取回并发生成多个后继。"""
     source = await db.get(Task, task_id, with_for_update=True)
     if (not source or source.id != task_id or source.kind != "image_generation"
-            or source.target_type not in {"actor_portrait", "appearance_candidate", "library_appearance_candidate"}
+            or source.target_type not in APPEARANCE_IMAGE_TARGETS
             or (await task_reads(db, [source])).get(task_id) != TaskRead.PRIVATE):
         raise HTTPException(404, "找不到对应的外貌任务")
     await require_task_access(db, source.project_id, task_id=task_id)

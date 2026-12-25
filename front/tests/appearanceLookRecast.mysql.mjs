@@ -1,4 +1,5 @@
 // 样本 H。已有套别的生成仍向该套新增图片，保留本次实际演员。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -99,5 +100,5 @@ try {
   assert.deepEqual(current[0].tasks, [])
   assert.equal((await calls()).length, 1)
   assert.deepEqual((await send(controls)).calls, [])
-  console.log({ task_id, role: role.id, look: look.id, original: actor.id, current: next.id, output })
+  recordEvidence({ task_id, role: role.id, look: look.id, original: actor.id, current: next.id, output })
 } finally { await cleanup() }

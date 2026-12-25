@@ -5,7 +5,7 @@ import { readWorkDraft, removeWorkDraft, workDraftKeys, writeWorkDraft } from '.
 import { useUiText } from '../../../../uiText'
 import { readResourceImages } from '../resourceImages'
 import { personDraftScope } from './personDraft'
-import { candidatePhoto } from './CandidateComparison'
+import { candidatePhoto, matchesCandidateScope, taskFromPhotoKey } from './CandidateComparison'
 import type { Direction } from './CandidateDirection'
 import type { PhotoDraft } from './useActorPhotoConfirmation'
 
@@ -28,16 +28,15 @@ async function verify(draft: Draft, projectId?: string, actorId?: string, role?:
     if (!data || (data.project_id ?? null) !== (projectId ?? null)) throw new Error()
   }
   const results: Record<string, TaskResultRead> = {}
-  const ids = new Set([...draft.taskIds, ...draft.selected.map(key => key.split(':')[0])])
+  const ids = new Set([...draft.taskIds, ...draft.selected.map(taskFromPhotoKey)])
   for (const taskId of ids) {
     const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
-    const basis = data?.metadata?.appearance_candidate
-    if (!data || basis?.portrait_actor_id !== (portrait ? actorId : undefined) || basis?.project_id !== (projectId ?? null) || typeof basis.appearance !== 'string') throw new Error()
+    if (!data || !matchesCandidateScope(data, projectId, portrait ? actorId : undefined)) throw new Error()
     results[taskId] = data
   }
   const files = new Set(draft.references.map(item => item.file_id))
   for (const key of draft.selected) {
-    const photo = candidatePhoto(results[key.split(':')[0]], [])
+    const photo = candidatePhoto(results[taskFromPhotoKey(key)], [])
     if (!photo || photo.key !== key) throw new Error()
     files.add(photo.fileId)
   }

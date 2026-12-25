@@ -1,4 +1,5 @@
 // 样本 D。核对实际参考用途、次序、字节及失效处理。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { storyRuntime } from './story-runtime.mjs'
@@ -118,7 +119,7 @@ try {
   }
   assert.deepEqual((await send(controls)).media_calls, media_calls)
   assert.deepEqual((await send(controls)).calls, [])
-  console.log({ project: project.id, task_id, output: result.outputs[0].file_id, expected, prompt, path, count: media_calls.length })
+  recordEvidence({ project: project.id, task_id, output: result.outputs[0].file_id, expected, prompt, path, count: media_calls.length })
 } finally {
   await cleanup()
 }

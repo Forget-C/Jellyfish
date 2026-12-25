@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
+from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS
 from app.core.contracts.file_service import (
     FileConflict, FileListQuery, FileNotFound, FilePatch, FileRecord, FileUpload, FileUsageRecord, InvalidGeneratedOutput, PendingFileDeletion,
 )
@@ -49,12 +50,12 @@ class SqlAlchemyFileMetadataRepository:
             raise ValueError("文件元数据需要租户会话")
         self._db = db
 
-    async def generated_output_state(self, task_id: str, ordinal: int) -> tuple[bool, bool]:
-        """查询已登记的输出以及场次交付所需的媒体属性。"""
+    async def generated_output_state(self, task_id: str, ordinal: int) -> tuple[bool, str | None]:
+        """未登记时返回实际任务目标，用于选择归档前校验。"""
         if await self._db.get(TaskOutput, (task_id, ordinal)) is not None:
-            return True, False
+            return True, None
         task = await self._db.get(Task, task_id)
-        return False, task is not None and task.target_type == "directing_unit"
+        return False, task.target_type if task else None
 
     async def register_generated_output(self, task_id: str, ordinal: int, file_id: str) -> None:
         """原执行资格失效时回滚登记，不能误删接管者正在复用的存储对象。"""
@@ -234,7 +235,7 @@ class SqlAlchemyFileMetadataRepository:
         """文件锁内保留仍可找回的候选，历史状态只说明执行已结束。"""
         for relation in (TaskInput, TaskOutput):
             candidate = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
-                relation.file_id == file_id, Task.target_type.in_(("actor_portrait", "appearance_candidate", "library_appearance_candidate")),
+                relation.file_id == file_id, Task.target_type.in_(APPEARANCE_IMAGE_TARGETS),
             ).limit(1)
             if await self._db.scalar(candidate) is not None:
                 raise FileConflict("外貌候选任务仍需保留原件")

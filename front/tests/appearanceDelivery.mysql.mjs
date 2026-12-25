@@ -1,4 +1,5 @@
 // 样本 D、H。指定演员补图。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { storyRuntime } from './story-runtime.mjs'
@@ -72,7 +73,7 @@ try {
   const check = async (task, target, view, delivered = true) => {
     await page.getByText(delivered ? '已补入原演员档案' : '已归档，尚未补入原演员档案', { exact: true }).waitFor({timeout: 18000})
     const result = await read(task.id)
-    console.log({task: task.id, target, output: result.outputs})
+    recordEvidence({task: task.id, target, output: result.outputs})
     assert.equal(result.status, 'succeeded')
     const basis = result.metadata.appearance_candidate
     assert.equal(basis.portrait_actor_id, target)
@@ -177,5 +178,5 @@ try {
   assert.equal((await send(controls)).media_calls.length, 5)
   assert.deepEqual((await send(controls)).calls, [])
   assert.deepEqual(await reread(), [after, photos, casting])
-  console.log({project: project.id, trial, count: 5})
+  recordEvidence({project: project.id, trial, count: 5})
 } finally { await cleanup() }

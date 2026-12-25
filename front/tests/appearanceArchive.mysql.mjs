@@ -165,6 +165,53 @@ try {
   }
   assert.deepEqual((await readdir(generated)).sort(), [child, side, replacement].sort())
   assert.equal((await send(studio + '/entities/actor?project_id=' + project.id)).items.length, 0)
+  // HTTP 200 的坏图不能登记。已上传但未登记的留存损坏也不能屏蔽远端原件。
+  for (const [scenario, fault] of [
+    ['截断下载', { media_download_reply: 'truncated' }],
+    ['损坏留存', { media_upload_loss: true }],
+  ]) {
+    const before = (await send(controls)).media_calls.length
+    await send(controls, fault)
+    const [source] = await submit(scenario)
+    await failed(source)
+    if (fault.media_upload_loss) await writeFile(join(generated, source, '0'), 'broken', { flag: 'r+' })
+    const recovered = await done(await recover(source), source)
+    const calls = (await send(controls)).media_calls.slice(before)
+    assert.deepEqual(calls.filter(c => c.submit).map(c => c.submit), [calls[0].submit])
+    assert.deepEqual(calls.filter(c => c.poll).map(c => c.poll), [calls[0].submit, calls[0].submit])
+    assert.deepEqual(calls.filter(c => c.download).map(c => c.digest), [recovered, recovered])
+  }
+  // 错号失败不算原任务已失败。匹配的明确失败才允许手动单张重试。
+  for (const reply of ['mismatched', 'failed']) {
+    await send(controls, { media_poll_reply: reply })
+    const before = (await send(controls)).media_calls.length
+    const [source] = await submit('远端回执 ' + reply)
+    for (let i = 0; i < 120 && (await read(source)).status !== 'failed'; i++) await page.waitForTimeout(100)
+    const result = await read(source)
+    assert.equal(result.status, 'failed')
+    const retry = row(source).getByRole('button', { name: '仅重试这一张' })
+    if (reply === 'mismatched') {
+      assert.notEqual(result.error_code, 'provider_failed')
+      assert.equal((await page.request.post(archive(source).replace('/archive', '/retry'))).status(), 409)
+      assert.equal(await retry.count(), 0)
+      continue
+    }
+    assert.equal(result.error_code, 'provider_failed')
+    const receipt = page.waitForResponse(r => r.url().endsWith('/' + source + '/retry'))
+    await retry.click({ timeout: 5000 })
+    const retried = (await (await receipt).json()).data.task_id
+    await done(retried)
+    assert.equal((await read(retried)).retry_of_task_id, source)
+    const calls = (await send(controls)).media_calls.slice(before)
+    assert.equal(calls.filter(c => c.submit).length, 2)
+    assert.equal(calls.filter(c => c.download).length, 1)
+  }
+  const final = await send(controls)
+  const totals = Object.fromEntries(['submit', 'poll', 'download'].map(kind =>
+    [kind, final.media_calls.filter(call => call[kind]).length]))
+  record({ totals, texts: final.calls.length })
+  assert.deepEqual(totals, { submit: 9, poll: 14, download: 12 })
+  assert.deepEqual(final.calls, [])
   const file = studio + '/files/' + (await read(child)).outputs[0].file_id
   await send(controls, { subject: ['another', 'artist'] })
   assert.equal((await page.request.get(file + '/download')).status(), 404)

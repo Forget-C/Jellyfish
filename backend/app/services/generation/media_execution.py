@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import storage
 from app.core.contracts.file_service import GeneratedOutputSource, InvalidGeneratedOutput
-from app.core.contracts.generation import FrozenGenerationConfig, GenerationTargetKind, ResolvedGenerationSnapshot
+from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS, FrozenGenerationConfig, GenerationTargetKind, ResolvedGenerationSnapshot
 from app.core.contracts.media import ImageMediaInput, VideoMediaInput
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.provider import ProviderConfig, ProviderKey
@@ -38,7 +38,7 @@ from app.services.generation.task_snapshot import restore_snapshot
 from app.services.generation.publishers import AssetImagePublisher
 from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
 from app.services.studio.file_access import file_condition
-from app.services.studio.files import build_file_service
+from app.services.studio.files import build_file_service, read_appearance_output
 from app.services.studio.file_scope import project_private_file_ids, requires_private_file_filter
 
 
@@ -105,7 +105,7 @@ async def load_media_inputs(db: AsyncSession, task: Task, *, archiving: bool = F
         raise ProviderDataError("input_file_missing")
     if any(file.deleted_at is not None or file.delete_requested_at is not None for file in files):
         raise ProviderDataError("input_file_deleted")
-    if task.target_type in {"actor_portrait", "appearance_candidate", "library_appearance_candidate"}:
+    if task.target_type in APPEARANCE_IMAGE_TARGETS:
         from app.services.studio.asset_access import require_candidate_reference
         for file_id in sorted(file_ids):
             try:
@@ -213,7 +213,7 @@ async def build_media_input(
             target_ratio=operation.target_ratio, resolution_profile=operation.resolution_profile,
             size=operation.size, seed=operation.seed, watermark=operation.watermark,
             purpose="asset_image" if snapshot.canonical_target.kind in (
-                GenerationTargetKind.asset_image_slot, GenerationTargetKind.actor_portrait, GenerationTargetKind.appearance_candidate, GenerationTargetKind.library_appearance_candidate,
+                GenerationTargetKind.asset_image_slot, *APPEARANCE_IMAGE_TARGETS,
             ) else "video_reference",
             images=[ProviderImageReference(image_url=urls[ref.file_id]) for ref in sorted(media.references, key=lambda ref: ref.ordinal)] if media else [],
         )
@@ -259,18 +259,13 @@ async def build_media_input(
 
 async def retained_appearance(storage_backend: StorageBackend, task_id: str) -> MediaResult | None:
     """上传已完成但登记前中断时，核实同租户、原任务第一个输出的留存字节。"""
-    from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
-
     key = f"generated/{task_id}/0"
     try:
         info = await storage_backend.get_file_info(key=key)
-        data = await storage_backend.download_file(key=key, max_bytes=MAX_IMAGE_BYTES + 1)
-    except StoredFileMissing:
+        data = await read_appearance_output(storage_backend, key, info.size, info.sha256)
+    except (StoredFileMissing, InvalidGeneratedOutput):
+        # 仅跳过已确认缺失或损坏的留存，权限和存储故障仍向上传递。
         return None
-    if not data or len(data) > MAX_IMAGE_BYTES or info.size != len(data) or (
-            info.sha256 and hashlib.sha256(data).hexdigest() != info.sha256):
-        raise ProviderDataError("留存图片不完整")
-    await anyio.to_thread.run_sync(image_format, data)
     return MediaResult(b64_json=base64.b64encode(data).decode("ascii"))
 
 

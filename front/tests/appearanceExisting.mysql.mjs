@@ -1,4 +1,5 @@
 // 样本 G：从文件选择一张已归档图片，核对原位置、正式使用与跨范围保护。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { storyRuntime } from './story-runtime.mjs'
@@ -70,6 +71,21 @@ try {
     assert.deepEqual((await send(path)).asset_locations, initial.asset_locations)
     await pick()
     await page.getByRole('textbox', { name: '演员姓名' }).fill('江涛')
+    for (const exit of [
+      () => page.keyboard.press('Escape'),
+      () => page.getByRole('dialog').getByRole('button', { name: '返回' }).click(),
+      () => page.locator('.resource-editor-outside').last().click({ position: { x: 10, y: 100 } }),
+    ]) {
+      await exit()
+      await button('继续编辑').click({ timeout: 3500 })
+      assert.equal(await page.getByRole('textbox', { name: '演员姓名' }).inputValue(), '江涛')
+    }
+    await page.keyboard.press('Escape')
+    await button('放弃修改').click()
+    assert.deepEqual((await send(path)).asset_locations, initial.asset_locations)
+    await choose(/^从已有文件选择/)
+    await pick()
+    await page.getByRole('textbox', { name: '演员姓名' }).fill('江涛')
     if (id) {
       await page.getByRole('combobox', { name: '档案照视角' }).click()
       await page.locator('.ant-select-item-option').getByText('侧面', { exact: true }).click()
@@ -98,7 +114,7 @@ try {
     assert.deepEqual(current.asset_locations.map(item => item.asset_id).sort(), [source.id, actor.id].sort())
     assert.deepEqual(await (await page.request.get(path + '/download')).body(), picture.buffer)
     assert.equal((await page.request.delete(path)).status(), 409)
-    console.log({ id, source: source.id, actor: actor.id, file: file.id, member: member.id, uses: current.usage_count })
+    recordEvidence({ id, source: source.id, actor: actor.id, file: file.id, member: member.id, uses: current.usage_count })
   }
   const { calls, media_calls } = await send(controls)
   assert.deepEqual([calls, media_calls], [[], []])

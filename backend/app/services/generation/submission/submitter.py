@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.contracts.generation import GenerationCommand, GenerationDelivery, ResolvedGenerationSnapshot
+from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS, GenerationCommand, GenerationDelivery, ResolvedGenerationSnapshot
 from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
 from app.core.contracts.task import OperationSource, TaskExecutionMode, TaskStatus
 from app.core.contracts.generation import GenerationTargetKind
@@ -85,7 +85,7 @@ class GenerationSubmitter:
                     frozen, snapshot.operation_input, snapshot.media, snapshot.execution_prompt,
                     canvas_submission=snapshot.canonical_target.kind == GenerationTargetKind.canvas_node,
                     image_purpose="asset_image" if snapshot.canonical_target.kind in (
-                        GenerationTargetKind.asset_image_slot, GenerationTargetKind.actor_portrait, GenerationTargetKind.appearance_candidate, GenerationTargetKind.library_appearance_candidate,
+                        GenerationTargetKind.asset_image_slot, *APPEARANCE_IMAGE_TARGETS,
                     ) else "video_reference",
                 )
             except ValueError as exc:

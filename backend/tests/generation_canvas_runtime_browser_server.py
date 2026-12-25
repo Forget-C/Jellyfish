@@ -1359,7 +1359,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'media_cancel_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key'):
+        for key in ('media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -1585,6 +1585,8 @@ async def lifespan(_app):
                             control['media_calls'][-1]['reply'] = reply
                             if reply == 'lost':
                                 raise httpx.ReadError('controlled download interruption', request=request)
+                            if reply == 'truncated':
+                                return httpx.Response(200, content=image.getvalue()[:36], headers={'content-type': 'image/png'})
                             return httpx.Response(410)
                         return httpx.Response(200, content=image.getvalue(), headers={'content-type': 'image/png'})
                     if cutover == 'vidu':
@@ -1605,7 +1607,12 @@ async def lifespan(_app):
                             await asyncio.sleep(.02)
                         call['returned'] = True
                     job = {'id': remote, 'status': 'processing'}
-                    if not control['media_hold']:
+                    if reply := control.pop('media_poll_reply', None):
+                        call['reply'] = reply
+                        job.update(status='failed', message='controlled generation failure')
+                        if reply == 'mismatched':
+                            job['id'] = 'different-remote'
+                    elif not control['media_hold']:
                         job.update(status='succeeded', outputs=[{'type': 'image', 'url': f'https://fixture.test/{remote}.png'}])
                     return httpx.Response(200, json={'data': [job]})
                 assert request.method == 'POST' and request.url.host == 'fixture.test'

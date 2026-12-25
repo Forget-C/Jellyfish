@@ -1,4 +1,5 @@
 // 样本 C：从选角使用已存和未保存的角色要求，生成独立项目候选。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -125,7 +126,7 @@ try {
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.deepEqual(media_calls.map(call => call.body.prompt), [defaultPrompt(saved.text), defaultPrompt(draft.text)])
-  console.log({ project: project.id, role: role.id, saved, draft, media: media_calls.map(call => call.body), calls })
+  recordEvidence({ project: project.id, role: role.id, saved, draft, media: media_calls.map(call => call.body), calls })
 } finally {
   await cleanup()
 }

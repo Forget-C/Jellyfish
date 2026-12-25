@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.task import Task
 
 from app.core.contracts.generation import (
+    APPEARANCE_IMAGE_TARGETS,
     FrozenGenerationConfig,
     GenerationCommand,
     GenerationModality,
@@ -66,8 +67,7 @@ class GenerationEntityGate:
             asset = await db.get(entity_spec(command.target.asset_type).model, command.target.entity_id)
             for reference in _iter_media(command.request.media):
                 await require_asset_image(db, asset.project_id, reference.file_id)
-        elif command.target.kind in (GenerationTargetKind.actor_portrait, GenerationTargetKind.appearance_candidate,
-                                     GenerationTargetKind.library_appearance_candidate) and command.request.media:
+        elif command.target.kind in APPEARANCE_IMAGE_TARGETS and command.request.media:
             from app.services.studio.asset_access import require_candidate_reference
             from app.services.studio.image_upload import require_readable_image
             project_id = command.target.entity_id if command.target.kind == GenerationTargetKind.appearance_candidate else None

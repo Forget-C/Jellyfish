@@ -1,4 +1,5 @@
 // 样本 D。四个入口主动辅助后手选图，逐次比对确认内容、公开结果与本地提供方 HTTP 请求。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -105,7 +106,7 @@ try {
       model: 'gpt-image-1', prompt, n: 1, images: [{ image_url: 'data:image/png;base64,' + buffer.toString('base64') }],
     } })
     await checkReceived()
-    console.log({ scope, textId, id, file, sha256: createHash('sha256').update(buffer).digest('hex'), prompt, output })
+    recordEvidence({ scope, textId, id, file, sha256: createHash('sha256').update(buffer).digest('hex'), prompt, output })
   }
   await open('项目')
   await field('外貌要求').fill('方脸')
@@ -120,7 +121,7 @@ try {
   assert.equal(failure.metadata.appearance_candidate.execution_prompt, prompt)
   media.push({ path: '/v1/images/generations', body: { model: 'gpt-image-1', prompt, n: 1, response_format: 'url' } })
   await checkReceived()
-  console.log({ project: project.id, actor: actor.id, role: role.id, rejected, texts, images: media.length })
+  recordEvidence({ project: project.id, actor: actor.id, role: role.id, rejected, texts, images: media.length })
 } finally {
   await cleanup()
 }

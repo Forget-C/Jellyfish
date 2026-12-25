@@ -1,4 +1,5 @@
 // 样本 D。入口风格和临时建议仅用于本次明确的生成。
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -50,7 +51,7 @@ try {
     assert.deepEqual(media_calls, prompts.map(prompt => ({
       path: '/v1/images/generations', body: { model: 'gpt-image-1', prompt, n: 1, response_format: 'url' },
     })))
-    console.log({ task_id, file, prompt })
+    recordEvidence({ task_id, file, prompt })
     return url
   }
   const template = await send(studio + '/prompts', { category: 'actor_image', name: '保留演员模板', content: '原演员档案照模板' })
@@ -110,7 +111,7 @@ try {
   const { calls, media_calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.deepEqual(media_calls.map(c => c.body.prompt), prompts)
-  console.log({ project: project.id, role: role.id, actor: actor.id, template: template.id, calls })
+  recordEvidence({ project: project.id, role: role.id, actor: actor.id, template: template.id, calls })
 } finally {
   await cleanup()
 }

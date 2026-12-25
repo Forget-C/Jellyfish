@@ -1,4 +1,5 @@
 // 样本 E/G：同次创建跨批选图，按实际提交核实建档成员和重放。
+import { recordEvidence } from './appearance-evidence.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -20,6 +21,19 @@ try {
   await page.getByRole('button', { name: /^智能创建/ }).click()
   const { submit, status, choose } = appearanceSelection({ page, api, studio, send, button })
   const [front, spare] = await submit('卷发', ['正面', '背面'])
+  await status(front.task).getByRole('button', { name: '选用这张图片' }).click()
+  await page.getByRole('dialog', { name: '智能创建' }).getByRole('button', { name: '返回' }).click()
+  await button('继续编辑').click({ timeout: 3500 })
+  await button('生成与选择').click()
+  await status(spare.task).getByRole('button', { name: '选用这张图片' }).click()
+  await status(spare.task).getByRole('button', { name: '取消选择' }).click()
+  await page.reload()
+  await button('新建').first().click()
+  await page.getByRole('button', { name: /^智能创建/ }).click()
+  await button('恢复本机草稿').click({ timeout: 4000 })
+  await button('生成与选择').click()
+  await status(front.task).getByRole('button', { name: '取消选择' }).click()
+  await page.getByText('已暂存到本浏览器，清除数据或换设备后无法恢复。').waitFor({ state: 'hidden', timeout: 3000 })
   await button('继续调整').click()
   const [side, alternate] = await submit('短发', ['侧面', '正面'])
   await button('继续调整').click()
@@ -108,7 +122,7 @@ try {
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.deepEqual(media_calls.map(row => row.body.n), [1, 1, 1, 1, 1])
-  console.log({ project: project.id, actor: actor.id, members: members.map(item => item.id), media: media_calls.length, calls })
+  recordEvidence({ project: project.id, actor: actor.id, members: members.map(item => item.id), media: media_calls.length, calls })
 } finally {
   await cleanup()
 }

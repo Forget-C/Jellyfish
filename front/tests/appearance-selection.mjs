@@ -1,3 +1,4 @@
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 
 /** 在智能创建抽屉提交一批，按任务核对归档原件，并从指定批次选择。 */
@@ -23,7 +24,7 @@ export function appearanceSelection({ page, api, studio, send, button }) {
       const file = outputs[0].file_id
       const original = await page.request.get(studio + '/files/' + file + '/download')
       assert.equal(original.status(), 200)
-      console.log({ task, file, width: (await original.body()).readUInt32BE(16) })
+      recordEvidence({ task, file, width: (await original.body()).readUInt32BE(16) })
       photos.push({ task, file })
     }
     return photos

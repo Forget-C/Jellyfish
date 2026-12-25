@@ -122,3 +122,21 @@ async def test_poll_http_failure_and_success_without_output_are_distinct():
             await provider.poll(RemoteTaskReference("video_generation", "remote"))
         with pytest.raises(ProviderDataError):
             await provider.poll(RemoteTaskReference("video_generation", "remote"))
+
+
+@pytest.mark.asyncio
+async def test_kling_image_failure_requires_matching_remote_id():
+    """错误任务的失败不能触发重试，原任务明确失败时应返回可识别的终态。"""
+    ids = iter(("other", "original"))
+
+    def handle(request):
+        assert request.method == "GET"
+        return httpx.Response(200, json={"data": [{"id": next(ids), "status": "failed"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        provider = bind_media_provider(ProviderConfig(provider="kling", api_key="test"), client=client)
+        reference = RemoteTaskReference("image_generation", "original")
+        with pytest.raises(ProviderDataError):
+            await provider.poll(reference)
+        observed = await provider.poll(reference)
+        assert observed.status == "failed" and observed.failure_message and not observed.outputs

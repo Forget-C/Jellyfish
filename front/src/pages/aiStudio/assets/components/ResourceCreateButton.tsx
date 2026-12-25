@@ -4,6 +4,7 @@ import { Alert, Button, ConfigProvider, Image, Input, Popover, Select, Tag, Uplo
 import { PictureOutlined, FileAddOutlined, ImportOutlined, InboxOutlined, UploadOutlined } from '@ant-design/icons'
 import { StudioEntitiesService, StudioFilesService, type ImageSourceRequest } from '../../../../services/generated'
 import { ResourceSelectionDrawer, type CastingTarget } from './ResourceSelectionDrawer'
+import { DrawerDiscardDialog } from '../../../../components/layout/DrawerDiscardDialog'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
 import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
 import { useWorkspaceDraft, useWorkspaceDraftStatus } from '../../directing/WorkspaceDrafts'
@@ -49,11 +50,18 @@ function ExistingActorPhotoDrawer({ projectId, onClose, onCreated }: {
 }) {
   const t = useUiText()
   const id = useId()
+  const [discardOpen, setDiscardOpen] = useState(false)
   const [fileId, setFileId] = useState('')
   const adoption = useActorPhotoConfirmation({ projectId, photos: fileId ? [{ fileId, viewAngle: 'UNKNOWN' }] : [], onCreated, onClose })
+  const leave = () => {
+    if (adoption.busy || discardOpen) return
+    if (adoption.dirty) setDiscardOpen(true)
+    else onClose()
+  }
   return <ResourceEditorFrame id={id} className="resource-upload-drawer" open drawer drawerWidth={720}
-    title={t('从已有文件选择')} backLabel={t('返回')} onClose={() => { if (!adoption.busy) onClose() }}
+    title={t('从已有文件选择')} backLabel={t('返回')} onClose={leave}
     actions={fileId ? adoption.action : null}>
+    <DrawerDiscardDialog open={discardOpen} drawerId={id} onContinue={() => setDiscardOpen(false)} onDiscard={onClose} />
     <div className="resource-editor-fields resource-upload-form">
       <strong>{projectId ? t('项目专属') : t('资产库')} · {t('档案照')}</strong>
       {fileId ? <>
