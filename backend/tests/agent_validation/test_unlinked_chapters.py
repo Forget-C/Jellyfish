@@ -3,15 +3,24 @@ import json
 import os
 from uuid import uuid4
 
+from tests.chapter_save import save_chapter_sync
 from tests.isolated_mysql import TARGET_ENV
 from tests.simplification_baseline import workload
 from .controlled import CHAPTER
 from .test_admission import execute
-from .test_identity_clues import lookup
+from .test_identity_clues import PEOPLE, lookup
 from .test_mysql_budget import measured
 
 
 def test_unlinked_chapters():
+    _check_saved_sources(chapter_only=False)
+
+
+def test_chapter_only_alias_remains_readable():
+    _check_saved_sources(chapter_only=True)
+
+
+def _check_saved_sources(chapter_only):
     replies = []
     with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, mysql=bool(os.getenv(TARGET_ENV)),
                   provider_handler=measured) as (client, _, receipts, launch):
@@ -52,6 +61,25 @@ def test_unlinked_chapters():
         other = base + '/other'
         client.post(base, json=dict(id='other', project_id='project', index=2, title='同题', raw_text='')).raise_for_status()
         second = prepare(other, '望向', '阿旧')
+        if chapter_only:
+            def post(url, **data):
+                return client.post(url, json=data).raise_for_status().json()['data']
+
+            def preview(**changes):
+                return post(other + '/identity-preview', role_changes=dict(edits={}, **changes))
+
+            person = post(PEOPLE, request_id=str(uuid4()), expected_revision=0,
+                          attributes=dict(kind='person', display_name='旧先生'))
+            before = read(PEOPLE)
+            key = next(row['key'] for row in preview(selections=[])['evidence'] if row['name'] == '阿旧')
+            changes = dict(project_matches={key: person['id']})
+            confirmation = preview(**changes)['confirmation']
+            save_chapter_sync(client, other, json=dict(role_changes=dict(edits={}, confirmation=confirmation,
+                                                                        **changes))).raise_for_status()
+            alias = next(row for row in read(other + '/project-differences') if row['value'] == '阿旧')
+            post(other + '/suggestion-decisions?project_id=project', token=alias['token'],
+                 action='仅保留本章', reason='此称呼仅用于本章')
+            second = read(other + '/history')
         query = dict(name='林渡', project=True, chapter_indices=[1, 2])
         replies.extend([lookup(query, dict(query, chapter_indices=[2], event=1),
                                dict(query, chapter_indices=[3]), dict(query, name='大门'),
@@ -70,6 +98,9 @@ def test_unlinked_chapters():
         assert [(row['chapter_index'], row['event'], row['action']) for row in found['project']['items']] == [
             (1, 1, '看向'), (2, 1, '望向')]
         assert source['project']['source']['sources'] == [dict(start=0, excerpt='林渡望向阿旧。')]
+        if chapter_only:
+            assert read(PEOPLE) == before
+            assert source['project']['source']['participants'][1]['name'] == '阿旧'
         assert empty['project']['status'] == '资料未建立'
         assert missing['project']['status'] == '范围内无匹配'
         assert more['project']['status'] == '仍有剩余'

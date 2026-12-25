@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-decisions-', port: 35819, apiPort: 38819,
+  prefix: 'chapter-decisions-', port: 35820, apiPort: 38820,
 })
 try {
   const page = await device()
@@ -66,7 +66,13 @@ try {
   assert.equal((await fromChapter())[0].decision, '暂缓')
   await page.goto(origin + story + '?tab=chapters')
   await button(/早班 · 编辑章节/).click()
+  await page.getByLabel('章节名称', { exact: true }).fill('修订早班')
   await button('故事理解').click()
+  await button('仅确认本章').click()
+  await page.getByText('章节已保存').waitFor()
+  assert.equal((await send(rows[0].path)).title, '修订早班')
+  assert.deepEqual(await send(people), initial)
+  assert.deepEqual((await send(inbox)).map(row => row.decision), ['暂缓', ''])
   await button('查看差异 · 1').click()
   await review.getByText(/核对晚班/).first().waitFor()
   await decide('拒绝本次', '本章不用此称呼')
@@ -98,5 +104,34 @@ try {
   await send(rows[0].path, { source_identities }, 'PATCH')
   assert.equal((await fromChapter()).find(row => row.value === '老林').decision, '')
   assert.deepEqual(await send(people), initial)
+  await page.goto(origin + story + '?tab=chapters')
+  await button(/晚班 · 编辑章节/).click()
+  await button('故事理解').click()
+  await button('查看差异 · 1').click()
+  const [prior] = await send(rows[1].path + '/project-differences')
+  await decide('仅保留本章', '保留晚班原句')
+  await page.goto(origin + story + '?tab=story')
+  await button('章节建议').click()
+  await review.getByText('待处理 · 1').waitFor()
+  await review.getByText('已处理 · 2').click()
+  await review.getByText(/保留晚班原句/).waitFor()
+  const evening = rows[1].path
+  const retry = token => page.request.post(evening + '/suggestion-decisions?project_id=' + project_id,
+    { data: { token, action: '暂缓', reason: '重放' } })
+  assert.equal((await retry(prior.token)).status(), 409)
+  const kept = (await send(inbox)).find(row => row.chapter_index === 2)
+  assert.equal(kept.decision, '仅保留本章')
+  assert.equal((await retry(kept.token)).status(), 409)
+  const revised = (await send(evening)).source_identities
+  revised[0].name = '林工程师'
+  await send(evening, { source_identities: revised }, 'PATCH')
+  const [restated] = await send(evening + '/project-differences')
+  assert.equal(restated.value, '林工程师')
+  assert.equal(restated.decision, '仅保留本章')
+  assert.deepEqual(await send(people), initial)
+  revised[0].aliases = [{ start: 12, end: 14, excerpt: '老林', conditions: '晚班' }]
+  await send(evening, { source_identities: revised }, 'PATCH')
+  const independent = await send(evening + '/project-differences')
+  assert.deepEqual(independent.map(row => [row.value, row.decision]), [['林工程师', '仅保留本章'], ['老林', '']])
   assert.deepEqual(analysis, [])
 } finally { await cleanup() }
