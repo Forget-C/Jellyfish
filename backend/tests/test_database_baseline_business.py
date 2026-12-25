@@ -332,12 +332,18 @@ async def test_saved_asset_reference_delete_race(baseline_client, image_storage)
             data={'project_id': project, 'usage_kind': 'generation_upload'}), 201)
         mysql = sessions.kw['bind'].dialect.name == 'mysql'
         file_id = image['id']
-        url = STUDIO + '/files/' + (file_id.upper() if mysql and order == 'save' else file_id)
+        url = STUDIO + '/files/' + file_id
         release = url + '/upload-retention'
         async def save():
             return await client.patch(path, json={'references': [{'role': 'design', 'file_id': file_id.upper() if mysql else file_id}]})
         if order == 'save':
             assert (await save()).status_code == 200
+            # MySQL 引用可匹配大小写变体，文件回执与删除仍要求上传返回的原编号。
+            if mysql and file_id.upper() != file_id:
+                alias = STUDIO + '/files/' + file_id.upper()
+                refused = await client.delete(alias + '/upload-retention', params={'project_id': project})
+                assert refused.status_code == 404
+                assert (await client.delete(alias)).status_code == 409
             denial = await client.delete(release, params={'project_id': project})
             assert denial.status_code == 409 and owner in denial.json()['message'] and '参考保护' in denial.json()['message']
             assert (await client.delete(url)).status_code == 409
