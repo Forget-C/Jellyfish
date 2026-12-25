@@ -17,7 +17,7 @@ from app.services.chat.harness import build_chat_agent
 from app.services.directing.task_budget import BudgetExceeded, SourceQuestion
 from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.assistant_skills import skill_catalog
-from app.services.structured_script.declared import TableRule, has_repeated_table, table_feedback
+from app.services.structured_script.declared import ReuseRule, TableReview, TableRule, has_repeated_table, table_feedback
 
 
 class SearchArgs(BaseModel):
@@ -142,15 +142,22 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
 
     tools = [search_source] if inputs.classification_only else [load_source_method, search_source, *events.tools()]
     if has_repeated_table(inputs.raw_text, evidence.spans):
+        review = TableReview()
+
         @tool
-        def split_script_table(rule: TableRule) -> dict:
-            """仅核对陌生重复表格。start/end 为获准整行半开区间，title、note 为场头和附注前缀，columns 从原表头映射到字段。"""
+        def split_script_table(rule: TableRule | ReuseRule, repair: int | None = None) -> dict:
+            """仅核对陌生重复表格。start/end 为获准整行半开区间，title、note 为场头和附注前缀，columns 从原表头映射到字段。
+            后续回合可仅用 reuse 指向已核实样本起点并指定 start/end。局部重拆传完整新规则与 repair 原批起点，只限未归属整行。"""
             llm.tool()
-            return table_feedback(inputs.raw_text, rule, allowed=evidence.spans)
+            return table_feedback(inputs.raw_text, rule, allowed=evidence.spans, review=review, repair=repair)
 
         def invalid_rule(error):
             llm.tool()
-            return json.dumps(dict(issue='invalid_rule', locations=[e['loc'] for e in error.errors()]))
+            locations = [e['loc'] for e in error.errors()]
+            if any('TableRule' in loc for loc in locations):
+                locations = [tuple(key for key in loc if key != 'TableRule')
+                             for loc in locations if 'ReuseRule' not in loc]
+            return json.dumps(dict(issue='invalid_rule', locations=locations))
 
         split_script_table.handle_validation_error = invalid_rule
         tools.append(split_script_table)

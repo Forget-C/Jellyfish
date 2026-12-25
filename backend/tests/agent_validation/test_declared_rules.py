@@ -59,3 +59,58 @@ def test_only_offer_rules_for_repeated_unfamiliar_tables():
     for text in ['镜01｜近景｜4秒\n镜02｜远景｜3秒', '◆站台\n镜号|说话人|台词\n01|甲|走', '甲·乙\n丙·丁']:
         assert not has_repeated_table(text, [(0, len(text))])
     assert has_repeated_table(SOURCE, [(0, len(SOURCE))])
+
+
+def test_review_rechecks_later_scene_and_revised_text():
+    from app.services.structured_script.declared import TableReview
+    text = SOURCE + '\n◆门口\n番~原话~发声~长度\nB01~出发~甲~2秒'
+    review = TableReview()
+    first = review.split(text, dict(RULE, start=0, end=len(SOURCE)), allowed=[(0, len(SOURCE))])
+    later = dict(reuse=0, start=len(SOURCE)+1, end=len(text))
+    rows = review.split(text, later, allowed=[(later['start'], len(text))])
+    assert rows[-1].fields['speaker'].evidence.quote == '甲'
+    assert rows[-1].fields['dialogue'].evidence.quote == '出发'
+    assert rows[-1].fields['duration'].span == (len(text)-2, len(text))
+    changed = text.replace('发声~长度', '字幕~长度')
+    revised = review.split(changed, later, allowed=[(0, len(text))])
+    assert all(row.issue and not row.fields for row in revised)
+    assert first[2].fields['speaker'].evidence.quote == '甲'
+    import pytest
+    with pytest.raises(ValueError, match='no_verified_rule'):
+        TableReview().split(text, later, allowed=[(0, len(text))])
+
+
+def test_only_repair_failed_region_and_keep_unassigned_lines():
+    import pytest
+    from app.services.structured_script.declared import TableReview
+    middle = '◆站外\n番;发声;原话;长度\nB01;乙;等;3秒\n  +特写\n  +慢推\n他站住。\nB02;甲;走\n？'
+    text = SOURCE + '\n' + middle + '\n' + SOURCE.replace('站台', '山里')
+    review = TableReview()
+    allowed = [(0, len(text))]
+    rows = review.split(text, dict(RULE, start=0, end=len(text)), allowed=allowed)
+    assert sum(bool(r.issue) for r in rows) == 8
+    start = len(SOURCE)+1
+    stop = start + len(middle)
+    rule = dict(RULE, start=start, end=stop, separator=';')
+    with pytest.raises(ValueError, match='outside_exception'):
+        review.repair(text, 0, dict(rule, start=0), allowed=allowed)
+    with pytest.raises(ValueError, match='outside_scope'):
+        review.repair(text, 0, rule, allowed=[(0, start)])
+    fixed = review.repair(text, 0, rule, allowed=allowed)
+    assert fixed[:6] == rows[:6]
+    assert [r.fields for r in fixed[-6:]] == [r.fields for r in rows[-6:]]
+    assert [r.scene_order for r in fixed if r.kind == 'scene'] == [1, 2, 3]
+    assert [r.line.evidence.quote for r in fixed if r.issue] == ['他站住。', 'B02;甲;走', '？']
+    assert [r.line.evidence.quote for r in fixed] == text.splitlines()
+    assert len({r.line.span for r in fixed}) == 20
+    assert [sum(len(r.fields) for r in batch) for batch in (rows, fixed)] == [22, 29]
+    assert fixed[8].fields['dialogue'].span == (text.index('等'), text.index('等')+1)
+    with pytest.raises(ValueError, match='outside_exception'):
+        review.repair(text, 0, rule, allowed=allowed)
+
+
+def test_changed_header_does_not_carry_old_column_meanings_forward():
+    rows = split(SOURCE + '\n番~字幕~发声~长度\nB01~终~甲~4秒\n番~原话~发声~长度\nB02~走~甲~4秒')
+    assert rows[-4].issue == 'changed_header'
+    assert rows[-3].issue and not rows[-3].fields
+    assert rows[-1].fields['dialogue'].evidence.quote == '走'

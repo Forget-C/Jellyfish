@@ -1,5 +1,6 @@
 """只读拆分局部表格。规则只命名列和字面标记，取值及范围来自本稿。"""
 import re
+from dataclasses import replace
 from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -102,6 +103,10 @@ def declared_rows(source, rule, *, allowed):
             fields, issue = _shot(item, columns, cells)
             if not issue:
                 kind = 'shot'
+            elif len(set(cells).intersection(rule.columns)) >= 2:
+                # 表头局部改列后，后续行即使列数吻合也不能套用旧的列义。
+                columns = None
+                issue = 'changed_header'
         else:
             issue = 'unrecognized'
         attached = kind in ('shot', 'requirement')
@@ -133,14 +138,18 @@ def has_repeated_table(source, allowed):
     return False
 
 
-def table_feedback(source, rule, *, allowed):
+def table_feedback(source, rule, *, allowed, review, repair=None):
     """工具反馈限制为本次核对的原文位置和值，不能提交正式判断。"""
     try:
         # 上游用空格屏蔽选区外字符，包括换行。按授权片段隔开，保留全章坐标。
         visible = ['\n'] * len(source)
         for start, end in authorized_ranges(source, allowed):
             visible[start:end] = source[start:end]
-        rows = declared_rows(''.join(visible), rule, allowed=allowed)
+        text = ''.join(visible)
+        if repair is None:
+            rows = review.split(text, rule, allowed=allowed)
+        else:
+            rows = review.repair(text, repair, rule, allowed=allowed)
     except ValidationError as exc:
         return dict(issue='invalid_rule', locations=[e['loc'] for e in exc.errors()])
     except ValueError as exc:
@@ -148,3 +157,59 @@ def table_feedback(source, rule, *, allowed):
     return dict(rows=[dict(span=row.line.span, kind=row.kind, issue=row.issue,
                            fields={key: dict(quote=value.evidence.quote, span=value.span)
                                    for key, value in row.fields.items()}) for row in rows])
+
+
+class ReuseRule(BaseModel):
+    """reuse 指向本次同章核过的样本起点。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    reuse: int
+    start: int
+    end: int
+
+
+class TableReview:
+    """一次单章核对独享，改稿后只沿用格式，重新核实所有位置和字段。"""
+
+    def __init__(self):
+        self._rules = {}
+        self._reviews = {}
+
+    def split(self, source, rule, *, allowed):
+        """原始样本至少有一个可取值的镜头，后续片段必须重新匹配标题和表头。"""
+        if isinstance(rule, ReuseRule) or isinstance(rule, dict) and 'reuse' in rule:
+            scope = ReuseRule.model_validate(rule)
+            template = self._rules.get(scope.reuse)
+            if template is None:
+                raise ValueError('no_verified_rule')
+            rule = template.model_copy(update=dict(start=scope.start, end=scope.end))
+        else:
+            rule = TableRule.model_validate(rule)
+        rows = declared_rows(source, rule, allowed=allowed)
+        if any(row.kind == 'shot' for row in rows):
+            self._rules[rule.start] = rule.model_copy(deep=True)
+        self._reviews[rule.start] = (source, rows)
+        return rows
+
+    def repair(self, source, original, rule, *, allowed):
+        """先限定在本稿未归属的连续整行内，再局部重拆。旧字段及其出处不重新提取。"""
+        rule = TableRule.model_validate(rule)
+        before, rows = self._reviews.get(original, (None, ()))
+        scope = authorized_ranges(source, allowed)
+        if before != source or not all(any(a <= row.line.span[0] and row.line.span[1] <= b
+                                           for a, b in scope) for row in rows):
+            raise ValueError('outside_scope')
+        affected = [i for i, row in enumerate(rows)
+                    if rule.start < row.line.span[1] and row.line.span[0] < rule.end]
+        if (not affected or any(not rows[i].issue for i in affected)
+                or rows[affected[0]].line.span[0] != rule.start or rows[affected[-1]].line.span[1] != rule.end):
+            raise ValueError('outside_exception')
+        patch = declared_rows(source, rule, allowed=allowed)
+        merged = rows[:affected[0]] + patch + rows[affected[-1]+1:]
+        orders = {}
+        for index, row in enumerate(merged):
+            if row.scene_id:
+                order = orders.setdefault(row.scene_id, len(orders)+1)
+                if row.scene_order != order:
+                    merged[index] = replace(row, scene_order=order)
+        self._reviews[original] = (source, merged)
+        return merged
