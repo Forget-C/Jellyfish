@@ -238,6 +238,14 @@ class ActorDisplayChoice(BaseModel):
     view_angle: ActorViewAngle
 
 
+class ActorLibraryReceipt(BaseModel):
+    """仅首次追加成功返回来源成员到新增目标成员的编号映射，重放时映射为空。"""
+
+    request_id: str
+    target_id: str
+    appended_ids: dict[str, int]
+
+
 class ActorLibraryUpdate(BaseModel):
     """逐项核对双方已保存的演员资料。最终非空值与明确清空的字段分开提交。"""
 

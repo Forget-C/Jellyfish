@@ -779,8 +779,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const review = useActorCopyReview(actorCopy ? resource : undefined, actorCopy ? images : [])
   const [updatingCopy, setUpdatingCopy] = useState<{ libraryId: string; reverse: boolean }>()
   const previousScroll = useRef<number[]>()
-  const editorPanels = () => document.getElementById(drawerId)?.querySelectorAll<HTMLElement>(
-    '.resource-editor-body, .ant-drawer-body, .actor-detail-layout > section, .actor-detail-tabs .ant-tabs-tabpane-active')
+  const editorPanels = useCallback(() => document.getElementById(drawerId)?.querySelectorAll<HTMLElement>(
+    '.resource-editor-body, .ant-drawer-body, .actor-detail-layout > section, .actor-detail-tabs .ant-tabs-tabpane-active'), [drawerId])
   const rememberScroll = () => {
     previousScroll.current = Array.from(editorPanels() ?? [], panel => panel.scrollTop)
   }
@@ -791,7 +791,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       previousScroll.current = undefined
     })
     return () => cancelAnimationFrame(frame)
-  }, [page, updatingCopy, drawerId])
+  }, [page, updatingCopy, editorPanels])
   const publishReceipts = useRef(new Map<string, string>())
   const enterLibrary = () => {
     if (!resource) return

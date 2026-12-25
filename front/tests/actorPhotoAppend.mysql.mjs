@@ -187,6 +187,22 @@ try {
   }, { times: 1 })
   await confirm()
   await page.getByText('更新已提交，请重新核对当前资料').waitFor({ timeout: 5000 })
+  // 首次回执尚在途中，另一个客户端移除追加成员并用同一文件、同一视角重新入档。
+  for (const row of await rows(imported)) await remove(imported, row)
+  await preview(imported, pull, [copy], [])
+  await page.route('**/update-library-copy', async route => {
+    const result = await route.fetch()
+    assert.ok(result.ok())
+    const [original] = await rows(imported)
+    await remove(imported, original)
+    const replacement = await send(images(imported), { file_id: original.file_id, view_angle: 'FRONT' })
+    assert.notEqual(original.id, replacement.id)
+    assert.ok(replacement.is_primary && replacement.is_view_default)
+    console.log('replacement', original.id, replacement.id)
+    await route.fulfill({ response: result })
+  }, { times: 1 })
+  await confirm()
+  await page.getByText('更新已提交，请重新核对当前资料').waitFor({ timeout: 5000 })
   assert.deepEqual(await send(tasks), before)
 } finally {
   await cleanup()

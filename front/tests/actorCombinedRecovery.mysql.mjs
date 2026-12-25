@@ -185,11 +185,14 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username,
   }
   sql('DROP TRIGGER observe_copy')
   sql('DROP TABLE copy_probe')
+  let appended
   for (let i = 0; i < 2; i++) {
     const result = await submit()
     assert.ok(result.ok(), await result.text())
     console.log(data.request_id, library.id, result.status())
-    assert.deepEqual((await result.json()).data, { request_id: data.request_id, target_id: library.id })
+    const receipt = (await result.json()).data
+    if (!i) appended = receipt.appended_ids
+    assert.deepEqual(receipt, { request_id: data.request_id, target_id: library.id, appended_ids: i ? {} : appended })
   }
   const [actor, photos, updated, members, ...usage] = await snapshot()
   assert.deepEqual([actor, photos, ...usage], [saved[0], saved[1], ...saved.slice(4)])
@@ -207,6 +210,7 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username,
     const bytes = await download(member)
     const src = [...remaining].find(item => originals.get(item.file_id).equals(bytes))
     assert.ok(src && !originals.has(member.file_id))
+    assert.equal(appended[src.id], member.id)
     remaining.delete(src)
     assert.equal(member.view_angle, src.view_angle)
     assert.equal(member.is_primary, src === other)

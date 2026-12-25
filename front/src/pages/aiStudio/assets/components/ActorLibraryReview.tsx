@@ -22,16 +22,16 @@ const display = (value: unknown) => Array.isArray(value) ? value.join('\n') : St
 
 const normalizeTags = (input: string) => [...new Set(input.split('\n').map(tag => tag.trim()).filter(Boolean))]
 
-/** 回执不含新成员编号，重放时不能将后来新增的同角度照片认作原操作的副本。 */
-async function verifyPhotos(targetId: string, photos: PhotoSelection, replay: boolean) {
+/** 重放回执不含新成员编号，重放时不能将后来新增的同角度照片认作原操作的副本。 */
+async function verifyPhotos(targetId: string, photos: PhotoSelection, appendedIds?: Record<string, number>) {
   const rows = profileSnapshot(await readResourceImages('actor', targetId))
   const added = rows.filter(row => !photos.retained.some(old => row.id === old.id))
   if (photos.selected.length) {
     if (added.length !== photos.selected.length || photos.retained.some(old =>
       !rows.some(row => row.id === old.id && row.file_id === old.file_id && row.view_angle === old.view_angle))) return false
-    if (photos.selected.some((source, index) => added[index].view_angle !== source.view_angle)) return false
+    if (photos.selected.some((source, index) => added[index].id !== appendedIds?.[source.id] ||
+      added[index].view_angle !== source.view_angle)) return false
     // 原位置优先，未指定的位置仅按本次追加顺序补缺。重放没有原追加编号，无法确认身份。
-    if (replay) return false
     if (!photos.display.some(item => item.position === 'primary')) {
       const expected = photos.retained.find(row => row.is_primary) ?? added[0]
       if (!rows.some(row => row.id === expected.id && row.is_primary)) return false
@@ -200,7 +200,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
     let accepted = false
     setBusy(true)
     try {
-      await StudioEntitiesService.updateActorLibraryCopy({ entityId: sourceId, requestBody })
+      const { data: receipt } = await StudioEntitiesService.updateActorLibraryCopy({ entityId: sourceId, requestBody })
       accepted = true
       setUnconfirmed(undefined)
       onUpdated()
@@ -210,11 +210,12 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
       setDone(true)
       const [{ data }, { data: other }, photosMatch] = await Promise.all([
         StudioEntitiesApi.get('actor', targetId), StudioEntitiesApi.get('actor', sourceId),
-        photoChanged ? verifyPhotos(targetId, photos, !!unconfirmed) : true,
+        photoChanged ? verifyPhotos(targetId, photos, receipt?.appended_ids) : true,
       ])
       if (reverse && data?.id === projectActorId) onProjectUpdated(data as Resource)
       const current = data as Resource
-      setFeedback(photosMatch && current?.id === targetId && other?.id === sourceId &&
+      setFeedback(receipt?.request_id === requestBody.request_id && receipt?.target_id === targetId &&
+        photosMatch && current?.id === targetId && other?.id === sourceId &&
         changes.every(({ key, value }) => JSON.stringify(current[key]) === JSON.stringify(value))
         ? success : t('更新已提交，请重新核对当前资料'))
     } catch (error) {

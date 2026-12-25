@@ -56,6 +56,7 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
   const [retry, setRetry] = useState(0), [pictureRetry, setPictureRetry] = useState(0), [pending, setPending] = useState(false)
   useEffect(() => {
     let current = true
+    if (created) return
     setLoading(true); setError('')
     const sources = kind === 'character' ? ['project'] as const : sameName ? ['project', 'library'] as const : [source]
     void Promise.all(sources.map(async currentSource => {
@@ -76,7 +77,7 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
       })
       .finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [actorImport, projectId, kind, objectName, sameName, source, query, page, retry])
+  }, [actorImport, created, projectId, kind, objectName, sameName, source, query, page, retry])
   useEffect(() => {
     if (!selected) return
     let current = true

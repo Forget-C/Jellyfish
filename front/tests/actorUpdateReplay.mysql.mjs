@@ -110,9 +110,9 @@ try {
   const retried = await response
   await page.getByText('更新已提交，请重新核对当前资料').waitFor({ timeout: 4000 })
   assert.deepEqual(retried.request().postDataJSON(), data)
-  assert.deepEqual(await retried.json(), receipt)
+  const replay = { ...receipt, data: { request_id: data.request_id, target_id: library.id, appended_ids: {} } }
+  assert.deepEqual(await retried.json(), replay)
   assert.deepEqual(await state(), committed)
-  assert.deepEqual(receipt.data, { request_id: data.request_id, target_id: library.id })
   assert.deepEqual(initial[3], [copy])
   assert.ok(copy.is_primary && copy.is_view_default)
   assert.equal(initial[2].supplementary_info, '')
@@ -120,6 +120,7 @@ try {
   assert.equal(committed[3].length, 2)
   assert.equal(committed[4].length, initial[4].length + 1)
   const added = committed[3].find(item => item.id !== copy.id)
+  assert.deepEqual(receipt.data, { request_id: data.request_id, target_id: library.id, appended_ids: { [other.id]: added.id } })
   assert.ok(added.is_primary && added.is_view_default)
   assert.ok(!originals.has(added.file_id))
   const usage = await send(file(added))
@@ -132,7 +133,7 @@ try {
     const result = await page.request.post(endpoint, { data: { ...data, ...changes } })
     console.log(status, await result.text())
     assert.equal(result.status(), status)
-    if (status === 200) assert.deepEqual(await result.json(), receipt)
+    if (status === 200) assert.deepEqual(await result.json(), replay)
     assert.deepEqual(await state(), expected)
     assert.deepEqual(expected.slice(0, 2), [initial[0], source])
   }

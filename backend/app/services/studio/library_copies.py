@@ -131,6 +131,7 @@ async def update_actor_library_copy(db: AsyncSession, entity_id: str, body: Acto
     _, replay = await claim_person_request(
         db, str(body.request_id), "actor-library-update", source.id, body.model_dump(mode="json", exclude_unset=True),
     )
+    appended_ids = {}
     if not replay:
         for actor, expected in ((source, body.expected_source), (target, body.expected_target)):
             if any(getattr(actor, key) != value for key, value in expected.model_dump(exclude_unset=True).items()):
@@ -144,7 +145,7 @@ async def update_actor_library_copy(db: AsyncSession, entity_id: str, body: Acto
             raise HTTPException(409, "请仅提交有变化的字段")
         async with AsyncExitStack() as cleanup:
             if body.append_images:
-                await _append_photos(db, source, target, body, cleanup)
+                appended_ids = await _append_photos(db, source, target, body, cleanup)
             elif body.display_choices:
                 await _update_display_choices(db, target, body.display_choices)
             await verify_actor_member(db)
@@ -154,7 +155,7 @@ async def update_actor_library_copy(db: AsyncSession, entity_id: str, body: Acto
                 setattr(target, key, value)
             await flush_resource(db)
             cleanup.pop_all()
-    return {"request_id": str(body.request_id), "target_id": target.id}
+    return {"request_id": str(body.request_id), "target_id": target.id, "appended_ids": appended_ids}
 
 
 async def _append_photos(db, source, target, body, cleanup):
@@ -185,6 +186,7 @@ async def _append_photos(db, source, target, body, cleanup):
         await db.flush()
     await maintain_primary_image(db, spec, target.id)
     await maintain_view_defaults(db, spec, target.id, angles={row.view_angle for row in selected})
+    return {str(source_id): member.id for source_id, member in appended.items()}
 
 
 async def _update_display_choices(db, target, choices, appended=None):
