@@ -4,8 +4,16 @@ from collections import Counter, defaultdict
 from app.services.story_facts.causes import Link, Occurrence
 from app.services.story_facts.periods import StoryTime
 
-from .analysis_scope import covered
-from .fact_references import Anchor, fact_source
+from .analysis_scope import covered, gaps
+from .fact_references import Anchor, excluded_source
+
+
+def cause_source(inputs, span):
+    """共同原因可横跨相邻正文，整段须在同一授权范围内，不能跨过未分类或排除的内容。"""
+    if not covered(span, inputs.authorized) or excluded_source(inputs.classifications, span):
+        return False
+    rows = [row for row in inputs.classifications if row['category'] == '剧情正文']
+    return not any(gaps(inputs.raw_text, rows, [(span['start'], span['end'])]))
 
 
 def locate_causes(inputs, causes):
@@ -16,7 +24,7 @@ def locate_causes(inputs, causes):
     for cause in causes:
         basis = Anchor(start=cause['start'], excerpt=cause['excerpt']).locate(inputs.raw_text)
         target = inputs.fact_target
-        if not fact_source(inputs, basis, ('剧情正文',)) or (
+        if not cause_source(inputs, basis) or (
                 target and target.span and not covered(basis, [(target.span.start, target.span.end)])):
             raise ValueError('因果依据须在目标正文内')
         sources = [dict(ref, **Anchor(start=ref['start'], excerpt=ref['excerpt']).locate(inputs.raw_text))

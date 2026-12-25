@@ -77,6 +77,10 @@ def relocate(data, before, after):
     def reference(row, owner=None):
         from app.services.chapters.reference_support import retain_support
         item = move(row)
+        # 删除重复提及后，唯一剩下的同名词可能已有独立指代，不能把失效注解移到它上面。
+        if (item.get('needs_review') and item['start'] != row['start']
+                and before.count(row['excerpt']) > 1):
+            item = dict(row, needs_review=True)
         if row.get('evidence'):
             item['evidence'] = [move(c) for c in row['evidence']]
             # 即使两段内部没变，依据从指代之前移到之后仍需核对。
@@ -202,7 +206,8 @@ def relocate(data, before, after):
             if not row.get(key):
                 continue
             item[key] = [local_fact(quote) for quote in row[key]]
-            if any(quote.get('needs_review') for quote in item[key]):
+            # 另一次叙述失效只暂停该处引文。时间参照仍约束主事件。
+            if key == 'time_links' and any(quote.get('needs_review') for quote in item[key]):
                 item['needs_review'] = True
         # 明确写出的人名从事件后移到事件前，或其揭示出处消失，原限制需要重新核对。
         if row.get('restriction'):
