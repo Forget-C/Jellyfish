@@ -49,7 +49,8 @@ if (review) {
 
 const third = process.argv.includes('--third')
 const handoff = third || process.argv.includes('--handoff')
-const suffix = third ? 401 : handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
+const projectOutline = process.argv.includes('--project-outline')
+const suffix = projectOutline ? 404 : third ? 401 : handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-single-', port: 35600 + suffix, apiPort: 38600 + suffix,
   env: { ...singleEnv,
@@ -229,6 +230,12 @@ try {
   assert.equal((await read(tasks)).items.length, 5)
   assert.deepEqual(writes, [...Array(5).fill('/api/v1/studio/chapters/drafts/analysis/tasks'), '/api/v1/studio/chapters'])
   assert.equal((await read(controls)).analysis_calls.length, retryOwner ? 7 : 6)
+  if (projectOutline) {
+    const { checkProjectOutline } = await import('./projectOutline.browser.mjs')
+    await checkProjectOutline({ device, origin, studio, read, chapter })
+    assert.equal((await read(tasks)).items.length, 5)
+    assert.equal((await read(controls)).analysis_calls.length, 6)
+  }
   if (handoff) {
     const path = studio + '/chapters/' + id
     const history = () => read(path + '/history')
