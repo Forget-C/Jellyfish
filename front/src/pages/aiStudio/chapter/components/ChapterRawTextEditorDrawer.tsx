@@ -1,3 +1,4 @@
+import { NewProjectIdentity } from './NewProjectIdentity'
 import { ChapterSuggestionDraft, type DraftChoice } from './ChapterSuggestionDraft'
 import { SavedSource } from './SavedSource'
 import { ChapterProjectDifferences } from './ChapterProjectDifferences'
@@ -2710,6 +2711,13 @@ function ChapterEditor({
               identities={comparedIdentities} automatic={currentReadingForReview?.identity_reading?.identities}
               choices={projectChoices} disabled={actionsLoading || !!pending || !!conflict}
               change={next => { if (canWrite()) setProjectChoices(next) }} />}
+            {understanding && ownership.editable && chapterId && <NewProjectIdentity chapterId={chapterId} projectId={projectId}
+              disabled={actionsLoading || !!pending || !!conflict} refresh={async () => {
+                const latest = await readLatest(chapterId)
+                if (!canWrite()) return
+                if (sameAnalysisSource(base, latest)) setBase(latest)
+                else setConflict(latest)
+              }} />}
             {understanding && chapterId && <ChapterProjectDifferences key={chapterId + base?.basis_version} chapterId={chapterId}
               confirmChapter={!pending && !saving && !saveDisabled ? () => void handleSave() : undefined} />}
             {!understanding && returnIssue && <Button onClick={() => {

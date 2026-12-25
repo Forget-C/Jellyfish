@@ -171,7 +171,7 @@ class ProjectStoryGraph(_ProjectReader):
         await self.project(lock=True)
         return await write_relation(self.db, self.project_id, change)
 
-    async def submit(self, change: StoryWrite, *, chapter_source=None) -> StoryIdentity:
+    async def submit(self, change: StoryWrite, *, chapter_source=None, chapter_creation=False) -> StoryIdentity:
         """Expand each independent value into a fact with a stable evidence reference."""
         # Lock the existing project even for its first write. Locking reads also
         # see decisions committed after a caller's earlier repeatable-read snapshot.
@@ -203,6 +203,11 @@ class ProjectStoryGraph(_ProjectReader):
         if change.expected_revision != (previous.revision if previous else 0):
             raise HTTPException(409, "设定已变化，请重新核对")
         receipt = build_receipt(self.project_id, identity_id, change, previous)
+        if chapter_creation:
+            if previous:
+                raise HTTPException(409, "新身份不能覆盖已有设定")
+            for fact in receipt.facts:
+                fact.origin = "chapter"
         if chapter_source is not None:
             # 每条章源只对应本次新增的一个原子事实，原确认不提供额外独立支持。
             new = [fact for fact in receipt.facts if fact.decision_id == decision_id]
