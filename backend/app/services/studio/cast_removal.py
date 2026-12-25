@@ -61,7 +61,7 @@ async def removal_scope(db, kind, obj):
             blockers.append("原件仍被在途任务使用，请等待任务结束")
         scope.extend([roles, blockers])
     review = sha256(json.dumps(scope, default=str, sort_keys=True).encode()).hexdigest()
-    return CastRemoval(roles=roles, looks=looks, image_count=count, name=obj.name,
+    return CastRemoval(references=obj.references or [], roles=roles, looks=looks, image_count=count, name=obj.name,
                        default_actor=actor.name if actor else None, review=review,
                        blockers=blockers)
 
