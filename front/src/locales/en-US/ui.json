@@ -1,4 +1,12 @@
 {
+  "从演员选角": "Cast from actors",
+  "选用项目演员或从资产库导入": "Choose a project actor or import from the library",
+  "选择演员": "Choose an actor",
+  "选择制作角色": "Choose a production role",
+  "核对选角": "Review casting",
+  "导入项目演员": "Import project actor",
+  "选用项目演员": "Use project actor",
+  "选角已保存": "Casting saved",
   "另建库演员": "Create a separate library actor",
   "确认另建库演员": "Confirm separate library actor",
   "另建后独立维护，不会修改原库演员。如需修正原档，请返回并查看导入来源。": "The new actor is independent. The original library actor will stay unchanged. To correct the original, go back and view the import source.",

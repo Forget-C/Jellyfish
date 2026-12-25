@@ -1,6 +1,6 @@
 import { ExistingImports, ActorCopyPhotos, ActorCopyReview, useActorCopyReview } from './ActorCopyReview'
 import { useUiText } from '../../../../uiText'
-import { useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { Alert, Empty, Image, Input, Pagination, Segmented, Skeleton, Tag, Button } from 'antd'
 import { CheckCircleFilled } from '@ant-design/icons'
 import { type AssetFacts } from './AssetFactsFields'
@@ -26,19 +26,21 @@ export type CastingTarget = { character: string; current: string }
 type Props = {
   projectName?: string
   casting?: CastingTarget
+  castStep?: 'actor' | 'role'
+  introduction?: ReactNode
   mode: 'import' | 'select' | 'same-name'; projectId: string; kind: ResourceKind; objectName?: string
   assetId?: string | null; disabled?: boolean; onClose: () => void
   onConfirm: (choice: ResourceChoice, name: string, requestId: string, actorFields?: ActorCopyFields, photos?: ReviewedProfileImage[], reimport?: boolean) => Promise<ResourceSelectionResult>
 }
 
 /** One drawer session owns querying and selection; callers own resource creation and scene binding. */
-export function ResourceSelectionDrawer({ mode, casting, projectId, projectName, kind, objectName, assetId, disabled = false, onConfirm, onClose }: Props) {
+export function ResourceSelectionDrawer({ mode, castStep, introduction, casting, projectId, projectName, kind, objectName, assetId, disabled = false, onConfirm, onClose }: Props) {
   const uiText = useUiText()
   const id = useId()
   const importing = mode === 'import'
-  const actorImport = importing && kind === 'actor'
   const [sameName, setSameName] = useState(mode === 'same-name')
   const [source, setSource] = useState<'project' | 'library'>(importing ? 'library' : 'project')
+  const actorImport = kind === 'actor' && (importing || castStep === 'actor' && source === 'library')
   const requestId = useRef(crypto.randomUUID()), lock = useRef(false), accepted = useRef(false)
   const [created, setCreated] = useState(false), [closeRequested, setCloseRequested] = useState(false)
   const [copyName, setCopyName] = useState('')
@@ -123,26 +125,27 @@ export function ResourceSelectionDrawer({ mode, casting, projectId, projectName,
     } catch (cause) { setError(apiErrorMessage(cause)); return false }
     finally { lock.current = false; setPending(false) }
   }
-  const title = uiText(importing ? '从资产库导入' : sameName ? '选用同名资源' : source === 'library' ? '选用资产库资源' : '选用项目资源')
+  const title = castStep ? uiText(castStep === 'actor' ? '选择演员' : '选择制作角色') : uiText(importing ? '从资产库导入' : sameName ? '选用同名资源' : source === 'library' ? '选用资产库资源' : '选用项目资源')
   const dirty = !accepted.current && (created || selected?.source === 'library')
   const host = useWorkspaceDraftStatus()
   useWorkspaceDraft({ name: title, dirty, busy: pending, save: submit, discard: onClose })
   const close = () => { if (previewOpen) { setPreviewOpen(false); return } if (lock.current) return; if (dirty) setCloseRequested(true); else onClose() }
-  const action = casting ? uiText(created ? '重试指定' : '导入并指定')
+  const action = castStep ? uiText(created ? '重试刷新' : castStep === 'role' ? '核对选角' : actorImport ? '导入项目演员' : '选用项目演员') : casting ? uiText(created ? '重试指定' : '导入并指定')
     : uiText(importing ? created ? '重试刷新' : '导入' : selected?.source === 'library' ? '导入并选用' : '确认选用')
   return <><ResourceEditorFrame id={id} open drawer drawerWidth={720} className="resource-selection-drawer" title={title} backLabel={uiText("返回")} onClose={close}
-    actions={<Button type="primary" aria-label={action} loading={pending} disabled={blocked} onClick={async () => { if (await submit()) onClose() }}>{action}</Button>}>
+    actions={<Button type="primary" aria-label={action} loading={pending} disabled={blocked} onClick={async () => { if (await submit() && !castStep) onClose() }}>{action}</Button>}>
     <div className="object-resource-picker resource-import-form resource-editor-fields">
       <div className="object-resource-picker-toolbar">
       {importing && !casting && !actorImport && <p>{uiText("复制全部有效图片，后续修改与资产库独立保存。")}</p>}
       {assetId && <Alert type="info" showIcon message={uiText("重新选用将更新本场及沿用它的画布动态参考。原资源、固定图片与已受理任务会保留。")} />}
       {kind !== 'character' && !importing && !sameName && <Segmented aria-label={uiText("资源来源")} value={source} options={[{ value: 'project', label: uiText("项目资源") }, { value: 'library', label: uiText("资产库") }]} disabled={pending || created} onChange={value => {
-        setSource(value as typeof source); setSearch(''); setQuery(''); setPage(1); setSelected(undefined); setPictures([])
+        setSource(value as typeof source); setRows([]); setSearch(''); setQuery(''); setPage(1); setSelected(undefined); setPictures([])
       }} />}
       {!sameName && <Input.Search value={search} aria-label={importing ? uiText("搜索来源资产") : source === 'library' ? uiText("搜索资产库资源") : uiText("搜索项目资源")} placeholder={uiText("搜索名称或描述")} allowClear onSearch={value => { setQuery(value.trim()); setPage(1) }} onChange={event => { setSearch(event.target.value); if (!event.target.value) { setQuery(''); setPage(1) } }} disabled={pending || created} />}
       {sameName && <Button disabled={pending || created} onClick={() => { setSameName(false); setPage(1); setSelected(undefined); setPictures([]) }}>{uiText("选用其他资源")}</Button>}
       </div>
       <div ref={content} className="object-resource-picker-content resource-import-content">
+      {introduction}
       {casting && <p className="break-all">{uiText('为「{{character}}」指定项目副本，当前默认演员为「{{current}}」。', casting)}</p>}
       {casting && created && <p>{uiText("取消选角仍保留已导入的项目演员。")}</p>}
       {error && <Alert type="error" message={error} action={casting && created ? null : <Button disabled={pending} onClick={() => setRetry(value => value + 1)}>{importing ? uiText("重试来源") : uiText("重试资源")}</Button>} />}

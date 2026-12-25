@@ -12,13 +12,13 @@ import { buildFileDownloadUrl } from '../utils'
 
 type Actor = { id: string; name: string }
 
-type ActorPickerProps = { onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
+type ActorPickerProps = { preset?: Actor; onCancelPreset?: () => void; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
   | { actorId: string | null; batch?: boolean; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
   | { actorId: null; batch?: never; characterId?: never; characterName?: never; onSaved?: never; onRecord: (id: string) => Promise<void> }
 )
 
 /** 复用项目演员检索。补记定妆照时不提供导入、改选或解除默认选角。 */
-export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
+export function DefaultActor({ preset, onCancelPreset, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
   const [importing, setImporting] = useState(false)
   const [derivation, setDerivation] = useState<{ source: Resource; pictures: ResourcePicture[] }>()
@@ -26,8 +26,8 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
   const [missing, setMissing] = useState(false)
   const [photos, setPhotos] = useState<string[] | null>()
   const [current, setCurrent] = useState<Actor & { failed?: boolean }>()
-  const [open, setOpen] = useState(false)
-  const [choice, setChoice] = useState<Actor | null>(null)
+  const [open, setOpen] = useState(!!preset)
+  const [choice, setChoice] = useState<Actor | null>(preset ?? null)
   const [expected, setExpected] = useState(actorId)
   const [conflict, setConflict] = useState(false)
   const choiceRef = useRef(choice)
@@ -150,7 +150,7 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
   }
   const name = actorId ? current?.id === actorId ? current.name : '…' : t('未选角')
   return <>
-    <Button block className="mb-2" disabled={disabled || !!actorId && current?.id !== actorId} onClick={() => {
+    {!preset && <Button block className="mb-2" disabled={disabled || !!actorId && current?.id !== actorId} onClick={() => {
       pending.current = null
       setCreated(undefined)
       setPage(1)
@@ -160,7 +160,7 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
       choiceRef.current = actorId ? current ?? null : null
       setChoice(choiceRef.current)
       setOpen(true)
-    }}><span className="truncate" title={onRecord ? undefined : name}>{onRecord ? t('记录实际演员') : batch ? t('本次演员 · {{name}}', { name }) : t('默认演员 · {{name}}', { name })}</span></Button>
+    }}><span className="truncate" title={onRecord ? undefined : name}>{onRecord ? t('记录实际演员') : batch ? t('本次演员 · {{name}}', { name }) : t('默认演员 · {{name}}', { name })}</span></Button>}
     {onManage && actorId && current?.id === actorId && <div>
       {photos === null ? t('档案照不可用，请重新选择图片') : photos && <>
         <Space wrap>
@@ -177,17 +177,17 @@ export function DefaultActor({ onManage, onConfirmed, projectId, onRecord, batch
         <Button block className="!h-auto whitespace-normal break-all" disabled={disabled} onClick={() => onManage(actorId)}>{t('管理{{name}}的档案照', { name })}</Button>
       </>}
     </div>}
-    <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}
+    <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => { if (!saving) { setOpen(false); onCancelPreset?.() } }}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
       okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? conflict ? t('核对后保存') : t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
-      okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading || awaitingReview }}>
+      okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading || awaitingReview || !!preset && !!actorId && (!current || current.failed) }}>
       <Space direction="vertical" className="w-full">
         {characterId && <div className="break-all">{t('为「{{character}}」选角，当前默认演员为「{{current}}」。', { character: characterName ?? characterId, current: name })}</div>}
         {created && <Alert type="success" message={t('已建档「{{name}}」，尚未保存选角。取消选角仍保留演员。', { name: created.name })} />}
         {!characterId && !batch && !onRecord && <Alert type="info" message={t('演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。')} />}
-        {characterId && <Button disabled={saving || !choice} onClick={derive}>{t('衍生所选演员')}</Button>}
+        {characterId && !preset && <Button disabled={saving || !choice} onClick={derive}>{t('衍生所选演员')}</Button>}
         {onRecord && <div>{t('记录后保留当时的演员信息，不会更改默认选角。')}</div>}
-        {characterId && <Button disabled={saving} onClick={() => { setOpen(false); setImporting(true) }}>{t('从资产库导入演员')}</Button>}
+        {characterId && !preset && <Button disabled={saving} onClick={() => { setOpen(false); setImporting(true) }}>{t('从资产库导入演员')}</Button>}
         <Input allowClear placeholder={t('搜索名称或描述')} disabled={saving} value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} />
         {conflict && <Alert type="warning" message={t('当前选角已变化，请核对后重试。')} description={t('默认演员 · {{name}}', { name })} />}
         {error && <Alert type="error" message={error} />}
