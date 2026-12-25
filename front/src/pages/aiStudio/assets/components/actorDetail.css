@@ -10,6 +10,7 @@
 .actor-picture-heading { display:flex; align-items:center; justify-content:space-between; flex:none; height:32px; }
 .actor-picture-heading h2 { margin:0; font-size:14px; font-weight:600; }
 .actor-picture-card { width:112px; flex:none; min-width:0; }
+.actor-picture-card:lang(en) { width:208px; max-width:100%; }
 .actor-picture-card .ant-image { display:block; height:clamp(56px,9vh,100px); width:100%; }
 .actor-picture-card .ant-image-img { height:100%; width:100%; object-fit:contain; }
 .actor-picture-card > div:first-child { position:relative; }

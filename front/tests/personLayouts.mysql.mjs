@@ -145,9 +145,6 @@ try {
   }
   const sizes = [[683, 384], [1440, 900], [375, 768], [390, 844], [767, 800], [768, 800],
     [1024, 440], [1024, 768], [1366, 768], [1920, 1080]]
-  for (const [w, h] of sizes) {
-    await Promise.all(['solid', 'mist'].flatMap(theme => ['zh-CN', 'en-US'].map(lang => check(w, h, lang, theme))))
-  }
   // 窄屏键盘操作及异常交错单独复验，不与主矩阵共享可变权限。
   const states = async () => {
     await page.setViewportSize({ width: 375, height: 768 })
@@ -165,7 +162,8 @@ try {
     await page.getByRole('tab', { name: '图片', exact: true }).press('Enter')
     await page.getByText('暂无档案照，请补充图片').waitFor()
     await enter('返回')
-    await button('无图演员').and(page.locator(':focus')).waitFor()
+    await page.waitForSelector('[data-project-asset-id="' + (await send(empty)).id + '"]:focus')
+    await button('无图演员').waitFor()
     const actor = await create('actor', '张晨', id)
     const role = await create('character', '林渡', id)
     const peer = await device()
@@ -225,7 +223,13 @@ try {
     assert.deepEqual(await send(identities), before)
     console.log('PASS states', id, role)
   }
-  if (!selected.length || selected.includes('states')) await states()
+  if (!selected.length || selected.includes('states')) await states().catch(async error => {
+    console.error(error, (await page.locator('body').innerText()).slice(-450))
+    failures.push('states')
+  })
+  for (const [w, h] of sizes) {
+    await Promise.all(['solid', 'mist'].flatMap(theme => ['zh-CN', 'en-US'].map(lang => check(w, h, lang, theme))))
+  }
   for (const [file, bytes] of originals) {
     assert.deepEqual(await (await page.request.get(studio + '/files/' + file + '/download')).body(), bytes)
   }
