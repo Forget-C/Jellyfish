@@ -1355,7 +1355,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('media_fail_next', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'media_cancel_reply', 'visual_continuity_revision', 'unavailable_media_key'):
+        for key in ('media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'media_cancel_reply', 'visual_continuity_revision', 'unavailable_media_key'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -1553,6 +1553,18 @@ async def lifespan(_app):
                         if cutover == 'resume' and os.getenv('PORTRAIT_TAKEOVER'):
                             call['body'] = json.loads(request.content)
                         control['media_calls'].append(call)
+                        if reply := control.pop('media_submit_reply', None):
+                            call.update(reply=reply, body=json.loads(request.content))
+                            if reply == 'lost':
+                                raise httpx.ReadError('controlled submission response loss', request=request)
+                            if reply == 'missing':
+                                return httpx.Response(200, json={'code': 0, 'data': {}})
+                            if reply == 'malformed':
+                                return httpx.Response(200, json={'task_id': {'invalid': True}})
+                            if reply == 'long':
+                                return httpx.Response(200, json={'task_id': 'a' * 256})
+                            if reply == 'reject':
+                                return httpx.Response(400, json={'message': 'controlled refusal'})
                         if cutover == 'vidu':
                             assert request.url.path.endswith('/ent/v2/reference2image')
                             return httpx.Response(200, json={'task_id': remote})
@@ -1598,6 +1610,8 @@ async def lifespan(_app):
                     return httpx.Response(200, json={"id": "controlled", "model": payload["model"],
                         "choices": [{"index": 0, "message": message, "finish_reason": "stop"}]})
                 control['media_calls'].append({'path': request.url.path, 'body': payload})
+                if control.pop('media_submit_reply', None) == 'lost':
+                    raise httpx.ReadError('controlled submission response loss', request=request)
                 if control['media_fail_next']:
                     control['media_fail_next'] = False
                     return httpx.Response(400, json={'error': {'message': 'controlled image failure'}})

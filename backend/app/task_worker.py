@@ -99,6 +99,7 @@ from app.services.task_service import (
 )
 
 logger = logging.getLogger(__name__)
+_APPEARANCE_IMAGES = {"appearance_candidate", "library_appearance_candidate", "actor_portrait"}
 
 
 class ScriptStopHandler(BaseCallbackHandler):
@@ -445,17 +446,9 @@ class TaskWorker:
                 await verify_media()
                 cfg = await restore_media_config(self.sessions, task)
                 provider = bind_media_provider(cfg, client=self.client)
-                try:
-                    result = (await provider.invoke(inp, external_task_id=task_id) if tracks_external_id
-                              else await provider.invoke(inp))
-                except httpx.HTTPStatusError as error:
-                    # 仅生成提交本身的明确拒绝可授权重试。取材、下载和归档的 HTTP 错误不在此列。
-                    status = error.response.status_code
-                    if task.target_type in {"appearance_candidate", "library_appearance_candidate", "actor_portrait"} and (
-                            status in {400, 401, 403, 404, 405, 413, 415, 422}):
-                        await self._fail(task_id, "generation_rejected", self._error_message(error))
-                        return
-                    raise
+                result = await self._invoke_media(task, provider, inp, tracks_external_id)
+                if result is None:
+                    return
                 if isinstance(result, RemoteTaskReference):
                     async with self.sessions() as db:
                         if result.omni and task.target_type == "canvas_node":
@@ -531,6 +524,31 @@ class TaskWorker:
                 active_budget.reset(token)
             active_editor_usage.reset(usage_token)
 
+    async def _invoke_media(self, task, provider, inp, tracks_external_id):
+        """仅在创建调用处区分明确拒绝和回执不明，后续下载、保存错误仍按对应阶段处理。"""
+        appearance = task.target_type in _APPEARANCE_IMAGES
+        # 同步图片没有远端号。外发前持久化边界，断线或进程退出后不能推断为未提交。
+        if appearance and task.execution_mode == TaskExecutionMode.direct:
+            async with self.sessions.begin() as db:
+                if not await TaskService(db).begin_provider_submission(task.id, worker_id=self.worker_id):
+                    return None
+        try:
+            result = (await provider.invoke(inp, external_task_id=task.id) if tracks_external_id
+                      else await provider.invoke(inp))
+        except (ProviderDataError, httpx.HTTPStatusError) as error:
+            if not appearance:
+                raise
+            if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in {400, 401, 403, 404, 405, 413, 415, 422}:
+                await self._fail(task.id, "generation_rejected", self._error_message(error))
+            else:
+                await self._preserve_unknown_submission(task.id)
+            return None
+        if appearance and isinstance(result, RemoteTaskReference) and len(result.task_id) > 255:
+            # 超出统一任务可持久化的长度，不能截断后按另一个编号查询。
+            await self._preserve_unknown_submission(task.id)
+            return None
+        return result
+
     async def _stop_chapter_budget(self, task_id, reason):
         """保留最近一次已提交的阶段成果，追加执行前不开放交付。"""
         async with self.sessions.begin() as db:
@@ -555,7 +573,7 @@ class TaskWorker:
             task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
             if task and (task.storyboard_interaction or {}).get('request_state') == 'pending':
                 return await TaskService(db).requeue_storyboard(task_id, worker_id=self.worker_id)
-            if task is None or task.execution_mode != "remote":
+            if task is None or (task.execution_mode != "remote" and task.target_type not in _APPEARANCE_IMAGES):
                 return False
             return bool(task.provider_task_id) or await TaskService(db).mark_provider_submission_unknown(task_id)
 

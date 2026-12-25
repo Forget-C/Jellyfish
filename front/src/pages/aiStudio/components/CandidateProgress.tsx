@@ -50,6 +50,8 @@ export function CandidateProgress({ result, output, onRetry }: {
     : output.delivery_status === 'conflicted' ? t('写入冲突') : unknown
   return <div className="text-sm [overflow-wrap:anywhere]">
     <p className="flex flex-wrap gap-x-3"><span>{t('外部执行')} · {external}</span><span>{t('文件归档')} · {archive}</span></p>
+    {result.stage === 'submission_unknown' && <Alert type="warning" showIcon
+      message={t('外发受理未知，请先核实原任务。再次生成可能重复消耗。')} />}
     {(result.cancel_requested || cancellation) && !notStarted && <p>
       {!confirmed && <span>{cancellation ?? (cancelled ? t('已停止等待，远端取消未确认') : t('已请求取消，等待执行结束'))} · </span>}
       <span>{t('已发出的请求可能产生费用。')}</span>

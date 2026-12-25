@@ -35,7 +35,8 @@ def extract_task_id(data: dict[str, Any]) -> str | None:
             continue
         for key in ("task_id", "taskId", "id"):
             value = container.get(key)
-            if value:
+            # 远端号可以是数字或字符串，不能把对象、列表或布尔值拼进查询地址。
+            if value and type(value) in (str, int):
                 return str(value)
     return None
 

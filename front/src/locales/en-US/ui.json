@@ -14,6 +14,7 @@
   "已受理并生成": "Accepted and generated",
   "已受理，生成失败": "Accepted, generation failed",
   "已受理，生成结果待核实": "Accepted, awaiting confirmation of the result",
+  "外发受理未知，请先核实原任务。再次生成可能重复消耗。": "Provider acceptance is unknown. Check the original task first. Generating again could incur duplicate charges.",
   "受理与产出无法核实": "Acceptance and result unverified",
   "已归档，原件不可用": "Archived, original unavailable",
   "已归档": "Archived",

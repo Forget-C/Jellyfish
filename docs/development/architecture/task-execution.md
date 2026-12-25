@@ -55,6 +55,8 @@ Vidu 的 `created`、`queueing`、`processing` 均属于远端处理中，继续
 
 受理时在同一事务内创建独立统一任务，回执 `task_id` 保留首项，`task_ids` 按确认顺序列出全部任务。多图或明确角度的任务在 `metadata.appearance_candidate.view` 投影本次提交的 `batch_id`、从 1 开始的 `position`、`total` 及 `angle`。每项按自己的任务编号和输出序号取图，先归档的图片可立即查看。批次编号仅供核对，不能授予读取或写入资格。
 
+项目与库候选、演员补图及其局改在发送图片请求前登记 `submission_in_flight`。同步生成响应丢失，或异步回执没有可用的远端号时，任务保留 `running / submission_unknown`。创建区与任务历史提示先核实原任务及重复消耗风险。重启、接管和同号重放不再发起创建，只有已登记有效远端号的任务可按原号轮询。同步图片已经进入 `saving` 后的存储错误按归档环节处理。
+
 普通候选与指定演员补图可通过 `POST /studio/generation-tasks/appearance-tasks/{task_id}/retry` 重试单张图片。仅原发起人可对提交明确被拒（`generation_rejected`）或远端明确失败（`provider_failed` 且远端状态为 `failed`）的无输出终态发起。局改仍从原件核对入口办理。受理与执行重新核权，冻结的模型、原件、提示词、视角、位置与实际目标保持不变。受理未知、在途、取消、已成功或归档失败均不能走此入口。
 
 同一失败任务只允许一个重试后继，重复请求返回同一回执。若后继也明确失败，需对该后继重新确认。后继以 `retry_of_task_id` 指向原任务，原任务结果在获准时通过 `metadata.appearance_candidate.retry_task_id` 给出后继。原生成回执仍列首次受理的任务。创建区重开批次时包含重试记录，查看或选择不触发重发。
