@@ -14,6 +14,7 @@ from app.schemas.studio.entity_existence import (
     EntityNameExistenceCheckRequest,
     EntityNameExistenceCheckResponse,
 )
+from app.schemas.studio.cast_images import ActorPhotoRemoval
 from app.schemas.studio.cast import ActorCreate, ActorUpdate, CastRemoval, CharacterCreate, CharacterUpdate
 from app.schemas.studio.profile_images import ProfileImageChoice, ReviewedProfileImage
 from app.schemas.studio.assets import CharacterImageRead
@@ -311,18 +312,28 @@ async def update_entity_image(
     return success_response(payload)
 
 
+@router.get("/actor/{entity_id}/images/{image_id}/removal", operation_id="inspect_actor_photo_removal")
+async def inspect_actor_photo_removal(
+    entity_id: str, image_id: int, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[ActorPhotoRemoval]:
+    """预览移除档案照的范围，提交时须携带本次核对结果。"""
+    from app.services.studio.actor_photo_removal import inspect_photo
+    return success_response(await inspect_photo(db, entity_id, image_id))
+
+
 @router.delete(
     "/{entity_type}/{entity_id}/images/{image_id}",
     response_model=ApiResponse[None],
-    responses={409: {"model": ApiResponse[None], "description": "来源仍被长期参考使用，请先更换或解除参考"}},
+    responses={409: {"model": ApiResponse[None], "description": "存在依赖或档案照移除范围未经核对"}},
     summary="统一删除实体图片",
 )
 async def delete_entity_image(
     entity_type: str,
     entity_id: str,
     image_id: int,
+    review: str | None = Query(None, description="演员档案照必填移除核对值"),
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     service = StudioEntitiesService(db)
-    await service.delete_entity_image(entity_type=entity_type, entity_id=entity_id, image_id=image_id)
+    await service.delete_entity_image(entity_type=entity_type, entity_id=entity_id, image_id=image_id, review=review)
     return empty_response()
