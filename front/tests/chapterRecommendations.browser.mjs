@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const last = process.argv.includes('--last-slot')
+const race = last || process.argv.includes('--race')
 const publishBatch = process.argv.includes('--publish-batch')
 const takeover = process.argv.includes('--takeover-batch')
 const retryBatch = process.argv.includes('--retry-batch')
@@ -19,11 +21,11 @@ const identities = names.map((name, i) => ({
   attributes: { kind: 'person', identification: ['工程师', '律师', '护士', '校长'][i] },
 }))
 const { api, studio, origin, browser, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-recommend-', port: publishBatch ? 35849 : takeover ? 35848 : retryBatch ? 35847 : pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: publishBatch ? 38849 : takeover ? 38848 : retryBatch ? 38847 : pauseBatch ? 38846 : recheck ? 38845 : metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
+  prefix: 'chapter-recommend-', port: race ? 35856 : publishBatch ? 35849 : takeover ? 35848 : retryBatch ? 35847 : pauseBatch ? 35846 : recheck ? 35845 : metered ? 35844 : batch ? 35843 : scope ? 35842 : impact ? 35841 : 35815, apiPort: race ? 38856 : publishBatch ? 38849 : takeover ? 38848 : retryBatch ? 38847 : pauseBatch ? 38846 : recheck ? 38845 : metered ? 38844 : batch ? 38843 : scope ? 38842 : impact ? 38841 : 38815,
   env: {
     CHAPTER_IDENTITY_TEST: takeover || recheck ? '1' : '',
     CANVAS_BATCH_LIMIT: outage ? 'outage' : single ? 'single' : shared ? 'shared' : '',
-    JELLYFISH_SOURCE_LIMITS: JSON.stringify(shared ? { operation: { requests: 2 } } : {}),
+    JELLYFISH_SOURCE_LIMITS: JSON.stringify(last ? { operation: { requests: 3 } } : shared ? { operation: { requests: 2 } } : {}),
     CANVAS_BROWSER_BATCH_REVIEW: batch ? '1' : '', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 async function verifyBatchTakeover({
@@ -178,6 +180,7 @@ async function verifyBatchAccess({
   assert.equal(done.find(row => row.task_id === blocked.task_id).status, 'failed')
   assert.match(done.find(row => row.task_id !== blocked.task_id).findings[0], /同名章新判断/)
   assert.equal((await calls()).length, 3)
+  for (const prompt of await calls()) assert.match(prompt.review_questions[0].current, /作家/)
   // 最后一次外发已发生，撤回后只保留实际消耗。
   const late = await retry('hold-batch-result')
   await create(3, '经理')
@@ -221,6 +224,99 @@ async function verifyBatchAccess({
   assert.deepEqual(await send(other), [])
   assert.equal((await page.request.post(other, { data: body })).status(), 403)
   assert.deepEqual(await send(other), [])
+}
+
+async function verifyRace({ endpoint, body, first, adjust, send, page }) {
+  const other = storyboardRequests(await device()).send
+  const state = async () => (await page.request.get(api + '/test/runtime-controls')).json()
+  const queries = ['见面查证', '散场查证']
+  const all = [...queries, '见面结果', '散场结果']
+  async function until(read, done) {
+    let value
+    for (let i = 0; i < 100; i++) {
+      value = await read()
+      if (done(value)) return value
+      await page.waitForTimeout(100)
+    }
+    assert.fail(JSON.stringify(value).slice(-900))
+  }
+  const meter = (rows, used, pending, remaining) => {
+    assert.equal(rows.length, 2)
+    for (const { batch_usage: usage } of rows) {
+      assert.equal(usage.used.requests, used)
+      assert.equal(usage.pending.requests, pending)
+      assert.equal(usage.remaining.requests, remaining)
+    }
+  }
+  const terminal = rows => rows.length === 2 && rows.every(r => ['succeeded', 'failed'].includes(r.status))
+  const baseline = new Map()
+  for (let i = 0; i < (last ? 2 : 10); i++) {
+    const [task] = i ? await send(endpoint, { ...body, request_id: crypto.randomUUID() }) : first
+    const rows = async () => (await other(endpoint)).filter(row => row.batch_id === task.batch_id)
+    const arrivals = async () => (await state()).batch_arrivals?.slice(i * (last ? 3 : 4)) || []
+    await until(arrivals, a => a.length === 2)
+    meter(await rows(), 0, 2, last ? 1 : 142)
+    if (last) {
+      // 两章已经同时在途，放行工具请求后两者争用同一个结果名额。
+      await adjust({ release_for: queries })
+      await until(arrivals, a => a.length === 3)
+      const limited = await until(rows, r => r.some(item => item.stop === 'batch'))
+      meter(limited, 2, 1, 0)
+      assert.equal(limited.filter(r => r.stop === 'batch').length, 1)
+      if (i) {
+        const held = limited.find(r => r.chapter_usage.pending.requests === 1)
+        await adjust({ restart_worker: true, pause_worker: true })
+        const interrupted = await until(rows, r => r.some(item => item.stop === 'unknown'))
+        meter(interrupted, 2, 1, 0)
+        const row = interrupted.find(r => r.task_id === held.task_id)
+        const control = endpoint.replace('?', '/control?')
+        assert.equal((await page.request.post(control, { data: {
+          batch_id: row.batch_id, revisions: { [row.task_id]: row.revision }, pause: false,
+        } })).status(), 409)
+        await adjust({ release_for: all, pause_worker: false })
+        const reread = await storyboardRequests(await device()).send(endpoint)
+        assert.ok(reread.some(r => r.batch_id === first[0].batch_id && r.status === 'succeeded' && r.findings.length))
+        assert.equal((await arrivals()).length, 3)
+        return
+      }
+      await adjust({ release_for: all })
+      const done = await until(rows, terminal)
+      meter(done, 3, 0, 0)
+      assert.equal(done.filter(r => r.status === 'succeeded' && r.findings.length).length, 1)
+      assert.equal((await arrivals()).length, 3)
+      meter(await send(endpoint, body), 3, 0, 0)
+    } else {
+      if (i < 2) {
+        // 后章保留首个问题，直到先行章已正式交付，再取得工具反馈。
+        const label = i ? '散场' : '见面'
+        await adjust({ release_for: [label + '查证', label + '结果'] })
+        const mid = await until(rows, r => r.some(item => item.status === 'succeeded'))
+        meter(mid, 2, 1, 141)
+        assert.equal(mid.find(r => r.status === 'succeeded').questions[0].chapter_id, i ? 'similar' : 'recommend')
+        assert.match(JSON.stringify(mid), /先行判定/)
+      } else {
+        await adjust({ release_for: queries })
+        await until(arrivals, a => a.length === 4)
+      }
+      await adjust({ release_for: all })
+      const results = await until(rows, terminal)
+      for (const r of results) {
+        assert.equal(r.status, 'succeeded', r.failure)
+        assert.match(r.findings[0], r.questions[0].chapter_id === 'recommend' ? /见面章新判断/ : /同名章新判断/)
+      }
+      meter(results, 4, 0, 140)
+      const prompts = (await state()).analysis_calls.map(JSON.parse).filter(q => q.review_questions).slice(-4)
+      assert.equal(prompts.length, 4)
+      for (const [key, tools] of await arrivals()) {
+        const input = prompts.filter(q => q.units.some(unit => unit.text.includes(key.slice(0, 2))))
+        assert.equal(input.length, 2)
+        assert.doesNotMatch(JSON.stringify([input, tools]), /先行判定|章新判断/)
+        if (!i) baseline.set(key, [input, tools])
+        else assert.deepEqual([input, tools], baseline.get(key))
+      }
+    }
+    await adjust({ release_for: [] })
+  }
 }
 
 async function journey() {
@@ -338,7 +434,7 @@ async function journey() {
       await list.getByRole('button', { name: '确认范围' }).click()
       assert.match(await list.innerText(), /预计 2 个任务/)
       assert.match(await list.innerText(), /每章上限.*3 次请求/)
-      assert.match(await list.innerText(), shared ? /整批上限.*2 次请求/ : /整批上限.*144 次请求/)
+      assert.match(await list.innerText(), last ? /整批上限.*3 次请求/ : shared ? /整批上限.*2 次请求/ : /整批上限.*144 次请求/)
       assert.match(await list.innerText(), /保护人工决定/)
       if (batch) {
         const second = await send(studio + '/chapters/similar')
@@ -348,6 +444,7 @@ async function journey() {
         const adjust = async data => {
           assert.ok((await page.request.post(api + '/test/runtime-controls', { data })).ok())
         }
+        if (race) await adjust({ report_mode: 'batch-race', release_for: [] })
         if (retryBatch) await adjust({ report_mode: 'fail-correction' })
         if (takeover) await adjust({ pause_worker: true })
         if (pauseBatch) await adjust({ pause_worker: true })
@@ -357,6 +454,7 @@ async function journey() {
         assert.equal(response.status(), 201)
         const body = response.request().postDataJSON()
         const first = (await response.json()).data
+        if (race) return verifyRace({ endpoint, body, first, adjust, send, page })
         if (takeover) return verifyBatchTakeover({
           page, project, story, open, button, trigger, list, local, first, endpoint, adjust, send, path, before, second,
         })

@@ -950,11 +950,16 @@ class TaskService:
         deliver 只允许数据库业务写入，不能执行网络 I/O 或自行提交事务。
         交付异常回滚当前事务，由执行器在新事务报告失败。
         """
+        budget = task_budget.active_budget.get()
+        if budget and budget.task_id == task_id and budget.is_chapter_batch:
+            # 与批次控制、外发预留同序。不能持本章锁等待项目，再持项目锁等待首章结算。
+            await self.db.get(Project, budget.project_id, with_for_update=True)
+            if budget.operation_root != task_id:
+                await self._operation_root(budget.operation_root)
         row = await self._lock(task_id)
         if row is None or row.status in TERMINAL_TASK_STATUSES:
             return row
         # 失权后，旧执行者的异常和成功响应都不能终结已重新排队或被接管的任务。
-        budget = task_budget.active_budget.get()
         if budget and budget.task_id == row.id and budget.worker_id and budget.worker_id != row.worker_instance_id:
             return row
         if (row.status == TaskStatus.running and (row.storyboard_interaction or {}).get('batch_pause')
