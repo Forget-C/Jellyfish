@@ -15,6 +15,7 @@ from app.schemas.studio.story_identities import StoryDetails
 from app.schemas.studio.story_relations import DirectQuery
 from app.services.chapters.legacy_facts import recover_facts
 from app.services.chapters.identity_clues import current_clues
+from app.services.chapters.project_recommendations import review_match
 from app.services.chapters.role_changes import assignment_options
 from app.services.studio.project_access import allows_chapter
 from app.services.studio.story_identities import ProjectStoryGraph
@@ -157,6 +158,8 @@ async def differences(db, chapter):
             except HTTPException as error:
                 if error.status_code != 404:
                     raise
+        if person and await review_match(graph, people[match["owner"]], person, match):
+            person = None
         if person:
             linked[match['owner']] = person
             rows.extend(_identity(person, people[match['owner']], text))

@@ -29,6 +29,7 @@ from app.services.chapters.identity_changes import apply_changes
 from app.services.chapters.relation_decisions import apply_relation_decisions, review_support
 from app.services.chapters.explanations import storyboard_explanations, validate_explanations
 from app.services.chapters.revision import relocate
+from app.services.chapters.project_recommendations import recommend
 from app.services.chapters.role_changes import apply_roles, assignment_options, match_project, plan_choices, recheck_restored_matches
 from app.services.chapters.source_lookup import summarize
 
@@ -713,6 +714,8 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     if (update.get('role_changes') or {}).get('reassignment'):
         choices = await plan_choices(db, chapter, readable_project)
     if impact := apply_roles(update, chapter, preview, choices):
+        if readable_project == chapter.project_id and impact.get("reason") == "确认本章":
+            await recommend(db, chapter, impact)
         return impact
     if preview and not update.get('identity_changes'):
         return dict(reason='改稿影响', evidence=[], conflicts=[], confirmation=None,
