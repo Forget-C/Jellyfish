@@ -1,8 +1,10 @@
 import { useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Button, Dropdown, Input, Space } from 'antd'
 import { useUiText } from '../../../../uiText'
-import { participantLabel, ScriptParticipants } from './ScriptParticipants'
-import type { ChapterRead, AdoptedScript, ScriptDraft, ScriptItem, ScriptScene } from '../../../../services/generated'
+import { ItemParticipation } from './ItemParticipation'
+import { ScriptParticipants } from './ScriptParticipants'
+import type { ChapterRead, AdoptedScript, ScriptDraft, ScriptItem } from '../../../../services/generated'
 import { itemFields, scriptKinds } from './scriptItems'
 
 const kinds = Object.keys(scriptKinds) as Array<ScriptItem['kind']>
@@ -12,9 +14,11 @@ const sceneFields = {
   notes: '本场叙事说明', requirements: '本场明确要求',
 } as const
 
-function SceneItems({ scene, update, disabled, reading }: {
-  scene: ScriptScene
-  update: (scene: ScriptScene) => void
+function SceneItems({ scene, update, disabled, reading, objects, focus }: {
+  objects: NonNullable<ScriptDraft['objects']>
+  focus?: (id: string) => void
+  scene: ScriptDraft['scenes'][number]
+  update: (scene: ScriptDraft['scenes'][number]) => void
   disabled: boolean
   reading: boolean
 }) {
@@ -33,23 +37,17 @@ function SceneItems({ scene, update, disabled, reading }: {
       })
       if (reading) return <article key={item.id}>
         <strong>{label}</strong>
-        {scene.participants?.map((row, i) => item.participant_ids?.includes(row.id) &&
-          <div key={row.id}>{participantLabel(row, i)}</div>)}
+        <ItemParticipation {...{ scene, item, index, change, disabled, reading, objects, focus }} />
         {fields.map(([key, name]) => item.attributes?.[key] &&
           <div key={key}>{t(name)} · {item.attributes[key]}</div>)}
         <p>{item.text}</p>
+        <Button disabled={disabled} type="link" onClick={() => focus?.(item.id)}>{t('编辑本项')}</Button>
       </article>
       return <div key={item.id}>
         <label className="chapter-editor-field">{label}
-          <Input.TextArea autoSize value={item.text} readOnly={disabled} onChange={event => change({ text: event.target.value })} />
+          <Input.TextArea id={`script-${item.id}`} autoSize value={item.text} readOnly={disabled} onChange={event => change({ text: event.target.value })} />
         </label>
-        {!!scene.participants?.length && <label className="chapter-editor-field">{t('引用参与者')}
-          <select disabled={disabled} value={item.participant_ids?.[0] ?? ''}
-            onChange={event => change({ participant_ids: event.target.value ? [event.target.value] : [] })}>
-            <option value="">{t('待定')}</option>
-            {scene.participants.map((row, i) => <option key={row.id} value={row.id}>{participantLabel(row, i)}</option>)}
-          </select>
-        </label>}
+        <ItemParticipation {...{ scene, item, index, change, disabled, reading, objects, focus }} />
         <details>
           <summary>{t('{{kind}}详情', { kind: label })}</summary>
           <div className="chapter-script-fields">
@@ -85,6 +83,10 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
 }) {
   const t = useUiText()
   const [reading, setReading] = useState(false)
+  const focus = (id: string) => {
+    flushSync(() => setReading(false))
+    document.getElementById(`script-${id}`)?.focus()
+  }
   const [manual, setManual] = useState(false)
   if (!draft) return <div>
     <p>{t('推荐先完善并分析原文，再生成剧本并局部调整。')}</p>
@@ -118,7 +120,7 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
         {(Object.keys(sceneFields) as Array<keyof typeof sceneFields>).map(key =>
           scene[key] && <div key={key}>{t(sceneFields[key])} · {scene[key]}</div>)}
         <ScriptParticipants chapter={chapter} objects={objects} scene={scene} disabled reading update={update} />
-        <SceneItems scene={scene} disabled reading update={update} />
+        <SceneItems scene={scene} objects={objects} focus={focus} disabled={disabled} reading update={update} />
       </section>)}
     </div> : <>
       <label className="chapter-editor-field">{t('全章叙事说明')}
@@ -133,7 +135,8 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
             objects: objects.map(row => row.id === object.id ? { ...row, name: event.target.value } : row),
           })} />
         </label>
-        <Button disabled={disabled || scenes.some(scene => scene.participants?.some(row => row.object_id === object.id))}
+        <Button disabled={disabled || scenes.some(scene => scene.participants?.some(row => row.object_id === object.id)
+          || scene.items.some(row => Object.values(row.participation ?? {}).some(detail => detail.medium_id === object.id)))}
           onClick={() => edit({ objects: objects.filter(row => row.id !== object.id) })}>{t('移除剧本对象')}</Button>
       </div>)}
       <Button disabled={disabled} onClick={() => edit({
@@ -155,7 +158,7 @@ export function ChapterScriptEditor({ chapter, draft, adopted, editing, change, 
           </div>
         </details>
         <ScriptParticipants chapter={chapter} objects={objects} scene={scene} update={update} disabled={disabled} reading={false} />
-        <SceneItems scene={scene} update={update} disabled={disabled} reading={false} />
+        <SceneItems scene={scene} objects={objects} update={update} disabled={disabled} reading={false} />
         {!scene.items.some(item => item.text.trim()) &&
           <Button disabled={disabled} onClick={() => edit({ scenes: draft.scenes.filter(row => row.id !== scene.id) })}>{t('移除空场')}</Button>}
       </section>)}

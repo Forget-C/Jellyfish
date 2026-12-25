@@ -34,6 +34,15 @@ class ScriptParticipant(BaseModel):
     role_id: str | None = None
 
 
+class ScriptParticipation(BaseModel):
+    """一次出现的职责与表现独立于场内身份，空列表表示未明确。"""
+    model_config = ConfigDict(extra='forbid')
+    medium_id: str | None = None
+    roles: Annotated[list[Literal['speaker', 'addressee', 'listener', 'source']], Field(default_factory=list)]
+    modes: Annotated[list[Literal['present', 'voice', 'hidden', 'media', 'memory', 'imagined',
+                                  'mentioned', 'reflection']], Field(default_factory=list)]
+
+
 class ScriptItem(BaseModel):
     """保留用户输入的空白和换行，只拒绝全空内容。"""
     model_config = ConfigDict(extra='forbid')
@@ -41,6 +50,7 @@ class ScriptItem(BaseModel):
     kind: Literal['action', 'dialogue', 'description', 'sound', 'screen_text', 'transition', 'note']
     text: str = Field(pattern=r'\S')
     participant_ids: Annotated[list[str], Field(default_factory=list)]
+    participation: Annotated[dict[str, ScriptParticipation], Field(default_factory=dict)]
     attributes: Annotated[dict[str, str], Field(default_factory=dict)]
 
     @model_validator(mode='after')
@@ -48,6 +58,16 @@ class ScriptItem(BaseModel):
         """局部时空跨类型适用，其余字段只由对应类型解释。"""
         if self.attributes.keys() - _FIELDS[self.kind] - {'location', 'time'}:
             raise ValueError('场内内容类型与字段不符')
+        if self.participation.keys() - set(self.participant_ids):
+            raise ValueError('参与方式须对应本项引用的参与者')
+        roles = {'dialogue': {'speaker', 'addressee', 'listener'}, 'sound': {'source', 'listener'}}
+        for detail in self.participation.values():
+            if set(detail.roles) - roles.get(self.kind, set()):
+                raise ValueError('参与职责不适用于本项内容')
+            if len(set(detail.roles)) != len(detail.roles) or len(set(detail.modes)) != len(detail.modes):
+                raise ValueError('参与职责或方式重复')
+            if 'present' in detail.modes and {'voice', 'mentioned'} & set(detail.modes):
+                raise ValueError('仅出声或仅提及不能同时在场')
         return self
 
 
@@ -93,6 +113,10 @@ class ScriptDraft(BaseModel):
                     raise ValueError('请关联章节故事身份或剧本新增对象')
             participants = {person.id for person in scene.participants}
             for item in scene.items:
+                for detail in item.participation.values():
+                    if detail.medium_id is not None and (
+                            detail.medium_id not in objects or 'media' not in detail.modes):
+                        raise ValueError('媒介物件须关联剧本对象及媒介呈现')
                 used = set(item.participant_ids)
                 if not used <= participants or len(used) != len(item.participant_ids):
                     raise ValueError('内容只能引用本场参与者且不可重复')

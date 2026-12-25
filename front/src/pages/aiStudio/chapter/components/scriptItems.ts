@@ -1,5 +1,11 @@
 import type { ScriptItem } from '../../../../services/generated'
 
+export const roles = { speaker: '说话人', addressee: '说话对象', listener: '实际听见者', source: '声源' }
+export const modes = {
+  present: '在场', voice: '仅出声', hidden: '未露脸', media: '媒介呈现',
+  memory: '回忆', imagined: '想象', mentioned: '仅提及', reflection: '同步倒影',
+}
+
 export const scriptKinds: Record<ScriptItem['kind'], string> = {
   action: '动作', dialogue: '对白', description: '描述', sound: '声音',
   screen_text: '画面文字', transition: '转场', note: '叙事说明',
@@ -22,6 +28,12 @@ export function validLocalItem(item: ScriptItem) {
   return typeof item?.id === 'string' && typeof item.text === 'string' && Object.prototype.hasOwnProperty.call(scriptKinds, item.kind)
     && (item.participant_ids === undefined || (Array.isArray(item.participant_ids)
       && item.participant_ids.every(id => typeof id === 'string')))
+    && (item.participation === undefined || (!!item.participation && typeof item.participation === 'object'
+      && !Array.isArray(item.participation) && Object.entries(item.participation).every(([id, detail]) =>
+        item.participant_ids?.includes(id) && !!detail && typeof detail === 'object' && !Array.isArray(detail)
+        && (detail.medium_id === undefined || detail.medium_id === null || typeof detail.medium_id === 'string')
+        && (detail.roles === undefined || (Array.isArray(detail.roles) && detail.roles.every(role => typeof role === 'string' && Object.prototype.hasOwnProperty.call(roles, role))))
+        && (detail.modes === undefined || (Array.isArray(detail.modes) && detail.modes.every(mode => typeof mode === 'string' && Object.prototype.hasOwnProperty.call(modes, mode)))))))
     && (item.attributes === undefined || (!!item.attributes && typeof item.attributes === 'object'
       && !Array.isArray(item.attributes) && Object.entries(item.attributes).every(([key, value]) =>
         Object.prototype.hasOwnProperty.call(itemFields(item.kind), key) && typeof value === 'string')))

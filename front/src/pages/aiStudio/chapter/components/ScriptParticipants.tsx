@@ -1,5 +1,5 @@
 import { Button, Input } from 'antd'
-import type { ChapterRead, ScriptObject, ScriptParticipant, ScriptScene, SourceIdentity, RoleEdit } from '../../../../services/generated'
+import type { ChapterRead, ScriptObject, ScriptParticipant, ScriptDraft, SourceIdentity, RoleEdit } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 type Person = SourceIdentity & { roles?: RoleEdit[] }
@@ -12,8 +12,8 @@ export function participantLabel(member: ScriptParticipant, index: number) {
 export function ScriptParticipants({ chapter, objects = [], scene, update, disabled, reading }: {
   chapter?: ChapterRead
   objects?: ScriptObject[]
-  scene: ScriptScene
-  update: (value: ScriptScene) => void
+  scene: ScriptDraft['scenes'][number]
+  update: (value: ScriptDraft['scenes'][number]) => void
   disabled: boolean
   reading: boolean
 }) {
@@ -59,7 +59,7 @@ export function ScriptParticipants({ chapter, objects = [], scene, update, disab
           </select>
         </label>
         <label className="chapter-editor-field">{t('剧本称呼')}
-          <Input disabled={disabled} value={member.name} onChange={event => change({ name: event.target.value })} />
+          <Input id={`script-${member.id}`} disabled={disabled} value={member.name} onChange={event => change({ name: event.target.value })} />
         </label>
         <label className="chapter-editor-field">{t('参与位置')}
           <Input disabled={disabled} value={member.position} onChange={event => change({ position: event.target.value })} />

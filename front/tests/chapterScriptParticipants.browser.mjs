@@ -137,6 +137,107 @@ try {
     assert.equal(rejected.status(), 422)
   }
   assert.deepEqual((await send(path)).structured_script, after.structured_script)
+  await button('编辑剧本').click()
+  const details = page.getByText('对白详情', { exact: true }).first()
+  await details.click()
+  await field('说话人').first().fill('两位林渡')
+  await field('说话对象').first().fill('小护士')
+  await field('表达方式').first().fill('电话')
+  await field('原稿表演提示').first().fill('迟疑')
+  const voice = page.getByRole('group', { name: '第 2 项参与方式', exact: true }).first()
+  const link = async (label, index, roles) => {
+    if (index) await voice.getByRole('combobox', { name: '追加参与者' }).selectOption({ index })
+    const person = voice.getByRole('group', { name: label })
+    for (const name of roles) await person.getByRole('checkbox', { name, exact: true }).check({ timeout: 2500 })
+  }
+  await link('1 · 小林', 0, ['说话人', '仅出声'])
+  await link('2 · 老林', 1, ['说话人', '仅出声'])
+  await link('4 · 小护士', 2, ['说话对象', '仅提及'])
+  await link('3 · 小林', 1, ['实际听见者', '在场'])
+  const save = async () => {
+    await button('保存').click()
+    await page.getByText('当前正式剧本', { exact: true }).waitFor()
+    return (await send(path)).structured_script
+  }
+  await page.reload()
+  const dialogue = (await save()).scenes[0].items[1]
+  assert.equal(dialogue.text, '你是谁？')
+  assert.deepEqual(dialogue.attributes, { speaker: '两位林渡', addressee: '小护士', delivery: '电话', performance: '迟疑' })
+  assert.deepEqual(dialogue.participation[young.id].roles, ['speaker'])
+  assert.deepEqual(dialogue.participation[old.id].roles, ['speaker'])
+  assert.deepEqual(dialogue.participation[old.id].modes, ['voice'])
+  assert.deepEqual(dialogue.participation[people[0].id].roles, ['addressee'])
+  assert.deepEqual(dialogue.participation[clone.id].roles, ['listener'])
+  await details.click()
+  await field('原稿表演提示').first().fill('急促')
+  assert.deepEqual((await save()).scenes[0].items[1], {
+    ...dialogue, attributes: { ...dialogue.attributes, performance: '急促' },
+  })
+  await button('新增剧本对象').click()
+  await field('对象名称').last().fill('旧照片')
+  const participation = n => page.getByRole('group', { name: '第 ' + n + ' 项参与方式', exact: true }).first()
+  const mode = (n, name) => participation(n).getByRole('checkbox', { name, exact: true }).check()
+  await mode(1, '在场')
+  await mode(1, '未露脸')
+  await mode(1, '同步倒影')
+  await mode(3, '回忆')
+  await mode(4, '想象')
+  await mode(4, '说话人')
+  await button('添加描述').first().click()
+  await field('描述').fill('床头照片上的人')
+  await participation(6).getByRole('combobox', { name: '引用参与者' }).selectOption({ index: 1 })
+  await mode(6, '媒介呈现')
+  await select('媒介物件').selectOption({ label: '旧照片' }, { timeout: 2500 })
+  await button('添加声音').first().click()
+  await field('声音').fill('听筒里传来叹息')
+  await participation(7).getByRole('combobox', { name: '引用参与者' }).selectOption({ index: 1 })
+  await mode(7, '声源')
+  await mode(7, '仅出声')
+  const deliveries = ['普通对白', '广播', '录音', '旁白', '画外音', '内心独白']
+  for (const delivery of deliveries) {
+    await item('对白', '还有谁？', 0)
+    await page.getByText('对白详情', { exact: true }).last().click()
+    await field('表达方式').last().fill(delivery)
+    await field('说话人').last().fill('尚不明确')
+  }
+  const final = await save()
+  const items = final.scenes[1].items
+  const first = final.scenes[0].items
+  assert.deepEqual(first[0].participation[young.id].modes, ['present', 'hidden', 'reflection'])
+  assert.deepEqual(first[2].participation[old.id].modes, ['memory'])
+  assert.deepEqual(first[3].participation[clone.id].modes, ['imagined'])
+  assert.equal(first[5].participation[young.id].medium_id, final.objects[1].id)
+  assert.deepEqual(first[6].participation[young.id].roles, ['source'])
+  assert.deepEqual(items.slice(-6).map(row => row.attributes.delivery), deliveries)
+  assert.ok(items.slice(-6).every(row => !row.participant_ids.length))
+  await page.reload()
+  await button('阅读剧本').click()
+  const photo = page.getByRole('article').filter({ hasText: '床头照片上的人' })
+  await photo.getByText(/媒介呈现.*旧照片/).waitFor()
+  await photo.getByRole('button', { name: /小林/ }).click()
+  assert.equal(await field('剧本称呼').first().evaluate(el => el === document.activeElement), true)
+  await button('阅读剧本').click()
+  await photo.getByRole('button', { name: '编辑本项' }).click()
+  assert.equal(await field('描述').evaluate(el => el === document.activeElement), true)
+  assert.deepEqual(await resources(), before)
+  assert.equal((await (await page.request.get(api + '/test/runtime-controls')).json()).analysis_calls.length, 1)
+  const latest = await send(path)
+  for (const participation of [
+    { [old.id]: { modes: ['present'] } },
+    { [young.id]: { roles: ['speaker'] } },
+    { [young.id]: { modes: ['present', 'voice'] } },
+    { [young.id]: { modes: ['media', 'media'] } },
+    { [young.id]: { modes: ['media'], medium_id: 'missing' } },
+    { [young.id]: { modes: ['reflection'], medium_id: final.objects[1].id } },
+  ]) {
+    const rejected = await page.request.patch(path, { data: {
+      expected_basis_version: latest.basis_version, structured_script: {
+        objects: final.objects, scenes: [{ ...scene, items: [{ ...first[0], participation }] }],
+      },
+    } })
+    assert.equal(rejected.status(), 422)
+  }
+  assert.deepEqual((await send(path)).structured_script, final)
 } finally {
   await cleanup()
 }

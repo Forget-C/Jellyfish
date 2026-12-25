@@ -7,7 +7,7 @@ import type { ScriptParticipant } from './ScriptParticipant';
 /**
  * 稳定场次标识独立于场序。
  */
-export type ScriptScene = {
+export type ScriptScene_Output = {
     id: string;
     heading?: string;
     source_number?: string;
