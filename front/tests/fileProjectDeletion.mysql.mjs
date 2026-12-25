@@ -61,7 +61,9 @@ try {
     expected_profile_images: reviewedPhotos(await data(await admin.get(actors + '/' + source + '/images'))),
     name: 'copy-' + run,
   } }))
-  const copy = { ...original, id: (await data(await admin.get(actors + '/' + library.id + '/images'))).items[0].file_id }
+  const copyId = (await data(await admin.get(actors + '/' + library.id + '/images'))).items[0].file_id
+  const copy = { ...await data(await member.get(files + '/' + copyId)), buffer: original.buffer }
+  assert.ok(!copy.name.includes(original.name))
   assert.notEqual(copy.id, original.id)
   const shared = await upload('shared', 'blue')
   await data(await admin.put(files + '/' + shared.id + '/projects/' + b + '?request_id=' + randomUUID()))

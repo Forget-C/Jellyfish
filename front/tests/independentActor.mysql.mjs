@@ -32,13 +32,22 @@ try {
   const cast = await send(entities + 'actor', { id: crypto.randomUUID(), project_id: id, name: '项目演员' })
   await assignActor(send, role, cast.id)
   const images = async path => (await send(path + '/images')).items
-  const publish = async name => send(role + '/publish-to-library', {
-    name, expected_profile_images: (await images(role)).map(({ id, file_id, view_angle, is_primary, is_view_default }) =>
-      ({ id, file_id, view_angle, is_primary, is_view_default })),
+  const source = entities + 'actor/' + cast.id
+  const legacy = async () => page.request.post(role + '/publish-to-library', { data: {
+    name: '林渡副本', expected_profile_images: reviewedPhotos(await send(role + '/images')),
+  } })
+  assert.equal((await legacy()).status(), 409)
+  const portrait = await picture('正面', 'purple')
+  const upload = await page.request.post(studio + '/files/upload', { multipart: { file: portrait, project_id: id } })
+  assert.ok(upload.ok(), await upload.text())
+  const member = await send(source + '/images', { file_id: (await upload.json()).data.id, view_angle: 'FRONT' })
+  const publish = async name => send(source + '/publish-to-library', {
+    name, expected_profile_images: reviewedPhotos(await send(source + '/images')),
   })
-  const shared = await publish('林渡副本')
+  const shared = await publish('江涛副本')
   const actor = entities + 'actor/' + shared.id
-  assert.equal(shared.source_character_id, character.id)
+  assert.equal(shared.source_id, cast.id)
+  assert.ok(!shared.source_character_id && shared.details_editable)
   const patch = (path, data) => send(path, data, 'PATCH')
   const remove = path => send(path, undefined, 'DELETE')
   const removeReviewed = async path => remove(path + '?review=' + (await send(path + '/removal')).review)
@@ -63,24 +72,13 @@ try {
   })
   const alternate = initial.find(row => !row.is_view_default)
   await patch(actor + '/images/' + alternate.id, selectBoth(alternate, initial))
-  assert.equal((await page.request.patch(actor, { data: { name: '未开放' } })).status(), 403)
-  await page.goto(origin + '/projects/' + id + '?tab=roles')
-  await button(character.name).click()
-  const link = page.getByRole('link', { name: '查看库中资产' }).first()
-  await page.goto(new URL(await link.getAttribute('href'), origin).href)
-  const locked = page.getByText('从角色转化 · 详情只读').first()
-  const edit = async () => {
-    await locked.waitFor()
-    await button('添加详情').click()
-    await button('继续编辑').click()
-  }
-  await edit()
-  assert.equal((await send(actor)).details_editable, false)
-  await page.reload()
-  await edit()
+  await page.goto(origin + '/assets?tab=actor')
+  await page.getByRole('link', { name: shared.name, exact: true }).click()
+  await page.locator('input[value="江涛副本"]').waitFor()
   await page.getByRole('textbox', { name: '名称', exact: true }).fill('独立演员')
+  const result = page.waitForResponse(r => r.url().endsWith('/actor/' + shared.id) && r.request().method() === 'PATCH')
   await button('保存设定').click()
-  await page.getByText('从角色转化', { exact: true }).waitFor()
+  assert.ok((await result).ok())
   assert.equal((await send(actor)).details_editable, true)
   assert.equal((await send(actor)).name, '独立演员')
   await patch(actor, { supplementary_info: '仅库中维护', expected_settings: { supplementary_info: (await send(actor)).supplementary_info } })
@@ -99,11 +97,11 @@ try {
   const library = await images(actor)
   assert.ok(library.some(row => row.id === alternate.id && row.is_primary && row.is_view_default))
   const received = await images(local)
-  const all = [...original, ...library, ...received]
-  assert.equal(new Set(all.map(row => row.file_id)).size, 7)
+  const all = [member, ...original, ...library, ...received]
+  assert.equal(new Set(all.map(row => row.file_id)).size, 8)
   // 角色与演员的图片成员使用各自的编号空间。
   assert.equal(new Set(original.map(row => row.id)).size, 1)
-  assert.equal(new Set([...library, ...received].map(row => row.id)).size, 6)
+  assert.equal(new Set([member, ...library, ...received].map(row => row.id)).size, 7)
   const bytes = async row => {
     const download = await page.request.get(studio + '/files/' + row.file_id + '/download')
     assert.ok(download.ok())
@@ -118,14 +116,16 @@ try {
     }
   }
   await verify(received, library)
-  assert.deepEqual(await bytes(original[0]), await bytes(initial.find(row => row.is_primary)))
+  assert.deepEqual(await bytes(initial.find(row => row.is_primary)), portrait.buffer)
+  assert.notDeepEqual(await bytes(original[0]), portrait.buffer)
   const snapshots = new Map()
   for (const row of all) snapshots.set(row.file_id, await bytes(row))
   for (const row of initial.filter(row => originals.has(row.file_id))) assert.deepEqual(snapshots.get(row.file_id), originals.get(row.file_id))
   const change = async (path, rows, name, angle) => {
     const expected_settings = { name: (await send(path)).name }
-    const forbidden = { supplementary_info: '禁止改写', expected_settings: { supplementary_info: imported.supplementary_info } }
-    assert.equal((await page.request.patch(path, { data: forbidden })).status(), 403)
+    await patch(path, { supplementary_info: '仅项目', expected_settings: { supplementary_info: imported.supplementary_info } })
+    assert.equal((await send(path)).supplementary_info, '仅项目')
+    assert.equal((await send(actor)).supplementary_info, '仅库中维护')
     const data = { name, expected_settings }
     await patch(path, data)
     assert.equal((await page.request.patch(path, { data })).status(), 409)
@@ -142,7 +142,8 @@ try {
   assert.equal((await page.request.delete(role + '/images/' + original[0].id)).status(), 409)
   const current = await images(role)
   assert.deepEqual(current, original)
-  assert.equal((await publish('不要同步')).id, shared.id)
+  await assert.rejects(publish('不要同步'), /409 .*已有入库副本/)
+  assert.equal((await publish('江涛副本')).id, shared.id)
   assert.deepEqual(await images(actor), library)
   assert.equal((await send(actor)).name, '独立演员')
   assert.deepEqual(await images(local), received)
@@ -155,11 +156,13 @@ try {
   await removeReviewed(actor)
   assert.equal((await page.request.get(actor)).status(), 404)
   assert.equal((await send(role)).library_copy_id, null)
+  assert.equal((await legacy()).status(), 409)
+  assert.equal((await send(source)).library_copy_id, null)
   const replacement = await publish('再入库')
   assert.notEqual(replacement.id, shared.id)
   const fresh = await images(entities + 'actor/' + replacement.id)
   assert.equal(fresh.length, 1)
-  assert.deepEqual(await bytes(fresh[0]), snapshots.get(current[0].file_id))
+  assert.deepEqual(await bytes(fresh[0]), snapshots.get(member.file_id))
   assert.ok(fresh.every(row => !all.some(old => old.file_id === row.file_id)))
   assert.deepEqual(await images(local), remaining)
   assert.deepEqual(await images(role), current)

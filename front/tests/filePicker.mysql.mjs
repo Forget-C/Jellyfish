@@ -111,10 +111,18 @@ try {
     await browse.click()
     const search = modal.getByLabel('搜索素材')
     await search.fill(run)
-    const query = page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes(files + '?q=' + run))
+    const query = page.waitForResponse(r => {
+      const url = new URL(r.url())
+      return r.request().method() === 'GET' && url.pathname === files && url.searchParams.get('q') === run
+    })
     await search.press('Enter')
     const images = await data(await query)
-    assert.deepEqual(images.items.map(row => row.id).sort(), [image.id, privateImage.id, copy.file_id].sort())
+    // 库演员的独立副本不沿用私有文件名，仍可用自己的名称检索。
+    assert.deepEqual(images.items.map(row => row.id).sort(), [image.id, privateImage.id].sort())
+    const portrait = await data(await member.get(files + '/' + copy.file_id))
+    assert.ok(!portrait.name.includes(run))
+    const byName = await data(await member.get(files, { params: { q: portrait.name } }))
+    assert.deepEqual(byName.items.map(row => row.id), [copy.file_id])
     await candidate(image).click()
     await confirm.waitFor()
     for (const [source, target] of [['none', 'operate'], ['operate', 'read']]) {

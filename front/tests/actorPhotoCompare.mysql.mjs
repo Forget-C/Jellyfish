@@ -78,11 +78,10 @@ try {
   for (const row of [front, side, other, copy]) {
     const card = region.getByRole('figure').filter({ hasText: row.file_id })
     await card.getByRole('img').first().evaluate(img => img.decode())
-    const caption = await card.innerText()
-    assert.ok(caption.includes('#' + row.id))
-    assert.ok(caption.includes(row === side ? '侧面' : '正面'))
-    assert.equal(caption.includes('主图'), row.is_primary)
-    assert.equal(caption.includes('视角默认'), row.is_view_default)
+    // 只比对已存状态，避免把「设为主图」等操作当作当前选择。
+    const caption = ['#' + row.id, '·', row === side ? '侧面' : '正面',
+      row.is_primary && '主图', row.is_view_default && '视角默认'].filter(Boolean).join(' ')
+    await card.getByText(caption, { exact: true }).waitFor()
     if (row === other) await card.getByText('可放大原图人工核对').waitFor()
     else await card.getByText(/对端相同内容/).waitFor()
   }

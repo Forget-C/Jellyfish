@@ -121,8 +121,12 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username,
   assert.ok(await checked.isChecked())
   await name.fill('安全输入')
   const derive = async () => {
-    const result = page.waitForResponse(r => r.url().endsWith('/derive'))
-    await button('确认衍生').click()
+    // 首次核权失败后先等确认按钮退出加载状态，再提交下一次独立确认。
+    await form.locator('button.ant-btn-loading').first().waitFor({ state: 'hidden' })
+    const [result] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/derive') && r.request().method() === 'POST'),
+      button('确认衍生').click(),
+    ])
     return result
   }
   await set({ subject: null })

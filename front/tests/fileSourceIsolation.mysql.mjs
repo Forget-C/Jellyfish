@@ -43,7 +43,7 @@ async function upload(who, project_id, pixels = buffer) {
   return (await data(await who.post(files + '/upload', { multipart: project_id ? { file, project_id } : { file } }))).id
 }
 async function list(who, expected, params = {}) {
-  const result = await data(await who.get(files, { params: { q: run, ...params } }))
+  const result = await data(await who.get(files, { params }))
   console.log('list', params, result.items.map(row => row.id))
   assert.equal(result.pagination.total, expected.length)
   assert.deepEqual(result.items.map(row => row.id).sort(), [...expected].sort())
@@ -118,7 +118,9 @@ try {
   const local = await picture(operator, imported.id)
   assert.equal(new Set([local, shared, exclusive]).size, 3)
   await download(operator, local)
+  // 复制演员不能泄露上传时的私有文件名。按项目核对全量，再按原名确认搜不到副本。
   await list(operator, [local], { project_id: b })
+  await list(operator, [], { project_id: b, q: run })
   await denied(await reader.get(files + '/' + local))
   await denied(await other.get(files + '/' + local + '/download'))
   console.log({ local, imported: imported.id })
@@ -217,6 +219,8 @@ try {
   assert.notEqual(adjacent, adjacentCopy)
   await list(admin, [personal, ordinary, shared, exclusive, local])
   await list(other, [twin, adjacent, adjacentCopy])
+  await list(admin, [personal, ordinary, exclusive], { q: run })
+  await list(other, [twin, adjacent], { q: run })
   await download(other, twin)
   console.log(run, 'source isolation passed')
 } finally {
