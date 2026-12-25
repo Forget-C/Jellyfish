@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.core.story_relations import relations
-from app.schemas.studio.story_relations import DirectQuery, RelationWrite
+from app.schemas.studio.story_relations import DirectQuery, RelationWrite, StoryRelation
 from app.services.studio.story_identities import ProjectStoryGraph
 
 
@@ -76,6 +76,13 @@ def _matches(edge, values):
     fields = ('scope', 'start_year', 'end_year', 'condition', 'term', 'kinship_type', 'position',
               'share', 'name', 'source_role', 'target_role', 'role')
     return all((str(v) if (v := getattr(edge, key)) is not None else None) == values.get(key) for key in fields)
+
+
+def matches_decision(row, receipt):
+    """同一句可同时记载在任和完整任期，分别跟踪原决定中的限定。"""
+    if row['code'] != receipt['semantic'] or (row.get('period') or {}).get('change') in ('denied', 'ended'):
+        return False
+    return _matches(StoryRelation.model_validate(receipt), _conditions(row))
 
 
 async def adopt(db, item, source):

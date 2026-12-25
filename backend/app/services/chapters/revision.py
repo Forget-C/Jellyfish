@@ -44,6 +44,22 @@ def locate_quote(after, quote, expected, context=quote_context):
     return found
 
 
+def _retained_prefix(before, after):
+    """仅删除完整后文或独立整行时，返回未受改动的前文边界。"""
+    if len(after) >= len(before):
+        return 0
+    if before.startswith(after) and after.endswith(('。', '！', '？', '!', '?')):
+        return len(after)
+    # 同一行里出现的新否定、说明和前文改写仍须重新确认。
+    changed = next((i for i, (a, b) in enumerate(zip(before, after)) if a != b), len(after))
+    cut = after.rfind('\n', 0, changed) + 1
+    resume = cut + len(before) - len(after)
+    if (cut and before[resume - 1] == '\n' and before[resume:] == after[cut:]
+            and before[:cut].rstrip().endswith(('。', '！', '？', '!', '?'))):
+        return cut
+    return 0
+
+
 def relocate(data, before, after):
     """唯一摘录直接平移，重复摘录用上下文消歧，无法确定则保留原锚点。"""
     if before == after:
@@ -74,7 +90,7 @@ def relocate(data, before, after):
     broken = set()
     supported = set()
 
-    trimmed = before.startswith(after) and after.endswith(('。', '！', '？', '!', '?'))
+    retained = _retained_prefix(before, after)
     names = {}
     for person in (data.get('identity_reading') or {}).get('identities', []):
         names.setdefault(person['name'], []).append(person['id'])
@@ -84,9 +100,9 @@ def relocate(data, before, after):
         # 仅同句直接支持、没有同名歧义的具名提及可在删去后文时只核对前文和本句。
         # 代词、跨句支持和反证仍核对相邻语境。
         ids = names.get(row['excerpt'], [])
-        direct = (trimmed and len(ids) == 1 and ids == ([owner] if owner else row.get('targets'))
+        direct = (row['end'] <= retained and len(ids) == 1 and ids == ([owner] if owner else row.get('targets'))
                   and after.startswith(row['excerpt'], row['start']) and row.get('evidence') and all(
-                      not c.get('purpose') and c['start'] <= row['start'] and row['end'] <= c['end']
+                      not c.get('purpose') and c['start'] <= row['start'] and row['end'] <= c['end'] <= retained
                       and after.startswith(c['excerpt'], c['start'])
                       and not re.search(r'[。！？!?；;\r\n]', c['excerpt'][:-1]) for c in row['evidence']))
         item = dict(row) if direct else move(row)
