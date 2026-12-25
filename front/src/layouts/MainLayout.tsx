@@ -5,7 +5,7 @@ import { Link, Outlet, useLocation, useMatches, useNavigate } from 'react-router
 import { useTranslation } from 'react-i18next'
 import brandLogo from '../../logo.svg'
 import { useUiText } from '../uiText'
-import { ProjectReadOnly, usePageAccess } from '../store/usePageAccess'
+import { PageAccessUnavailable, ProjectReadOnly, usePageAccess } from '../store/usePageAccess'
 import { useCurrentUser, useIdentityStore } from '../store/useCurrentUser'
 import { appearances, useAppStore } from '../store/useAppStore'
 import { TaskCenter } from '../pages/aiStudio/components/TaskCenter'
@@ -139,6 +139,8 @@ export default function MainLayout() {
     {page.unavailable && <Alert className="app-identity-warning" type="warning"
       message={uiText("暂时无法核实资格，本机输入已保留。")}
       action={<Button onClick={page.retry}>{uiText("重试")}</Button>} />}
-    <TaskRuntimeProvider>{standaloneCanvas ? <StandaloneCanvas /> : <OrdinaryLayout />}</TaskRuntimeProvider>
+    <PageAccessUnavailable.Provider value={page.unavailable}>
+      <TaskRuntimeProvider>{standaloneCanvas ? <StandaloneCanvas /> : <OrdinaryLayout />}</TaskRuntimeProvider>
+    </PageAccessUnavailable.Provider>
   </ProjectReadOnly.Provider>
 }

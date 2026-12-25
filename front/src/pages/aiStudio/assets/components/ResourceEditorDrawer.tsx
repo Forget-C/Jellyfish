@@ -1,7 +1,8 @@
 import { personChanges, personDrafts, personDraftScope, type PersonDraft, type Fields } from './personDraft'
 import { readWorkDraft, removeWorkDraft, writeWorkDraft } from '../../../../store/workDraft'
 import { useUiText } from '../../../../uiText'
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { PageAccessUnavailable } from '../../../../store/usePageAccess'
+import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PlusOutlined, ReloadOutlined, CloseOutlined } from '@ant-design/icons'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { InputRef } from 'antd'
@@ -66,8 +67,15 @@ type Props = {
   onKindChange?: (kind: 'character' | 'scene' | 'prop', name: string, description: string) => void
 }
 
+/** 核权中断时卸载人物编辑器及其弹层，恢复后重读正式资料，由本人决定是否恢复本机稿。 */
+export function ResourceEditorDrawer(props: Props) {
+  const unavailable = useContext(PageAccessUnavailable)
+  if (unavailable && (props.kind === 'actor' || props.kind === 'character')) return null
+  return <ResourceEditor {...props} />
+}
+
 /** 新建和详情共用对象草稿，生成设置只保留在本次打开的编辑器内。 */
-export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetId, seed, onClose, onSaved, onMainImageSaved, objectKind, onKindChange, initialPage = 'editor', drawer, inline, fullDetails = false, renderToolbar }: Props) {
+function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onClose, onSaved, onMainImageSaved, objectKind, onKindChange, initialPage = 'editor', drawer, inline, fullDetails = false, renderToolbar }: Props) {
   const uiText = useUiText()
   const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 767px)').matches)
   useEffect(() => {
