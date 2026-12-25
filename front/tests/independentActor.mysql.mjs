@@ -53,8 +53,14 @@ try {
   const removeReviewed = async path => remove(path + '?review=' + (await send(path + '/removal')).review)
   const original = await images(role)
   const initial = await images(actor)
+  const selectBoth = (member, rows) => ({
+    is_primary: true, is_view_default: true,
+    expected_choice: { file_id: member.file_id, view_angle: member.view_angle,
+      primary: rows.find(m => m.is_primary).id,
+      view_default: rows.find(m => m.view_angle === member.view_angle && m.is_view_default).id },
+  })
   const alternate = initial.find(row => !row.is_view_default)
-  await patch(actor + '/images/' + alternate.id, { is_primary: true, is_view_default: true })
+  await patch(actor + '/images/' + alternate.id, selectBoth(alternate, initial))
   assert.equal((await page.request.patch(actor, { data: { name: '未开放' } })).status(), 403)
   await page.goto(origin + '/projects/' + id + '?tab=roles')
   await button('林渡').click()
@@ -116,7 +122,7 @@ try {
   const change = async (path, rows, name, angle) => {
     await patch(path, { name, expected_settings: { name: (await send(path)).name } })
     const chosen = rows.find(row => row.view_angle === angle && !row.is_primary)
-    await patch(path + '/images/' + chosen.id, { is_primary: true, is_view_default: true })
+    await patch(path + '/images/' + chosen.id, selectBoth(chosen, rows))
     const prior = path + '/images/' + rows.find(row => row.is_primary).id
     if (path === role) await remove(prior)
     else await removeReviewed(prior)

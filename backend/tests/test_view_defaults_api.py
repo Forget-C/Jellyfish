@@ -21,18 +21,29 @@ async def test_view_default_is_stable_and_independent_of_primary(tmp_path, kind)
         created = await client.post(endpoint, json={'id': 'subject', 'name': '默认图对象', 'project_id': 'p1'})
         assert created.status_code == 201, created.text
         images = endpoint + '/subject/images'
-        first = (await client.post(images, json={'view_angle': 'LEFT', 'file_id': 'image1'})).json()['data']
+        initial = await client.post(images, json={'view_angle': 'LEFT', 'file_id': 'image1'})
+        if kind == 'character':
+            assert initial.status_code == 409 and '角色档案照已停写' in initial.text
+            assert not (await client.get(images)).json()['data']['items']
+            return
+        first = initial.json()['data']
         assert first['is_view_default'] is True
         second = (await client.post(images, json={'view_angle': 'LEFT', 'file_id': 'image1'})).json()['data']
         assert second['is_view_default'] is False
-        selected = await client.patch(f"{images}/{second['id']}", json={'is_view_default': True})
+        choice = {'is_view_default': True}
+        if kind == 'actor':
+            choice['expected_choice'] = {'file_id': 'image1', 'view_angle': 'LEFT', 'view_default': first['id']}
+        selected = await client.patch(f"{images}/{second['id']}", json=choice)
         assert selected.status_code == 200, selected.text
         rows = (await client.get(images)).json()['data']['items']
         assert [row['id'] for row in rows if row['is_view_default']] == [second['id']]
         assert next(row for row in rows if row['id'] == first['id'])['is_primary'] is True
         assert (await client.patch(f"{images}/{second['id']}", json={'view_angle': 'BACK'})).status_code == 422
         assert (await client.patch(f"{images}/{second['id']}", json={'is_view_default': False})).status_code == 422
-        await client.delete(f"{images}/{second['id']}")
+        member = f"{images}/{second['id']}"
+        if kind == 'actor':
+            member += '?review=' + (await client.get(member + '/removal')).json()['data']['review']
+        await client.delete(member)
         rows = (await client.get(images)).json()['data']['items']
         assert next(row for row in rows if row['id'] == first['id'])['is_view_default'] is True
 
@@ -122,6 +133,11 @@ async def test_angle_correction_checks_both_defaults_and_file(tmp_path, kind):
         endpoint = f'/api/v1/studio/entities/{kind}'
         await client.post(endpoint, json={'id': 'subject', 'name': '校正', 'project_id': 'p1'})
         images = endpoint + '/subject/images'
+        if kind == 'character':
+            rejected = await client.patch(images + '/1', json={'view_angle': 'LEFT'})
+            assert rejected.status_code == 409 and '角色档案照已停写' in rejected.text
+            return
+
         async def add(angle):
             response = await client.post(images, json={'view_angle': angle, 'file_id': 'image1'})
             return response.json()['data']['id']
@@ -142,3 +158,43 @@ async def test_angle_correction_checks_both_defaults_and_file(tmp_path, kind):
         assert result.status_code == 200, result.text
         assert result.json()['data']['is_primary']
         assert not result.json()['data']['is_view_default']
+
+
+@pytest.mark.asyncio
+async def test_actor_choices_require_current_preview(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        actors = '/api/v1/studio/entities/actor'
+        await client.post(actors, json={'id': 'subject', 'name': '演员'})
+        images = actors + '/subject/images'
+        first, second, third = [(await client.post(images, json={'file_id': 'image1'})).json()['data']
+                                for _ in range(3)]
+        expected = {'file_id': 'image1', 'view_angle': 'FRONT', 'primary': first['id']}
+        target = f"{images}/{second['id']}"
+        for preview in [None, {}, {**expected, 'primary': True}]:
+            result = await client.patch(target, json={'is_primary': True, 'expected_choice': preview})
+            assert result.status_code == 422, result.text
+        assert (await client.patch(target, json={'is_primary': True})).status_code == 422
+        change = {'is_primary': True, 'expected_choice': expected}
+        assert (await client.patch(target, json=change)).status_code == 200
+        assert (await client.patch(f"{images}/{third['id']}", json=change)).status_code == 409
+        view = {'is_view_default': True, 'expected_choice': {
+            'file_id': 'image1', 'view_angle': 'FRONT', 'view_default': first['id'],
+        }}
+        assert (await client.patch(f"{images}/{third['id']}", json=view)).status_code == 200
+        assert (await client.patch(target, json=view)).status_code == 409
+        rows = (await client.get(images)).json()['data']['items']
+        assert [row['id'] for row in rows if row['is_primary']] == [second['id']]
+        assert [row['id'] for row in rows if row['is_view_default']] == [third['id']]
+
+
+@pytest.mark.asyncio
+async def test_actor_append_never_overrides_existing_choices(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        actors = '/api/v1/studio/entities/actor'
+        await client.post(actors, json={'id': 'subject', 'name': '演员'})
+        images = actors + '/subject/images'
+        flags = {'file_id': 'image1', 'is_primary': True, 'is_view_default': True}
+        first = (await client.post(images, json=flags)).json()['data']
+        second = (await client.post(images, json=flags)).json()['data']
+        assert first['is_primary'] and first['is_view_default']
+        assert not second['is_primary'] and not second['is_view_default']
