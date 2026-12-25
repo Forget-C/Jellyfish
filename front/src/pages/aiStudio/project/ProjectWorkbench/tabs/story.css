@@ -42,3 +42,6 @@
 .story-queue .story-source { min-height: 44px; border: 0; border-bottom: 1px solid var(--app-border); background: transparent; }
 .story-queue fieldset { min-width: 0; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); border: 0; padding: 0; }
 .story-queue summary { cursor: pointer; }
+.project-outline-chapter { padding-block: 16px; border-bottom: 1px solid var(--app-border); overflow-wrap: anywhere; }
+.project-outline-chapter p { white-space: pre-wrap; line-height: 1.75; margin-block: 6px; }
+.project-outline-chapter small { color: var(--app-muted); }

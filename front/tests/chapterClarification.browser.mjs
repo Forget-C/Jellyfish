@@ -4,13 +4,14 @@ import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
 import { singleEnv, raw, events, outline, identities, claim } from './chapter-single-fixture.mjs'
 
 const variants = ['相信了', '不相信', '旁人', '先保存', '润色', '空结果', '漏判断', '连续', '检索', '拆句漏判断', '无关接收', '无关认知']
+const verifySource = process.argv.includes('--source')
 const basis = process.argv.includes('--basis')
 const interleave = process.argv.includes('--interleave')
 if (interleave) assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:/)
 const layouts = process.argv.includes('--layouts')
-for (const variant of basis ? ['漏判断'] : layouts || interleave ? ['检索'] : process.argv.length > 2 ? process.argv.slice(2) : variants) {
+for (const variant of verifySource ? ['连续'] : basis ? ['漏判断'] : layouts || interleave ? ['检索'] : process.argv.length > 2 ? process.argv.slice(2) : variants) {
   assert.ok(variants.includes(variant))
-  const offset = basis ? 1233 : interleave ? 1326 : layouts ? 918 : variants.indexOf(variant) * 100
+  const offset = verifySource ? 109 : basis ? 1233 : interleave ? 1326 : layouts ? 918 : variants.indexOf(variant) * 100
   const other = variant === '旁人'
   const saved = variant === '先保存'
   const weather = variant === '无关认知'
@@ -278,7 +279,10 @@ for (const variant of basis ? ['漏判断'] : layouts || interleave ? ['检索']
       await button(/车间 · 编辑章节/).click()
       await button('故事理解').click()
     }
+    const lookup = studio + '/chapters/saved-source?project_id=canvas-project&chapter_index=1&event=6'
+    if (verifySource) assert.equal((await send(lookup)).action, '没有听见')
     await run(saved)
+    if (verifySource) assert.equal((await send(lookup)).action, '没有听见')
     if (continuous) assert.equal((await history()).length, search ? 3 : 2)
     const calls = (await send(controls)).analysis_calls.map(JSON.parse)
     const prompt = calls.at(-1)
@@ -410,7 +414,12 @@ for (const variant of basis ? ['漏判断'] : layouts || interleave ? ['检索']
       await checkSavedLayouts(device, url, text, summary, ending)
       assert.deepEqual(await read(path), current)
     }
-    if (continuous) await restoreHistory({ fresh, read, path, controls, first, current, receipt, check })
+    if (verifySource) {
+      assert.equal((await read(lookup.replace('event=6', 'event=5'))).action, '听清')
+      assert.equal((await read(lookup)).action, '不相信')
+    }
+    if (continuous) await restoreHistory({ fresh, read, path, controls, first, current, receipt, check, lookup })
+    if (verifySource) assert.equal((await read(lookup)).action, '没有听见')
     assert.equal((await read(controls)).analysis_calls.length, calls.length)
     console.log(variant, id, current.basis_version, calls.length)
   } finally {
@@ -418,7 +427,7 @@ for (const variant of basis ? ['漏判断'] : layouts || interleave ? ['检索']
   }
 }
 
-async function restoreHistory({ fresh, read, path, controls, first, current, receipt, check }) {
+async function restoreHistory({ fresh, read, path, controls, first, current, receipt, check, lookup }) {
   const button = name => fresh.getByRole('button', { name, exact: true })
   const field = fresh.getByRole('textbox', { name: '章节原文', exact: true })
   const history = () => read(path + '/history')
@@ -433,6 +442,7 @@ async function restoreHistory({ fresh, read, path, controls, first, current, rec
     const prior = fresh.getByRole('textbox', { name: '记录 · 章节原文' })
     assert.equal(await prior.inputValue(), raw)
     assert.equal(await prior.isEditable(), false)
+    if (verifySource) assert.equal((await read(lookup)).action, '不相信')
   }
   const permission = read_only => read(controls, { subject: ['default', 'admin'], read_only })
   await compare()
@@ -454,6 +464,7 @@ async function restoreHistory({ fresh, read, path, controls, first, current, rec
     await fresh.getByText(first.summary, { exact: true }).first().waitFor()
     assert.deepEqual(await read(path), current)
     assert.deepEqual(await history(), records)
+    if (verifySource) assert.equal((await read(lookup)).action, '不相信')
     if (!save) {
       await check?.(current, '仍不相信')
       await button('放弃草稿').click()
