@@ -26,7 +26,7 @@ for script in "$@"; do
     cp backend/tests/generation_canvas_runtime_browser_server.py "$out/$old/backend/tests/"
     ln -s "$PWD/front/node_modules" "$out/$old/front/node_modules"
   fi
-  env -i PORTRAIT_OLD_TREE="$out/$old" HOME="$HOME" PATH="$PATH" LANG=en_US.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+  env -i S05A3_LAYOUTS="${S05A3_LAYOUTS:-}" PORTRAIT_OLD_TREE="$out/$old" HOME="$HOME" PATH="$PATH" LANG=en_US.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
     CANVAS_BROWSER_MYSQL_STARTUP_MS=120000 CANVAS_TEST_PYTHON="$CANVAS_TEST_PYTHON" \
     CANVAS_BROWSER_DATABASE_URL="mysql+aiomysql://root:check03@127.0.0.1:$port/$name" \
     JELLYFISH_BROWSER_OUTPUT="$out/$script" XDG_CACHE_HOME="$out/$script/cache" \
