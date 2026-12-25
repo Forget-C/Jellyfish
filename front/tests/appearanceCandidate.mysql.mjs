@@ -1,4 +1,4 @@
-// 样本 A：从产品入口生成，经公开任务、原件与提供方实收核对，尚未采用。
+// 样本 A：从产品入口生成，经公开任务、原件与提供方实收核对，先核对待采用，再确认单图建档。
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -64,6 +64,67 @@ try {
   }
   await send(controls, { subject })
   assert.deepEqual((await send(api + '/api/v1/film/tasks?project_id=' + project.id)).items.map(row => row.task_id), [task_id])
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('选用这张图片').click({ timeout: 5000 })
+  await button('取消选择').click()
+  await checkEmpty()
+  await button('选用这张图片').click()
+  const name = page.getByRole('textbox', { name: '演员姓名' })
+  await name.fill('江涛')
+  await page.getByRole('combobox', { name: '档案照视角' }).click()
+  await page.locator('.ant-select-item-option').getByText('正面', { exact: true }).click()
+  const create = studio + '/entities/actor/image-source'
+  const confirm = async () => {
+    const pending = page.waitForResponse(r => r.url().endsWith('/entities/actor/image-source') && r.request().method() === 'POST')
+    await Promise.all([pending, button('确认创建演员').click({ timeout: 4000 })])
+    return pending
+  }
+  await send(controls, { unavailable_media_key: 'generated/' + task_id + '/0' })
+  const missing = await confirm()
+  assert.equal(missing.status(), 409, await missing.text())
+  await checkEmpty()
+  await send(controls, { unavailable_media_key: null })
+  const saved = await confirm()
+  assert.equal(saved.status(), 201, await saved.text())
+  const payload = saved.request().postDataJSON()
+  const actor = (await saved.json()).data
+  assert.equal(actor.name, '江涛')
+  assert.equal(actor.origin, 'created')
+  assert.equal(actor.project_id, project.id)
+  assert.equal(actor.id, payload.id)
+  assert.deepEqual(payload.images, [{ file_id: detail.id, view_angle: 'FRONT' }])
+  assert.ok(!actor.supplementary_info && !actor.description && !actor.style && !actor.prompt_template_id)
+  const replay = await send(create, payload)
+  assert.equal(replay.id, actor.id)
+  assert.equal((await page.request.post(create, { data: { ...payload, name: '不同姓名' } })).status(), 409)
+  const actors = studio + '/entities/actor'
+  assert.deepEqual((await send(actors + '?project_id=' + project.id)).items.map(item => item.id), [actor.id])
+  assert.deepEqual((await send(studio + '/entities/character?project_id=' + project.id)).items, [])
+  const members = (await send(actors + '/' + actor.id + '/images')).items
+  assert.equal(members.length, 1)
+  const [member] = members
+  assert.equal(member.file_id, detail.id)
+  assert.equal(member.view_angle, 'FRONT')
+  assert.equal(member.is_primary, true)
+  assert.equal(member.is_view_default, true)
+  const adopted = await send(file)
+  assert.equal(adopted.usage_status, 'in_use')
+  assert.equal(adopted.usage_count, 1)
+  assert.equal(adopted.asset_locations.length, 1)
+  assert.equal(adopted.asset_locations[0].asset_id, actor.id)
+  assert.equal(adopted.asset_locations[0].image_id, member.id)
+  assert.deepEqual(await (await page.request.get(file + '/download')).body(), bytes)
+  assert.equal((await page.request.delete(file + '?project_id=' + project.id)).status(), 409)
+  assert.deepEqual((await send(api + '/api/v1/film/tasks/' + task_id + '/result')).outputs, result.outputs)
+  console.log({ actor: actor.id, member: member.id, location: adopted.asset_locations[0] })
+  await page.goto(origin)
+  await button('任务中心').click()
+  await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
+  const row = page.getByRole('dialog', { name: '任务历史' }).getByRole('row').filter({ hasText: '潮汐' }).filter({ hasText: '外貌候选' })
+  await row.getByRole('button', { name: '查看结果' }).click()
+  const dialog = page.getByRole('dialog', { name: '任务结果' })
+  await dialog.getByText('已采用至演员「江涛」').waitFor({ timeout: 5000 })
+  assert.equal(await dialog.locator('li img').getAttribute('data-preview-file-id'), detail.id)
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.equal(media_calls.length, 1)

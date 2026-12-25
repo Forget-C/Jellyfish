@@ -7,6 +7,7 @@ from app.services.studio.person_receipts import claim_person_request
 from sqlalchemy import select
 
 from app.models.studio import FileItem, FileUsage
+from app.models.task import Task, TaskOutput
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.file_scope import project_private_file_ids
 from app.services.studio.entity_images import checked_asset_file_id, require_image_writable
@@ -43,6 +44,21 @@ async def read_retry(db, spec, kind, request_id, fingerprint):
     if existing.source_request_hash != fingerprint:
         raise HTTPException(409, "该创建请求已用于其他内容")
     return await get_entity(db, entity_type=kind, entity_id=existing.id)
+
+
+async def image_source_origin(db, entity_type, request):
+    """由本项目候选建档是自主创建，照片出处仍由原件和任务输出追溯。"""
+    if request.source_id:
+        return "library"
+    if entity_type == "actor" and request.project_id:
+        files = {image.file_id for image in request.images}
+        candidates = await db.scalars(select(TaskOutput.file_id).join(Task, Task.id == TaskOutput.task_id).where(
+            Task.project_id == request.project_id, Task.target_type == "appearance_candidate",
+            Task.target_removed.is_(False), TaskOutput.file_id.in_(files),
+        ))
+        if files == set(candidates):
+            return "created"
+    return "upload"
 
 
 async def create_image_source(db, *, entity_type, request):
@@ -115,7 +131,7 @@ async def create_image_source(db, *, entity_type, request):
     if previous is not None:
         return previous
     target = spec.model(id=request.id, name=request.name, project_id=request.project_id,
-        origin="library" if request.source_id else "upload", source_kind=entity_type if request.source_id else None,
+        origin=await image_source_origin(db, entity_type, request), source_kind=entity_type if request.source_id else None,
         source_id=request.source_id, source_request_hash=fingerprint)
     if request.supplementary_info is not None:
         target.supplementary_info = request.supplementary_info.strip()
