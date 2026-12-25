@@ -20,7 +20,7 @@ type ActorPickerProps = { characterStyle?: string; characterDescription?: string
 export function DefaultActor({ characterStyle, characterDescription, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
   const [creating, setCreating] = useState(false)
-  const [created, setCreated] = useState(false)
+  const [created, setCreated] = useState<'only' | Actor>()
   const [importing, setImporting] = useState(false)
   const [missing, setMissing] = useState(false)
   const [photos, setPhotos] = useState<string[] | null>()
@@ -59,7 +59,6 @@ export function DefaultActor({ characterStyle, characterDescription, onManage, o
   useEffect(() => {
     if (!open) return
     setLoading(true)
-    setError('')
     const request = StudioEntitiesApi.list('actor', { projectId, q: query, page, pageSize: 8, order: 'created_at', isDesc: true })
     request.then(({ data }) => {
       setActors(data?.items as Actor[] ?? [])
@@ -92,11 +91,11 @@ export function DefaultActor({ characterStyle, characterDescription, onManage, o
     pending.current = null
     return actor_id
   }
-  const save = async () => {
+  const save = async (selection = choice) => {
     if (awaitingReview) return
     setSaving(true)
     try {
-      const id = choice?.id ?? null
+      const id = selection?.id ?? null
       if (onRecord) {
         if (!id) return
         await onRecord(id)
@@ -108,8 +107,9 @@ export function DefaultActor({ characterStyle, characterDescription, onManage, o
       onSaved(saved)
       setExpected(saved)
       setConflict(false)
-      if (!characterId || choiceRef.current === choice) setOpen(false)
+      if (!characterId || choiceRef.current === selection) setOpen(false)
     } catch (reason) {
+      setOpen(true)
       if (characterId && reason instanceof ApiError && reason.status === 409) {
         try {
           const { data } = await StudioEntitiesApi.get('character', characterId)
@@ -135,6 +135,8 @@ export function DefaultActor({ characterStyle, characterDescription, onManage, o
     <Button block className="mb-2" disabled={disabled || !!actorId && current?.id !== actorId} onClick={() => {
       pending.current = null
       setPage(1)
+      setCreated(undefined)
+      setError('')
       setQuery('')
       setExpected(actorId)
       setConflict(false)
@@ -161,16 +163,32 @@ export function DefaultActor({ characterStyle, characterDescription, onManage, o
     {creating && <AppearanceCandidateDrawer projectId={projectId}
       character={{ id: characterId, name: characterName, description: characterDescription ?? '',
         style: characterStyle, actor: current?.id === actorId && !current?.failed ? current : undefined }}
-      onAppended={() => setCreating(false)} onCreated={() => setCreated(true)} onClose={() => setCreating(false)} />}
-    {created && <Alert type="info" message={t('演员已创建，请在选角时另行选择。')} />}
+      casting={characterId && (!actorId || current && !current.failed) ? {
+        character: characterName ?? characterId, current: name,
+        onCast: async actor => {
+          // 保留进入选角时的原人选。建档已经完成，后续仅用选角回执补办。
+          setCreated(actor)
+          choiceRef.current = actor
+          setChoice(actor)
+          await save(actor)
+        },
+      } : undefined}
+      onAppended={() => setCreating(false)} onCreated={() => setCreated('only')} onClose={() => setCreating(false)} />}
+    {created && !open && <Alert type="info" message={created === 'only' ? t('演员已创建，请在选角时另行选择。') :
+      actorId === created.id ? t('演员「{{name}}」已建档并选用。', { name: created.name }) :
+        t('演员「{{name}}」已建档，请核对选角结果。', { name: created.name })} />}
     <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => !saving && setOpen(false)}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
-      okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? conflict ? t('核对后保存') : t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
+      okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? conflict ? t('核对后保存') : t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={() => save()}
       okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading || awaitingReview }}>
       <Space direction="vertical" className="w-full">
+        {created && created !== 'only' && actorId !== created.id &&
+          <Alert type="info" message={t('演员「{{name}}」已建档，请核对选角结果。', { name: created.name })} />}
         {onRecord && <div>{t('记录后保留当时的演员信息，不会更改默认选角。')}</div>}
-        {characterDescription !== undefined && <Button disabled={saving} onClick={() => {
+        {characterDescription !== undefined && <Button disabled={saving || awaitingReview} onClick={() => {
           setOpen(false)
+          setError('')
+          setConflict(false)
           setCreating(true)
         }}>{t('智能创建演员')}</Button>}
         {characterId && <Button disabled={saving} onClick={() => { setOpen(false); setImporting(true) }}>{t('从资产库导入演员')}</Button>}

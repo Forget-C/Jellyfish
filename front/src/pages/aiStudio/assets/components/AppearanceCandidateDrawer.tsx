@@ -6,7 +6,7 @@ import { useUiText } from '../../../../uiText'
 import { DrawerDiscardDialog } from '../../../../components/layout/DrawerDiscardDialog'
 import { buildFileDownloadUrl } from '../utils'
 import { CandidateDestinations } from '../../components/CandidateDestinations'
-import { useActorPhotoConfirmation } from './useActorPhotoConfirmation'
+import { type CandidateCasting, useActorPhotoConfirmation } from './useActorPhotoConfirmation'
 import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
 import { CandidateActor, suggestedPortrait, type TrialActor } from './CandidateActor'
 import { CandidateDirection, candidatePrompt, portraitTemplate, type CandidateCharacter, type Direction } from './CandidateDirection'
@@ -20,11 +20,12 @@ import { ResourceEditorFrame } from './ResourceEditorFrame'
 type Step = 'edit' | 'select' | 'confirm'
 
 /** 关闭抽屉只停止查看，已受理的候选由统一任务继续执行。 */
-export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, character, onClose, onCreated, onAppended }: {
+export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, character, casting, onClose, onCreated, onAppended }: {
   projectId?: string
   initialTaskId?: string
   actor?: TrialActor
   character?: CandidateCharacter
+  casting?: CandidateCasting
   onClose: () => void
   onAppended?: (id: string) => void | Promise<unknown>
   onCreated: (id: string) => void | Promise<unknown>
@@ -171,7 +172,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
   // 重读失败时不能将未取回的选项从本次确认中静默删去。
   const complete = chosen.length === selected.length
   const adoption = useActorPhotoConfirmation({
-    projectId, photos: complete ? chosen : [],
+    projectId, casting, photos: complete ? chosen : [],
     onCreated, onClose, onAppended: onAppended ?? onCreated,
   })
   const selectPhoto = (key: string) => {

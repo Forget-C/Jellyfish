@@ -1,20 +1,28 @@
 import { useRef, useState } from 'react'
-import { Alert, Button, Input, Select, Space, Tag } from 'antd'
+import { Alert, Button, Checkbox, Input, Select, Space, Tag } from 'antd'
 import { StudioEntitiesService } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { CandidateActorPicker, type AppendTarget } from './CandidateActorPicker'
 import { viewNames } from './CandidateViews'
 
+export type CandidateCasting = {
+  character: string
+  current: string
+  onCast: (actor: { id: string; name: string }) => Promise<void>
+}
+
 /** 候选与已有图共用确认内容和建档回执，刷新失败只重试重读。 */
-export function useActorPhotoConfirmation({ projectId, photos, onCreated, onAppended, onClose }: {
+export function useActorPhotoConfirmation({ projectId, photos, casting, onCreated, onAppended, onClose }: {
   projectId?: string
+  casting?: CandidateCasting
   photos: { fileId: string; viewAngle: string; taskId?: string; ordinal?: number }[]
   onAppended?: (id: string) => void | Promise<unknown>
   onCreated: (id: string) => void | Promise<unknown>
   onClose: () => void
 }) {
   const t = useUiText()
+  const [cast, setCast] = useState(false)
   const [appending, setAppending] = useState(false)
   const [target, setTarget] = useState<AppendTarget>()
   const pending = useRef<{ input: string; id: string } | undefined>(undefined)
@@ -81,7 +89,8 @@ export function useActorPhotoConfirmation({ projectId, photos, onCreated, onAppe
         saved = true
         setCreated(true)
       }
-      await onCreated(requestId)
+      if (casting && cast) await casting.onCast({ id: requestId, name: name.trim() })
+      else await onCreated(requestId)
       onClose()
     } catch (cause) {
       const message = appending ? t('已补入档案，请重试刷新。') : t('资源已创建，列表刷新失败；重试不会重复创建。')
@@ -91,17 +100,23 @@ export function useActorPhotoConfirmation({ projectId, photos, onCreated, onAppe
       setBusy(false)
     }
   }
-  const actionLabel = created ? t('重试刷新') : appending ? t('确认补入档案') : t('确认创建演员')
+  const actionLabel = created ? t('重试刷新') : appending ? t('确认补入档案') : casting && cast ? t('创建并选用') : t('确认创建演员')
   const action = <Button aria-label={actionLabel} type="primary" loading={busy}
     disabled={!primaryId || (appending ? !target : !name.trim())} onClick={confirm}>{actionLabel}</Button>
   const fields = primaryId && <>
     {error && <Alert type="error" message={error} />}
     {onAppended && <Space wrap>
       <Button disabled={busy || created || !appending} onClick={() => { setAppending(false); setTarget(undefined); setError('') }}>{t('创建新演员')}</Button>
-      <Button disabled={busy || created || appending} onClick={() => { setAppending(true); setError('') }}>{t('补入已有档案')}</Button>
+      <Button disabled={busy || created || appending} onClick={() => { setAppending(true); setCast(false); setError('') }}>{t('补入已有档案')}</Button>
     </Space>}
     {appending ? <CandidateActorPicker projectId={projectId} disabled={busy || created} value={target}
       onChange={actor => { setTarget(actor); setError('') }} /> : <>
+      {casting && <div>
+        <Checkbox checked={cast} disabled={busy || created} onChange={event => setCast(event.target.checked)}>
+          {t('同时选用为「{{name}}」的默认演员', { name: casting.character })}
+        </Checkbox>
+        <div>{t('当前人选：{{name}}。选角未完成时仍保留新演员和档案照。', { name: casting.current })}</div>
+      </div>}
       <label>{t('演员姓名')}<Input aria-label={t('演员姓名')} maxLength={255} value={name}
         disabled={busy || created} onChange={event => setName(event.target.value)} /></label>
       <label>{t('外貌补充信息（可选）')}<Input.TextArea aria-label={t('外貌补充信息（可选）')} rows={2}
@@ -136,6 +151,7 @@ export function useActorPhotoConfirmation({ projectId, photos, onCreated, onAppe
     setError('')
     if (!fileId || photos.length <= 1) {
       setAppending(false)
+      setCast(false)
       setTarget(undefined)
     }
     if (!fileId || primary === fileId) setPrimary('')
