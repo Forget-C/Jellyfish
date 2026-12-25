@@ -21,7 +21,7 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
-from app.services.chapters import fact_use, history, project_differences, storyboard_duplicates, storyboard_undo
+from app.services.chapters import fact_use, history, identity_outline, project_differences, storyboard_duplicates, storyboard_undo
 from app.services.common import (
     entity_not_found,
 )
@@ -60,6 +60,8 @@ async def list_chapters(
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
     project_id: str | None = Query(None, description="按项目过滤"),
     q: str | None = Query(None, description="关键字，过滤 title/summary"),
+    first_index: int | None = Query(None, ge=1, description="起始章，含本章"),
+    last_index: int | None = Query(None, ge=1, description="结束章，含本章"),
     order: str | None = Query(None, description="排序字段"),
     is_desc: bool = Query(False, description="是否倒序"),
     page: int = Query(1, ge=1),
@@ -71,6 +73,10 @@ async def list_chapters(
         stmt = stmt.where(Chapter.project_id == project.id)
     else:
         stmt = stmt.where(Chapter.project_id.in_(await readable_projects(db)))
+    if first_index is not None:
+        stmt = stmt.where(Chapter.index >= first_index)
+    if last_index is not None:
+        stmt = stmt.where(Chapter.index <= last_index)
     stmt = apply_keyword_filter(stmt, q=q, fields=[Chapter.title, Chapter.summary])
     stmt = apply_order(
         stmt,
@@ -163,7 +169,7 @@ async def decide_suggestion(
     chapter_id: str, project_id: str, choice: project_differences.SuggestionChoice,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
-    """对当前正式建议记录人工决定，不修改项目事实。"""
+    """处理当前正式建议，仅在主动采用时写入项目事实。"""
     await require_project(db, project_id, "read", lock=True)
     chapter = await require_chapter(db, chapter_id, "read", lock=True)
     if chapter.project_id != project_id or not await allows_story(db, project_id, "read") or not await allows_story(db, project_id, "update"):
@@ -181,6 +187,30 @@ async def chapter_project_differences(
     if not await allows_story(db, chapter.project_id, "read"):
         raise HTTPException(403, "无权读取故事资料")
     return success_response(await project_differences.differences(db, chapter))
+
+
+@router.get("/identity-outline", operation_id="identity_outline_chapters")
+async def identity_outline_chapters(
+    project_id: str, identity_id: UUID,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+    first_index: int | None = Query(None, ge=1),
+    last_index: int | None = Query(None, ge=1),
+    q: str | None = Query(None, description="章节标题或摘要"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=20),
+) -> ApiResponse[PaginatedData[identity_outline.OutlineMatch]]:
+    """按当前项目身份读取正式大纲中直接引用该身份的剧情。"""
+    await require_project(db, project_id, "read")
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    stmt = select(Chapter).where(Chapter.project_id == project_id).order_by(Chapter.index)
+    if first_index is not None:
+        stmt = stmt.where(Chapter.index >= first_index)
+    if last_index is not None:
+        stmt = stmt.where(Chapter.index <= last_index)
+    stmt = apply_keyword_filter(stmt, q=q, fields=[Chapter.title, Chapter.summary])
+    items, total = await identity_outline.filter_chapters(db, project_id, identity_id, stmt, page, page_size)
+    return paginated_response(items, page=page, page_size=page_size, total=total)
 
 
 @router.get("/{chapter_id}/outline-changes", operation_id="chapter_outline_changes")

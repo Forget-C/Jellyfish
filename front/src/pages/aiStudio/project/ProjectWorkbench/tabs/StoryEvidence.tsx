@@ -100,7 +100,7 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
     : item.value ?? t('待定')
   const label = (item: StoryFact) => t(fields[item.field] ?? definitions[item.field]?.label ?? item.field)
   const status = (item: StoryFact & { pending?: boolean }) => [
-    item.origin === 'manual' ? t('人工设定') : item.origin,
+    item.origin === 'chapter' ? t('章节发现') : t('人工设定'),
     item.confirmation === 'confirmed' ? t('已确认') : item.confirmation,
     item.pending ? t('依据待复核') : item.validity === 'valid' ? t('依据有效') : item.validity,
     t(statements[item.statement ?? 'affirmed']),
@@ -130,9 +130,12 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
           {group.sources.map(ref => {
             const original = report?.decisions.find(item => item.request_id === ref.request_id &&
               ('facts' in item ? 'identity' : 'relation') === ref.kind)
+            const citation = ref.kind !== 'relation' && report?.citations?.[ref.request_id]
             const withdrawn = fact.withdrawn?.some(item => item.kind === ref.kind && item.request_id === ref.request_id)
             return <details key={ref.kind + ref.request_id}>
               <summary className="story-source">{ref.request_id}{withdrawn && ' · ' + t('已撤回')}</summary>
+              {citation ? <p>{t('第')} {citation.chapter_index} {t('章')} · #{citation.start + 1}「{citation.sentence}」</p>
+                : (ref.kind === 'chapter' || (fact.origin === 'chapter' && ref.request_id === fact.decision_id)) && <p>{t('原章出处暂不可读')}</p>}
               <Button disabled={dirty || reviewing} onClick={() => void toggleSource(ref, !withdrawn)}>
                 {t(withdrawn ? '补回此项出处' : '撤回此项出处')}
               </Button>

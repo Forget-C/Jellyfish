@@ -111,9 +111,9 @@ class StoryFact(BaseModel):
     decision_id: str
     sources: list[str] = Field(default_factory=list)
     statement: Statement = "affirmed"
-    origin: Literal["manual"] = "manual"
+    origin: Literal["manual", "chapter"] = "manual"
     confirmation: Literal["confirmed"] = "confirmed"
-    validity: Literal["valid"] = "valid"
+    validity: Literal["valid", "pending"] = "valid"
 
 
 class StoryIdentity(BaseModel):

@@ -7,7 +7,7 @@ from uuid import UUID, uuid5
 from fastapi import HTTPException
 from sqlalchemy import or_, select
 
-from app.models.story_evidence import StoryPending, StorySourceChange
+from app.models.story_evidence import StoryChapterSource, StoryPending, StorySourceChange
 from app.models import StoryEvidence, StoryReview, StoryDecision, StoryRelationDecision
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceFact, EvidenceGroup, EvidenceReport, EvidenceWrite, Subject, ReviewReceipt, ReviewWrite, SourceReceipt, SourceWrite
 from app.schemas.studio.story_identities import StoryFact
@@ -94,7 +94,13 @@ async def read_evidence(graph: _ProjectReader, kind: Subject, subject_id: UUID) 
         StoryEvidence.fact_id.in_(by_id.keys()),
     ).order_by(StoryEvidence.request_id))
     for row in rows:
-        by_id[row.fact_id].groups.append(EvidenceGroup.model_validate(row.receipt))
+        fact = by_id[row.fact_id]
+        group = EvidenceGroup.model_validate(row.receipt)
+        # 共同采用时，首份决定只是合读组的一个成员，不能再单独支撑该事实。
+        if any(ref.kind == "chapter" for ref in group.sources) and group.sources[0] in fact.groups[0].sources:
+            fact.groups[0].sources.extend(group.sources[1:])
+        else:
+            fact.groups.append(group)
     changes = await graph.db.scalars(select(StorySourceChange.receipt).where(
         StorySourceChange.project_id == graph.project_id, StorySourceChange.fact_id.in_(by_id),
     ).order_by(StorySourceChange.sequence))
@@ -149,6 +155,11 @@ async def attach(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID, chan
     used = {source for group in fact.groups for source in group.sources}
     if used.intersection(change.sources):
         raise HTTPException(409, "同一事实已引用该决定，不能重复计证")
+    # 章源决定只能通过原始章节核对，直接复用其回执会绕过章内授权和出处撤回。
+    ids = [str(ref.request_id) for ref in change.sources if ref.kind == "identity"]
+    if ids and await graph.db.scalar(select(StoryChapterSource.request_id).where(
+            StoryChapterSource.project_id == graph.project_id, StoryChapterSource.request_id.in_(ids))):
+        raise HTTPException(409, "请从章节建议核对原始出处")
     await _decisions(graph, change.sources)
     graph.db.add(StoryEvidence(project_id=graph.project_id, request_id=str(change.request_id),
                                subject_id=str(subject_id), kind=kind, fact_id=str(change.fact_id), receipt=payload))
@@ -226,6 +237,7 @@ def assess_groups(fact):
     withdrawn = set(fact.withdrawn)
     complete = {group.stance for group in fact.groups if not withdrawn.intersection(group.sources)}
     fact.pending = complete != {"support"}
+    fact.validity = "pending" if fact.pending else "valid"
 
 
 async def change_source(graph, kind, subject_id, change: SourceWrite) -> SourceReceipt:

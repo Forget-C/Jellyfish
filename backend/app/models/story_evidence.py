@@ -77,3 +77,19 @@ class SuggestionDecision(Base):
     basis: Mapped[str] = mapped_column(String(64))
     action: Mapped[str] = mapped_column(String(16))
     reason: Mapped[str] = mapped_column(String(255))
+
+
+class StoryChapterSource(Base):
+    """按原决定追到正式章史位置。删章时保留失效引用，不保存原文副本。"""
+
+    __tablename__ = "story_chapter_sources"
+    __table_args__ = (Index("ix_story_chapter_source", "project_id", "chapter_id"),)
+
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    fact_id: Mapped[str] = mapped_column(String(36))
+    chapter_id: Mapped[str] = mapped_column(String(64))
+    history_id: Mapped[int]
+    owner: Mapped[str] = mapped_column(String(255))
+    start: Mapped[int]
+    end: Mapped[int]

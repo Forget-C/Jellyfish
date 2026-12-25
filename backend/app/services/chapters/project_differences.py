@@ -1,31 +1,44 @@
-"""只比较最新正式章内判断和同项目的现行资料，不写图或启动分析。"""
+"""按最新正式章内判断核对同项目资料，只按明确选择写入。"""
 from hashlib import sha256
 from json import dumps
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 
 from app.core.story_attributes import attributes
 from app.core.story_relations import relations
-from app.models.story_evidence import SuggestionDecision
+from app.models.story_evidence import StoryChapterSource, StoryEvidence, SuggestionDecision
 from app.models.studio_projects import Chapter, ChapterHistory
-from app.schemas.studio.story_identities import StoryDetails
+from app.schemas.studio.story_evidence import DecisionRef, EvidenceGroup
+from app.schemas.studio.story_identities import AliasCondition, StoryDetails, StoryWrite
 from app.schemas.studio.story_relations import DirectQuery
 from app.services.chapters.legacy_facts import recover_facts
 from app.services.chapters.identity_clues import current_clues
+from app.services.chapters.project_recommendations import review_match
+from app.services.chapters.revision import sentence_context
 from app.services.chapters.role_changes import assignment_options
-from app.services.studio.project_access import allows_chapter
-from app.services.studio.story_identities import ProjectStoryGraph
+from app.services.studio.project_access import allows_chapter, require_chapter
+from app.services.studio.story_identities import ProjectStoryGraph, alias_conditions
+
+
+class AdditionalSource(BaseModel):
+    """只能选择其他章已展示的正式建议。"""
+    model_config = ConfigDict(extra='forbid')
+    chapter_id: str = Field(min_length=1, max_length=64)
+    token: str = Field(pattern='^[0-9a-f]{64}$')
 
 
 class SuggestionChoice(BaseModel):
     """只能处理刚核对过的具体建议。"""
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     token: str = Field(pattern='^[0-9a-f]{64}$')
-    action: Literal['仅保留本章', '暂缓', '拒绝本次', '明确排除', '修订决定']
+    action: Literal['采用称谓', '仅保留本章', '暂缓', '拒绝本次', '明确排除', '修订决定']
     reason: str = Field(min_length=1, max_length=255)
+    additional: list[AdditionalSource] = Field(default_factory=list, max_length=31)
+    grouping: Literal['各章独立支持', '各章须合读'] | None = None
 
 
 class ProjectDifference(BaseModel):
@@ -46,6 +59,7 @@ class ProjectDifference(BaseModel):
     start: int
     excerpt: str
     conditions: dict[str, str] = {}
+    sentence: str = ''
     support: list[str] = []
     against: list[str] = []
     reason: str
@@ -55,7 +69,12 @@ class ProjectDifference(BaseModel):
 def _context(value):
     if isinstance(value, str):
         return {'note': value} if value else {}
-    return {key: text for key, text in (value or {}).items() if text}
+    context = {key: text for key, text in (value or {}).items() if text}
+    if 'time' in context:
+        context['occasion'] = context.pop('time')
+    if 'relationship' in context:
+        context['note'] = '关系：' + context.pop('relationship')
+    return context
 
 
 def _basis(fact):
@@ -157,6 +176,8 @@ async def differences(db, chapter):
             except HTTPException as error:
                 if error.status_code != 404:
                     raise
+        if person and await review_match(graph, people[match["owner"]], person, match):
+            person = None
         if person:
             linked[match['owner']] = person
             rows.extend(_identity(person, people[match['owner']], text))
@@ -171,6 +192,9 @@ async def differences(db, chapter):
             if kept := await _kinship(graph, row, linked):
                 rows.append(kept)
     for row in rows:
+        if row.field == 'aliases' and row.value == row.excerpt:
+            left, right = sentence_context(text, row.start, row.start + len(row.excerpt))
+            row.sentence = left + row.excerpt + ''.join(right)
         row.project_id = chapter.project_id
         row.chapter_id = chapter.id
         row.chapter_index = chapter.index
@@ -184,7 +208,7 @@ async def project_suggestions(db, project_id):
     items = []
     for chapter in chapters:
         if await allows_chapter(db, chapter, "read"):
-            items.extend(row for row in await differences(db, chapter) if row.kind != '一致')
+            items.extend(row for row in await differences(db, chapter) if row.kind != '一致' or row.decision == '采用称谓')
     return items
 
 
@@ -239,9 +263,91 @@ async def decide(db, chapter, choice):
     item = next((row for row in items if row.token == choice.token and row.kind != '一致'), None)
     if not item:
         raise HTTPException(409, '建议已变化，请重新核对')
-    if (choice.action == '修订决定') != (item.decision == '明确排除') or item.decision in ('拒绝本次', '仅保留本章'):
+    if (choice.action == '修订决定') != (item.decision == '明确排除') or item.decision in ('拒绝本次', '仅保留本章', '采用称谓'):
         raise HTTPException(409, '此项已处理，请先核对已有决定')
+    if bool(choice.grouping) != bool(choice.additional) or choice.additional and choice.action != '采用称谓':
+        raise HTTPException(422, '请选择要一并采用的称谓和依据组')
+    if choice.action == '采用称谓':
+        await _adopt_alias(db, chapter, item, choice)
+    _record(db, item, choice)
+    await db.flush()
+
+
+def _record(db, item, choice):
     scope = _chapter_scope(item) if choice.action == '仅保留本章' else _scope(item)
-    db.add(SuggestionDecision(project_id=chapter.project_id, scope=scope, basis=_suggestion_basis(item),
+    db.add(SuggestionDecision(project_id=item.project_id, scope=scope, basis=_suggestion_basis(item),
                               action=choice.action, reason=choice.reason))
+
+
+async def chapter_source(db, chapter, item):
+    """只接受正式关联下有原文位置的新增称谓，条件和其他设定均从服务端重建。"""
+    if item.field != 'aliases' or item.kind != '补充' or item.value != item.excerpt:
+        raise HTTPException(409, '请核对可独立采用的原文称谓')
+    record = await db.scalar(select(ChapterHistory).where(
+        ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
+    end = item.start + len(item.excerpt)
+    if not record or record.content['raw_text'][item.start:end] != item.excerpt:
+        raise HTTPException(409, '正式出处已变化')
+    return StoryChapterSource(project_id=chapter.project_id, request_id=str(uuid4()),
+                              chapter_id=chapter.id, history_id=record.id, owner=item.owner,
+                              start=item.start, end=end)
+
+
+async def _companions(db, item, choice):
+    """逐章重查原句、范围和排除。相同原句的复述不重复计证。"""
+    if choice.additional and item.decision:
+        raise HTTPException(409, '请单独处理已暂缓的建议')
+    chapters, sentences = {item.chapter_id}, {item.sentence.strip()}
+    sources = []
+    for ref in choice.additional:
+        chapter = await require_chapter(db, ref.chapter_id, 'read', lock=True)
+        if chapter.project_id != item.project_id or chapter.id in chapters:
+            raise HTTPException(409, '请核对同项目的其他章节')
+        rows = await differences(db, chapter)
+        other = next((row for row in rows if row.token == ref.token), None)
+        if (not other or _scope(other) != _scope(item) or other.decision
+                or not other.sentence or other.sentence.strip() in sentences):
+            raise HTTPException(409, '请核对同范围且不重复的正式出处')
+        sources.append(await chapter_source(db, chapter, other))
+        chapters.add(chapter.id)
+        sentences.add(other.sentence.strip())
+        _record(db, other, choice)
+    return sources
+
+
+async def _adopt_alias(db, chapter, item, choice):
+    """一次写入一个称谓，按用户选择登记整组或各自独立的章源。"""
+    source = await chapter_source(db, chapter, item)
+    others = await _companions(db, item, choice)
+    graph = ProjectStoryGraph(db, chapter.project_id)
+    person, = (await graph.details(StoryDetails(ids=(item.target,)))).items
+    values = [*(person.attributes.get('aliases') or []), item.value]
+    request_id = source.request_id
+    try:
+        change = StoryWrite(
+            request_id=request_id, identity_id=person.id, expected_revision=person.revision,
+            attributes={**person.attributes, 'aliases': values}, statements=person.statements,
+            alias_conditions=[*alias_conditions(person), AliasCondition(**item.conditions)])
+    except ValidationError as error:
+        raise HTTPException(422, '请核对项目称谓与适用条件') from error
+    await graph.submit(change, chapter_source=source)
+    if others:
+        await add_chapter_groups(db, item, source.fact_id, others,
+                                 source.request_id if choice.grouping == '各章须合读' else None)
+
+
+async def add_chapter_groups(db, item, fact_id, sources, joint_decision=None):
+    """附加章源只引用正式位置，不伪造新的身份修改决定。"""
+    refs = []
+    for source in sources:
+        source.fact_id = fact_id
+        db.add(source)
+        refs.append(DecisionRef(kind='chapter', request_id=source.request_id))
+    groups = [[ref] for ref in refs]
+    if joint_decision:
+        groups = [[DecisionRef(kind='identity', request_id=joint_decision), *refs]]
+    for group in groups:
+        evidence = EvidenceGroup(stance='support', sources=group)
+        db.add(StoryEvidence(project_id=item.project_id, subject_id=item.target, kind='identity',
+                             request_id=str(uuid4()), fact_id=fact_id, receipt=evidence.model_dump(mode='json')))
     await db.flush()

@@ -9,7 +9,7 @@ import type { AutomaticReading } from '../../../chapter/components/ReferenceRead
 
 type Event = NonNullable<AutomaticReading['events']>[number]
 type Relation = NonNullable<AutomaticReading['relations']>[number] & { source_name: string; target_name: string }
-type Sources = {
+export type Sources = {
   events: (Event | null)[]
   relations: (Relation | null)[]
 }
@@ -49,7 +49,7 @@ function ChangesReader({ projectId, chapterId }: Location) {
   </>
 }
 
-function Evidence({ events, relations }: Sources) {
+export function Evidence({ events, relations }: Sources) {
   const t = useUiText()
   const english = useTranslation().i18n.language.startsWith('en')
   const missing = t('依据缺失或待复核')

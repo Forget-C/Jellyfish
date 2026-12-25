@@ -42,6 +42,8 @@ type Option = {
   retained: boolean
   owner?: string
   project_ids?: string[]
+  recommendation?: Pick<StoryIdentity, 'id' | 'revision'> & { name: string; basis: string }
+  project_review?: string
   project_role_id?: string
   role_decision?: string
 }
@@ -66,13 +68,16 @@ export function ChapterConfirmations({ projectId, disabled, draft, stage, previe
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const pending = draft?.changes.selections
-  const link = async (key: string, person: StoryIdentity, roleId?: string) => {
+  const [links, setLinks] = useState<string[]>([])
+  const suggestions = rows.flatMap(row => row.recommendation ? [{ ...row, target: row.recommendation }] : [])
+  const link = async (targets: { key: string; id: string; revision: number }[]) => {
     setBusy(true)
     setError('')
     try {
-      const changes = { edits: {}, project_matches: { [key]: roleId ?? person.id } }
+      const changes = { edits: {}, project_matches: Object.fromEntries(targets.map(row => [row.key, row.id])) }
       const { evidence, confirmation } = await preview(changes)
-      if (!confirmation || evidence[0]?.project_revision !== person.revision) {
+      if (!confirmation || targets.some(row => !evidence.some(item =>
+        item.key === row.key && item.project_revision === row.revision))) {
         throw new Error(t('项目身份已变化，请重新查找'))
       }
       stage({ changes: { ...changes, confirmation }, groups: {} })
@@ -86,6 +91,7 @@ export function ChapterConfirmations({ projectId, disabled, draft, stage, previe
     setError('')
     if (!submit) {
       setRows([])
+      setLinks([])
       setConflicts([])
       setReady(false)
       setSelected([])
@@ -139,6 +145,19 @@ export function ChapterConfirmations({ projectId, disabled, draft, stage, previe
       {error && <Alert type="error" message={error} />}
       {!ready && !!error && <Button onClick={() => void review(false)}>{t('重试')}</Button>}
       {ready && <>
+        {rows.filter(row => row.project_review).map(row => <p key={row.key}>{row.name} · {row.project_review}</p>)}
+        {!!suggestions.length && <Space direction="vertical">
+          <Button disabled={busy || disabled} onClick={() => setLinks(suggestions.map(row => row.key))}>{t('选择明确匹配')}</Button>
+          {suggestions.map(({ key, name, excerpt, target }) => <Checkbox key={key} checked={links.includes(key)}
+            disabled={busy || disabled} onChange={event => setLinks(event.target.checked ? [...links, key] : links.filter(id => id !== key))}>
+            {t('推荐关联')} · {name}「{excerpt}」 → {target.name} · {t('称谓和辨识依据一致')} · {target.basis}
+          </Checkbox>)}
+          <Button disabled={busy || disabled || !links.length || !!selected.length || !!decisions.length}
+            onClick={() => void link(suggestions.filter(row => links.includes(row.key)).map(row => ({
+              key: row.key, id: row.target.id, revision: row.target.revision,
+            })))}>{t('确认所选关联到草稿')}</Button>
+          <span>{t('保存章节后关联生效，不同时确认本章或修改项目设定。')}</span>
+        </Space>}
         <Radio.Group value={retain} disabled={busy || disabled} onChange={event => setRetain(event.target.value)}>
           <Radio value={false}>{t('仅确认本章')}</Radio>
           <Radio value={true}>{t('仅保留本章')}</Radio>
@@ -196,7 +215,7 @@ export function ChapterConfirmations({ projectId, disabled, draft, stage, previe
                 disabled={disabled || busy || !!draft || !!selected.length || !!decisions.length}
                 hasRoles={rows.some(item => item.kind === 'role' && item.owner === row.owner)}
                 stage={row.kind === 'role' ? { id: row.project_role_id, decision: row.role_decision } : undefined}
-                confirm={(person, roleId) => link(row.key, person, roleId)} />}
+                confirm={(person, roleId) => link([{ key: row.key, id: roleId ?? person.id, revision: person.revision }])} />}
             </>}
             {row.retained && <p>{t('仅保留本章')}</p>}
             <p>#{row.start + 1}「{row.excerpt}」 {row.reason} {row.evidence.map(cite => '「' + cite.excerpt + '」').join(' ')}</p>

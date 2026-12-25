@@ -6,7 +6,7 @@ import { StudioStoryIdentitiesService as api, type CandidatePage, type StoryIden
 
 /** Keep one page in memory. A known business ID can bypass the candidate scan limit. */
 export function StoryIdentityPicker({ current, label, value, disabled, change }: {
-  current: StoryIdentity; label: string; value: string; disabled: boolean; change: (id: string) => void
+  current: Pick<StoryIdentity, 'project_id'> & { id?: string }; label: string; value: string; disabled: boolean; change: (id: string) => void
 }) {
   const t = useUiText()
   const projectId = current.project_id

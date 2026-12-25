@@ -10,6 +10,7 @@ from sqlalchemy import select
 from app.models.directing import StoryboardDraft
 
 from app.schemas.studio.story_identities import StoryDetails
+from app.services.chapters.project_recommendations import local_people, review_match, shared_basis
 from app.services.studio.story_identities import ProjectStoryGraph
 from app.services.studio.project_access import require_project
 from app.services.chapters.fact_migration import migrate_facts
@@ -347,7 +348,7 @@ async def recheck_restored_matches(db, chapter, update, readable_project):
         update['understanding'] = dict(state, project_matches=active, pending_project_matches=pending)
 
 
-async def match_role(graph, previous, option, target):
+async def match_role(graph, previous, option, target, local):
     """从章内阶段的已关联身份核对角色，不用同名、演员或制作资源推定。"""
     owner = next((row for row in previous if row['owner'] == option['owner']), None)
     if not owner or owner.get('needs_review'):
@@ -357,6 +358,8 @@ async def match_role(graph, previous, option, target):
         raise HTTPException(422, '该阶段已有项目对应，请先核对')
     key = owner['project_identity_id']
     person = (await graph.details(StoryDetails(ids=(key,)))).items[0]
+    if reason := await review_match(graph, local, person, owner):
+        raise HTTPException(422, reason)
     role = next((r for r in person.roles if r.id == str(target) and r.identity_id == key), None)
     if not role or role.confirmation != 'confirmed':
         raise HTTPException(422, '请选择该身份下已确认的故事角色')
@@ -382,11 +385,12 @@ async def match_project(db, update, chapter, preview, readable_project):
     previous = deepcopy(state.get('project_matches', []))
     graph = ProjectStoryGraph(db, chapter.project_id)
     roles = {row['key']: row for row in options if row['kind'] == 'role'}
+    people = local_people(state)
     if len(matches) == 1 and matches.keys() <= roles.keys():
         key, target = next(iter(matches.items()))
         if roles[key]['owner'] not in {row['owner'] for row in available.values()}:
             raise HTTPException(422, '请核对所属身份的出处')
-        rows = [await match_role(graph, previous, roles[key], target)]
+        rows = [await match_role(graph, previous, roles[key], target, people[roles[key]["owner"]])]
         state['project_matches'] = previous
     else:
         linked = {row['owner'] for row in previous}
@@ -398,7 +402,11 @@ async def match_project(db, update, chapter, preview, readable_project):
                 raise HTTPException(422, '本章其他身份已选择该项目身份，请先核对是否应合并本章身份')
             targets.add(str(target))
         found = await graph.details(StoryDetails(ids=tuple(matches.values())))
-        rows = [dict(available[k], project_identity_id=item.id, project_revision=item.revision)
+        for key, item in zip(matches, found.items):
+            if reason := await review_match(graph, people[available[key]['owner']], item, {}):
+                raise HTTPException(422, reason)
+        rows = [dict(available[k], project_identity_id=item.id, project_revision=item.revision,
+                     match_basis=shared_basis(people[available[k]["owner"]], item))
                 for k, item in zip(matches, found.items)]
         state['project_matches'] = previous + rows
     token = sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()

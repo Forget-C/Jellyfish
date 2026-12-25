@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const adopt = process.argv.includes('--adopt')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-decisions-', port: 35820, apiPort: 38820,
+  prefix: 'chapter-decisions-', port: adopt ? 35822 : 35820, apiPort: adopt ? 38822 : 38820,
 })
 try {
   const page = await device()
@@ -19,7 +20,7 @@ try {
   const chapters = studio + '/chapters'
   const engineer = await send(people, {
     request_id: crypto.randomUUID(), expected_revision: 0,
-    attributes: { display_name: '林先生', kind: 'person', identification: '车间工程师' },
+    attributes: { display_name: '林先生', kind: 'person', identification: '车间工程师', aliases: ['大林'] },
   })
   const initial = await send(people)
   const button = name => page.getByRole('button', { name, exact: true })
@@ -87,6 +88,7 @@ try {
     { data: { token, action, reason } })
   assert.equal((await post(first.token, '暂缓', '迟到')).status(), 409)
   const blocked = (await fromChapter())[0]
+  if (adopt) assert.equal((await post(blocked.token, '采用称谓', '跳过排除')).status(), 409)
   assert.equal((await post(blocked.token, '暂缓', '绕过')).status(), 409)
   assert.equal((await post(blocked.token, '修订决定', '   ')).status(), 422)
   await page.goto(origin + story + '?tab=chapters')
@@ -133,5 +135,48 @@ try {
   await send(evening, { source_identities: revised }, 'PATCH')
   const independent = await send(evening + '/project-differences')
   assert.deepEqual(independent.map(row => [row.value, row.decision]), [['林工程师', '仅保留本章'], ['老林', '']])
+  if (adopt) {
+    const adoptAlias = token => page.request.post(evening + '/suggestion-decisions?project_id=' + project_id,
+      { data: { token, action: '采用称谓', reason: '采用称谓' } })
+    const unsaved = await page.request.post(evening + '/suggestion-decisions?project_id=' + project_id, {
+      data: { token: independent[1].token, action: '采用称谓', reason: '本机改稿', value: '小林' },
+    })
+    assert.equal(unsaved.status(), 422)
+    assert.equal((await adoptAlias(kept.token)).status(), 409)
+    assert.equal((await adoptAlias(restated.token)).status(), 409)
+    assert.deepEqual(await send(people), initial)
+    await page.goto(origin + story + '?tab=chapters')
+    await button(/晚班 · 编辑章节/).click()
+    await button('故事理解').click()
+    await button('查看差异 · 1').click()
+    await decide('采用称谓', '按晚班原句采用')
+    assert.equal((await adoptAlias(independent[1].token)).status(), 409)
+    const evidence = studio + story + '/story-evidence/identity/' + engineer.id
+    const report = await send(evidence)
+    const alias = report.items.find(row => row.value === '老林')
+    assert.equal(alias.condition.note, '晚班')
+    assert.equal(alias.origin, 'chapter')
+    assert.equal(alias.groups.length, 1)
+    assert.deepEqual(alias.groups[0].sources, [{ kind: 'identity', request_id: alias.decision_id }])
+    assert.deepEqual((await send(people)).items[0].attributes.aliases, ['大林', '老林'])
+    await page.goto(origin + story + '?tab=story')
+    await button(/林先生.*车间工程师/).click()
+    await page.getByText('身份事实依据', { exact: true }).click()
+    await page.getByLabel('核对事实').selectOption(alias.id)
+    await page.locator('.story-evidence summary.story-source').first().click()
+    await page.getByText(/第 2 章.*大家都叫他老林。/).waitFor()
+    await button('撤回此项出处').click()
+    await page.getByText(/本项缺少完整支持/).waitFor()
+    const after = (await send(evidence)).items.find(row => row.id === alias.id)
+    assert.equal(after.pending, true)
+    assert.equal(after.confirmation, 'confirmed')
+    const other = (await send(evidence)).items.find(row => row.value === '大林')
+    assert.equal(other.pending, false)
+    assert.equal(after.validity, 'pending')
+    const reuse = await page.request.post(evidence, { data: {
+      request_id: crypto.randomUUID(), fact_id: other.id, stance: 'support', sources: alias.groups[0].sources,
+    } })
+    assert.equal(reuse.status(), 409)
+  }
   assert.deepEqual(analysis, [])
 } finally { await cleanup() }

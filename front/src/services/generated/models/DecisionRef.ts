@@ -6,6 +6,6 @@
  * Request IDs are unique within a project and decision family.
  */
 export type DecisionRef = {
-    kind: 'identity' | 'relation';
+    kind: 'identity' | 'relation' | 'chapter';
     request_id: string;
 };

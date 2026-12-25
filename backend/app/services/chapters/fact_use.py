@@ -183,6 +183,11 @@ async def _saved(db, chapter, lock=False):
 async def outline_changes(db, chapter):
     """逐项核对正式大纲所引的原判断。失效位置留空，概述和待采用建议均不作为依据。"""
     revision, state = await _saved(db, chapter)
+    return project_outline_changes(revision, state)
+
+
+def project_outline_changes(revision, state):
+    """按正式引用核对大纲变化，供单章展开与项目身份筛选共用。"""
     outline = (state or {}).get('outline')
     if not outline:
         return None
