@@ -295,6 +295,15 @@ def confirm_assignments(update, changes, state, chapter, text, preview):
                     field['conflict'] = conflicts[field['key']]
             row['effective'] = row['key'] in effective
             row['retained'] = any(item['key'] == row['key'] for item in state.get('retained', []))
+            if row['kind'] == 'role':
+                for item in state.get('project_matches', []):
+                    if item['owner'] != row['owner']:
+                        continue
+                    row['project_ids'] = [item['project_identity_id']]
+                    for link in item.get('role_matches', []):
+                        if link['key'] == row['key']:
+                            row['project_role_id'] = link['project_role_id']
+                            row['role_decision'] = link['role_decision']
             if row['kind'] == 'identity':
                 row['project_ids'] = [item['project_identity_id'] for item in state.get('project_matches', [])
                                       if item['owner'] == row['owner']]
@@ -338,6 +347,26 @@ async def recheck_restored_matches(db, chapter, update, readable_project):
         update['understanding'] = dict(state, project_matches=active, pending_project_matches=pending)
 
 
+async def match_role(graph, previous, option, target):
+    """从章内阶段的已关联身份核对角色，不用同名、演员或制作资源推定。"""
+    owner = next((row for row in previous if row['owner'] == option['owner']), None)
+    if not owner or owner.get('needs_review'):
+        raise HTTPException(422, '请先关联所属项目身份')
+    links = owner.get('role_matches', [])
+    if any(link['role_id'] == option['role_id'] for link in links):
+        raise HTTPException(422, '该阶段已有项目对应，请先核对')
+    key = owner['project_identity_id']
+    person = (await graph.details(StoryDetails(ids=(key,)))).items[0]
+    role = next((r for r in person.roles if r.id == str(target) and r.identity_id == key), None)
+    if not role or role.confirmation != 'confirmed':
+        raise HTTPException(422, '请选择该身份下已确认的故事角色')
+    result = dict(option, project_identity_id=key, project_revision=person.revision,
+                  project_role_id=role.id, role_decision=role.decision_id)
+    owner['role_matches'] = [*links, result]
+    owner['project_revision'] = person.revision
+    return result
+
+
 async def match_project(db, update, chapter, preview, readable_project):
     """仅在章节保存明确指定的对应，绝不通过姓名查找、更新项目或顺带确认。"""
     changes = update.pop('role_changes')
@@ -350,20 +379,28 @@ async def match_project(db, update, chapter, preview, readable_project):
     options = assignment_options(state, update.get('raw_text', chapter.raw_text))
     available = {row['key']: row for row in options if row['kind'] == 'identity'}
     matches = changes['project_matches']
-    previous = state.get('project_matches', [])
-    linked = {row['owner'] for row in previous}
-    if not matches.keys() <= available.keys() or any(available[k]['owner'] in linked for k in matches):
-        raise HTTPException(422, '所选身份无效或已有项目对应')
-    targets = {row['project_identity_id'] for row in previous}
-    for target in matches.values():
-        if str(target) in targets:
-            raise HTTPException(422, '本章其他身份已选择该项目身份，请先核对是否应合并本章身份')
-        targets.add(str(target))
+    previous = deepcopy(state.get('project_matches', []))
     graph = ProjectStoryGraph(db, chapter.project_id)
-    found = await graph.details(StoryDetails(ids=tuple(matches.values())))
-    rows = [dict(available[k], project_identity_id=item.id, project_revision=item.revision)
-            for k, item in zip(matches, found.items)]
-    state['project_matches'] = previous + rows
+    roles = {row['key']: row for row in options if row['kind'] == 'role'}
+    if len(matches) == 1 and matches.keys() <= roles.keys():
+        key, target = next(iter(matches.items()))
+        if roles[key]['owner'] not in {row['owner'] for row in available.values()}:
+            raise HTTPException(422, '请核对所属身份的出处')
+        rows = [await match_role(graph, previous, roles[key], target)]
+        state['project_matches'] = previous
+    else:
+        linked = {row['owner'] for row in previous}
+        if not matches.keys() <= available.keys() or any(available[k]['owner'] in linked for k in matches):
+            raise HTTPException(422, '所选身份无效或已有项目对应')
+        targets = {row['project_identity_id'] for row in previous}
+        for target in matches.values():
+            if str(target) in targets:
+                raise HTTPException(422, '本章其他身份已选择该项目身份，请先核对是否应合并本章身份')
+            targets.add(str(target))
+        found = await graph.details(StoryDetails(ids=tuple(matches.values())))
+        rows = [dict(available[k], project_identity_id=item.id, project_revision=item.revision)
+                for k, item in zip(matches, found.items)]
+        state['project_matches'] = previous + rows
     token = sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
     if preview:
         return dict(reason='项目对应', evidence=rows, conflicts=[], confirmation=token, understanding=state)
