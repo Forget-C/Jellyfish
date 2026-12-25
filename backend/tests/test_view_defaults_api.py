@@ -109,3 +109,32 @@ async def test_new_object_generation_rejects_candidate_mode(tmp_path):
         response = await client.post(f"/api/v1/studio/generation-tasks/actors/subject/slots/{image['id']}/tasks", json={
             'execution_prompt': '局部修改', 'operation_input': {'kind': 'image_generation', 'save_as_candidate': True}})
         assert response.status_code == 422, response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['actor', 'scene', 'prop', 'costume', 'character'])
+async def test_angle_correction_checks_both_defaults_and_file(tmp_path, kind):
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        endpoint = f'/api/v1/studio/entities/{kind}'
+        await client.post(endpoint, json={'id': 'subject', 'name': '校正', 'project_id': 'p1'})
+        images = endpoint + '/subject/images'
+        async def add(angle):
+            response = await client.post(images, json={'view_angle': angle, 'file_id': 'image1'})
+            return response.json()['data']['id']
+
+        source, target = await add('FRONT'), await add('LEFT')
+        url = f'{images}/{source}'
+        expected = dict(view_angle='FRONT', file_id='image1', source_default=source, target_default=target)
+        body = dict(view_angle='LEFT', expected=expected)
+        if kind != 'actor':
+            assert (await client.patch(url, json=body)).status_code == 422
+            return
+        for field in expected:
+            stale = {**expected, field: None if field.endswith('default') else 'BACK'}
+            assert (await client.patch(url, json={**body, 'expected': stale})).status_code == 409
+        for invalid in [dict(is_primary=True), dict(view_angle=None), dict(view_angle='RIGHT'), dict(expected={})]:
+            assert (await client.patch(url, json={**body, **invalid})).status_code == 422
+        result = await client.patch(url, json=body)
+        assert result.status_code == 200, result.text
+        assert result.json()['data']['is_primary']
+        assert not result.json()['data']['is_view_default']

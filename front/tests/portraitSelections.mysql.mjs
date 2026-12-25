@@ -6,7 +6,7 @@ import { storyboardRequests } from './browser-runtime.mjs'
 
 process.env.S05A_NO_GENERATION = '1'
 const { api, studio, origin, output, device, cleanup } = await storyRuntime({
-  prefix: 's05a1_t08-', port: 28108, apiPort: 29108, env: { CHAPTER_IDENTITY_TEST: '1' },
+  prefix: 's05a1_t09-', port: 28109, apiPort: 29109, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -138,7 +138,33 @@ try {
   await reject(local, b, { is_primary: true }, 403)
   await send(controls, { subject: ['default', 'admin'] })
   assert.deepEqual(await verify(a, b), members)
-  for (const member of members) {
+  const unknown = await add('orange', '角度未定')
+  async function correct(member, from, to, angle, defaults) {
+    await reopen(local)
+    await button('预览' + from + '图片 ' + member.id).click()
+    await button('查看多角度图片').click()
+    await button('校正视角 ' + member.id).click()
+    const saved = page.waitForResponse(r => r.url().endsWith('/images/' + member.id) && r.request().method() === 'PATCH')
+    await page.getByRole('menuitem', { name: to, exact: true }).click()
+    const result = await saved
+    assert.equal(result.status(), 200, await result.text())
+    await reopen(local)
+    await button('预览' + to + '图片 ' + member.id).waitFor()
+    const after = await rows(local)
+    assert.equal(after.length, originals.size)
+    assert.equal(after.find(m => m.id === member.id).view_angle, angle)
+    assert.deepEqual(after.filter(m => m.is_primary).map(m => m.file_id), [a.file_id])
+    assert.deepEqual(Object.fromEntries(after.filter(m => m.is_view_default).map(m => [m.view_angle, m.id])), defaults)
+    assert.equal(after.filter(m => m.is_view_default).length, Object.keys(defaults).length)
+    console.log(member.id, from, to, defaults)
+    return result.request().postDataJSON()
+  }
+  const stale = await correct(unknown, '角度未定', '背面', 'BACK', { FRONT: front.id, LEFT: b.id, BACK: unknown.id })
+  await reject(local, unknown, stale, 409)
+  await correct(front, '正面', '背面', 'BACK', { FRONT: alternative.id, LEFT: b.id, BACK: unknown.id })
+  await correct(alternative, '正面', '侧面', 'LEFT', { LEFT: b.id, BACK: unknown.id })
+  await correct(a, '侧面', '俯视', 'TOP', { LEFT: b.id, BACK: unknown.id, TOP: a.id })
+  for (const member of [...members, unknown]) {
     const path = studio + '/files/' + member.file_id
     const detail = await send(path)
     assert.ok(detail.asset_locations.some(item => item.asset_id === local.id && item.image_id === member.id))
