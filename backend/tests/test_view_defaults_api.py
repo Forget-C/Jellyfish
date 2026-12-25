@@ -21,7 +21,12 @@ async def test_view_default_is_stable_and_independent_of_primary(tmp_path, kind)
         created = await client.post(endpoint, json={'id': 'subject', 'name': '默认图对象', 'project_id': 'p1'})
         assert created.status_code == 201, created.text
         images = endpoint + '/subject/images'
-        first = (await client.post(images, json={'view_angle': 'LEFT', 'file_id': 'image1'})).json()['data']
+        initial = await client.post(images, json={'view_angle': 'LEFT', 'file_id': 'image1'})
+        if kind == 'character':
+            assert initial.status_code == 409 and '角色档案照已停写' in initial.text
+            assert not (await client.get(images)).json()['data']['items']
+            return
+        first = initial.json()['data']
         assert first['is_view_default'] is True
         second = (await client.post(images, json={'view_angle': 'LEFT', 'file_id': 'image1'})).json()['data']
         assert second['is_view_default'] is False
@@ -128,6 +133,11 @@ async def test_angle_correction_checks_both_defaults_and_file(tmp_path, kind):
         endpoint = f'/api/v1/studio/entities/{kind}'
         await client.post(endpoint, json={'id': 'subject', 'name': '校正', 'project_id': 'p1'})
         images = endpoint + '/subject/images'
+        if kind == 'character':
+            rejected = await client.patch(images + '/1', json={'view_angle': 'LEFT'})
+            assert rejected.status_code == 409 and '角色档案照已停写' in rejected.text
+            return
+
         async def add(angle):
             response = await client.post(images, json={'view_angle': angle, 'file_id': 'image1'})
             return response.json()['data']['id']

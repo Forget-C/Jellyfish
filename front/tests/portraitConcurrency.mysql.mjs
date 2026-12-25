@@ -85,6 +85,49 @@ try {
   await select(b, y, 409)
   await b.getByText(/设置视角默认图未能确认/).first().waitFor()
   choices(await rows(), main, x)
+  // 校正兼任主图的成员，另一窗口按原视角设默认必须失败。
+  await Promise.all([gallery(a), gallery(b)])
+  await button(a, '校正视角 ' + main.id).click()
+  await change(a, main, a.getByRole('menuitem', { name: '侧面', exact: true }), 200)
+  await select(b, main, 409)
+  const corrected = await rows()
+  choices(corrected, main, main, x)
+  assert.equal(corrected.find(m => m.id === main.id).view_angle, 'LEFT')
+
+  await Promise.all([gallery(a), gallery(b)])
+  await button(b, '校正视角 ' + y.id).click()
+  await button(a, '移除档案照 ' + x.id).click()
+  const next = [y, z].sort((one, two) => one.id - two.id)[0]
+  const dialog = a.getByRole('dialog', { name: '移除档案照', exact: true })
+  await dialog.getByText('视角默认图将改为 #' + next.id).waitFor()
+  await change(a, x, button(dialog, '确认移除'), 200, 'DELETE')
+  await change(b, y, b.getByRole('menuitem', { name: '侧面', exact: true }), 409)
+  choices(await rows(), main, main, next)
+
+  await Promise.all([open(a), gallery(b)])
+  await a.getByRole('textbox', { name: '体型', exact: true }).fill('高瘦')
+  const remaining = next.id === y.id ? z : y
+  const saved = a.waitForResponse(r => r.url() === path.replace(api, origin) && r.request().method() === 'PATCH')
+  await Promise.all([button(a, '保存设定').click(), select(b, remaining, 200)])
+  assert.equal((await saved).status(), 200)
+  await open(b)
+  assert.equal(await b.getByRole('textbox', { name: '体型', exact: true }).inputValue(), '高瘦')
+  assert.equal((await send(path)).build, '高瘦')
+  await button(b, '预览侧面图片 ' + main.id).waitFor()
+  const final = await rows()
+  choices(final, main, main, remaining)
+  assert.deepEqual(final.map(m => [m.id, m.file_id]).sort(), all.filter(m => m.id !== x.id).map(m => [m.id, m.file_id]).sort())
+  for (const member of all) {
+    const file = studio + '/files/' + member.file_id
+    const detail = await send(file)
+    assert.deepEqual(Object.keys(detail.projects), [project.id])
+    assert.deepEqual(await (await b.request.get(file + '/download')).body(), originals.get(member.file_id))
+    assert.equal(detail.usage_count, member.id === x.id ? 0 : 1)
+    if (member.id !== x.id) {
+      assert.ok(detail.asset_locations.some(item => item.asset_id === actor.id && item.image_id === member.id))
+      assert.equal((await b.request.delete(file + '?project_id=' + project.id)).status(), 409)
+    }
+  }
   assert.deepEqual(await send(tasks), before)
 } finally {
   await cleanup()

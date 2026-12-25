@@ -83,7 +83,9 @@ try {
   const stale = await inspect(front, '正面')
   await stale.getByText(/主图将改为/).waitFor()
   const other = await device({ viewport: { width: 1280, height: 800 } })
-  const update = await other.request.patch(images(local) + '/' + a.id, { data: { is_primary: true } })
+  const update = await other.request.patch(images(local) + '/' + a.id, { data: {
+    is_primary: true, expected_choice: { file_id: a.file_id, view_angle: a.view_angle, primary: front.id },
+  } })
   assert.equal(update.status(), 200, await update.text())
   await confirm(stale, 409)
   assert.equal((await rows(local)).length, 3)

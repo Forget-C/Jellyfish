@@ -687,17 +687,25 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
     } finally { generationLock.current = false; setGenerating(false) }
   }
   const blockImageChoice = kind === 'actor' ? openingUnsaved : dirty
+  const imageChoice = (image: Picture, primary: boolean) => {
+    const choice = primary ? { is_primary: true } : { is_view_default: true }
+    if (kind !== 'actor') return choice
+    const previous = primary
+      ? { primary: images.find(row => row.is_primary)?.id ?? null }
+      : { view_default: images.find(row => row.view_angle === image.view_angle && row.is_view_default)?.id ?? null }
+    return { ...choice, expected_choice: { file_id: image.file_id, view_angle: image.view_angle, ...previous } }
+  }
   const setPrimary = async (image: Picture) => {
     if ((!resource || blockImageChoice || busy || generating) || analysisBusy) return false
     setBusy(true); setImageError('')
     try {
-      await StudioEntitiesApi.updateImage(kind, resource.id, image.id, { is_primary: true })
+      await StudioEntitiesApi.updateImage(kind, resource.id, image.id, imageChoice(image, true))
       if (kind === 'actor') recordSave(uiText("主图"))
       onMainImageSaved?.()
       await reloadImages(resource.id)
       return true
     }
-    catch { setImageError(uiText("设置主图失败，原主图已保留，请重试")); return false }
+    catch { setImageError(uiText("设置主图失败，请重新读取图片后重试")); return false }
     finally { setBusy(false) }
   }
   const [savingViewDefault, setSavingViewDefault] = useState<number>()
@@ -736,7 +744,7 @@ export function ResourceEditorDrawer({ forCasting, open, kind, projectId, assetI
     setBusy(true); setSavingViewDefault(image.id); setImageError('')
     try {
       await StudioEntitiesService.updateEntityImageApiV1StudioEntitiesEntityTypeEntityIdImagesImageIdPatch({
-        entityType: kind, entityId: resource.id, imageId: image.id, requestBody: { is_view_default: true },
+        entityType: kind, entityId: resource.id, imageId: image.id, requestBody: imageChoice(image, false),
       })
       if (epoch !== loadEpoch.current) return
       if (kind === 'actor') recordSave(uiText("视角默认图"))

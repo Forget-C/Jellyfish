@@ -50,7 +50,9 @@ try {
   await data(await admin.post(studio + '/entities/character', { data: { id: run, name: run, project_id: a, references } }))
   const alternate = await upload('primary')
   const primary = await add(actor, alternate.id)
-  await data(await admin.patch(actor + '/images/' + primary.id, { data: { is_primary: true } }))
+  await data(await admin.patch(actor + '/images/' + primary.id, { data: {
+    is_primary: true, expected_choice: { file_id: primary.file_id, view_angle: primary.view_angle, primary: first.id },
+  } }))
   assert.deepEqual((await locations()).map(row => [row.kind, row.image_id, row.reference_role]), [
     ['actor', first.id, null], ['actor', second.id, null], ['character', null, 'identity'], ['character', null, 'style'],
   ])
