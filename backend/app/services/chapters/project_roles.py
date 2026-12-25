@@ -1,22 +1,14 @@
 """从正式章内阶段提出可选择的角色变更，旧章关联只读。"""
 from fastapi import HTTPException
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import load_only
 
 from app.models.studio_projects import Chapter, ChapterHistory
+from app.schemas.studio.chapter_updates import ChapterRolePreview
 from app.schemas.studio.story_identities import RoleWrite, StoryDetails, StoryWrite
 from app.services.studio.project_access import allows_chapter
 from app.services.studio.story_identities import ProjectStoryGraph, alias_conditions
-
-
-class ChapterRolePreview(BaseModel):
-    """版本和所属角色均由正式资料确定，客户端只确认已经看过的建议。"""
-    revision: int
-    local_id: str
-    project_role_id: str | None
-    traits: list[str]
-    links: list[str]
 
 
 async def visible_links(db, project_id):

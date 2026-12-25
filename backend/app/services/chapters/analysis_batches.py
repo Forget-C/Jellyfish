@@ -4,7 +4,6 @@ from hashlib import sha256
 from uuid import UUID, uuid5
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.contracts.task import TaskStatus
@@ -12,55 +11,25 @@ from app.core.permissions import PermissionResource
 from app.core.tenant_access import request_initiator
 from app.models.studio import Chapter
 from app.models.task import Task
+from app.schemas.studio.chapter_batches import BatchChapter, ChapterImpact
 from app.schemas.studio.projects import ChapterRead
 from app.services.chapters.analysis import basis
+from app.services.chapters.batch_basis import (
+    batch_dependencies,
+    changed_questions,
+    require_batch_basis,
+)
 from app.services.chapters.batch_review import finding, saved_result, selected_reading
-from app.services.chapters.batch_basis import batch_dependencies, changed_questions, require_batch_basis
-from app.services.chapters.batch_usage import BatchUsage, batch_usage
-from app.services.chapters.project_impacts import ChapterImpact, chapter_impacts
-from app.services.task_service import BATCH_PAUSED, TaskService, require_task_access
+from app.services.chapters.batch_usage import batch_usage
+from app.services.chapters.project_impacts import chapter_impacts
 from app.services.one_shot_agents import SOURCE_ANALYSIS
 from app.services.one_shot_tasks import create_one_shot_task, submit_one_shot_task
-from app.services.studio.project_access import allows_chapter, require_chapter, require_project
-
-
-class BatchRequest(BaseModel, extra='forbid'):
-    """所选影响项只用于与最新正式依据比对，不接受外部传入正文。"""
-    request_id: UUID
-    questions: list[ChapterImpact] = Field(min_length=1)
-
-
-class BatchChapter(BaseModel):
-    """选中问题对应的只读成果，其他身份不随批次展示。"""
-    batch_id: str
-    task_id: str
-    questions: list[ChapterImpact]
-    status: TaskStatus
-    progress: int | None
-    stage: str
-    findings: list[str]
-    unresolved: list[str]
-    chapter_usage: BatchUsage
-    batch_usage: BatchUsage
-    stop: str
-    revision: int
-    failure: str
-    retryable: bool
-    saved: bool = False
-    draft_id: str | None = None
-    basis_version: str | None = None
-
-
-class BatchRetry(BaseModel, extra='forbid'):
-    """失败任务本身标识唯一重试意图，重试再次失败时须明确选中新任务。"""
-    task_id: str = Field(min_length=1)
-
-
-class BatchControl(BaseModel, extra='forbid'):
-    """提交看到的任务版本，避免旧窗口撤销后来的停止操作。"""
-    batch_id: UUID
-    revisions: dict[str, int] = Field(min_length=1)
-    pause: bool
+from app.services.studio.project_access import (
+    allows_chapter,
+    require_chapter,
+    require_project,
+)
+from app.services.task_service import BATCH_PAUSED, TaskService, require_task_access
 
 
 async def control(db, project_id, body):

@@ -4,47 +4,16 @@ from collections import defaultdict
 from hashlib import sha256
 
 from fastapi import HTTPException
-from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import load_only
 
 from app.models.studio_projects import Chapter, ChapterHistory
+from app.schemas.studio.chapter_batches import ChapterImpact, ImpactScope
 from app.schemas.studio.story_identities import StoryDetails
 from app.services.chapters.project_recommendations import local_people, review_match
 from app.services.directing.task_budget import source_limits
 from app.services.studio.project_access import allows_chapter
 from app.services.studio.story_identities import ProjectStoryGraph
-
-
-class ImpactScope(BaseModel):
-    """仅返回选章所需的正式内容摘要和当前额度，执行时仍需重新核实。"""
-    instance: str | None
-    executable: bool
-    characters: int
-    identities: int
-    decisions: int
-    links: int
-    limits: dict[str, dict[str, int]]
-
-
-class ChapterImpact(BaseModel):
-    """对应正式版本里一条可单独核对的身份或阶段。"""
-    chapter_id: str
-    index: int
-    title: str
-    history_id: int
-    owner: str
-    project_identity_id: str | None = None
-    target: str
-    name: str
-    original: str
-    current: str
-    question: str
-    adopted: bool
-    excerpt: str
-    start: int | None
-    source_version: str
-    scope: ImpactScope
 
 
 async def impact_person(graph, target):

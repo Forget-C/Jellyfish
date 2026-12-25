@@ -1,55 +1,18 @@
 """正式保存后的可选更新。每组使用独立保存点，各组结果和提交一起落库。"""
-from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from app.core.tenant_access import request_initiator
 from app.models.story_evidence import ChapterUpdateReceipt
 from app.models.studio_projects import ChapterHistory
+from app.schemas.studio.chapter_updates import (
+    IdentityGroup,
+    UpdateReceipt,
+    UpdateResult,
+)
 from app.services.chapters import identity_group, project_differences
 from app.services.chapters.confirmation_review import digest
-
-
-class ProjectUpdates(BaseModel):
-    """每个新建组或单项建议独立生效。"""
-    model_config = ConfigDict(extra='forbid')
-    request_id: UUID
-    groups: list[identity_group.IdentityGroup | project_differences.SuggestionChoice] = Field(min_length=1, max_length=32)
-
-    @field_validator('groups')
-    @classmethod
-    def independent_groups(cls, groups):
-        """只接受本章独立称谓和不重叠的新建组，不借批量入口提交跨章决定。"""
-        tokens = set()
-        for group in groups:
-            if isinstance(group, identity_group.IdentityGroup):
-                keys = [item.token for item in group.identities] + group.dependent
-            else:
-                if group.action != '采用称谓' or group.additional or not group.expected_basis_version:
-                    raise ValueError('请核对本章独立称谓及对应章稿版本')
-                keys = [group.token]
-            if len(set(keys)) != len(keys) or tokens.intersection(keys):
-                raise ValueError('重复选择项目更新')
-            tokens.update(keys)
-        return groups
-
-
-class UpdateResult(BaseModel):
-    """按提交顺序返回，不将建议正文复制进回执。"""
-    applied: bool
-    created: dict[str, str] = {}
-    reason: str = ''
-
-
-class UpdateReceipt(BaseModel):
-    """原请求对应的章史和当前正式版分列。"""
-    request_id: str
-    results: list[UpdateResult]
-    history_id: int
-    current_history_id: int
-    current_matches: dict[str, str]
 
 
 async def _version(db, chapter):
@@ -60,7 +23,7 @@ async def _version(db, chapter):
 async def _apply(db, chapter, group):
     try:
         async with db.begin_nested():
-            if isinstance(group, identity_group.IdentityGroup):
+            if isinstance(group, IdentityGroup):
                 return UpdateResult(applied=True, created=await identity_group.create(db, chapter, group))
             await project_differences.decide(db, chapter, group)
             return UpdateResult(applied=True)

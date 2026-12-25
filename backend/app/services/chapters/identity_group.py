@@ -1,37 +1,18 @@
 """在同一项目和章节锁内新建所选身份及依赖它们的正式资料。"""
-from typing import Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.story_relations import relations
+from app.schemas.studio.chapter_updates import DependentProposal, SuggestionChoice
 from app.schemas.studio.story_identities import StoryDetails
-from app.services.chapters import new_project_identity, project_differences, project_relations
+from app.services.chapters import (
+    new_project_identity,
+    project_differences,
+    project_relations,
+)
 from app.services.chapters.confirmation_review import digest
 from app.services.chapters.role_changes import assignment_options
 from app.services.studio.story_identities import ProjectStoryGraph
-
-
-class DependentProposal(BaseModel):
-    """仅列出至少依赖一个新身份的可选项。"""
-    token: str
-    action: Literal['新建故事角色', '采用关系']
-    requires: list[str]
-    owner: str
-    peer: str = ''
-    role_id: str = ''
-    semantic: str = ''
-    label: str
-    start: int
-    excerpt: str
-    conditions: dict[str, str]
-
-
-class IdentityGroup(BaseModel):
-    """一组主动勾选的身份、属性及关联资料。"""
-    model_config = ConfigDict(extra='forbid')
-    identities: list[new_project_identity.CreateIdentity] = Field(min_length=1, max_length=10)
-    dependent: list[str] = Field(max_length=255)
 
 
 async def dependencies(db, chapter):
@@ -102,6 +83,6 @@ async def create(db, chapter, choice):
         item = next((row for row in items if row.kind == '新增' and _matches(row, proposal, targets)), None)
         if not item:
             raise HTTPException(409, '无法采用所选资料，整组未提交')
-        await project_differences.decide(db, chapter, project_differences.SuggestionChoice(
+        await project_differences.decide(db, chapter, SuggestionChoice(
             token=item.token, action=proposal.action, reason='与所属身份一并确认，可跨章使用'))
     return created

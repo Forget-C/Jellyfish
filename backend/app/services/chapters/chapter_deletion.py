@@ -2,43 +2,20 @@
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.core.story_relations import relations
 from app.models.story_evidence import StoryChapterSource, StoryEvidence
 from app.models.story_relations import StoryRelationDecision
 from app.models.studio_projects import ChapterHistory
-from app.schemas.studio.story_identities import StoryDetails
+from app.schemas.studio.chapter_sources import DeletionImpact, DeletionPreview
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceGroup, SourceWrite
+from app.schemas.studio.story_identities import StoryDetails
 from app.services.chapters.confirmation_review import digest
 from app.services.chapters.story_citations import _target
 from app.services.studio.project_access import allows_story
-from app.services.studio.story_evidence import report, assess_groups, change_source
+from app.services.studio.story_evidence import assess_groups, change_source, report
 from app.services.studio.story_identities import ProjectStoryGraph
-
-
-class DeletionChoice(BaseModel):
-    """只接受当前预览内明确选择的事实。"""
-    model_config = ConfigDict(extra='forbid')
-    token: str = Field(pattern=r'^[a-f0-9]{64}$')
-    settings: list[str]
-
-
-class DeletionImpact(BaseModel):
-    """一个实际引用了本章的事实或限定。"""
-    id: str
-    subject: str
-    field: str
-    value: str
-    scope: str
-    effect: str
-
-
-class DeletionPreview(BaseModel):
-    """提交时重新核对章稿及受影响的依据组。"""
-    token: str
-    items: list[DeletionImpact]
 
 
 async def _subjects(db, chapter, sources):

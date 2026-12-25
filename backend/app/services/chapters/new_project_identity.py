@@ -2,12 +2,13 @@
 from uuid import uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.core.story_attributes import attributes
 from app.models.story_evidence import StoryChapterSource
 from app.models.studio_projects import ChapterHistory
+from app.schemas.studio.chapter_updates import IdentityProposal, IdentityValue
 from app.schemas.studio.story_identities import AliasCondition, StoryWrite
 from app.services.chapters import history
 from app.services.chapters.confirmation_review import digest
@@ -15,44 +16,6 @@ from app.services.chapters.identity_clues import current_clues
 from app.services.chapters.project_differences import _context
 from app.services.chapters.role_changes import assignment_options
 from app.services.studio.story_identities import ProjectStoryGraph
-
-
-class IdentityValue(BaseModel):
-    """按原文位置区分条件不同的称谓。"""
-    field: str
-    value: str
-    start: int
-    excerpt: str
-    conditions: dict[str, str] = {}
-
-
-class IdentityProposal(BaseModel):
-    """姓名、类型及其必填项随身份建立，其他值需逐项选择。"""
-    token: str
-    owner: str
-    name: str
-    kind: str | None
-    category: str | None
-    start: int
-    excerpt: str
-    options: list[IdentityValue]
-
-    @property
-    def id(self):
-        """新身份预览时用令牌代替尚未分配的项目编号。"""
-        return self.token
-
-    @property
-    def attributes(self):
-        """关系两端的最低辨认资料。"""
-        return dict(kind=self.kind, display_name=self.name)
-
-
-class CreateIdentity(BaseModel):
-    """只提交本次预览中的序号，不能附加未经核对的属性。"""
-    model_config = ConfigDict(extra='forbid')
-    token: str = Field(pattern='^[0-9a-f]{64}$')
-    selected: list[int] = Field(max_length=255, strict=True)
 
 
 def _options(person, text):

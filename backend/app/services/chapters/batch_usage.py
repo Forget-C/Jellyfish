@@ -1,15 +1,7 @@
 """按同一次选章授权展示预算。请求前占用的额度不能当作已结算用量。"""
-from pydantic import BaseModel
 
+from app.schemas.studio.chapter_batches import BatchUsage
 from app.services.directing.task_budget import effective_capacity
-
-
-class BatchUsage(BaseModel):
-    """用量中的估算 Token 单列。没有定价和账单时不推算费用。"""
-    used: dict[str, float]
-    pending: dict[str, float]
-    remaining: dict[str, float]
-    estimated: dict[str, int]
 
 
 def _view(limits, used, pending, estimated):

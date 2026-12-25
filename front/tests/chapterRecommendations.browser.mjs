@@ -786,6 +786,7 @@ async function journey() {
             await review.getByText(/另一入口核对中/).waitFor({ timeout: 4000 })
             await adopt()
             await decide.getByRole('button', { name: '确认决定' }).click()
+            if (process.argv.includes('--change-role')) await review.locator('details:not([open]) summary').filter({ hasText: '已处理' }).click()
             await review.getByText(/已正式更新/).waitFor({ timeout: 4000 })
             assert.equal((await send(path + '/project-differences')).find(item => item.value === '林工').decision, '采用称谓')
             assert.deepEqual(await send(path + '/history'), history)

@@ -1,81 +1,40 @@
 """按最新正式章内判断核对同项目资料，只按明确选择写入。"""
 from hashlib import sha256
 from json import dumps
-from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.core.story_attributes import attributes
 from app.core.story_relations import relations
 from app.models import StoryDecision
-from app.models.story_evidence import StoryChapterSource, StoryEvidence, SuggestionDecision
+from app.models.story_evidence import (
+    StoryChapterSource,
+    StoryEvidence,
+    SuggestionDecision,
+)
 from app.models.studio_projects import Chapter, ChapterHistory
+from app.schemas.studio.chapter_updates import ProjectDifference
 from app.schemas.studio.projects import ChapterRead
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceGroup
 from app.schemas.studio.story_identities import AliasCondition, StoryDetails, StoryWrite
 from app.schemas.studio.story_relations import DirectQuery
-from app.services.chapters import project_counterevidence, project_relations, project_roles
-from app.services.chapters.legacy_facts import recover_facts
+from app.services.chapters import (
+    project_counterevidence,
+    project_relations,
+    project_roles,
+)
 from app.services.chapters.identity_clues import current_clues
+from app.services.chapters.legacy_facts import recover_facts
 from app.services.chapters.project_recommendations import review_match
 from app.services.chapters.revision import sentence_context
 from app.services.chapters.role_changes import assignment_options
 from app.services.chapters.story_citations import with_citations
-from app.services.studio.story_evidence import active_exclusion, report
 from app.services.studio.project_access import allows_chapter, require_chapter
+from app.services.studio.story_evidence import active_exclusion, report
 from app.services.studio.story_identities import ProjectStoryGraph, alias_conditions
-
-
-class AdditionalSource(BaseModel):
-    """只能选择其他章已展示的正式建议。"""
-    model_config = ConfigDict(extra='forbid')
-    chapter_id: str = Field(min_length=1, max_length=64)
-    token: str = Field(pattern='^[0-9a-f]{64}$')
-
-
-class SuggestionChoice(BaseModel):
-    """只能处理刚核对过的具体建议。"""
-    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-    token: str = Field(pattern='^[0-9a-f]{64}$')
-    expected_basis_version: str | None = Field(None, pattern='^[0-9a-f]{64}$')
-    action: Literal['追加出处', '采用属性', '新建故事角色', '更新故事角色', '采用关系', '采用称谓', '仅保留本章', '暂缓', '拒绝本次', '明确排除', '修订决定']
-    reason: str = Field(min_length=1, max_length=255)
-    additional: list[AdditionalSource] = Field(default_factory=list, max_length=31)
-    grouping: Literal['各章独立支持', '各章须合读'] | None = None
-
-
-class ProjectDifference(BaseModel):
-    """一项核对只针对一个具体值及其出处和使用范围。"""
-    token: str = ''
-    decision: str = ''
-    decision_reason: str = ''
-    project_id: str = ""
-    chapter_id: str = ""
-    chapter_index: int = 0
-    kind: Literal['新增', '补充', '修正', '关联', '追加出处', '冲突', '一致']
-    owner: str
-    target: str
-    role: project_roles.ChapterRolePreview | None = None
-    fact_id: str = ''
-    relation_id: str = ''
-    relation_decision: str = ''
-    peer_id: str = ''
-    semantic: str = ''
-    name: str
-    field: str
-    before: list[str]
-    value: str
-    start: int
-    excerpt: str
-    conditions: dict[str, str] = {}
-    sentence: str = ''
-    support: list[str] = []
-    against: list[str] = []
-    reason: str
-    impact: str
 
 
 def _context(value):
