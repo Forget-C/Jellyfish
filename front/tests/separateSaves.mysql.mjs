@@ -29,15 +29,16 @@ try {
   const originals = new Map()
   async function add(color, label) {
     const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=96x64', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'])
-    const chooser = page.waitForEvent('filechooser')
-    await button('上传档案照').click()
-    await (await chooser).setFiles({ name: color + '.png', mimeType: 'image/png', buffer })
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('上传档案照').click()])
+    await chooser.setFiles({ name: color + '.png', mimeType: 'image/png', buffer })
     await page.getByText(label, { exact: true }).last().click()
     const confirmed = page.waitForResponse(r => r.url().endsWith('/images') && r.request().method() === 'POST')
     await button('确认加入档案').click()
     const response = await confirmed
     assert.ok(response.ok(), await response.text())
     const { data } = await response.json()
+    await page.getByText('文件已归档，待确认加入演员档案').waitFor({ state: 'hidden' })
+    await button('预览' + label + '图片 ' + data.id).waitFor()
     originals.set(data.file_id, buffer)
     console.log(color, data.id, data.file_id, data.view_angle)
     return data
@@ -52,10 +53,13 @@ try {
   await button('查看多角度图片').click()
   await button('设为主图侧面图片 1').click()
   await page.getByText('主图已保存').waitFor()
-  await page.keyboard.press('Escape')
+  await button('校正视角 ' + side.id).click()
+  await page.getByRole('menuitem', { name: '背面', exact: true }).click()
+  await page.getByText('视角校正已保存').waitFor()
+  await button('关闭').last().click()
   assert.equal(await name.inputValue(), '演员草稿')
   assert.equal((await send(actors + '/' + local.id)).name, '江涛')
-  const leave = async (decision, actions = '档案照、主图') => {
+  const leave = async (decision, actions = '档案照、主图、视角校正') => {
     await button('返回').last().click()
     await page.getByRole('dialog').getByText(actions + '已生效').waitFor()
     await button(decision).click()
@@ -72,6 +76,7 @@ try {
   await name.waitFor({ state: 'hidden' })
   await reopen()
   assert.deepEqual((await rows()).filter(m => m.is_primary).map(m => m.id), [side.id])
+  assert.equal((await rows()).find(m => m.id === side.id).view_angle, 'BACK')
   await button('预览正面图片 ' + front.id).click()
   await button('返回').last().click()
   await name.waitFor({ state: 'hidden' })
