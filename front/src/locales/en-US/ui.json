@@ -2222,7 +2222,7 @@
   "无法在资产库找回这项候选任务": "This candidate task is unavailable in the asset library.",
   "当前项目暂无候选任务": "No candidate tasks in this project yet.",
   "已归档，待采用": "Archived, awaiting selection",
-  "{{ratio}} · {{count}} 张": "{{ratio}} · Images: {{count}}",
+  "目标比例 {{ratio}} · {{count}} 张": "Target ratio {{ratio}} · Images: {{count}}",
   "外貌候选": "Appearance candidate",
   "暂无可用图片": "No image available",
   "等待生成和归档": "Waiting for generation and archiving",

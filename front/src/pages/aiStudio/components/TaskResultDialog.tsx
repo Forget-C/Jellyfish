@@ -153,7 +153,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
           {candidate.view.position}/{candidate.view.total} · {uiText(viewNames[candidate.view.angle as keyof typeof viewNames])}
         </Descriptions.Item>}
         <Descriptions.Item label={uiText("图片模型")}>{candidate.model_name}</Descriptions.Item>
-        <Descriptions.Item label={uiText("生成参数")}>{uiText("{{ratio}} · {{count}} 张", {
+        <Descriptions.Item label={uiText("生成参数")}>{uiText("目标比例 {{ratio}} · {{count}} 张", {
           ratio: candidate.target_ratio, count: candidate.count,
         })}</Descriptions.Item>
       </Descriptions> : null}

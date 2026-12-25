@@ -48,6 +48,7 @@ try {
   await page.locator('.ant-select-item-option').getByText('造型', { exact: true }).click()
   const prompt = '方脸\n风格：动漫 · 动漫3D\n清晰呈现稳定的五官特征，背景简洁，弱化剧情和特定妆造。\n参考图 1：造型\n参考图 2：外貌'
   assert.equal(await field('最终提示词').inputValue(), prompt)
+  await page.getByText(/gpt-image-1.*目标比例 1:1.*1 次请求，每次一张/).waitFor()
   assert.deepEqual((await send(controls)).media_calls, [])
   assert.deepEqual(await Promise.all(files.map(path => send(path))), initial)
   const expected = [{ file_id: blue.id, purpose: 'look' }, { file_id: red.id, purpose: 'appearance' }]
@@ -88,8 +89,12 @@ try {
   assert.equal(media_calls.length, 1)
   const [{ path, body }] = media_calls
   assert.equal(path, '/v1/images/edits')
-  assert.equal(body.prompt, prompt)
-  assert.deepEqual(body.images, [blue, red].map(file => ({ image_url: 'data:image/png;base64,' + file.buffer.toString('base64') })))
+  const { model_name, target_ratio, count } = result.metadata.appearance_candidate
+  assert.deepEqual([model_name, target_ratio, count], ['gpt-image-1', '1:1', 1])
+  assert.deepEqual(body, {
+    model: 'gpt-image-1', n: 1, prompt,
+    images: [blue, red].map(file => ({ image_url: 'data:image/png;base64,' + file.buffer.toString('base64') })),
+  })
   await button('继续调整').click()
   await button('添加参考图').click()
   await pick(green)

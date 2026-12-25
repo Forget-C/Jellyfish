@@ -24,6 +24,7 @@ try {
   }
   const prompts = []
   const submit = async (appearance, prompt) => {
+    await page.getByText(/gpt-image-1.*目标比例 1:1.*1 次请求，每次一张/).waitFor()
     assert.equal(await field('最终提示词').inputValue(), prompt)
     const [response] = await Promise.all([
       page.waitForResponse(r => r.url().endsWith('/appearance-candidates') && r.request().method() === 'POST'),
@@ -35,6 +36,9 @@ try {
     const url = api + '/api/v1/film/tasks/' + task_id + '/result'
     const result = await send(url)
     assert.equal(result.status, 'succeeded')
+    const { model_name, target_ratio, count, references } = result.metadata.appearance_candidate
+    assert.deepEqual([model_name, target_ratio, count, references], ['gpt-image-1', '1:1', 1, []])
+    assert.equal(result.outputs.length, 1)
     assert.equal(result.metadata.appearance_candidate.appearance, appearance)
     assert.equal(result.metadata.appearance_candidate.execution_prompt, prompt)
     assert.equal(await field('最终提示词').inputValue(), prompt)
@@ -43,7 +47,9 @@ try {
     prompts.push(prompt)
     const { calls, media_calls } = await send(controls)
     assert.deepEqual(calls, [])
-    assert.deepEqual(media_calls.map(c => c.body.prompt), prompts)
+    assert.deepEqual(media_calls, prompts.map(prompt => ({
+      path: '/v1/images/generations', body: { model: 'gpt-image-1', prompt, n: 1, response_format: 'url' },
+    })))
     console.log({ task_id, file, prompt })
     return url
   }

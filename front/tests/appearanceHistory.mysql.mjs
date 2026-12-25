@@ -56,7 +56,7 @@ try {
     await dialog.getByText('gpt-image-1', { exact: true }).waitFor()
     assert.equal(await dialog.getByText(appearance, { exact: true }).count(), 1)
     await dialog.getByText(defaultPrompt(appearance), { exact: true }).waitFor()
-    await dialog.getByText('1:1 · 1 张', { exact: true }).waitFor()
+    await dialog.getByText('目标比例 1:1 · 1 张', { exact: true }).waitFor({ timeout: 4000 })
     return dialog
   }
   await visit('排队中')

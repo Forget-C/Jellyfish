@@ -209,7 +209,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, cha
         return <div key={id} role="status">
           <p>{t('任务编号')} · {id}</p>
           {submission && <>
-            <p>{submission.model_name} · {submission.target_ratio} {view && <>· {view.position}/{view.total} · {t(viewNames[view.angle as keyof typeof viewNames])}</>}</p>
+            <p>{submission.model_name} · {t('目标比例')} {submission.target_ratio} {view && <>· {view.position}/{view.total} · {t(viewNames[view.angle as keyof typeof viewNames])}</>}</p>
             {!confirming && <label>{t('最终提示词')}
               <Input.TextArea aria-label={t('最终提示词')} value={submission.execution_prompt} readOnly autoSize={{ minRows: 2, maxRows: 6 }} />
             </label>}
