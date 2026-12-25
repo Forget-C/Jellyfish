@@ -2118,6 +2118,7 @@ function ChapterEditor({
   }, [stopForCreation, open, canWrite, input, actionsLoading, analysisBusy, analysis.settledTask, ideaWarning, createChapter])
 
   const createLabel = uiText(pending && !saving ? "核实创建结果" : "创建并继续")
+  const saveDisabled = analysisBusy || actionsLoading || (!!conflict && !pending) || (!hasUnsavedChanges && !base?.understanding_unsaved)
   const saveLabel = uiText(pending && !saving ? "核实保存结果" : "保存")
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
   const handleSave = async (confirmed = false, sourceOnly = false): Promise<boolean> => {
@@ -2451,7 +2452,7 @@ function ChapterEditor({
             <Button disabled={analysisBusy || actionsLoading || !!conflict}
               onClick={() => void handleSave(false, true)}>{uiText("只保存原文与理解")}</Button>}
           <Button aria-label={saveLabel} type="primary" icon={<SaveOutlined aria-hidden />} loading={saving}
-            disabled={analysisBusy || actionsLoading || (!!conflict && !pending) || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{saveLabel}</Button>
+            disabled={saveDisabled} onClick={() => void handleSave()}>{saveLabel}</Button>
         </Space>}
       >
         {warning && !needsDraft && <Alert type="warning" showIcon message={warning === 'unavailable'
@@ -2698,7 +2699,8 @@ function ChapterEditor({
             <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("故事理解")}</Button>
             {understanding && <SavedSource projectId={projectId} />}
-            {understanding && chapterId && <ChapterProjectDifferences key={chapterId + base?.basis_version} chapterId={chapterId} />}
+            {understanding && chapterId && <ChapterProjectDifferences key={chapterId + base?.basis_version} chapterId={chapterId}
+              confirmChapter={!pending && !saving && !saveDisabled ? () => void handleSave() : undefined} />}
             {!understanding && returnIssue && <Button onClick={() => {
               setUnderstanding(true)
               switchPane('explanations')

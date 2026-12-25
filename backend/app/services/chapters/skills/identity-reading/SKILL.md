@@ -27,3 +27,5 @@ batch 仅返回本段候选，reason 保留同称谓、罕见反证和解释。�
 身份有独立叙事阶段或形态才列 roles，每项写 name、scope（适用剧情）、reason（辨识依据）、unit、excerpt，可列 traits（引文内逐字特征）。仅年龄数字、职业、换装、短伤或演员变化不拆分，默认角色省略。身份已知而阶段不明在该身份 role_questions 列 unit、excerpt、reason，不猜阶段或套默认。
 回溯列 recheck（left、right、unit、excerpt、reason，需取舍加 creator_choice:true）。correction 只返新增 comparisons 和未决 recheck，保留序号、反证，最多两轮，解决即停。
 需指定章摘要时在 recheck 填 summary_index，excerpt 取待查原词；回溯用 identity_clues 查该章，reason 引完整新增原句。无依据不改判。
+
+匿名者可按本章原词、project=true、chapter_indices 加 outline=true 查相关正式大纲。summary_index 只查旧摘要。大纲不另计为依据，按返回的章序和 events 逐项去掉 outline 加 event 直查原句，核对版本及身份特征，保留反证与未决理由。后章线索不改变前章当时的认知、原文和拍摄揭示。无权读取时不沿旧引用补写。

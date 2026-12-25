@@ -103,7 +103,23 @@ async def resume_without_project():
     await TaskWorker(policy=Withdrawn()).run()
 
 
+async def withdraw_later():
+    """撤去后一章资格，其他项目资料仍用原单用户策略。"""
+    from app.core.permissions import SingleUserPermissionPolicy
+
+    class Restricted(SingleUserPermissionPolicy):
+        async def allows(self, principal, action, resource):
+            if resource.kind == 'chapter' and resource.resource_id == 'later':
+                return False
+            return await super().allows(principal, action, resource)
+
+    await TaskWorker(policy=Restricted()).run()
+
+
 if __name__ == '__main__':
+    if sys.argv[1] == 'withdraw-later':
+        asyncio.run(withdraw_later())
+        sys.exit(0)
     if sys.argv[1] == 'withdrawn':
         asyncio.run(resume_without_project())
         sys.exit(0)
