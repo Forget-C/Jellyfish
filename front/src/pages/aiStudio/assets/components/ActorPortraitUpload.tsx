@@ -13,13 +13,13 @@ export function ActorPortraitUpload({ actorId, projectId, name, views, disabled,
 }) {
   const t = useUiText()
   const [fileId, setFileId] = useState<string>()
-  const [angle, setAngle] = useState('FRONT')
+  const [angle, setAngle] = useState('UNKNOWN')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function upload(file: File) {
     setBusy(true)
     setError('')
-    setAngle('FRONT')
+    setAngle('UNKNOWN')
     try {
       const { data } = await StudioFilesService.uploadFileApiApiV1StudioFilesUploadPost({
         formData: { file: file as unknown as string, project_id: projectId ?? undefined },
@@ -57,7 +57,7 @@ export function ActorPortraitUpload({ actorId, projectId, name, views, disabled,
           <Image width={144} src={buildFileDownloadUrl(fileId)} alt={name} />
           <span>{t('文件已归档，待确认加入演员档案')}</span>
           <Radio.Group value={angle} onChange={event => setAngle(event.target.value)} disabled={busy}
-            options={views.map(([value, label]) => ({ value, label: t(label) }))} />
+            options={[{ value: 'UNKNOWN', label: t('角度未定') }, ...views.map(([value, label]) => ({ value, label: t(label) }))]} />
         </>}
         {error && <Alert type="error" message={error} />}
       </Space>

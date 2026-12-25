@@ -40,7 +40,7 @@ const displayFields = [
 
 /** 仅核对入库预览中的有效成员和选择，忽略空位和列表顺序。 */
 function profileSnapshot(images: Picture[]) {
-  return images.flatMap(row => row.file_id ? [{
+  return images.flatMap(row => row.file_id && row.view_angle !== 'UNKNOWN' ? [{
     id: row.id, file_id: row.file_id, view_angle: row.view_angle ?? 'FRONT',
     is_primary: !!row.is_primary, is_view_default: !!row.is_view_default,
   }] : []).sort((a, b) => a.id - b.id)

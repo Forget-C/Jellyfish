@@ -69,6 +69,8 @@ async def create_entity_image(
 
     await require_asset_scope(db, parent.project_id, "update")
     parsed = _parse_image_body(spec.image_create_model, body).model_dump()
+    if parsed.get("view_angle") == "UNKNOWN" and parsed.get("is_view_default"):
+        raise HTTPException(422, "角度未定的档案照不能设为视角默认图")
     if parsed.get("file_id") is not None:
         parsed["file_id"] = (await require_asset_image(db, parent.project_id, parsed["file_id"])).id
     obj = spec.image_model(**{spec.id_field: entity_id, **parsed})
@@ -107,6 +109,8 @@ async def update_entity_image(
         raise HTTPException(422, "请选择另一张图片作为视角默认图")
     if body.get("is_view_default") and not body.get("file_id", obj.file_id):
         raise HTTPException(422, "空图片不能设为视角默认图")
+    if body.get("is_view_default") and obj.view_angle == "UNKNOWN":
+        raise HTTPException(422, "角度未定的档案照不能设为视角默认图")
     if body.get("is_view_default"):
         await require_available_file(db, file_id=body.get("file_id", obj.file_id), expected_type="image")
     update_data = _parse_image_body(spec.image_update_model, body).model_dump(exclude_unset=True)
@@ -213,6 +217,8 @@ async def maintain_view_defaults(db, spec, entity_id, image=None):
     for row in rows:
         if row.file_id in available:
             defaults.setdefault(row.view_angle, row)
+    # 未定档案照可以是主图，但没有可供取用的默认视角。
+    defaults.pop("UNKNOWN", None)
     for row in rows:
         row.is_view_default = defaults.get(row.view_angle) is row
     await db.flush()
