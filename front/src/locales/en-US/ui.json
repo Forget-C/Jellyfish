@@ -5807,6 +5807,7 @@
   "该画布不属于当前场次": "Canvas does not belong to this scene",
   "该结果已应用到本场对象准备": "This result is already applied to scene object preparation",
   "该轮技术诊断": "Technical details for that attempt",
+  "外貌资料尚未生效，确认并保存后才会用于生成。": "Appearance details will be used for generation only after you confirm and save them.",
   "详情暂不可编辑，不影响图片管理与参考生成。": "Details are read-only. You can still manage images and generate from references.",
   "详细设定 · {{length}} 项已填写": "Detailed settings · {{length}} fields completed",
   "语义表达": "Meaning",
