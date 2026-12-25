@@ -130,15 +130,17 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
           {group.sources.map(ref => {
             const original = report?.decisions.find(item => item.request_id === ref.request_id &&
               ('facts' in item ? 'identity' : 'relation') === ref.kind)
-            const citation = ref.kind !== 'relation' && report?.citations?.[ref.request_id]
+            const citation = report?.citations?.[ref.request_id]
             const withdrawn = fact.withdrawn?.some(item => item.kind === ref.kind && item.request_id === ref.request_id)
             return <details key={ref.kind + ref.request_id}>
               <summary className="story-source">{ref.kind === 'setting' && t('独立项目设定') + ' · '}{ref.request_id}{withdrawn && ' · ' + t('已撤回')}</summary>
               {citation ? <p>{t('第')} {citation.chapter_index} {t('章')} · #{citation.start + 1}「{citation.sentence}」</p>
                 : (ref.kind === 'chapter' || (fact.origin === 'chapter' && ref.request_id === fact.decision_id)) && <p>{t('原章出处暂不可读')}</p>}
-              <Button disabled={dirty || reviewing} onClick={() => void toggleSource(ref, !withdrawn)}>
-                {t(withdrawn ? '补回此项出处' : '撤回此项出处')}
-              </Button>
+              {ref.kind === 'chapter' && group.stance === 'against'
+                ? <p>{t('原章反证随正式保存同步，请回原章核实。')}</p>
+                : <Button disabled={dirty || reviewing} onClick={() => void toggleSource(ref, !withdrawn)}>
+                  {t(withdrawn ? '补回此项出处' : '撤回此项出处')}
+                </Button>}
               {original && ('facts' in original ? original.facts.map(item =>
                 <div key={item.id}>{label(item)} · {value(item)}<AliasContext value={item.condition} /></div>)
                 : <div>{original.evidence} · {original.scope} · {original.term} · {original.kinship_type}</div>)}

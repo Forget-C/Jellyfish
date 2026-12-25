@@ -44,14 +44,25 @@ def locate_quote(after, quote, expected, context=quote_context):
     return found
 
 
-def _retained_prefix(before, after):
+def ambiguous_deletion(before, after):
+    """单次删除可左右移动时，新文前后缀重叠处能来自两份原文。"""
+    if len(before) <= len(after):
+        return 0, 0
+    right = next((i for i, (a, b) in enumerate(zip(before, after)) if a != b), len(after))
+    removed = len(before) - len(after)
+    left = len(after)
+    while left and before[left - 1 + removed] == after[left - 1]:
+        left -= 1
+    return min(left, right), right
+
+
+def _retained_prefix(before, after, changed):
     """仅删除完整后文或独立整行时，返回未受改动的前文边界。"""
     if len(after) >= len(before):
         return 0
     if before.startswith(after) and after.endswith(('。', '！', '？', '!', '?')):
         return len(after)
     # 同一行里出现的新否定、说明和前文改写仍须重新确认。
-    changed = next((i for i, (a, b) in enumerate(zip(before, after)) if a != b), len(after))
     cut = after.rfind('\n', 0, changed) + 1
     resume = cut + len(before) - len(after)
     if (cut and before[resume - 1] == '\n' and before[resume:] == after[cut:]
@@ -68,6 +79,8 @@ def relocate(data, before, after):
     # 在完整句后追加独立句，不改变前句的语境。重复位置仍在全稿中核对。
     appended = after.startswith(before) and before.endswith(('。', '！', '？', '!', '?'))
 
+    ambiguous_start, ambiguous_end = ambiguous_deletion(before, after)
+
     def move(row, field='excerpt', *, contextual=True, context=reading_context):
         if row.get('needs_review'):
             return dict(row)
@@ -77,7 +90,7 @@ def relocate(data, before, after):
             return dict(row)
         expected = context(before, old, old + len(quote))
         pos = locate_quote(after, quote, expected, context)
-        if pos is None:
+        if pos is None or (ambiguous_start <= pos and pos + len(quote) <= ambiguous_end):
             return dict(row, needs_review=True)
         item = dict(row, start=row['start'] + pos - old, end=row['end'] + pos - old)
         if contextual and context(after, pos, pos + len(quote)) != expected:
@@ -90,7 +103,7 @@ def relocate(data, before, after):
     broken = set()
     supported = set()
 
-    retained = _retained_prefix(before, after)
+    retained = _retained_prefix(before, after, ambiguous_end)
     names = {}
     for person in (data.get('identity_reading') or {}).get('identities', []):
         names.setdefault(person['name'], []).append(person['id'])
@@ -100,7 +113,8 @@ def relocate(data, before, after):
         # 仅同句直接支持、没有同名歧义的具名提及可在删去后文时只核对前文和本句。
         # 代词、跨句支持和反证仍核对相邻语境。
         ids = names.get(row['excerpt'], [])
-        direct = (row['end'] <= retained and len(ids) == 1 and ids == ([owner] if owner else row.get('targets'))
+        direct = (row['end'] <= retained and row['start'] < ambiguous_start
+                  and len(ids) == 1 and ids == ([owner] if owner else row.get('targets'))
                   and after.startswith(row['excerpt'], row['start']) and row.get('evidence') and all(
                       not c.get('purpose') and c['start'] <= row['start'] and row['end'] <= c['end'] <= retained
                       and after.startswith(c['excerpt'], c['start'])
