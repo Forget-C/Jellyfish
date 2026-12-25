@@ -1,3 +1,4 @@
+import { CandidateProgress } from '../../components/CandidateProgress'
 import { PortraitChanges } from './PortraitChanges'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Button, Image, Input, Space, Spin } from 'antd'
@@ -316,6 +317,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
             <strong>{t('任务执行记录')}</strong>
             <p>{t('任务编号')} · {id}</p>
             {submission && <>
+              <CandidateProgress result={item} output={output} />
               <PortraitChanges changes={submission.portrait_changes} />
               {submission.edit_source?.task_id && <p>{t('原图任务')} · {submission.edit_source.task_id}</p>}
               {submission.edit_source?.image_id && <p>{t('原图')} · #{submission.edit_source.image_id}</p>}
@@ -327,7 +329,8 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, por
           </section>
           {portrait && output && photo ? <section>
             <Image width={200} src={buildFileDownloadUrl(output.file_id)} alt={t('补图结果')} />
-            <p>{output.delivery_status === 'published' ? t('已补入原演员档案') : t('已归档，尚未补入原演员档案')}</p>
+            <CandidateDestinations key={output.file_id} fileId={output.file_id}
+              deliveredTo={output.delivery_status === 'published' ? submission?.portrait_actor_id : undefined} />
           </section> : output && photo ? <section aria-label={t('外貌候选')} className="min-w-0 space-y-2">
             <p><strong>{t('外貌候选')}</strong> · <CandidateCaption photo={photo} /></p>
             <Image width={200} src={buildFileDownloadUrl(output.file_id)} alt={t('外貌候选')}

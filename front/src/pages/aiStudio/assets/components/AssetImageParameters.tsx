@@ -1,3 +1,4 @@
+import { TaskResultDialog } from '../../components/TaskResultDialog'
 import { currentLanguage } from '../../../../i18n'
 import { useUiText } from '../../../../uiText'
 import { useEffect, useState } from 'react'
@@ -12,6 +13,7 @@ export function AssetImageParameters({ type, assetId, imageId }: { type: string;
   const [data, setData] = useState<ActorImageParametersRead | null>()
   const [failed, setFailed] = useState(false)
   const [retry, setRetry] = useState(0)
+  const [showTask, setShowTask] = useState(false)
   const [expanded, setExpanded] = useState(false)
   useEffect(() => {
     let active = true
@@ -26,6 +28,8 @@ export function AssetImageParameters({ type, assetId, imageId }: { type: string;
   return <div className="actor-image-parameters">
     <Space wrap><strong>{uiText("本图生成记录")}</strong><span>{new Date(data.created_at_ts * 1000).toLocaleString(currentLanguage())}</span>{(data.execution_prompt || Object.keys(data.parameters ?? {}).length > 0) && <Button type="link" onClick={() => setExpanded(true)}>{uiText("查看参数")}</Button>}</Space>
     <Space wrap>{data.model_name && <span>{uiText("模型：")}{data.model_name}</span>}{data.view_angle && <span>{uiText("视角：")}{data.view_angle}</span>}{data.reference_count !== null && data.reference_count !== undefined && <span>{uiText("参考：")}{data.reference_count} {uiText("张")}</span>}</Space>
+    {type === 'actor' && <Button type="link" onClick={() => setShowTask(true)}>{uiText('查看原任务')}</Button>}
+    {showTask && <TaskResultDialog key={data.task_id} taskId={data.task_id} onClose={() => setShowTask(false)} />}
     <Modal title={uiText("本图已保存的生成参数")} open={expanded} onCancel={() => setExpanded(false)} footer={<Button aria-label={uiText("关闭")} onClick={() => setExpanded(false)}>{uiText("关闭")}</Button>}>
       <dl>{Object.entries(data.parameters ?? {}).map(([key, value]) => <div key={key}><dt>{labels[key] ?? key}</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{value}</dd></div>)}</dl>
       {data.execution_prompt && <label>{uiText("当时的提示词")}<Input.TextArea aria-label={uiText("历史提示词")} readOnly value={data.execution_prompt} rows={10} /></label>}

@@ -264,9 +264,13 @@ class TaskQueries:
         source = and_(Task.target_type == f"{entity_type}_image_slot",
                       Task.input_snapshot["target_parent_id"].as_string() == entity_id)
         if entity_type == "actor":
-            # 正式补图没有预建槽位。只匹配交付给本演员的输出，不串读同原件的其他任务。
-            source = or_(source, and_(Task.target_type == "actor_portrait", Task.target_id == entity_id,
-                                     Task.project_id == asset.project_id, TaskOutput.delivery_status == "published"))
+            # 候选可以早于演员存在。按当前成员的实际原件及范围查回，仍须另核原任务的私有读取权。
+            candidate_type = "appearance_candidate" if asset.project_id else "library_appearance_candidate"
+            source = or_(source, and_(Task.project_id == asset.project_id, or_(
+                and_(Task.target_type == "actor_portrait", Task.target_id == entity_id,
+                     TaskOutput.delivery_status == "published"),
+                Task.target_type == candidate_type,
+            )))
         task = await self.db.scalar(select(Task).join(TaskOutput, TaskOutput.task_id == Task.id).where(
             TaskOutput.file_id == image.file_id, Task.kind == "image_generation", source,
         ).order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
@@ -276,12 +280,12 @@ class TaskQueries:
         if reads.get(task.id) != TaskRead.PRIVATE:
             return None
         snapshot = task.input_snapshot or {}
-        if task.target_type == "actor_portrait":
-            view = snapshot["candidate_view"]
+        if task.target_type in {"actor_portrait", "appearance_candidate", "library_appearance_candidate"}:
+            view = snapshot.get("candidate_view") or {}
             prompt = snapshot["execution_prompt"]
             return ActorImageParametersRead(
                 task_id=task.id, created_at_ts=timestamp(task.created_at), model_name=snapshot.get("model_name"),
-                view_angle=view["angle"], reference_count=len(snapshot.get("candidate_purposes", [])),
+                view_angle=view.get("angle"), reference_count=len(snapshot.get("candidate_purposes") or []),
                 execution_prompt=prompt, parameters={"edit_instruction": prompt} if view.get("edit_source") else {},
             )
         audit = snapshot.get("asset_prompt_audit")
@@ -435,11 +439,18 @@ class TaskQueries:
         # 只为获准查看原输入的发起人投影业务字段，不返回执行配置或凭据。
         candidate_ids = [task.id for task in tasks if task.target_type in {"actor_portrait", "appearance_candidate", "library_appearance_candidate"}]
         if candidate_ids:
+            # 同步图片在收到生成结果后才进入 saving。终态会覆盖 stage，失败码也可能与提交失败共用。
+            missing = [key for key in candidate_ids if not grouped.get(key) and results[key].status in TERMINAL_TASK_STATUSES]
+            saving = set(await self.db.scalars(select(TaskEvent.task_id).where(
+                TaskEvent.task_id.in_(missing), TaskEvent.type == TASK_STATUS_EVENT,
+                TaskEvent.payload["stage"].as_string() == "saving",
+            ))) if missing else set()
             candidate_inputs: dict[str, list] = {}
             for item in await self.db.execute(select(TaskInput.task_id, TaskInput.ordinal, TaskInput.file_id).where(
                     TaskInput.task_id.in_(candidate_ids), TaskInput.role_path == "references").order_by(TaskInput.ordinal)):
                 candidate_inputs.setdefault(item.task_id, []).append(item)
             basis = (await self.db.execute(select(
+                Task.provider_task_id, Task.remote_status,
                 Task.input_snapshot["portrait_basis"].label("portrait_basis"),
                 Task.input_snapshot["candidate_actor"].label("candidate_actor"),
                 Task.input_snapshot["candidate_view"].label("candidate_view"),
@@ -473,7 +484,15 @@ class TaskQueries:
                     for output in results[row.id].outputs:
                         if output.delivery_status == "published":
                             portrait["portrait_request_id"] = str(portrait_request_id(row.id, output.ordinal))
+                external = None
+                if row.remote_status in {"succeeded", "failed"}:
+                    external = row.remote_status
+                elif row.id in saving:
+                    external = "succeeded"
+                elif row.provider_task_id:
+                    external = "accepted"
                 results[row.id].metadata = {"appearance_candidate": {
+                    **({"external_status": external} if external else {}),
                     **portrait,
                     **({"edit_source": edit_source} if edit_source else {}),
                     **({"creation_id": creation, "batch_id": view["batch_id"]} if creation else {}),

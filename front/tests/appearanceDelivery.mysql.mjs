@@ -83,6 +83,17 @@ try {
     const file = result.outputs[0].file_id
     const detail = await send(studio + '/files/' + file)
     assert.equal(detail.usage_count, delivered ? 1 : 0)
+    const row = page.getByRole('status').filter({ hasText: task.id })
+    await row.getByText('外部执行 · 已受理并生成').waitFor({ timeout: 4000 })
+    await row.getByText('文件归档 · 已归档').waitFor({ timeout: 4000 })
+    await row.getByText('输出 #1 · ' + file).waitFor({ timeout: 4000 })
+    if (delivered) {
+      await row.getByText('原档案成员 · ' + detail.asset_locations[0].asset_name + ' #' + detail.asset_locations[0].image_id).waitFor({ timeout: 4000 })
+      await row.getByText('暂无其他可见采用去处').waitFor({ timeout: 4000 })
+    } else {
+      await row.getByText('原目标 · 写入冲突').waitFor({ timeout: 4000 })
+      assert.equal(await row.getByText('已补入原演员档案').count(), 0)
+    }
     assert.equal((await page.request.delete(studio + '/files/' + file)).status(), 409)
     return file
   }

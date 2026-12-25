@@ -59,14 +59,17 @@ try {
     await dialog.getByText('目标比例 1:1 · 1 张', { exact: true }).waitFor({ timeout: 4000 })
     return dialog
   }
-  await visit('排队中')
+  await (await visit('排队中')).getByText('外部执行 · 未进入').waitFor({ timeout: 4000 })
   await send(controls, { pause_worker: false })
   for (let i = 0; i < 100 && !(await send(controls)).media_calls.length; i++) await page.waitForTimeout(100)
-  await visit('运行中')
+  await (await visit('运行中')).getByText('外部执行 · 受理与产出无法核实').waitFor({ timeout: 4000 })
   await send(controls, { media_hold: false })
   for (let i = 0; i < 100 && (await send(resultUrl)).status !== 'succeeded'; i++) await page.waitForTimeout(100)
   const dialog = await visit('已完成')
   await dialog.locator('li img').waitFor()
+  for (const label of ['外部执行 · 已受理并生成', '文件归档 · 已归档', '原目标 · 无需写入', '已归档，待采用']) {
+    await dialog.getByText(label).waitFor({ timeout: 4000 })
+  }
   await checkEmpty()
   const result = await send(resultUrl)
   const file = studio + '/files/' + result.outputs[0].file_id

@@ -1,3 +1,4 @@
+import { CandidateProgress } from './CandidateProgress'
 import { PortraitChanges } from '../assets/components/PortraitChanges'
 import { portraitViewNames } from '../assets/components/CandidateViews'
 import { CandidateReferences } from '../assets/components/CandidateReferences'
@@ -42,9 +43,9 @@ function renderResultSection(section: TaskDisplaySection, result: TaskResultRead
       <ol className="space-y-2 pl-5">
         {[...result.outputs].sort((left, right) => left.ordinal - right.ordinal).map((output) => <li key={output.ordinal}>
           {output.deleted ? <FileDeletionProgress key={output.file_id} fileId={output.file_id} /> : <MediaPreview fileId={output.file_id} type={output.media_type} />}
-          {result.metadata?.appearance_candidate?.portrait_actor_id &&
-            <p>{output.delivery_status === 'published' ? uiText('已补入原演员档案') : uiText('已归档，尚未补入原演员档案')}</p>}
-          {result.metadata?.appearance_candidate && !output.deleted && <CandidateDestinations key={output.file_id} fileId={output.file_id} />}
+          <CandidateProgress result={result} output={output} />
+          {result.metadata?.appearance_candidate && !output.deleted && <CandidateDestinations key={output.file_id} fileId={output.file_id}
+              deliveredTo={output.delivery_status === 'published' ? result.metadata.appearance_candidate?.portrait_actor_id : undefined} />}
         </li>)}
       </ol>
     </section>
@@ -175,6 +176,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
       {result.usage ? <UsageReceipt usage={result.usage} /> : null}
       {simplification && result.operation_key === 'script_simplify' && typeof result.result?.simplified_script_text === 'string' &&
         <GenerationComparison targetId={taskId} subject={uiText('精简结果')} {...simplification} result={result.result.simplified_script_text} />}
+      {!result.outputs?.length && <CandidateProgress result={result} />}
       {sections}
       {!sections.length && !result.partial_result && !result.usage ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("暂无可读结果")} /> : null}
     </div> : null}
