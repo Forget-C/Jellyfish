@@ -12,6 +12,7 @@ from app.dependencies import get_db
 from app.main import app
 from tests.test_generation_canvas_check_reference_media import solid_png
 from app.core import storage
+from app.models.studio import CharacterImage
 from app.models.llm import Model, Provider, ModelCategoryKey
 
 
@@ -258,9 +259,16 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 missing = await client.post("/api/v1/studio/entities/character/role-a/publish-to-library", json={})
                 assert missing.status_code == 422, missing.text
                 role_image = await client.post("/api/v1/studio/entities/character/role-a/images", json={"file_id": file_id})
-                assert role_image.status_code == 201, role_image.text
+                assert role_image.status_code == 409, role_image.text
+                # 独立 SQLite 回归保留切换前已有成员的历史读取与入库覆盖。
+                async with sessions() as session:
+                    session.add(CharacterImage(character_id="role-a", file_id=file_id,
+                                               is_primary=True, is_view_default=True))
+                    await session.commit()
+                legacy = await client.get("/api/v1/studio/entities/character/role-a/images")
+                member = legacy.json()["data"]["items"][0]
                 converted = await client.post("/api/v1/studio/entities/CHARACTER/role-a/publish-to-library", json={
-                    "expected_profile_images": [{key: role_image.json()["data"][key] for key in ("id", "file_id", "view_angle", "is_primary", "is_view_default")}],
+                    "expected_profile_images": [{key: member[key] for key in ("id", "file_id", "view_angle", "is_primary", "is_view_default")}],
                 })
                 assert converted.status_code == 201, converted.text
                 actor_id = converted.json()["data"]["id"]
@@ -296,7 +304,7 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 configured = await client.patch("/api/v1/studio/entities/character/role-a", json={"references": role_references})
                 assert configured.status_code == 200, configured.text
                 role_render = await client.post(
-                    f"/api/v1/studio/generation-prompts/assets/character/role-a/slots/{role_image.json()['data']['id']}/render", json={})
+                    f"/api/v1/studio/generation-prompts/assets/character/role-a/slots/{member['id']}/render", json={})
                 assert role_render.status_code == 200, role_render.text
                 role_preview = await client.post("/api/v1/studio/generation-prompts/assets/draft/render", json={
                     "asset_type": "character", "resource": {"id": "role-a", "name": "故事角色", "project_id": "project-a", "description": "角色原始设定", "references": role_references},
@@ -312,7 +320,7 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 for result in (role_render, role_preview):
                     assert not result.json()["data"]["recommended_media"]["references"]
                 explicit = await client.post(
-                    f"/api/v1/studio/generation-prompts/assets/character/role-a/slots/{role_image.json()['data']['id']}/render",
+                    f"/api/v1/studio/generation-prompts/assets/character/role-a/slots/{member['id']}/render",
                     json={"references": role_references},
                 )
                 assert explicit.status_code == 200, explicit.text
