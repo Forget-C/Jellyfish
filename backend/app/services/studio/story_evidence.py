@@ -159,6 +159,13 @@ async def attach(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID, chan
     return change
 
 
+def active_exclusion(fact: EvidenceFact) -> ReviewReceipt | None:
+    """明确区分及撤销区分不改变本条事实的排除决定。"""
+    last = next((item for item in reversed(fact.reviews)
+                 if not item.peer_id and item.action in ("exclude", "revoke", "revise")), None)
+    return last if last and last.action == "exclude" else None
+
+
 async def review_fact(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID, change: ReviewWrite) -> ReviewReceipt:
     """Only an explicit resolution can replace a previous blocking assessment."""
     await graph.project(lock=True)
@@ -190,9 +197,7 @@ async def review_fact(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID,
         raise HTTPException(422, "分期需明确不同的适用条件")
     if change.action in ("conflict", "exclude") and change.scope != fact.scope:
         raise HTTPException(422, "请核对同一适用范围，其他阶段可选择分期")
-    last = next((item.action for item in reversed(fact.reviews)
-                 if not item.peer_id and item.action in ("exclude", "revoke", "revise")), None)
-    if last == "exclude" and change.action in ("phase", "independent"):
+    if active_exclusion(fact) and change.action in ("phase", "independent"):
         raise HTTPException(409, "已明确排除，请先修订或撤销排除决定")
     blocked = fact.blocked
     if change.action in ("conflict", "exclude"):

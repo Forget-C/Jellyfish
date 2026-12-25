@@ -250,7 +250,8 @@ def read_identities(llm, inputs):
              and inputs.raw_text[max(a, left):min(b, right)].strip()]
     units = [dict(unit=i, text=inputs.raw_text[a:b]) for i, (a, b) in enumerate(spans, 1)]
     payload = dict(identities=inputs.identities, explanations=compact_explanations(inputs.explanations),
-                   decisions=inputs.decisions, suggestion=inputs.suggestion)
+                   decisions=inputs.decisions, suggestion=inputs.suggestion,
+                   project_lookup_allowed=bool(inputs.clue_project))
     if previous := previous_rows(inputs):
         payload['previous'] = [{key: row[key] for key in ('name', 'start', 'end', 'excerpt')} for row in previous]
         for old, item in zip(previous, payload['previous'], strict=True):
@@ -325,7 +326,7 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
         view = budget.report()
         remaining = {key: min(view[k]['remaining'][key] for k in ('task', 'operation'))
                      for key in ('input', 'output', 'requests')}
-        envelope = dict(payload, units=[], batch=True)
+        envelope = dict(payload, units=[], batch=True, project_lookup_allowed=False)
         def fitting_end(definitions):
             """按本次实际开放的工具估算单元上界。"""
             cost = sum(len(str(m).encode()) for m in (budget.model_system_message(system), message(envelope), definitions))
