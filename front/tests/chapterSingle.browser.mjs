@@ -310,7 +310,12 @@ try {
     assert.equal(latest.summary, chapter.summary)
     assert.equal(latest.raw_text, raw)
     assert.equal((await get(controls)).analysis_calls.length, 6)
-    assert.ok(writes.slice(6).every(route => route === new URL(path).pathname || route.endsWith('/identity-preview')))
+    const chapterPath = new URL(path).pathname
+    const savedRoutes = writes.slice(6).filter(route => route !== chapterPath + '/identity-preview')
+    assert.deepEqual(savedRoutes, [
+      chapterPath + '/source-preview', chapterPath,
+      chapterPath + '/source-preview', chapterPath,
+    ])
     if (third) {
       assert.equal(latest.index, 3)
       assert.equal(latest.project_id, 'canvas-project')
@@ -405,7 +410,9 @@ try {
         await dialog.getByText(lines[1], { exact: true }).waitFor()
         await dialog.getByText(/阿旧.*接收方/).waitFor()
       }
-      await get(path, { raw_text: raw.replace(lines[4], '阿旧听清了。') }, 'PATCH')
+      const edit = { raw_text: raw.replace(lines[4], '阿旧听清了。') }
+      assert.deepEqual((await get(path + '/source-preview', edit)).items, [])
+      await get(path, edit, 'PATCH')
       const retired = await get(lookup + '6')
       assert.notEqual(retired.status, '可用')
       assert.ok(!JSON.stringify(retired).includes(lines[4]))
