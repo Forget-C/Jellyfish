@@ -113,13 +113,19 @@ export function DefaultActor({ projectId, onRecord, batch, characterId, characte
         {error && <Alert type="error" message={error} />}
         {loading ? <Spin /> : <Radio.Group value={choice?.id ?? null} disabled={saving && !characterId}
           onChange={e => {
+            setError('')
             choiceRef.current = actors.find(item => item.id === e.target.value) ?? null
             setChoice(choiceRef.current)
           }}>
           <Space direction="vertical">
             {actors.map(item => <Radio key={item.id} value={item.id} className="break-all">{item.name}</Radio>)}
             {!actors.length && !error && <span>{t('暂无数据')}</span>}
-            {actorId && <Radio value={null}>{batch ? t('未选角') : t('解除选角')}</Radio>}
+            {actorId && (characterId ? (
+              <div className="mt-2 border-t border-solid border-[#e5eaf0] pt-2 text-sm">
+                <Radio value={null}>{t('解除选角')}</Radio>
+                {!choice && <div role="status">{t('保存后将解除选角，演员和照片仍会保留。')}</div>}
+              </div>
+            ) : <Radio value={null}>{batch ? t('未选角') : t('解除选角')}</Radio>)}
           </Space>
         </Radio.Group>}
         <Pagination simple hideOnSinglePage current={page} pageSize={8} total={total} onChange={setPage} disabled={saving} />
