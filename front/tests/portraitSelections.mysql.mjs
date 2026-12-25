@@ -164,6 +164,21 @@ try {
   await correct(front, '正面', '背面', 'BACK', { FRONT: alternative.id, LEFT: b.id, BACK: unknown.id })
   await correct(alternative, '正面', '侧面', 'LEFT', { LEFT: b.id, BACK: unknown.id })
   await correct(a, '侧面', '俯视', 'TOP', { LEFT: b.id, BACK: unknown.id, TOP: a.id })
+  // 第一窗口已看到背面默认 8。第二窗口改选后，第一窗口不得按旧选择校正。
+  await gallery(b)
+  await button('校正视角 ' + b.id).click()
+  const other = await device({ viewport: { width: 1440, height: 900 } })
+  const changed = await other.request.patch(images(local) + '/' + front.id, { data: { is_view_default: true } })
+  assert.equal(changed.status(), 200, await changed.text())
+  const conflict = page.waitForResponse(r => r.url().endsWith('/images/' + b.id) && r.request().method() === 'PATCH')
+  await page.getByRole('menuitem', { name: '背面', exact: true }).click()
+  assert.equal((await conflict).status(), 409)
+  await page.getByRole('dialog').getByText(/视角校正未能确认/).first().waitFor()
+  await reopen(local)
+  await button('预览侧面图片 ' + b.id).waitFor()
+  const latest = await rows(local)
+  assert.equal(latest.find(m => m.id === b.id).view_angle, 'LEFT')
+  assert.deepEqual(latest.filter(m => m.is_view_default).map(m => m.id).sort(), [front.id, a.id, b.id].sort())
   for (const member of [...members, unknown]) {
     const path = studio + '/files/' + member.file_id
     const detail = await send(path)

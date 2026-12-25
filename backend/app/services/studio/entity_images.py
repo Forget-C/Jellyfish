@@ -122,7 +122,7 @@ async def _correct_actor_angle(db, spec, parent, obj, body):
             or defaults.get(expected.view_angle) != expected.source_default
             or defaults.get(correction.view_angle) != expected.target_default):
         raise HTTPException(409, "档案照或视角默认图已变化，请重新核对")
-    await _checked_file_id(db, "actor", parent.project_id, obj.file_id)
+    await checked_asset_file_id(db, "actor", parent.project_id, obj.file_id)
     obj.view_angle = correction.view_angle
     obj.is_view_default = False
     await db.flush()
