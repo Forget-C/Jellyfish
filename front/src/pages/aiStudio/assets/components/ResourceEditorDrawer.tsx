@@ -152,6 +152,11 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   const [tasks, setTasks] = useState<Partial<Record<Angle, GenerationState>>>({})
   const [generating, setGenerating] = useState(false)
   const generationLock = useRef(false)
+  const [savedActions, setSavedActions] = useState<string[]>([])
+  const recordSave = (action: string) => {
+    setSavedActions(current => current.includes(action) ? current : [...current, action])
+    void message.success(uiText("{{action}}已保存", { action }))
+  }
   const savedResource = useRef<Resource>()
   const [baseline, setBaseline] = useState('')
   const [analysisRequest, setAnalysisRequest] = useState(0)
@@ -240,6 +245,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     setAnalysisRequest(0); setAnalysisError(''); setAnalysisCompleted(false)
     setAnalysisOpen(false)
     setReferenceNames({}); setBaseline(''); setName(''); setDescription(''); setFacts({}); setReferences([]);
+    setSavedActions([])
     setResource(undefined); savedResource.current = undefined; setImages([]); setCandidates([]); setEditingImage(undefined); setTasks({}); setGeneration({}); setEditingGeneration({}); setEditingAngles(['FRONT']); setShowPreview(false); setSelectedAngles(['FRONT']); setPage(initialPage); setError(''); setCloseRequested(false)
     const initialVisual = seed?.visual_style ?? defaultVisualStyle as '现实' | '动漫'
     const initial = { name: seed?.name ?? '', description: seed?.description ?? '', visualStyle: initialVisual as '现实' | '动漫' | null,
@@ -490,11 +496,13 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       if (fullDetail && accepted === selected.length) setPage('editor')
     } finally { generationLock.current = false; setGenerating(false) }
   }
+  const blockImageChoice = kind === 'actor' ? openingUnsaved : dirty
   const setPrimary = async (image: Picture) => {
-    if ((!resource || dirty || busy || generating) || analysisBusy) return false
+    if ((!resource || blockImageChoice || busy || generating) || analysisBusy) return false
     setBusy(true); setImageError('')
     try {
       await StudioEntitiesApi.updateImage(kind, resource.id, image.id, { is_primary: true })
+      if (kind === 'actor') recordSave(uiText("主图"))
       onMainImageSaved?.()
       await reloadImages(resource.id)
       return true
@@ -504,7 +512,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
   }
   const [savingViewDefault, setSavingViewDefault] = useState<number>()
   const setViewDefault = async (image: Picture) => {
-    if ((!resource || dirty || busy || generating) || analysisBusy) return
+    if ((!resource || blockImageChoice || busy || generating) || analysisBusy) return
     const epoch = loadEpoch.current
     setBusy(true); setSavingViewDefault(image.id); setImageError('')
     try {
@@ -512,6 +520,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
         entityType: kind, entityId: resource.id, imageId: image.id, requestBody: { is_view_default: true },
       })
       if (epoch !== loadEpoch.current) return
+      if (kind === 'actor') recordSave(uiText("视角默认图"))
       setImages(current => current.map(item => item.view_angle === image.view_angle ? { ...item, is_view_default: item.id === image.id } : item))
       try { const rows = await readResourceImages(kind, resource.id); if (epoch === loadEpoch.current) setImages(rows) } catch { if (epoch === loadEpoch.current) setImageError(uiText("已保存视角默认图，图片列表刷新失败，请重试读取")) }
     } catch { if (epoch === loadEpoch.current) setImageError(uiText("设置视角默认图未能确认，请重新读取图片后重试")) }
@@ -625,7 +634,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       setReferences(items)
       setBaseline(previous => JSON.stringify({ ...JSON.parse(previous), references: items }))
       setPage('editor')
-      void message.success(uiText("长期参考已保存"))
+      recordSave(uiText("长期参考"))
     } catch (cause) {
       if (epoch === loadEpoch.current) void message.error(apiErrorMessage(cause))
     } finally {
@@ -807,7 +816,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     {!assetId && !resource && projectId && <DefaultActor projectId={projectId} actorId={draftActor}
       disabled={busy || generating || loadFailed} onSaved={setDraftActor} />}
     {resource?.project_id && (!assetId || resource.id === assetId) && <DefaultActor key={resource.id} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
-      disabled={busy || loadFailed} onSaved={actorId => {
+      disabled={busy || loadFailed} onConfirmed={() => recordSave(uiText("选角"))} onSaved={actorId => {
         if (savedResource.current?.id !== resource.id) return
         const next = { ...savedResource.current, default_actor_id: actorId }
         setResource(next)
@@ -816,12 +825,12 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
     {detailStyles}
   </>} /> : <AssetFields factsReadOnly={imageBased} key={`${projectId}:${kind}:${assetId}`} type={kind} name={name} onName={setName} facts={facts} onFacts={setFacts} description={description} onDescription={setDescription}
     disabled={detailsLocked || busy || generating || analysisBusy || loadFailed} onAnalysis={resource && !detailsLocked ? () => { if (kind !== 'actor' || analysisCompleted || analysisError) setAnalysisOpen(true); else setAnalysisRequest(value => value + 1) } : undefined} analysisBusy={analysisBusy} analysisCancelling={analysisCancelling} analysisCompleted={analysisCompleted} analysisError={analysisError} onCancelAnalysis={() => void analysisCancel.current()}  styles={<>{actorTags}{detailStyles}</>} />)
-  const selectionDisabled = dirty || busy || generating || analysisBusy || loadFailed
+  const selectionDisabled = blockImageChoice || busy || generating || analysisBusy || loadFailed
   const detailPictures = <AssetPictures onProfile={() => resource && setProfile({ id: resource.id })} onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={selectionDisabled}
     portraitUpload={kind === 'actor' && resource && resource.id === assetId && <ActorPortraitUpload
       actorId={resource.id} projectId={resource.project_id} name={resource.name} views={views}
       disabled={busy || generating || analysisBusy || loadFailed}
-      onSaved={() => { onMainImageSaved?.(); void reloadImages(resource.id) }} />}
+      onSaved={() => { recordSave(uiText("档案照")); onMainImageSaved?.(); void reloadImages(resource.id) }} />}
     emptyMessage={kind !== 'character' ? undefined : !resource || imageError || loadFailed ? '' : generating || activeTasks.length ? uiText("档案照生成中，请等待") : uiText("暂无档案照，请补充图片")}
     onPrimary={setPrimary} onEdit={image => {
       if (generationLook) {
@@ -943,6 +952,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       key={resource.id} open kind="character" projectId={resource.project_id}
       seed={{ name: resource.name, actorId: resource.id }} onClose={() => setCreatingRole(false)} />}
     {open && <AssetDetailLeaveGuard navigationManaged={draftHost.managed} dirty={dirty || lookState.dirty} busy={busy || generating || lookState.busy} detecting={analysisBusy} canCancelDetection={analysisBusy && !analysisCancelling} cancellingDetection={analysisCancelling} partialSave={false}
+      savedActions={savedActions}
       saveAction={creatingWithActor ? uiText("创建并选用后离开") : undefined}
       closeRequested={closeRequested} onContinue={() => setCloseRequested(false)} onClose={closeEditor} save={saveBeforeLeaving} cancelDetection={() => analysisCancel.current()} />}
   </>
