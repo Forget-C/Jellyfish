@@ -4,10 +4,12 @@ import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
 import { singleEnv, raw, events, outline, identities, claim } from './chapter-single-fixture.mjs'
 
 const variants = ['相信了', '不相信', '旁人', '先保存', '润色', '空结果', '漏判断', '连续', '检索']
+const interleave = process.argv.includes('--interleave')
+if (interleave) assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:/)
 const layouts = process.argv.includes('--layouts')
-for (const variant of layouts ? ['检索'] : process.argv.length > 2 ? process.argv.slice(2) : variants) {
+for (const variant of layouts || interleave ? ['检索'] : process.argv.length > 2 ? process.argv.slice(2) : variants) {
   assert.ok(variants.includes(variant))
-  const offset = layouts ? 918 : variants.indexOf(variant) * 100
+  const offset = interleave ? 1326 : layouts ? 918 : variants.indexOf(variant) * 100
   const other = variant === '旁人'
   const saved = variant === '先保存'
   const failure = ['空结果', '漏判断'].includes(variant)
@@ -127,9 +129,7 @@ for (const variant of layouts ? ['检索'] : process.argv.length > 2 ? process.a
       assert.equal(analyzed.understanding_unsaved, true)
       assert.equal(analyzed.summary, legacy.summary)
       assert.equal(analyzed.understanding.outline.summary, outline.summary)
-      await check(analyzed, '镜匣')
-      await button('保存').click()
-      await page.getByText('章节已保存').waitFor()
+      await saveAndRead(page, check, analyzed, '镜匣', polished)
     }
     const id = legacy?.id ?? await createChapter(page, false)
     const path = studio + '/chapters/' + id
@@ -161,9 +161,7 @@ for (const variant of layouts ? ['检索'] : process.argv.length > 2 ? process.a
       const revised = polished.replace('随后', '紧接着')
       await page.getByRole('textbox', { name: '大纲概述', exact: true }).fill(revised)
       await button('预览大纲').click()
-      await check?.(first, '随后')
-      await button('保存').click()
-      await page.getByText('章节已保存').waitFor()
+      await saveAndRead(page, check, first, '随后', revised)
       original = await send(path)
       assert.equal(original.summary, revised)
       await check?.(original, '紧接着')
@@ -361,16 +359,15 @@ async function restoreHistory({ fresh, read, path, controls, first, current, rec
     await fresh.getByText(first.summary, { exact: true }).first().waitFor()
     assert.deepEqual(await read(path), current)
     assert.deepEqual(await history(), records)
-    await check?.(current, '仍不相信')
     if (!save) {
+      await check?.(current, '仍不相信')
       await button('放弃草稿').click()
       await button('放弃修改并继续').click()
       await button(/车间 · 编辑章节/).click()
       assert.equal(await field.inputValue(), current.raw_text)
     }
   }
-  await button('保存').click()
-  await fresh.getByText('章节已保存').waitFor()
+  await saveAndRead(fresh, check, current, '仍不相信', first.summary)
   const restored = await read(path)
   assert.equal(restored.raw_text, raw)
   assert.equal(restored.summary, first.summary)
@@ -420,6 +417,10 @@ function searchChecks({ device, url, controls, chapters, id }) {
       assert.deepEqual(result.items.map(item => item.id), match ? [id] : [], q)
       assert.equal(result.pagination.total, Number(match))
       assert.equal(result.pagination.page, 1)
+      if (match) {
+        assert.equal(result.items[0].summary, expected.summary)
+        assert.equal(result.items[0].summary_from_outline, expected.summary_from_outline)
+      }
     }
     const filtered = page.waitForResponse(r => new URL(r.url()).searchParams.get('q') === (token || '车间'))
     await page.getByRole('searchbox', { name: '搜索章节' }).fill(token || '车间')
@@ -436,4 +437,59 @@ function searchChecks({ device, url, controls, chapters, id }) {
     console.log('检索', id, token, history.length)
     await page.close()
   }
+}
+
+// 暂缓浏览器的提交和回执，分别固定两个读取窗口。并发的单次查询可看到任一完整版本。
+async function saveAndRead(page, check, before, token, summary) {
+  const save = page.getByRole('button', { name: '保存', exact: true })
+  if (!interleave) {
+    await check?.(before, token)
+    await save.click()
+  } else {
+    const pending = Promise.withResolvers()
+    const timeout = setTimeout(() => pending.reject(new Error('未收到章节保存请求')), 15000)
+    const target = '**/chapters/' + before.id
+    const hold = route => {
+      if (route.request().method() !== 'PATCH') return route.continue()
+      pending.resolve(route)
+    }
+    await page.route(target, hold)
+    const [route] = await Promise.all([pending.promise, save.click()]).finally(() => clearTimeout(timeout))
+    await check(before, token)
+    const reader = await page.context().browser().newPage()
+    const path = route.request().url()
+    const { send: read } = storyboardRequests(reader)
+    const records = await read(path + '/history')
+    const prior = await read(path)
+    assert.equal(prior.basis_version, before.basis_version)
+    const [receipt, hits] = await Promise.all([
+      route.fetch(), read(path.slice(0, path.lastIndexOf('/')) + '?project_id=canvas-project&q=车间&page_size=6'),
+    ])
+    assert.ok(receipt.ok(), await receipt.text())
+    const conflict = await reader.request.patch(path, {
+      data: { expected_basis_version: prior.basis_version, raw_text: prior.raw_text + '门关上了。' },
+    })
+    assert.equal(conflict.status(), 409, await conflict.text())
+    const after = await read(path)
+    assert.equal(after.summary, summary)
+    assert.equal(after.summary_from_outline, true)
+    assert.equal((await receipt.json()).data.summary, summary)
+    assert.deepEqual(hits.pagination, { page: 1, page_size: 6, total: 1, max_page: 1 })
+    assert.deepEqual(hits.items.map(item => item.id), [before.id])
+    const visible = hits.items[0]
+    const version = visible.summary === summary ? after : before
+    assert.equal(visible.basis_version, version.basis_version)
+    assert.equal(visible.raw_text, version.raw_text)
+    assert.equal(visible.summary, version.summary)
+    assert.equal(visible.summary_from_outline, version.summary_from_outline)
+    const history = await read(path + '/history')
+    assert.deepEqual(history.slice(1), records)
+    assert.equal(history[0].understanding.outline.summary, summary)
+    console.log('交错', before.id, records[0].id, visible.summary, receipt.status(), conflict.status(), history[0].id)
+    await check(after, token === '随后' ? '紧接着' : '随后')
+    await reader.close()
+    await route.fulfill({ response: receipt })
+    await page.unroute(target, hold)
+  }
+  await page.getByText('章节已保存').waitFor()
 }
