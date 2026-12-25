@@ -15,7 +15,7 @@ import type { Resource } from './ResourceEditorDrawer'
 type Notes = Map<string, Map<string, string>>
 export type ActorReviewEntry = { id: string; text: string; before: string; after: string }
 type Group = ComponentProps<typeof LinkedComparison>['groups'][number]
-type Change = { key: keyof Resource; label: string; before: string; value: string | string[] | null }
+type Change = { action: string; key: keyof Resource; label: string; before: string; value: string | string[] | null }
 const display = (value: unknown) => Array.isArray(value) ? value.join('\n') : String(value ?? '')
 
 /** 每轮从正式档案重读两端，编辑器里的未保存输入不参与核对。 */
@@ -88,6 +88,11 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
     { key: 'visual_style', label: '画面表现形式', choices: options.visualStyles.map(item => item.value) },
     { key: 'style', label: '题材风格', choices: Object.values(options.stylesByVisual).flat().map(item => item.value) },
   ]
+  const actions = {
+    before: reverse ? t('保留项目值') : t('保留库端'),
+    after: reverse ? t('采用库端值') : t('采用项目值'),
+    custom: t('手改'), clear: t('明确清空'),
+  }
   const groups: Group[] = []
   const same: string[] = []
   const unreadable: string[] = []
@@ -198,7 +203,12 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
       {photos.display.map(item => <div key={item.position + item.id}>
         {t(photoAngles[item.view_angle] ?? item.view_angle)} · {item.position === 'primary' ? t('设为主图') : t('设为视角默认')} · {item.previous_id ? '#' + item.previous_id : '—'} → {item.appended && t('追加档案照') + ' '}#{item.id}
       </div>)}
-      {preview.map(({ key, label, before, value }) => <TextComparison key={key} title={label} compact
+      {groups.filter(group => !preview.some(change => change.key === group.id)).map(({ id, items: [item] }) =>
+        <p key={id} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          {actions.before} · {item.subject} · {item.before || '—'}
+        </p>)}
+      {preview.map(({ key, action, label, before, value }) => <TextComparison key={key} title={label} compact
+        subject={action + ' · ' + label}
         beforeLabel={beforeLabel} afterLabel={t('更新后') + ' · ' + target.name}
         state={{ before, after: display(value) }} />)}
       <Space wrap>
@@ -210,8 +220,8 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
       bulk={{ saved: notes, onDrafts: edit,
         scope: t('可批量处理'), excluded: t('未纳入'), filtered: t('筛选外'),
         keep: t('批量保留'), accept: t('批量采用'), reverse: t('字段倒序'), compact: t('紧凑布局'), reset: t('显示全部字段') }}
-      labels={{ before: beforeLabel, after: afterLabel, custom: t('手改'), clear: t('明确清空'), filter: t('筛选字段'), pending: t('待核对'),
-        submit: t('预览更新'), change: t('资料对照'), keep: reverse ? t('保留项目值') : t('保留库端'), accept: reverse ? t('采用库端值') : t('采用项目值') }}
+      labels={{ before: beforeLabel, after: afterLabel, custom: actions.custom, clear: actions.clear, filter: t('筛选字段'), pending: t('待核对'),
+        submit: t('预览更新'), change: t('资料对照'), keep: actions.before, accept: actions.after }}
       feedback={feedback} onSubmit={({ decisions }) => {
         const changes: Change[] = []
         const errors: string[] = []
@@ -228,7 +238,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
           else if (choices && !choices.includes(input)) errors.push(label + ' · ' + choices.join(' / '))
           else if (key === 'tags') value = choice === 'after' ? source.tags! :
             [...new Set(input.split('\n').map(tag => tag.trim()).filter(Boolean))]
-          if (JSON.stringify(value) !== JSON.stringify(target[key])) changes.push({ key, label, before: display(target[key]), value })
+          if (JSON.stringify(value) !== JSON.stringify(target[key])) changes.push({ key, action: actions[choice], label, before: display(target[key]), value })
         }
         if (errors.length || (!changes.length && !photoChanged)) setFeedback(errors.join(' / ') || t('没有选中变化'))
         else { setFeedback(''); setPreview(changes) }
