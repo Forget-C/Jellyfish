@@ -19,6 +19,16 @@ def measured(receipts, case):
     return provider(receipts, case, usage=dict(prompt_tokens=240, completion_tokens=75, total_tokens=315))
 
 
+def from_source(raw, reply):
+    """准备分类、身份或事实时，只允许根据实收原文作答。"""
+    def respond(request):
+        data = json.loads(request['messages'][-1]['content'])
+        assert data.get('raw_text') == raw or data.get('units') == [dict(unit=1, text=raw)]
+        return reply
+
+    return respond
+
+
 def submit(client, *, draft_id=None, **options):
     def get(path):
         return client.get(path).raise_for_status().json()['data']
@@ -39,13 +49,20 @@ def test_last_tool(scope, reason):
     options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps({scope: {'tools': 1}})}
     calls = [dict(type='function', id=key, function=dict(name='search_source', arguments=json.dumps(dict(query=key))))
              for key in ('工程师', '林渡')]
-    with workload(iter([(calls, 'tool_calls')]), worker_env=options, provider_handler=measured,
+
+    def locate(request):
+        assert json.loads(request['messages'][1]['content'])['raw_text'] == inputs().raw_text
+        return calls
+
+    with workload(iter([(locate, 'tool_calls')]), worker_env=options, provider_handler=measured,
                   mysql=True) as (client, _, receipts, launch):
         task, get = submit(client)
+        before = get(CHAPTER)
         worker = launch(interrupt='race')
         wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'succeeded'})
         result = get(task + '/result')
         print(result)
+        assert result['status'] == 'failed' and get(CHAPTER) == before
         assert result == get(task + '/result')
         assert len(receipts) == 1
         report = result['result']['budget']
@@ -115,13 +132,15 @@ def test_extension_during_takeover():
 
     release = Event()
 
-    def delayed(_request):
+    def delayed(request):
+        feedback = request['messages'][-1]
+        assert feedback.get('tool_call_id') == 'method' and feedback['content']
         assert release.wait(50)
         return json.dumps(candidate(), ensure_ascii=False)
 
     options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': '{"operation":{"requests":1}}'}
     call = dict(type='function', id='method', function=dict(name='load_source_method', arguments='{}'))
-    rounds = iter([([call], 'tool_calls'), (delayed, 'stop')])
+    rounds = iter([(from_source(inputs().raw_text, [call]), 'tool_calls'), (delayed, 'stop')])
     with workload(rounds, worker_env=options, provider_handler=measured, mysql=True) as (client, _, receipts, launch):
         task, get = submit(client, interactive=True)
         endpoint = CHAPTER + '/analysis/tasks'
