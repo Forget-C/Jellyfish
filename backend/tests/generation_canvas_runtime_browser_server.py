@@ -151,9 +151,22 @@ class ControlledModel:
             if control.get('organization_sources') and 'script_text' in json.loads(messages[1].content):
                 return AIMessage(content=self._respond(messages, **options).content)
             control.setdefault('analysis_calls', []).append(messages[1].content)
+            revised = {}
             if expected := os.getenv('CANVAS_BROWSER_EXPECT_SOURCE'):
                 # 只对实际收到约定正文或相同顺序的原文单元提供受控判断。
                 payload = json.loads(messages[1].content)
+                if revision := os.getenv('CANVAS_BROWSER_REVISION'):
+                    candidate = json.loads(revision)
+                    text = candidate['text']
+                    if (payload.get('raw_text') == text
+                            or ('raw_text' not in payload and [r['text'] for r in payload.get('units', [])] == [text])
+                            or ('questions' in payload and any(
+                                text.startswith(row['excerpt'], row['start'])
+                                and not expected.startswith(row['excerpt'], row['start'])
+                                for row in payload.get('events', [])))):
+                        expected = text
+                        revised = {key: json.dumps(value, ensure_ascii=False)
+                                   for key, value in candidate['edited'].items()}
                 if 'raw_text' in payload:
                     if payload['raw_text'] != expected:
                         raise ValueError('Unexpected chapter text')
@@ -173,12 +186,12 @@ class ControlledModel:
                     if monotonic() >= deadline:
                         raise TimeoutError('analysis gate')
                     sleep(.03)
-            if (fixture := os.getenv('CANVAS_BROWSER_CLASSIFICATIONS')) and 'structure' in json.loads(messages[1].content):
+            if (fixture := revised.get('CLASSIFICATIONS') or os.getenv('CANVAS_BROWSER_CLASSIFICATIONS')) and 'structure' in json.loads(messages[1].content):
                 return AIMessage(content=fixture, response_metadata={'finish_reason': 'stop'})
-            if fixture := os.getenv('CANVAS_BROWSER_FACTS'):
+            if fixture := revised.get('FACTS') or os.getenv('CANVAS_BROWSER_FACTS'):
                 payload = json.loads(messages[1].content)
                 if 'questions' in payload and 'events' in payload and os.getenv('CANVAS_BROWSER_OUTLINE'):
-                    reply = os.environ['CANVAS_BROWSER_OUTLINE']
+                    reply = revised.get('OUTLINE') or os.environ['CANVAS_BROWSER_OUTLINE']
                     if updates := os.getenv('CANVAS_BROWSER_OUTLINE_UPDATES'):
                         index = control.get('outline_calls', 0)
                         control['outline_calls'] = index + 1
@@ -214,7 +227,7 @@ class ControlledModel:
                         for participant in event['participants']:
                             participant['identity_id'] = ids[participant['identity_id']]
                     return AIMessage(content=json.dumps(facts), response_metadata={'finish_reason': 'stop'})
-            if fixture := os.getenv('CANVAS_BROWSER_REFERENCES'):
+            if fixture := revised.get('REFERENCES') or os.getenv('CANVAS_BROWSER_REFERENCES'):
                 payload = json.loads(messages[1].content)
                 if 'references' in payload:
                     if control.get('facts_sent'):
