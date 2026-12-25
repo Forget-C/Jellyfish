@@ -38,6 +38,13 @@ const displayFields = [
 ] as const
 
 
+function SavedReferenceImage({ fileId }: { fileId: string }) {
+  const uiText = useUiText()
+  const [failed, setFailed] = useState(false)
+  if (failed) return <span role="alert" className="resource-load-error">{uiText("参考图不可用，请核对或重新选择")}</span>
+  return <Image width={64} height={64} src={buildFileDownloadUrl(fileId)} onError={() => setFailed(true)} />
+}
+
 /** 仅核对入库预览中的有效成员和选择，忽略空位和列表顺序。 */
 function profileSnapshot(images: Picture[]) {
   return images.flatMap(row => row.file_id && row.view_angle !== 'UNKNOWN' ? [{
@@ -716,7 +723,7 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
           {purposeLabel(value)}
         </Button>)}
     </Space>}{current.map((reference, index) => <Space key={`${reference.file_id}:${reference.role}:${index}`} wrap>
-      <Image width={64} height={64} src={buildFileDownloadUrl(reference.file_id)} />
+      {lasting ? <SavedReferenceImage fileId={reference.file_id} /> : <Image width={64} height={64} src={buildFileDownloadUrl(reference.file_id)} />}
       <span>{reference.role === 'costume' ? uiText("参考服装") : reference.role === 'prop' ? uiText("参考道具") : uiText("参考主体")}{reference.view_angle ? ` · ${angleLabel(reference.view_angle)}` : uiText(" · 未标注视角")}</span>
       {lasting && <span>{referenceNames[`${reference.source_kind}:${reference.source_id}`] ?? referenceNames[reference.file_id] ?? uiText("未命名参考")} {reference.source_image_id && `#${reference.source_image_id}`}</span>}
       {!lasting && <Button onClick={() => { const next = current.filter((_, i) => i !== index)
