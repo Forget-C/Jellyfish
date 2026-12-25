@@ -249,7 +249,7 @@ def assess_groups(fact):
     fact.validity = "pending" if fact.pending else "valid"
 
 
-async def change_source(graph, kind, subject_id, change: SourceWrite) -> SourceReceipt:
+async def change_source(graph, kind, subject_id, change: SourceWrite, *, chapter_save=False) -> SourceReceipt:
     """Keep replay immutable and never transfer a restoration to another assertion."""
     await graph.project(lock=True)
     previous = await graph.db.get(StorySourceChange, (graph.project_id, str(change.request_id)))
@@ -265,6 +265,9 @@ async def change_source(graph, kind, subject_id, change: SourceWrite) -> SourceR
         raise HTTPException(409, "事实或出处已变化，请重新查证")
     if not any(change.source in group.sources for group in fact.groups):
         raise HTTPException(422, "本项事实未引用该出处")
+    if not chapter_save and change.source.kind == 'chapter' and any(
+            group.stance == 'against' and change.source in group.sources for group in fact.groups):
+        raise HTTPException(409, '请先核实原章的反证，不能单独撤回')
     if (change.source in fact.withdrawn) == change.withdrawn:
         raise HTTPException(409, "出处状态已变化，请重新查证")
     if not change.withdrawn:
