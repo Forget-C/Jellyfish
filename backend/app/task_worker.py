@@ -408,6 +408,8 @@ class TaskWorker:
                     else:
                         await self._text(task)
                     return
+                if task.target_type == "character_image_slot":
+                    raise DispatchDenied("character_profile_retired", "角色档案照已停写，未提交生成")
                 await restore_media_config(self.sessions, task)
                 access = await verify_execution(self, task)
                 async with access.session() as db:
