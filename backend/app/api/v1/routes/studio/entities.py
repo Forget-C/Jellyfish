@@ -39,7 +39,8 @@ async def derive_actor(
     """在原演员所属范围新建演员，仅记录直接衍生出处。"""
     from app.services.studio.entity_crud import create_entity
     return created_response(await create_entity(
-        db, entity_type="actor", body=body.model_dump(exclude={"expected_profile_images"}),
+        db, entity_type="actor", body=body.model_dump(exclude={"expected_profile_images", "expected_actor_fields"}),
+        derived_fields=body.expected_actor_fields,
         derived_from=entity_id, derived_images=body.expected_profile_images,
     ))
 

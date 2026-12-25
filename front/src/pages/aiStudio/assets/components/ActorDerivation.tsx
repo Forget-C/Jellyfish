@@ -27,6 +27,7 @@ export function ActorDerivation({ source, pictures, onCreated, onClose }: { onCr
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const review = useActorCopyReview(undefined, pictures)
+  const [basis, setBasis] = useState(source)
   const [preview, setPreview] = useState(false)
   const lock = useRef(false)
   const submit = async () => {
@@ -34,16 +35,31 @@ export function ActorDerivation({ source, pictures, onCreated, onClose }: { onCr
     lock.current = true
     setBusy(true)
     setError('')
+    // 只核对实际沿用的非空值，独立填写的资料不依赖来源后续修改。
+    const values = { ...facts, supplementary_info: extra, tags, visual_style: visual, style }
+    const expected = Object.fromEntries(Object.entries(values).filter(([key, value]) =>
+      value && (!Array.isArray(value) || value.length) && JSON.stringify(value) === JSON.stringify(basis[key as keyof Resource])))
     try {
       await StudioEntitiesService.deriveActor({ entityId: source.id, requestBody: {
-        id: requestId, expected_profile_images: review.photos, project_id: source.project_id ?? null, name: name.trim(), ...facts,
+        id: requestId, expected_actor_fields: expected, expected_profile_images: review.photos, project_id: source.project_id ?? null, name: name.trim(), ...facts,
         supplementary_info: extra, tags, visual_style: visual as ActorDerive['visual_style'], style: style as ActorDerive['style'],
       } })
       void message.success(t('已衍生演员「{{name}}」', { name: name.trim() }))
       onCreated?.({ id: requestId, name: name.trim() })
       onClose()
     } catch (cause) {
-      setError(apiErrorMessage(cause))
+      const reason = apiErrorMessage(cause)
+      const fresh = await review.refresh(source.id, reason).catch(() => undefined)
+      if (fresh) {
+        const next = pickAssetFacts('actor', fresh)
+        setFacts({ ...facts, ...Object.fromEntries(Object.entries(next).filter(([key]) => key in expected)) })
+        if ('supplementary_info' in expected) setExtra(fresh.supplementary_info ?? '')
+        if ('tags' in expected) setTags(fresh.tags ?? [])
+        if ('visual_style' in expected && fresh.visual_style) setVisual(fresh.visual_style)
+        if ('style' in expected && fresh.style) setStyle(fresh.style)
+        setBasis(fresh)
+      }
+      setError(reason)
     } finally {
       lock.current = false
       setBusy(false)

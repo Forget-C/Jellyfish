@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.contracts.asset_prompts import AssetPromptReference
 from app.api.utils import apply_keyword_filter, apply_order, paginate
+from app.schemas.studio.cast import ActorCopyFields
 from app.schemas.studio.profile_images import ReviewedProfileImage
 from app.models.studio import Actor, Character, Chapter, Project, PromptTemplate
 from app.services.common import entity_already_exists, entity_not_found
@@ -192,6 +193,7 @@ async def create_entity(
     entity_type: str,
     body: dict[str, Any],
     derived_from: str | None = None,
+    derived_fields: ActorCopyFields | None = None,
     derived_images: list[ReviewedProfileImage] | None = None,
 ) -> dict[str, Any]:
     entity_type_norm = normalize_entity_type(entity_type)
@@ -226,6 +228,8 @@ async def create_entity(
         if derived_from is not None:
             await require_asset_scope(db, link_project_id, "read")
             request["derived_from_id"] = derived_from
+            if derived_fields is not None:
+                request["expected_actor_fields"] = derived_fields.model_dump(exclude_unset=True, mode="json")
             if derived_images:
                 request["expected_profile_images"] = [row.model_dump(mode="json") for row in derived_images]
         _, replay = await claim_person_request(
@@ -237,6 +241,10 @@ async def create_entity(
         source = await db.get(Actor, derived_from, with_for_update=True, populate_existing=True)
         if source is None or source.id != derived_from or source.project_id != link_project_id:
             raise HTTPException(404, "当前范围内找不到来源演员")
+        if derived_fields is not None and any(
+            getattr(source, key) != value for key, value in derived_fields.model_dump(exclude_unset=True).items()
+        ):
+            raise HTTPException(409, "演员资料已变化，请重新核对")
         data["derived_from_id"] = source.id
     if entity_type_norm == "character":
         # 建档身份由客户端分配。在项目锁内核对原始请求，重试只读当前资料，绝不重设选角。

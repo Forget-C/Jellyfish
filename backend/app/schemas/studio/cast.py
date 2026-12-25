@@ -67,6 +67,7 @@ class ActorDerive(ActorFields):
     id: str = Field(min_length=1, max_length=64)
     name: str
     project_id: str | None
+    expected_actor_fields: ActorCopyFields | None = Field(None, description="衍生时沿用的来源字段原值，手改及清空项不参与核对")
     expected_profile_images: list[ReviewedProfileImage] = Field(default_factory=list, description="衍生时确认的同范围档案照及显示选择")
     tags: list[str] = Field(default_factory=list)
     style: ProjectStyle = ProjectStyle.real_people_city

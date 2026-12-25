@@ -851,8 +851,11 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       if (actorCopy) recordSave(uiText('演员入库'))
       const next = { ...resource, library_copy_id: String(response.data.id) }
       setResource(next); savedResource.current = next; setPage('editor'); await onSaved?.(next)
-    } catch (cause) { setError(apiErrorMessage(cause)) }
-    finally { setBusy(false) }
+    } catch (cause) {
+      const reason = apiErrorMessage(cause)
+      if (actorCopy) await review.refresh(resource.id, reason).catch(() => undefined)
+      setError(reason)
+    } finally { setBusy(false) }
   }
   const [referenceToolbar, setReferenceToolbar] = useState<HTMLDivElement | null>(null)
   const closing = useRef(false)

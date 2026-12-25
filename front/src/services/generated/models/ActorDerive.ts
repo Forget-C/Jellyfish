@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ActorCopyFields } from './ActorCopyFields';
 import type { ProjectStyle } from './ProjectStyle';
 import type { ProjectVisualStyle } from './ProjectVisualStyle';
 import type { ReviewedProfileImage } from './ReviewedProfileImage';
@@ -40,6 +41,10 @@ export type ActorDerive = {
     id: string;
     name: string;
     project_id: (string | null);
+    /**
+     * 衍生时沿用的来源字段原值，手改及清空项不参与核对
+     */
+    expected_actor_fields?: (ActorCopyFields | null);
     /**
      * 衍生时确认的同范围档案照及显示选择
      */

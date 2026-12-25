@@ -120,10 +120,15 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
       if (result.created) setCreated(true)
       if (result.complete) { accepted.current = true; return true }
       content.current?.scrollTo({ top: 0 })
+      if (reviewActor && !result.created && result.error) await review.refresh(selected.id, result.error)
       setError(result.error || uiText("操作未完成，请重试。"))
       return false
-    } catch (cause) { setError(apiErrorMessage(cause)); return false }
-    finally { lock.current = false; setPending(false) }
+    } catch (cause) {
+      const reason = apiErrorMessage(cause)
+      if (reviewActor) await review.refresh(selected.id, reason).catch(() => undefined)
+      setError(reason)
+      return false
+    } finally { lock.current = false; setPending(false) }
   }
   const title = castStep ? uiText(castStep === 'actor' ? '选择演员' : '选择制作角色') : uiText(importing ? '从资产库导入' : sameName ? '选用同名资源' : source === 'library' ? '选用资产库资源' : '选用项目资源')
   const dirty = !accepted.current && (created || selected?.source === 'library')

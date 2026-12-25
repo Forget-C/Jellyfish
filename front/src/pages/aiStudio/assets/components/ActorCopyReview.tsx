@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Checkbox, Image, Radio } from 'antd'
 import { StudioEntitiesService, type ActorCopyFields } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
-import { profileSnapshot, type ResourcePicture } from '../resourceImages'
+import type { Resource } from './ResourceEditorDrawer'
+import { readResourceImages, profileSnapshot, type ResourcePicture } from '../resourceImages'
 import { buildFileDownloadUrl, resolveAssetUrl } from '../utils'
 import { ASSET_FIELDS, type AssetFacts } from './AssetFactsFields'
 
@@ -18,10 +19,12 @@ function fields(actor?: Profile) {
 }
 
 /** 两个方向都默认只复制已保存的外貌，标签和演员自身风格须主动选取。 */
-export function useActorCopyReview(actor: Profile | undefined, pictures: ResourcePicture[]) {
+export function useActorCopyReview(initial: Profile | undefined, pictures: ResourcePicture[]) {
+  const [latest, setLatest] = useState<{ actor: Resource; pictures: ResourcePicture[]; lostPhotos: boolean }>()
+  const actor = latest ? latest.actor.origin === 'created' || latest.actor.details_editable ? latest.actor : undefined : initial
   const [excluded, setExcluded] = useState<number[]>([])
   const [unavailable, setUnavailable] = useState<number[]>([])
-  const members = profileSnapshot(pictures)
+  const members = profileSnapshot(latest?.pictures ?? pictures)
   const validPhotos = members.filter(row => !unavailable.includes(row.id))
   const [primary, setPrimary] = useState<number>()
   const [byAngle, setByAngle] = useState<Record<string, number>>({})
@@ -49,10 +52,25 @@ export function useActorCopyReview(actor: Profile | undefined, pictures: Resourc
   ]
   return {
     selected, valid: !!chosen.length || photos.length > 0, items, omitted, setOmitted,
-    members, photos, setPrimary, setByAngle, unavailable, validCount: validPhotos.length,
+    members, photos, lostPhotos: latest?.lostPhotos, setPrimary, setByAngle, unavailable, validCount: validPhotos.length,
     markUnavailable: (id: number) => setUnavailable(prev => prev.includes(id) ? prev : [...prev, id]),
     togglePhoto: (id: number) => setExcluded(prev => prev.includes(id) ? prev.filter(key => key !== id) : [...prev, id]),
-    reset: () => { setOmitted(defaults); setExcluded([]); setUnavailable([]); setPrimary(undefined); setByAngle({}) },
+    // 冲突重读仅更新核对区。保留编辑器草稿，新字段、新图和原件变化的成员均须主动选取。
+    refresh: async (id: string, error: string) => {
+      if (!/资料已变化|档案照已变化|图片复制中断/.test(error)) return
+      const [response, images] = await Promise.all([
+        StudioEntitiesService.getEntityApiV1StudioEntitiesEntityTypeEntityIdGet({ entityType: 'actor', entityId: id }),
+        readResourceImages('actor', id),
+      ])
+      const fresh = response.data as Resource
+      const current = profileSnapshot(images)
+      const kept = current.filter(row => photos.some(old => old.id === row.id && old.file_id === row.file_id))
+      setExcluded(current.filter(row => !kept.includes(row)).map(row => row.id))
+      setOmitted([...new Set([...omitted, ...fields(fresh).filter(({ key }) => !(key in selected)).map(({ key }) => key)])])
+      setLatest({ actor: fresh, pictures: images, lostPhotos: kept.length < photos.length })
+      return fresh
+    },
+    reset: () => { setLatest(undefined); setOmitted(defaults); setExcluded([]); setUnavailable([]); setPrimary(undefined); setByAngle({}) },
   }
 }
 
@@ -126,8 +144,9 @@ export function ActorCopyPhotos({ review, disabled, publish, previewOpen, onPrev
   review: ReturnType<typeof useActorCopyReview>; disabled: boolean; publish?: boolean; previewOpen: boolean; onPreview: (open: boolean) => void
 }) {
   const t = useUiText()
-  if (!review.members.length) return null
+  if (!review.members.length && !review.lostPhotos) return null
   return <>
+    {review.lostPhotos && <Alert type="warning" message={t('原选档案照已失效，请核对剩余选择。未选照片时，确认后将不带照片。')} />}
     <p aria-live="polite">{t('有效档案照 {{count}} 张', { count: review.validCount })} · {t('将复制 {{count}} 张档案照', { count: review.photos.length })}</p>
     <Image.PreviewGroup preview={{ visible: previewOpen, onVisibleChange: onPreview }}>
       <div className="resource-import-pictures">{review.members.map(row => {
