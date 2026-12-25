@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { BatchUsage } from './BatchUsage';
 import type { ChapterImpact } from './ChapterImpact';
 import type { TaskStatus } from './TaskStatus';
 /**
@@ -16,4 +17,7 @@ export type BatchChapter = {
     stage: string;
     findings: Array<string>;
     unresolved: Array<string>;
+    chapter_usage: BatchUsage;
+    batch_usage: BatchUsage;
+    stop: string;
 };

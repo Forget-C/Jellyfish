@@ -14,6 +14,7 @@ from app.models.studio import Chapter
 from app.models.task import Task
 from app.services.chapters.analysis import basis
 from app.services.chapters.batch_basis import batch_dependencies, changed_questions
+from app.services.chapters.batch_usage import BatchUsage, batch_usage
 from app.services.chapters.project_impacts import ChapterImpact, chapter_impacts
 from app.services.one_shot_agents import SOURCE_ANALYSIS
 from app.services.one_shot_tasks import create_one_shot_task
@@ -36,6 +37,9 @@ class BatchChapter(BaseModel):
     stage: str
     findings: list[str]
     unresolved: list[str]
+    chapter_usage: BatchUsage
+    batch_usage: BatchUsage
+    stop: str
 
 
 def batch_tasks(db, project_id):
@@ -46,7 +50,7 @@ def batch_tasks(db, project_id):
         Task.input_snapshot['chapter_batch']['id'].as_string().is_not(None))
 
 
-def _progress(task):
+def _progress(task, chapter_usage, total):
     snapshot = task.input_snapshot['chapter_batch']
     questions = [ChapterImpact.model_validate(row) for row in snapshot['questions']]
     reading = (task.result or {}).get('identity_reading') or {}
@@ -57,29 +61,48 @@ def _progress(task):
             findings.append(f"{row.name} · {item['excerpt']} · {item.get('reason', '')}")
         if len(matches) != 1 or not reading.get('complete'):
             unresolved.append(f'{row.name} · {row.question}')
+    stop = ''
+    if task.status == TaskStatus.failed:
+        reason = task.error_message or ''
+        if task.error_code == 'chapter_request_unknown':
+            stop = 'unknown'
+        elif task.error_code == 'chapter_budget_exhausted' or '剩余额度不足' in reason:
+            if reason.startswith('批次服务异常'):
+                stop = 'outage'
+            elif reason.startswith('操作总预算') or any(not total.remaining[key] for key in ('requests', 'input', 'output', 'seconds')):
+                stop = 'batch'
+            else:
+                stop = 'chapter'
     return BatchChapter(batch_id=snapshot['id'], task_id=task.id, questions=questions,
                         status=task.status, progress=task.progress, stage=task.stage,
-                        findings=findings, unresolved=unresolved)
+                        findings=findings, unresolved=unresolved, chapter_usage=chapter_usage, batch_usage=total, stop=stop)
 
 
 async def progress(db, project_id, batch_id=None):
     """只显示仍有读取资格的本项目任务，不因轮询推进任务。"""
-    stmt = batch_tasks(db, project_id).where(Task.target_removed.is_(False))
+    stmt = batch_tasks(db, project_id)
     if batch_id:
         stmt = stmt.where(Task.input_snapshot['chapter_batch']['id'].as_string() == batch_id)
     rows = []
+    groups = defaultdict(list)
     for task in await db.scalars(stmt.order_by(Task.created_at.desc())):
-        resource = PermissionResource(kind='task', tenant_id=task.tenant_id, project_id=project_id, resource_id=task.id)
-        if not await db.access.policy.allows(db.access.principal, 'read', resource):
-            continue
-        chapter = await db.get(Chapter, task.input_snapshot['task_public_metadata']['chapter_id'])
-        if chapter and chapter.project_id == project_id and await allows_chapter(db, chapter, 'read'):
-            row = _progress(task)
-            for name in await changed_questions(db, chapter, task):
-                row.unresolved.append(f'{name} · 依据已变化，请重新选择')
-            if task.error_code == 'task_access_denied':
-                row.unresolved.append('执行资格已失效，请重新确认授权')
-            rows.append(row)
+        groups[task.input_snapshot['chapter_batch']['id']].append(task)
+    for tasks in groups.values():
+        chapters, total = batch_usage(tasks)
+        for task in tasks:
+            if task.target_removed:
+                continue
+            resource = PermissionResource(kind='task', tenant_id=task.tenant_id, project_id=project_id, resource_id=task.id)
+            if not await db.access.policy.allows(db.access.principal, 'read', resource):
+                continue
+            chapter = await db.get(Chapter, task.input_snapshot['task_public_metadata']['chapter_id'])
+            if chapter and chapter.project_id == project_id and await allows_chapter(db, chapter, 'read'):
+                row = _progress(task, chapters[task.id], total)
+                for name in await changed_questions(db, chapter, task):
+                    row.unresolved.append(f'{name} · 依据已变化，请重新选择')
+                if task.error_code == 'task_access_denied':
+                    row.unresolved.append('执行资格已失效，请重新确认授权')
+                rows.append(row)
     return rows
 
 
@@ -108,6 +131,7 @@ async def start(db, project_id, body):
         if row not in impacts or not row.scope.executable or not row.scope.characters:
             raise HTTPException(409, '章节或核对依据已变化，请重新选择')
         impacts.remove(row)
+    root_id = None
     for key, questions in selected.items():
         chapter = chapters[key]
         inputs = basis(chapter)
@@ -122,10 +146,16 @@ async def start(db, project_id, body):
         snapshot = dict(id=batch_id, digest=digest, questions=frozen,
                         dependencies=await batch_dependencies(db, chapter, frozen))
         target = str(uuid5(body.request_id, key))
-        await create_one_shot_task(
+        receipt = await create_one_shot_task(
             db, operation=SOURCE_ANALYSIS, target_type='chapter_draft_analysis', target_id=target,
             request_id=target, project_id=project_id, reject_active=True, inputs=inputs,
             request_payload={'scope': 'identity_reading'}, title=f'旧章核对 · {chapter.title}',
             metadata=dict(project_id=project_id, chapter_id=key, draft_id=target),
             snapshot_metadata={'chapter_batch': snapshot})
+        # 首章任务承载整批共享账。与所有章节一并提交，Worker 只能看到已绑定的快照。
+        root_id = root_id or receipt.task_id
+        task = await db.get(Task, receipt.task_id)
+        task.input_snapshot = {**task.input_snapshot, 'operation_root': root_id, 'source_agent': True,
+                               'source_limits': questions[0].scope.limits}
+    await db.flush()
     return await progress(db, project_id, batch_id)

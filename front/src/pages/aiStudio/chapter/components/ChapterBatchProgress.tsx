@@ -2,9 +2,28 @@ import { Alert } from 'antd'
 import { useEffect, useState } from 'react'
 import { useUiText } from '../../../../uiText'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
-import { StudioChaptersService, type BatchChapter } from '../../../../services/generated'
+import { StudioChaptersService, type BatchChapter, type BatchUsage } from '../../../../services/generated'
 
 const states = { queued: '等待执行', running: '核对中', succeeded: '已完成', failed: '失败', cancelled: '已停止' }
+
+const stops: Record<string, string> = {
+  outage: '服务异常，暂停整批新请求',
+  unknown: '已发请求回执未知，先核实后继续',
+  batch: '整批额度不足，已停止新增请求',
+  chapter: '本章额度不足，不影响其他章',
+}
+
+function Meter({ usage, title }: { usage: BatchUsage; title: string }) {
+  const t = useUiText()
+  const format = (values: Record<string, number>) => t(
+    '{{requests}} 次请求、{{tools}} 次工具、{{corrections}} 次修正、{{seconds}} 秒，输入 {{input}}、输出 {{output}} Token', values)
+  return <details>
+    <summary>{title} · {t('已用')} {format(usage.used)}</summary>
+    <p>{t('在途及预留')} · {format(usage.pending)}</p>
+    <p>{t('剩余')} · {format(usage.remaining)}</p>
+    <p>{t('已用中估算的 Token · 输入 {{input}}、输出 {{output}}。预计费用未知，实际费用未知。', usage.estimated)}</p>
+  </details>
+}
 
 export function ChapterBatchProgress({ projectId }: { projectId: string }) {
   const t = useUiText()
@@ -34,9 +53,13 @@ export function ChapterBatchProgress({ projectId }: { projectId: string }) {
   return [...new Set(rows.map(row => row.batch_id))].map(id => <section key={id}>
     <h3>{t('核对批次')} · {id.slice(0, 8)}</h3>
     <p>{t('以下为本次核对成果，未保存章节或更新项目。')}</p>
+    <Meter title={t('整批用量')} usage={rows.find(row => row.batch_id === id)!.batch_usage} />
     {rows.filter(row => row.batch_id === id).map(row => <article key={row.task_id} className="project-outline-chapter">
       <strong>{row.questions[0].title} · {t(states[row.status])} · {t('正式版本')} #{row.questions[0].history_id}</strong>
       {row.status === 'running' && row.progress !== null && <span> {row.progress}%</span>}
+      <Meter title={t('本章用量')} usage={row.chapter_usage} />
+      {row.stop && <p>{t(stops[row.stop])} · {row.chapter_usage.used.requests || row.chapter_usage.pending.requests
+        ? t('已进入执行') : t('尚未发出请求')}</p>}
       {row.questions.map(q => <p key={JSON.stringify([q.owner, q.target, q.question])}>
         {q.name} · {q.question} · {t('项目依据')} · {q.current}
       </p>)}

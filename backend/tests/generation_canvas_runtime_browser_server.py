@@ -171,7 +171,10 @@ class ControlledModel:
                     while control.get('report_mode') == hold and monotonic() < deadline:
                         sleep(.03)
                     control['batch_waiting'] = None
-                if not tools:
+                mode = os.getenv('CANVAS_BATCH_LIMIT')
+                if mode == 'outage':
+                    raise ConnectionError('受控服务不可用')
+                if not tools or mode == 'single' and '散场' in messages[1].content:
                     return AIMessage(content='', tool_calls=[
                         dict(id='read-batch', name='identity_clues', args={'queries': [
                             dict(name='林渡', project=True), dict(name='林渡', project=True, chapter_indices=[97, 98])
@@ -180,7 +183,8 @@ class ControlledModel:
                 control.setdefault('batch_tools', []).append(tools)
                 reply = json.loads(os.environ['CANVAS_BROWSER_ANALYSIS'])
                 reply['identities'][0]['reason'] = '同名章新判断' if '散场' in messages[1].content else '见面章新判断'
-                return AIMessage(content=json.dumps(reply), response_metadata={'finish_reason': 'stop'})
+                return AIMessage(content=json.dumps(reply), response_metadata={'finish_reason': 'stop'},
+                                 usage_metadata={'input_tokens': 30, 'output_tokens': 10, 'total_tokens': 40})
             revised = {}
             if expected := os.getenv('CANVAS_BROWSER_EXPECT_SOURCE'):
                 # 只对实际收到约定正文或相同顺序的原文单元提供受控判断。
@@ -1618,6 +1622,8 @@ async def lifespan(_app):
             from app.api.permissions import get_permission_policy
             options.update(identity_provider=_app.dependency_overrides[get_identity_provider](),
                            policy=_app.dependency_overrides[get_permission_policy]())
+        if os.getenv('CANVAS_BATCH_LIMIT'):
+            return TaskWorker(sessions, client=client, limits=WorkerLimits(text=1), **options)
         return TaskWorker(sessions, client=client, limits=WorkerLimits(submit=1) if storyboard_video_fixture else None,
                           **options)
 
