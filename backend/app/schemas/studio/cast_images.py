@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from uuid import UUID
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -33,6 +34,7 @@ class ActorImageRead(BaseModel):
 class ActorImageCreate(BaseModel):
     """创建演员图片槽位，并允许预设该视图的展示变量覆盖。"""
 
+    request_id: UUID | None = Field(None, description="同一次提交重试时沿用，改动内容请重新分配")
     quality_level: AssetQualityLevel = AssetQualityLevel.low
     view_angle: ActorViewAngle = AssetViewAngle.front
     is_view_default: bool = False

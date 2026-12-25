@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 from fastapi import HTTPException
+from app.services.studio.person_receipts import claim_person_request
 
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.project_access import require_project
@@ -199,9 +200,18 @@ async def create_entity(
         Project, link_project_id, with_for_update=bool(data.get("references")),
     ) is None:
         raise HTTPException(status_code=400, detail=entity_not_found("Project"))
+    if entity_type_norm in {"actor", "character"}:
+        if link_project_id:
+            await require_project(db, link_project_id, "create", lock=True)
+        else:
+            await require_asset_scope(db, link_project_id, "create")
+        _, replay = await claim_person_request(
+            db, f"{entity_type_norm}:{data['id']}", "create", parsed.model_dump(mode="json"),
+        )
+        if replay:
+            return await get_entity(db, entity_type=entity_type_norm, entity_id=data["id"])
     if entity_type_norm == "character":
         # 建档身份由客户端分配。在项目锁内核对原始请求，重试只读当前资料，绝不重设选角。
-        await require_project(db, data["project_id"], "create", lock=True)
         if adopt_reference is not None:
             require_image_writable(entity_type_norm)
         fingerprint = sha256(json.dumps(parsed.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
@@ -211,7 +221,7 @@ async def create_entity(
                 raise HTTPException(409, "该创建请求已用于其他内容")
             return await get_entity(db, entity_type="character", entity_id=existing.id)
         data["source_request_hash"] = fingerprint
-    else:
+    elif entity_type_norm != "actor":
         await require_asset_scope(db, link_project_id, "create")
     if entity_type_norm in {"actor", "character"}:
         data["name"] = _resource_name(data["name"])
@@ -415,7 +425,7 @@ async def _require_project_actor(db: AsyncSession, project_id: str, actor_id: st
 
 
 async def set_default_actor(db: AsyncSession, character_id: str, actor_id: str | None,
-                            expected_actor_id: str | None) -> None:
+                            expected_actor_id: str | None, request_id=None) -> None:
     """锁定角色与明确指定的项目演员，选角独立于图片来源的详情编辑权限。"""
     character = await db.get(Character, character_id, with_for_update=True, populate_existing=True)
     if character is None or character.id != character_id:
@@ -423,6 +433,10 @@ async def set_default_actor(db: AsyncSession, character_id: str, actor_id: str |
     await require_asset_scope(db, character.project_id, "update")
     await _require_project_actor(db, character.project_id, actor_id)
     await require_asset_scope(db, character.project_id, "update")
+    if request_id:
+        _, replay = await claim_person_request(db, str(request_id), "cast", character_id, actor_id, expected_actor_id)
+        if replay:
+            return
     if character.default_actor_id != expected_actor_id:
         raise HTTPException(409, "当前选角已变化，请核对后重试。")
     character.default_actor_id = actor_id

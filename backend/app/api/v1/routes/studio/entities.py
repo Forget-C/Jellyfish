@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from uuid import UUID
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, status
@@ -57,6 +58,7 @@ async def add_profile_image(
 class DefaultActorRequest(BaseModel):
     """明确传 null 解除选角，省略字段不生效。"""
 
+    request_id: UUID | None = Field(None, description="同一次提交重试时沿用，改动内容请重新分配")
     actor_id: str | None = Field(..., min_length=1, max_length=64)
     expected_actor_id: str | None = Field(..., min_length=1, max_length=64, description="编辑前的选角，null 表示未选角")
 

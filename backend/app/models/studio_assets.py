@@ -328,3 +328,17 @@ __all__ = [
     "Actor",
     "Character",
 ]
+
+
+class PersonReceipt(Base):
+    """人物操作的提交凭据，保留到目标移除之后，不保存档案内容。"""
+
+    __tablename__ = "person_receipts"
+
+    __table_args__ = (UniqueConstraint("tenant_id", "request_id", name="uq_person_request"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64))
+    request_id: Mapped[str] = mapped_column(String(96))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    member_id: Mapped[int | None] = mapped_column(Integer)
