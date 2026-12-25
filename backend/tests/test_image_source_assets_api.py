@@ -465,7 +465,7 @@ async def test_saved_reference_blocks_file_deletion_until_last_owner_releases(cl
 
 
 @pytest.mark.asyncio
-async def test_uploaded_reference_to_profile(client):
+async def test_retired_profile_preserves_uploaded_reference(client):
     await client.post("/api/v1/studio/projects", json={"id": "p", "name": "项目", "style": "真人都市"})
     upload = await client.post("/api/v1/studio/files/upload", files={"file": ("face.png", b"face", "image/png")})
     ref = {"file_id": upload.json()["data"]["id"], "role": "identity"}
@@ -474,10 +474,11 @@ async def test_uploaded_reference_to_profile(client):
     assert created.status_code == 201, created.text
     payload = {"source": ref, "view_angle": "LEFT"}
     wrong = {**payload, "source": {**ref, "role": "style"}}
-    assert (await client.post(path + "/r/profile-images", json=wrong)).status_code == 422
+    assert (await client.post(path + "/r/profile-images", json=wrong)).status_code == 409
     result = await client.post(path + "/r/profile-images", json=payload)
-    assert result.is_success, result.text
-    assert result.json()["data"]["file_id"] != ref["file_id"]
+    assert result.status_code == 409, result.text
+    assert (await client.get(path + "/r/images")).json()["data"]["items"] == []
+    assert (await client.get(path + "/r")).json()["data"]["references"] == created.json()["data"]["references"]
 
 
 @pytest.mark.asyncio

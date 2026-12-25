@@ -74,6 +74,12 @@ async def checked_asset_file_id(db, kind, project_id, file_id):
     return item.id
 
 
+def require_image_writable(entity_type: str) -> None:
+    """旧角色档案保留读取和既有使用，不接受成员或默认选择变更。"""
+    if normalize_entity_type(entity_type) == "character":
+        raise HTTPException(409, "角色档案照已停写，请维护演员档案照、保存长期参考或管理定妆照")
+
+
 async def create_entity_image(
     db: AsyncSession,
     *,
@@ -89,6 +95,7 @@ async def create_entity_image(
         raise HTTPException(status_code=404, detail=entity_not_found(spec.model.__name__))
 
     await require_asset_scope(db, parent.project_id, "update")
+    require_image_writable(entity_type)
     parsed = _parse_image_body(spec.image_create_model, body).model_dump()
     if entity_type_norm == "actor" and not parsed.get("file_id") and (parsed["is_primary"] or parsed["is_view_default"]):
         raise HTTPException(422, "请选择已有档案照")
@@ -145,6 +152,7 @@ async def update_entity_image(
     if parent is None:
         raise HTTPException(404, "对象不存在")
     await require_asset_scope(db, parent.project_id, "update")
+    require_image_writable(entity_type)
     obj = await db.get(spec.image_model, image_id)
     if obj is None or getattr(obj, spec.id_field) != entity_id:
         raise HTTPException(status_code=404, detail=entity_not_found(spec.image_model.__name__))
@@ -203,6 +211,7 @@ async def delete_entity_image(
     if parent is None:
         raise HTTPException(404, "对象不存在")
     await require_asset_scope(db, parent.project_id, "update")
+    require_image_writable(entity_type)
     obj = await db.get(spec.image_model, image_id)
     if obj is None or getattr(obj, spec.id_field) != entity_id:
         return
