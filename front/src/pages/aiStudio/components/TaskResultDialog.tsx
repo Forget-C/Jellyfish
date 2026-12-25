@@ -146,6 +146,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
         {result.operation_source ? <Descriptions.Item label={uiText('执行来源')}>{uiText(sourceLabels[result.operation_source] ?? result.operation_source)}</Descriptions.Item> : null}
       </Descriptions> : null}
       {candidate ? <Descriptions className="my-3 whitespace-pre-wrap [overflow-wrap:anywhere]" size="small" column={1}>
+        {candidate.actor && <Descriptions.Item label={uiText('参考演员')}>{candidate.actor.name} · {candidate.actor.id}</Descriptions.Item>}
         <Descriptions.Item label={uiText("外貌要求")}>{candidate.appearance}</Descriptions.Item>
         <Descriptions.Item label={uiText("最终提示词")}>{candidate.execution_prompt}</Descriptions.Item>
         {candidate.view && <Descriptions.Item label={uiText('视角')}>

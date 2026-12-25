@@ -8,6 +8,7 @@ import type { CandidateReference } from './CandidateReference';
  */
 export type ProjectAppearanceCandidateRequest = {
     appearance: string;
+    source_actor_id?: (string | null);
     actor_features?: string;
     performance?: string;
     style?: string;

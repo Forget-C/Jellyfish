@@ -138,6 +138,14 @@ class CandidateView(BaseModel):
     angle: Literal["UNKNOWN", "FRONT", "LEFT", "TOP", "BACK"]
 
 
+class CandidateActor(BaseModel):
+    """提交时的参考演员及按图片顺序核实的成员，仅作历史依据。"""
+
+    id: str
+    name: str
+    image_ids: list[int | None]
+
+
 class GenerationCommand(BaseModel):
     """Binder 交给 Submitter 的完整内部命令。"""
 
@@ -149,6 +157,7 @@ class GenerationCommand(BaseModel):
     target: GenerationTarget
     request: GenerationSubmitRequest
     source_character_id: str | None = None
+    candidate_actor: CandidateActor | None = None
     candidate_appearance: str | None = None
     candidate_view: CandidateView | None = None
     candidate_purposes: list[str] = Field(default_factory=list)

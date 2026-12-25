@@ -24,6 +24,7 @@ import { useTaskUiStore } from '../../components/taskUiStore'
 import { ResourceImage } from './ResourceImage'
 import { ResourceEditorFrame } from './ResourceEditorFrame'
 import { AssetGenerationDialog } from './AssetGenerationDialog'
+import { ActorTrialButton } from './ActorTrialButton'
 import { ActorPortraitUpload } from './ActorPortraitUpload'
 import { CharacterLooks } from './CharacterLooks'
 import { views, AssetFields, AssetPictures, AssetDetailLayout, CharacterFields } from './AssetDetailPanels'
@@ -1089,10 +1090,13 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const detailPictures = <AssetPictures actorName={kind === 'actor' ? resource?.name : undefined} onPhotoRemoved={() => {
     if (resource) { onMainImageSaved?.(); void reloadImages(resource.id) }
   }} onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onCorrectAngle={correctAngle} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={blockImageChoice || controlsBusy}
-    portraitUpload={kind === 'actor' && resource && resource.id === assetId && <ActorPortraitUpload
-      actorId={resource.id} projectId={resource.project_id} name={resource.name} views={views}
-      disabled={busy || generating || analysisBusy || loadFailed}
-      onSaved={() => { recordSave(uiText("档案照")); onMainImageSaved?.(); void reloadImages(resource.id) }} />}
+    portraitUpload={kind === 'actor' && resource && resource.id === assetId && <>
+      <ActorTrialButton key={resource.id} actor={resource} disabled={busy || generating || analysisBusy || loadFailed} />
+      <ActorPortraitUpload
+        actorId={resource.id} projectId={resource.project_id} name={resource.name} views={views}
+        disabled={busy || generating || analysisBusy || loadFailed}
+        onSaved={() => { recordSave(uiText("档案照")); onMainImageSaved?.(); void reloadImages(resource.id) }} />
+    </>}
     emptyMessage={kind === 'actor' ? (!resource || imageError || loadFailed ? '' : uiText('暂无档案照，请补充图片')) : kind !== 'character' ? undefined : !resource || imageError || loadFailed ? '' : uiText("请在演员详情维护档案照，在角色设定保存长期参考，或打开定妆照管理造型。")}
     onPrimary={setPrimary} onEdit={image => {
       if (generationLook) {

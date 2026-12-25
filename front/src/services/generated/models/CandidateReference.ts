@@ -7,5 +7,6 @@
  */
 export type CandidateReference = {
     file_id: string;
+    source_image_id?: (number | null);
     purpose: 'appearance' | 'role' | 'look' | 'costume_prop' | 'other';
 };

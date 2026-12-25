@@ -31,7 +31,8 @@ export function candidatePrompt(appearance: string, direction: Direction) {
   ].filter(Boolean).join('\n')
 }
 
-export function CandidateDirection({ character, projectStyle, value, disabled, onChange }: {
+export function CandidateDirection({ trialActor, character, projectStyle, value, disabled, onChange }: {
+  trialActor?: CandidateCharacter['actor']
   character?: CandidateCharacter
   projectStyle?: string
   value: Direction
@@ -39,7 +40,7 @@ export function CandidateDirection({ character, projectStyle, value, disabled, o
   onChange: (next: Direction) => void
 }) {
   const t = useUiText()
-  const actor = character?.actor
+  const actor = trialActor ?? character?.actor
   const field = (key: keyof Direction, label: string, maxLength = 1000) =>
     <label>{label}
       <Input.TextArea aria-label={label} autoSize={{ minRows: 1, maxRows: 4 }} disabled={disabled}

@@ -8,6 +8,7 @@ import { buildFileDownloadUrl } from '../utils'
 import { CandidateDestinations } from '../../components/CandidateDestinations'
 import { useActorPhotoConfirmation } from './useActorPhotoConfirmation'
 import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
+import { CandidateActor, suggestedPortrait, type TrialActor } from './CandidateActor'
 import { CandidateDirection, candidatePrompt, portraitTemplate, type CandidateCharacter, type Direction } from './CandidateDirection'
 import { CandidateAssistance } from './CandidateAssistance'
 import { CandidateReferences, referencePrompt } from './CandidateReferences'
@@ -18,9 +19,10 @@ import { ResourceEditorFrame } from './ResourceEditorFrame'
 type Step = 'edit' | 'select' | 'confirm'
 
 /** 关闭抽屉只停止查看，已受理的候选由统一任务继续执行。 */
-export function AppearanceCandidateDrawer({ projectId, initialTaskId, character, onClose, onCreated }: {
+export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, character, onClose, onCreated }: {
   projectId?: string
   initialTaskId?: string
+  actor?: TrialActor
   character?: CandidateCharacter
   onClose: () => void
   onCreated: (id: string) => void | Promise<unknown>
@@ -50,14 +52,15 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
   const locked = useRef(false)
   // 在途轮询只更新已提交依据，不能覆盖用户返回后继续编辑的文字。
   const basis = result?.metadata?.appearance_candidate
-  const baseline: string = taskId ? basis?.appearance ?? '' : prefill
+  const [references, setReferences] = useState<CandidateReference[]>(() => suggestedPortrait(actor?.photos ?? []))
+  const initialAppearance = references.some(item => item.source_image_id) ? '保持参考照片中的五官辨识度' : prefill
+  const baseline: string = taskId ? basis?.appearance ?? '' : initialAppearance
   const appearance = draft ?? baseline
   const defaults = {
     style: character?.style || (projectId ? projectStyle : [defaultVisualStyle, getDefaultStyle(defaultVisualStyle)].filter(Boolean).join(' · ')),
     portrait_template: portraitTemplate, actor_features: '', performance: '', suggestion: '',
   }
   const direction = overrides ?? defaults
-  const [references, setReferences] = useState<CandidateReference[]>([])
   const plan = useCandidateViews(references.length)
   const edited = plan.views.length > 1 || plan.views[0] !== 'UNKNOWN' || references.length > 0 || appearance !== baseline || (Object.keys(defaults) as (keyof Direction)[]).some(key => defaults[key] !== direction[key])
   const confirmed = {
@@ -107,7 +110,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
     setBusy(true)
     setError('')
     try {
-      const requestBody = { appearance: appearance.trim(), source_character_id: character?.id, ...confirmed, references,
+      const requestBody = { appearance: appearance.trim(), source_character_id: character?.id, source_actor_id: actor?.id, ...confirmed, references,
         views: plan.views, expected_model_id: plan.model?.model_id, expected_model_name: plan.model?.model_name }
       const { data } = projectId
         ? await StudioGenerationTasksService.submitAppearanceCandidate({ projectId, requestBody })
@@ -165,6 +168,8 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
         ? <a target="_blank" rel="noopener noreferrer" href={`/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(basis.source_character_id)}/edit`}>
           {t('来源角色')} · {basis.source_character_name}
         </a> : <p>{t('来源角色已不可用')}</p>)}
+      {editing && actor && <CandidateActor actor={actor} references={references} disabled={busy} onChange={setReferences} />}
+      {!editing && basis?.actor && <p>{t('参考演员')} · {basis.actor.name} · {basis.actor.id}</p>}
       {editing && character && <>
         <p>{character.id ? t('来源角色') + ' · ' + character.name : t('未保存的角色')} · {t('仅发送确认的外貌要求，不保存角色或选角。')}</p>
         {!!fragments.length && <details><summary>{t('选取角色设定片段')}</summary>
@@ -179,7 +184,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, character,
           onChange={event => setDraft(event.target.value)} /></label>}
       {editing && <CandidateAssistance projectId={projectId} appearance={appearance}
         disabled={busy || !!projectId && !project} onApply={setDraft} />}
-      {editing && <CandidateDirection character={character} projectStyle={projectStyle} value={direction}
+      {editing && <CandidateDirection trialActor={actor} character={character} projectStyle={projectStyle} value={direction}
         disabled={busy || !!projectId && !project} onChange={setOverrides} />}
       {!confirming && <CandidateReferences key={step} projectId={projectId}
         value={editing ? references : basis?.references ?? []} disabled={busy}

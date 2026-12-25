@@ -8,13 +8,16 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from app.core.contracts.generation import (
-    CandidateView, GenerationCommand, GenerationDelivery, GenerationModality, GenerationOperation, GenerationSubmitRequest,
+    CandidateActor, CandidateView, GenerationCommand, GenerationDelivery, GenerationModality, GenerationOperation, GenerationSubmitRequest,
     GenerationTarget, GenerationTargetKind, ImageGenerationOperationInput,
 )
 from app.core.contracts.media import ImageMediaInput, MediaReference
 from app.core.integrations.image_capabilities import resolve_image_mode
 from app.services.llm.manage import get_image_generation_options
 from app.core.tenant_access import TenantAsyncSession
+from app.models.studio_assets import Actor
+from app.models.studio_asset_images import ActorImage
+from app.services.studio.project_access import require_project
 from app.schemas.task import TaskCreatedRead
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
@@ -36,6 +39,7 @@ class CandidateReference(BaseModel, extra="forbid"):
     """图片顺序取自确认列表，用途随同一位置写入最终提示词。"""
 
     file_id: str = Field(min_length=1, max_length=64)
+    source_image_id: int | None = Field(default=None, gt=0)
     purpose: Literal["appearance", "role", "look", "costume_prop", "other"]
 
 
@@ -43,6 +47,7 @@ class AppearanceCandidateRequest(BaseModel, extra="forbid", str_strip_whitespace
     """首图只需要外貌要求，模型沿用租户默认图片模型。"""
 
     appearance: str = Field(min_length=1, max_length=8000)
+    source_actor_id: str | None = Field(default=None, min_length=1, max_length=64)
     actor_features: str = Field(default="", max_length=8000)
     performance: str = Field(default="", max_length=8000)
     style: str = Field(default="", max_length=200)
@@ -77,6 +82,27 @@ class ProjectAppearanceCandidateRequest(AppearanceCandidateRequest):
     source_character_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
+async def _reference_actor(
+    db: TenantAsyncSession, project_id: str | None, body: AppearanceCandidateRequest,
+) -> CandidateActor | None:
+    """只核实明确选择的原成员，不随主图、选角或默认项的变化替换参考。"""
+    if body.source_actor_id is None:
+        if any(ref.source_image_id for ref in body.references):
+            raise HTTPException(422, "请选择参考演员")
+        return None
+    if project_id is not None:
+        await require_project(db, project_id, "read", lock=True)
+    actor = await db.get(Actor, body.source_actor_id, with_for_update=True)
+    if not actor or actor.id != body.source_actor_id or actor.project_id != project_id:
+        raise HTTPException(404, "当前范围未找到参考演员")
+    for ref in body.references:
+        if ref.source_image_id:
+            photo = await db.get(ActorImage, ref.source_image_id, with_for_update=True)
+            if not photo or photo.actor_id != actor.id or photo.file_id != ref.file_id:
+                raise HTTPException(409, "档案照已变化，请重新选择")
+    return CandidateActor(id=actor.id, name=actor.name, image_ids=[ref.source_image_id for ref in body.references])
+
+
 async def submit_appearance_candidate(
     db: TenantAsyncSession, project_id: str | None, body: AppearanceCandidateRequest,
 ) -> CandidateBatchRead:
@@ -86,6 +112,7 @@ async def submit_appearance_candidate(
                   kind=GenerationTargetKind.library_appearance_candidate,
                   entity_id=db.access.principal.membership.tenant_id,
               ))
+    actor = await _reference_actor(db, project_id, body)
     options = await get_image_generation_options(db)
     if ((body.expected_model_id and body.expected_model_id != options.model_id)
             or (body.expected_model_name and body.expected_model_name != options.model_name)):
@@ -103,19 +130,19 @@ async def submit_appearance_candidate(
     accepted = []
     for position, angle in enumerate(body.views, 1):
         view = CandidateView(batch_id=batch_id, position=position, total=total, angle=angle)
-        command = _view_command(body, target, options.model_id, view)
+        command = _view_command(body, target, options.model_id, view, actor)
         accepted.append(await submitter.submit_async(db, command))
     return CandidateBatchRead(task_id=accepted[0].task_id, status=accepted[0].status,
                               task_ids=[item.task_id for item in accepted])
 
 
 def _view_command(body: AppearanceCandidateRequest, target: GenerationTarget,
-                  model_id: str, view: CandidateView) -> GenerationCommand:
+                  model_id: str, view: CandidateView, actor: CandidateActor | None) -> GenerationCommand:
     """每项任务只使用该项确认的角度，统一任务独立执行、归档和核权。"""
     return GenerationCommand(
         modality=GenerationModality.image, operation=GenerationOperation.image_generation,
         delivery=GenerationDelivery.async_polling,
-        target=target, candidate_appearance=body.appearance,
+        target=target, candidate_actor=actor, candidate_appearance=body.appearance,
         candidate_view=view if view.total > 1 or view.angle != "UNKNOWN" else None,
         candidate_purposes=[ref.purpose for ref in body.references],
         source_character_id=body.source_character_id if isinstance(body, ProjectAppearanceCandidateRequest) else None,
