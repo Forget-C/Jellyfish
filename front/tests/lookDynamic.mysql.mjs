@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict'
+import { storyboardCanvasApi, withFixedSource } from './storyboard-canvas-fixture.mjs'
+import { storyRuntime } from './story-runtime.mjs'
+import { storyboardRequests } from './browser-runtime.mjs'
+
+const { api, studio, origin, device, cleanup } = await storyRuntime({
+  env: { CANVAS_TEST_ACTOR_HISTORY: '1', CANVAS_TEST_CONTEXT: '1', PORTRAIT_BROWSER_FIXTURE: '1' },
+  prefix: 's05a4_t14-', port: 25144, apiPort: 25145,
+})
+try {
+  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const project_id = 'canvas-project'
+  const entities = studio + '/entities/'
+  const actor = await send(entities + 'actor', { id: crypto.randomUUID(), project_id, name: '江涛' })
+  const photos = entities + 'actor/' + actor.id + '/images'
+  const file_id = 'object-browser-image'
+  const original = await send(photos, { file_id, view_angle: 'FRONT' })
+  const role = await send(entities + 'character', { id: crypto.randomUUID(), project_id, name: '林渡', default_actor_id: actor.id })
+  const url = entities + 'character/' + role.id
+  const fixed = { role: 'identity', source_kind: 'actor', source_id: actor.id,
+    source_image_id: original.id, file_id, view_angle: 'FRONT' }
+  await send(url, { expected_references: [], references: [fixed] }, 'PATCH')
+  const scene = studio + '/projects/canvas-project/directing/chapters/history-chapter/sequences/history-scene'
+  const select = (expected_revision, asset_id) => send(scene + '/objects/lin', { expected_revision, asset_id }, 'PUT')
+  await select(1, 'object-browser-character')
+  const canvas = await send(scene + '/canvases', { name: '历史选图' })
+  const endpoint = suffix => storyboardCanvasApi(studio + '/generation-canvases', canvas.id, suffix)
+  const source = { canvas_id: canvas.id, card_id: 'ref', port_id: 'image', position: 0 }
+  await send(endpoint(), { request_id: crypto.randomUUID(), expected_revision: 0,
+    document: withFixedSource(canvas, { ...canvas.document, cards: [
+      { id: 'ref', type: 'reference.character', name: '林渡', scene_object_source: { sequence_id: 'history-scene', object_id: 'lin' } },
+      { id: 'consumer', type: 'model.image', model_id: 'story-image-model', config: { count: 1 },
+        input_bindings: [{ id: 'portrait', input_port: 'image', source }],
+        prompt: { segments: [{ id: 'p', kind: 'text', text: '林渡转身' }] } },
+    ], edges: [{ id: 'link', source_card: 'ref', source_port: 'image', target_card: 'consumer', target_port: 'image' }],
+    input_order: { consumer: { image: ['link'] } } }) }, 'PUT')
+  const compile = () => send(endpoint('/cards/consumer/compile'))
+  const check = async file => {
+    assert.deepEqual((await send(url)).references, [fixed])
+    const result = await compile()
+    process.stdout.write(JSON.stringify(result) + '\n')
+    assert.equal(result.can_run, !!file)
+    if (file) assert.deepEqual(result.media.map(item => item.file_id), [file])
+    else assert.ok(result.diagnostics.some(item => item.message.includes('重新选择') && item.target.source_card_id === 'ref'))
+  }
+  await check(file_id)
+  await select(2, 'costume-character')
+  await check('costume-image')
+  await select(3, null)
+  await check(null)
+  // 长期参考另含一张侧面，未明确选用时不能随主图一起送出。
+  const alternate = await send(photos, { file_id: 'costume-image', view_angle: 'LEFT' })
+  const side = { ...fixed, file_id: alternate.file_id, source_image_id: alternate.id, view_angle: 'LEFT' }
+  await send(url, { expected_references: [fixed], references: [fixed, side] }, 'PATCH')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.goto(origin + '/projects/' + project_id + '?tab=roles')
+  await button(role.name).click()
+  await button('定妆照').click()
+  await button('生成新套').click()
+  await page.getByLabel('新套名称').fill('雨夜')
+  await button('保存并配置生成').click()
+  await button('移除参考：江涛').waitFor()
+  await button('预览提示词').click()
+  const prompt = await page.getByLabel('最终提示词').inputValue()
+  const pending = page.waitForResponse(r => r.url().includes(role.id + '/looks/') && r.url().endsWith('/tasks'))
+  await button('生成').last().click()
+  const accepted = await pending
+  assert.ok(accepted.ok(), await accepted.text())
+  assert.deepEqual(accepted.request().postDataJSON().references, [fixed])
+  const task = (await accepted.json()).data.task_id
+  await send(photos + '/' + alternate.id, {
+    is_primary: true, expected_choice: { file_id: alternate.file_id, view_angle: 'LEFT', primary: original.id },
+  }, 'PATCH')
+  assert.equal((await send(photos)).items.find(row => row.is_primary).id, alternate.id)
+  assert.deepEqual((await send(url)).references, [fixed, side])
+  await page.reload()
+  await button(role.name).click()
+  await button('定妆照').click()
+  await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
+  await button('本图生成记录').click()
+  const record = page.getByRole('dialog', { name: '生成记录' })
+  await record.getByText(task, { exact: true }).waitFor()
+  const thumbnail = record.locator('img[src*="' + file_id + '"]')
+  await thumbnail.waitFor()
+  assert.equal(await thumbnail.evaluate(async img => { await img.decode(); return img.naturalWidth }), 86)
+  const [look] = await send(url + '/looks?include_pending=true')
+  assert.equal(look.tasks[0].task_id, task)
+  assert.deepEqual(look.tasks[0].generation.references, [fixed])
+  assert.equal(look.tasks[0].generation.execution_prompt, prompt)
+  const { calls, media_calls } = await send(controls)
+  assert.deepEqual(calls, [])
+  assert.equal(media_calls.length, 1)
+  const { body } = media_calls[0]
+  assert.equal(body.images.length, 1)
+  assert.equal(body.model, 'gpt-image-1')
+  assert.equal(body.n, 1)
+  assert.equal(body.prompt, prompt)
+  const raw = await page.request.get(studio + '/files/' + file_id + '/download')
+  assert.deepEqual(Buffer.from(body.images[0].image_url.split(',')[1], 'base64'), await raw.body())
+  process.stdout.write(JSON.stringify({ task, fixed, side, body }) + '\n')
+} finally { await cleanup() }

@@ -133,7 +133,7 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             elif source.frame_selection:
                 message = '等待选帧' if source.processing_status == 'awaiting_selection' else source.processing_error or '等待源视频'
             issue('OUTPUT_MISSING', message, ref.id, path)
-            if source.processing_status:
+            if source.processing_status or ref.source.card_id in prepared.scene_image_sources:
                 result.diagnostics[-1].target['source_card_id'] = ref.source.card_id
     from app.services.generation_canvas.design_references import REFERENCE_DESIGN_TYPES
     primary_designs = [item for item in result.used if isinstance(item.payload, DesignTextPayload) and item.payload.design_type in REFERENCE_DESIGN_TYPES]

@@ -1960,6 +1960,15 @@ async def prepare():
             Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE'], 'asset.png').write_bytes(b64decode(
                 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7WQAAAAASUVORK5CYII='))
 
+            if os.getenv('CANVAS_TEST_ACTOR_HISTORY') and os.getenv('CANVAS_TEST_CONTEXT') == '1':
+                # 旧场次的原件也用于新选图，须通过实际解码并能区分来源。
+                from PIL import Image
+                for file_id, width, color in [('object-browser-image', 86, 'red'), ('costume-image', 92, 'blue')]:
+                    item = await db.get(FileItem, file_id)
+                    path = media / Path(item.storage_key).name
+                    Image.new('RGB', (width, 96), color).save(path)
+                    item.size_bytes = path.stat().st_size
+
     # Bootstrap and Uvicorn run on separate loops; no pooled MySQL connection may cross them.
     await engine.dispose()
 
