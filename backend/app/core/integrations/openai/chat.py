@@ -168,6 +168,8 @@ class OpenAICompatibleChat(OpenAIConnection):
                 json=body,
             ) as source:
                 failure = "failed" if source.response.is_error else "sent"
+                if source.response.status_code == 429:
+                    failure = "rate_limited"
                 source.response.raise_for_status()
                 media_type = source.response.headers.get("content-type", "").split(";", 1)[0]
                 if media_type in ("", "text/plain"):
@@ -190,7 +192,9 @@ class OpenAICompatibleChat(OpenAIConnection):
                             await receipt("failed")
                         yield ProviderChatEvent(kind="error", error="Provider reported a stream error")
                         return
-                    usage = chunk.get("usage") or usage
+                    if isinstance(report := chunk.get("usage"), dict) and report:
+                        # 用量可跨片补报。只更新实报的字段，不相加多次累计快照。
+                        usage = {**(usage or {}), **{k: v for k, v in report.items() if v is not None}}
                     for choice in chunk.get("choices") or []:
                         delta = _choice(choice, streaming=True)
                         failure = "partial"
