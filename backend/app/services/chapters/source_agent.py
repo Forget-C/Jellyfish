@@ -282,6 +282,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
 
     def blocked(call, extras, writing):
         name, args = call['name'], call['args']
+        if lookup and (name not in allowed or name == 'lookup_source' and call['id'] not in lookup_results):
+            return '{"error":"无权操作"}'
         if llm.budget.source_basis:
             if extras:
                 reason = events.correction_error(call, extras) if writing and events.book.read(events.owner) else None
@@ -306,14 +308,6 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     def authorize(request, handler):
         # LangChain 默认可能静默丢弃额外字段。拒绝携带任务选择等未声明参数的调用。
         original = call = request.tool_call
-        if lookup and (call['name'] not in allowed or call['name'] == 'lookup_source'):
-            if call['id'] not in lookup_results:
-                return ToolMessage(content='{"error":"无权操作"}', name=call['name'], tool_call_id=call['id'])
-            token = search_id.set(call['id'])
-            try:
-                return handler(request)
-            finally:
-                search_id.reset(token)
         if call['id'] in withheld:
             return ToolMessage(content='{"blocked":"预留必要修正额度或无后续读取机会"}',
                                name=call['name'], tool_call_id=call['id'])
@@ -324,10 +318,10 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             clean.pop('final')
             request = request.override(tool_call=dict(call, args=clean))
             call = request.tool_call
-        extras = set(call['args']) - allowed[call['name']]
+        extras = set(call['args']) - allowed.get(call['name'], set())
         if rejection := blocked(call, extras, writing):
             return ToolMessage(content=rejection, name=call['name'], tool_call_id=call['id'])
-        if call['name'] == 'search_source':
+        if call['name'] in ('search_source', 'lookup_source'):
             token = search_id.set(call['id'])
             try:
                 result = handler(request)

@@ -9,8 +9,9 @@ from .handover import passage
 
 
 def test_first_chapter():
-    text = "雨停了。"
-    answer = dict(classifications=[passage(text, "雨停了")])
+    text = "雨停了。？"
+    answer = dict(classifications=[passage("雨停了。", "雨停了"),
+                                   dict(excerpt="？", category="待定事项", question="是否为标记？")])
     with workload(iter([(json.dumps(answer), "stop")]), provider_handler=provider) as (client, database, calls, launch):
         def read(path):
             return client.get(path).raise_for_status().json()["data"]
@@ -36,14 +37,16 @@ def test_first_chapter():
         assert initiator and (tenant, project, chapter) == ("default", "project", "chapter")
         assert snapshot["first_basis_version"] == before["basis_version"]
         assert snapshot["agent_input"]["raw_text"] == text
-        assert result["result"]["goal"]["target"] == [[0, 4]]
+        assert result["result"]["goal"] == dict(target=[[0, 5]], remaining=[[4, 5]], complete=False,
+                                                adopted_events=[[0, 4]])
         print("主体与目标", initiator, tenant, project, chapter, task_id, result["result"]["goal"])
         assert progress and not old
         state = json.loads(progress)["chapter"]
         assert state["operation_usage"]["requests"] == state["budget_usage"]["requests"] == len(calls) == 1
         assert state["operation_seconds"][task_id] > 0
         assert result["result"]["applied"]
-        assert read(CHAPTER)["source_classifications"][0]["excerpt"] == text
+        rows = read(CHAPTER)["source_classifications"]
+        assert rows[0]["excerpt"] == "雨停了。" and rows[1]["question"] == "是否为标记？"
         replay = client.post(endpoint, json=body).raise_for_status().json()["data"]
         assert replay["reused"] and replay["task_id"] == task_id
         for changed in (dict(scope="full"), dict(basis_version="other"), dict(request_id="other"),
@@ -62,7 +65,7 @@ def test_first_requires_current_seen_version():
         assert response.status_code == 409 and not calls
 
 
-def test_first_model_must_match_admitted_model():
+def test_first_dispatch_must_match_admission():
     """最终申请仍受受理时模型约束，即使外层调用者遗漏核实。"""
     import pytest
     from langchain_core.messages import HumanMessage
@@ -89,6 +92,15 @@ def test_first_model_must_match_admitted_model():
     with pytest.raises(ProviderDataError, match="model_changed"):
         reserve_source(task, task, principal, budget, dict(model="other", messages=[]), budget.options[budget.output_key])
     assert not budget.source_call
+    for field, changed in (("project_id", "another-project"), ("target_id", "another-chapter"),
+                           ("initiator_user_id", "other"), ("tenant_id", "other-tenant")):
+        original = getattr(task, field)
+        setattr(task, field, changed)
+        with pytest.raises(ProviderDataError, match="依据已失效"):
+            reserve_source(task, task, principal, budget, dict(model="gpt-4o", messages=[]),
+                           budget.options[budget.output_key])
+        setattr(task, field, original)
+        assert not budget.source_call
 
 
 def test_same_first_id_cannot_change_chapter():
