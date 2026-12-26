@@ -78,6 +78,11 @@ def run(mode="default", *, receipt="success", verify=None, failure=None):
             assert client.post(submit, json=body).json()["data"]["task_id"] == task_id
             assert read(task + "/result") == result and len(requests) == 1
             failure(final, result, call)
+            if mode in {"disconnect", "partial", "save_failure"}:
+                retry = f"/api/v1/studio/chapters/chapter/simplification/tasks/{task_id}/retry"
+                reply = client.post(retry, json={"request_id": "related-retry"})
+                assert reply.status_code == 409 and "dispatch_pending" in reply.text, reply.text
+                assert read(task + "/result") == result and len(requests) == 1
             return
         assert result["status"] == "succeeded" and result["result"] == RESULT
         settled, = final["calls"].values()

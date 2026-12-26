@@ -20,6 +20,12 @@ _CALLS = TypeAdapter(dict[str, CallRecord])
 OUTPUT_KEYS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
 
 
+def has_pending_dispatch(progress):
+    """关联重试没有单独的重复风险授权，原预占和未决外发均须暂停。"""
+    calls = _CALLS.validate_python((progress or {}).get("calls", {}))
+    return any(call.status == "reserved" or call.pending for call in calls.values())
+
+
 def save_ledger(task, ledger):
     """调用及其两层累计由同一任务事务提交。"""
     task.execution_progress = {
