@@ -706,6 +706,7 @@ export type { PrepareLook } from './models/PrepareLook';
 export type { ProductionMapping } from './models/ProductionMapping';
 export type { ProductionSuggestion } from './models/ProductionSuggestion';
 export type { ProfileImageChoice } from './models/ProfileImageChoice';
+export type { ProfileLook } from './models/ProfileLook';
 export type { ProfileLookSource } from './models/ProfileLookSource';
 export type { ProjectActorLinkRead } from './models/ProjectActorLinkRead';
 export type { ProjectAppearanceCandidateRequest } from './models/ProjectAppearanceCandidateRequest';

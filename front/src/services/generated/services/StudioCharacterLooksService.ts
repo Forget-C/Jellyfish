@@ -23,6 +23,7 @@ import type { LookRemoval } from '../models/LookRemoval';
 import type { LookUploadBatch } from '../models/LookUploadBatch';
 import type { PreferredLookChoice } from '../models/PreferredLookChoice';
 import type { PrepareLook } from '../models/PrepareLook';
+import type { ProfileLook } from '../models/ProfileLook';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -75,6 +76,32 @@ export class StudioCharacterLooksService {
             },
             formData: formData,
             mediaType: 'multipart/form-data',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * From Profile
+     * 将已选项目演员的一张档案照作为独立套内成员。
+     * @returns ApiResponse_CharacterLookRead_ Successful Response
+     * @throws ApiError
+     */
+    public static createProfileLook({
+        characterId,
+        requestBody,
+    }: {
+        characterId: string,
+        requestBody: ProfileLook,
+    }): CancelablePromise<ApiResponse_CharacterLookRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/from-profile',
+            path: {
+                'character_id': characterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

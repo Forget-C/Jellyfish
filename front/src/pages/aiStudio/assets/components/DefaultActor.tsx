@@ -7,6 +7,7 @@ import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { receiptUncertain } from './useAppearanceRequest'
 import { AppearanceCandidateDrawer } from './AppearanceCandidateDrawer'
 import { LibraryImportDrawer } from './ResourceCreateButton'
+import { ProfileLookDialog } from './ProfileLookDialog'
 import { ActorDerivation } from './ActorDerivation'
 import type { Resource } from './ResourceEditorDrawer'
 import { readResourceImages, type ResourcePicture } from '../resourceImages'
@@ -50,7 +51,7 @@ export function DefaultActor({ characterStyle, characterDescription, preset, onC
   const [importing, setImporting] = useState(false)
   const [derivation, setDerivation] = useState<{ source: Resource; pictures: ResourcePicture[] }>()
   const [missing, setMissing] = useState(false)
-  const [photos, setPhotos] = useState<string[] | null>()
+  const [photos, setPhotos] = useState<ResourcePicture[] | null>()
   const [current, setCurrent] = useState<Actor & { failed?: boolean }>()
   const [open, setOpen] = useState(!!preset)
   const [choice, setChoice] = useState<Actor | null>(preset ?? null)
@@ -78,7 +79,7 @@ export function DefaultActor({ characterStyle, characterDescription, preset, onC
       if (!data || data.project_id !== projectId) throw new Error()
       setCurrent(data as Actor)
       if (onManage) void readResourceImages('actor', actorId).then(rows => {
-        if (active) setPhotos(rows.flatMap(row => row.file_id ? [row.file_id] : []))
+        if (active) setPhotos(rows.filter(row => row.file_id))
       }).catch(() => { if (active) setPhotos(null) })
     }).catch(() => {
       if (active) setCurrent({ id: actorId, name: t('加载失败'), failed: true })
@@ -196,11 +197,16 @@ export function DefaultActor({ characterStyle, characterDescription, preset, onC
           {missing && <small>{t('部分档案照不可用，请重新选择图片')}</small>}
           {!missing && !photos.length && <small>{t('暂无档案照，请补充图片')}</small>}
           <Image.PreviewGroup>
-            {photos.map(id => <Image key={id} src={buildFileDownloadUrl(id)} alt={name}
-              width={56} height={56} style={{ objectFit: 'contain' }} onError={() => {
-                setMissing(true)
-                setPhotos(previous => previous?.filter(file => file !== id))
-              }} />)}
+            {photos.map(photo => photo.file_id && <div key={photo.id} className="flex flex-col items-center">
+              <Image src={buildFileDownloadUrl(photo.file_id)} alt={name}
+                width={56} height={56} style={{ objectFit: 'contain' }} onError={() => {
+                  setMissing(true)
+                  setPhotos(previous => previous?.filter(row => row.id !== photo.id))
+                }} />
+              {photo.is_primary && <small>{t('主图')}</small>}
+              {characterId && characterName && <ProfileLookDialog characterId={characterId} characterName={characterName}
+                actorId={actorId} actorName={name} photoId={photo.id} fileId={photo.file_id} disabled={disabled} />}
+            </div>)}
           </Image.PreviewGroup>
         </Space>
         <Button block className="!h-auto whitespace-normal break-all" disabled={disabled} onClick={() => onManage(actorId)}>{t('管理{{name}}的档案照', { name })}</Button>

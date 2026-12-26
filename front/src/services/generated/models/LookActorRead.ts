@@ -9,4 +9,5 @@ export type LookActorRead = {
     id: string;
     name: string;
     origin: string;
+    profile_image_id?: (number | null);
 };

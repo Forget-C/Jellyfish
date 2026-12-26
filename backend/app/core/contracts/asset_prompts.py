@@ -68,6 +68,7 @@ class LookActorRead(BaseModel):
     id: str
     name: str
     origin: str
+    profile_image_id: int | None = Field(None, exclude_if=lambda value: value is None)
 
 
 class AssetPromptAudit(BaseModel):
