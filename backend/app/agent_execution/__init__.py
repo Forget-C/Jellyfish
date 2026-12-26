@@ -2,7 +2,7 @@
 
 from .admission import (
     ExecutionContext, ExecutionDecision, ExecutionFeedback, ExecutionOutcome,
-    ExecutionPolicy, admit, verify,
+    ExecutionPolicy, GoalGap, admit, verify,
 )
 from .evidence import ExecutionProgress, Finding, Problem, Search
 from .budget import (

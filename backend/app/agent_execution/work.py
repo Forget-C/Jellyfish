@@ -76,4 +76,5 @@ def _verify_received(accepted, ledger, facts, pending):
     record = ledger.calls.get(pending.call_id)
     if not record or record.ref != pending or record.status not in ("success", "executed"):
         return WorkDecision(replace(decision, action="stop", reason="unmatched"), ledger)
-    return WorkDecision(replace(decision, action="verify", reason="received"), ledger)
+    current = replace(decision, action="verify", reason="received", capacity=check_budget(ledger.budget, {}))
+    return WorkDecision(current, ledger)

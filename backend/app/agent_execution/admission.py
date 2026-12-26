@@ -1,12 +1,15 @@
 """只裁决给定事实，不负责实际外发或正式采用。"""
 
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from app.core.identity import Principal
 
 from .budget import BudgetDecision, ExecutionBudget, NecessaryStep, plan_budget
 from .evidence import ExecutionProgress, Finding
+
+if TYPE_CHECKING:
+    from .basis import AdoptionReceipt
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,7 @@ class ExecutionPolicy:
     tools: int
     corrections: int
     requires_tools: bool = False
+    allow_empty: bool = False
 
     def inherit(self, **changes: int) -> "ExecutionPolicy":
         """按功能显式继承适用默认策略，仅覆盖声明的差异。"""
@@ -40,12 +44,32 @@ class ExecutionPolicy:
 
 
 @dataclass(frozen=True)
+class GoalGap:
+    """尚未达成的独立范围、业务依据、可选方向及当前限制。"""
+
+    scope: str
+    reason: str
+    evidence: str
+    next_step: str | None = None
+    limitation: str | None = None
+
+
+@dataclass(frozen=True)
 class ExecutionFeedback:
-    """业务确认已核验达标的范围。"""
+    """verified 为本次已验结果，retained 为业务重核后拟保留的成果。"""
 
     verified: frozenset[str]
     dependencies: frozenset[str] = frozenset()
     findings: tuple[Finding, ...] = ()
+    local: bool = False
+    retained: frozenset[str] = frozenset()
+    empty: frozenset[str] = frozenset()
+    unchanged: frozenset[str] = frozenset()
+    deliverable: frozenset[str] = frozenset()
+    gaps: tuple[GoalGap, ...] = ()
+    agent_ended: bool = False
+    host_terminal: bool = False
+    receipts: tuple["AdoptionReceipt", ...] = ()
 
 
 @dataclass(frozen=True)
@@ -55,6 +79,11 @@ class ExecutionOutcome:
     goal_met: bool
     completed: frozenset[str]
     dependencies: frozenset[str]
+    feedback: ExecutionFeedback
+    verified: frozenset[str]
+    deliverable: frozenset[str]
+    pending: frozenset[str]
+    adopted: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -93,7 +122,7 @@ def admit(
     if (
         any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in limits)
         or not policy.requests
-        or not isinstance(policy.requires_tools, bool)
+        or not all(isinstance(flag, bool) for flag in (policy.requires_tools, policy.allow_empty))
         or (policy.requires_tools and not policy.tools)
     ):
         return ExecutionDecision(context, policy, "reject", "invalid_policy", context.scope)
@@ -117,10 +146,18 @@ def admit(
 
 
 def verify(accepted: ExecutionDecision, feedback: ExecutionFeedback) -> ExecutionDecision:
-    """按受理时的目标核对业务反馈。"""
-    if accepted.action != "request":
+    """局部提交只更新进展。结束预核对由业务汇总当前候选、保留成果和缺口。
+
+    可直接接续 reserve_work 的已收待验决定。返回结果不授权写入，
+    生效前仍须以原受理、最新进展和当前事实调用 check_basis。
+    """
+    if accepted.action != "request" and (accepted.action, accepted.reason) != ("verify", "received"):
         return accepted
-    if not feedback.verified <= accepted.context.scope:
+    verified = feedback.verified | feedback.retained
+    gaps = frozenset(gap.scope for gap in feedback.gaps)
+    reported = verified | feedback.empty | feedback.unchanged | feedback.deliverable | gaps
+    reported |= {receipt.scope for receipt in feedback.receipts}
+    if not reported <= accepted.context.scope:
         return replace(accepted, action="reject", reason="unauthorized_scope")
     if any(
         f.problem.goal != accepted.context.goal or f.problem.basis != accepted.context.basis
@@ -128,11 +165,20 @@ def verify(accepted: ExecutionDecision, feedback: ExecutionFeedback) -> Executio
     ):
         return replace(accepted, action="reject", reason="invalid_problem_basis")
     progress = accepted.progress.observe(feedback)
-    pending = accepted.context.scope - feedback.verified
+    if feedback.local:
+        return replace(accepted, action="request", reason="local_verified", scope=verified, progress=progress)
+    blocked = gaps | {problem.object_ref for problem in progress.unresolved}
+    if accepted.policy.allow_empty is not True:
+        blocked |= feedback.empty
+    completed = verified - blocked
+    pending = accepted.context.scope - completed
     complete = not pending and not feedback.dependencies and not progress.unresolved
+    outcome = ExecutionOutcome(
+        complete, completed, feedback.dependencies, feedback, verified,
+        feedback.deliverable & completed, pending,
+        frozenset(r.scope for r in feedback.receipts if r.belongs_to(accepted.context)),
+    )
     return replace(
         accepted, action="finish", reason="goal_met" if complete else "unresolved",
-        scope=pending or accepted.context.scope,
-        progress=progress,
-        outcome=ExecutionOutcome(complete, feedback.verified, feedback.dependencies),
+        scope=pending or accepted.context.scope, progress=progress, outcome=outcome,
     )

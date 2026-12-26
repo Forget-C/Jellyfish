@@ -22,12 +22,16 @@ class AdoptionReceipt:
 
     def matches(self, context: ExecutionContext, revision: str | None) -> bool:
         """按原载体、操作和变更前后版本识别本次采用。"""
+        return self.belongs_to(context) and self.after == revision
+
+    def belongs_to(self, context: ExecutionContext) -> bool:
+        """核对已生效记录的归属，不据此判断当前版本。"""
         if not self.receipt_id.strip() or not self.after.strip():
             return False
         return (
             self.operation_id == context.operation_id and self.carrier == context.carrier
             and self.carrier_id == context.carrier_id
-            and self.before == context.basis and self.after == revision
+            and self.before == context.basis
         )
 
 
