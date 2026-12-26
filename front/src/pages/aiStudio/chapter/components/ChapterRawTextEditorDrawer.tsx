@@ -1,3 +1,4 @@
+import { AnalysisQuestion } from './AnalysisQuestion'
 import { NewProjectIdentity } from './NewProjectIdentity'
 import { ChapterImpacts } from './ChapterImpacts'
 import { ChapterSuggestionDraft, type DraftChoice } from './ChapterSuggestionDraft'
@@ -1323,7 +1324,8 @@ function ChapterEditor({
       const followup = independent && previous
         ? { task_id: previous, intent: 'reanalyze_with_new_budget' as const } : undefined
       const send = (followup: SourceAnalysisRequest['followup']) => confirmAnalysisModel(xStoryboardModel => chapterId && formal
-        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion, ...options, basis_version: base?.basis_version } })
+        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion, ...options,
+          interactive: !options.scope || options.scope === 'first' ? true : undefined, basis_version: base?.basis_version } })
         : !creating && options.scope === 'script' ? Promise.reject(new Error(uiText('请先保存或放弃本机修改，再按正式原文准备剧本。')))
         : StudioChaptersService.analyzeChapterDraft({ xStoryboardModel, requestBody: {
           followup, previous_task_id: options.scope && options.scope !== 'full' ? receipt?.task_id : undefined,
@@ -3015,7 +3017,10 @@ function ChapterEditor({
               <Button onClick={admission.retry}>{uiText("重试")}</Button>
             </Space>}
             {(analysis.task ? <Space>
-              <span role="status">{uiText(analysis.task.cancelRequested ? '正在核实分析停止状态' : '分析中')} {analysis.task.progress}%</span>
+              {chapterId && analysis.task.stage === 'awaiting_source_answer' && !analysis.task.cancelRequested
+                ? <AnalysisQuestion key={analysis.task.taskId} chapterId={chapterId} taskId={analysis.task.taskId}
+                    editable={ownership.editable} canWrite={canWrite} />
+                : <span role="status">{uiText(analysis.task.cancelRequested ? '正在核实分析停止状态' : '分析中')} {analysis.task.progress}%</span>}
               <Button disabled={!ownership.editable || analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
               {creating && draftReading?.id === draftId && analysis.task.taskId === analysisId &&
                 <Button disabled={!!stopForCreation || actionsLoading || !chapterTitle.trim()} onClick={async () => {
