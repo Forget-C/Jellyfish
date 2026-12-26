@@ -29,7 +29,7 @@ from app.services.chat.turn_recovery import checkpoint_digest, now, tool_step
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.llm.execution_ledger import (
-    OUTPUT_KEYS, execute_turn_tool, reserve_request, settle_request, has_pending_dispatch, turn_tool_ledger,
+    OUTPUT_KEYS, output_limit, execute_turn_tool, reserve_request, settle_request, has_pending_dispatch, turn_tool_ledger,
 )
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category, get_provider_by_model_or_id
@@ -483,11 +483,26 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs, draft=No
     return on_dispatch_loop(settle)
 
 
+def _chat_options(params):
+    return {**params, **(params.get('model_kwargs') or {}), **(params.get('extra_body') or {})}
+
+
+def read_input_limit(caps, basis):
+    """回读页与主请求共享上下文。沿用实际模型参数和聊天默认输出，最终仍由外发预占核准。"""
+    profile = ModelCapabilityProfile.model_validate(basis.capability_profile or {})
+    if not profile.context_window:
+        return caps.max_input_tokens
+    params = dict(basis.model_params)
+    chat_parameters(caps, profile, caps.native_streaming)(params)
+    remaining = profile.context_window - output_limit(_chat_options(params))
+    return max(0, min(caps.max_input_tokens, remaining))
+
+
 def chat_parameters(caps, profile, streaming):
     """普通答复和手动压缩沿用模型声明的输出限制，缺省时补齐外发上限。"""
     def configure(params):
         params.update(streaming=streaming, disable_streaming=not streaming)
-        options = {**params, **(params.get('model_kwargs') or {}), **(params.get('extra_body') or {})}
+        options = _chat_options(params)
         if not any(key in options for key in OUTPUT_KEYS):
             params['max_tokens'] = caps.max_output_tokens or min(65_536, (profile.context_window or 131_072) // 2)
 
