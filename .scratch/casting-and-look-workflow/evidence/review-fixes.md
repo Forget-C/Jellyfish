@@ -69,3 +69,15 @@
 read-green 的并行首图、追加交付及四路同时读取通过。pylint4 通过，readlint 的 47、52 脚本 ESLint 通过，dd-cmp 再次从修复后端独立导出，OpenAPI 字节一致。
 
 增量审查后在 47 和 52 同时保留任务执行 succeeded、目标交付 published 和实际成员核对。status47 和 status52 均通过，52 的四项任务分别为 736d16c0997f4a8d89e40178891e0c19、ebaec8fb58df4c0c9e0c222d8073125e、567b4fa9290e494fbd36661975ead1d0、5b11a957e1e94daf91e4dcdfae6086ab。再跑 lookPartial、lookRedelivery、mixedSupplement 通过。
+
+## 后端全量分组复验
+
+主组在 ad93956a0 启动，后续补丁按上文增量复验。日志目录为 /private/tmp/rev571。各组采用独立迁移的 MySQL 库，发布器另用本机 25718 提供合成 PNG。
+
+| 日志 | 首轮 | 隔离复验 |
+|---|---|---|
+| pytestfull | 3012 通过、42 跳过、1 失败、15 错误 | 画布重启用例观察到两次 POST，pytestcanvas 11 通过。15 个夹具均在插入 default-openai-openai 时触发 providers.uq_provider_config_name 唯一键冲突，pytestassistant 48、pytestrecovery 17、pytestrecheck 36 通过 |
+| pytesttail | Worker 访问与任务分派同库 36 通过、3 失败 | 身份修正轮次断言在分派组独立迁移后恢复，pytestdispatch 21 通过 |
+| publish | 4 通过 | 本机图片读取成功 |
+
+按用例去重共 3113 项，分组复验后 3071 通过、42 跳过。保留同库失败记录，未改无关夹具。已移除本轮 jf-review571 容器及其临时库、旧版后端副本、升级测试合成文件和浏览器运行临时目录。
