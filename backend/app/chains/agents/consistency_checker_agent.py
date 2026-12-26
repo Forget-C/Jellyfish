@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from langchain_core.prompts import PromptTemplate
 
 from app.chains.agents.base import AgentBase
+from app.core.integrations.media_provider import ProviderDataError
 from app.schemas.skills.script_processing import ScriptConsistencyCheckResult
 
 _CONSISTENCY_CHECKER_SYSTEM_PROMPT = """\
@@ -24,11 +26,12 @@ _CONSISTENCY_CHECKER_SYSTEM_PROMPT = """\
 正文问题 target=source；解释问题 target=explanation，explanation_id 必须为输入中真实条目ID。
 AI 只提供疑点和建议，不自动作废解释。kind=normal 是用户的正常表达确认，依据未变时不要反复报同一问题。
 每项给出 issue_type、classification（contradiction 明确矛盾、ambiguity 待确认歧义、optional 可选补充）、
-逐字且有足够上下文唯一定位的 excerpt、description、suggestion；候选只列有依据的解释，不凑数。
+逐字摘录的 excerpt、description、suggestion；候选只列有依据的解释，不凑数。
 
 输出 ScriptConsistencyCheckResult：
-- issues: 每条问题必须包含 character_candidates、description、suggestion；尽量给出 affected_lines（start_line/end_line）。
-- has_issues: issues 非空则为 true
+- issues: 每条问题必须包含 character_candidates、description、suggestion；重复摘录须给出 evidence 数组，唯一一项为 chunk_id="source"、start_char（全文从 0 起的 Unicode 码点偏移），可附不含末位的 end_char 和原文 quote。
+- has_issues: issues 非空则为 true，否则为 false，必须明确返回 issues 数组。
+- checked_lines: 已逐行核对的全部非空正文行号数组。按换行符分行，首行为 1，空白行占行号。未查的行不要列出。
 
 只输出 JSON。
 """
@@ -54,20 +57,24 @@ class ConsistencyCheckerAgent(AgentBase[ScriptConsistencyCheckResult]):
     def output_model(self) -> type[ScriptConsistencyCheckResult]:
         return ScriptConsistencyCheckResult
 
-    def _normalize(self, data: dict[str, Any]) -> dict[str, Any]:
-        """规范化章节文字检查结果。"""
-        data = dict(data)
-        if "issues" not in data or not isinstance(data["issues"], list):
-            data["issues"] = []
-        for it in data["issues"]:
-            if isinstance(it, dict):
-                it.setdefault("issue_type", "character_confusion")
-                it.setdefault("character_candidates", [])
-                it.setdefault("affected_lines", None)
-                it.setdefault("evidence", [])
-        if "has_issues" not in data:
-            data["has_issues"] = len(data["issues"]) > 0
-        if "summary" not in data:
-            data["summary"] = None
-        return data
-
+    def extract(self, **kwargs: Any) -> ScriptConsistencyCheckResult:
+        """仅接受一次完整的检查答复，禁止片段恢复或缺省为空报告。"""
+        response = self._model.invoke([
+            ("system", self.system_prompt),
+            ("human", self._render_user_prompt(**kwargs)),
+        ])
+        incomplete = "一致性检查返回不完整，请重新检查"
+        if (response.response_metadata.get("finish_reason") not in (None, "stop")
+                or response.tool_calls or response.invalid_tool_calls
+                or not isinstance(response.content, str) or not response.content.strip()):
+            raise ProviderDataError(incomplete)
+        try:
+            data = json.loads(response.content)
+        except ValueError as exc:
+            raise ProviderDataError(incomplete) from exc
+        if isinstance(data, dict) and not {"issues", "has_issues", "checked_lines"} <= data.keys():
+            raise ProviderDataError(incomplete)
+        try:
+            return self.output_model.model_validate(data, strict=True)
+        except ValueError as exc:
+            raise ProviderDataError("一致性检查结果无效，请重新检查") from exc
