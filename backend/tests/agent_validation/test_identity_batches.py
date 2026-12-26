@@ -1,5 +1,7 @@
 """长章从实际请求到首尾核验与任务回执。"""
+from contextlib import closing
 import json
+import sqlite3
 from hashlib import sha256
 from threading import Event
 from uuid import uuid4
@@ -94,7 +96,7 @@ def check_batch_gap(failure, *, mysql=False, handler=provider):
                                       comparisons=[dict(left=1, right=2, unit=1, excerpt='黑衣人',
                                                         basis='同名', reason='没有对应身份')])), 'stop')
     with workload(iter(answers), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
-                  provider_handler=handler, mysql=mysql) as (client, _, receipts, launch):
+                  provider_handler=handler, mysql=mysql) as (client, database, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -133,6 +135,16 @@ def check_batch_gap(failure, *, mysql=False, handler=provider):
             assert child['status'] == 'failed' and len(receipts) == 2
             budget = child['result']['budget']
             assert budget['task']['used']['requests'] == budget['operation']['used']['requests'] == 2
+            if not mysql:
+                with closing(sqlite3.connect(database)) as db:
+                    raw, = db.execute('SELECT execution_progress FROM tasks WHERE id=?', (task['task_id'],)).fetchone()
+                seconds = json.loads(raw)['chapter']['operation_seconds']
+                assert set(seconds) == {task['task_id'], child['task_id']}
+                assert all(t > 0 for t in seconds.values())
+                print('retry', seconds, budget['operation']['used']['seconds'])
+                # 公开预算读取晚于结算，最多包含本次任务从领取到结束的墙钟时间。
+                total = budget['operation']['used']['seconds']
+                assert sum(seconds.values()) - .001 <= total <= seconds[task['task_id']] + child['elapsed_ms'] / 1000 + .002
             assert budget['verified']['identity_reading']['candidates'][0]['name'] == '黑衣人'
             assert budget['unprocessed'] == [[len(first)+1, len(first)+1+len(last)]]
             return
@@ -217,7 +229,8 @@ def test_cross_segment_review(mode):
         assert link['status'] == '反证' and raw[link['start']:link['end']] == '另一名林渡不是林工'
 
 
-def test_review_lookup_uses_authorized_units_and_original_allowance():
+@pytest.mark.parametrize('interrupt', [None, 'call-3', 'return-3'])
+def test_review_lookup_uses_authorized_units_and_original_allowance(interrupt):
     from .test_batches import call, feedback
 
     first = '林渡，又称林工。' + '雨落。' * 230
@@ -255,8 +268,13 @@ def test_review_lookup_uses_authorized_units_and_original_allowance():
                      excerpt='禁读林工', exclude=['故事身份'])]
         client.patch(CHAPTER, json=dict(raw_text=raw, source_classifications=rows,
                      expected_basis_version=read()['basis_version'])).raise_for_status()
-        task = execute(client, launch(), client.post(CHAPTER + '/analysis/tasks', json=dict(
-            request_id='lookup', scope='identity_reading', basis_version=read()['basis_version'])))
+        accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id='lookup', scope='identity_reading', basis_version=read()['basis_version'])).raise_for_status()
+        if interrupt:
+            before = read()
+            assert launch(interrupt=interrupt).wait(timeout=45) == 81
+            assert len(calls) == (2 if interrupt == 'call-3' else 3) and read() == before
+        task = execute(client, launch(), accepted)
         print(task['task_id'], len(calls), task['status'], task.get('error'))
         assert task['status'] == 'succeeded' and len(calls) == 3 and '禁读' not in str(calls)
         budget = task['result']['budget']
