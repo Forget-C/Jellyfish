@@ -2,9 +2,10 @@ import { useUiText } from '../../../../uiText'
 import { Alert, Button, Space } from 'antd'
 import type { ExperimentSubmissionNotice } from '../hooks/useExperimentSubmission'
 
-export function ExperimentSubmissionFeedback({ notice, onCheck, onAcknowledge }: {
+export function ExperimentSubmissionFeedback({ notice, onCheck, onAcknowledge, onRetryText }: {
   notice?: ExperimentSubmissionNotice
   onCheck: () => void
+  onRetryText?: () => void
   onAcknowledge?: () => void
 }) {
   const uiText = useUiText()
@@ -22,6 +23,7 @@ export function ExperimentSubmissionFeedback({ notice, onCheck, onAcknowledge }:
     description={notice.historyUnavailable ? (accepted ? description + uiText(" 会话历史暂不可用，可重试读取。") : uiText("会话历史暂不可用，可重试读取。")) : description}
     action={<Space wrap>
       <Button size="small" onClick={onCheck}>{accepted ? uiText("重试读取历史") : uiText("重试核对")}</Button>
+      {!accepted && onRetryText && <Button size="small" onClick={onRetryText}>{uiText("按原请求重试")}</Button>}
       {onAcknowledge && <Button size="small" onClick={onAcknowledge}>{uiText("我已核对")}</Button>}
     </Space>}
   />

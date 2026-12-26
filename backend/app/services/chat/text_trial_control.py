@@ -15,8 +15,12 @@ from app.services.studio.experiment_interaction import text_stream_origin, text_
 from app.services.studio.experiment_messages import LAB_PROGRESS_KEY, lock_experiment_session
 
 
-class TrialLimit(Exception):
-    """当前试模请求未通过外发前检查。"""
+class TrialFailure(Exception):
+    """仅包含允许公开给本次试模的原因。"""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
 
 
 def _check_input(body, text):
@@ -24,7 +28,7 @@ def _check_input(body, text):
     inputs = [body[key] for key in ('messages', 'input') if key in body]
     extras = ('tools', 'functions', 'instructions', 'previous_response_id', 'conversation', 'prompt', 'system')
     if inputs != [[{'role': 'user', 'content': text}]] or any(body.get(key) for key in extras):
-        raise TrialLimit('文本试模只支持本次输入，请移除模型参数中的工具、指令或历史引用')
+        raise TrialFailure('text_trial_limit', '文本试模只支持本次输入，请移除模型参数中的工具、指令或历史引用')
 
 
 async def _receive(access, session_id, run_id, origin, ref, response):
@@ -34,9 +38,19 @@ async def _receive(access, session_id, run_id, origin, ref, response):
         if not user:
             raise HTTPException(409, 'LAB_ACCESS_DENIED')
         active = not await text_stream_result(writer, session_id, run_id)
-        settled, _ = settle_request(user.payload[LAB_PROGRESS_KEY], ref, response, active)
+        settled, reason = settle_request(user.payload[LAB_PROGRESS_KEY], ref, response, active)
         user.payload = {**user.payload, LAB_PROGRESS_KEY: settled}
         await writer.commit()
+    # 未知与不完整回包也要先结算原请求。不能凭已显示的正文推断成功。
+    if reason == 'stop':
+        return
+    if reason == 'length':
+        raise TrialFailure('response_truncated', '模型输出被截断')
+    if reason in ('refusal', 'content_filter'):
+        raise TrialFailure('provider_refused', '模型拒绝生成' if reason == 'refusal' else '模型过滤了输出')
+    if reason in ('unknown', 'partial', 'sent'):
+        raise TrialFailure('stream_result_unknown', '未收到有效结束信号，最终状态仍待核实')
+    raise TrialFailure('provider_failed', '模型未能完成本次生成')
 
 
 def trial_authorization(access, session_id, run_id, draft):
@@ -67,7 +81,7 @@ def trial_authorization(access, session_id, run_id, draft):
                 state, ref = reserve_request(state, decision, body, profile, run_id, run_id,
                                              reserve=reply_reservation(state, basis))
             except ProviderDataError as error:
-                raise TrialLimit('试模输入或输出超限，请缩短输入或核对模型输出上限') from error
+                raise TrialFailure('text_trial_limit', '试模输入或输出超限，请缩短输入或核对模型输出上限') from error
             row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
             await db.commit()
 

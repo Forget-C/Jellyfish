@@ -10,9 +10,9 @@ BATCH_SECONDS = 0.15
 BATCH_CHARACTERS = 4096
 
 
-def _visible_text(message: BaseMessage) -> str:
+def _visible_text(message: BaseMessage | str) -> str:
     """Accept normal text blocks and ignore reasoning, tools and other content."""
-    content = message.content
+    content = message if isinstance(message, str) else message.content
     if isinstance(content, str):
         return content
     if not isinstance(content, list):
@@ -21,7 +21,7 @@ def _visible_text(message: BaseMessage) -> str:
                    and block.get("type") == "text" and isinstance(block.get("text"), str))
 
 
-async def public_text_batches(stream: AsyncGenerator[BaseMessage, None]) -> AsyncGenerator[str, None]:
+async def public_text_batches(stream: AsyncGenerator[BaseMessage | str, None]) -> AsyncGenerator[str, None]:
     """Deliver the first text immediately, then flush each size or time bounded batch."""
     loop = asyncio.get_running_loop()
     pieces, buffered_size, deadline = [], 0, None
