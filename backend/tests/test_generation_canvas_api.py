@@ -22,7 +22,7 @@ def canvas_file_store():
 @pytest_asyncio.fixture
 async def canvas_client(request, monkeypatch, canvas_file_store, tmp_path):
     from app.api.v1.routes.studio.generation_canvases import router
-    mysql = getattr(request, 'param', None) == 'mysql'
+    mysql = getattr(request, 'param', None) in ('mysql', 'app-handler-mysql')
     if mysql:
         from tests.services.test_task_mysql import isolated_database_url
         url = isolated_database_url()
@@ -61,7 +61,7 @@ async def canvas_client(request, monkeypatch, canvas_file_store, tmp_path):
             except Exception:
                 await db.rollback()
                 raise
-    real_app = getattr(request, 'param', None) in ('app-handler', 'app-handler-file')
+    real_app = getattr(request, 'param', None) in ('app-handler', 'app-handler-file', 'app-handler-mysql')
     if real_app:
         from app.main import app
     else:
@@ -100,7 +100,7 @@ async def canvas_client(request, monkeypatch, canvas_file_store, tmp_path):
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous_overrides)
-    if mysql:
+    if mysql and not real_app:  # 完整应用使用独立一次性库，保留任务和回执供同库复核。
         async with sessions.begin() as db:
             from app.models.generation_canvas import GenerationCanvas
             ids = list((await db.scalars(select(GenerationCanvas.id).where(GenerationCanvas.id.not_in(initial_canvas_ids)))).all())

@@ -25,7 +25,7 @@ from app.services.studio.session_events import append_session_event
 from app.services.task_queries import TaskQueries
 
 
-from app.services.chat.lab_access import verify_member
+from app.services.chat.lab_access import admit_task_tool, verify_member
 from app.services.studio.experiment_access import require_experiment
 from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
 
@@ -118,12 +118,13 @@ class LaboratoryMediaTools:
         if source_file_id:
             identity['source_file_id'] = source_file_id
         async with self.sessions.begin() as db:
-            await self.require_active(db)
+            session = await self.require_active(db)
             row = await db.scalar(select(ExperimentMessage).where(
                 ExperimentMessage.session_id == self.session_id, ExperimentMessage.role == 'task',
                 ExperimentMessage.payload['turn_id'].as_string() == self.turn_id,
                 ExperimentMessage.payload['tool_call_id'].as_string() == call_id))
             if row is None:
+                await admit_task_tool(db, session, self)
                 args = GenerationCommand(
                     modality=modality, operation=GenerationOperation(request.operation_input.kind),
                     delivery=GenerationDelivery.async_polling,
