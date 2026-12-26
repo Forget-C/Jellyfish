@@ -2,6 +2,7 @@
 import json
 import re
 from collections import Counter
+from copy import deepcopy
 
 from langchain_core.tools import tool
 from pydantic import BaseModel, ConfigDict, Field
@@ -359,6 +360,7 @@ def read_facts(llm, inputs):
         if isinstance(error, BudgetExceeded) or not batches.result:
             raise
         return batches.partial(str(error))
+    batches.preflight(result, llm.budget)
     risks = [row for row in result.relations if row['code'] == 'owns' and not row.get('review_reason')]
     if risks:
         llm.budget.verified_batch = (0, result)
@@ -377,6 +379,7 @@ def read_facts(llm, inputs):
                 extra = reread(dict(evidence, review_gap='补查交接经手者'))
                 review = supplement_review(partial, extra)
         result = restore_owner(batches, review)
+        batches.preflight(result, llm.budget)
     return result
 
 
@@ -422,6 +425,7 @@ class FactBatches:
     def __init__(self, inputs):
         self.inputs = inputs
         self.body = {}
+        self.first_gap = {}
         self.returned = {}
         self.result = None
         self.rejected = None
@@ -441,8 +445,40 @@ class FactBatches:
                 self.rejected = str(error)
                 return dict(issue=self.rejected)
             llm.budget.verified_batch = (0, result)
+            self.preflight(result, llm.budget)
             return result.stages[0]
         return submit_facts
+
+    def preflight(self, result, budget):
+        """在隔离副本演算正式合并。仅为已有逐句缺项提供方向，不推断新的事实要求。"""
+        stage = result.stages[0]
+        missing = [q for q in stage['questions'] if q['need'] == '核实有无新增']
+        if not missing or not self.inputs.authorized:
+            return
+        snapshot = self.inputs.model_dump(mode='json')
+        preview = result.model_dump(mode='json')
+        merge_facts(deepcopy(self.inputs.prior), preview, snapshot.get('decisions', []), snapshot=snapshot)
+        coverage = preview['coverage']
+        view = budget.report()
+        remaining = {key: view[key]['remaining'] for key in ('task', 'operation')}
+        reserve = int(bool(stage['pending_review']))
+        available = can_recheck(view, []) and all(
+            row['requests'] > reserve and all(row[key] > 0 for key in ('input', 'output', 'seconds'))
+            for row in remaining.values())
+        gaps = []
+        for question in missing:
+            start = question['start']
+            end = start + len(question['excerpt'])
+            if not covered(dict(start=start, end=end), coverage['scope']):
+                continue
+            first = self.first_gap.setdefault(start, view['task']['used']['requests'])
+            gaps.append(dict(question, span=[start, end], first_request=first,
+                             checked=coverage['body']['checked'], scope=coverage['scope'],
+                             dependencies=['剧情正文'], reserved_reviews=reserve,
+                             stalled=bool(result.correction_stop), remaining=remaining,
+                             actions=['submit_facts', 'no_additions'] if available and not result.correction_stop else []))
+        if gaps:
+            stage['coverage_gaps'] = gaps
 
     def plan_collection(self, budget):
         """重放沿用原分流。每次候选或查证后，先保护已知必要的物主复核。"""
@@ -587,9 +623,12 @@ def _verify(inputs, body):
             else:
                 waits.append(dict(row, status='待核对', reason='所指已明确，仍需独立关系依据'))
         deferred = check_causes(events, inputs.prior.get('events', []))
-        stage = fact_stage(inputs, units, events, relations, waits, empty)
+        from .review_coverage import reading_progress, retained_units
+        retained = retained_units(inputs, units)
+        stage = fact_stage(inputs, units, events, relations, waits, empty, retained=retained)
+        if retained:
+            stage['retained_units'] = retained
         if body.get('readings'):
-            from .review_coverage import reading_progress
             stage['readings'] = reading_progress(units, body['readings'], empty)
         # 记录本批候选规模及结构核验范围。实际新增由交付时的合并结果决定。
         submitted = body.get('events', [])

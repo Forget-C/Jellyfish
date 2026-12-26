@@ -68,6 +68,17 @@ def _deliveries(inputs, scope, progress):
     return usable, pending, waiting, expired
 
 
+def retained_units(inputs, units):
+    """只复用本次正文范围内仍可采用的原判断，与综合核对共用失效和待核过滤。"""
+    if not units or not inputs.authorized:
+        return []
+    usable, _, _, _ = _deliveries(inputs, _scope(inputs), {})
+    rows = usable['events'] + usable['relations']
+    return [unit['start'] for unit in units
+            if any(row['start'] < unit['start'] + len(unit['excerpt']) and unit['start'] < row['end']
+                   for row in rows)]
+
+
 def _review_ownership(inputs, usable, waiting, findings, scope):
     """正向读证只提出交付要求，必须在本章实读到同一有效关系才能满足。"""
     questions, limits, evidence = [], [], []
@@ -184,7 +195,7 @@ def _readings(inputs, stages, result):
             else:
                 yield Reading(**unit, state='no_additions')
         else:
-            state = 'unprocessed'
+            state = 'reused' if any(start in stage.get('retained_units', []) for stage in stages) else 'unprocessed'
             for stage in stages:
                 rows = stage.get('verified', result)
                 if any(row['start'] < end and row['end'] > start
