@@ -299,8 +299,17 @@ def test_story_fact_save_rechecks_project_clues_after_identity_was_saved():
         replies.append((json.dumps(dict(events=[event])), 'stop'))
         action, = analyze('story_facts')['events']
         before = read()
+        from tests.simplification_baseline import stop
+        stop(worker)
+        queued = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='story_facts', basis_version=before['basis_version'], **followup))
+        queued.raise_for_status()
         summary('医生名叫林宁。')
         count = len(receipts)
+        replies.append((json.dumps(dict(events=[event])), 'stop'))
+        failed = execute(client, launch(), queued)
+        assert failed['status'] == 'failed' and len(receipts) == count, failed
+        assert '身份查证依据' in failed['error']
         stale_task = client.post(CHAPTER + '/analysis/tasks', json=dict(
             request_id=str(uuid4()), scope='story_facts', basis_version=before['basis_version'], **followup))
         assert stale_task.status_code == 409 and '身份查证依据' in stale_task.text, stale_task.text
