@@ -31,6 +31,7 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
   const t = useUiText()
   const [target, setTarget] = useState(restored?.target ?? '')
   const [draft, setDraft] = useState(restored?.text ?? '')
+  const [reviewed, setReviewed] = useState('')
   const [running, setRunning] = useState(false)
   const [notice, setNotice] = useState('')
   const [candidate, setCandidate] = useState(restored?.candidate)
@@ -77,6 +78,7 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
     persist(next, rest)
     currentText.current = next?.text ?? original(id)
     setSharing(next?.sharing ?? {})
+    setReviewed('')
     setTarget(id)
     setDraft(currentText.current)
     setNotice('')
@@ -180,6 +182,24 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
       }
     }
   }
+  const prompts = (labels: string[]) => <Space wrap>
+    {labels.map(label =>
+      <Button key={label} disabled={busy || running} onClick={() => {
+        flushSync(() => changeText(draft + (draft && !draft.endsWith('\n') ? '\n' : '') + t('{{label}}：', { label: t(label) })))
+        editor.current?.focus({ cursor: 'end' })
+      }}>{t(label)}</Button>)}
+  </Space>
+  // 整体或共同决定也要核对所覆盖的动作、对白，按剧本顺序列出。
+  const limits = !editing ? [] : scenes.flatMap((scene, index) => scene.items.flatMap((item, i) => {
+    const attrs = item.attributes
+    if (!attrs?.restriction || !(affected.includes(item.id) || extra.includes(scene.id) ||
+      (common && group?.targets.includes(scene.id)))) return []
+    return [[t('第 {{count}} 场', { count: index + 1 }), i + 1, item.text,
+      attrs.knowledge && t(contextFields.knowledge) + ' · ' + attrs.knowledge,
+      t(contextFields.restriction) + ' · ' + attrs.restriction].filter(Boolean).join(' · ')]
+  }))
+  const review = limits.length ? JSON.stringify([revision, target, common, extra, draft, limits]) : ''
+  const needsReview = !!review && reviewed !== review
   return <section aria-label={t('导演决定')} style={{ marginBlock: 16 }}>
     <Space wrap>
       <strong>{t('导演决定')}</strong>
@@ -232,7 +252,7 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
               <Button disabled={!!dirty || busy || running} onClick={() => changeSharing({ common: true }, group.text)}>
                 {t('修改共同设计')}
               </Button>
-              {local(target) && <Button disabled={!!dirty || busy || running} onClick={() => void submit(true)}>
+              {local(target) && <Button disabled={!!dirty || busy || running || needsReview} onClick={() => void submit(true)}>
                 {t('撤销例外')}
               </Button>}
             </Space>
@@ -244,9 +264,9 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
       {target && scenes.map((scene, index) => {
         if (!affected.includes(scene.id) && !extra.includes(scene.id) && !(common && group?.targets.includes(scene.id))) return null
         const attrs = scene.items.find(item => item.id === target)?.attributes
-        const fields = ['layer', 'viewpoint', 'knowledge', 'restriction', 'requirement'] as const
+        const fields = ['layer', 'viewpoint', 'knowledge', 'requirement'] as const
         const context = [scene.narrative_form, scene.requirements, ...fields.map(key =>
-          attrs?.[key] && t(contextFields[key]) + ' · ' + attrs[key])].filter(Boolean)
+          !(key === 'knowledge' && attrs?.restriction) && attrs?.[key] && t(contextFields[key]) + ' · ' + attrs[key])].filter(Boolean)
         return context.length > 0 && <p key={scene.id}>
           {t('正式剧本')} · {t('第 {{count}} 场', { count: index + 1 })} · <span>{context.join(' · ')}</span>
         </p>
@@ -254,13 +274,12 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
       <details style={{ marginBlock: 8 }}>
         <summary style={{ cursor: 'pointer' }}>{t('目标、视点与节拍')}</summary>
         <p>{t('点选可在末尾另起一行，可重复添加。简单过场可沿用已有方向，单镜意图留到分镜时安排。')}</p>
-        <Space wrap>
-          {['观众目标', '人物行动目标', '叙事跟随', '摄影机位置与方向', '人物主观所见', '获知先后', '戏剧节拍', '人物情绪', '观众情绪'].map(label =>
-            <Button key={label} disabled={busy || running} onClick={() => {
-              flushSync(() => changeText(draft + (draft && !draft.endsWith('\n') ? '\n' : '') + t('{{label}}：', { label: t(label) })))
-              editor.current?.focus({ cursor: 'end' })
-            }}>{t(label)}</Button>)}
-        </Space>
+        {prompts(['观众目标', '人物行动目标', '叙事跟随', '摄影机位置与方向', '人物主观所见', '获知先后', '戏剧节拍', '人物情绪', '观众情绪'])}
+      </details>
+      <details style={{ marginBlock: 8 }}>
+        <summary style={{ cursor: 'pointer' }}>{t('剧情揭示安排')}</summary>
+        <p>{t('按剧本呈现顺序写明信息和局部边界，注明观众先于、同时或晚于谁获知。倒叙仍以此处为准。')}</p>
+        {prompts(['暂不透露', '允许暗示', '明确揭示', '主动保持开放', '未决定', '人物认知'])}
       </details>
       <Input.TextArea ref={editor} aria-label={t('决定内容')} value={draft} autoSize={{ minRows: 3, maxRows: 10 }}
         placeholder={t('写下表达目标、必须遵守或避免的处理')} onChange={event => changeText(event.target.value)} />
@@ -294,6 +313,15 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
         <Button disabled={busy} onClick={() => choose(target, others)}>{t('保留当前决定')}</Button>
       </>}
       {dirty && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{t('最终预览')} · {draft.trim()}</p>}
+      {review && <div style={{ overflowWrap: 'anywhere' }}>
+        <strong>{t('正式剧本')} · {t('揭示限制')}</strong>
+        {limits.map(limit => <p key={limit}>{limit}</p>)}
+        <p>{t('提前泄露会改变观众与人物的信息差，影响画面、声音与剪辑。请调整冲突内容，改变限制须回到剧本。')}</p>
+        <Checkbox checked={reviewed === review} disabled={busy || running}
+          onChange={event => setReviewed(event.target.checked ? review : '')}>
+          {t('已核对，符合剧本揭示限制')}
+        </Checkbox>
+      </div>}
       {(notice || candidate !== undefined) && <p role="status">{stale ? t('方案已变化，请重新核对。') : notice || t('导演候选待核对')}</p>}
       <Space wrap style={{ marginTop: 8 }}>
         <Button disabled={busy || running} onClick={() => {
@@ -303,7 +331,7 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
           advice.reset()
           edit(false)
         }}>{t('取消编辑')}</Button>
-        <Button type="primary" disabled={busy || stale || !draft.trim() || !modified || !!invalid ||
+        <Button type="primary" disabled={busy || stale || needsReview || !draft.trim() || !modified || !!invalid ||
           (!!target && !targets.some(row => row.id === target && row.included))}
           onClick={() => void submit()}>{t('保存并采用')}</Button>
       </Space>
