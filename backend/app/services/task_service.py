@@ -33,7 +33,7 @@ from app.services.directing import task_budget
 from app.services.chapters.editor_usage import active_editor_usage
 from app.services.directing.task_budget import ChapterBudget, save_usage
 from app.schemas.interaction import ChatToolCall
-from app.services.llm.execution_ledger import has_pending_dispatch
+from app.services.llm.execution_ledger import has_pending_dispatch, operation_owner
 from app.services.llm.model_capabilities import require_storyboard_tools
 from app.services.llm.task_execution import chapter_retry_basis
 from app.schemas.storyboard_interaction import StoryboardDialogueMessage
@@ -68,6 +68,22 @@ def utcnow() -> datetime:
 
 
 trace_receipt: Callable[[Task, bool], None] | None = None
+
+
+async def plan_usage(db, task_id):
+    """按当前可见的各任务回执汇总方案用量，不作为后续申请的余额。"""
+    plan_id = Task.storyboard_interaction['usage_plan'].as_string()
+    scope = select(Task.project_id, plan_id.label('plan')).where(Task.id == task_id).subquery()
+    receipts = await db.scalars(select(Task.storyboard_interaction['receipt']).where(
+        Task.project_id == scope.c.project_id, plan_id == scope.c.plan))
+    totals = {}
+    for receipt in receipts:
+        totals['elapsed_ms'] = totals.get('elapsed_ms', 0) + receipt['elapsed_ms']
+        for stage in receipt['stages'].values():
+            for key, value in stage.items():
+                if key != 'elapsed_ms' and value is not None:
+                    totals[key] = totals.get(key, 0) + value
+    return totals
 
 
 def analysis_authorization_ended(task):
@@ -286,8 +302,17 @@ class TaskService:
             return existing, True
         if source.status not in TERMINAL_TASK_STATUSES:
             raise HTTPException(409, detail="task_retry_requires_terminal")
-        if source.kind == "script_simplify" and has_pending_dispatch(source.execution_progress):
-            raise HTTPException(409, detail="dispatch_pending")
+        if source.kind == "script_simplify":
+            if not source.input_snapshot.get("operation_root"):
+                raise HTTPException(409, detail="task_retry_basis_unavailable")
+            try:
+                root = await operation_owner(self.db, source)
+                pending = has_pending_dispatch(root.execution_progress) or (
+                    root is not source and has_pending_dispatch(source.execution_progress))
+            except ValueError as error:
+                raise HTTPException(409, detail="task_retry_basis_unavailable") from error
+            if pending:
+                raise HTTPException(409, detail="dispatch_pending")
         if reject_active:
             active = await self.db.scalar(select(Task.id).where(
                 Task.kind == source.kind, Task.target_type == source.target_type, Task.target_id == source.target_id,
@@ -1013,6 +1038,12 @@ class TaskService:
                 row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'usage_plan': row.id,
                                               'receipt': receipt.model_dump(mode='json')}
         await self._settle_operation_time(row)
+        state = row.storyboard_interaction or {}
+        if chapter_entry(row) and state.get("receipt"):
+            # 结束时固定方案累计，后续重试只调整操作余额和自己的回执。
+            await self.db.flush()
+            receipt = {**state["receipt"], "plan": await plan_usage(self.db, row.id)}
+            row.storyboard_interaction = {**state, "receipt": receipt}
         if status in (TaskStatus.cancelled, TaskStatus.succeeded) and (row.storyboard_interaction or {}).get('organization'):
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
         if (row.storyboard_interaction or {}).get('unvalidated_responses'):

@@ -16,7 +16,7 @@ from app.models.task import Task
 from app.services.chapters.source_execution import chapter_entry
 from app.services.chapters.editor_usage import active_editor_usage
 from app.services.directing.errors import AnalysisBasisChanged
-from app.services.llm.execution_ledger import settle_model
+from app.services.llm.execution_ledger import operation_owner, settle_model
 from app.services.llm.task_execution import resolve_task_model_execution, without_model_credentials
 from app.services.task_service import TaskService, require_task_access, utcnow
 
@@ -175,7 +175,8 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                     raise DispatchDenied("task_basis_changed", "原任务依据已变化，请核实后重新提交")
                 if current_task.deadline_at and current_task.deadline_at <= utcnow():
                     raise TimeoutError
-                ref = reserve(current_task, access.principal, body)
+                root = await operation_owner(db, current_task)
+                ref = reserve(current_task, root, access.principal, body)
                 current_task.execution_progress["requests"][ref.call_id].update(retry)
                 await db.commit()
 

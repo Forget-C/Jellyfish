@@ -66,13 +66,13 @@ def simplification_reservation(params, capability, worker_id):
     else:
         ceiling = min(ceiling, configured[0])
 
-    def reserve(task, principal, body):
+    def reserve(task, root, principal, body):
         if body.get("tools") or body.get("functions"):
             raise ProviderDataError("unexpected_simplification_tools")
         if any(isinstance(body.get(key), int) and body[key] > ceiling for key in OUTPUT_KEYS):
             raise ProviderDataError("output_limit_exceeded")
         admission = simplification_admission(task, principal)
-        return reserve_model(task, admission, body, capability, worker_id)
+        return reserve_model(task, root, admission, body, capability, worker_id)
 
     return reserve
 
