@@ -158,7 +158,7 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                     if not nested:
                         state['reply_request'] = ref.call_id
                     if draft:
-                        draft.register(state['requests'][ref.call_id])
+                        draft.register(state['requests'][ref.call_id], body)
                 except ProviderDataError as error:
                     # 只有最终消息本身超过已知输入上限时，才提示缩小上下文。
                     if (str(error) == 'exhausted' and estimate and reply_caps.max_input_tokens
