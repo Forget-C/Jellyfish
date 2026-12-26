@@ -39,7 +39,36 @@ async def snapshot(db, session_id, page, page_size):
     await require_text(db, session_id)
     cursor = await db.scalar(select(func.max(ExperimentSessionEvent.cursor)).where(ExperimentSessionEvent.session_id == session_id))
     snapshot = InteractionSnapshot(session_id=session_id, cursor=cursor or 0, capabilities=("snapshot", "send", "events", "stop"))
-    return await read_experiment_page(db, session_id, page, page_size), snapshot
+    messages = await read_experiment_page(db, session_id, page, page_size)
+    await _restore_prefixes(db, session_id, messages)
+    return messages, snapshot
+
+
+async def _restore_prefixes(db, session_id, messages):
+    """仅重建本页未结束试模的前缀，终态可能在别页，旧记录仍保留消息内快照。"""
+    users = {row.payload['interaction_run_id']: row for row in messages
+             if row.role == 'user' and row.payload.get('interaction_run_id') and 'partial_text' not in row.payload}
+    for row in messages:
+        if row.role == 'assistant':
+            users.pop(row.payload.get('interaction_run_id'), None)
+    if not users:
+        return
+    event = ExperimentSessionEvent
+    finished = select(event.turn_id).where(
+        event.session_id == session_id, event.turn_id.in_(users),
+        event.kind.in_(('turn.completed', 'turn.failed', 'turn.stopped')))
+    updates = await db.execute(select(event.turn_id, event.payload).where(
+        event.session_id == session_id, event.turn_id.in_(users), event.turn_id.not_in(finished),
+        event.kind == 'message.updated',
+    ).order_by(event.cursor))
+    prefixes = {}
+    for turn_id, payload in updates:
+        if 'text_delta' in payload:
+            prefixes.setdefault(turn_id, []).append(payload['text_delta'])
+        else:
+            prefixes[turn_id] = [payload['text']]
+    for turn_id, pieces in prefixes.items():
+        users[turn_id].payload['partial_text'] = ''.join(pieces)
 
 
 async def snapshot_active_turn_ids(db, session_id):

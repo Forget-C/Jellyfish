@@ -4,6 +4,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler
 import json
 import sqlite3
+from threading import Event
 from time import monotonic, sleep
 
 import pytest
@@ -120,3 +121,74 @@ def test_text_trial_rejects_non_trial_input_and_limits():
                 assert failure['payload']['message']['payload']['error']['code'] == 'text_trial_limit'
                 assert not requests
             assert db.execute('SELECT count(*) FROM tasks').fetchone()[0] == 0
+
+
+def test_text_trial_resumes_committed_batches():
+    """The first two checkpoints must be readable before the provider sends its last chunk."""
+    second, finish = Event(), Event()
+
+    def provider(requests, _case):
+        class Rain(BaseHTTPRequestHandler):
+            def do_POST(self):
+                requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.end_headers()
+                for text in ['阵', '转', *(['小雨'] * 512), '晴']:
+                    reason = 'stop' if text == '晴' else None
+                    chunk = {'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': reason}]}
+                    self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+                    self.wfile.flush()
+                    if text == '阵' and not second.wait(10):
+                        return
+                    if text == '转' and not finish.wait(10):
+                        return
+                self.wfile.write(b'data: [DONE]\n\n')
+        return Rain
+
+    with workload(None, provider_handler=provider) as (client, _database, requests, _):
+        session = client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'text'}).json()['data']['id']
+        url = '/api/v1/studio/chat/sessions/text/' + session
+        receipt = client.post(url + '/turns', headers={'Idempotency-Key': 'long'},
+                              json={'model_id': 'model', 'content': '天气'}).json()['data']
+
+        def snapshot_at(prefix):
+            deadline = monotonic() + 15
+            while monotonic() < deadline:
+                snapshot = client.get(url + '/snapshot').json()['data']
+                if prefix is None:
+                    if not snapshot['history']['active_turn_ids']:
+                        return snapshot
+                elif snapshot['history']['messages'][0]['payload'].get('partial_text') == prefix:
+                    return snapshot
+                sleep(.03)
+            pytest.fail(str(snapshot))
+
+        def events(after):
+            result = client.get(url + '/events', params={'after': after, 'follow': False})
+            return [json.loads(line[6:]) for line in result.text.splitlines() if line.startswith('data: ')]
+
+        try:
+            first = snapshot_at('阵')
+            second.set()
+            middle = snapshot_at('阵转')
+        finally:
+            second.set()
+            finish.set()
+        final = snapshot_at(None)
+        expected = '阵转' + '小雨' * 512 + '晴'
+        assert final['history']['messages'][-1]['content'] == expected
+        assert 'partial_text' not in final['history']['messages'][0]['payload']
+        older = client.get(url + '/snapshot', params={'page': 2, 'page_size': 1}).json()['data']
+        assert older['history']['messages'] == final['history']['messages'][:1]
+        for snap in (first, middle):
+            tail = events(snap['cursor'])
+            assert events(snap['cursor']) == tail
+            assert tail[-1]['type'] == 'turn.completed' and tail[-1]['payload']['text'] == expected
+            assert tail[-1]['cursor'] == final['cursor']
+            assert {e['turn_id'] for e in tail} == {receipt['turn_id']}
+            assert all(e['payload']['mode'] == 'append' for e in tail[:-1])
+            prefix = snap['history']['messages'][0]['payload']['partial_text']
+            assert prefix + ''.join(e['payload']['text'] for e in tail[:-1]) == expected
+            assert len(tail) < 100
+        assert len(requests) == 1

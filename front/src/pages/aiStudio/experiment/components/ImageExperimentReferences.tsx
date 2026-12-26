@@ -4,6 +4,7 @@ import { forwardRef, useImperativeHandle, useRef, useState, type ChangeEvent } f
 import { Alert, Button, Checkbox, Empty, Modal, Spin, Tabs } from 'antd'
 import { CloseOutlined, UploadOutlined } from '@ant-design/icons'
 import type { FileRead } from '../../../../services/generated'
+import { useReferenceName } from '../hooks/useExperimentLibrary'
 import { useExperimentReferenceUpload } from '../hooks/useExperimentReferenceUpload'
 import { ExperimentReferenceSummary } from './ExperimentReferenceSummary'
 import { ExperimentReferenceImage } from './ExperimentReferenceImage'
@@ -66,7 +67,7 @@ export const ImageExperimentReferences = forwardRef<ExperimentReferenceHandle, I
     if (file) void upload(file)
   }
 
-  const referenceName = (id: string) => files.find(file => file.id === id)?.name ?? id
+  const referenceName = useReferenceName(files, value)
   const referenceRow = (id: string, onRemove: () => void) => {
     const name = referenceName(id)
     return <li key={id} className="experiment-reference-row">
