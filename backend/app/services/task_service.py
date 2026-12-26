@@ -37,7 +37,8 @@ from app.services.llm.model_capabilities import require_storyboard_tools
 from app.services.llm.task_execution import chapter_retry_basis
 from app.schemas.storyboard_interaction import StoryboardDialogueMessage
 
-from app.services.one_shot_agents import ONE_SHOT_AGENTS
+from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
+from app.services.chapters.simplification import freeze_simplification
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
 WAITING_EXTRACTIONS = 'waiting_extractions'
@@ -195,6 +196,8 @@ class TaskService:
             deadline_at=utcnow() + timedelta(seconds=queue_timeout_seconds),
             retry_of_task_id=retry_of_task_id,
         )
+        if kind == SCRIPT_SIMPLIFICATION.key and "agent_output_version" in snapshot:
+            freeze_simplification(row, self.db.access.principal)
         prior = previous.input_snapshot if previous else {}
         # 仅剧情事实专项扩展补查空间。重试继承原快照，旧任务不追增额度。
         if kind == 'chapter_analysis' and not previous and frozen_snapshot.get('agent_input', {}).get('facts_only'):
@@ -349,6 +352,7 @@ class TaskService:
         task = await self.db.scalar(select(Task).options(
             defer(Task.input_snapshot, raiseload=True), defer(Task.result, raiseload=True),
             defer(Task.storyboard_interaction, raiseload=True),
+            defer(Task.execution_progress, raiseload=True),
         ).where(*owned).with_for_update())
         if task:
             task.status, task.stage, task.finished_at = TaskStatus.failed, "finished", utcnow()
