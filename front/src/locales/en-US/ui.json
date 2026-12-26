@@ -1,4 +1,8 @@
 {
+  "核对原协作": "Review previous collaboration",
+  "请先核对原协作，避免重复生成": "Check the previous collaboration first to avoid duplicate generation.",
+  "方案累计文本请求": "Total text requests for this plan",
+  "未查到原协作，请核实任务后再继续": "No matching collaboration found. Check your tasks before continuing.",
   "核对剧本差异": "Compare scripts",
   "剧本变化": "Script changes",
   "方案留存稿": "Script used by this plan",
