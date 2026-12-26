@@ -237,7 +237,7 @@ def place_version(place):
     return sha256((place['name'] + '\0' + place['description']).encode()).hexdigest()
 
 
-async def collaboration_scope(db, project_id, plan, target, split):
+async def collaboration_scope(db, project_id, plan, target, split, art_place):
     """条目决定声音范围，所属场次决定美术、摄影范围。只投影缺失部分。"""
     scene = next((row for row in plan.structured_script['scenes'] if row['id'] in plan.shooting_order
                   and any(item['id'] == target for item in row['items'])), None)
@@ -248,10 +248,12 @@ async def collaboration_scope(db, project_id, plan, target, split):
         position = target if key == 'sound' else scene['id']
         saved = (plan.direction or {}).get(key, {}).get(position)
         if saved:
+            if key == 'art' and art_place is not None and saved['place_id'] != art_place:
+                raise HTTPException(409, '已有美术决定，协作补缺不可换场所')
             if key == 'camera' and saved['video_ratio'] != (plan.requirements or {}).get('video_ratio', '').strip():
                 raise HTTPException(409, '画幅已变化，请先单独复查摄影方向')
             continue
-        parts[key] = await requested_scope(db, project_id, plan, position, False, '' if key == 'art' else None,
+        parts[key] = await requested_scope(db, project_id, plan, position, False, (art_place or '') if key == 'art' else None,
                                            '', camera=key == 'camera', sound=key == 'sound')
     if not parts:
         raise HTTPException(409, '各专业已有决定，请复用或单独核对')
@@ -336,9 +338,9 @@ async def submit_direction(db, chapter, plan_id, body):
         from app.services.chapters.plan_object_review import review_scope
         scope = review_scope(plan, body.target, body.object_question)
     elif body.collaboration:
-        if any((body.blocking, body.editing, body.performance, body.camera, body.sound, body.art_place is not None, body.redo, body.suggestion)):
+        if any((body.blocking, body.editing, body.performance, body.camera, body.sound, body.redo, body.suggestion)):
             raise HTTPException(422, '协作任务不可混合单项授权')
-        scope = await collaboration_scope(db, chapter.project_id, plan, body.target, body.collaboration == 'split')
+        scope = await collaboration_scope(db, chapter.project_id, plan, body.target, body.collaboration == 'split', body.art_place)
     else:
         scope = await requested_scope(db, chapter.project_id, plan, body.target, body.redo, body.art_place,
                                       body.suggestion, reveal_check=body.reveal_check, camera=body.camera, sound=body.sound, performance=body.performance, blocking=body.blocking, editing=body.editing)
@@ -353,8 +355,9 @@ async def submit_direction(db, chapter, plan_id, body):
     if (visual.camera or visual.performance or visual.blocking or {}).get('space'):
         metadata['uses_space'] = True
         metadata['space_scene'] = visual.scenes[0]['id']
-    if body.art_place:
-        metadata.update(place_id=body.art_place, place_version=place_version(scope.art['place']))
+    art = scope.parts.get('art', scope).art
+    if art and art['place']:
+        metadata.update(place_id=art['place']['id'], place_version=place_version(art['place']))
     return await create_one_shot_task(
         db, **request, inputs=scope, project_id=chapter.project_id, reject_active=False,
         title='制作对象补查' if scope.objects else '跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
@@ -444,7 +447,7 @@ async def check_choice(db, chapter, plan, task_id, direction, exclude_story_chan
             elif key == 'camera':
                 value = dict(video_ratio=part.requirements.get('video_ratio', '').strip(), text=row['text'].strip())
             else:
-                value = dict(place_id='', text=row['text'].strip())
+                value = dict(place_id=(part.art['place'] or {}).get('id', ''), text=row['text'].strip())
             expected[key] = {**expected.get(key, {}), part.target: value}
         if expected != direction or expected == plan.direction:
             raise HTTPException(409, '仅可采用获准的独立结果')
