@@ -23,6 +23,13 @@ class BudgetLayer:
     settled: dict[str, int] = field(default_factory=dict)
     reserved: dict[str, int] = field(default_factory=dict)
     hard: dict[str, int] = field(default_factory=dict)
+    extendable: frozenset[str] = frozenset()
+    increments: dict[str, int] = field(default_factory=dict)
+
+    def effective_limits(self) -> dict[str, int]:
+        """原始额度叠加批准量，仍服从硬限制。"""
+        limits = {key: value + self.increments.get(key, 0) for key, value in self.limits.items()}
+        return {key: min(value, self.hard.get(key, value)) for key, value in limits.items()}
 
 
 @dataclass(frozen=True)
@@ -86,7 +93,7 @@ def _validate_request(budget: ExecutionBudget, required: dict[str, int]) -> None
             raise ValueError("申请须有对应的任务与操作上限")
     for layer in budget.layers.values():
         _validate_units(layer.limits)
-        for values in (layer.settled, layer.reserved, layer.hard):
+        for values in (layer.settled, layer.reserved, layer.hard, layer.increments):
             _validate_units(values)
             if not values.keys() <= layer.limits.keys():
                 raise ValueError("累计量和硬限制须对应本层资源")
@@ -141,7 +148,7 @@ def check_budget(
             planned[key] = planned.get(key, 0) + amount
     checks = {}
     for scope, layer in (budget.layers | {"model": BudgetLayer(budget.model)}).items():
-        limits = {key: min(value, layer.hard.get(key, value)) for key, value in layer.limits.items()}
+        limits = layer.effective_limits()
         protected = {} if scope == "model" else planned
         needs = {key: required.get(key, 0) + protected.get(key, 0)
                  for key in (required.keys() | protected.keys()) & limits.keys()}

@@ -136,7 +136,9 @@ def admit(
             raise ValueError("缺少任务预算")
         caps = dict(zip(("requests", "tools", "corrections"), limits))
         bounded = {key: min(value, caps.get(key, value)) for key, value in task.limits.items()}
-        layers = budget.layers | {"task": replace(task, limits=bounded)}
+        hard = task.hard | {key: min(cap, task.hard.get(key, cap))
+                            for key, cap in caps.items() if key in task.limits}
+        layers = budget.layers | {"task": replace(task, limits=bounded, hard=hard)}
         capacity = plan_budget(replace(budget, layers=layers), budget.plan if plan is None else plan)
         if capacity.reason != "allow":
             action, reason = "reject", capacity.reason

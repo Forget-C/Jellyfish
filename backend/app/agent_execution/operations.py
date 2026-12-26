@@ -1,12 +1,16 @@
 """服务端按核实的目标查回同一次操作，载体只持有自己的局部累计。"""
 
 from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
 
 from .admission import ExecutionContext, ExecutionDecision
 from .assignment import Assignment
 from .budget import BudgetLayer, ExecutionBudget
 from .calls import CallLedger, CallRef, record_call
 from .eligibility import Eligibility, check_eligibility
+
+if TYPE_CHECKING:
+    from .extension import BudgetApproval
 
 
 @dataclass(frozen=True)
@@ -52,6 +56,7 @@ class Operation:
     owners: dict[str, Carrier] = field(default_factory=dict)
     assignments: dict[str, Assignment] = field(default_factory=dict)
     quotas: dict[tuple[Carrier, tuple[str, ...]], BudgetLayer] = field(default_factory=dict)
+    approvals: dict[str, "BudgetApproval"] = field(default_factory=dict)
 
     def ledger(self, work: ExecutionDecision) -> CallLedger:
         """组装当前载体与最新操作层。直接执行以轮次或请求作为 task 层。"""
