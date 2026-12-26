@@ -197,3 +197,73 @@ def test_manual_summary_cannot_request_tools_or_external_history():
                 assert len(receipts) == 4
                 assert 'CHAT_COMPACTION_FAILED' in response.text
                 assert '_compaction_progress' not in payload(database, session, 0)
+
+
+def test_incremental_compaction_carries_complete_turns_under_one_deadline():
+    cases = []
+    with workload(iter(cases), provider_handler=provider) as (client, database, receipts, _):
+        profile(database)
+        base = '/api/v1/studio'
+        session = client.post(base + '/experiment-sessions', json={'lab_type': 'chat'}).json()['data']['id']
+        url = base + '/chat/sessions/chat/' + session
+        questions = ['首份约束'] + [f'选项{i}' + '蓝' * 320 for i in range(3)] + ['近期甲', '近期乙', '近期丙']
+        for i, text in enumerate(questions):
+            cases.append(('决定' + text, 'stop'))
+            ask(client, url, i, text)
+            if i == 3:
+                cases.append(('旧约束', 'stop'))
+                assert client.post(url + '/compact').json()['data'] is True
+        profile(database, max_input_tokens=200)
+        assert 'CHAT_COMPACTION_INPUT_LIMIT' in client.post(url + '/compact').text
+        assert len(receipts) == 8
+        profile(database, max_input_tokens=560)
+        deadlines = []
+
+        def summarize(body):
+            deadlines.append(payload(database, session, 1)['_compaction_progress']['until'])
+            return f'合并稿{len(deadlines)}'
+
+        cases.extend([(summarize, 'stop')] * 3)
+        response = client.post(url + '/compact')
+        assert response.json()['data'] is True, response.text
+        assert len(receipts) == 11
+        for i, receipt in enumerate(receipts[8:], 1):
+            material = json.loads(receipt['request']['messages'][-1]['content'])
+            assert material['previous_summary'] == ('旧约束' if i == 1 else f'合并稿{i-1}')
+            turn, = material['turns']
+            assert (turn['turn_id'], turn['user'], turn['assistant']) == (str(i), questions[i], '决定' + questions[i])
+        assert len(set(deadlines)) == 1
+        profile(database)
+        cases.append(('明白', 'stop'))
+        ask(client, url, 7, '继续修改')
+        request = str(receipts[-1]['request'])
+        assert all(request.count(text) == 2 for text in questions[-3:])
+        assert request.count('合并稿3') == request.count('继续修改') == 1
+        assert not any(text in request for text in [*questions[:4], '旧约束', '合并稿1', '合并稿2'])
+
+
+def test_compaction_rechecks_provider_before_next_segment():
+    cases = []
+
+    def revoke(_body):
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("UPDATE providers SET status='disabled'")
+            db.commit()
+        return '暂存稿'
+
+    with workload(iter(cases), provider_handler=provider) as (client, database, receipts, _):
+        profile(database)
+        base = '/api/v1/studio'
+        session = client.post(base + '/experiment-sessions', json={'lab_type': 'chat'}).json()['data']['id']
+        url = base + '/chat/sessions/chat/' + session
+        for i in range(5):
+            text = f'选择{i}' + '蓝' * 320
+            cases.append(('同意' + text, 'stop'))
+            ask(client, url, i, text)
+        profile(database, max_input_tokens=560)
+        cases.extend([(revoke, 'stop'), ('不可发送', 'stop')])
+        response = client.post(url + '/compact')
+        assert response.status_code == 503 and 'Provider is disabled' in response.text, response.text
+        assert len(receipts) == 6
+        state = payload(database, session, 0)['_compaction_progress']
+        assert state['layers']['operation']['settled']['requests'] == 1

@@ -25,7 +25,7 @@ from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.lab_simplification import SimplificationDispatch
 from app.services.chat.lab_operations import load_reply, save_reply
 from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR, model_input_tokens
-from app.services.chat.turn_recovery import now, tool_step
+from app.services.chat.turn_recovery import checkpoint_digest, now, tool_step
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.llm.execution_ledger import (
@@ -426,6 +426,8 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs, draft=No
                 execution = session.chat_execution
                 step = tool_step(execution, response.choices[0])
                 if step:
+                    state['requests'][ref.call_id].update(
+                        step_index=len(execution['steps']), step_digest=checkpoint_digest(step))
                     session.chat_execution = {**execution, 'steps': [*execution['steps'], step]}
                 else:
                     session.chat_execution = {**execution, 'invalid_tool_call': ref.call_id}

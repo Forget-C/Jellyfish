@@ -1916,6 +1916,7 @@
   "暂无会话": "No sessions yet.",
   "新聊天会话": "New chat session",
   "聊天消息": "Chat message",
+  "执行记录不一致，请核对原任务和工具结果后再继续。": "Execution records disagree. Check the original tasks and tool results before continuing.",
   "主聊天模型无法理解此素材，请更换模型后发送": "The main chat model cannot interpret this attachment. Switch models to send it.",
   "上传失败": "Upload failed",
   "请求失败": "Request failed",
