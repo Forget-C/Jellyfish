@@ -10,6 +10,7 @@ export type ProductionUse = {
      * 未指定时沿用剧本参与方式
      */
     modes?: (Array<'present' | 'voice' | 'hidden' | 'media' | 'memory' | 'imagined' | 'reflection'> | null);
+    look_id?: (string | null);
     separate_medium?: boolean;
     medium_id?: (string | null);
     separate?: boolean;

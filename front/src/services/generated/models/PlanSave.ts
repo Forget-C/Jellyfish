@@ -8,6 +8,7 @@ import type { ObjectDesign } from './ObjectDesign';
 import type { ParticipantArrangement } from './ParticipantArrangement';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
+import type { SharedLook } from './SharedLook';
 export type PlanSave = {
     edit_token: string;
     /**
@@ -23,6 +24,7 @@ export type PlanSave = {
      */
     requirements?: (PlanRequirements | null);
     object_decision?: (ObjectDecision | null);
+    shared_look?: (SharedLook | null);
     object_design?: (ObjectDesign | null);
     arrangement?: (ParticipantArrangement | null);
     add_object?: (ManualObject | null);

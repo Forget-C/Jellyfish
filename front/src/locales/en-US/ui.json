@@ -1,4 +1,11 @@
 {
+  "本次形象": "Appearance for this occurrence",
+  "本场默认形象": "Default appearance in this scene",
+  "沿用本场默认形象": "Use scene default",
+  "本场差异": "Scene-specific details",
+  "共同描述": "Shared description",
+  "修改会应用到采用这一形象的所有位置": "Changes apply everywhere this appearance is used.",
+  "保存形象": "Save appearance",
   "制作取舍": "Production decision",
   "本场制作取舍": "Production decisions for this scene",
   "核对制作取舍": "Review production decisions",

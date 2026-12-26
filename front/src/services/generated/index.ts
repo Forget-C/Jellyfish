@@ -860,6 +860,7 @@ export type { SequenceRead } from './models/SequenceRead';
 export type { SequenceUpdate } from './models/SequenceUpdate';
 export type { SharedAppearanceEdit } from './models/SharedAppearanceEdit';
 export type { SharedDirection } from './models/SharedDirection';
+export type { SharedLook } from './models/SharedLook';
 export type { ShootingCheckRead } from './models/ShootingCheckRead';
 export type { ShootingCheckReport } from './models/ShootingCheckReport';
 export type { ShootingCheckRequest } from './models/ShootingCheckRequest';

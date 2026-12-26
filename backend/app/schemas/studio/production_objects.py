@@ -16,6 +16,14 @@ class ManualObject(BaseModel):
     mode: ProductionMode
 
 
+class SharedLook(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """形象只属于本方案的一个制作对象，可供多场共同引用。"""
+    id: UUID
+    object_id: str
+    name: str = Field(min_length=1, max_length=128)
+    description: str = Field(min_length=1, max_length=2000)
+
+
 class ParticipantArrangement(BaseModel):
     """位置、状态、媒介物件与参与方式仅限本次，单独制作适用于同一场内参与者的全部出现。"""
     model_config = ConfigDict(extra="forbid")
@@ -26,6 +34,7 @@ class ParticipantArrangement(BaseModel):
     state: str = Field(max_length=500)
     separate: bool
     modes: list[ProductionMode] | None = Field(None, description="未指定时沿用剧本参与方式")
+    look_id: UUID | None = None
     separate_medium: bool = False
 
 
@@ -34,6 +43,7 @@ class ProductionUse(BaseModel):
     position: str = ""
     state: str = ""
     modes: list[ProductionMode] | None = Field(None, description="未指定时沿用剧本参与方式")
+    look_id: UUID | None = None
     separate_medium: bool = False
     medium_id: str | None = None
     separate: bool = False
@@ -73,6 +83,8 @@ class ObjectDesign(BaseModel, extra="forbid"):
     total: int | None = Field(None, ge=1, le=2147483647, strict=True)
     members: list[str]
     relations: list[PropRelation]
+    look_id: UUID | None = Field(None, exclude_if=lambda value: value is None)
+    variation: str = Field("", max_length=500, exclude_if=lambda value: not value)
 
 
 class ObjectChoice(BaseModel, extra="forbid"):

@@ -5,7 +5,7 @@ import { prefill, textFields } from './planRequirements'
 import { RequirementsComparison } from './RequirementsComparison'
 import { Alert, Button, Input, Space } from 'antd'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { ApiError, StudioChaptersService, type ChapterRead, type ProjectRead, type PlanRequirements, type ManualObject, type ObjectDecision, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanRead, type PlanSummary } from '../../../../services/generated'
+import { ApiError, StudioChaptersService, type ChapterRead, type ProjectRead, type PlanRequirements, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanRead, type PlanSummary } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
@@ -88,15 +88,15 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     persist(changed ? { revision: plan.revision, name, order: shootingOrder, requirements } : undefined)
     if (!changed) setReviewing(false)
   }, [outdated, plan, changed, name, shootingOrder, requirements, persist, ownership.paused, writable])
-  const save = async ({ addition, direction, taskId, arrangement, design, decision, review }: {
-    decision?: ObjectDecision; design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
+  const save = async ({ addition, direction, taskId, arrangement, design, look, decision, review }: {
+    look?: SharedLook; decision?: ObjectDecision; design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
   } = {}) => {
-    if (!writable || busy || !name.trim() || (reviewing && (addition || direction || arrangement || design || decision))) return false
+    if (!writable || busy || !name.trim() || (reviewing && (addition || direction || arrangement || design || look || decision))) return false
     setBusy(true)
     setError('')
     const scope = { chapterId, planId }
     const requestBody = { edit_token: editToken, name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
-      requirements: review?.value ?? requirements, expected_project_requirements: review?.latest, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, arrangement }
+      requirements: review?.value ?? requirements, expected_project_requirements: review?.latest, shared_look: look, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, arrangement }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
         if (cause instanceof ApiError && cause.status < 500) throw cause
@@ -112,9 +112,11 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
       if (arrangement && !data.production_objects?.some(obj => obj.uses.some(use =>
         use.scene_id === arrangement.scene_id && use.participant_id === arrangement.participant_id &&
         use.item_id === arrangement.item_id && use.position === arrangement.position &&
-        use.state === arrangement.state && use.separate === arrangement.separate))) {
+        use.state === arrangement.state && (use.look_id ?? null) === (arrangement.look_id ?? null) && use.separate === arrangement.separate))) {
         throw new Error(t('保存失败'))
       }
+      if (look && !data.shared_looks?.some(row => row.id === look.id && row.object_id === look.object_id &&
+        row.name === look.name && row.description === look.description)) throw new Error(t('保存失败'))
       if (decision && !decision.object_ids.every(id => data.object_designs?.some(row =>
         row.scene_id === decision.scene_id && row.object_id === id &&
         row.choice?.method === decision.choice.method && row.choice.part_of === decision.choice.part_of))) {
@@ -122,8 +124,12 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
       }
       if (design) {
         const saved = data.object_designs?.find(row => row.object_id === design.object_id && row.scene_id === design.scene_id)
-        if (saved?.choice || design.total || design.members.length || design.purposes.length || design.relations.length
-          ? JSON.stringify(saved, (key, value) => key === 'choice' ? undefined : value) !== JSON.stringify(design) : saved) throw new Error(t('保存失败'))
+        const expected = { ...design }
+        delete expected.look_id
+        delete expected.variation
+        if (saved?.choice || design.look_id || design.variation || design.total || design.members.length || design.purposes.length || design.relations.length
+          ? saved?.look_id !== design.look_id || saved?.variation !== design.variation ||
+            JSON.stringify(saved, (key, value) => ['choice', 'look_id', 'variation'].includes(key) ? undefined : value) !== JSON.stringify(expected) : saved) throw new Error(t('保存失败'))
       }
       if (direction) {
         const actual = data.direction?.decisions ?? {}
@@ -164,6 +170,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
   return {
     decide: (decision: ObjectDecision) => save({ decision }),
     ownership,
+    saveLook: (look: SharedLook) => save({ look }),
     saveDesign: (design: ObjectDesign) => save({ design }),
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
     key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),

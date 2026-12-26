@@ -26,6 +26,8 @@ def arranged(script: AdoptedScript, current: dict | None, edit: ParticipantArran
     local = {"position": edit.position, "state": edit.state}
     if edit.modes is not None:
         local["modes"] = edit.modes
+    if edit.look_id:
+        local["look_id"] = str(edit.look_id)
     if edit.separate_medium:
         local["separate_medium"] = True
     return {**entries, pid: {"separate": edit.separate, "uses": {**uses, edit.item_id or edit.scene_id: local}}}
@@ -50,6 +52,7 @@ def enumerate_objects(script: AdoptedScript, additions: list[dict] | None = None
         entry = (arrangements or {}).get(member.id, {})
         local = entry.get("uses", {}).get(at.item_id or at.scene_id, {})
         at.position = local.get("position", "")
+        at.look_id = local.get("look_id")
         at.state = local.get("state", "")
         at.modes = local.get("modes")
         at.separate_medium = local.get("separate_medium", False)
@@ -142,8 +145,9 @@ def update_designs(current: list[dict], design: ObjectDesign | None, decision: O
     if design:
         key = (design.scene_id, design.object_id)
         choice = rows.get(key, {}).get("choice")
-        if choice or design.total or design.purposes or design.members or design.relations:
-            rows[key] = design.model_dump()
+        if any((choice, design.look_id, design.variation, design.total,
+                design.purposes, design.members, design.relations)):
+            rows[key] = design.model_dump(mode="json")
             if choice:
                 rows[key]["choice"] = choice
         else:
@@ -165,3 +169,16 @@ def check_batch(objects: list[ProductionObject], current: list[dict], decision: 
                 if use.scene_id == decision.scene_id and use.review_reason == "independent"}
     if not set(decision.object_ids) <= eligible - decided:
         raise HTTPException(422, "批量取舍只能选择本场独立制作待定的对象")
+
+
+def validate_looks(objects: list[ProductionObject], looks: list[dict], designs: list[dict]) -> None:
+    """拆分和合并后也不能把形象引用移给另一个制作对象。"""
+    owners = {row["id"]: row["object_id"] for row in looks}
+    if not set(owners.values()) <= {obj.id for obj in objects}:
+        raise HTTPException(422, "共享形象须属于本方案制作对象")
+    for row in designs:
+        if row.get("look_id") and owners.get(row["look_id"]) != row["object_id"]:
+            raise HTTPException(422, "请选择本对象的默认形象")
+    for obj in objects:
+        if any(use.look_id and owners.get(str(use.look_id)) != obj.id for use in obj.uses):
+            raise HTTPException(422, "请先清除或更换本次形象")

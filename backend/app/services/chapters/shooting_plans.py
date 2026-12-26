@@ -10,7 +10,7 @@ from app.schemas.studio.projects import ChapterRead, ProjectRequirements
 from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanSummary
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_editor import new_editor, require_editor
-from app.services.chapters.production_objects import arranged, check_batch, enumerate_objects, update_designs, validate_designs
+from app.services.chapters.production_objects import arranged, check_batch, enumerate_objects, update_designs, validate_designs, validate_looks
 
 
 async def summaries(db: AsyncSession, chapter_id: str) -> list[PlanSummary]:
@@ -49,7 +49,7 @@ async def _check_project(db: TenantAsyncSession, chapter: Chapter, expected: Pla
 
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    actions = (body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision)
+    actions = (body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
     if sum(bool(value) for value in actions) > 1:
         raise HTTPException(422, "请分别保存导演决定、制作对象、参与安排、用途与制作取舍")
     if body.expected_project_requirements is not None:
@@ -61,6 +61,13 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     designs = update_designs((plan.object_designs or []) if plan else [], body.object_design, body.object_decision)
     if body.direction_task_id and (not plan or not direction):
         raise HTTPException(422, "采用候选须指定已有方案和导演决定")
+    looks = {row["id"]: row for row in plan.shared_looks or []} if plan else {}
+    if body.shared_look:
+        look = body.shared_look.model_dump(mode="json")
+        if looks.get(look["id"], look)["object_id"] != look["object_id"]:
+            raise HTTPException(422, "不能改变形象所属的制作对象")
+        looks[look["id"]] = look
+    shared = list(looks.values())
     arrangements = None
     if plan:
         if body.revision:
@@ -83,7 +90,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         same_direction = direction is None or direction == plan.direction
         same_content = body.name == plan.name and same_order and same_direction and same_requirements
         same_arrangements = arrangements is None or arrangements == plan.arrangements
-        same_design = designs == (plan.object_designs or [])
+        same_design = designs == (plan.object_designs or []) and shared == (plan.shared_looks or [])
         if not body.add_object and same_design and body.revision + 1 == plan.revision and same_content and same_arrangements:
             return plan
         if plan.revision != body.revision:
@@ -109,13 +116,17 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         _validate_order(plan, body.shooting_order)
     if arrangements is not None:
         plan.arrangements = arrangements
-    if body.object_design or body.object_decision or (designs and body.arrangement):
+    if body.shared_look or body.object_design or body.object_decision or body.arrangement:
         objects = enumerate_objects(AdoptedScript.model_validate(plan.structured_script),
                                     plan.manual_objects, plan.arrangements)
         if body.object_decision and len(body.object_decision.object_ids) > 1:
             check_batch(objects, plan.object_designs or [], body.object_decision)
         validate_designs(objects, designs)
-        plan.object_designs = designs
+        validate_looks(objects, shared, designs)
+        if body.shared_look:
+            plan.shared_looks = shared
+        if body.object_design or body.object_decision:
+            plan.object_designs = designs
     if body.add_object:
         if not any(s["id"] == body.add_object.scene_id for s in plan.structured_script["scenes"]):
             raise HTTPException(422, "制作对象须属于本方案场次")

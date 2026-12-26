@@ -309,12 +309,61 @@ try {
     assert.equal((await page.request.put(target, { data })).status(), 422)
   }
   assert.deepEqual(await send(target), decided)
+  await button('护士 · 新建形象').click({ timeout: 3000 })
+  await page.getByLabel('形象名称').fill('值班')
+  await page.getByLabel('共同描述').fill('白色制服')
+  await button('保存形象').click()
+  await button('护士 · 编辑值班').waitFor()
+  for (const [n, state] of [[1, '出汗'], [2, '淋湿']]) {
+    await button('第 ' + n + ' 场 · 护士用途').click()
+    await page.getByLabel('本场默认形象').selectOption({ label: '值班' })
+    await page.getByLabel('本场差异').fill(state)
+    await button('保存用途').click()
+    await button('保存用途').waitFor({ state: 'hidden', timeout: 4000 })
+  }
+  await button('护士 · 编辑值班').click()
+  await page.getByLabel('共同描述').fill('白色制服，短袖')
+  await button('保存形象').click()
+  await objects(page).getByText(/小护士.*白色制服，短袖/).waitFor()
+  await button('护士 · 新建形象').click()
+  await page.getByLabel('形象名称').fill('换装')
+  await page.getByLabel('共同描述').fill('深色雨衣')
+  await button('保存形象').click()
+  await button('护士 · 编辑换装').waitFor()
+  await button('安排第 1 场 · #6 值班护士').click()
+  const localRequest = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/shooting-plans/'))
+  await page.getByLabel('本次形象').selectOption({ label: '换装' }, { timeout: 3000 })
+  await page.getByLabel('本次状态').fill('手臂受伤，只能抬到肩高')
+  await button('保存参与安排').click()
+  await objects(page).getByText(/值班护士.*手臂受伤.*换装.*深色雨衣/).waitFor()
+  const localBody = (await localRequest).postDataJSON()
+  const withLooks = await send(target)
+  assert.deepEqual(await send(target, localBody, 'PUT'), withLooks)
+  const [uniform, raincoat] = withLooks.shared_looks
+  assert.equal(uniform.description, '白色制服，短袖')
+  assert.equal(localBody.arrangement.look_id, raincoat.id)
+  assert.equal(withLooks.object_designs.find(row => row.object_id === uniform.object_id && row.scene_id === 's1').look_id, uniform.id)
+  for (const action of [
+    { shared_look: { ...uniform, description: ' ' } },
+    { shared_look: { ...uniform, object_id: 'prop:i1' } },
+    { object_design: { ...groupBody.object_design, look_id: uniform.id } },
+    { arrangement: { ...edit.arrangement, look_id: uniform.id } },
+    { arrangement: { ...localBody.arrangement, look_id: crypto.randomUUID() } },
+  ]) {
+    const data = { ...localBody, revision: withLooks.revision, arrangement: undefined, ...action }
+    assert.equal((await page.request.put(target, { data })).status(), 422)
+  }
+  assert.deepEqual(await send(target), withLooks)
   const next = await device({ viewport: { width: 375, height: 768 } })
   await next.goto(url)
   await next.getByRole('button', { name: plan.name, exact: true }).click()
   await objects(next).getByText('录音机', { exact: true }).waitFor()
   assert.match(await objects(next).innerText(), /录音机[\s\S]*手动添加\s*第 2 场 · 在场/)
   const reopened = await objects(next).innerText()
+  assert.match(reopened, /护士长.*值班.*白色制服，短袖.*出汗/)
+  assert.match(reopened, /值班护士.*只能抬到肩高.*本次形象.*换装.*深色雨衣/)
+  assert.doesNotMatch(reopened, /(护士长|小护士).*手臂受伤/)
+  assert.match(reopened, /小护士.*值班.*白色制服，短袖.*淋湿/)
   assert.match(reopened, /小林.*阶段待定.*窗下.*淋湿.*转身/)
   assert.match(reopened, /小林.*青年.*门外.*在场.*未露脸.*想象.*转身/)
   assert.match(reopened, /老林.*老年.*门内.*拄杖迎接/)
