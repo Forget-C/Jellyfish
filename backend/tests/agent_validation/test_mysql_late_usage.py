@@ -117,13 +117,14 @@ def test_late_usage():
                     assert seconds == max(saved, trusted)
                 await interrupted_time(access, template)
                 await partial_receipts(access, template)
+                await partial_receipts(access, template, read=read)
 
             asyncio.run(check())
     finally:
         release.set()
 
 
-async def partial_receipts(access, template):
+async def partial_receipts(access, template, *, read=None):
     """同一正式入口的快照再经实际预占事务，控制完整请求恰为 10000 字节。"""
     from copy import copy
     from dataclasses import replace
@@ -159,7 +160,15 @@ async def partial_receipts(access, template):
     async with access.sessions().begin() as db:
         row = await db.get(Task, key, with_for_update=True)
         assert row.storyboard_interaction["operation_usage"]["input"] == 10000
-        row.worker_instance_id = "new"
+        assert row.storyboard_interaction["operation_usage"]["pending_output"] == 4000
+        if read:
+            assert await TaskService(db).requeue_storyboard(key, worker_id="old")
+        else:
+            row.worker_instance_id = "new"
+    if read:
+        path = f"/api/v1/film/tasks/{key}/result"
+        frozen = read(path)
+        assert frozen["status"] == "failed" and frozen["error_code"] == "chapter_request_unknown"
     budget.remember(AIMessage(content="不能采用"))
 
     async def report(identity=call_id, owner="old", **usage):
@@ -168,9 +177,12 @@ async def partial_receipts(access, template):
         attempt.source_usage = usage
         async with old.sessions().begin() as db:
             assert await TaskService(db).record_chapter_request(attempt, owner, False) is False
+        if read:
+            assert read(path) == frozen
         async with access.session() as db:
             row = await db.get(Task, key)
-            assert row.worker_instance_id == "new" and not row.result
+            if not read:
+                assert row.worker_instance_id == "new" and not row.result
             assert not row.storyboard_interaction.get("unvalidated_responses")
             if owner != "old" or identity != call_id or usage.get("input") == 1:
                 assert any(item["call_id"] == identity for item in row.execution_progress["usage_review"])
