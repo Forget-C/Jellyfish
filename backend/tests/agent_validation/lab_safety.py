@@ -225,8 +225,8 @@ async def test_takeover_after_nested_result(lab, local_agent, monkeypatch, inspe
         assert last['content'] == inner
     else:
         assert json.loads(last['content']) == json.loads(inner)
-        progress = await state(client, url, body)
-        assert progress['layers']['operation']['settled']['tools'] == 1
+    progress = await state(client, url, body)
+    assert progress['layers']['operation']['settled']['tools'] == 1
 
 
 @pytest.mark.asyncio

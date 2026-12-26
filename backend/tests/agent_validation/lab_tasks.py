@@ -33,7 +33,7 @@ async def test_task_survives_lost_tool_receipt(lab, local_agent):
         return [msg for msg in messages if msg['role'] == 'task']
 
     async def send(key):
-        response = await client.post(url + '/turns', json={'request_id': key, 'text': '后台精简'})
+        response = await client.post(url + '/turns', json={'request_id': key, 'text': '后台精简\n' + TEXT})
         assert response.status_code == 202, response.text
 
     def revoke(_request):

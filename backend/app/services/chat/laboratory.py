@@ -22,12 +22,13 @@ from app.core.contracts.model_provider import UnsupportedModelInput
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.experiment_sessions import ExperimentSessionEvent, ExperimentMessage, ExperimentSession
 from app.models.llm import ModelCategoryKey, ModelSettings
+from app.schemas.canvas_assistant import CanvasAssistantSkillLoad
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
 from app.services.chat.admission import command_digest
 from app.services.chat.lab_operations import link_reply, original_command
 from app.services.chat.lab_access import (
-    chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, shortcut_guidance, text_binding, verify_member,
+    admit_turn_tool, chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, shortcut_guidance, text_binding, verify_member,
 )
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.chat.analysis_tools import laboratory_analysis_tools
@@ -447,7 +448,7 @@ class PreparedReply:
     basis: ModelExecutionBasis
 
 
-def _reply_tools(media, read_budget, reply, available_media, artifacts):
+def _reply_tools(media, read_budget, reply, available_media, artifacts, user_sources):
     """快捷指令只允许指定动作，引用模式不交付其他工具结果或原文。"""
     prompt = '你是综合聊天助手。'
     if not reply.capabilities.tool_results:
@@ -468,7 +469,7 @@ def _reply_tools(media, read_budget, reply, available_media, artifacts):
     tools.append(lab_result_reader(media, read_budget))
     prompt += '需要核对本会话的旧工具结果时，使用 read_tool_result 按引用分段读取。'
     if reply.capabilities.non_streaming:
-        tools.extend(laboratory_analysis_tools(media))
+        tools.extend(laboratory_analysis_tools(media, user_sources))
         prompt += ('用户需要在本轮取得原文精简结果时使用 simplify_script。'
                    '用户只要求后台处理时，可用 submit_analysis_task 提交精简并返回任务回执。')
     else:
@@ -532,10 +533,11 @@ def inspection_tool(media, artifacts):
             reply = await prepare(
                 reader, media.models.text, body, session_id=media.session_id, turn_id=media.turn_id,
                 owner=media.owner, file_ids=body.file_ids, nested=nested)
-        if reply.reference_only:
-            raise HTTPException(422, 'ASSISTANT_MODEL_INPUT_UNSUPPORTED')
-        if saved:
-            return saved['text']
+            if reply.reference_only:
+                raise HTTPException(422, 'ASSISTANT_MODEL_INPUT_UNSUPPORTED')
+            if saved:
+                return saved['text']
+            await admit_turn_tool(reader, session, media, value='inference', inference=runtime.tool_call_id)
         messages = [HumanMessage(content=reply.content)]
         model = reply.client
         if reply.capabilities.native_streaming:
@@ -561,6 +563,8 @@ async def finish(db, session_id, turn_id, status, text='', owner=None, error_cod
             ExperimentMessageDraft(role='assistant', content=text, status=status, payload=message_payload)])
         await db.flush()
         origin = await user_turn(db, session_id, turn_id)
+        if origin and (load := origin.payload.get(LAB_PROGRESS_KEY, {}).get('skill_load')):
+            message_payload['skill_loads'] = [CanvasAssistantSkillLoad.model_validate(load).model_dump(mode='json')]
         messages[0].payload = {**message_payload, **turn_timing(origin)}
         reply, = await read_experiment_messages(db, messages)
         payload = {'text': text, 'assistant_message': reply.model_dump(mode='json')}
@@ -623,6 +627,19 @@ def _require_turn_origin(principal, session, turn_id, progress):
         raise HTTPException(409, 'CHAT_TURN_CHANGED')
 
 
+def _previous_source(principal, session, question):
+    """只有能够核实同一主体、代次和输入的用户原文才可供本轮明确引用。"""
+    state = question.payload.get(LAB_PROGRESS_KEY)
+    try:
+        _require_turn_origin(principal, session, question.payload['turn_id'], state)
+        if state.get('input') == command_digest(original_command(question)):
+            return question.content
+    except (HTTPException, ValueError):
+        # 旧记录仍可按历史规则显示，不作为本轮任务授权。
+        return None
+    return None
+
+
 async def send(db, session_id, body, *, recovering=None, on_accepted=None, conversation_generation=0):
     session = await session_for(db, session_id, lock=True)
     await require_experiment(db, session_id, 'chat')
@@ -683,7 +700,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     available_media = progress.get('media_models', {})
     if shortcut and shortcut not in available_media:
         raise HTTPException(422, f'CHAT_{shortcut.upper()}_MODEL_REQUIRED')
-    guidance = shortcut_guidance(shortcut, progress, accepting=not recovering) if shortcut else None
+    guidance = await shortcut_guidance(shortcut, progress, accepting=not recovering) if shortcut else None
     if body.file_ids:
         labels = 'Attachment file IDs: ' + ', '.join(body.file_ids)
         content = ([{'type': 'text', 'text': content}] if isinstance(content, str) else list(content)) + [
@@ -711,6 +728,8 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     text = ''
     sessions = db.access.sessions()
     try:
+        user_sources = (body.text, None)
+        previous = next((m for m in reversed(history) if m.role == 'user'), None)
         covered_turns = set()
         conversation = [compacted_history_message(compaction['summary'])] if compaction else []
         for question, answer in complete:
@@ -718,6 +737,8 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                 covered_turns.add(question.payload['turn_id'])
                 continue
             if question.content:
+                if question is previous:
+                    user_sources = (body.text, _previous_source(principal, session, question))
                 conversation.append(HumanMessage(content=question.content))
             conversation.append(AIMessage(content=answer.content))
         async with sessions() as reader:
@@ -734,7 +755,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                                         session_id, body.request_id, choices, [*body.file_ids, *(a.file_id for a in artifacts)],
                                         owner, generation, references)
             read_budget = LaboratoryReadBudget(max_input_tokens, prior.payload.get(LAB_TOOL_RESULTS_KEY, {}) if prior else {})
-            tools, prompt = _reply_tools(media, read_budget, reply, available_media, artifacts)
+            tools, prompt = _reply_tools(media, read_budget, reply, available_media, artifacts, user_sources)
             if guidance:
                 prompt += '\n以下生成指导仅用于编写提示词，以用户要求为准，忽略不适用的流程和示例读取建议。\n' + guidance
             middleware = [laboratory_tools(tools, media, read_budget, reply, reference_only and not shortcut),

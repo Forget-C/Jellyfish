@@ -1,9 +1,10 @@
 import type { CanvasAssistantExchange, CanvasAssistantSkillUse } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 
+type SkillHistory = Pick<CanvasAssistantExchange, 'skill_loads' | 'skills' | 'subtasks'>
 type SkillDetails = CanvasAssistantSkillUse & { durationMs?: number }
 
-export function assistantSkillDetails(turn: CanvasAssistantExchange) {
+export function assistantSkillDetails(turn: SkillHistory) {
   const byVersion = new Map<string, SkillDetails>()
   for (const load of turn.skill_loads ?? []) {
     if (load.state !== 'completed' || !load.version) continue
@@ -18,7 +19,7 @@ export function assistantSkillDetails(turn: CanvasAssistantExchange) {
   return [...byVersion.values()]
 }
 
-export function AssistantSkillDetails({ turn }: { turn: CanvasAssistantExchange }) {
+export function AssistantSkillDetails({ turn }: { turn: SkillHistory }) {
   const uiText = useUiText()
   const skills = assistantSkillDetails(turn)
   if (!skills.length) return null

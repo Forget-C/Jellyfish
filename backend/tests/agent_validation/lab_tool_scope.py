@@ -7,6 +7,7 @@ from threading import Event
 import pytest
 
 from app.models.llm import Model, ModelSettings, Provider
+from tests.agent_validation.lab_safety import state
 from tests.chat_events import wait_for_chat_event
 from tests.test_agent_tool_access import local_agent
 from tests.test_lab_chat_compaction_api import canvas_client, canvas_file_store, lab
@@ -43,6 +44,16 @@ async def test_media_command_limits_tools(lab, local_agent, command):
     history = (await client.get(url + '/snapshot')).json()['data']['history']
     task, = [m for m in history['messages'] if m['role'] == 'task']
     assert task['media_receipt']['model_id'] == 'canvas-' + kind
+    progress = await state(client, url, body)
+    assert progress['layers']['operation']['settled']['tools'] == 1
+    loads = history['messages'][-1]['payload'].get('skill_loads', [])
+    if command in ('image', 'video'):
+        load, = loads
+        assert set(load) == {'id', 'name', 'version', 'state', 'started_at', 'duration_ms'}
+        assert load['id'] == kind + '-generation'
+        assert load['version'] and load['state'] == 'completed' and load['duration_ms'] >= 0
+    else:
+        assert not loads
     assert len(receipts) == 2
     assert task['task_id'] in str(receipts[-1]['request']['messages'][-1])
     for receipt in receipts:
@@ -103,6 +114,8 @@ async def test_shortcut_rejects_unrelated_analysis(lab, local_agent):
     assert (await client.post(url + '/turns', json=body)).status_code == 202
     event = await wait_for_chat_event(client, url, 'media', 'turn.failed')
     assert event['payload']['error_code'] == 'CHAT_TOOL_MODEL_REQUIRED'
+    progress = await state(client, url, body)
+    assert not progress['layers']['operation']['settled'].get('tools')
     history = (await client.get(url + '/snapshot')).json()['data']['history']
     assert not [m for m in history['messages'] if m['role'] == 'task']
     assert len(receipts) == 1

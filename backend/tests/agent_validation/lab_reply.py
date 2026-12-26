@@ -108,7 +108,7 @@ def test_task_events_visible_before_non_streaming_reply():
         session, url = _chat(client)
         profile(database)
         try:
-            body = {'request_id': '0', 'text': '后台精简'}
+            body = {'request_id': '0', 'text': '后台精简\n雨停了。'}
             assert client.post(url + '/turns', json=body).status_code == 202
             assert waiting.wait(8)
             events = _events(client, url)

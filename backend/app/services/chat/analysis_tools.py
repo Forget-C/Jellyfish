@@ -49,7 +49,7 @@ def _simplify(llm, inputs):
         return SCRIPT_SIMPLIFICATION.invoke(llm, {'script_text': prompt})
 
 
-def laboratory_analysis_tools(turn):
+def laboratory_analysis_tools(turn, user_sources):
     """Only this scenario authorizes simplification of the text provided to the tool."""
 
     @tool
@@ -100,9 +100,23 @@ def laboratory_analysis_tools(turn):
         return _complete_draft(result)
 
     @tool
-    async def submit_analysis_task(runtime: ToolRuntime, operation: Literal['script_simplify'], script_text: str) -> dict:
-        """Submit script_simplify for background execution. Return its task ID without waiting."""
+    async def submit_analysis_task(runtime: ToolRuntime, operation: Literal['script_simplify'], script_text: str,
+                                   previous_reference: str | None = None) -> dict:
+        """Submit the supplied text for background simplification and return its task ID without waiting.
+
+        Only if the user explicitly refers to the previous user message, copy that reference verbatim
+        from this request into previous_reference and supply the complete previous text. Ask if unclear.
+        """
         inputs = _input(script_text)
+        # 只核对本轮可用的用户原文。摘要、模型回答和工具输出不能自行授权新任务。
+        source = script_text.replace('\r\n', '\n')
+        current, previous = user_sources
+        if previous_reference is not None:
+            if (not previous_reference.strip() or previous_reference not in current
+                    or not previous or source != previous.replace('\r\n', '\n')):
+                raise HTTPException(422, '请核对上一轮原文或重新提供需要后台精简的原文')
+        elif source not in current.replace('\r\n', '\n'):
+            raise HTTPException(422, '请提供需要后台精简的原文')
         call_id = runtime.tool_call_id
         key = sha256(json.dumps([turn.turn_id, call_id]).encode()).hexdigest()
         async with turn.sessions.begin() as db:
