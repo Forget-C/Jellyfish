@@ -363,3 +363,59 @@ async def test_new_turn_uses_original_archived_frame(lab, local_agent, video_end
     for progress in (previous, current):
         settled = progress['layers']['operation']['settled']
         assert (settled['requests'], settled['tools']) == (2, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_last_submission_does_not_claim_archive_or_downstream(lab, local_agent, monkeypatch, tmp_path):
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.services.chat.artifact_revisions import user_turn
+
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    await _prepare(client, endpoint, 'image')
+    started, release = Event(), Event()
+
+    def submit(_request):
+        started.set()
+        assert release.wait(8)
+        return tool('generate_image', prompt='rain', submit_only=True)
+
+    image = BytesIO()
+    Image.new('RGB', (8, 8), 'blue').save(image, format='PNG')
+    _, allow_archive = delayed_archive(monkeypatch, tmp_path / 'files')
+    allow_archive.set()
+    cases.extend([(submit, 'tool_calls'), (base64.b64encode(image.getvalue()).decode(), 'image')])
+    body = {'request_id': 'last', 'text': '/imagegen 雨景，只提交'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    try:
+        assert await asyncio.to_thread(started.wait, 6)
+        async with client.canvas_sessions.begin() as db:
+            row = await user_turn(db, url.rsplit('/', 1)[1], 'last')
+            row.payload['_execution_progress']['layers']['operation']['limits']['requests'] = 1
+            flag_modified(row, 'payload')
+    finally:
+        release.set()
+    end = await wait_for_chat_event(client, url, 'last', 'turn.completed', 'turn.failed')
+    assert end['type'] == 'turn.completed' and len(receipts) == 1
+
+    async def card():
+        history = (await client.get(url + '/snapshot')).json()['data']['history']
+        task, = [m for m in history['messages'] if m['role'] == 'task']
+        return task
+
+    accepted = await card()
+    assert accepted['task_id'] in end['payload']['text']
+    assert accepted['status'] == 'queued' and not accepted['media_receipt']['artifacts']
+    async with httpx.AsyncClient(trust_env=False) as http:
+        worker = TaskWorker(client.canvas_sessions, client=http)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=True)
+    archived = await card()
+    assert archived['task_id'] == accepted['task_id'] and archived['status'] == 'succeeded'
+    artifact, = archived['media_receipt']['artifacts']
+    assert (await client.get('/api/v1/studio/files/' + artifact['file_id'] + '/download')).content == image.getvalue()
+    assert len(receipts) == 2
