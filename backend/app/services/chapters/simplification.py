@@ -6,12 +6,13 @@ import json
 import re
 
 from app.agent_execution import ExecutionContext, ExecutionDecision, ExecutionFeedback, ExecutionPolicy, admit, verify
+from app.core.contracts.model_provider import ProviderChatEvent, ProviderChatResult
 from app.core.identity import Principal
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.task import Task
 from app.schemas.skills.script_processing import ScriptSimplificationResult
 from app.services.directing.task_budget import OUTPUT_LIMIT
-from app.services.llm.execution_ledger import OUTPUT_KEYS, reserve_model
+from app.services.llm.execution_ledger import OUTPUT_KEYS, has_pending_dispatch, receipt_digest, reserve_model
 
 
 # 原流程最多一次结构化提取及一次备用格式调用。仅限精简，无工具和业务修正。
@@ -109,7 +110,44 @@ def _check_fields(result):
         raise DispatchDenied("missing_simplification_summary", "缺少精简说明，请核对模型输出后重新提交")
 
 
-def deliver_simplification(result, worker_id):
+def _received_text(task, accepted):
+    from app.services.llm.task_dispatch import DispatchDenied
+    state = task.execution_progress
+    if has_pending_dispatch(state):
+        raise DispatchDenied("dispatch_unknown", "原调用是否送达无法核实，已暂停重复发送")
+    receipt = state["received"]
+    identity = receipt["call_id"]
+    request = state["requests"][identity]
+    call = state["calls"][identity]
+    text = receipt["text"]
+    if request["basis"] != accepted.context.basis:
+        raise DispatchDenied("task_basis_changed", "原任务依据已变化，无法恢复精简稿")
+    if (request["operation"] != accepted.context.operation_id or request["finish_reason"] != "stop"
+            or call["status"] != "success" or call["ref"]["call_id"] != identity
+            or set(call["ref"]["scope"]) != accepted.context.scope):
+        raise ValueError("invalid_call")
+    if not isinstance(text, str) or receipt_digest(task, identity, text) != receipt["digest"]:
+        raise ValueError("invalid_receipt")
+    return text
+
+
+def recover_simplification(task, principal):
+    """恢复原响应，无须另行申请模型。"""
+    from app.services.llm.task_dispatch import DispatchDenied
+    try:
+        accepted = simplification_admission(task, principal)
+        text = _received_text(task, accepted)
+    except (ProviderDataError, KeyError, ValueError, TypeError, AttributeError) as exc:
+        raise DispatchDenied("execution_progress_invalid", "原执行进展或答复引用不可用，已停止恢复") from exc
+    response = ProviderChatResult([ProviderChatEvent("completed", text=text, finish_reason="stop")], None)
+    validation, failure = validate_simplification(response)
+    if failure:
+        raise failure
+    result = ScriptSimplificationResult.model_validate_json(response.choices[0].text).model_dump()
+    return result, validation
+
+
+def deliver_simplification(result, worker_id, *, validation=None):
     """交付只核验已有稿和领取权，额度耗尽也不另发结束请求。"""
     async def deliver(db, task):
         accepted = simplification_admission(task, db.access.principal)
@@ -119,6 +157,12 @@ def deliver_simplification(result, worker_id):
         decision = verify(accepted, ExecutionFeedback(verified=accepted.scope, deliverable=accepted.scope))
         if not decision.outcome or not decision.outcome.goal_met:
             raise ProviderDataError(decision.reason)
-        task.execution_progress = {**task.execution_progress, "outcome": decision.reason}
+        state = {**task.execution_progress, "outcome": decision.reason}
+        receipt = state.pop("received", None)
+        if state.get("calls") and not receipt:
+            raise ProviderDataError("invalid_receipt")
+        if validation:
+            state["requests"][receipt["call_id"]]["validation"] = validation
+        task.execution_progress = state
 
     return deliver

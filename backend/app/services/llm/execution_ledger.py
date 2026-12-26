@@ -1,5 +1,6 @@
 """任务 JSON 中的模型调用与累计层。只记录请求摘要，不保存提示或凭据。"""
 
+from copy import deepcopy
 from hashlib import sha256
 import json
 from uuid import uuid4
@@ -112,6 +113,13 @@ def _finish_reason(response):
     return choice.finish_reason or "incomplete"
 
 
+def receipt_digest(task, identity, text):
+    """绑定合法接收时的主体、目标和原始调用，防止跨任务串用。"""
+    data = [task.tenant_id, task.initiator_user_id, task.id, task.project_id, task.target_type,
+            task.target_id, identity, text, task.execution_progress["layers"], task.execution_progress["calls"]]
+    return sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
 async def settle_model(access, task_id, ref, response, *, assess=None):
     """在 Worker 循环重读原调用，只有该调用可结算本次响应。"""
     async with access.session() as db, db.begin():
@@ -132,10 +140,25 @@ async def settle_model(access, task_id, ref, response, *, assess=None):
             raise ProviderDataError(result.reason)
         state["requests"][ref.call_id]["finish_reason"] = reason
         validation = failure = None
-        if active and assess and reason == "stop":
-            validation, failure = assess(response)
-            state["requests"][ref.call_id]["validation"] = validation
         save_ledger(task, result.ledger)
+        if active and assess and reason == "stop":
+            text = response.choices[0].text
+            task.execution_progress["received"] = dict(
+                call_id=ref.call_id, text=text, digest=receipt_digest(task, ref.call_id, text),
+            )
     if not active:
         raise ProviderDataError("claim_expired")
+    if assess and reason == "stop":
+        validation, failure = assess(response)
+        async with access.session() as db, db.begin():
+            task = await db.get(Task, task_id, with_for_update=True)
+            if task.worker_instance_id != ref.owner or task.status != "running" or task.cancel_requested_at:
+                raise ProviderDataError("claim_expired")
+            state = deepcopy(task.execution_progress)
+            if state["received"]["call_id"] != ref.call_id:
+                raise ProviderDataError("unmatched")
+            state["requests"][ref.call_id]["validation"] = validation
+            if failure:
+                state.pop("received")
+            task.execution_progress = state
     return reason, validation, failure

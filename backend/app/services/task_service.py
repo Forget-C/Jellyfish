@@ -12,7 +12,7 @@ from time import time_ns
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import LargeBinary, cast, delete, or_, select, update
+from sqlalchemy import LargeBinary, case, cast, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -388,8 +388,11 @@ class TaskService:
                 Task.worker_instance_id == (worker_id if reserved else None),
                 Task.cancel_requested_at.is_(None),
                 or_(Task.deadline_at.is_(None), Task.deadline_at > now),
-            ).values(status=TaskStatus.running, stage="submitting", worker_instance_id=worker_id,
-                     started_at=now, deadline_at=now + timedelta(seconds=timeout_seconds), progress=0)
+            ).values(status=TaskStatus.running, worker_instance_id=worker_id,
+                     stage=case((Task.stage == "recovering_simplification", Task.stage), else_="submitting"),
+                     started_at=now, deadline_at=case(
+                         (Task.stage == "recovering_simplification", Task.deadline_at),
+                         else_=now + timedelta(seconds=timeout_seconds)), progress=0)
         )
         if result.rowcount:
             row = await self.db.get(Task, task_id, populate_existing=True)
@@ -1189,6 +1192,18 @@ class TaskService:
             or_(Task.execution_mode == TaskExecutionMode.direct, Task.provider_task_id.is_(None)),
         )))
         for row in rows:
+            if row.kind == "script_simplify" and not row.cancel_requested_at:
+                previous = row.worker_instance_id
+                current = await self._lock(row.id)
+                if not current or current.status != TaskStatus.running or current.worker_instance_id != previous:
+                    continue
+                if current.cancel_requested_at:
+                    await self.finish(current.id, cancelled=True)
+                    continue
+                current.status, current.stage = TaskStatus.queued, "recovering_simplification"
+                current.worker_instance_id = None
+                self._publish_status(current)
+                continue
             if await self.requeue_storyboard(row.id, worker_id=row.worker_instance_id, stopped=False):
                 continue
             if row.stage in (SUBMISSION_IN_FLIGHT, SUBMISSION_UNKNOWN) and await self.mark_provider_submission_unknown(row.id):

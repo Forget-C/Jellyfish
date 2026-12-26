@@ -92,7 +92,7 @@ from app.services.llm.task_execution import freeze_model_execution, ChapterModel
 from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
 from app.services.chapters.source_execution import chapter_entry, source_admission
 from app.services.chapters.simplification import (
-    deliver_simplification, simplification_admission, simplification_reservation, validate_simplification,
+    deliver_simplification, recover_simplification, simplification_admission, simplification_reservation, validate_simplification,
 )
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.appearance_receipts import archive_basis
@@ -376,11 +376,13 @@ class TaskWorker:
                 task = await self._load(task_id)
                 if task is None:
                     return
-                if chapter_entry(task) or (task.execution_progress or {}).get("source_basis"):
+                if chapter_entry(task) or (isinstance(task.execution_progress, dict) and task.execution_progress.get("source_basis")):
                     async with self.sessions() as db:
                         source_admission(task, db.access.principal)
                 if task.kind not in MEDIA_KINDS:
-                    if task.kind == CANVAS_MEDIA_PROCESSING:
+                    if task.kind == "script_simplify" and task.stage == "recovering_simplification":
+                        await self._recover_simplification(task)
+                    elif task.kind == CANVAS_MEDIA_PROCESSING:
                         from app.services.generation_canvas.media_processing import execute_processing
                         await execute_processing(self, task)
                     elif budget := ChapterBudget.for_task(task, self.limits.execution_seconds):
@@ -535,6 +537,15 @@ class TaskWorker:
             if token is not None:
                 active_budget.reset(token)
             active_editor_usage.reset(usage_token)
+
+    async def _recover_simplification(self, task: Task) -> None:
+        access = await verify_execution(self, task)
+        result, validation = recover_simplification(task, access.principal)
+        basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
+        active_editor_usage.set(EditorUsage(task.id, basis.provider_key, basis.model_name))
+        deliver = deliver_simplification(result, self.worker_id, validation=validation)
+        async with access.session() as db, db.begin():
+            await TaskService(db).finish(task.id, result=result, deliver=deliver)
 
     async def _recover_appearance(self, task: Task) -> None:
         """只向原提供方查询已完成的一张图。查询和取回失败均不得回落到创建。"""

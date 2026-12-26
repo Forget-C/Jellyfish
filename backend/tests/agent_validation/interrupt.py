@@ -129,7 +129,18 @@ if __name__ == '__main__':
         # Independent deployment identity for the overlapping Worker processes.
         os.environ.pop('JELLYFISH_DEV_RUNTIME_DIR')
         sys.setprofile(exit_after_job)
-    if sys.argv[1] == 'adopted':
+    if sys.argv[1] in ('simplification-received', 'simplification-unsaved'):
+        from app.services.chapters.simplification import validate_simplification
+
+        from app.services.llm.execution_ledger import settle_model
+        boundary = validate_simplification if sys.argv[1] == 'simplification-received' else settle_model
+
+        def stop_before_validation(frame, event, _value):
+            if event == 'call' and frame.f_code is boundary.__code__:
+                os._exit(81)
+
+        sys.setprofile(stop_before_validation)
+    elif sys.argv[1] == 'adopted':
         sys.setprofile(exit_after_job)
     elif sys.argv[1].startswith('staged'):
         # 仅改变开发样本的提示资料。冻结授权、查证、计量和业务复核均使用原实现。
