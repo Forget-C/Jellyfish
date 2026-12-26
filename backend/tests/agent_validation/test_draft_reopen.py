@@ -34,6 +34,10 @@ def test_draft_rechecks_project_clues():
                     source_version=sha256(body['raw_text'].encode()).hexdigest())
         for change in (dict(chapter_id='chapter'), dict(source_explanations=[note]), dict(raw_text='林先生正在点头。')):
             assert client.post(url, json=follow | change).status_code == 409
+        reopen = dict(body, request_id=str(uuid4()), suggestion='再查全文',
+                      followup=dict(intent='revise', task_id=task['task_id']))
+        refused = client.post(url, json=reopen)
+        assert refused.status_code == 409 and '身份阶段已结束' in refused.text, refused.text
         original = client.post(url, json=follow).raise_for_status().json()['data']
         assert original['task_id'] != follow['previous_task_id'] and original['status'] == 'queued'
         add_person('林宁')

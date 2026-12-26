@@ -84,6 +84,8 @@ def remaining_gaps(record, report):
         seen.add(pair)
         left[pair] -= amount
         view = report[scope]
+        if scope == 'operation' and view['limits'][key] + amount > OPERATION_LIMITS[key]:
+            raise ValueError('超过操作硬上限')
         view['limits'][key] += amount
         view.update(effective_capacity(view['limits'], view['settled'], view['reserved'],
                                        dict.fromkeys(view['limits'], 1)))

@@ -80,7 +80,7 @@ def transfer_exploration(previous, task, progress):
     exploration["basis"] = task.execution_progress["source_basis"]
 
 
-def source_admission(task, principal):
+def source_admission(task, principal, *, budget=None):
     """领取及实际发送时按同一策略重审。缺策略不能退回旧循环。"""
     snapshot = task.input_snapshot
     state = task.execution_progress or {}
@@ -99,6 +99,9 @@ def source_admission(task, principal):
         principal, "task", task.id, snapshot["operation_root"], task.kind, scope, state["source_basis"],
         scope, supports_tools=features.tool_results, claim_id=task.worker_instance_id,
     )
+    # 发送时沿用 Worker 已核算的批准增量，原始受理快照保持不变。
+    if budget is not None:
+        limits = budget.task_limits
     policy = ExecutionPolicy(limits["requests"], limits["tools"], limits["corrections"], requires_tools=True)
     accepted = admit(context, policy)
     if accepted.action != "request":
@@ -201,7 +204,7 @@ def _apply_work(row, admission, ledger, facts, work, *, model=None):
 
 def reserve_source(root, row, principal, budget, body, output):
     """宿主持有根任务和载体锁。临时估算只为组装输出参数，正式发送按实际 JSON 核准。"""
-    admission = source_admission(row, principal)
+    admission = source_admission(row, principal, budget=budget)
     context = admission.context
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
     operation = dict(root.execution_state["operation_usage"])
@@ -281,7 +284,7 @@ def settle_source(root, row, budget):
 
 def source_tool_decision(root, row, principal, budget):
     """持有操作及任务锁时试算单个工具。实际累计仍由 account_operation 一次写入。"""
-    admission = source_admission(row, principal)
+    admission = source_admission(row, principal, budget=budget)
     scope = admission.context.scope
     facts = Eligibility(principal=principal, operation_id=root.id, scope=scope, access=True, approved=True,
                         current_claim=row.worker_instance_id)

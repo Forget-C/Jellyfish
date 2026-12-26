@@ -407,6 +407,8 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
         if inputs.facts_only and inputs.prior.get('project_checks'):
             from app.services.chapters.history import verify_reading
             await verify_reading(db, chapter.project_id, clue_project, inputs.prior)
+    if inputs.classification_only and body.followup and body.followup.intent == 'revise':
+        await _continue_classification(db, body, inputs, 'chapter_analysis', chapter.id)
     first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')
     retry = body.followup and body.followup.intent == 'retry'
     if first_done or retry:
@@ -492,6 +494,41 @@ class DraftAnalysisRequest(TaskRetryRequest):
     source_identities: list[SourceIdentity] = []
 
 
+async def _continue_classification(db, body, inputs, target_type, target, snapshot=None):
+    """仅从原操作的有效分类扣除覆盖。旧任务归属和当前版本先于复用校验。"""
+    from app.services.chapters.analysis_scope import automatic_classification, gaps
+    from app.services.chapters.revision import relocate
+
+    previous = await db.get(Task, body.followup.task_id)
+    if (not previous or previous.target_removed or (previous.target_type, previous.target_id) != (target_type, target)):
+        raise HTTPException(409, '请核对原分类任务')
+    require_task_initiator(db, previous)
+    if snapshot and any(previous.input_snapshot.get(key) != snapshot.get(key)
+                        for key in ('last_restoration', 'draft_basis_version')):
+        raise HTTPException(409, '草稿对应的正式章节已变化，请重新确认')
+    old = previous.input_snapshot['agent_input']
+    if not old.get('classification_only') or previous.status != TaskStatus.succeeded:
+        return
+    changed = [note for source, other in ((old['explanations'], inputs.explanations),
+                                          (inputs.explanations, old['explanations']))
+               for note in source if note not in other]
+    if (old.get('suggestion', '') != inputs.suggestion or old['decisions'] != inputs.decisions
+            or changed and (old['raw_text'] != inputs.raw_text or any(n.get('start') is None for n in changed))):
+        return
+    if target_type == 'chapter_draft_analysis':
+        prior = relocate({'classifications': previous.result['classifications']}, old['raw_text'], inputs.raw_text)
+        manual = [r for r in inputs.classifications if not automatic_classification(r)]
+        kept = [r for r in prior['classifications'] if automatic_classification(r) and not r.get('needs_review')
+                and not any(m['start'] < r['end'] and r['start'] < m['end'] for m in manual)]
+        inputs.classifications = sorted(manual + kept, key=lambda r: r['start'])
+    # 保留正式章完整受理依据用于交付核验，仅在计算待查范围时排除受解释影响的自动项。
+    valid = [row for row in inputs.classifications if not automatic_classification(row)
+             or not any(n['start'] < row['end'] and row['start'] < n['end'] for n in changed)]
+    inputs.authorized = list(gaps(inputs.raw_text, valid, inputs.authorized))
+    if not inputs.authorized:
+        raise HTTPException(409, '当前分类已覆盖原文，无需继续')
+
+
 async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=None):
     """仅冻结任务输入，不建立服务端编辑草稿。"""
     from app.services.chapters.analysis import basis
@@ -537,13 +574,17 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
     request = _analysis_request(body) if (
         body.followup or body.previous_task_id or body.scope != 'first') else None
     previous = None
-    if body.previous_task_id:
+    revision = inputs.classification_only and body.followup and body.followup.intent == 'revise'
+    if body.previous_task_id or revision:
         # 查回原受理不重新使用上游成果。只有新提交才按当前版本和项目资料重新核对。
         if replay := await find_one_shot_request(
             db, operation=SOURCE_ANALYSIS, request_id=body.request_id, request_payload=request,
             target_type='chapter_draft_analysis', target_id=target,
         ):
             return replay
+    if revision:
+        await _continue_classification(db, body, inputs, 'chapter_draft_analysis', target, snapshot)
+    if body.previous_task_id:
         previous = await db.get(Task, body.previous_task_id)
         if (not previous or previous.target_removed or not inputs.authorized
                 or (previous.target_type, previous.target_id) != ('chapter_draft_analysis', target)

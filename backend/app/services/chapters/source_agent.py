@@ -17,6 +17,7 @@ from app.services.chapters.source_evidence import Evidence, Exploration, compact
 from app.services.chapters.source_lookup import LOOKUP, SourceLookup, SourceQuery
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.task_budget import BudgetExceeded, SourceQuestion
+from app.services.execution_limits import OPERATION_LIMITS
 from app.services.directing.errors import DirectingOutputError
 from app.services.product_skills import BundledSkill
 from app.services.structured_script.declared import ReuseRule, TableReview, TableRule, has_repeated_table, table_feedback
@@ -650,6 +651,10 @@ def extension_plan(report, need):
     if any(need[k] > report['max_' + k] * need['requests'] for k in ('input', 'output')):
         return []
     if any(any(report[s]['reserved'].values()) for s in ('task', 'operation')):
+        return []
+    operation = report['operation']
+    if any(operation['limits'][k] + ceil(n - operation['remaining'][k]) > OPERATION_LIMITS[k]
+           for k, n in need.items() if n > operation['remaining'][k]):
         return []
     return [dict(scope=s, resource=k, amount=ceil(n - report[s]['remaining'][k]))
             for s in ('task', 'operation') for k, n in need.items()
