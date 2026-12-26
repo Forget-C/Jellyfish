@@ -609,6 +609,25 @@ class BudgetedModel:
                 finally:
                     self.budget.tool_value = None
 
+    def read_method(self, method, read):
+        """只复用同一回包已落库的方法读取。新的主动重读仍逐次扣费。"""
+        with self.tool_lock:
+            args = dict(method=method)
+            saved = next((row for row in self.budget.replay_searches if row['args'] == args), None)
+            if saved:
+                self.verify_execution()
+                self.budget.replay_searches.remove(saved)
+                if read(method) != saved['result']:
+                    raise DirectingOutputError('章节方法已变化，请重新核对')
+                return saved['result']
+            entry = dict(args=args, origin='agent')
+            self.budget.current_response.setdefault('searches', []).append(entry)
+            self.tool(value='evidence')
+            entry['result'] = read(method)
+            if self.budget.persist:
+                asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
+            return entry['result']
+
     def identity_clues(self, queries, lookup):
         """接管时按当前授权重核资料，仅复用同一回包中已结算的同参查证。"""
         with self.tool_lock:
