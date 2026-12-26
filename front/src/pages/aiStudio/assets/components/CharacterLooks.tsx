@@ -623,9 +623,15 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
                     : <ResourceComparison location={t('选角差异')} beforeLabel={t('定妆时')} afterLabel={t('当前默认演员')}
                       before={{ ...image.actual_actor, preview: <span>{t('原图与实际演员记录不变')}</span> }}
                       after={{ id: difference.actor_id, name: difference.actor_name, preview:
-                        <Button disabled={saving || selectionDisabled} onClick={() => retain(difference)}>
-                          {t('保留此图用于当前选角')}
-                        </Button> }} />}
+                        <Space wrap>
+                          <Button disabled={saving || selectionDisabled} onClick={() => retain(difference)}>
+                            {t('保留此图用于当前选角')}
+                          </Button>
+                          <Button disabled={saving || selectionDisabled || generationDisabled} onClick={() => setPreparation({
+                            name: Array.from(`${selected.name} · ${difference.actor_name}`).slice(0, 255).join(''),
+                            request_id: crypto.randomUUID(),
+                          })}>{t('按新人重制')}</Button>
+                        </Space> }} />}
                 </div>}
               </div>
             })}
