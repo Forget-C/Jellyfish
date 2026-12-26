@@ -163,3 +163,47 @@ def test_same_tool_and_request_ids_keep_the_current_sessions_draft():
             assert not any(message['role'] == 'task' for message in history['messages'])
         assert client.get(CHAPTER).raise_for_status().json()['data'] == chapter
         assert len(receipts) == 6
+
+
+def test_tool_delivery_requires_the_matching_main_response():
+    """取证、模型回执和最终业务文本分别核对，保留首个送达版本。"""
+    from tests.agent_validation.lab_compaction import profile
+    from tests.agent_validation.lab_reply import _chat, _finished
+    from tests.agent_validation.lab_tool_calls import read
+
+    source = '夜色渐浓，人群缓缓散去。'
+    call = [{'id': 'short', 'type': 'function', 'function': {
+        'name': 'simplify_script', 'arguments': json.dumps({'script_text': source}),
+    }}]
+    draft = {'simplified_script_text': '夜深人散。', 'simplification_summary': '保留时间变化。'}
+    observations = []
+
+    def inspect(_request):
+        observations.append(payload(database, session, 0)['_chat_tool_results'])
+        return read('check', turn_id='0', tool_call_id='short')
+
+    cases = [(call, 'tool_calls'), (json.dumps(draft), 'stop'), (inspect, 'tool_calls'), ('暂不采用。', 'stop')]
+    with workload(iter(cases), provider_handler=provider) as (client, database, receipts, _):
+        profile(database)
+        session, url = _chat(client)
+        ask(client, url, 0, source)
+        events = _finished(client, url)
+        assert client.post(url + '/turns', json={'request_id': '0', 'text': source}).status_code == 202
+        assert _finished(client, url) == events
+        history = client.get(url + '/snapshot').json()['data']['history']
+        assert history['messages'][-1]['content'] == '暂不采用。'
+        assert '保留时间变化' not in str([history, events])
+        _, _, first, second = [r['request'] for r in receipts]
+        original = first['messages'][-1]['content']
+        assert json.loads(original) == draft
+        assert json.loads(second['messages'][-1]['content'])['content'] == original
+        assert observations[0]['short']['content'] == original
+        assert 'delivered_by' not in observations[0]['short']
+        row = payload(database, session, 0)
+        state = row['_execution_progress']
+        assert state['layers']['operation']['settled']['tools'] == 2
+        for tool_id, request in [('short', first), ('check', second)]:
+            saved = row['_chat_tool_results'][tool_id]
+            assert saved['content'] == request['messages'][-1]['content']
+            raw = json.dumps(request, ensure_ascii=False, separators=(',', ':')).encode()
+            assert state['requests'][saved['delivered_by']]['digest'] == sha256(raw).hexdigest()

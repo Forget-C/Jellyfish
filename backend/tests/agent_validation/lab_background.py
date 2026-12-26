@@ -112,6 +112,9 @@ def test_task_delivery_after_original_turn(outcome):
                               "AND json_extract(payload, '$.turn_id')='1'").fetchone()
             assert db.execute("SELECT raw_text FROM chapters").fetchall() == [('',)]
         state = json.loads(turn[0])['_execution_progress']
+        saved = json.loads(turn[0])['_chat_tool_results']['submit']
+        assert json.loads(saved['content']) == receipt
+        assert state['requests'][saved['delivered_by']]['finish_reason'] == 'stop'
         assert row[:5] == (task_id, state['tenant_id'], state['initiator'], session, None)
         snapshot = json.loads(row[5])
         assert snapshot['agent_input']['script_text'] == TEXT

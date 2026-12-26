@@ -25,7 +25,7 @@ from app.services.task_queries import TaskQueries
 
 
 _MEDIA_TOOLS = frozenset({'generate_image', 'generate_video', 'revise_artifact'})
-_CAPTURED_TOOLS = _MEDIA_TOOLS | {'inspect_artifact', 'read_tool_result', 'simplify_script'}
+_CAPTURED_TOOLS = _MEDIA_TOOLS | {'inspect_artifact', 'read_tool_result', 'simplify_script', 'submit_analysis_task'}
 _TASK_TOOL_IDENTITY = frozenset({'turn_id', 'tool_call_id', 'tool', 'model_id', 'parameters', 'source_file_id'})
 
 
