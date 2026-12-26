@@ -96,7 +96,7 @@ def direction_scope(plan, target, redo=False, *, art=False, camera=False, sound=
         if scene['id'] not in plan.shooting_order:
             continue
         names = {p['id']: p['name'] for p in scene['participants']}
-        positions = {p['id']: p.get('position', '') for p in scene['participants']} if blocking or sound or performance else {}
+        positions = {p['id']: p.get('position', '') for p in scene['participants']} if camera or blocking or sound or performance else {}
         items = []
         for item in scene['items']:
             if location and location not in (scene['id'], item['id']):
@@ -111,7 +111,7 @@ def direction_scope(plan, target, redo=False, *, art=False, camera=False, sound=
                     key: value for key, value in direction.get('performance', {}).items() if key in positions})
             participants = [dict(name=names[key], **item['participation'].get(key, {}))
                             for key in item['participant_ids']]
-            if blocking or sound or performance:
+            if camera or blocking or sound or performance:
                 for key, participant in zip(item['participant_ids'], participants):
                     participant.update(id=key, position=positions.get(key, ""))
             items.append(dict(id=item['id'], kind=item['kind'], text=item['text'], participants=participants,
@@ -200,6 +200,11 @@ async def requested_scope(db, project_id, plan, target, redo, art_place, suggest
         scope.camera = dict(objects=objects, designs=designs, looks=looks,
                             environment=direction.get('art', {}).get(target, {}).get('text'),
                             previous=direction.get('camera', {}).get(target))
+        # 只读投影当前场的已采用走位。反向观察不改变人物编号、位置或行动。
+        moves = direction.get('blocking', {})
+        adopted = {item['id']: moves[item['id']] for item in scope.scenes[0]['items'] if item['id'] in moves}
+        if adopted:
+            scope.camera['blocking'] = adopted
         space = await adopted_space(db, project_id, direction, target)
         if space:
             scope.camera['space'] = space

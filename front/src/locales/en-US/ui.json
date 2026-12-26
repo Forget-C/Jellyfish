@@ -90,7 +90,7 @@
   "授权生成本场摄影": "Authorize cinematography for this scene",
   "采用摄影方向": "Adopt cinematography",
   "摄影方向保存不完整": "Cinematography was not saved in full",
-  "只查本场剧本、导演决定、画幅与摄影要求、风格、对象和已采用的美术与共享空间文字。最多两次文本请求，费用未知。首次授权会保存方案，不生成图片或视频。": "Uses only this scene’s script, direction, aspect ratio, cinematography requirements, style, objects, adopted art notes and shared staging space. Up to two text requests at unknown cost. First authorization saves the plan. No images or video.",
+  "只查本场剧本、导演决定、画幅与摄影要求、风格、对象及已采用的美术、走位与共享空间文字。最多两次文本请求，费用未知。首次授权会保存方案，不生成图片或视频。": "Uses only this scene’s script, direction, aspect ratio, cinematography requirements, style, objects, adopted art notes, blocking and shared staging space. Up to two text requests at unknown cost. First authorization saves the plan. No images or video.",
   "声音与留白": "Sound and silence",
   "编辑声音与留白": "Edit sound and silence",
   "声音位置": "Script cue",

@@ -169,6 +169,18 @@ class ControlledModel:
             if status == 'blocked' and '提前露灯' in scope.get('suggestion', ''):
                 text = '提前露灯与第八场先听开关声、避免提前露灯的决定冲突'
             candidate = dict(target=scope['target'], excerpt=excerpt, text=text, status=status)
+            if scope.get('camera', {}).get('blocking') and scope['target'] == 'office':
+                candidate.update(text='反向中景跟焦眼镜，保留桌边交接。',
+                                 coordination=dict(gaze='桌左者视线由画右指向画左的镜脚，用手未定',
+                                                   movement='桌右者沿桌后从画左入画向右靠近，不出画',
+                                                   axis='连续绕桌越轴，以双人同框交代新方向，双方没有换位',
+                                                   visibility='南窗设备遮挡，机位先侧移避开，再收紧构图'))
+                if status == 'blocked':
+                    candidate.pop('coordination')
+                    candidate.update(text='限定南窗正面与设备遮挡冲突，无法看清递出眼镜',
+                                     attempts='试过抬高机位仍受挡，横移会偏离正面，缩紧构图会丢失交接')
+                if mode == 'malformed':
+                    candidate['coordination']['axis'] = ' '
             if scope.get('performance') and scope['target'] == 'voice' and status == 'candidate':
                 candidate['alternatives'] = ['为保护同伙而隐瞒']
             if scope.get('blocking') and status == 'candidate':

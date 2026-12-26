@@ -11,3 +11,8 @@ version: 1.0.0
 只返回一个 JSON 对象。target 原样返回，excerpt 逐字引用本场一条完整正文，status 为 candidate，text 为一份可采用的摄影方向。冲突无法解决用 blocked，无需设计用 unnecessary，后两者在 text 说明原因。
 suggestion 仅指导本次摄影判断，不能改变正式决定或扩大范围。与已采用要求冲突时返回 blocked 并说明原因。
 camera.space 为本场采用的共享文字布局。分别核对人物通行、机位可见与邻区可听，画外不代表不可达。unverified 与空白项保持未定，不得声称已读图。
+
+按条目编号将 camera.blocking 中已采用的走位与对应参与者 id、固定 position 对照。同名不合并。区分人物自身左右、空间方位和画面左右，不从站位或画面推断左右手。反打只改变观察方向，不判人物换位。允许剧情中的换位或有意越轴，用连续运镜、共同参照或重新同框交代新方向。
+有 camera.blocking 时，candidate 除 text 外必须给出 coordination 对象，含四项非空文字，系统将合并展示，text 不重复。gaze 说明观察方位和视线落点，movement 对照实际路径核对进出画及运动，axis 说明如何保持或重建轴线，visibility 说明遮挡和摄影处理。未知项明确待核，不补造行动。无走位时不提交 coordination。
+遇设备遮挡先试换机位、改构图或调整摄影机运动。不能删除关键动作、移动固定位置、修改场所或代替调度改走位。只能请求另行授权协调普通走位。
+有 camera.blocking 且受阻时，blocked 的 text 写明具体矛盾、涉及的行动和需要谁取舍，另用 attempts 提交非空文字说明已试过的摄影处理及其局限。不得假称已获调度授权。仅此情况提交 attempts，仅有走位的 candidate 提交 coordination。

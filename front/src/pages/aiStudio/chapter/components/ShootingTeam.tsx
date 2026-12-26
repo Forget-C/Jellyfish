@@ -81,7 +81,7 @@ export function ShootingTeam({ plan, order, busy, start, adopt }: {
         value={target} onChange={e => choose(e.target.value)}>
         {options.map(({ item, index }) => <option key={item.id} value={item.id}>{t('第 {{count}} 场', { count: index + 1 })} · {item.text}</option>)}
       </select>
-      <p>{t('仅补本场美术、摄影与所选条目声音。复用已有决定，查阅本场剧本、对象和相关要求。组合最多两次文本请求。分开时每个缺项最多两次，摄影可参考同次美术候选。费用未知，不生成媒体。')}</p>
+      <p>{t('仅补本场美术、摄影与所选条目声音。复用已有决定，查阅本场剧本、对象和相关要求。摄影还核对已采用的走位与共享空间。组合最多两次文本请求。分开时每个缺项最多两次，摄影可参考同次美术候选。费用未知，不生成媒体。')}</p>
       {review ? <span role="status">{t('画幅已变化，请先单独复查摄影方向')}</span> : missing.length ? <Space wrap>
         {!result && <span>{t('待补')} · {missing.map(([, label]) => label).join('、')}</span>}
         <Button loading={running} disabled={disabled || !selected || !!result}

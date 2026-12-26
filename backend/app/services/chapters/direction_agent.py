@@ -50,6 +50,36 @@ class Decision(BaseModel):
     text: str = Field(pattern=r'\S')
 
 
+class CameraCoordination(BaseModel):
+    """只描述观察关系与摄影处理，不接受走位或空间写入。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    gaze: str = Field(min_length=1)
+    movement: str = Field(min_length=1)
+    axis: str = Field(min_length=1)
+    visibility: str = Field(min_length=1)
+
+
+class CameraProposal(Decision):
+    coordination: CameraCoordination | None = None
+    attempts: str = ''
+
+    def decision(self):
+        """将核对内容纳入同一份可比较、可采用的摄影文字。"""
+        result = Decision.model_validate(self.model_dump(exclude={'coordination', 'attempts'}))
+        review = self.coordination
+        attempts = self.attempts.strip()
+        if (result.status == 'blocked') != bool(attempts):
+            raise DirectingOutputError('摄影受阻须说明已试处理')
+        if attempts:
+            result.text = f'{result.text.strip()}。已试处理：{attempts}'
+        if (result.status == 'candidate') != bool(review):
+            raise DirectingOutputError('请先核对摄影与已采用走位')
+        if review:
+            result.text = (f'{result.text.strip()}\n视线：{review.gaze}\n进出画与运动：{review.movement}'
+                           f'\n轴线：{review.axis}\n遮挡处理：{review.visibility}')
+        return result
+
+
 class DirectionResult(Decision):
     parts: dict[str, dict] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
@@ -126,7 +156,10 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
 def _validate(scope, key, content):
     subject = LABELS[key]
     try:
-        result = Decision.model_validate_json(content)
+        if scope.camera and scope.camera.get('blocking'):
+            result = CameraProposal.model_validate_json(content).decision()
+        else:
+            result = Decision.model_validate_json(content)
     except ValidationError as exc:
         raise DirectingOutputError(f'{subject}决定格式不完整') from exc
     options = [result.text.strip(), *(text.strip() for text in result.alternatives)]
