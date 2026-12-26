@@ -11,7 +11,7 @@ for (const failure of directing ? [false] : [true, false]) {
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: directing ? 16926 : 16807, apiPort: directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: directing ? 16928 : 16807, apiPort: directing ? 17928 : 17807, env,
   })
   try {
     const page = await device()
@@ -296,5 +296,26 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   assert.deepEqual(scopeRead.requirements, final.requirements)
   assert.deepEqual(await send(active), final)
   assert.deepEqual(await send(otherUrl), otherPlan)
+  await scope.selectOption(item)
+  const redo = () => button(page, '授权重做所选决定').click({ timeout: 3000 })
+  await send(controls, { report_mode: 'options' })
+  await redo()
+  const second = '只拍灯丝，暂时不露人物。'
+  await page.getByText(second, { exact: true }).first().waitFor()
+  assert.deepEqual(await send(active), final)
+  await button(page, '保留当前决定').click()
+  assert.deepEqual(await send(active), final)
+  await redo()
+  await button(page, '选择备选 2').click()
+  const receipt = page.waitForRequest(r => r.url().endsWith('/' + final.id) && r.method() === 'PUT')
+  await button(page, '保存并采用').click()
+  await button(page, '编辑导演决定').waitFor()
+  const data = (await receipt).postDataJSON()
+  assert.ok(data.direction_task_id)
+  const chosen = await send(active)
+  assert.deepEqual(chosen.direction, { statement, decisions: { [item]: second } })
+  assert.equal(chosen.revision, final.revision + 1)
+  assert.ok((await page.request.put(active, { data })).ok())
+  assert.deepEqual(await send(active), chosen)
   console.log('单场实收', scopeRead.target, scopeRead.requirements.creative_direction)
 }

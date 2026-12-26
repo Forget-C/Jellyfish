@@ -68,12 +68,12 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
     .every(([key, value]) => value === other[key as keyof PlanRequirements])
   const changed = !matches(plan?.requirements ?? defaults) ||
     name.trim() !== (plan?.name ?? defaultName) || !matchesOrder(plan?.shooting_order ?? defaultOrder)
-  const save = async (addition?: ManualObject, direction?: PlanDirection, arrangement?: ParticipantArrangement) => {
+  const save = async (addition?: ManualObject, direction?: PlanDirection, arrangement?: ParticipantArrangement, taskId?: string) => {
     if (busy || !name.trim()) return false
     setBusy(true)
     setError('')
     const scope = { chapterId, planId }
-    const requestBody = { name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder, requirements, add_object: addition, direction, arrangement }
+    const requestBody = { name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder, requirements, add_object: addition, direction, direction_task_id: taskId, arrangement }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
         if (cause instanceof ApiError && cause.status < 500) throw cause
@@ -110,16 +110,16 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
     return () => window.clearTimeout(timer)
   })
   return {
-    async startDirection(target: string, requestId: string) {
+    async startDirection(target: string, requestId: string, redo: boolean) {
       if (!plan && !await save()) return
       const revision = plan?.revision ?? 1
       const { data } = await StudioChaptersService.generatePlanDirection({
-        chapterId, planId, requestBody: { target, revision, request_id: requestId },
+        chapterId, planId, requestBody: { target, revision, redo, request_id: requestId },
       })
       return data && { taskId: data.task_id, revision }
     },
     arrange: (value: ParticipantArrangement) => save(undefined, undefined, value),
-    plan, busy, changed, addObject: save, adopt: (direction: PlanDirection) => save(undefined, direction), shootingOrder, setShootingOrder,
+    plan, busy, changed, addObject: save, adopt: (direction: PlanDirection, taskId?: string) => save(undefined, direction, undefined, taskId), shootingOrder, setShootingOrder,
     editor: <Space direction="vertical" style={{ width: '100%', marginBlock: 12 }}>
       <Space wrap>
         <label>{t('方案名称')} <Input style={{ width: 195 }} value={name} maxLength={128}

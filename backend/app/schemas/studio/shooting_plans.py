@@ -23,6 +23,7 @@ class PlanRequirements(ProjectRequirements):
 
 
 class PlanSave(BaseModel):
+    direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用导演候选时传入原任务编号")
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     requirements: PlanRequirements | None = Field(None, description="整体替换本方案要求，省略或 null 保留原值")
     arrangement: ParticipantArrangement | None = None

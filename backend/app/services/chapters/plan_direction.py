@@ -12,12 +12,13 @@ from app.services.one_shot_tasks import submit_one_shot_task
 
 class DirectionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    redo: bool = False
     request_id: UUID
     revision: int = Field(ge=1)
     target: str = Field(description='指定场次或条目 ID，空字符串表示方案拍摄范围内的完整阐述')
 
 
-def direction_scope(plan, target):
+def direction_scope(plan, target, redo=False):
     """正向投影正文。未决仅阻止包含相应位置的任务，不以原文或旧解释补项。"""
     script = plan.structured_script
     proof = script.get('conversion') or {}
@@ -27,7 +28,10 @@ def direction_scope(plan, target):
     direction = plan.direction or {}
     statement = direction.get('statement', '')
     decisions = direction.get('decisions', {})
-    if (not target and statement) or target in decisions:
+    existing = bool(statement) if not target else target in decisions
+    if redo and not existing:
+        raise HTTPException(409, '该范围没有可重做的决定')
+    if existing and not redo:
         raise HTTPException(409, '已有可复用的导演决定')
     scenes = []
     related = {}
@@ -54,7 +58,7 @@ def direction_scope(plan, target):
                                requirements=scene.get('requirements'), items=items))
     if not scenes:
         raise HTTPException(422, '请选择方案内有效的场次或条目')
-    return DirectionScope(target=target, scenes=scenes, requirements=plan.requirements or {},
+    return DirectionScope(redo=redo, target=target, scenes=scenes, requirements=plan.requirements or {},
                           script_requirements=script.get('requirements') or '', statement=statement, decisions=related)
 
 
@@ -64,7 +68,7 @@ async def submit_direction(db, chapter, plan_id, body):
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
     return await submit_one_shot_task(
-        db, operation=PLAN_DIRECTION, inputs=direction_scope(plan, body.target), request_id=body.request_id.hex,
+        db, operation=PLAN_DIRECTION, inputs=direction_scope(plan, body.target, body.redo), request_id=body.request_id.hex,
         project_id=chapter.project_id, target_type='shooting_direction', target_id=plan.id, reject_active=True,
         metadata=dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision),
         request_payload=dict(chapter_id=chapter.id, **body.model_dump(mode='json')), title='生成导演决定')
@@ -79,3 +83,33 @@ async def verify_direction(db, project_id, plan_id, metadata):
     if (chapter.project_id != project_id or plan.id != metadata['plan_id']
             or plan.revision != metadata['revision']):
         raise HTTPException(409, '方案依据已变化，请重新核对')
+
+
+async def check_choice(db, chapter, plan, task_id, direction):
+    """重投已由方案修订去重。新采用须来自本人的有效任务，只允许修改所选位置。"""
+    from app.models.task import Task
+    from app.services.task_service import require_task_access, require_task_initiator
+    task = await db.get(Task, task_id)
+    if (not task or task.kind != PLAN_DIRECTION.key or task.target_id != plan.id
+            or task.project_id != chapter.project_id or task.status != 'succeeded'):
+        raise HTTPException(409, '没有可采用的导演候选')
+    require_task_initiator(db, task)
+    await require_task_access(db, chapter.project_id, task_id=task.id)
+    snapshot = task.input_snapshot
+    meta = snapshot['task_public_metadata']
+    scope = DirectionScope.model_validate(snapshot['agent_input'])
+    result = task.result or {}
+    target = scope.target
+    if (meta['chapter_id'] != chapter.id or result.get('status') != 'candidate'
+            or result.get('target') != target or scope != direction_scope(plan, target, scope.redo)):
+        raise HTTPException(409, '导演决定依据已变化，仅可比较')
+    current = plan.direction or {}
+    decisions = dict(current.get('decisions', {}))
+    statement = current.get('statement', '')
+    if target:
+        text = decisions[target] = direction['decisions'].get(target)
+    else:
+        text = statement = direction['statement']
+    if (direction != dict(statement=statement, decisions=decisions)
+            or text not in [value.strip() for value in [result['text'], *result.get('alternatives', [])]]):
+        raise HTTPException(409, '仅可采用所选范围内的一份导演候选')

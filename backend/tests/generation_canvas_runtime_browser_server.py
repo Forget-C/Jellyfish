@@ -148,6 +148,8 @@ class ControlledModel:
             if status != 'candidate':
                 text = '表达要求冲突' if status == 'blocked' else '沿用既有要求'
             candidate = dict(target=scope['target'], excerpt=excerpt, text=text, status=status)
+            if mode == 'options':
+                candidate['alternatives'] = ['只拍灯丝，暂时不露人物。']
             return AIMessage(content=json.dumps(candidate, ensure_ascii=False))
         if (fixture := os.getenv("CANVAS_TEST_SOURCE_REVIEW")) and (
                 not os.getenv('CANVAS_BROWSER_ANALYSIS')

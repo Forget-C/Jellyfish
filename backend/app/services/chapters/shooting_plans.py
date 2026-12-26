@@ -41,6 +41,8 @@ async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave)
         raise HTTPException(422, "请分别保存导演决定、制作对象与参与安排")
     direction = body.direction.model_dump() if body.direction else None
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
+    if body.direction_task_id and (not plan or not direction):
+        raise HTTPException(422, "采用候选须指定已有方案和导演决定")
     arrangements = None
     if plan:
         if body.arrangement:
@@ -65,6 +67,11 @@ async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave)
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
+        if body.direction_task_id:
+            from app.services.chapters.plan_direction import check_choice
+            if not same_order or not same_requirements:
+                raise HTTPException(409, "请先保存方案变化")
+            await check_choice(db, chapter, plan, body.direction_task_id, direction)
         plan.name = body.name
         plan.revision += 1
     else:
