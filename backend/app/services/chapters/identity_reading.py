@@ -673,6 +673,11 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
                 if watch.observe([(method,)], 'search_source', results[0]):
                     raise DirectingOutputError('补查无进展，请核对原文依据后再继续')
         prompt = batch_prompt(system) if clues and len(active) == 1 else system
+        if method == 'story-facts' and llm.budget.source_agent:
+            protect = submissions.plan_collection(llm.budget) if submissions else False
+            if not llm.budget.recovering:
+                kind = 'review' if ownership_review else 'target' if len(request.messages) > 1 else 'independent'
+                llm.plan_facts(request.messages[-1], kind, protect)
         response = llm.invoke([prompt, *request.messages], tools=active, evidence=evidence if watch else None,
                               semantic=bool(submissions and submissions.correcting)
                               or (ownership_review and len(request.messages) == 1)

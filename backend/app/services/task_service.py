@@ -1351,6 +1351,8 @@ class TaskService:
                 raise task_budget.BudgetExceeded(f"章节工具未获准：{approval.reason}")
             if budget.tool_value == "candidate" and budget.event_progress:
                 plan_review(root, row, budget.event_progress)
+        if pending is None and root and budget.fact_plan and not budget.tool_value:
+            save_review(root, row.id, budget.fact_plan)
         if pending and root:
             reserve_review(root, row, budget)
         if pending is False and (row.execution_progress or {}).get("pending_review"):
