@@ -103,7 +103,9 @@ try {
     assert.deepEqual((await read()).references, all)
   }
   const next = await reference('actor', actor, 'green')
-  await send(imageUrl(next), { is_view_default: true }, 'PATCH')
+  await send(imageUrl(next), { is_view_default: true, expected_choice: {
+    file_id: next.file_id, view_angle: next.view_angle, view_default: front.source_image_id,
+  } }, 'PATCH')
   await send(entities + 'prop/' + glasses.source_id, { name: '圆框眼镜' }, 'PATCH')
   assert.equal((await read()).props, '红色发夹')
   assert.equal((await send(role)).default_actor_id, null)

@@ -117,8 +117,12 @@ try {
   const operator = storyboardRequests(await device(), controls)
   await operator.send(controls, { subject: ['default', 'admin'], denied_projects: [id] })
   try {
+    const denied = page.waitForResponse(response => response.url().endsWith('/entities/actor/' + a.id))
     await profile.click()
-    await page.getByText('无权查看资料，请联系管理员').waitFor({ timeout: 5000 })
+    assert.equal((await denied).status(), 403)
+    // 项目级撤权会随全局重新核权关闭整个编辑器。
+    await profile.waitFor({ state: 'hidden' })
+    await page.getByText('江帆', { exact: false }).first().waitFor({ state: 'hidden' })
     assert.equal(await profile.count(), 0)
     assert.equal(await modal.count(), 0)
   } finally {
