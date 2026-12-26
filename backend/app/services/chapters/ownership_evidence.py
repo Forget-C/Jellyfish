@@ -227,8 +227,10 @@ def review_candidates(inputs, result, reply):
         else:
             stage['questions'].append(dict(start=row['start'], excerpt=row['excerpt'], need='核实真实归属'))
         reviews.append(dict(index=index, **detail, adopted=adopted))
-    resolve_verified_views(stage, (event.model_dump() for event in result.events),
-                           [*inputs.prior.get('relations', []), *result.relations], evidence)
+    # 与正式合并一样，同一判断和出处只计一次。保留原记录的人工决定和失效标记。
+    prior = inputs.prior.get('relations', [])
+    additions = [row for row in result.relations if not any(same_relation_evidence(old, row) for old in prior)]
+    resolve_verified_views(stage, (event.model_dump() for event in result.events), [*prior, *additions], evidence)
     stage['ownership_reviews'] = reviews
     stage['semantic_checked'] = bool(reviews) and all(r['kind'] != '待辨' for r in reviews)
     stage['pending_review'] = [i for i, row in enumerate(result.relations) if row.get('pending_review')]
