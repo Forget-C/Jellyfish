@@ -203,6 +203,13 @@ async def test_revision_answer_requires_original_visible_output(lab, local_agent
         assert first.status_code == 202
         await wait_for_chat_event(client, url, 'revision', 'turn.completed')
         complete = await activity()
+        from app.services.chat.lab_findings import read_findings
+        async with client.canvas_sessions() as reader:
+            row = await user_turn(reader, session, 'revision')
+            facts = list(read_findings(complete, row.payload))
+        assert {(f.kind, f.meaning) for f in facts if f.problem.location == answer['question_id']} == {
+            ('effective_decision', 'answer:original'), ('resolved', '')}
+        assert not complete['layers']['operation']['settled'].get('corrections')
         assert complete['active_ms'] > paused['active_ms'] > 0
         assert complete['active_through_ms'] - paused['active_through_ms'] >= (
             complete['active_ms'] - paused['active_ms'] + 290)

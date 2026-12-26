@@ -22,6 +22,7 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.models.experiment_sessions import ExperimentSession
 from app.models.llm import ModelCategoryKey
 from app.services.chat.artifact_revisions import user_turn
+from app.services.chat.lab_findings import read_correction, read_findings, with_rounds
 from app.services.chat.lab_simplification import SimplificationDispatch
 from app.services.chat.lab_operations import load_reply, save_reply
 from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR, model_input_tokens
@@ -215,7 +216,7 @@ async def admit_task_tool(db, session, turn, *, media_kind=None):
     await admit_turn_tool(db, session, turn, value='effect', media_kind=media_kind)
 
 
-async def admit_turn_tool(db, session, turn, *, value, media_kind=None, inference=None, question_id=None):
+async def admit_turn_tool(db, session, turn, *, value, media_kind=None, inference=None, question_id=None, lookup=None):
     """在已核参、未命中恢复回执后，按实际工具用途申请本轮额度。"""
     await verify_member(db.access)
     row = await user_turn(db, session.id, turn.turn_id)
@@ -254,8 +255,10 @@ async def admit_turn_tool(db, session, turn, *, value, media_kind=None, inferenc
     # 同一模型指令的调用标识已由 tool_step 绑定参数。接管仅补办尚缺的内层外发。
     if inference and inference in state.get('inspections', ()):
         return
+    correction = read_correction(state, row.payload.get(LAB_TOOL_RESULTS_KEY, {}), lookup) if lookup else None
+    findings = tuple(read_findings(state, row.payload)) if correction else ()
     progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value=value,
-                                 reserve=reply_reservation(state, basis))
+                                 reserve=reply_reservation(state, basis, correction=correction, feedback=findings))
     if inference:
         progress['inspections'] = [*state.get('inspections', ()), inference]
     save_reply(row, root, progress)
@@ -279,7 +282,8 @@ def _delivery_plan(state, ledger, work, nested, runtime_summary):
     return replace(ledger, budget=budget), work
 
 
-def reply_reservation(state, model, *, nested=None, draft=None, question=None, runtime_summary=False):
+def reply_reservation(state, model, *, nested=None, draft=None, question=None, runtime_summary=False,
+                      correction=None, feedback=()):
     """在当前会话锁内使用已复核的模型与引用。一次申请只提交公共裁决返回的账本。"""
     basis = BasisCheck(version_current=True, references_current=True,
                        model=ModelCheck(state['model']['model_id'], model.model_id, enabled=True))
@@ -287,6 +291,9 @@ def reply_reservation(state, model, *, nested=None, draft=None, question=None, r
     def reserve(admission, ledger, facts, work):
         if work and admission.context.carrier == 'turn':
             ledger, work = _delivery_plan(state, ledger, work, nested, runtime_summary)
+        if correction:
+            ledger = with_rounds(ledger)
+            work = replace(work, correction=correction)
         rules = ExecutionRules(admission, ledger)
         context = admission.context
         result = None
@@ -309,9 +316,10 @@ def reply_reservation(state, model, *, nested=None, draft=None, question=None, r
             nonlocal result
             reviewed = frozenset(call.ref for call in ledger.calls.values()
                                  if control.receipt(call.ref) in ('success', 'executed'))
-            findings = (Finding(question.problem, 'diagnosis'),) if question else ()
+            findings = (Finding(question.problem, 'diagnosis'),) if question else feedback
+            problem = next(iter(correction.problems)) if correction else None
             result = rules.decide(facts, basis, ExecutionFeedback(frozenset(), findings=findings, local=True),
-                                  work=request, reviewed=reviewed, question=question)
+                                  work=request, reviewed=reviewed, question=question, problem=problem)
             return result
 
         control = ExecutionControl(rules.check, decide, receipt)
