@@ -37,6 +37,9 @@ export function LookReferences({ projectId, value = [], onChange, disabled, hist
             {historicalNames && <div>{t('提交时')} · {historicalNames[source] ?? t('未记录')}</div>}
             <small className="block">{ref.source_id}</small></div>}
         </div>
+        {onChange && <Button disabled={disabled}
+          aria-label={t('移除参考：{{referenceName}}', { referenceName: label + ' #' + (ref.source_image_id ?? i + 1) })}
+          onClick={() => onChange(value.filter((_, index) => index !== i))}>{t('移除')}</Button>}
       </div>
     })}
     {purpose && onChange && <Modal open centered width={760} className="asset-generation-dialog"
