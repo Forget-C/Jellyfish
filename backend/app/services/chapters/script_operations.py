@@ -20,7 +20,8 @@ def _source_anchor(text: str, issue: ScriptConsistencyIssue) -> EvidenceSpan:
     anchor = issue.evidence[0] if issue.evidence else EvidenceSpan(chunk_id="source")
     selection = Selection("source", issue.excerpt, offset=anchor.start_char)
     location, = locate_selections(text, {"source": (0, len(text))}, [selection])
-    if (len(issue.evidence) > 1 or anchor.chunk_id != "source" or not issue.excerpt.strip()
+    invalid_source = len(issue.evidence) > 1 or anchor.chunk_id != "source"
+    if (invalid_source or not issue.excerpt.strip()
             or isinstance(location, str) or anchor.end_char not in (None, location[1])
             or anchor.quote not in (None, issue.excerpt)):
         raise ProviderDataError("一致性检查结果无效，无法核实问题的原文位置")
@@ -87,11 +88,28 @@ class RepairScope:
                    for tag, start, end, _, _ in changes if tag != 'equal')
 
 
+class _AnchorConflict(ValueError):
+    """选择与检查位置冲突，区别于没有选择可修复的问题。"""
+
+
 def repair_scope(source: str, issues: list[dict]) -> RepairScope:
-    """问题摘录可以跨行。处理意见、附带证据和前后文不参与授权。"""
+    """只按原检查的码点位置定位摘录。旧稿无位置时仍须唯一匹配。"""
     if not source or not issues:
         raise ValueError('原文或选段为空，请重新检查')
-    selections = [Selection('source', item.get('excerpt', '')) for item in issues]
+    selections = []
+    for index, item in enumerate(issues, 1):
+        excerpt = item.get('excerpt', '')
+        evidence = item.get('evidence') or []
+        offset = None
+        if evidence:
+            anchor = evidence[0]
+            offset = anchor.get('start_char')
+            invalid_offset = not isinstance(offset, int) or isinstance(offset, bool)
+            if (len(evidence) != 1 or anchor.get('chunk_id') != 'source'
+                    or invalid_offset or anchor.get('end_char') != offset + len(excerpt)
+                    or anchor.get('quote') != excerpt):
+                raise _AnchorConflict(f'选中问题 {index} 的原文位置无效，请重新检查')
+        selections.append(Selection('source', excerpt, offset=offset))
     locations = locate_selections(source, {'source': (0, len(source))}, selections)
     spans = []
     for index, location in enumerate(locations, 1):
@@ -167,6 +185,8 @@ def validate_repair_input(
         raise HTTPException(422, '请先确认并选择需要修复的原文异常')
     try:
         repair_scope(script_text, issues)
+    except _AnchorConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return valid
