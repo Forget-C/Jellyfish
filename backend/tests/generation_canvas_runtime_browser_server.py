@@ -137,6 +137,10 @@ class ControlledModel:
         if 'read_direction_scope' in control.get('classification_tools', []):
             control.setdefault('direction_calls', []).append([message.content for message in messages])
             if messages[-1].type != 'tool':
+                # 让公开场所修改或项目撤权先于 Worker 的工具查询落地。
+                deadline = monotonic() + 40
+                while control.get('report_mode') == 'hold-scope' and monotonic() < deadline:
+                    sleep(.03)
                 return AIMessage(content='', tool_calls=[dict(id='scope', name='read_direction_scope', args={})],
                                  response_metadata={'finish_reason': 'tool_calls'})
             scope = json.loads(messages[-1].content)
