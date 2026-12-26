@@ -156,3 +156,56 @@ def test_submission_alone_covers_only_the_receipt(pending):
     assert outcome.deliverable == receipt
     assert outcome.pending == ({pending} if pending else set())
     assert not outcome.adopted
+
+
+@pytest.mark.parametrize('new_turn', [False, True])
+def test_compaction_during_task_delivery(new_turn):
+    """H-01、H-04。独立任务交付不作废摘要，插入的新轮次使其失效。"""
+    def complete_task(_request):
+        worker = launch()
+        wait_for(worker, lambda: task_card()['status'] == 'succeeded')
+        if new_turn:
+            ask(client, url, 4, '后来补充的要求')
+        return '摘要保留天气转折'
+
+    cases = [(_submit(TEXT), 'tool_calls'), ('精简已受理', 'stop')]
+    cases.extend((f'近答{i}', 'stop') for i in range(1, 4))
+    cases.extend([(complete_task, 'stop'), (json.dumps(RESULT), 'stop')])
+    if new_turn:
+        cases.append(('收到补充', 'stop'))
+    cases.append(('新答复', 'stop'))
+
+    with workload(iter(cases), provider_handler=provider) as (client, database, receipts, launch):
+        profile(database)
+        _, url = _chat(client)
+
+        def task_card():
+            card, = [m for m in _history(client, url)['messages'] if m['role'] == 'task']
+            return card
+
+        ask(client, url, 0, '只提交后台精简。' + TEXT)
+        for i in range(1, 4):
+            ask(client, url, i, f'近问{i}')
+        original = task_card()
+        assert original['status'] == 'queued'
+        result = client.post(url + '/compact', timeout=45)
+        assert result.status_code == (409 if new_turn else 200), result.text
+        assert task_card()['task_id'] == original['task_id']
+        assert task_card()['payload']['result'] == RESULT
+        turn, = json.loads(receipts[5]['request']['messages'][-1]['content'])['turns']
+        assert turn['turn_id'] == '0' and TEXT in str(turn)
+        assert original['task_id'] in str(turn['tool_results'])
+        updates = [e['detail']['message'] for e in _events(client, url) if e['type'] == 'message.recorded']
+        assert {m['id'] for m in updates} == {original['id']}
+        assert updates[0]['status'] == 'queued' and updates[-1]['status'] == 'succeeded'
+        assert TEXT in str(receipts[6]['request']['messages'])
+        ask(client, url, 5, '下一轮问题')
+        messages = str(receipts[-1]['request']['messages'])
+        assert len(receipts) == (9 if new_turn else 8)
+        assert '下一轮问题' in messages
+        assert all(f'近问{i}' in messages and f'近答{i}' in messages for i in range(1, 4))
+        if new_turn:
+            assert '摘要保留天气转折' not in messages and '后来补充的要求' in messages and TEXT in messages
+        else:
+            assert '摘要保留天气转折' in messages and TEXT not in messages
+        assert TEXT in _history(client, url)['messages'][0]['content']
