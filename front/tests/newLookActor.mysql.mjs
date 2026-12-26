@@ -124,7 +124,8 @@ try {
     assert.equal(body.n, 1)
     assert.equal(body.images?.length ?? 0, refs.length)
     if (image) assert.ok(Buffer.from(body.images[0].image_url.split(',')[1], 'base64').equals(bytes.get(image.file_id)))
-    console.log(JSON.stringify({ name, task, actor: actor?.id ?? null, file: member.file_id, body: { ...body, images: refs } }))
+    process.stdout.write(JSON.stringify({ name, task, target: target.id, actor: actor?.id ?? null,
+      file: member.file_id, input, prompt, body }) + '\n')
   }
   await make('雨夜', character, copy, side)
   await make('清晨', character, other, alternate)
@@ -145,5 +146,5 @@ try {
   assert.equal(result.outputs[0].delivery_reason, 'appearance_candidate')
   assert.deepEqual(await formal(), before)
   assert.equal((await send(controls)).media_calls.length, 5)
-  console.log({ candidate: task_id })
+  process.stdout.write(JSON.stringify({ candidate: task_id }) + '\n')
 } finally { await cleanup() }
