@@ -63,6 +63,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         designs = [row for row in designs if (row["scene_id"], row["object_id"]) != (design.scene_id, design.object_id)]
         if design.total or design.purposes or design.members or design.relations:
             designs.append(design.model_dump())
+    if body.direction_task_id and (not plan or not direction):
+        raise HTTPException(422, "采用候选须指定已有方案和导演决定")
     arrangements = None
     if plan:
         if body.arrangement:
@@ -88,6 +90,11 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
+        if body.direction_task_id:
+            from app.services.chapters.plan_direction import check_choice
+            if not same_order or not same_requirements:
+                raise HTTPException(409, "请先保存方案变化")
+            await check_choice(db, chapter, plan, body.direction_task_id, direction)
         plan.name = body.name
         plan.revision += 1
     else:

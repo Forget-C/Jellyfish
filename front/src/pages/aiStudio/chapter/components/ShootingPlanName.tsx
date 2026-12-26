@@ -84,15 +84,15 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     persist(changed ? { revision: plan.revision, name, order: shootingOrder, requirements } : undefined)
     if (!changed) setReviewing(false)
   }, [outdated, plan, changed, name, shootingOrder, requirements, persist])
-  const save = async ({ addition, direction, arrangement, design, review }: {
-    design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
+  const save = async ({ addition, direction, taskId, arrangement, design, review }: {
+    design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
   } = {}) => {
     if (busy || !name.trim() || (reviewing && (addition || direction || arrangement || design))) return false
     setBusy(true)
     setError('')
     const scope = { chapterId, planId }
     const requestBody = { name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
-      requirements: review?.value ?? requirements, expected_project_requirements: review?.latest, object_design: design, add_object: addition, direction, arrangement }
+      requirements: review?.value ?? requirements, expected_project_requirements: review?.latest, object_design: design, add_object: addition, direction, direction_task_id: taskId, arrangement }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
         if (cause instanceof ApiError && cause.status < 500) throw cause
@@ -152,12 +152,12 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     saveDesign: (design: ObjectDesign) => save({ design }),
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
     key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),
-    adopt: (direction: PlanDirection) => save({ direction }), shootingOrder, setShootingOrder,
-    async startDirection(target: string, requestId: string) {
+    adopt: (direction: PlanDirection, taskId?: string) => save({ direction, taskId }), shootingOrder, setShootingOrder,
+    async startDirection(target: string, requestId: string, redo: boolean) {
       if (!plan && !await save()) return
       const revision = plan?.revision ?? 1
       const { data } = await StudioChaptersService.generatePlanDirection({
-        chapterId, planId, requestBody: { target, revision, request_id: requestId },
+        chapterId, planId, requestBody: { target, revision, redo, request_id: requestId },
       })
       return data && { taskId: data.task_id, revision }
     },

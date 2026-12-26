@@ -99,7 +99,9 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
   }
   const direction = usePlanDraft<DirectionInput>(key && key + 'direction', input =>
     typeof input?.target === 'string' && typeof input.text === 'string' &&
-    (input.candidate === undefined || Number.isInteger(input.candidate)))
+    (input.candidate === undefined || (Number.isInteger(input.candidate?.revision)
+      && typeof input.candidate.taskId === 'string' && typeof input.candidate.basis === 'string'
+      && Array.isArray(input.candidate.options) && input.candidate.options.every(option => typeof option === 'string'))))
   const [editingDirection, setEditingDirection] = useState(!!direction.restored)
   const [directionDirty, setDirectionDirty] = useState(!!direction.restored)
   const [objectRisk, setObjectRisk] = useState(false)
