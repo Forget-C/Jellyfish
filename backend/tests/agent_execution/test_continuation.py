@@ -311,3 +311,53 @@ def test_checkpoint_generated_before_apply_recognizes_later_saved_response():
     updated = op.apply(accepted, reserved.ledger).record(accepted, ref, "saved").operation
     result = ae.continue_work("resume", point, updated, CURRENT, BASIS)
     assert result.decision.action == "verify_response" and result.operation == updated
+
+
+def test_local_revision_never_relabels_invalidated_result():
+    point, op = start()
+    ended = finish(point)
+    linked = ae.continue_work("revise", ended, op, replace(CURRENT, scope=B),
+                              replace(BASIS, changed=A), target=replace(NEXT, basis="v2"))
+    assert linked.decision.action == "continue" and linked.decision.scope == B
+    assert not linked.completed
+    assert not any(f.kind == "verified_result" for f in linked.decision.progress.facts)
+    assert ended.accepted.outcome.completed == A
+
+
+def test_own_adoption_still_invalidates_dependent_result():
+    point, op = start()
+    ended = finish(point)
+    dependent = replace(RESULT, problem=replace(RESULT.problem, dependencies=B))
+    progress = replace(ended.accepted.progress, facts=frozenset({dependent}))
+    ended = replace(ended, accepted=replace(ended.accepted, progress=progress), pending_effects=B)
+    receipt = ae.AdoptionReceipt("op", "task", "first", "乙", "v1", "v2", "written")
+    basis = replace(BASIS, changed=B, revision="v2", receipt=receipt)
+    linked = ae.continue_work("retry", ended, op, CURRENT, basis, target=NEXT)
+    assert linked.adopted == receipt
+    assert (linked.decision.reason, linked.decision.scope) == ("basis_changed", A)
+    assert not linked.completed and dependent not in linked.decision.progress.facts
+
+
+def test_linked_carrier_cannot_finish_over_original_unknown():
+    point, op = start("unknown")
+    other = ae.admit(NEXT, point.accepted.policy)
+    rules = ae.ExecutionRules(other, op.ledger(other))
+    result = rules.decide(replace(CURRENT, scope=A), BASIS, ae.ExecutionFeedback(A | B))
+    assert (result.decision.action, result.decision.reason) == ("verify", "unknown")
+    assert result.decision.outcome is None
+
+
+@pytest.mark.parametrize("status", ["unknown", "saved"])
+def test_independent_analysis_checks_original_calls_even_on_adopted_scope(status):
+    point, op = start(status)
+    ended = replace(finish(point), pending_effects=B)
+    receipt = ae.AdoptionReceipt("op", "task", "first", "乙", "v1", "v2", "written")
+    basis = replace(BASIS, changed=B, revision="v2", receipt=receipt)
+    linked = ae.continue_work("reanalyze", ended, op, FRESH, basis, target=replace(NEW, basis="v2"),
+                              authorized_intent="另做一次独立复核")
+    if status == "unknown":
+        assert linked.decision.action == "hold" and linked.decision.scope == B
+        assert linked.accepted is None and linked.operation == op
+    else:
+        assert linked.decision.action == "continue" and linked.decision.scope == A | B
+        assert linked.adopted == receipt and not linked.completed

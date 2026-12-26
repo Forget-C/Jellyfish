@@ -6,7 +6,7 @@ from typing import Literal
 from .admission import ExecutionContext, ExecutionDecision, admit
 from .basis import AdoptionReceipt, BasisCheck
 from .calls import record_call
-from .checkpoint import ExecutionCheckpoint, resume
+from .checkpoint import ExecutionCheckpoint, resume, resume_from
 from .eligibility import Eligibility, check_eligibility
 from .exploration import Exploration
 from .operations import Operation, operation_key
@@ -143,37 +143,33 @@ def _link(result, point, eligibility, basis, authorized_intent):
     work = point.accepted
     target = work.context
     operation = result.operation
-    receipt = basis.receipt
-    if (receipt and receipt.matches(result.original.accepted.context, basis.revision)
-            and receipt.scope in eligibility.scope & basis.changed
-            and receipt.scope not in basis.deleted | basis.human_edits):
-        own = frozenset({receipt.scope})
-        result = replace(result, adopted=receipt)
-        point = replace(point, pending_effects=point.pending_effects - own,
-                        completed=point.completed | own)
-        basis = replace(basis, changed=basis.changed - own)
-    basis = replace(basis, receipt=None)
+    original = result.original.accepted.context
     if authorized_intent:
         if eligibility.scope != target.scope:
             return replace(result, decision=replace(work, action="reject", reason="unauthorized_scope"))
-        risk = resume(replace(point, accepted=work, exploration=None, completed=frozenset()),
-                      eligibility, basis).decision
+        # 独立操作不继承完成范围。旧回执只解除待核写入，不能跳过同范围未决调用。
+        receipt = basis.adoption(original, target.scope)
+        own = frozenset({receipt.scope}) if receipt else frozenset()
+        fresh_point = replace(point, exploration=None, completed=frozenset(),
+                              pending_effects=point.pending_effects - own)
+        risk = resume(fresh_point, eligibility, replace(
+            basis, receipt=None, changed=basis.changed - own,
+        )).decision
         if risk.action != "continue":
             return replace(result, decision=risk)
         total = replace(operation.total, increments={}, settled={}, reserved={})
         fresh = Operation(operation_key(target, authorized_intent), target.operation_id, total)
         return Continuation(result.original, fresh, risk, Exploration(), frozenset(),
-                            result.adopted, work)
+                            receipt, work)
     return _recover(result, point, eligibility, basis)
 
 
 def _recover(result, point, eligibility, basis):
-    review = resume(point, eligibility, basis)
+    original = result.original.accepted.context
+    review = resume_from(point, eligibility, basis, origin=original if point.accepted.context != original else None)
     decision = review.decision
     history = replace(result.exploration, progress=decision.progress)
-    completed = result.completed
-    if decision.reason in ("basis_changed", "target_deleted", "human_edit"):
-        completed -= decision.scope
+    completed = result.completed - review.invalidated
     if (decision.context.basis != result.original.accepted.context.basis
             and decision.reason not in ("version_changed", "version_unavailable",
                                         "references_invalid", "unknown_source", "terminal")):

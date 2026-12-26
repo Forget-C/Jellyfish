@@ -133,8 +133,7 @@ class Operation:
                 raise ValueError("委派归属不匹配")
             # 复核可发生在首次调用前，按原分工逐层登记限时额度。
             timed = set()
-            for depth, limits in enumerate(assignment.bounds, 2):
-                key = carrier, assignment.path[:depth]
+            for _, key, limits in _quota_paths(carrier, assignment):
                 if key in quotas and quotas[key].limits != limits:
                     raise ValueError("委派额度已变化")
                 if "seconds" in limits:
@@ -177,11 +176,10 @@ class Operation:
             return OperationResult(result.reason, self.apply(work, result.ledger), work)
         layers = ledger.budget.layers.copy()
         paths = {}
-        for depth, limits in enumerate(assignment.bounds, 2):
+        for depth, key, limits in _quota_paths(carrier, assignment):
             name = f"delegation:{depth}"
             if name in layers:
                 raise ValueError("委派层名称冲突")
-            key = carrier, assignment.path[:depth]
             paths[name] = key
             layer = self.quotas.get(key, BudgetLayer(limits))
             if layer.limits != limits:
@@ -200,6 +198,12 @@ class Operation:
         updated = replace(self, total=total, owners=owners, carriers=self.carriers | {carrier: local},
                           quotas=quotas, assignments=self.assignments | {ref.call_id: assignment})
         return OperationResult(result.reason, updated, work)
+
+
+def _quota_paths(carrier, assignment):
+    """计时和调用按同一委派路径逐层累计，第一层是主执行者。"""
+    for depth, limits in enumerate(assignment.bounds, 2):
+        yield depth, (carrier, assignment.path[:depth]), limits
 
 
 def _duration(intervals):

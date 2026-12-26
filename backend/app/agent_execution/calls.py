@@ -54,6 +54,15 @@ class CallLedger:
     active: tuple[tuple[int, int], ...] = ()
     source: tuple["Operation", "Carrier"] | None = field(default=None, repr=False)
 
+    def operation_calls(self):
+        """沿用当前载体的最新调用，其他载体只读操作快照。"""
+        yield from self.calls.values()
+        if self.source:
+            operation, carrier = self.source
+            for key, local in operation.carriers.items():
+                if key != carrier:
+                    yield from local.calls.values()
+
     def local(self) -> "CallLedger":
         """载体只保存自身事实。共享层和其他载体计划每次从最新操作重新取得。"""
         layers = self.budget.layers.copy()
@@ -134,12 +143,7 @@ def _duplicate_risk(ledger, ref, accepted):
     """按业务给出的重复风险范围核对。未标范围时不能推断与已标范围独立。"""
     if ref.kind != "model":
         return False
-    records = ledger.calls.values()
-    if ledger.source:
-        operation, carrier = ledger.source
-        records = (*records, *(r for key, local in operation.carriers.items() if key != carrier
-                               for r in local.calls.values()))
-    for record in records:
+    for record in ledger.operation_calls():
         old = record.ref
         if old.kind != "model" or not record.pending:
             continue

@@ -187,3 +187,26 @@ def test_zero_requests_retains_verified_part_and_gap_on_last_response():
     assert partial.outcome.feedback.gaps == (gap,)
     assert partial.outcome.deliverable == SCOPE
     assert partial.capacity.budget == ledger.budget
+
+
+@pytest.mark.parametrize("ref,reason", [
+    (replace(MODEL, scope=frozenset({"outside"})), "unauthorized_scope"),
+    (replace(MODEL, owner="other"), "owner_mismatch"),
+])
+def test_direct_reservation_checks_call_identity(ref, reason):
+    accepted, ledger = start()
+    result = ae.reserve_work(accepted, ledger, CURRENT, ae.WorkRequest(ref))
+    assert (result.decision.action, result.decision.reason) == ("stop", reason)
+    assert result.ledger == ledger
+
+
+@pytest.mark.parametrize("resource", ["input", "output"])
+def test_inference_only_tool_requires_remaining_tokens(resource):
+    accepted, ledger = start()
+    layer = ae.BudgetLayer({"requests": 1, "tools": 1, "input": 5, "output": 5}, settled={resource: 5})
+    ledger = ae.CallLedger(ae.ExecutionBudget({"task": layer, "operation": layer}))
+    tool = ae.WorkRequest(ae.CallRef("query", "turn1", "tool", SCOPE), tool_value="inference")
+    result = ae.reserve_work(accepted, ledger, CURRENT, tool)
+    assert (result.decision.action, result.decision.reason) == ("stop", "no_followup")
+    assert result.ledger == ledger
+    assert ae.reserve_work(accepted, ledger, CURRENT, replace(tool, tool_value="evidence")).decision.action == "continue"

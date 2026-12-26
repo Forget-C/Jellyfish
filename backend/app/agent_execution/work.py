@@ -34,6 +34,26 @@ class WorkDecision:
     ledger: CallLedger
 
 
+def call_restriction(decision: ExecutionDecision, ref: CallRef) -> str | None:
+    """无局部标记的调用按整份受理核对，不能凭局部资格扩大执行范围。"""
+    context = decision.context
+    if not (ref.scope or context.scope) <= decision.scope:
+        return "unauthorized_scope"
+    if context.claim_id:
+        return None if ref.owner == context.claim_id else "claim_expired"
+    return None if ref.owner == context.carrier_id else "owner_mismatch"
+
+
+def _followup(budget):
+    # 仅排除连最小一次推理也无法容纳的情况，实际外发仍按完整内容申请。
+    resources = {"input", "output"}
+    limits = (budget.model, *(layer.limits for layer in budget.layers.values()))
+    minimum = {"requests": 1}
+    for layer in limits:
+        minimum.update(dict.fromkeys(resources.intersection(layer), 1))
+    return check_budget(budget, minimum)
+
+
 def reserve_work(
     accepted: ExecutionDecision, ledger: CallLedger, facts: Eligibility, work: WorkRequest,
     *, pending: CallRef | None = None,
@@ -51,15 +71,18 @@ def reserve_work(
     decision = check_eligibility(accepted, operation, facts)
     if decision.action != "continue":
         return WorkDecision(decision, ledger)
+    restriction = call_restriction(decision, work.ref)
     if tool and work.tool_value not in ("candidate", "effect", "evidence", "inference"):
-        return WorkDecision(replace(decision, action="stop", reason="unknown_tool_value"), ledger)
+        restriction = restriction or "unknown_tool_value"
+    if restriction:
+        return WorkDecision(replace(decision, action="stop", reason=restriction), ledger)
     result = record_call(
         ledger, work.ref, "reserve", approved=True, step=work.step,
         tokens=work.tokens, correction=work.correction,
     )
     if tool and work.tool_value == "inference" and result.reason == "reserved":
         # 试算后续推理，若无望则连本次工具预占也不提交。
-        followup = check_budget(result.ledger.budget, {"requests": 1})
+        followup = _followup(result.ledger.budget)
         if followup.reason != "allow":
             action = "verify" if followup.reason == "verify" else "stop"
             return WorkDecision(replace(
@@ -77,6 +100,8 @@ def _verify_received(accepted, ledger, facts, pending):
     decision = check_eligibility(accepted, "read", facts)
     if decision.action != "continue":
         return WorkDecision(decision, ledger)
+    if not (pending.scope or accepted.context.scope) <= decision.scope:
+        return WorkDecision(replace(decision, action="stop", reason="unauthorized_scope"), ledger)
     record = ledger.calls.get(pending.call_id)
     if not record or record.ref != pending or record.status not in ("success", "executed"):
         return WorkDecision(replace(decision, action="stop", reason="unmatched"), ledger)

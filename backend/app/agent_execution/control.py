@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from collections.abc import Callable
 
 from .admission import ExecutionDecision, ExecutionFeedback, verify
-from .basis import BasisCheck, check_basis
+from .basis import BasisCheck, check_basis, review_changes
 from .budget import BudgetDecision, check_budget
 from .calls import CallDecision, CallLedger, CallRef, record_call
 from .dispatch import DispatchDecision
@@ -13,7 +13,7 @@ from .evidence import Finding, Problem
 from .exploration import Exploration
 from .human import HumanQuestion, check_human
 from .tokens import TokenUsage
-from .work import WorkDecision, WorkRequest, reserve_work
+from .work import WorkDecision, WorkRequest, call_restriction, reserve_work
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,11 @@ class _Review:
     accepted: ExecutionDecision
     current: ExecutionDecision
     verified: ExecutionDecision
+    eligibility: Eligibility
+    basis: BasisCheck
+    work: WorkRequest | None
+    alternative: bool
+    evidence: Finding | None
 
 
 @dataclass(frozen=True)
@@ -75,9 +80,9 @@ class ExecutionRules:
 
         if current.action != "continue":
             return result(current)
-        pending = self._pending(current.scope, reviewed)
+        pending = self._pending(current, reviewed)
         if pending:
-            return result(replace(current, action="verify", reason=pending))
+            return result(pending)
         if any(f.problem.object_ref not in current.context.scope for f in feedback.findings):
             return result(replace(current, action="stop", reason="unauthorized_scope"))
         if (evidence and evidence.kind == "effective_decision"
@@ -85,18 +90,26 @@ class ExecutionRules:
                 and evidence.problem == (problem or (question and question.problem))):
             feedback = replace(feedback, findings=(*feedback.findings, evidence))
         review = verify(accepted, feedback)
-        if review.action == "reject" or (review.outcome and review.outcome.goal_met):
+        if review.action == "reject":
             return result(review)
-        state = _Review(accepted=replace(accepted, progress=review.progress),
-                        current=replace(current, progress=review.progress), verified=review)
-        return self._next(
-            state, history=history,
-            eligibility=eligibility, basis=basis, work=work, question=question,
-            problem=problem, alternative=alternative, evidence=evidence,
-        )
+        if review.outcome and review.outcome.goal_met:
+            return result(self._finish(current, basis, review, reviewed))
+        state = _Review(replace(accepted, progress=review.progress),
+                        replace(current, progress=review.progress), review,
+                        eligibility, basis, work, alternative, evidence)
+        return self._next(state, history, question, problem, reviewed)
 
-    def _next(self, state: _Review, *, history, eligibility, basis,
-              work, question, problem, alternative, evidence):
+    def _finish(self, current, basis, review, reviewed):
+        # 局部执行可独立继续，整体结束须排除其他范围的已知失效与未决回执。
+        if not review.outcome or not review.outcome.completed:
+            return review
+        completed = replace(current, scope=review.outcome.completed, progress=review.progress)
+        checked = review_changes(completed, basis).decision
+        if checked.action != "continue":
+            return checked
+        return self._pending(completed, reviewed, whole=True) or review
+
+    def _next(self, state: _Review, history, question, problem, reviewed):
         review = state.verified
         pending = history.pending.union(f for f in review.progress.gains if f.problem in history.stopped)
         history = replace(history, progress=review.progress, pending=pending)
@@ -109,24 +122,19 @@ class ExecutionRules:
             if problem and question.problem != problem:
                 return result(replace(current, action="stop", reason="invalid_question"))
             problem = question.problem
-            human = check_human(state.accepted, eligibility, basis, question)
-            ending = work is None and human.decision.action == "stop"
+            human = check_human(state.accepted, state.eligibility, state.basis, question)
+            ending = state.work is None and human.decision.action == "stop"
             if not ending and human.decision.action != "continue":
                 condition = question.condition if human.decision.action == "wait" else None
                 return result(human.decision, condition)
-        if work is None:
+        if state.work is None:
             if review.outcome is None:
                 review = replace(current, action="verify", reason="review_goal")
-            return result(review)
-        return self._apply_work(
-            state, history=history,
-            eligibility=eligibility, basis=basis, work=work, problem=problem,
-            alternative=alternative, evidence=evidence,
-        )
+            return result(self._finish(current, state.basis, review, reviewed))
+        return self._apply_work(state, history, problem)
 
-    def _apply_work(self, state: _Review, *, history, eligibility, basis, work, problem,
-                    alternative, evidence):
-        current = state.current
+    def _apply_work(self, state: _Review, history, problem):
+        current, work, evidence = state.current, state.work, state.evidence
         reason = _restriction(current, state.verified, work, problem)
         proposed = history
         if not reason and evidence and problem and evidence.problem == problem:
@@ -134,15 +142,16 @@ class ExecutionRules:
             reason = _problem_restriction(proposed.progress, current.scope, problem)
             if reason:
                 history = replace(history, progress=proposed.progress)
-        reason = reason or _stopped(proposed, current.scope, problem, work.exploration_step, alternative)
+        reason = reason or _stopped(proposed, current.scope, problem, work.exploration_step, state.alternative)
         if reason:
             stopped = replace(current, action="stop", reason=reason, progress=history.progress)
             return ControlResult(stopped, self.ledger, history)
-        return self._reserve(state.accepted, eligibility, basis, work, history, proposed)
+        return self._reserve(state, history, proposed)
 
-    def _reserve(self, accepted, eligibility, basis, work, history, proposed):
+    def _reserve(self, state, history, proposed):
+        accepted, eligibility, work = state.accepted, state.eligibility, state.work
         if work.ref.kind == "model" or work.tool_value == "inference":
-            model = check_basis(accepted, "dispatch", eligibility, basis).decision
+            model = check_basis(accepted, "dispatch", eligibility, state.basis).decision
             if model.action != "continue":
                 return ControlResult(model, self.ledger, history)
         reservation = reserve_work(accepted, self.ledger, eligibility, work)
@@ -151,14 +160,17 @@ class ExecutionRules:
         return ControlResult(replace(reservation.decision, progress=proposed.progress),
                              reservation.ledger, proposed)
 
-    def _pending(self, scope, reviewed):
-        for record in sorted(self.ledger.calls.values(), key=lambda r: r.ref.call_id):
-            if record.ref.scope and record.ref.scope.isdisjoint(scope):
+    def _pending(self, current, reviewed, *, whole=False):
+        calls = self.ledger.operation_calls() if whole else self.ledger.calls.values()
+        for record in sorted(calls, key=lambda r: r.ref.call_id):
+            scope = current.scope & (record.ref.scope or current.scope)
+            if not scope:
                 continue
             if record.status == "reserved" or record.pending:
-                return record.status
-            if record.status in ("success", "saved", "executed") and record.ref not in reviewed:
-                return "received"
+                return replace(current, action="verify", reason=record.status, scope=scope)
+            if (record.ref.call_id in self.ledger.calls and record.status in ("success", "saved", "executed")
+                    and record.ref not in reviewed):
+                return replace(current, action="verify", reason="received", scope=scope)
         return None
 
 
@@ -166,11 +178,9 @@ def _restriction(current, review, work, problem):
     scope = current.scope
     if work.ref.scope != scope or (problem and scope != {problem.object_ref}):
         return "unauthorized_scope"
-    if current.context.claim_id:
-        if work.ref.owner != current.context.claim_id:
-            return "claim_expired"
-    elif work.ref.owner != current.context.carrier_id:
-        return "owner_mismatch"
+    restriction = call_restriction(current, work.ref)
+    if restriction:
+        return restriction
     if review.outcome and scope & review.outcome.completed:
         return "scope_complete"
     if problem and (problem.goal != current.context.goal or problem.basis != current.context.basis):

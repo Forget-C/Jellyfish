@@ -77,6 +77,15 @@ class BasisCheck:
     deleted: frozenset[str] = frozenset()
     changed: frozenset[str] = frozenset()
 
+    def adoption(self, context: ExecutionContext, scope: frozenset[str]) -> AdoptionReceipt | None:
+        """正式回执只解释原载体在本范围内的自身变更。"""
+        receipt = self.receipt
+        if (receipt and receipt.matches(context, self.revision)
+                and receipt.scope in scope & self.changed
+                and receipt.scope not in self.deleted | self.human_edits):
+            return receipt
+        return None
+
 
 @dataclass(frozen=True)
 class BasisReview:
@@ -85,6 +94,7 @@ class BasisReview:
     decision: ExecutionDecision
     regressions: frozenset[Finding] = frozenset()
     adopted: AdoptionReceipt | None = None
+    invalidated: frozenset[str] = frozenset()
 
 
 def check_basis(
@@ -97,10 +107,13 @@ def check_basis(
     work = check_eligibility(accepted, action, eligibility)
     if work.action != "continue":
         return BasisReview(work)
-    return _check_current(work, facts, action == "dispatch")
+    return check_current(work, facts, action == "dispatch")
 
 
-def _check_current(work: ExecutionDecision, facts: BasisCheck, dispatch: bool) -> BasisReview:
+def check_current(
+    work: ExecutionDecision, facts: BasisCheck, dispatch: bool, *, origin: ExecutionContext | None = None,
+) -> BasisReview:
+    """资格已核实后再检查依据。关联接续的采用回执只认原载体。"""
     if facts.terminal is not False:
         return BasisReview(replace(work, action="stop", reason="terminal"))
     if facts.source not in ("formal", "draft"):
@@ -114,44 +127,43 @@ def _check_current(work: ExecutionDecision, facts: BasisCheck, dispatch: bool) -
         restriction = facts.model.restriction() if facts.model else ("verify", "model_unavailable")
         if restriction:
             return BasisReview(replace(work, action=restriction[0], reason=restriction[1]))
-    return _review_receipt(work, facts)
+    return review_changes(work, facts, origin=origin)
 
 
-def _review_receipt(work: ExecutionDecision, facts: BasisCheck) -> BasisReview:
-    receipt = facts.receipt
-    if (
-        not receipt or not receipt.matches(work.context, facts.revision)
-        or receipt.scope not in work.scope & facts.changed
-        or receipt.scope in facts.deleted | facts.human_edits
-    ):
-        receipt = None
+def review_changes(
+    work: ExecutionDecision, facts: BasisCheck, *, origin: ExecutionContext | None = None,
+) -> BasisReview:
+    """只根据已知变更撤销失效依据，不授予任何新范围的访问权。"""
+    receipt = facts.adoption(origin or work.context, work.scope)
     progress = work.progress
     problems = progress.unresolved | {f.problem for f in progress.facts | progress.answers}
     changed = facts.changed | facts.deleted | facts.human_edits
     own = frozenset({receipt.scope}) if receipt else frozenset()
+    # 关联接续会整体迁移历史，必须剔除其他范围已知失效的结果，但只暂停当前受影响的动作。
+    scope = work.context.scope if origin else work.scope
     stale = {
-        p for p in problems if p.object_ref in work.scope
+        p for p in problems if p.object_ref in scope
         and (p.object_ref in changed - own
              or p.dependencies & (changed - own if p.object_ref in own else changed))
     }
-    affected = (changed & work.scope - own) | {p.object_ref for p in stale}
-    if not affected:
-        remaining = work.scope - own
-        if not remaining:
-            return BasisReview(replace(work, action="reconcile", reason="already_adopted"), adopted=receipt)
-        return BasisReview(replace(work, reason="basis_current", scope=remaining), adopted=receipt)
+    invalidated = (changed & scope - own) | {p.object_ref for p in stale}
+    affected = invalidated & work.scope
     removed = frozenset(f for f in progress.facts if f.problem in stale)
     updated = replace(
         progress, facts=progress.facts - removed, gains=progress.gains - removed,
         answers=frozenset(a for a in progress.answers if a.problem not in stale),
         unresolved=progress.unresolved | stale, neutral=progress.neutral - stale,
     )
+    work = replace(work, progress=updated)
+    review = BasisReview(work, frozenset(f for f in removed if f.kind == "verified_result"), receipt, invalidated)
+    if not affected:
+        remaining = work.scope - own
+        if not remaining:
+            return replace(review, decision=replace(work, action="reconcile", reason="already_adopted"))
+        return replace(review, decision=replace(work, reason="basis_current", scope=remaining))
     action, reason = "verify", "basis_changed"
     if facts.deleted & affected:
         action, reason = "stop", "target_deleted"
     elif facts.human_edits & affected:
         action, reason = "stop", "human_edit"
-    return BasisReview(
-        replace(work, action=action, reason=reason, scope=affected, progress=updated),
-        frozenset(f for f in removed if f.kind == "verified_result"), receipt,
-    )
+    return replace(review, decision=replace(work, action=action, reason=reason, scope=affected))

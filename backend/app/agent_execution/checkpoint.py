@@ -2,11 +2,11 @@
 
 from dataclasses import dataclass, replace
 
-from .admission import ExecutionDecision
-from .basis import BasisCheck, BasisReview, check_basis
+from .admission import ExecutionContext, ExecutionDecision
+from .basis import BasisCheck, BasisReview, check_current
 from .calls import CallLedger, CallRef
 from .dispatch import check_dispatch
-from .eligibility import Eligibility
+from .eligibility import Eligibility, check_eligibility
 from .exploration import Exploration
 
 
@@ -27,10 +27,20 @@ class ExecutionCheckpoint:
 
 def resume(point: ExecutionCheckpoint, eligibility: Eligibility, basis: BasisCheck) -> BasisReview:
     """仅定位待处理步骤。外发、写入及消耗仍分别申请，余额沿用原账本。"""
+    return resume_from(point, eligibility, basis, origin=None)
+
+
+def resume_from(
+    point: ExecutionCheckpoint, eligibility: Eligibility, basis: BasisCheck, *, origin: ExecutionContext | None,
+) -> BasisReview:
+    """原地恢复与关联接续共用核对路径，执行资格始终按当前载体检查。"""
     progress = point.exploration.progress if point.exploration else point.accepted.progress
     work = replace(point.accepted, capacity=None,
                    progress=replace(progress, gains=frozenset(), neutral=frozenset()))
-    review = check_basis(work, "read", eligibility, basis)
+    checked = check_eligibility(work, "read", eligibility)
+    if checked.action != "continue":
+        return BasisReview(checked)
+    review = check_current(checked, basis, False, origin=origin)
     decision = review.decision
     if decision.action != "continue":
         return review

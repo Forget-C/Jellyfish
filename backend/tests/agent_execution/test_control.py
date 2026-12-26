@@ -198,3 +198,29 @@ def test_out_of_scope_feedback_cannot_unlock_work():
     result = start().decide(CURRENT, BASIS, feedback, work=WORK)
     assert result.decision.reason == "unauthorized_scope"
     assert not result.ledger.calls
+
+
+@pytest.mark.parametrize("event", ["reserved", "unknown", "success"])
+def test_local_switch_cannot_finish_over_pending_call(event):
+    rules = start()
+    held = rules.decide(CURRENT, BASIS, GAPS, work=WORK).ledger
+    if event != "reserved":
+        held = replace(rules, ledger=held).receipt(REF, event).ledger
+    result = replace(rules, ledger=held).decide(replace(CURRENT, scope=frozenset("b")), BASIS, DONE)
+    assert result.decision.scope == A
+    assert result.decision.action == "verify"
+    assert result.decision.outcome is None
+    assert result.ledger == held
+
+
+def test_local_switch_cannot_finish_with_deleted_target():
+    result = start().decide(CURRENT, replace(BASIS, deleted=frozenset("b")), DONE)
+    assert (result.decision.action, result.decision.reason) == ("stop", "target_deleted")
+    assert result.decision.outcome is None
+
+
+def test_partial_delivery_excludes_deleted_target_outside_current_action():
+    report = replace(GAPS, deliverable=frozenset("bc"))
+    result = start().decide(CURRENT, replace(BASIS, deleted=frozenset("b")), report)
+    assert (result.decision.action, result.decision.reason) == ("stop", "target_deleted")
+    assert result.decision.scope == {"b"} and result.decision.outcome is None
