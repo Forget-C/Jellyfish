@@ -221,7 +221,6 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
   }, [conversationGeneration, resetUpload, snapshot])
 
   const sending = submitting || lifecycle.commandPending
-  const draftLocked = resetting || ((submitting || lifecycle.busy) && !lifecycle.reconnecting && !lifecycle.uncertain)
   useExperimentLeaveStatus(Boolean(text.trim() || files.length))
 
   const selectModel = async (kind: ModelKind, value: string) => {
@@ -488,18 +487,18 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
         icon={<CompressOutlined aria-hidden="true" />} title={uiText('压缩对话')} aria-label={uiText('压缩对话')}
         loading={compaction.running} disabled={compactionBlocked || compaction.running || saving}
         onClick={() => void compaction.compact()} />}
-      addAction={<Upload accept="image/*,video/*" disabled={draftLocked || upload.uploading} showUploadList={false} beforeUpload={file => {
+      addAction={<Upload accept="image/*,video/*" disabled={resetting || upload.uploading} showUploadList={false} beforeUpload={file => {
         void upload.uploadFile(file, 'chat', saved => editFiles(old => [...old, saved]))
         return false
       }}><Button type="text" className="experiment-add-trigger" icon={<PlusOutlined />} title={uiText('添加素材')}
-        aria-label={uiText('添加素材')} disabled={draftLocked || upload.uploading} /></Upload>}
+        aria-label={uiText('添加素材')} disabled={resetting || upload.uploading} /></Upload>}
       stopAction={stoppableTurn ? {
         label: uiText('停止回复'), loading: lifecycle.stopping, disabled: lifecycle.stopping,
         onClick: () => void stop(),
       } : undefined}
       feedback={(files.length || feedback || (compactionAvailable && compaction.notice)) ? <>
         {files.length > 0 && <div className="experiment-chat-attachments">
-          {files.map(file => <Button key={file.id} disabled={draftLocked} title={file.name}
+          {files.map(file => <Button key={file.id} disabled={resetting} title={file.name}
             aria-label={uiText('移除{{label}}：{{name}}', { label: uiText('素材'), name: file.name })}
             icon={file.type === 'image' ? <ExperimentReferenceImage id={file.id} name={file.name} /> : <VideoCameraOutlined />}
             onClick={() => editFiles(old => old.filter(f => f.id !== file.id))}><span>{file.name}</span> ×</Button>)}
@@ -509,7 +508,7 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
       </> : null}>
       <Suggestion block items={['/imagegen', '/videogen'].map(value => ({ label: value, value }))} onSelect={value => editText(value + ' ')}>
         {({ onTrigger, onKeyDown, open }) => <Input.TextArea aria-label={uiText('聊天消息')} placeholder={uiText('输入消息，或添加素材')}
-          variant="borderless" className="experiment-prompt-input" autoSize={{ minRows: 1, maxRows: 6 }} disabled={draftLocked} value={text}
+          variant="borderless" className="experiment-prompt-input" autoSize={{ minRows: 1, maxRows: 6 }} disabled={resetting} value={text}
           onChange={event => { editText(event.target.value); onTrigger(event.target.value === '/' ? undefined : false) }}
           onKeyDown={event => { if (open) onKeyDown(event) }}
           onPressEnter={event => { if (!open && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />}
