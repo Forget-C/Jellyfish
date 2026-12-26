@@ -13,6 +13,7 @@ from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_requ
 
 class DirectionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    suggestion: str = Field(default='', max_length=2000, description='只指导本次所选范围的导演判断')
     edit_token: UUID
     redo: bool = False
     request_id: UUID
@@ -20,7 +21,7 @@ class DirectionRequest(BaseModel):
     target: str = Field(description='指定场次或条目 ID，空字符串表示方案拍摄范围内的完整阐述')
 
 
-def direction_scope(plan, target, redo=False):
+def direction_scope(plan, target, redo=False, *, suggestion=''):
     """正向投影正文。未决仅阻止包含相应位置的任务，不以原文或旧解释补项。"""
     script = plan.structured_script
     proof = script.get('conversion') or {}
@@ -67,7 +68,7 @@ def direction_scope(plan, target, redo=False):
         included = {row['id'] for scene in scenes for row in [scene, *scene['items']]}
         requirements['timings'] = {key: value for key, value in requirements['timings'].items()
                                    if not key or key in included}
-    return DirectionScope(redo=redo, target=target, scenes=scenes, requirements=requirements,
+    return DirectionScope(suggestion=suggestion, redo=redo, target=target, scenes=scenes, requirements=requirements,
                           script_requirements=script.get('requirements') or '', statement=statement, decisions=related)
 
 
@@ -85,7 +86,7 @@ async def submit_direction(db, chapter, plan_id, body):
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
     return await create_one_shot_task(
-        db, **request, inputs=direction_scope(plan, body.target, body.redo),
+        db, **request, inputs=direction_scope(plan, body.target, body.redo, suggestion=body.suggestion),
         project_id=chapter.project_id, reject_active=True, title='生成导演决定',
         metadata=dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision))
 
@@ -117,7 +118,8 @@ async def check_choice(db, chapter, plan, task_id, direction):
     result = task.result or {}
     target = scope.target
     if (meta['chapter_id'] != chapter.id or result.get('status') != 'candidate'
-            or result.get('target') != target or scope != direction_scope(plan, target, scope.redo)):
+            or result.get('target') != target
+            or scope != direction_scope(plan, target, scope.redo, suggestion=scope.suggestion)):
         raise HTTPException(409, '导演决定依据已变化，仅可比较')
     current = plan.direction or {}
     decisions = dict(current.get('decisions', {}))

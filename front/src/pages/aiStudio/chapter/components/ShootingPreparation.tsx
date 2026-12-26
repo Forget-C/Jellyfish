@@ -181,7 +181,7 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
           </div>
         }))}
     </ShootingScope>}
-    {ready && script && <ShootingDirection scenes={script.scenes} order={shootingOrder} value={plan?.direction}
+    {ready && script && <ShootingDirection draftKey={key && key + 'direction-suggestions'} scenes={script.scenes} order={shootingOrder} value={plan?.direction}
       start={startDirection} revision={plan?.revision} changed={changed} pending={waits}
       restored={direction.restored} recoverable={!!plan && !direction.failed}
       remember={input => { setDirectionInput(input); direction.persist(input) }}

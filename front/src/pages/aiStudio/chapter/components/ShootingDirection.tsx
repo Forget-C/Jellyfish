@@ -1,4 +1,4 @@
-import type { DirectionEntry, DirectionInput, Sharing } from './planDraft'
+import { usePlanDraft, type DirectionEntry, type DirectionInput, type Sharing } from './planDraft'
 import { Button, Checkbox, Input, Space } from 'antd'
 import { useRef, useState } from 'react'
 import { GenerationComparison } from '../../../../components/GenerationComparison'
@@ -7,8 +7,9 @@ import { FilmService, type PlanDirection, type PlanRead } from '../../../../serv
 import { useUiText } from '../../../../uiText'
 
 /** 草稿与方案自动保存隔离，一次只采用一个范围的决定。 */
-export function ShootingDirection({ scenes, order, value, busy, editing, edit, restored, remember, recoverable, adopt, start, revision, changed, pending }: {
-  start: (target: string, requestId: string, redo: boolean) => Promise<{ taskId: string; revision: number } | null | undefined>
+export function ShootingDirection({ draftKey, scenes, order, value, busy, editing, edit, restored, remember, recoverable, adopt, start, revision, changed, pending }: {
+  draftKey: string | null
+  start: (target: string, requestId: string, redo: boolean, options?: { suggestion?: string }) => Promise<{ taskId: string; revision: number } | null | undefined>
   revision?: number
   changed: boolean
   pending?: Set<string> | null
@@ -30,6 +31,16 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
   const [notice, setNotice] = useState('')
   const [candidate, setCandidate] = useState(restored?.candidate)
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
+  // 已受理的建议仅用于本机回看，重开后由用户选择是否再次发送。
+  const history = usePlanDraft<Record<string, string>>(draftKey, input =>
+    !!input && typeof input === 'object' && Object.values(input).every(text => typeof text === 'string' && text.length <= 2000))
+  const [previous, setPrevious] = useState(history.restored ?? {})
+  const [suggestions, setSuggestions] = useState<Record<string, string>>({})
+  const suggestion = suggestions[target] ?? ''
+  const changeSuggestion = (text: string) => {
+    setSuggestions({ ...suggestions, [target]: text })
+    setRequestId(crypto.randomUUID())
+  }
   const statement = value?.statement ?? ''
   const decisions = value?.decisions ?? {}
   const targets = scenes.flatMap((scene, index) => {
@@ -79,13 +90,24 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
   }
   const blocked = scenes.some(scene => order.includes(scene.id) && scene.items.some(item =>
     (!target || target === scene.id || target === item.id) && pending?.has(item.id)))
+  const affected = scenes.filter(scene => order.includes(scene.id) &&
+    (!target || target === scene.id || scene.items.some(item => item.id === target)))
+    .flatMap(scene => [scene.id, ...scene.items.filter(item => !target || target === scene.id || item.id === target).map(item => item.id)])
+  const relevant = [statement, ...affected.map(original)].filter(Boolean)
   const stale = candidate !== undefined && (candidate.revision !== revision || changed)
   const generate = async () => {
     setRunning(true)
     setNotice('')
     try {
-      const job = await start(target, requestId, !!original(target))
+      const job = await start(target, requestId, !!original(target), { suggestion: suggestion.trim() })
       if (!job) throw new Error(t('启动导演任务失败'))
+      if (suggestion.trim() || previous[target]) {
+        const saved = { ...previous }
+        if (suggestion.trim()) saved[target] = suggestion.trim()
+        else delete saved[target]
+        setPrevious(saved)
+        history.persist(Object.keys(saved).length ? saved : undefined)
+      }
       for (;;) {
         const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: job.taskId })
         if (!data) throw new Error(t('读取任务失败'))
@@ -155,6 +177,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
         persist()
         if (!running) {
           setCandidate(undefined)
+          setSuggestions({})
           edit(false)
         }
       }
@@ -237,6 +260,18 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
         : !candidate && !common && !extra.length && sharing.reason === undefined && draft === original(target) && <>
           <p>{original(target) ? t('仅重做所选决定，选择并保存后替换。') : target ? t('只补所选位置的局部决定。') : t('为方案拍摄范围内的全部场次生成完整阐述。')}
             {t('沿用方案要求和相关决定，查阅所选正式剧本。最多两次文本模型请求，费用未知。首次授权会保存方案。')}</p>
+          <label className="chapter-editor-field">{t('本次生成建议')}
+            <Input.TextArea aria-label={t('本次生成建议')} placeholder={t('选填，仅指导本次生成')}
+              autoSize={{ minRows: 1, maxRows: 4 }} maxLength={2000} disabled={busy || running}
+              value={suggestion} onChange={event => changeSuggestion(event.target.value)} />
+          </label>
+          {previous[target] && previous[target] !== suggestion && <p style={{ overflowWrap: 'anywhere' }}>
+            {t('生成时建议')} · {previous[target]}{' '}
+            <Button disabled={busy || running} onClick={() => changeSuggestion(previous[target])}>{t('复用上次建议')}</Button>
+          </p>}
+          {suggestion.trim() && relevant.length > 0 && <p role="status" style={{ overflowWrap: 'anywhere' }}>
+            {t('请核对建议与已有决定，冲突时请先调整建议')} · {[...new Set(relevant)].join(' / ')}
+          </p>}
           <Button disabled={busy || changed || !order.length} loading={running} onClick={() => void generate()}>
             {original(target) ? t('授权重做所选决定') : t('授权生成导演决定')}
           </Button>
@@ -264,6 +299,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
           if (entries.length && !window.confirm(t('放弃未采用的导演决定并清除本机暂存？'))) return
           choose('', [])
           setFilter('')
+          setSuggestions({})
           edit(false)
         }}>{t('取消编辑')}</Button>
         <Button type="primary" disabled={busy || stale || !draft.trim() || !modified || !!invalid ||

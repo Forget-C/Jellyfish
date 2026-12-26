@@ -3,6 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 export type DirectionRequest = {
+    /**
+     * 只指导本次所选范围的导演判断
+     */
+    suggestion?: string;
     edit_token: string;
     redo?: boolean;
     request_id: string;
