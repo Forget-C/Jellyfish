@@ -156,3 +156,5 @@ class PlanRead(PlanIdentity):
     production_objects: list[ProductionObject] = Field(default_factory=list)
     shooting_order: list[str]
     direction: PlanDirection | None
+    design_reviews: dict[str, dict[str, list[str]]] = Field(
+        default_factory=dict, description="按专业和采用位置列出已变化的直接依据")

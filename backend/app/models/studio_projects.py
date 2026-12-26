@@ -333,7 +333,15 @@ class ShootingPlan(Base, TimestampMixin):
     object_designs: Mapped[list[dict] | None] = mapped_column(JSON)
     arrangements: Mapped[dict | None] = mapped_column(JSON)
     manual_objects: Mapped[list[dict] | None] = mapped_column(JSON)
-    direction: Mapped[dict | None] = mapped_column(JSON)
+    design_data: Mapped[dict | None] = mapped_column("direction", JSON)
+
+    @property
+    def direction(self) -> dict | None:
+        """采用时的依据仅供服务端复查，不进入编辑、授权或候选内容。"""
+        if self.design_data is None:
+            return None
+        return {key: value for key, value in self.design_data.items() if key != "_basis"}
+
     selected_scenes: Mapped[list[str] | None] = mapped_column("shooting_order", JSON)
 
     @property

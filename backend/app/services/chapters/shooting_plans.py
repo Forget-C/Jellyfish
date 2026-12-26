@@ -10,6 +10,7 @@ from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
 from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanSummary
 from app.services.studio.project_access import require_project
+from app.services.chapters.plan_impact import adopted_basis, design_reviews
 from app.services.chapters.plan_editor import new_editor, require_editor
 from app.services.chapters.production_objects import arranged, check_batch, enumerate_objects, update_designs, validate_designs, validate_looks
 
@@ -112,6 +113,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         await _check_project(db, chapter, body.expected_project_requirements)
     direction = body.direction.model_dump() if body.direction else None
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
+    previous = plan.direction if plan else None
     designs = update_designs((plan.object_designs or []) if plan else [], body.object_design, body.object_decision)
     if body.direction_task_id and (not plan or not direction):
         raise HTTPException(422, "采用候选须指定已有方案和导演决定")
@@ -231,7 +233,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             if set(direction.get("reasons", {})) - (set(shared) & direction["decisions"].keys()):
                 raise HTTPException(422, "仅共同设计的局部例外可以填写原因")
     if direction is not None:
-        plan.direction = direction
+        plan.design_data = adopted_basis(plan, previous, direction, body.requirements)
     if not body.revision:
         db.add(plan)
     if body.requirements is not None:
@@ -245,5 +247,6 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
 def detail(plan: ShootingPlan) -> PlanRead:
     """按方案持有的剧本恢复直接列入和手动添加的制作对象。"""
     result = PlanRead.model_validate(plan)
+    result.design_reviews = design_reviews(plan)
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)
     return result
