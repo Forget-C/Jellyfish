@@ -500,7 +500,12 @@ class FactBatches:
         reserve = bool(stage['pending_review'])
         if not budget.recovering:
             view = budget.report()
-            if (stage['complete'] or reserve and not stage['questions']
+            # 仅剩已交给独立复核的疑问时，收集者没有新的可执行方向。
+            reviewing = {(gap['start'], gap['excerpt'], gap['need']) for gap in stage.get('ownership_gaps', ())
+                         if 'ownership_review' in gap['actions']}
+            review_only = reserve and all((q['start'], q['excerpt'], q['need']) in reviewing
+                                          for q in stage['questions'])
+            if (stage['complete'] or review_only
                     or any(view[scope]['remaining']['requests'] <= int(reserve) for scope in ('task', 'operation'))):
                 # 首判的查证材料不能泄入盲审。保留出处及未送达状态，不计为复核输入。
                 for receipt in budget.usage.get('delivery', ()):
