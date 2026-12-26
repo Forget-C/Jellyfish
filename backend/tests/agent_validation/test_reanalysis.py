@@ -12,7 +12,7 @@ from .test_owner_correction import call
 
 @pytest.mark.parametrize("unknown", ["retry", "reanalyze_with_new_budget", None])
 def test_reanalysis(unknown):
-    turns = [(call("submit_events", request="initial", body=candidate()), "tool_calls"), ('{"done":true}', "stop")]
+    turns = [(call("submit_events", request="initial", body=candidate()), "tool_calls")]
     replies = [(None, 503)] + turns if unknown else turns * 2
     with workload(iter(replies), provider_handler=provider) as (client, _, receipts, launch):
         def read(path):
@@ -51,21 +51,39 @@ def test_reanalysis(unknown):
         response = submit("redo", followup=redo, **scope)
         if unknown:
             assert response.status_code == 409 and "未核实" in response.text
-            assert current["result"]["budget"]["operation"]["used"]["requests"] == (3 if unknown == "retry" else 2)
+            assert current["result"]["budget"]["operation"]["used"]["requests"] == (2 if unknown == "retry" else 1)
             if unknown == "retry":
                 assert current["result"]["goal"]["verify"][first["task_id"]]["call_id"]
             assert read(CHAPTER) == saved
             assert submit("redo", **scope, followup=dict(redo, accept_duplicate_charge=True)).status_code == 409
-            assert len(receipts) == 3
+            assert len(receipts) == 2
         else:
             new = execute(client, worker, response)
             print(new["task_id"], new.get("error"), len(receipts))
             assert new["result"]["applied"], new.get("error")
-            assert new["result"]["budget"]["operation"]["used"]["requests"] == 2
+            assert new["result"]["budget"]["operation"]["used"]["requests"] == 1
             assert new["task_id"] != first["task_id"]
             assert new["result"]["goal"]["adopted_events"] == [[0, 8], [8, 22], [22, 34], [34, 46]]
             assert read(CHAPTER)["understanding"]["events"] == new["result"]["events"]
             replay = submit("redo", followup=redo, **scope).raise_for_status()
             assert replay.json()["data"]["task_id"] == new["task_id"]
-            assert len(receipts) == 4
+            assert len(receipts) == 2
         assert read("/api/v1/film/tasks/" + first["task_id"] + "/result") == first
+
+
+def test_full_finishes_on_verified_single_event():
+    from .handover import passage
+
+    text = '雨停了。'
+    body = dict(classifications=[passage(text, '雨停了')])
+    rounds = [(call('submit_events', request='one', body=body), 'tool_calls'), ('{"done":true}', 'stop')]
+    with workload(iter(rounds), provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=text, expected_basis_version=read()['basis_version'])).raise_for_status()
+        request = dict(request_id='full', scope='full', basis_version=read()['basis_version'])
+        result = execute(client, launch(), client.post(CHAPTER + '/analysis/tasks', json=request))
+        assert result['result']['goal']['complete']
+        assert result['result']['events'] == read()['understanding']['events']
+        assert len(receipts) == result['result']['budget']['task']['used']['requests'] == 1
