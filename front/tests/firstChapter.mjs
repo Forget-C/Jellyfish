@@ -1,6 +1,7 @@
 import { reopenAnalysis } from './reopenAnalysis.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
+import { existsSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 
 const api = process.argv[2]
@@ -14,9 +15,10 @@ try {
   await server.listen()
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
   browser = await chromium.launch({ headless: true, channel: 'chrome' })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-  page.setDefaultTimeout(35000)
-  await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  let page = await context.newPage()
+  context.setDefaultTimeout(35000)
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   const button = name => page.getByRole('button', { name, exact: true })
   try {
     await page.goto(origin + '/projects/project?tab=chapters')
@@ -33,6 +35,26 @@ try {
     assert.equal(response.status(), 201)
     const task = (await response.json()).data.task_id
     console.log(JSON.stringify({task, body}))
+    if (process.argv[5]) {
+      const deadline = Date.now() + 20000
+      while (!existsSync(process.argv[5])) {
+        assert.ok(Date.now() < deadline)
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      const status = '/api/v1/film/tasks/' + task + '/status'
+      assert.equal((await read(status)).status, 'running')
+      const url = page.url()
+      await page.close()
+      page = await context.newPage()
+      await page.goto(url)
+      await page.getByRole('textbox', { name: '章节原文', exact: true }).waitFor()
+      const reopened = await read(status)
+      assert.equal(reopened.status, 'running')
+      assert.ok(!reopened.cancel_requested)
+      assert.deepEqual(await read(chapter + '/history'), history)
+      console.log('运行中重开', task, reopened.stage)
+      writeFileSync(process.argv[6], '')
+    }
     await page.getByText('待核对 0', { exact: true }).waitFor()
     await reopenAnalysis(page, response, task)
     await page.getByText('待核对 0', { exact: true }).waitFor()
