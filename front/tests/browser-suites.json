@@ -433,6 +433,7 @@
     "canvas-media-access": { "file": "canvasMediaAccess.browser.mjs", "ports": [19227, 18227], "timeoutMs": 180000 },
     "project-access": { "file": "projectAccess.browser.mjs", "ports": [19218, 18218], "timeoutMs": 180000 },
     "project-actors": { "file": "projectActors.browser.mjs", "ports": [4542], "timeoutMs": 120000 },
+    "project-creative-requirements": { "file": "projectCreativeRequirements.browser.mjs", "ports": [19303, 18303], "timeoutMs": 180000 },
     "project-settings": { "file": "projectSettings.browser.mjs", "ports": [4545], "timeoutMs": 90000 },
 
     "project-chapters-ui": { "file": "projectChaptersUi.browser.mjs", "ports": [4541], "timeoutMs": 90000 },
@@ -606,7 +607,7 @@
     "storyboard-draft": ["storyboard-draft"],
     "independent-canvas": ["independent-canvas"],
     "management-ui": ["resource-editor","image-source","asset-detail", "asset-analysis-tasks", "provider-management", "model-management", "runtime-settings", "management-assets", "prompt-management", "file-management", "agent-management"],
-    "home-project-layout": ["project-access", "home-access", "appearance-preferences", "home-activity", "project-lobby", "project-overview", "project-chapters-ui", "project-actors", "project-roles", "project-resources", "project-files", "project-settings", "management-navigation", "lab-navigation", "legacy-labs"],
+    "home-project-layout": ["project-access", "home-access", "appearance-preferences", "home-activity", "project-lobby", "project-overview", "project-chapters-ui", "project-actors", "project-roles", "project-resources", "project-files", "project-settings", "project-creative-requirements", "management-navigation", "lab-navigation", "legacy-labs"],
 
     "lab-ui": ["lab-multimodal-chat", "lab-chat-reset", "lab-composer", "lab-navigation", "lab-template-configuration", "lab-image-references", "lab-video-references", "lab-results", "lab-submission-recovery", "lab-draft-guard"],
     "canvas-design": ["generation-canvas-requirements", "generation-canvas-design-focus", "generation-canvas-associations", "generation-canvas-design-names", "generation-canvas-carried-video", "generation-canvas-carried-images", "generation-canvas-design-references"],

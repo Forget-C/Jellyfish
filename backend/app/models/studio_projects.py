@@ -27,6 +27,13 @@ class Project(Base, TimestampMixin):
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="项目 ID")
     name: Mapped[str] = mapped_column(String(255), nullable=False, comment="项目名称")
     description: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="项目简介")
+    creative_direction: Mapped[str | None] = mapped_column(Text)
+    directing_requirements: Mapped[str | None] = mapped_column(Text)
+    cinematography_requirements: Mapped[str | None] = mapped_column(Text)
+    art_requirements: Mapped[str | None] = mapped_column(Text)
+    performance_requirements: Mapped[str | None] = mapped_column(Text)
+    sound_requirements: Mapped[str | None] = mapped_column(Text)
+    editing_requirements: Mapped[str | None] = mapped_column(Text)
     style: Mapped[ProjectStyle] = mapped_column(String(32), nullable=False, comment="题材/风格")
     visual_style: Mapped[ProjectVisualStyle] = mapped_column(
         String(16),

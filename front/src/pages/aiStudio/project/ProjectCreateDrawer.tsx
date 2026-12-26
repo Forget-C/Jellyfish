@@ -95,7 +95,7 @@ export function ProjectCreateDrawer({ styleOptions, onClose }: {
             </Form.Item>
           </div>
           <div className="project-settings-switch-row">
-            <div><span>{uiText("风格统一")}</span><p>{uiText("所有章节继承项目风格")}</p></div>
+            <div><span>{uiText("风格统一")}</span><p>{uiText("新拍摄方案默认采用项目视觉风格")}</p></div>
             <Form.Item name="unify_style" valuePropName="checked" noStyle><Switch aria-label={uiText("风格统一")} /></Form.Item>
           </div>
         </section>

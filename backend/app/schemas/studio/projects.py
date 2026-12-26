@@ -44,7 +44,18 @@ class ProjectCreate(ProjectBase):
         return value
 
 
-class ProjectUpdate(BaseModel):
+class ProjectRequirements(BaseModel):
+    """项目设置中的可选文字，省略保留原值，空字符串或 null 清空。"""
+    creative_direction: str | None = Field(None, description="共同方向")
+    directing_requirements: str | None = Field(None, description="导演要求")
+    cinematography_requirements: str | None = Field(None, description="摄影要求")
+    art_requirements: str | None = Field(None, description="美术要求")
+    performance_requirements: str | None = Field(None, description="表演要求")
+    sound_requirements: str | None = Field(None, description="声音要求")
+    editing_requirements: str | None = Field(None, description="剪辑要求")
+
+
+class ProjectUpdate(ProjectRequirements):
     @model_validator(mode="before")
     @classmethod
     def reject_rebinding(cls, value: Any) -> Any:
@@ -83,7 +94,7 @@ class ProjectFacts(BaseModel):
         return self.awaiting_answer + self.failed
 
 
-class ProjectRead(ProjectBase):
+class ProjectRead(ProjectBase, ProjectRequirements):
     draft_instance_id: str | None = Field(None, description="区分同号重建项目的本机暂存范围")
     facts: ProjectFacts | None = None
     cover_file_id: str | None = Field(None, description="已保存的项目封面副本 ID")

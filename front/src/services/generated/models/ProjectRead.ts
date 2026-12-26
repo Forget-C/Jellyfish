@@ -7,6 +7,34 @@ import type { ProjectStyle } from './ProjectStyle';
 import type { ProjectVisualStyle } from './ProjectVisualStyle';
 export type ProjectRead = {
     /**
+     * 共同方向
+     */
+    creative_direction?: (string | null);
+    /**
+     * 导演要求
+     */
+    directing_requirements?: (string | null);
+    /**
+     * 摄影要求
+     */
+    cinematography_requirements?: (string | null);
+    /**
+     * 美术要求
+     */
+    art_requirements?: (string | null);
+    /**
+     * 表演要求
+     */
+    performance_requirements?: (string | null);
+    /**
+     * 声音要求
+     */
+    sound_requirements?: (string | null);
+    /**
+     * 剪辑要求
+     */
+    editing_requirements?: (string | null);
+    /**
      * 项目名称
      */
     name: string;

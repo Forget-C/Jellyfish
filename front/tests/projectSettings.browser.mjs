@@ -97,7 +97,7 @@ try {
   await secondSave
   assert.equal(requests.length,2)
   assert.equal(requests[1].name,'重试后的项目')
-  assert.equal(requests[1].default_video_ratio,'16:9')
+  assert.deepEqual(requests[1], { name: '重试后的项目' })
   await pendingSave(false)
   await page.getByText('项目已更新',{exact:true}).waitFor()
   await name.fill('第二轮未保存')
@@ -194,7 +194,7 @@ try {
     assert.equal(await page.getByRole('textbox', { name: english ? 'Project name' : /项目名称/ }).inputValue(), '晨光 Morning')
   }
   assert.deepEqual(bilingualRequests[0], bilingualRequests[1])
-  assert.equal(bilingualRequests[1].visual_style, '现实')
+  assert.deepEqual(bilingualRequests[1], { name: '晨光 Morning', unify_style: false })
   await page.getByRole('button', { name: 'User and language settings' }).click()
   await page.getByRole('menuitem', { name: '简体中文', exact: true }).click()
   await page.goto(origin + '/projects?q=Morning&stage=edit_raw&sort=name&direction=asc')
