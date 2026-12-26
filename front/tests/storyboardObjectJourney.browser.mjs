@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { verifyAppearanceVideo, videoReceipts } from './storyboardAppearanceVideo.mjs'
@@ -39,9 +40,7 @@ try {
     default_video_model_id: 'story-video-model' }, 'PUT')
   await send(chapters, { id: 'planning', project_id: 'canvas-project', title: '分镜规划', index: 0, raw_text: raw })
   await page.goto(origin + '/projects/canvas-project?tab=dashboard')
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await restoreDivision(page, studio, 'planning')
   await page.getByLabel('画布名称').fill('同一草稿交付')
   await page.getByLabel('画布名称').press('Enter')
   await page.getByText('已保存', { exact: true }).waitFor()

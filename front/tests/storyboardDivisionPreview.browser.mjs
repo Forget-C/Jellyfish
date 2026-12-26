@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
@@ -6,6 +7,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultNavigationTimeout(60000)
   const scenes = Array.from({ length: 5 }, (_, i) =>
     `第${i + 1}场｜雨夜。镜${3*i+1} 雨落。镜${3*i+2} 旁白中浮现童年回忆。镜${3*i+3} 镜头推向窗外。${'屋外雨声渐弱。'.repeat(35)}`)
   const note = '场记衔接说明：雨伞始终留在门口。'
@@ -51,9 +53,7 @@ try {
   assert.match(await queued.text(), /工具结果回传/)
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
   const button = name => page.getByRole('button', { name, exact: true })
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await restoreDivision(page, studio, 'preview')
   await button('智能划分').waitFor()
   assert.ok(await button('智能划分').isDisabled())
   await page.getByText(/工具结果回传/).waitFor()
@@ -67,7 +67,9 @@ try {
   }
   await page.getByText('智能划分将先补分析 1 处缺口，共用本次操作额度。', { exact: false }).first().waitFor()
   await button('查看范围').click()
-  await page.getByRole('dialog').getByText('1–' + noteStart + ' · 第1场', { exact: false }).waitFor()
+  const gaps = page.getByRole('dialog', { name: '补分析范围' })
+  await gaps.waitFor()
+  assert.equal(await gaps.locator('p').textContent(), '1–' + (noteStart - 1) + ' · ' + scenes.join('\n'))
   await page.getByRole('dialog').filter({ hasText: '补分析范围' }).last().getByRole('button').first().click()
   assert.equal((await (await page.request.get(controls)).json()).model_invocations ?? 0, 0)
   await fail('rate-limit')
@@ -83,9 +85,10 @@ try {
   const count = async () => (await (await page.request.get(controls)).json()).model_invocations
   const before = await count()
   await button('重试划分').click()
+  await button('确认重试').click()
   await button('放弃候选').click()
   assert.equal(await count(), before + 1)
-  assert.deepEqual((await (await page.request.get(controls)).json()).division_readings, [scenes.join('\n') + '\n'])
+  assert.deepEqual((await (await page.request.get(controls)).json()).division_readings, [scenes.join('\n')])
   const reader = page.getByRole('region', { name: '完整章节原文' })
   const text = reader.getByText(/镜1 雨落/).first()
   await text.hover()

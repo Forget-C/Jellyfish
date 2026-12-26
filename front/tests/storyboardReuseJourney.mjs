@@ -1,7 +1,8 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 
-export async function reuseJourney({ page, button, send, controls, chapters, query, dashboard, raw, mentions,
+export async function reuseJourney({ division, page, button, send, controls, chapters, query, dashboard, raw, mentions,
   references, studio, document, output, runUrl, adaptation }) {
   const chapter = chapters + '/planning'
   const originalUrl = page.url()
@@ -26,8 +27,7 @@ export async function reuseJourney({ page, button, send, controls, chapters, que
   await send(chapter, { source_identities: people }, 'PATCH')
   const create = async () => {
     await page.goto(dashboard + '&canvases=planning')
-    await button('新建画布').click()
-    await page.getByRole('menuitem', { name: '生成分镜' }).click()
+    await restoreDivision(page, studio, 'planning', division)
     await button('确认划分').click()
     await button('批量提取对象').waitFor()
     return chapter + '/storyboard-drafts/' + new URL(page.url()).searchParams.get('draft')

@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
@@ -7,6 +8,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultNavigationTimeout(60000)
   const response = await page.request.post(studio + '/chapters', { data: {
     id: 'station', project_id: 'canvas-project', index: 0, title: '工位',
     raw_text: '甲组。开机。乙组。关机。场记：终端全程留在工位。制作版本 2。',
@@ -20,9 +22,7 @@ try {
   }
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await restoreDivision(page, studio, 'station')
   const calls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
   await page.request.post(api + '/test/runtime-controls', { data: { inspect_budget: true } })
   await button('智能划分').click()
@@ -74,9 +74,15 @@ try {
   }] } })
   assert.ok(patch.ok(), await patch.text())
   await page.reload()
-  await button('原文解释有更新').click()
+  await button('重新提取').waitFor()
+  await button('原文解释有更新').last().click()
+  const synced = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/source-explanations?'))
   await button('同步原文解释').click()
-  await button('原文解释有更新').waitFor({ state: 'hidden' })
+  assert.ok((await synced).ok())
+  await page.reload()
+  await button('重新提取').waitFor()
+  await button('原文解释有更新').first().waitFor({ state: 'hidden' })
+  assert.equal((await read()).explanations_updated, false)
   assert.equal((await calls()).clue_calls?.length ?? 0, 0)
   await button('重新提取').click()
   for (let i = 0; i < 80 && (await calls()).clue_inputs.length < 4; i++) await delay(150)

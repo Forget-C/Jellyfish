@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import { reuseJourney } from './storyboardReuseJourney.mjs'
 import { videoReceipts } from './storyboardAppearanceVideo.mjs'
 import assert from 'node:assert/strict'
@@ -96,11 +97,10 @@ try {
   const saved = await send(chapters + '/planning')
   assert.equal(saved.source_classifications.filter(c => c.marker === '镜号').length, 15)
   await mark('章节分析')
+  const division = { parts, notes: [['production', header], ['continuity', note]] }
   await page.goto(dashboard)
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
-  await page.getByText('5 场 · 待确认 · 全部覆盖').waitFor()
+  await restoreDivision(page, studio, 'planning', division)
+  await page.getByText('5 场 · 全部覆盖').waitFor()
   await button('确认划分').click()
   await button('批量提取对象').waitFor()
   const id = new URL(page.url()).searchParams.get('draft')
@@ -275,7 +275,7 @@ try {
   assert.equal(before.harness_invocations ?? 0, 0)
   writeFileSync(output + '/fresh-usage.json', JSON.stringify(metrics, null, 2))
   console.log('成员、自动归组、故事镜头、制作片段、文本请求', items.length, automaticGroups, shots.length, units.length, metrics.requests)
-  const reused = await reuseJourney({ page, button, send, controls, chapters, query, dashboard, raw,
+  const reused = await reuseJourney({ division, page, button, send, controls, chapters, query, dashboard, raw,
     mentions, references, studio, document, output, runUrl, adaptation })
   // 另建章节的分析和纯文字分镜单独验证，不混入首次交付计量。
   await page.goto(dashboard)
@@ -289,8 +289,7 @@ try {
   const chapter = (await (await creation).json()).data
   assert.ok(chapter.understanding.analyzed)
   await page.goto(dashboard + '&canvases=' + chapter.id)
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await restoreDivision(page, studio, chapter.id, division)
   await button('确认划分').click()
   await button('批量提取对象').waitFor()
   const extra = chapters + '/' + chapter.id + '/storyboard-drafts/' + new URL(page.url()).searchParams.get('draft')
