@@ -263,8 +263,7 @@ def test_story_fact_save_rechecks_project_clues_after_identity_was_saved():
     replies = [(json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop'),
                lookup(dict(name='医生', project=True, summary_index=2)),
                (json.dumps(dict(identities=[row])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
-                  provider_handler=provider) as (client, _, receipts, launch):
+    with workload(iter(replies), provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -300,7 +299,21 @@ def test_story_fact_save_rechecks_project_clues_after_identity_was_saved():
         replies.append((json.dumps(dict(events=[event])), 'stop'))
         action, = analyze('story_facts')['events']
         before = read()
+        from tests.simplification_baseline import stop
+        stop(worker)
+        queued = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='story_facts', basis_version=before['basis_version'], **followup))
+        queued.raise_for_status()
         summary('医生名叫林宁。')
+        count = len(receipts)
+        replies.append((json.dumps(dict(events=[event])), 'stop'))
+        failed = execute(client, launch(), queued)
+        assert failed['status'] == 'failed' and len(receipts) == count, failed
+        assert '身份查证依据' in failed['error']
+        stale_task = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='story_facts', basis_version=before['basis_version'], **followup))
+        assert stale_task.status_code == 409 and '身份查证依据' in stale_task.text, stale_task.text
+        assert len(receipts) == count
         response = save()
         assert response.status_code == 409 and '身份查证依据' in response.text
         assert read() == before
