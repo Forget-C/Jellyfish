@@ -13,7 +13,7 @@ from app.schemas.studio.projects import ChapterRead
 from app.schemas.source_explanations import PRONOUNS, SourceClassification, SourceUse
 from app.services.chapters.explanations import storyboard_explanations
 from app.services.chapters.fact_migration import migrate_facts
-from app.services.chapters.history import propagate_uncertainty, validate_targets
+from app.services.chapters.history import propagate_uncertainty, review_references, validate_targets
 from app.services.chapters.source_lookup import summarize
 from app.services.chapters.analysis_scope import automatic_classification, covered, gaps, restrict, retain, withdrawal_conflict
 from app.services.chapters.analysis_segments import read_source
@@ -575,8 +575,12 @@ def merge_reading(understanding, result, spans, identities, text, scoped):
             understanding.pop(key, None)
 
 
-def classification_ranges(inputs, result):
-    """只在交付的实际片段内替换自动分类，遗漏不等于撤回。"""
+def classification_ranges(task, result):
+    """普通分类仅替换实际交付处。修订的待查区间已失效，遗漏处不能再用原判断补齐。"""
+    inputs = task.input_snapshot['agent_input']
+    followup = task.input_snapshot.get('agent_request', {}).get('followup') or {}
+    if inputs.get('classification_only') and followup.get('intent') == 'revise':
+        return inputs['authorized']
     if inputs.get('classification_only'):
         spans = []
         for row in result['classifications']:
@@ -652,7 +656,7 @@ async def _deliver_draft(db, task, result, scoped):
         _record_goal(inputs, result)
         result['summaries'] = indexed.get('summaries', {})
         existing = inputs['classifications']
-        if spans := classification_ranges(inputs, result):
+        if spans := classification_ranges(task, result):
             existing = list(retain(existing, spans, inputs['raw_text']))
         rows = merge_classifications(inputs['raw_text'], existing, result)
         if inputs.get('classification_only'):
@@ -702,7 +706,7 @@ async def deliver_analysis(db, task, result):
         # SQLite 忽略 FOR UPDATE，先取得写锁，防止同时交付时整份理解互相覆盖。
         await db.execute(update(Chapter).where(Chapter.id == task.target_id).values(updated_at=Chapter.updated_at))
     chapter = await db.get(Chapter, task.target_id, with_for_update=True, populate_existing=True)
-    spans = classification_ranges(task.input_snapshot['agent_input'], result)
+    spans = classification_ranges(task, result)
     if not matches_analysis_basis(chapter, task):
         result['applied'] = False
         _record_goal(task.input_snapshot['agent_input'], result)
@@ -783,6 +787,12 @@ def _apply_analysis(chapter, task, result, spans, scoped):
         existing = list(retain(existing, spans, chapter.raw_text))
     rows = merge_classifications(chapter.raw_text, existing, result)
     if task.input_snapshot['agent_input'].get('classification_only'):
+        # 自动采用也会改变用途依据，复用手工保存时的依赖检查。
+        if understanding.get('references') and rows != chapter.source_classifications:
+            updated = review_references(chapter, {'source_classifications': rows}, understanding)
+            if updated != understanding['references']:
+                understanding['references'] = updated
+                migrate_facts(chapter.understanding, understanding, chapter.raw_text)
         _record_goal(task.input_snapshot['agent_input'], result, merged=rows)
         result['classification_progress'] = classification_progress(
             task.input_snapshot['agent_input'], rows, result['classifications'])
