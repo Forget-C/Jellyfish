@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, Image, Input, Modal, Pagination, Radio, Space, Spin, Tag } from 'antd'
+import { Alert, Button, Checkbox, Image, Input, Modal, Pagination, Radio, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { ApiError, StudioEntitiesService } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
@@ -39,13 +39,13 @@ function ActorProfile({ actor, onClose }: { actor: Actor; onClose: () => void })
   </Modal>
 }
 
-type ActorPickerProps = { onLookCreated?: (look: CharacterLookRead) => void; characterStyle?: string; characterDescription?: string; preset?: Actor; onCancelPreset?: () => void; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
+type ActorPickerProps = { appearance?: string; onAppearance?: (text: string) => void; onLookCreated?: (look: CharacterLookRead) => void; characterStyle?: string; characterDescription?: string; preset?: Actor; onCancelPreset?: () => void; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
   | { actorId: string | null; batch?: boolean; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
   | { actorId: null; batch?: never; characterId?: never; characterName?: never; onSaved?: never; onRecord: (id: string) => Promise<void> }
 )
 
 /** 复用项目演员检索。补记定妆照时不提供导入、改选或解除默认选角。 */
-export function DefaultActor({ onLookCreated, characterStyle, characterDescription, preset, onCancelPreset, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
+export function DefaultActor({ appearance, onAppearance, onLookCreated, characterStyle, characterDescription, preset, onCancelPreset, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState<'only' | Actor>()
@@ -192,6 +192,11 @@ export function DefaultActor({ onLookCreated, characterStyle, characterDescripti
       setChoice(choiceRef.current)
       setOpen(true)
     }}><span className="truncate" title={onRecord ? undefined : name}>{onRecord ? t('记录实际演员') : batch ? t('本次演员 · {{name}}', { name }) : t('默认演员 · {{name}}', { name })}</span></Button>}
+    {onAppearance && current?.id === actorId && current.description?.trim() &&
+      <Checkbox disabled={disabled} checked={!!appearance} className="break-all"
+        onChange={event => onAppearance(event.target.checked ? current.description! : '')}>
+        {t('使用演员外貌文字')} · {appearance || current.description}
+      </Checkbox>}
     {onManage && actorId && current?.id === actorId && <div>
       {photos === null ? t('档案照不可用，请重新选择图片') : photos && <>
         <Space wrap>
