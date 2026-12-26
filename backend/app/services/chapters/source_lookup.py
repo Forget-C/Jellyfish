@@ -9,6 +9,17 @@ from app.services.directing.errors import DirectingOutputError
 from app.services.directing.task_budget import BudgetExceeded
 
 
+def check_segment_lookup(budget, required):
+    """查证需另一次请求接收结果，不能挤占后续各段首读及跨段核对。"""
+    if budget.recovering or budget.replay_searches:
+        return
+    view = budget.report()
+    for layer in ('task', 'operation'):
+        left = view[layer]['remaining']
+        if left['requests'] <= required or any(not left[key] for key in ('input', 'output', 'seconds')):
+            raise DirectingOutputError('跨段核对预留或查证结果读取额度不足，请核对未完成范围')
+
+
 def summarize(data, text):
     """按本章有效身份和自动提及重建查证入口。"""
     if not data:

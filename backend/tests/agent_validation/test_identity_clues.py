@@ -2,6 +2,8 @@
 import json
 from uuid import uuid4
 
+import pytest
+
 from tests.simplification_baseline import BACKEND, workload
 from .controlled import CHAPTER, provider
 from .test_admission import execute
@@ -255,7 +257,8 @@ def test_confirmation_rechecks_clues_after_successful_analysis():
         assert read() == before
 
 
-def test_story_fact_save_rechecks_project_clues_after_identity_was_saved():
+@pytest.mark.parametrize('scope', ['story_facts', 'outline'])
+def test_story_fact_save_rechecks_project_clues_after_identity_was_saved(scope):
     """复用既有身份清单时，事实原判和人工决定都须核实实际引用。"""
     raw = '医生走进诊室。'
     note = '医生名叫林渡。'
@@ -298,11 +301,25 @@ def test_story_fact_save_rechecks_project_clues_after_identity_was_saved():
                      participants=[dict(start=0, excerpt='医生', role='行动者', identity_id=doctor['id'])])
         replies.append((json.dumps(dict(events=[event])), 'stop'))
         action, = analyze('story_facts')['events']
+        if scope == 'outline':
+            project_source = client.get(url + '/other').raise_for_status().json()['data']
+            upstream = read()
+            replies.append((json.dumps(dict(summary='林渡走进诊室。', events=[1])), 'stop'))
+            result = analyze('outline')
+            outline = dict(summary='林渡走进诊室。', events=[action])
+            assert result['outline'] == outline
+            assert raw[action['start']:action['end']] == action['excerpt'] == raw
+            assert len(receipts) == 5
+            payload = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+            assert payload['events'] == [action] and payload['identities'][0]['name'] == '林渡'
+            assert read()['understanding'] == dict(upstream['understanding'], outline=outline)
+            assert read()['raw_text'] == raw
+            assert client.get(url + '/other').raise_for_status().json()['data'] == project_source
         before = read()
         from tests.simplification_baseline import stop
         stop(worker)
         queued = client.post(CHAPTER + '/analysis/tasks', json=dict(
-            request_id=str(uuid4()), scope='story_facts', basis_version=before['basis_version'], **followup))
+            request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup))
         queued.raise_for_status()
         summary('医生名叫林宁。')
         count = len(receipts)
@@ -310,9 +327,15 @@ def test_story_fact_save_rechecks_project_clues_after_identity_was_saved():
         failed = execute(client, launch(), queued)
         assert failed['status'] == 'failed' and len(receipts) == count, failed
         assert '身份查证依据' in failed['error']
+        followup['followup'] = dict(task_id=failed['task_id'], intent='reanalyze_with_new_budget')
         stale_task = client.post(CHAPTER + '/analysis/tasks', json=dict(
-            request_id=str(uuid4()), scope='story_facts', basis_version=before['basis_version'], **followup))
+            request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup))
         assert stale_task.status_code == 409 and '身份查证依据' in stale_task.text, stale_task.text
+        if scope == 'outline':
+            draft = client.post(url + '/drafts/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope=scope, project_id='project', chapter_id='chapter',
+                draft_id=str(uuid4()), raw_text=raw, source_classifications=before['source_classifications']))
+            assert draft.status_code == 409 and '身份查证依据' in draft.text, draft.text
         assert len(receipts) == count
         response = save()
         assert response.status_code == 409 and '身份查证依据' in response.text
