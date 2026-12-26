@@ -88,6 +88,7 @@
   "衍生所选演员": "Derive from selected actor",
   "无法衍生此演员": "Cannot derive from this actor",
   "已建档「{{name}}」，尚未保存选角。取消选角仍保留演员。": "Created “{{name}}”. Casting is pending. Canceling keeps the actor.",
+  "沿用整套演员 · 当前选角为{{name}}": "Keeping the look performer · Currently cast: {{name}}",
   "当前选角": "Current cast",
   "查看档案": "View profile",
   "演员档案 · {{name}}": "Actor profile · {{name}}",
