@@ -103,8 +103,11 @@ async def settle_model(access, task_id, ref, response):
         ledger = CallLedger(ExecutionBudget(_LAYERS.validate_python(state["layers"])),
                             _CALLS.validate_python(state["calls"]))
         active = task.worker_instance_id == ref.owner and task.status == "running" and not task.cancel_requested_at
-        usage = response_usage(response, state["requests"][ref.call_id])
-        result = record_call(ledger, ref, "success" if active else "late", usage=usage)
+        if isinstance(response, str):
+            result = record_call(ledger, ref, response)
+        else:
+            usage = response_usage(response, state["requests"][ref.call_id])
+            result = record_call(ledger, ref, "success" if active else "late", usage=usage)
         if result.reason in ("conflict", "unmatched"):
             raise ProviderDataError(result.reason)
         save_ledger(task, result.ledger)

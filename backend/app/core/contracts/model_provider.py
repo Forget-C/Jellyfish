@@ -9,6 +9,9 @@ from typing import Any, Literal, Protocol, TypedDict, NotRequired, runtime_check
 from app.core.contracts.model_catalog import ProviderModelCatalog
 
 
+DeliveryFailure = Literal["unknown", "partial", "sent", "failed"]
+
+
 @dataclass(frozen=True, slots=True)
 class ModelProviderConfig:
     """绑定适配器所用的服务地址和凭据。"""
@@ -16,7 +19,13 @@ class ModelProviderConfig:
     provider: str
     api_key: str = field(repr=False)
     base_url: str | None = None
-    authorize: Callable[[dict[str, Any]], Awaitable[Callable[[ProviderChatResult], Awaitable[None]] | None]] | None = field(default=None, repr=False)
+    authorize: Callable[
+        [dict[str, Any]], Awaitable[Callable[[ProviderChatResult | DeliveryFailure], Awaitable[None]] | None]
+    ] | None = field(default=None, repr=False)
+
+
+class DispatchStopped(Exception):
+    """受控调用已停止，禁止框架自动切换为普通格式。"""
 
 
 class ModelProviderConfigurationError(ValueError):

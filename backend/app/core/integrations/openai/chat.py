@@ -58,6 +58,27 @@ class OpenAIConnection:
         if organization:
             self._headers.setdefault("OpenAI-Organization", organization)
 
+    @staticmethod
+    async def _receive(client, request, receipt):
+        """只有收到响应头才确知已发，未读完整时按实际接收字节保留事实。"""
+        try:
+            response = await client.send(request, stream=True, follow_redirects=False)
+        except httpx.TransportError:
+            await receipt("unknown")
+            raise
+        try:
+            await response.aread()
+        except httpx.HTTPError:
+            await receipt("partial" if response.num_bytes_downloaded else "sent")
+            raise
+        finally:
+            await response.aclose()
+        if response.is_error:
+            await receipt("failed")
+        elif not response.is_success:
+            await receipt("sent")
+        return response
+
     def _request_body(self, options, stream):
         return {**self._body, **(options or {}), "model": self._model, "stream": stream}
 
@@ -85,7 +106,11 @@ class OpenAICompatibleChat(OpenAIConnection):
         async with self._client_factory() as client:
             body = self._payload(messages, options, stream=False)
             receipt = await self._authorize(body) if self._authorize else None
-            response = await client.post(self._url, headers=self._headers, params=self._query, json=body)
+            if receipt:
+                request = client.build_request("POST", self._url, headers=self._headers, params=self._query, json=body)
+                response = await self._receive(client, request, receipt)
+            else:
+                response = await client.post(self._url, headers=self._headers, params=self._query, json=body)
             return response, receipt
 
     async def invoke(

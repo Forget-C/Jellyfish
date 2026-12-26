@@ -13,6 +13,8 @@ from langchain_core.prompts import PromptTemplate
 from langchain_core.runnables import Runnable, RunnableLambda
 from pydantic import BaseModel
 
+from app.core.contracts.model_provider import DispatchStopped
+
 STRUCTURED_OUTPUT_METHOD = "function_calling"
 
 T = TypeVar("T", bound=BaseModel)
@@ -324,6 +326,8 @@ class AgentBase(ABC, Generic[T]):
                 if isinstance(result, dict):
                     data = self._normalize(result)
                     return self.output_model.model_validate(data)
+            except DispatchStopped:
+                raise
             except Exception:
                 pass
         return self.format_output(self.run(**kwargs))
@@ -340,6 +344,8 @@ class AgentBase(ABC, Generic[T]):
                 if isinstance(result, dict):
                     data = self._normalize(result)
                     return self.output_model.model_validate(data)
+            except DispatchStopped:
+                raise
             except Exception:
                 pass
         return self.format_output(await self.arun(**kwargs))

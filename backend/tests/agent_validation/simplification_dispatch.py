@@ -8,7 +8,7 @@ import sqlite3
 from tests.simplification_baseline import RESULT, TEXT, wait_for, workload
 
 
-def run(mode="default", *, receipt="success", verify=None):
+def run(mode="default", *, receipt="success", verify=None, failure=None):
     arrivals = []
 
     def progress():
@@ -18,7 +18,7 @@ def run(mode="default", *, receipt="success", verify=None):
 
     def respond(_):
         arrivals.append(progress())
-        return receipt
+        return "success" if failure and len(arrivals) > 1 else receipt
 
     with workload(respond) as (client, database, requests, launch):
         def read(path):
@@ -39,6 +39,11 @@ def run(mode="default", *, receipt="success", verify=None):
         assert client.post(submit, json={**body, "script_text": "异稿"}).status_code == 409
         task = f"/api/v1/film/tasks/{task_id}"
         with closing(sqlite3.connect(database)) as db, db:
+            if mode == "save_failure":
+                db.execute("""CREATE TRIGGER reject_success BEFORE UPDATE OF execution_progress ON tasks
+                              WHEN EXISTS (SELECT 1 FROM json_each(NEW.execution_progress, '$.calls')
+                                           WHERE json_extract(value, '$.status')='success')
+                              BEGIN SELECT RAISE(ABORT, 'synthetic save failure'); END""")
             if mode == "last":
                 db.execute("UPDATE tasks SET input_snapshot=json_set(input_snapshot, '$.execution_policy.requests', 1)")
             if mode == "rollback":
@@ -58,7 +63,7 @@ def run(mode="default", *, receipt="success", verify=None):
             return
         if mode == "last":
             assert final["layers"]["task"]["limits"]["requests"] == 1
-        assert result["status"] == "succeeded" and result["result"] == RESULT
+
         assert len(requests) == len(arrivals) == 1
         assert TEXT in json.dumps(requests[0], ensure_ascii=False)
         call, = arrivals[0]["calls"].values()
@@ -69,6 +74,12 @@ def run(mode="default", *, receipt="success", verify=None):
         assert call["status"] == "reserved"
         assert call["reserved"]["requests"] == 1 and call["reserved"]["input"] > len(TEXT.encode())
         assert call["reserved"]["output"] == requests[0]["max_tokens"]
+        if failure:
+            assert client.post(submit, json=body).json()["data"]["task_id"] == task_id
+            assert read(task + "/result") == result and len(requests) == 1
+            failure(final, result, call)
+            return
+        assert result["status"] == "succeeded" and result["result"] == RESULT
         settled, = final["calls"].values()
         assert settled["ref"] == call["ref"] and settled["status"] == "success"
         assert final["outcome"] == "goal_met"
