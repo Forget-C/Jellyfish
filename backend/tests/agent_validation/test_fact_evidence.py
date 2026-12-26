@@ -14,6 +14,7 @@ def test_endpoint_relocation_after_search_reclaim():
             read, analyze, event, _, replies, receipts):
         ids = {p['name']: p['id'] for p in read()['understanding']['identity_reading']['identities']}
         body, review = original(event, ids, False, transfer_only=True)
+        body['events'].insert(0, dict(event(raw[:8]), action='在车间外'))
         wrong = deepcopy(body)
         wrong['relations'][0]['event_links'][0]['source_start'] = 19
 

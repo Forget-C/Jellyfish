@@ -355,6 +355,8 @@ def read_facts(llm, inputs):
     try:
         reply = ask(payload)
         result = batches.submit(reply)
+        if llm.budget.source_agent and (feedback := batches.unseen_gaps(llm.budget)):
+            result = batches.submit(ask(dict(payload, **feedback)))
     except _FactsReady:
         result = batches.result
     except DirectingOutputError as error:
@@ -481,6 +483,26 @@ class FactBatches:
                         self.first_gap[anchor] = gap['first_request']
             return stage
         return submit_facts
+
+    def unseen_gaps(self, budget):
+        """直接交稿或改端后，首次可处理的覆盖缺口仍须送达。工具已反馈的方向不重复催交。"""
+        self.endpoint = None
+        previous = set(self.first_gap)
+        self.preflight(self.result, budget)
+        stage = self.result.stages[0]
+        response = budget.current_response
+        if any(gap['actions'] and gap['start'] not in previous for gap in stage.get('coverage_gaps', ())):
+            response.setdefault('collection_feedback', {key: stage.get(key, [])
+                                                        for key in ('coverage_gaps', 'ownership_gaps')})
+        # 接管时使用原回包固定的合法动作和当时余额，避免重算改变已发请求。
+        if feedback := response.get('collection_feedback'):
+            budget.verified_batch = (0, self.result)
+            for gap in feedback['coverage_gaps']:
+                self.first_gap[gap['start']] = gap['first_request']
+            for gap in feedback['ownership_gaps']:
+                self.first_gap[gap['start'], gap['item']] = gap['first_request']
+            return feedback
+        return None
 
     def preflight(self, result, budget):
         """按已有误认疑问记录复核方向，并在隔离副本演算逐句覆盖。"""

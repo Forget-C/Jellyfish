@@ -98,15 +98,22 @@ def test_mistaken_owner_feedback(linked):
             payload = json.loads(request['messages'][-1]['content'])
             return json.dumps(review if payload.get('review_objects') == [ids['眼镜']] else {})
 
-        replies.extend([(call('submit_facts', body=json.dumps(body)), 'tool_calls'),
-                        (finish, 'stop'), (blind_review, 'stop')])
+        replies.append((call('submit_facts', body=json.dumps(body)), 'tool_calls'))
+        if not linked:
+            replies.append((finish, 'stop'))
+        replies.append((blind_review, 'stop'))
         task = analyze('story_facts')
         assert task['status'] == 'succeeded', task.get('error')
-        assert len(receipts) == 5
-        gap, = feedback(receipts[3]['request'], 'submit_facts')['ownership_gaps']
-        assert gap['span'] == [27, 33] and gap['item'] == ids['眼镜']
-        assert gap['actions'] == ['ownership_review'] and gap['reason'] == 'independent_review_pending'
-        assert gap['remaining']['task']['requests'] == 7
+        assert len(receipts) == (4 if linked else 5)
+        if not linked:
+            gap, = feedback(receipts[3]['request'], 'submit_facts')['ownership_gaps']
+            assert gap['span'] == [27, 33] and gap['item'] == ids['眼镜']
+            assert gap['actions'] == ['ownership_review'] and gap['reason'] == 'independent_review_pending'
+            assert gap['remaining']['task']['requests'] == 7
+        system, user = receipts[-1]['request']['messages']
+        assert system['role'] == 'system'
+        blind = json.loads(user['content'])
+        assert blind['review_objects'] == [ids['眼镜']] and 'relations' not in blind
         result = task['result']
         stage, = result['stages']
         print(task['task_id'], stage, result['goal'])
