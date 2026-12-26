@@ -19,6 +19,9 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
+    if (sys.argv[1] == 'search-1' and event == 'return' and frame.f_code.co_name == 'query'
+            and frame.f_code.co_filename.endswith('/chapters/source_evidence.py')):
+        os._exit(81)
     if (sys.argv[1] == 'repeat-late' and event == 'call'
             and frame.f_code is BudgetedModel.invoke.__code__ and not calls):
         budget = frame.f_locals['self'].budget

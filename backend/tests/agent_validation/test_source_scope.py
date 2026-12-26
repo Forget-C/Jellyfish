@@ -1,0 +1,130 @@
+"""跨身份查证在正式入口验证范围、计量和中断。"""
+import json
+
+import pytest
+
+from .controlled import analyze
+from .handover import candidate, inputs
+from .test_owner_correction import call
+
+
+def reply(_request):
+    return json.dumps(candidate(), ensure_ascii=False)
+
+
+def test_denied_search_does_not_charge():
+    denied = [dict(call("search_source", **args)[0], id=str(i)) for i, args in enumerate([
+        {"query": "工程师", "project": "other"}, {"query": " "}, {"query": "工程师", "offset": 999},
+        {"reference": "other"}, {"query": "工程师", "offset": True},
+    ])]
+    with analyze(inputs(True), candidate(), merge_owner=True, rounds=[(denied, "tool_calls")],
+                 expected_tools=0, final_reply=reply) as run:
+        for tool in run.requests[1]["messages"][-len(denied):]:
+            assert json.loads(tool["content"]) == {"status": "无权访问或参数无效"}
+        for scope in ("task", "operation"):
+            assert run.result["result"]["budget"][scope]["used"]["tools"] == 0
+
+
+def test_uncertain_search_stops_before_replay():
+    with analyze(inputs(True), {}, merge_owner=True, interrupt="search-1", delivery="tool_calls",
+                 final_reply=lambda _: call("search_source", query="工程师")) as run:
+        assert run.result["status"] == "failed"
+        assert "待核实" in str(run.result)
+        assert len(run.requests) == 1
+
+
+def test_program_completes_partial_agent_search():
+    from .test_first_read import call as search
+    from .test_owner_correction import feedback
+
+    def submit(request):
+        if feedback(request, "first").get("status") != "后续范围无匹配":
+            return []
+        body = candidate()
+        body["classifications"][1]["events"][0]["participants"].pop()
+        return call("submit_events", request="initial", body=body)
+
+    rounds = [([search("first", query="工程师", offset=45)], "tool_calls"), (submit, "tool_calls")]
+    with analyze(inputs(True), {}, merge_owner=True, rounds=rounds, expected_tools=3,
+                 final_reply=lambda _: "{}") as run:
+        material = feedback(run.requests[2], "submit_events")["material"]
+        assert material["scope"] == [[0, 46]]
+        assert [m["start"] for m in material["result"]["matches"]] == [0, 11, 42]
+        budget = run.result["result"]["budget"]
+        assert [r["origin"] for r in budget["reading"]] == ["agent", "program"]
+        for scope in ("task", "operation"):
+            assert budget[scope]["used"]["tools"] == 3
+
+
+def test_progress_read_requires_followup():
+    with analyze(inputs(True), {}, merge_owner=True, limits={"task": {"requests": 1}},
+                 delivery="tool_calls", final_reply=lambda _: call("event_progress")) as run:
+        assert run.result["status"] == "failed"
+        for scope in ("task", "operation"):
+            assert run.result["result"]["budget"][scope]["used"]["tools"] == 0
+
+
+@pytest.mark.parametrize("point", ["return-1", "call-2"])
+def test_active_searches_and_recovery(point):
+    empty = call("search_source", query="不存在")
+    search = call("search_source", query="工程师")
+    rounds = [(empty + search, "tool_calls"), (search, "tool_calls")]
+    empty[0]["id"] = "empty"
+    with analyze(inputs(True), candidate(), merge_owner=True, rounds=rounds, verify_scope=True,
+                 interrupt=point, final_reply=reply) as run:
+        report = run.result["result"]["budget"]
+        assert sorted(report["search_results"]) == sorted(["范围内无匹配", "完整", "已提供"])
+        assert run.result["status"] == "succeeded"
+        for scope in ("task", "operation"):
+            assert report[scope]["used"]["tools"] == 3
+        first = json.loads(run.requests[1]["messages"][-1]["content"])
+        repeated = json.loads(run.requests[2]["messages"][-1]["content"])
+        assert repeated["references"] == [item["reference"] for item in first["matches"]]
+
+
+def test_undeclared_tool_stops_before_search():
+    def answer(_):
+        return call("search_source", query="工程师") + call("write_file", path="chapter", content="覆盖")
+
+    with analyze(inputs(True), {}, merge_owner=True, delivery="tool_calls", final_reply=answer) as run:
+        assert run.result["status"] == "failed"
+        assert run.before == run.after
+        assert len(run.requests) == 1
+        assert run.result["result"]["budget"]["task"]["used"]["tools"] == 0
+
+
+def test_basis_changed_before_search():
+    with analyze(inputs(True), {}, merge_owner=True, interrupt="return-1", change_source=True,
+                 final_reply=lambda _: call("search_source", query="工程师"), delivery="tool_calls") as run:
+        assert run.result["status"] == "failed"
+        assert run.result["result"]["budget"]["task"]["used"]["tools"] == 0
+
+
+def test_foreign_candidate_reference_does_not_charge():
+    edit = call("edit_event", request="forged", ref="other-chapter", value={"name": "工程师"})
+    with analyze(inputs(True), candidate(), merge_owner=True, rounds=[(edit, "tool_calls")],
+                 expected_tools=0, final_reply=reply) as run:
+        assert json.loads(run.requests[1]["messages"][-1]["content"]).get("blocked")
+        assert run.result["result"]["budget"]["task"]["used"]["tools"] == 0
+
+
+def test_duplicate_submission_returns_same_receipt():
+    submission = call("submit_events", request="original", body=candidate())
+    rounds = [(submission, "tool_calls"), (submission, "tool_calls")]
+    with analyze(inputs(True), {"done": True}, merge_owner=True, rounds=rounds, expected_tools=1,
+                 final_reply=lambda _: json.dumps({"done": True}), verify_scope=True) as run:
+        assert run.result["status"] == "succeeded"
+        assert run.result["result"]["budget"]["task"]["used"]["tools"] == 1
+        first, second = [json.loads(request["messages"][-1]["content"]) for request in run.requests[1:]]
+        assert first == second and first["complete"]
+
+
+def test_cancel_before_search():
+    def cancel(client, task, _):
+        client.post(task + "/cancel", json={}).raise_for_status()
+
+    with analyze(inputs(True), {}, merge_owner=True, during=cancel, delivery="tool_calls",
+                 final_reply=lambda _: call("search_source", query="工程师")) as run:
+        assert run.status["status"] == "cancelled"
+        assert len(run.requests) == 1
+        assert run.result["result"]["budget"]["task"]["used"]["tools"] == 0

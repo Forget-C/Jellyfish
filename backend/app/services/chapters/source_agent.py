@@ -8,7 +8,7 @@ from langchain.agents.middleware import ModelResponse, wrap_model_call, wrap_too
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.services.chapters.event_review import EventReview
 from app.services.chapters.event_tools import EventTools, diagnostic_query, enhanced_variant
@@ -135,7 +135,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         return llm.search(evidence, query, reference, offset)
 
     def denied(_error):
-        llm.tool()
+        if not llm.budget.source_basis:
+            llm.tool()
         return '{"status":"无权访问或参数无效"}'
 
     search_source.handle_validation_error = denied
@@ -225,6 +226,29 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     withheld = set()
     # 仅保留提供新出处的查证请求及引用，恢复时从已存证据重建工具反馈。
     lookups = []
+    partial_misses = set()
+    candidate_args = {t.name: t.get_input_schema() for t in tools if t.name in ('submit_events', 'edit_event')}
+
+    def blocked(call, extras, writing):
+        name, args = call['name'], call['args']
+        if llm.budget.source_basis:
+            if extras:
+                return denied(None)
+            if writing:
+                try:
+                    candidate_args[name].model_validate(args, strict=True)
+                except ValidationError:
+                    return denied(None)
+                if not args['request'].strip():
+                    return denied(None)
+                if name == 'edit_event':
+                    receipt = events.book.read(events.owner)
+                    if not receipt or args['ref'] not in receipt.refs:
+                        return '{"blocked":"候选引用不可用"}'
+        elif name != 'search_source' and extras and not (writing and events.book.read(events.owner)):
+            llm.tool()
+            return '{"blocked":"候选不可用"}'
+        return None
 
     @wrap_tool_call
     def authorize(request, handler):
@@ -240,12 +264,13 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             request = request.override(tool_call=dict(call, args=clean))
             call = request.tool_call
         extras = set(call['args']) - allowed[call['name']]
-        if call['name'] != 'search_source' and extras and not (writing and events.book.read(events.owner)):
-            llm.tool()
-            return ToolMessage(content='{"blocked":"候选不可用"}', tool_call_id=call['id'])
+        if rejection := blocked(call, extras, writing):
+            return ToolMessage(content=rejection, name=call['name'], tool_call_id=call['id'])
         if call['name'] == 'search_source':
             result = handler(request)
             payload = json.loads(result.content)
+            if payload.get('status') == '后续范围无匹配':
+                partial_misses.add(call['args']['query'])
             if payload.get('matches') and not call['args'].get('reference'):
                 refs = [row['reference'] for row in payload.pop('matches')]
                 lookups.append(dict(call=call, refs=refs, summary=payload))
@@ -254,10 +279,13 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             return handler(request)
         # 同轮重放在原提交与计量落库后才能读取回执。重放已有提交无需重新进入修正流程。
         with llm.tool_lock:
+            if llm.budget.source_basis:
+                llm.verify_execution()
             args = call['args']
             replay = (call['name'] == 'submit_events' and set(args) == {'request', 'body'}
                       and events.book.submitted(events.owner, **args))
-            if call['name'] == 'edit_event' and _replayable(llm.budget.variant, call['name']) and not extras:
+            if call['name'] == 'edit_event' and not extras and (
+                    llm.budget.source_basis or _replayable(llm.budget.variant, call['name'])):
                 replay = {'request', 'ref'} <= args.keys() and events.book.edited(events.owner, **args)
             if replay:
                 return handler(request)
@@ -266,12 +294,16 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                                      name=call['name'], tool_call_id=call['id'])
             else:
                 result = handler(request)
-            if llm.budget.variant == 'F' and call['name'] == 'submit_events':
+            if call['name'] == 'submit_events' and (llm.budget.variant == 'F' or llm.budget.source_basis):
                 data = json.loads(result.content)
                 query = diagnostic_query(data, inputs, evidence.spans)
                 view = llm.budget.report()
-                if query and all(view[k]['remaining']['tools'] >= 3 for k in ('task', 'operation')):
-                    data['material'] = dict(scope=evidence.spans, result=llm.search(evidence, query, '', 0))
+                # 游标后无命中不能排除前文。仅为诊断指明的同一缺端补查，仍预留提交和修正。
+                missing = query in partial_misses and not any(
+                    row['excerpt'] == query for row in evidence.references.values())
+                needed = query and (llm.budget.variant == 'F' or missing)
+                if needed and all(view[k]['remaining']['tools'] >= 3 for k in ('task', 'operation')):
+                    data['material'] = dict(scope=evidence.spans, result=llm.search(evidence, query, '', 0, origin='program'))
                     result = result.model_copy(update={'content': json.dumps(data, ensure_ascii=False)})
             progress = events.book.snapshot(events.owner)
             llm.tool(event_progress=dict(progress, call=original, feedback=result.content, lookups=list(lookups),

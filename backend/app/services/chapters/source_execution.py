@@ -126,3 +126,22 @@ def settle_source(row, budget):
     receipt = dict(call, settled=settled, status="received" if budget.current_response else "failed")
     row.execution_progress = {**state, "calls": {**state["calls"], budget.source_call: receipt}}
     budget.source_call = None
+
+
+def source_tool_decision(root, row, principal, budget):
+    """持有操作及任务锁时试算单个工具。实际累计仍由 account_operation 一次写入。"""
+    admission = source_admission(row, principal)
+    scope = admission.context.scope
+    facts = Eligibility(principal=principal, operation_id=root.id, scope=scope, access=True, approved=True,
+                        current_claim=row.worker_instance_id)
+    ref = CallRef(uuid4().hex, budget.worker_id, "tool", scope)
+
+    def layer(limits, usage):
+        caps = {key: limits[key] for key in ("requests", "input", "output", "tools")}
+        return BudgetLayer(caps, {key: usage.get(key, 0) for key in caps})
+
+    ledger = CallLedger(ExecutionBudget({
+        "operation": layer(budget.operation_limits, root.storyboard_interaction["operation_usage"]),
+        "task": layer(budget.task_limits, row.storyboard_interaction["budget_usage"]),
+    }))
+    return reserve_work(admission, ledger, facts, WorkRequest(ref, tool_value=budget.tool_value)).decision
