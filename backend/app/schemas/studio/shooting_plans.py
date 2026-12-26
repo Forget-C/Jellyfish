@@ -3,7 +3,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.studio.production_objects import ManualObject, ParticipantArrangement, ProductionObject
+from app.schemas.studio.production_objects import ManualObject, ObjectDesign, ParticipantArrangement, ProductionObject
 from app.schemas.studio.projects import ProjectRequirements
 from app.schemas.structured_script import AdoptedScript
 
@@ -37,6 +37,7 @@ class PlanSave(BaseModel):
     expected_project_requirements: PlanRequirements | None = Field(
         None, description="主动核对时提交所见项目要求，仅用于写入前检查，不存入方案")
     requirements: PlanRequirements | None = Field(None, description="整体替换本方案要求，省略或 null 保留原值")
+    object_design: ObjectDesign | None = None
     arrangement: ParticipantArrangement | None = None
     add_object: ManualObject | None = None
     direction: PlanDirection | None = Field(default=None, description="明确采用时提交完整决定，省略保留原值")
@@ -58,6 +59,7 @@ class PlanRead(PlanSummary):
     chapter_id: str
     basis_version: str
     structured_script: AdoptedScript
+    object_designs: list[ObjectDesign] | None = None
     production_objects: list[ProductionObject] = Field(default_factory=list)
     shooting_order: list[str]
     direction: PlanDirection | None
