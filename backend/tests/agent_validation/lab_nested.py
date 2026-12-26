@@ -123,3 +123,43 @@ def test_immediate_simplification_requires_complete_draft(field, detail):
         assert client.post(url + '/turns', json=body).status_code == 202
         assert _finished(client, url) == events
         assert len(receipts) == 2
+
+
+def test_same_tool_and_request_ids_keep_the_current_sessions_draft():
+    """同名调用各自交付给原会话。以提供方收到的输入及业务重读核实。"""
+    from tests.agent_validation.controlled import CHAPTER
+    from tests.agent_validation.lab_compaction import profile
+    from tests.agent_validation.lab_reply import _chat, _finished
+
+    samples = [('天色渐亮，雨终于停了。', '天亮雨停。'), ('夜幕降临，旅客纷纷离去。', '入夜客散。')]
+    cases = []
+    for source, text in samples:
+        call = [{'id': 'same', 'type': 'function', 'function': {
+            'name': 'simplify_script', 'arguments': json.dumps({'script_text': source}),
+        }}]
+        draft = {'simplified_script_text': text, 'simplification_summary': '保留转折。'}
+        cases.extend([(call, 'tool_calls'), (json.dumps(draft), 'stop'), (text, 'stop')])
+
+    with workload(iter(cases), provider_handler=provider) as (client, database, receipts, _):
+        profile(database, tool_calling=True)
+        chapter = client.get(CHAPTER).raise_for_status().json()['data']
+        sessions = [_chat(client) for _ in samples]
+        operations = set()
+        for (session, url), (source, text) in zip(sessions, samples):
+            ask(client, url, 0, '现在直接精简所给原文：' + source)
+            events = _finished(client, url)
+            assert [(e['type'], e['payload']['tool']) for e in events if e['category'] == 'tool'] == [
+                ('tool.started', 'simplify_script'), ('tool.completed', 'simplify_script')]
+            outer, inner, final = [r['request'] for r in receipts[-3:]]
+            assert outer['model'] == inner['model'] == final['model'] == 'gpt-4o'
+            assert source in str(inner['messages'])
+            assert all(other not in str(inner['messages']) for other, _ in samples if other != source)
+            assert json.loads(final['messages'][-1]['content'])['simplified_script_text'] == text
+            operations.add(payload(database, session, 0)['_execution_progress']['operation_id'])
+        assert len(operations) == 2
+        for (_, url), (_, text) in zip(sessions, samples):
+            history = client.get(url + '/snapshot').json()['data']['history']
+            assert history['messages'][-1]['content'] == text
+            assert not any(message['role'] == 'task' for message in history['messages'])
+        assert client.get(CHAPTER).raise_for_status().json()['data'] == chapter
+        assert len(receipts) == 6
