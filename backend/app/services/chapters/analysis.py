@@ -672,9 +672,6 @@ async def deliver_analysis(db, task, result):
     """终态事务内核对依据，保留已有人工分类，不覆盖期间发生的编辑。"""
     from app.services.chapters.identity_clues import current_clues
 
-    if task.input_snapshot.get('chapter_batch'):
-        from app.services.chapters.batch_basis import require_batch_basis
-        await require_batch_basis(db, task, lock=True)
     inputs = task.input_snapshot['agent_input']
     if inputs.get('script_basis'):
         # 只交付候选。正式保存时再核验任务归属及章节版本。

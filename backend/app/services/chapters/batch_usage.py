@@ -10,7 +10,7 @@ def _view(limits, used, pending, estimated):
 
 
 def _chapter(task, seconds):
-    state = task.storyboard_interaction or {}
+    state = task.execution_state or {}
     usage = state.get('budget_usage', {})
     limits = task.input_snapshot['chapter_batch']['questions'][0]['scope']['limits']['task']
     used = {key: usage.get(key, 0) for key in limits}
@@ -35,7 +35,7 @@ def batch_usage(tasks):
     limits = tasks[0].input_snapshot['chapter_batch']['questions'][0]['scope']['limits']['operation']
     seconds = {}
     for task in tasks:
-        seconds.update((task.storyboard_interaction or {}).get('operation_seconds', {}))
+        seconds.update((task.execution_state or {}).get('operation_seconds', {}))
     chapters = {task.id: _chapter(task, seconds.get(task.id, 0)) for task in tasks}
     latest = {}
     for task in reversed(tasks):
