@@ -4,18 +4,22 @@ import json
 import sqlite3
 from uuid import uuid4
 
+import pytest
+
 from tests.simplification_baseline import workload
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, task_cap
 from .test_admission import execute
 from .test_script_batches import plan, roster, setup_script
 
 
-def test_script_routing():
+@pytest.mark.parametrize('request_cap', [None, 2])
+def test_script_routing(request_cap):
     raw = '场1 山顶\n雪停。'
     answers = [roster(raw), plan('雪停。'), (json.dumps(dict(changes=[dict(index=0, text='雪已停。')])), 'stop'),
                (json.dumps([dict(index=0, finding='等价转述')]), 'stop'), roster(raw), plan('雪停。')]
     endpoint = CHAPTER + '/analysis/tasks'
-    with workload(iter(answers), provider_handler=provider) as (client, database, receipts, launch):
+    with workload(iter(answers), worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, database, receipts, launch):
         worker = launch()
         read, body = setup_script(client, worker, raw)
         before = read()
@@ -25,9 +29,10 @@ def test_script_routing():
             accepted = client.post(endpoint, json=request)
             assert accepted.is_success, accepted.text
             task = execute(client, worker, accepted)
-            check_receipt(database, task['task_id'], before['basis_version'], 'chapter_analysis')
+            check_receipt(database, task['task_id'], before['basis_version'], 'chapter_analysis', request_cap)
             assert task['status'] == 'succeeded', task['error']
             result = task['result']
+            assert result['budget']['task']['limits']['requests'] == (request_cap or 3)
             outputs = {'script_candidate', 'rewrite_report', 'semantic_report'}
             assert outputs.intersection(result) == {key}
             assert result[key] and not result['applied'] and not result['events']
@@ -70,14 +75,14 @@ def test_script_routing():
         assert converted['status'] == 'succeeded', converted
         assert converted['result']['script_candidate']['conversion']['task_id'] == converted['task_id']
         assert not converted['result']['applied'] and identity['result']['draft_id'] == draft['draft_id']
-        check_receipt(database, converted['task_id'], identity['task_id'], 'chapter_draft_analysis')
+        check_receipt(database, converted['task_id'], identity['task_id'], 'chapter_draft_analysis', request_cap)
         assert execute(client, worker, client.post(drafts, json=conversion)) == converted
         wrong = dict(body, request_id=str(uuid4()), followup=dict(body['followup'], task_id=converted['task_id']))
         assert client.post(endpoint, json=wrong).status_code == 409
         assert read() == before and len(receipts) == 6
 
 
-def check_receipt(database, task, version, target):
+def check_receipt(database, task, version, target, request_cap):
     with closing(sqlite3.connect(database)) as db:
         kind, owner, snapshot, state = db.execute(
             'SELECT kind, target_type, input_snapshot, execution_progress FROM tasks WHERE id=?', (task,)
@@ -85,7 +90,7 @@ def check_receipt(database, task, version, target):
     frozen = json.loads(snapshot)
     assert (kind, owner) == ('chapter_analysis', target)
     assert frozen['agent_request']['scope'] == 'script' and frozen['agent_input']['script_basis'] == version
-    assert frozen['operation_root'] == task and frozen['source_limits']['task']['requests'] == 3
+    assert frozen['operation_root'] == task and frozen['source_limits']['task']['requests'] == (request_cap or 3)
     call, = json.loads(state)['calls'].values()
     print(task, target, call['status'], call['operation'])
     assert call['operation'] == task and call['status'] == 'received' and call['settled']['requests'] == 1

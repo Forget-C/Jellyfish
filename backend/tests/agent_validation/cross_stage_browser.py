@@ -3,7 +3,7 @@ import json
 import subprocess
 
 from tests.simplification_baseline import BACKEND, workload
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, task_cap
 from .handover import inputs
 from .test_cross_stage_questions import annotations
 from .test_fact_handover import identities, original
@@ -13,7 +13,7 @@ from .test_owner_correction import call, feedback
 RAW = inputs().raw_text[:22] + '他转身。另一位工程师进门。'
 
 
-def run():
+def run(request_cap=None):
     def lookup(request):
         assert json.loads(request['messages'][-1]['content'])['raw_text'] == RAW
         return call('search_source', query='工程师')
@@ -73,7 +73,8 @@ def run():
 
     ids = {}
     replies = [(lookup, 'tool_calls')] + [(fn, 'stop') for fn in [classify, identify, annotate, propose, outline, renew, revise]]
-    with workload(iter(replies), provider_handler=provider) as (client, database, calls, launch):
+    with workload(iter(replies), worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, database, calls, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
         client.patch(CHAPTER, json=dict(raw_text=RAW, expected_basis_version=read()['basis_version'])).raise_for_status()

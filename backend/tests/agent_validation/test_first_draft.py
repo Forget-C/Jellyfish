@@ -3,17 +3,21 @@ from hashlib import sha256
 import json
 from uuid import uuid4
 
+import pytest
+
 from tests.simplification_baseline import workload, wait_for
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, task_cap
 from .handover import passage
 
 
-def test_first_draft():
+@pytest.mark.parametrize('request_cap', [None, 2])
+def test_first_draft(request_cap):
     text = "雨停了。"
     note = dict(id="a", text="雨季", policy_version=2, excerpt="", source_version=sha256(text.encode()).hexdigest())
     answer = dict(classifications=[passage(text, "雨停了")])
     endpoint = CHAPTER.removesuffix("/chapter") + "/drafts/analysis/tasks"
-    with workload(iter([(json.dumps(answer), "stop")] * 4), provider_handler=provider) as (client, _, calls, launch):
+    with workload(iter([(json.dumps(answer), "stop")] * 4), worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, _, calls, launch):
         def read(path):
             return client.get(path).raise_for_status().json()["data"]
 
@@ -30,6 +34,7 @@ def test_first_draft():
             data = read(path + "/result")
             assert data["status"] == "succeeded", str(data)
             result = data["result"]
+            assert result["budget"]["task"]["limits"]["requests"] == (request_cap or 3)
             payload = json.loads(calls[-1]["request"]["messages"][-1]["content"])
             print(task, payload, result["goal"])
             for layer in ("operation", "task"):

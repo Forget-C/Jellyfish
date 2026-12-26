@@ -6,17 +6,18 @@ from uuid import uuid4
 import pytest
 
 from tests.simplification_baseline import BACKEND, workload
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, task_cap
 from .handover import passage
 from .test_admission import execute
 
 
 @pytest.mark.parametrize('pending', [False, True])
-def test_full_analysis(pending):
-    run(False, pending)
+@pytest.mark.parametrize('request_cap', [None, 2])
+def test_full_analysis(pending, request_cap):
+    run(False, pending, request_cap)
 
 
-def run(browser, pending=False):
+def run(browser, pending=False, request_cap=None):
     text = '雨停了。风起了。近景。'
     fixed = dict(id='fixed', category='拍摄要求', start=8, end=11, excerpt='近景。')
     seed = dict(classifications=[dict(start=0, excerpt='雨停了。', category='背景设定')])
@@ -27,7 +28,8 @@ def run(browser, pending=False):
     replies = [(json.dumps(item), 'stop') for item in (seed, full)]
     if pending:
         replies.append((json.dumps(dict(classifications=[passage('雨停了。', '雨停了')])), 'stop'))
-    with workload(iter(replies), provider_handler=provider) as (client, db, calls, launch):
+    with workload(iter(replies), worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, db, calls, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -49,6 +51,7 @@ def run(browser, pending=False):
                     followup=dict(task_id=first['task_id'], intent='reanalyze_with_new_budget'))
         assert client.post(path, json=dict(redo, spans=[dict(start=0, end=4)])).status_code == 422
         task = execute(client, worker, client.post(path, json=redo))
+        assert task['result']['budget']['task']['limits']['requests'] == (request_cap or 3)
         print(first['task_id'], task['task_id'], task.get('error'), task['result'].get('goal'))
         assert task['task_id'] != first['task_id']
         assert len(calls) == 2
@@ -76,13 +79,16 @@ def run(browser, pending=False):
             assert read()['source_classifications'][-1] == manual
 
 
-def test_full_draft():
+@pytest.mark.parametrize('request_cap', [None, 2])
+def test_full_draft(request_cap):
     endpoint = CHAPTER.removesuffix('/chapter') + '/drafts/analysis/tasks'
     body = dict(request_id='draft', project_id='project', draft_id=str(uuid4()), raw_text='雨停了。', scope='full')
     response = json.dumps(dict(classifications=[passage('雨停了。', '雨停了')]))
-    with workload(iter([(response, 'stop')]), provider_handler=provider) as (client, _, calls, launch):
+    with workload(iter([(response, 'stop')]), worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, _, calls, launch):
         before = client.get(CHAPTER).raise_for_status().json()['data']
         task = execute(client, launch(), client.post(endpoint, json=body))
+        assert task['result']['budget']['task']['limits']['requests'] == (request_cap or 3)
         assert task['status'] == 'succeeded', task['error']
         result = task['result']
         print(task['task_id'], result['goal'])

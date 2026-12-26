@@ -11,7 +11,7 @@ from .chapter_consistency import ISSUE, SOURCE
 from .controlled import provider
 
 
-def run():
+def run(output_cap=None):
     if (BACKEND / ".env").exists():
         raise RuntimeError("需要无 .env 的隔离工作树")
     replies = []
@@ -26,6 +26,10 @@ def run():
 
     handler = partial(provider, usage={"completion_tokens": 21})
     with workload(responses(), provider_handler=handler) as (client, database, receipts, launch):
+        if output_cap is not None:
+            client.patch("/api/v1/llm/models/model", json={
+                "capability_profile": {"max_output_tokens": output_cap}
+            }).raise_for_status()
         worker = launch()
 
         def check(path, body, candidate, delivery):
@@ -54,6 +58,8 @@ def run():
             assert original["status"] == "reserved" and original["reserved"]["requests"] == 1
             assert original["reserved"]["input"] == len(raw)
             assert original["reserved"]["output"] == arrival["request"]["max_tokens"]
+            if output_cap is not None:
+                assert arrival["request"]["max_tokens"] == output_cap
             assert initial["requests"][call_id]["operation"] == task
             call = state["calls"][call_id]
             assert state["requests"][call_id]["digest"] == sha256(raw).hexdigest()

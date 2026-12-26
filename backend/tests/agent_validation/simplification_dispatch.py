@@ -8,7 +8,7 @@ import sqlite3
 from tests.simplification_baseline import RESULT, TEXT, wait_for, workload
 
 
-def run(mode="default", *, receipt="success", verify=None, failure=None, paired=None):
+def run(mode="default", *, receipt="success", verify=None, failure=None, paired=None, output_cap=None):
     arrivals = []
 
     def progress():
@@ -30,6 +30,10 @@ def run(mode="default", *, receipt="success", verify=None, failure=None, paired=
 
         with closing(sqlite3.connect(database)) as db, db:
             db.execute("UPDATE chapters SET raw_text=? WHERE id='chapter'", (TEXT,))
+        if output_cap is not None:
+            client.patch("/api/v1/llm/models/model", json={
+                "capability_profile": {"max_output_tokens": output_cap}
+            }).raise_for_status()
         before = source()
         assert before[0]["raw_text"] == TEXT
         submit = "/api/v1/text/simplification/tasks"
@@ -89,6 +93,8 @@ def run(mode="default", *, receipt="success", verify=None, failure=None, paired=
         assert call["status"] == "reserved"
         assert call["reserved"]["requests"] == 1 and call["reserved"]["input"] > len(TEXT.encode())
         assert call["reserved"]["output"] == requests[0]["max_tokens"]
+        if output_cap is not None:
+            assert requests[0]["max_tokens"] == output_cap
         if mode == "default":
             with closing(sqlite3.connect(database)) as db:
                 events = db.execute("SELECT COUNT(*) FROM task_events").fetchone()[0]

@@ -2,9 +2,11 @@
 import json
 from uuid import uuid4
 
+import pytest
+
 from app.services.chapters.analysis_scope import gaps, retain
 from tests.simplification_baseline import workload
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, task_cap
 from .test_admission import execute
 from .test_analysis_selection import locations
 from .test_owner_correction import call, feedback
@@ -17,7 +19,8 @@ def answer(*quotes):
     return json.dumps(dict(classifications=[dict(excerpt=q, category='背景设定') for q in quotes]))
 
 
-def test_update():
+@pytest.mark.parametrize('request_cap', [None, 2])
+def test_update(request_cap):
     initial = json.loads(answer('序章。', '已知。', '旧句。'))
     initial['classifications'].insert(1, dict(excerpt='疑问。', category='待定事项', question='保留吗'))
     for index, row in enumerate(initial['classifications']):
@@ -28,7 +31,8 @@ def test_update():
 
     responses = [(json.dumps(initial), 'stop'), (call('search_source', query='🌙灯'), 'tool_calls'),
                  (checked, 'stop')]
-    with workload(iter(responses), provider_handler=provider) as (client, _, calls, launch):
+    with workload(iter(responses), worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, _, calls, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -61,6 +65,7 @@ def test_update():
         assert all(word not in str(calls[1:]) for word in ('序章', '已知', '旧句', '人工。', '尾声'))
         assert locations(feedback(searched['request'], 'search_source')['matches']) == [(15, 17, '🌙灯')]
         result = task['result']
+        assert task['result']['budget']['task']['limits']['requests'] == (request_cap or 3)
         print(task['task_id'], result['goal'])
         assert result['goal']['target'] == result['budget']['accepted']['ranges'] == [[3, 6], [9, 12], [15, 18]]
         for layer in ('task', 'operation'):
@@ -79,13 +84,16 @@ def test_update():
         assert invalid.status_code == 422 and len(calls) == 3
 
 
-def test_update_draft():
+@pytest.mark.parametrize('request_cap', [None, 2])
+def test_update_draft(request_cap):
     manual = dict(id='manual', category='拍摄要求', start=0, end=3, excerpt='序章。')
     body = dict(request_id='draft', project_id='project', draft_id=str(uuid4()), raw_text=TEXT,
                 scope='update', spans=[dict(start=1, end=6)], source_classifications=[manual])
     endpoint = CHAPTER.removesuffix('/chapter') + '/drafts/analysis/tasks'
-    with workload(iter([(answer('疑问。'), 'stop')]), provider_handler=provider) as (client, _, calls, launch):
+    with workload(iter([(answer('疑问。'), 'stop')]), worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, _, calls, launch):
         task = execute(client, launch(), client.post(endpoint, json=body))
+        assert task['result']['budget']['task']['limits']['requests'] == (request_cap or 3)
         assert task['status'] == 'succeeded', task['error']
         result = task['result']
         print(task['task_id'], result['goal'])

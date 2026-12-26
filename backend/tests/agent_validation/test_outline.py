@@ -9,7 +9,8 @@ from .test_fact_batches import facts_task
 from .test_owner_correction import call, feedback
 
 
-def test_outline():
+@pytest.mark.parametrize('request_cap', [None, 2])
+def test_outline(request_cap):
     client = None
 
     def prepare(api, chapter):
@@ -21,7 +22,7 @@ def test_outline():
     def listed():
         return client.get('/api/v1/studio/chapters', params=dict(project_id='project')).raise_for_status().json()['data']['items']
 
-    with facts_task('阿旧出场。灯亮。', prepare=prepare) as (read, analyze, event, _, replies, receipts):
+    with facts_task('阿旧出场。灯亮。', prepare=prepare, request_cap=request_cap) as (read, analyze, event, _, replies, receipts):
         replies.append((json.dumps(dict(events=[event('灯亮')],
                                      no_additions=[dict(start=0, excerpt='阿旧出场。', reason='无新增')])), 'stop'))
         facts = analyze('story_facts')['result']
@@ -43,6 +44,7 @@ def test_outline():
         assessment = dict(start=0, impact='无新增', reason='仅介绍人物')
         replies.append((json.dumps(dict(summary='灯亮了。', events=[1], assessments=[assessment])), 'stop'))
         task = analyze('outline')
+        assert task['result']['budget']['task']['limits']['requests'] == (request_cap or 3)
         assert task['status'] == 'succeeded', task.get('error')
         assert len(receipts) == count + 1
         payload = json.loads(receipts[-1]['request']['messages'][-1]['content'])
@@ -114,10 +116,11 @@ def test_outline():
         assert len(receipts) == count
 
 
-def test_draft_outline():
+@pytest.mark.parametrize('request_cap', [None, 2])
+def test_draft_outline(request_cap):
 
     from tests.simplification_baseline import workload
-    from .controlled import provider
+    from .controlled import provider, task_cap
     from .test_admission import execute
 
     url = '/api/v1/studio/chapters'
@@ -125,7 +128,8 @@ def test_draft_outline():
     replies = [(json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop'),
                (json.dumps(dict(identities=[dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现',
                                                   attributes=dict(kind='person'))])), 'stop')]
-    with workload(iter(replies), provider_handler=provider) as (client, _, _, launch):
+    with workload(iter(replies), worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, _, _, launch):
         worker = launch()
         body = dict(project_id='project', raw_text=raw, draft_id=str(uuid4()))
 
@@ -133,6 +137,8 @@ def test_draft_outline():
             response = client.post(url + '/drafts/analysis/tasks', json=dict(body, scope=scope, request_id=str(uuid4())))
             task = execute(client, worker, response)
             assert task['status'] == 'succeeded', task.get('error')
+            expected = 8 if scope == 'story_facts' else 3
+            assert task['result']['budget']['task']['limits']['requests'] == (request_cap or expected)
             body.update(previous_task_id=task['task_id'], source_classifications=task['result']['classifications'],
                         followup=dict(task_id=task['task_id'], intent='reanalyze_with_new_budget'))
             return task['result']
