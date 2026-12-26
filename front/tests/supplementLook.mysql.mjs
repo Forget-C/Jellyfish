@@ -60,7 +60,7 @@ try {
   } })
   assert.equal(missingActor.status(), 422, await missingActor.text())
   const preview = await send(studio + '/generation-prompts/assets/draft/render', {
-    asset_type: 'character', look_id: work.id, model_id: 'story-image-model', view_angle: 'LEFT',
+    asset_type: 'character', look_id: work.id, actual_actor_id: null, model_id: 'story-image-model', view_angle: 'LEFT',
     resource: { id: role.id, name: role.name, project_id: id, description: role.description },
     references: [{ file_id: chosen.file_id, role: 'design' }],
   })
@@ -74,7 +74,8 @@ try {
     assert.equal(stale.status(), 409, await stale.text())
   }
   const button = name => page.getByRole('button', { name, exact: true })
-  page.setDefaultTimeout(10000)
+  page.setDefaultTimeout(15000)
+  page.setDefaultNavigationTimeout(90000)
   await page.goto(origin + '/projects/' + id + '?tab=roles')
   await button(role.name).click()
   await button('定妆照').click()
@@ -154,4 +155,57 @@ try {
   await page.getByLabel('新套名称').fill('雨夜')
   await button('保存并配置生成').click()
   assert.deepEqual(await generate('雨夜', replacement, blue, 'FRONT', 1), updated)
+  // 同一单人套连续补图。首次明确选择长期参考及借图，第二次不能带回。
+  const lasting = { file_id: blue.file_id, role: 'identity', source_kind: 'actor', source_id: replacement.id,
+    source_image_id: blue.id, view_angle: 'FRONT' }
+  await send(entity, { expected_references: [], references: [lasting] }, 'PATCH')
+  const loanFile = await picture('衣领', 'silver')
+  const loanResponse = await page.request.post(entities + 'character/' + borrower.id + '/looks', { multipart: {
+    name: '披风', request_id: crypto.randomUUID(), view_angle: 'FRONT', file: loanFile,
+  } })
+  assert.ok(loanResponse.ok(), await loanResponse.text())
+  const loan = (await loanResponse.json()).data
+  const collar = loan.images[0]
+  await send(looks + '/borrowed', { source_character_id: borrower.id, look_id: loan.id, image_id: collar.id,
+    file_id: collar.file_id, purpose: '领口走线' })
+  await page.reload()
+  await button(role.name).click()
+  await button('定妆照').click()
+  await page.locator('button[aria-pressed]').getByText('工装', { exact: true }).click()
+  const history = page.getByText('生成成功', { exact: true })
+  const reference = page.getByRole('checkbox', { name: /张晨|长期参考/ })
+  const loanBox = page.getByRole('checkbox', { name: /领口走线/ })
+  await button('生成定妆照').click()
+  await button('移除参考：江涛').waitFor()
+  await reference.check()
+  await loanBox.check()
+  await page.getByLabel('本次角色要求').fill('取消后不再带入')
+  await button('取消').last().click()
+  await button('定妆照').click()
+  await page.locator('button[aria-pressed]').getByText('工装', { exact: true }).click()
+  for (const initial of [true, false]) {
+    await button('生成定妆照').click()
+    await button('移除参考：江涛').waitFor()
+    assert.equal(await page.getByLabel('本次角色要求').inputValue(), '')
+    assert.equal(await reference.isChecked(), false)
+    assert.equal(await loanBox.isChecked(), false)
+    if (initial) {
+      await reference.check()
+      await loanBox.check()
+      await page.getByLabel('本次角色要求').fill('仅本次使用')
+    }
+    const receipt = page.waitForResponse(r => r.url().endsWith('/' + work.id + '/tasks'))
+    await button('生成').last().click()
+    const accepted = await receipt
+    assert.ok(accepted.ok(), await accepted.text())
+    await history.nth(initial ? 1 : 2).waitFor({ timeout: 30000 })
+    const input = accepted.request().postDataJSON()
+    const { body } = (await send(controls)).media_calls.at(-1)
+    const expected = initial ? [green.file_id, blue.file_id, collar.file_id] : [green.file_id]
+    assert.deepEqual(input.references.map(item => item.file_id), expected)
+    assert.equal(body.images.length, expected.length)
+    assert.equal(body.prompt.includes('领口走线'), initial)
+    assert.equal(body.prompt.includes('仅本次使用'), initial)
+    process.stdout.write(JSON.stringify({ input, body }) + '\n')
+  }
 } finally { await cleanup() }

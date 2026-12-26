@@ -231,16 +231,13 @@ async def submit_look(db, character_id, look_id, body, *, source=None, mode=None
     role, look = await require_generation_look(db, character_id, look_id)
     regeneration_key = f"{source.id}:{mode}:" if source else ""
     digest = sha256((regeneration_key + body.model_dump_json()).encode()).hexdigest()
-    # 人物回执的租户唯一键仲裁不同角色锁之间的竞争，原任务保持只读。
-    replay = False
-    if not source or body.expected_render_id:
-        _, replay = await claim_person_request(db, f"look-generate:{body.request_id}", role.project_id, role.id, look.id, digest)
+    # 旧任务没有人物回执，同号可能已在多名角色下分别受理。先查本目标的原任务，
+    # 其他目标的同号任务仅用于拒绝改投，不能把历史回放绑定到任意一份旧回执。
     existing = await db.scalar(select(Task).where(
         Task.target_type == "character_look_image_slot", Task.retry_of_task_id.is_(None),
         Task.input_snapshot["asset_image_request"]["id"].as_string() == str(body.request_id),
-    ))
+    ).order_by((Task.target_id == look.id).desc()).limit(1))
     if existing:
-        # 历史任务可能仅有任务内回执，不能因换角色或项目而绕过。
         if existing.project_id != role.project_id or existing.input_snapshot["target_parent_id"] != role.id:
             raise HTTPException(409, "该提交标识已用于其他目标")
         require_task_initiator(db, existing)
@@ -248,6 +245,10 @@ async def submit_look(db, character_id, look_id, body, *, source=None, mode=None
         if existing.target_id != look.id or existing.input_snapshot["asset_image_request"]["digest"] != digest:
             raise HTTPException(409, "任务请求已变化，请重新核对")
         return TaskCreatedRead(task_id=existing.id, status=existing.status, reused=True)
+    replay = False
+    if not source or body.expected_render_id:
+        # 新提交用租户唯一键仲裁不同角色写锁之间的竞争。
+        _, replay = await claim_person_request(db, f"look-generate:{body.request_id}", role.project_id, role.id, look.id, digest)
     if replay:
         raise HTTPException(409, "原任务已不可用，请重新核对")
     if mode == "retry":

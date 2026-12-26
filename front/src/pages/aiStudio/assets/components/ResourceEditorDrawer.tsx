@@ -1626,7 +1626,10 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     {fullDetail && <AssetGenerationDialog label={labels[kind]} referencePurpose={purpose} referenceUploading={referenceUploading || referencePreview || (savingReference && busy)} references={page === 'references'} editing={editingGeneration.mode === 'edit'} open={page === 'generation' || page === 'references'} generating={generating} dirty={dirty && !generationLook}
       disabled={needsDecision || missingProfile || profileBusy || (!!generationLook && !editingAngles.length) || (showPreview && (previewBusy || !!previewError)) || (imageBased && !editingGeneration.references?.some(reference => !['costume', 'prop', 'style'].includes(reference.role))) || busy || analysisBusy || loadFailed || !selectedModel || !imageModels.some(model => model.id === selectedModel) || !!activeTasks.length}
       error={generationLook ? error : error && uiText("生成提交失败，请核对详情后重试")} onCancel={() => {
-        if (page === 'generation') lookSettings.clear()
+        if (page === 'generation') {
+          lookSettings.clear()
+          setGenerationLook(undefined)
+        }
         setPage(page === 'references' ? pickerReturn : 'editor')
       }} onGenerate={() => { void generate(editingAngles, generationInputs) }}>
       {error && <Alert type="error" message={error} />}{page === 'references' ? referencePicker : generationPanel}

@@ -1,4 +1,4 @@
-import { assignActor, editLook } from './lookConfirmations.mjs'
+import { assignActor, editLook, selectImage } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -157,14 +157,13 @@ try {
   const inherited = winter.images.find(i => i.actual_actor)
   assert.equal(inherited.actual_actor.id, actor.id)
   assert.equal(inherited.file_id, member(second).file_id)
-  const set = (look, image, choice) => send(look + '/images/' + image + '/selection/' + choice, undefined, 'PUT')
   const target = url + '/' + winter.id
-  await set(target, inherited.id, 'primary')
-  await set(target, inherited.id, 'view-default')
+  await selectImage(send, target, inherited.id, 'primary')
+  await selectImage(send, target, inherited.id, 'view-default')
   await editLook(send, target, { name: '冬季', description: '加厚' })
   assert.deepEqual((await send(url)).find(i => i.id === source.id), renamed)
   const expectedWinter = (await send(url)).find(i => i.id === winter.id)
-  await set(base, third, 'primary')
+  await selectImage(send, base, third, 'primary')
   await editLook(send, base, { name: '工装改', description: '夏季' })
   const extra = await upload(files[4])
   await send(base + '/uploads', { images: [{ upload_id: extra, view_angle: 'BACK' }] })
