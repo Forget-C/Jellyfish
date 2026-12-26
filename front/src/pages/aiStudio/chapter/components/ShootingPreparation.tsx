@@ -87,7 +87,7 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
   const t = useUiText()
   const script = initial?.structured_script ?? chapter.structured_script
   const { plan, busy, changed, startDirection, adopt, arrange, addObject, editor, shootingOrder, setShootingOrder } =
-    usePlanName(chapter.id, initial?.basis_version ?? chapter.basis_version, initial, script?.scenes, project)
+    usePlanName(chapter.id, chapter.project_id, initial?.basis_version ?? chapter.basis_version, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
   const [work, setWork] = useState<string[]>([])
   const [delivery, setDelivery] = useState<string[]>([])

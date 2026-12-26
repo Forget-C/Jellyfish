@@ -12,6 +12,10 @@ export type PlanSave = {
      */
     direction_task_id?: (string | null);
     /**
+     * 主动核对时提交所见项目要求，仅用于写入前检查，不存入方案
+     */
+    expected_project_requirements?: (PlanRequirements | null);
+    /**
      * 整体替换本方案要求，省略或 null 保留原值
      */
     requirements?: (PlanRequirements | null);

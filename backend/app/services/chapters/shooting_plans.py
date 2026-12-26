@@ -3,10 +3,12 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenant_access import TenantAsyncSession
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
-from app.schemas.studio.projects import ChapterRead
-from app.schemas.studio.shooting_plans import PlanRead, PlanSave, PlanSummary
+from app.schemas.studio.projects import ChapterRead, ProjectRequirements
+from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanSummary
+from app.services.studio.project_access import require_project
 from app.services.chapters.production_objects import arranged, enumerate_objects
 
 
@@ -35,10 +37,23 @@ def _validate_order(plan: ShootingPlan, order: list[str] | None) -> None:
         raise HTTPException(422, "拍摄顺序包含重复或无效场次")
 
 
-async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
+async def _check_project(db: TenantAsyncSession, chapter: Chapter, expected: PlanRequirements) -> None:
+    """锁定项目后核对本次所见要求，空字符串与未填写等价。风格统一仅控制新建预填。"""
+    project = await require_project(db, chapter.project_id, "read", lock=True)
+    current = ProjectRequirements.model_validate(project, from_attributes=True).model_dump()
+    current.update(visual_style=project.visual_style, video_ratio=project.default_video_ratio)
+    if any((value or "") != (current[key] or "") for key, value in expected.model_dump().items()):
+        raise HTTPException(409, "项目要求已更新，请重新核对")
+
+
+async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
     if sum(bool(value) for value in (body.direction, body.add_object, body.arrangement)) > 1:
         raise HTTPException(422, "请分别保存导演决定、制作对象与参与安排")
+    if body.expected_project_requirements is not None:
+        if not body.revision or body.requirements is None:
+            raise HTTPException(422, "核对项目要求需提交已有方案的修订与完整要求")
+        await _check_project(db, chapter, body.expected_project_requirements)
     direction = body.direction.model_dump() if body.direction else None
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
     if body.direction_task_id and (not plan or not direction):
