@@ -1,3 +1,4 @@
+import { ShootingTiming } from './ShootingTiming'
 import { prefill, textFields } from './planRequirements'
 import { RequirementsComparison } from './RequirementsComparison'
 import { Alert, Button, Input, Space } from 'antd'
@@ -46,12 +47,20 @@ export function usePlanName(chapterId: string, projectId: string, version: strin
     order.every((id, index) => shootingOrder[index] === id)
   const [defaults] = useState(() => initial?.requirements ?? prefill(project))
   const [requirements, setRequirements] = useState(defaults)
-  const update = (key: keyof PlanRequirements, value: string) => {
+  const update = (key: keyof PlanRequirements, value: string | PlanRequirements['timings']) => {
     setRequirements({ ...requirements, [key]: value })
     setError('')
   }
-  const matches = (other: PlanRequirements, expected = requirements) => Object.entries(expected)
-    .every(([key, value]) => value === other[key as keyof PlanRequirements])
+  const matches = (other: PlanRequirements, expected = requirements) => {
+    const timings = expected.timings ?? {}
+    return Object.entries(expected).every(([key, value]) => key === 'timings'
+      ? Object.keys(timings).length === Object.keys(other.timings ?? {}).length &&
+        Object.entries(timings).every(([id, row]) => {
+          const actual = other.timings?.[id]
+          return actual && row.target === actual.target && row.exact === actual.exact && row.pace === actual.pace
+        })
+      : value === other[key as keyof PlanRequirements])
+  }
   const changed = !matches(plan?.requirements ?? defaults) ||
     name.trim() !== (plan?.name ?? defaultName) || !matchesOrder(plan?.shooting_order ?? defaultOrder)
   const save = async ({ addition, direction, arrangement, review }: {
@@ -129,11 +138,17 @@ export function usePlanName(chapterId: string, projectId: string, version: strin
           onChange={event => update('video_ratio', event.target.value)} /></label>
         <label>{t('视觉风格')}<Input value={requirements.visual_style}
           onChange={event => update('visual_style', event.target.value)} /></label>
+        <label>{t('风格参考')}<Input value={requirements.style_reference ?? ''}
+          onChange={event => update('style_reference', event.target.value)} /></label>
+        <label>{t('目标视频模型')}<Input placeholder={t('选填意向名称，不启动制作')} value={requirements.target_video_model ?? ''}
+          onChange={event => update('target_video_model', event.target.value)} /></label>
         {textFields.map(([key, label]) => <label key={key} style={key === 'creative_direction' ? { gridColumn: '1 / -1' } : undefined}>
           {t(label)}<Input.TextArea rows={2} value={requirements[key] ?? ''}
             onChange={event => update(key, event.target.value)} />
         </label>)}
       </div>
+      <ShootingTiming scenes={scenes} order={shootingOrder} timings={requirements.timings ?? {}}
+        change={next => update('timings', next)} />
       {plan && <RequirementsComparison apply={(value, latest) => save({ review: { value, latest } })}
         projectId={projectId} plan={plan} disabled={busy || changed} />}
       {error && <Alert type="error" message={error} />}

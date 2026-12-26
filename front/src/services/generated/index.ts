@@ -711,6 +711,7 @@ export type { PlanRead } from './models/PlanRead';
 export type { PlanRequirements } from './models/PlanRequirements';
 export type { PlanSave } from './models/PlanSave';
 export type { PlanSummary } from './models/PlanSummary';
+export type { PlanTiming } from './models/PlanTiming';
 export type { PortraitEditSource } from './models/PortraitEditSource';
 export type { PreferredLookChoice } from './models/PreferredLookChoice';
 export type { PrepareLook } from './models/PrepareLook';
