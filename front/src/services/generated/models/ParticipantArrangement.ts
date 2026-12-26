@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * 位置与状态仅限本次，单独制作适用于同一场内参与者的全部出现。
+ * 位置、状态、媒介物件与参与方式仅限本次，单独制作适用于同一场内参与者的全部出现。
  */
 export type ParticipantArrangement = {
     scene_id: string;
@@ -15,4 +15,9 @@ export type ParticipantArrangement = {
     position: string;
     state: string;
     separate: boolean;
+    /**
+     * 未指定时沿用剧本参与方式
+     */
+    modes?: (Array<'present' | 'voice' | 'hidden' | 'media' | 'memory' | 'imagined' | 'reflection'> | null);
+    separate_medium?: boolean;
 };

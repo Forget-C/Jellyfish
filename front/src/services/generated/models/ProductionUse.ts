@@ -5,6 +5,12 @@
 export type ProductionUse = {
     position?: string;
     state?: string;
+    /**
+     * 未指定时沿用剧本参与方式
+     */
+    modes?: (Array<'present' | 'voice' | 'hidden' | 'media' | 'memory' | 'imagined' | 'reflection'> | null);
+    separate_medium?: boolean;
+    medium_id?: (string | null);
     separate?: boolean;
     scene_id: string;
     item_id?: (string | null);

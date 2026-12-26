@@ -12,7 +12,7 @@ const identities = [{
   role_questions: [{ unit: 3, excerpt: lines[2], reason: '转身者阶段不明' }],
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's08-objects-', port: 16816, apiPort: 17816,
+  prefix: 's08-objects-', port: 16817, apiPort: 17817,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 try {
@@ -40,7 +40,10 @@ try {
   const [lin] = saved.understanding.identity_reading.identities
   const path = studio + '/chapters/' + chapter.id
   const script = {
-    objects: [{ id: 'n', name: '护士', origin: 'manual' }],
+    objects: [
+      { id: 'n', name: '护士', origin: 'manual' }, { id: 'phone', name: '座机', origin: 'manual' },
+      { id: 'photo', name: '旧照片', origin: 'manual' }, { id: 'film', name: '录像', origin: 'manual' },
+    ],
     scenes: [{
       id: 's1', location: '诊室', participants: [
         { id: 'p1', name: '小林', identity_id: lin.id, position: '门外', role_id: lin.roles[0].id },
@@ -49,12 +52,19 @@ try {
         { id: 'p2', name: '护士长', object_id: 'n' },
         { id: 'p4', name: '阿青', identity_id: saved.understanding.identity_reading.identities[1].id },
         { id: 'p5', name: '值班护士', object_id: 'n', position: '窗边' },
+        { id: 'mirror', name: '镜中人', identity_id: lin.id },
       ], items: [
         { id: 'i1', kind: 'action', text: '眼镜跌碎', attributes: { objects: '眼镜' }, participant_ids: ['p1'] },
-        { id: 'i2', kind: 'dialogue', text: '等等', participant_ids: ['p1', 'p2', 'p4'],
-          participation: { p1: { modes: ['voice'], roles: ['speaker'] }, p2: { modes: ['present'] }, p4: { modes: ['mentioned'] } } },
+        { id: 'i2', kind: 'dialogue', text: '等等', attributes: { delivery: '电话', performance: '停两拍再答' }, participant_ids: ['p1', 'p2', 'p4'],
+          participation: { p1: { modes: ['voice', 'media'], medium_id: 'phone', roles: ['speaker'] }, p2: { modes: ['present'] }, p4: { modes: ['mentioned'] } } },
         { id: 'i4', kind: 'action', text: '拄杖迎接', participant_ids: ['elder'] },
         { id: 'i5', kind: 'action', text: '转身', participant_ids: ['clone', 'p1'] },
+        { id: 'photo1', kind: 'description', text: '儿时合影', participant_ids: ['p1'],
+          participation: { p1: { modes: ['media'], medium_id: 'photo' } } },
+        { id: 'movie1', kind: 'action', text: '隔屏挥手', participant_ids: ['p1'],
+          participation: { p1: { modes: ['media', 'memory'], medium_id: 'film' } } },
+        { id: 'mirror1', kind: 'dialogue', text: '别走', participant_ids: ['p1', 'mirror'],
+          participation: { p1: { modes: ['present', 'reflection'] }, mirror: { roles: ['speaker'] } } },
       ],
     }, {
       id: 's2', participants: [{ id: 'p3', name: '小护士', object_id: 'n' }],
@@ -76,6 +86,7 @@ try {
   const content = await objects(page).innerText()
   for (const value of ['诊室', '眼镜', '门外', '窗边', '仅出声', '护士长', '小护士', '剧本新增']) assert.ok(content.includes(value), content)
   assert.ok(!content.includes('阿青'))
+  assert.match(content, /小林.*说话人.*仅出声.*座机.*电话.*停两拍再答.*等等/)
   for (const row of [/小林.*青年.*眼镜跌碎/, /小林.*青年.*等等/, /老林.*老年.*拄杖迎接/, /小林.*阶段待定.*转身/]) assert.match(content, row)
   await page.getByRole('textbox', { name: '制作对象名称' }).fill('录音机')
   await page.getByRole('combobox', { name: '适用场次' }).selectOption('s2')
@@ -84,9 +95,10 @@ try {
   await objects(page).getByText('录音机', { exact: true }).waitFor()
   const [plan] = await send(path + '/shooting-plans')
   const detail = await send(path + '/shooting-plans/' + plan.id)
+  assert.deepEqual(detail.structured_script.scenes[0].items[1].participation.p4.modes, ['mentioned'])
   assert.equal(detail.production_objects.length, 5)
   assert.deepEqual(detail.production_objects.find(o => o.name === '护士').uses.map(u => u.scene_id), ['s1', 's1', 's2'])
-  assert.deepEqual(detail.production_objects.find(o => o.name === '林渡').uses.map(u => u.item_id), ['i1', 'i2', 'i4', 'i5', 'i5'])
+  assert.deepEqual(detail.production_objects.find(o => o.name === '林渡').uses.map(u => u.item_id), ['i1', 'i2', 'i4', 'i5', 'i5', 'photo1', 'movie1', 'mirror1', 'mirror1'])
   const body = (await createdPlan).postDataJSON()
   const target = path + '/shooting-plans/' + plan.id
   assert.deepEqual(await send(target, body, 'PUT'), detail)
@@ -106,14 +118,40 @@ try {
   const result = await send(target)
   assert.deepEqual(result.structured_script, detail.structured_script)
   const people = result.production_objects.filter(o => o.source_id === lin.id)
-  assert.deepEqual(people.map(o => o.uses.map(u => u.participant_id)), [['p1', 'p1', 'elder', 'p1'], ['clone']])
+  assert.deepEqual(people.map(o => o.uses.map(u => u.participant_id)), [['p1', 'p1', 'elder', 'p1', 'p1', 'p1', 'p1', 'mirror'], ['clone']])
   const edit = (await update).postDataJSON()
   assert.deepEqual(await send(target, edit, 'PUT'), result)
-  for (const patch of [{ scene_id: 's2' }, { participant_id: 'p4' }, { item_id: 'i2' }, { state: 'a'.repeat(501) }]) {
+  for (const patch of [{ scene_id: 's2' }, { participant_id: 'p4' }, { item_id: 'i2' }, { state: 'a'.repeat(501) }, { separate_medium: true }]) {
     const data = { ...edit, revision: result.revision, arrangement: { ...edit.arrangement, ...patch } }
     assert.equal((await page.request.put(target, { data })).status(), 422)
   }
   assert.deepEqual(await send(target), result)
+  await button('安排第 1 场 · 5 · #1 小林').click()
+  await page.getByRole('checkbox', { name: '单独制作媒介物件' }).check({ timeout: 3000 })
+  await button('保存参与安排').click()
+  await objects(page).getByText('旧照片', { exact: true }).waitFor()
+  await button('安排第 1 场 · 7 · #7 镜中人').click()
+  await page.getByRole('checkbox', { name: '单独制作这个参与者' }).check()
+  await button('保存参与安排').click()
+  await objects(page).getByText(/镜中人.*单独制作.*说话人.*别走/).waitFor()
+  await button('安排第 1 场 · 4 · #1 小林').click()
+  for (const name of ['在场', '未露脸', '想象']) {
+    await page.getByRole('checkbox', { name, exact: true }).check({ timeout: 3000 })
+  }
+  await button('保存参与安排').click()
+  await objects(page).getByText(/小林.*在场.*未露脸.*想象.*转身/).waitFor()
+  const media = await send(target)
+  assert.deepEqual(media.production_objects.find(o => o.source_id === 'photo').uses.map(u => u.item_id), ['photo1'])
+  assert.ok(!media.production_objects.some(o => o.source_id === 'phone'))
+  assert.deepEqual(media.structured_script, detail.structured_script)
+  for (const modes of [['present', 'voice'], ['memory', 'memory'], ['mentioned']]) {
+    const data = { ...edit, revision: media.revision, arrangement: { ...edit.arrangement, modes } }
+    assert.equal((await page.request.put(target, { data })).status(), 422)
+  }
+  const photo = { ...edit.arrangement, participant_id: 'p1', item_id: 'photo1', modes: ['memory'] }
+  const invalid = { ...edit, revision: media.revision, arrangement: photo }
+  assert.equal((await page.request.put(target, { data: invalid })).status(), 422)
+  assert.deepEqual(await send(target), media)
   const next = await device({ viewport: { width: 375, height: 768 } })
   await next.goto(url)
   await next.getByRole('button', { name: plan.name, exact: true }).click()
@@ -121,8 +159,13 @@ try {
   assert.match(await objects(next).innerText(), /录音机[\s\S]*手动添加\s*第 2 场 · 在场/)
   const reopened = await objects(next).innerText()
   assert.match(reopened, /小林.*阶段待定.*窗下.*淋湿.*转身/)
-  assert.match(reopened, /小林.*青年.*门外.*转身/)
+  assert.match(reopened, /小林.*青年.*门外.*在场.*未露脸.*想象.*转身/)
   assert.match(reopened, /老林.*老年.*门内.*拄杖迎接/)
+  assert.match(reopened, /小林.*说话人.*仅出声.*座机.*电话.*停两拍再答.*等等/)
+  assert.match(reopened, /小林.*媒介呈现.*旧照片.*儿时合影/)
+  assert.match(reopened, /小林.*回忆.*录像.*隔屏挥手/)
+  assert.match(reopened, /小林.*同步倒影.*别走/)
+  assert.match(reopened, /镜中人.*单独制作.*说话人.*别走/)
   assert.deepEqual(await resources(), before)
   assert.equal(await calls(), count)
   assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
