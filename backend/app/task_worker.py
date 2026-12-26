@@ -171,7 +171,7 @@ class TaskWorker:
         self.worker_id = uuid4().hex
         self.client = client
         self.wait_cursor = None
-        self.chat_jobs: dict[tuple[str, str, str, str], asyncio.Task] = {}
+        self.chat_jobs: dict[tuple[str, str, str, str, str], asyncio.Task] = {}
         self.jobs: dict[str, asyncio.Task] = {}
         self.phases: dict[str, str] = {}
         self.download_slots = asyncio.Semaphore(self.limits.download)
@@ -248,10 +248,11 @@ class TaskWorker:
     async def tick(self) -> None:
         """只在资源有空位时领取任务；远端任务只读取状态，不重新入队。"""
         await advance_delivery(self.sessions, identities=self.identity_provider, policy=self.policy)
+        # 只对同一次过期领取去重。旧协程仍在等模型时，本进程也能接管下一次到期。
         for key in await abandoned(self.sessions):
             key = tuple(key)
             if key not in self.chat_jobs:
-                job = asyncio.create_task(self._recover_chat(*key))
+                job = asyncio.create_task(self._recover_chat(key))
                 self.chat_jobs[key] = job
         try:
             await advance_approved_canvas_edits(self.sessions, identities=self.identity_provider, policy=self.policy)
@@ -332,15 +333,16 @@ class TaskWorker:
         else:
             await executor._execute(claim.task_id)
 
-    async def _recover_chat(self, session_id, turn_id, tenant_id, initiator):
+    async def _recover_chat(self, key):
+        session_id, turn_id, _, _, previous_owner = key
         try:
-            access = await restore_access(self, session_id, turn_id, tenant_id, initiator)
+            access = await restore_access(self, *key)
             if access:
-                await recover_turn(access.sessions(), session_id, turn_id)
+                await recover_turn(access.sessions(), session_id, turn_id, previous_owner)
         except Exception as error:
             logger.warning("laboratory turn recovery failed: %s", type(error).__name__)
         finally:
-            self.chat_jobs.pop((session_id, turn_id, tenant_id, initiator), None)
+            self.chat_jobs.pop(key, None)
 
     def _start(self, task_id: str, phase: str, operation) -> None:
         """同进程每个任务最多一个活动操作；结束时释放调度名额。"""

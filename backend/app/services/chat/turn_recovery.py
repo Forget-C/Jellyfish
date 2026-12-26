@@ -110,19 +110,21 @@ async def matches_checkpoint(db, session, history, original):
     return True
 
 
-async def claim(db, session_id, turn_id, *, paused=False):
+async def claim(db, session_id, turn_id, *, paused=False, previous_owner=None):
     """Acquire an abandoned execution. A paused question is claimed only by its answer."""
     session = await db.get(ExperimentSession, session_id, with_for_update=True, populate_existing=True)
-    if (not session or session.active_turn != turn_id or not session.chat_execution
+    if (not session or session.lab_type != 'chat' or session.active_turn != turn_id or not session.chat_execution
+            or session.chat_execution.get('owner') != previous_owner
             or session.chat_execution.get('initiator') != db.access.principal.user.user_id):
         return None
     deadline = session.chat_lease_until
-    if not (paused if deadline is None else deadline <= now()):
+    if (deadline is None) != paused or (deadline is not None and deadline > now()):
         return None
     owner = uuid4().hex
     acquired = await db.execute(update(ExperimentSession).where(
         ExperimentSession.id == session_id, ExperimentSession.active_turn == turn_id,
         ExperimentSession.chat_lease_until == deadline,
+        ExperimentSession.chat_execution['owner'].as_string() == previous_owner,
     ).values(chat_execution={**session.chat_execution, 'owner': owner}, chat_lease_until=lease_end()))
     await db.commit()
     return owner if acquired.rowcount else None
@@ -205,16 +207,18 @@ async def heartbeat(sessions, session_id, turn_id, owner):
 async def abandoned(sessions):
     """调度仅发现到期轮次的原绑定，未能还原发起人的旧轮次不自动恢复。"""
     initiator = ExperimentSession.chat_execution['initiator'].as_string()
+    owner = ExperimentSession.chat_execution['owner'].as_string()
     async with sessions() as db:
         return (await db.execute(select(
-            ExperimentSession.id, ExperimentSession.active_turn, ExperimentSession.tenant_id, initiator,
+            ExperimentSession.id, ExperimentSession.active_turn, ExperimentSession.tenant_id, initiator, owner,
         ).where(
+            ExperimentSession.lab_type == 'chat', owner.is_not(None),
             ExperimentSession.tenant_id.is_not(None), initiator.is_not(None),
             ExperimentSession.active_turn.is_not(None), ExperimentSession.chat_lease_until <= now(),
         ).order_by(ExperimentSession.chat_lease_until).limit(8))).all()
 
 
-async def restore_access(worker, session_id, turn_id, tenant_id, initiator):
+async def restore_access(worker, session_id, turn_id, tenant_id, initiator, previous_owner):
     """重查原绑定后才可读对话。暂不可核实时保留轮次，明确失权只终止过期执行。"""
     async with worker.sessions() as db:
         engine = db.bind
@@ -228,6 +232,7 @@ async def restore_access(worker, session_id, turn_id, tenant_id, initiator):
             stopped = await db.execute(update(ExperimentSession).where(
                 ExperimentSession.id == session_id, ExperimentSession.active_turn == turn_id,
                 ExperimentSession.chat_execution['initiator'].as_string() == initiator,
+                ExperimentSession.chat_execution['owner'].as_string() == previous_owner,
                 ExperimentSession.chat_lease_until <= now(),
             ).values(active_turn=None, chat_lease_until=None, chat_execution=None))
             if stopped.rowcount:
