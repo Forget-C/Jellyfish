@@ -254,8 +254,10 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         return _available(llm.budget, system, messages[1:], schemas)
 
     enhanced = events.enhanced and not inputs.classification_only
-    if enhanced and not hasattr(llm.budget, 'exploration'):
-        llm.budget.exploration = Exploration()
+    track_progress = (enhanced or llm.budget.source_basis) and not inputs.classification_only
+    if track_progress and not hasattr(llm.budget, "exploration"):
+        llm.budget.exploration = Exploration(
+            llm.budget.source_basis or 'current', (llm.budget.event_progress or {}).get('exploration'))
 
     allowed = {t.name: set(t.args) for t in tools}
 
@@ -269,7 +271,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         name, args = call['name'], call['args']
         if llm.budget.source_basis:
             if extras:
-                return denied(None)
+                reason = events.correction_error(call, extras) if writing and events.book.read(events.owner) else None
+                return json.dumps({'stop': reason}, ensure_ascii=False) if reason else denied(None)
             if writing:
                 try:
                     candidate_args[name].model_validate(args, strict=True)
@@ -343,6 +346,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                     data['material'] = dict(scope=evidence.spans, result=llm.search(evidence, query, '', 0, origin='program'))
                     result = result.model_copy(update={'content': json.dumps(data, ensure_ascii=False)})
             progress = events.book.snapshot(events.owner)
+            if track_progress:
+                progress['exploration'] = llm.budget.exploration.snapshot()
             llm.tool(event_progress=dict(progress, methods=dict(loaded), call=original, feedback=result.content, lookups=list(lookups),
                                          evidence=list(evidence.references.values()),
                                          credited=sorted(evidence.credited)))
@@ -376,8 +381,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                 if (llm.budget.source_basis and last.name == 'edit_event' and intent is True
                         and receipt.can_finish(None)):
                     raise GoalReached
-        if enhanced and isinstance(last, ToolMessage):
-            reason = _exploration_stop(llm.budget.exploration, request.messages, events)
+        if track_progress and isinstance(last, ToolMessage):
+            reason = _exploration_stop(llm.budget, request.messages, events)
             if reason:
                 if not events.book.read(events.owner):
                     raise DirectingOutputError('尚未提交事件：' + reason)
@@ -539,7 +544,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     return events.finish(final)
 
 
-def _exploration_stop(watch, history, events):
+def _exploration_stop(budget, history, events):
     """同次并行查询合并核对，避免先完成的空结果遮蔽有效依据。"""
     replies = []
     for message in reversed(history):
@@ -561,8 +566,14 @@ def _exploration_stop(watch, history, events):
         combined['status'] = '无权访问'
     elif len(results) == 1:
         combined['status'] = results[0].get('status')
-    return watch.observe(keys, calls[0]['name'], combined,
-                         reread=all(c['args'].get('reference') for c in calls))
+    receipt = events.book.read(events.owner)
+    alternative = not receipt or receipt.report.complete or any(i.allowed for i in receipt.report.issues)
+    view = budget.report()
+    within_limits = all(view[layer]['remaining'][resource] > 0 for layer in ('task', 'operation')
+                        for resource in ('requests', 'input', 'output', 'tools', 'seconds'))
+    return budget.exploration.observe(
+        keys, calls[0]['name'], combined, alternative=alternative, within_limits=within_limits,
+        reread=all(c['args'].get('reference') for c in calls))
 
 
 def extension_plan(report, need):

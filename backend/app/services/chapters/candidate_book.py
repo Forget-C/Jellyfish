@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
 
+from app.agent_execution import Judgment
 from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisInput, EventParticipant
 from app.services.chapters.analysis_scope import gaps
 from app.services.chapters.ownership_review import ReviewBasis, affected_slots
@@ -161,12 +162,23 @@ class CandidateBook:
         """对照重放后重建的业务进度，忽略提交编号与工具引用。"""
         self._check(owner)
         reports = [item.report for _, item in self._history.values()]
-        if reports and reports[-1].issues:
-            if reports[-1] in reports[-2:-1]:
-                return '无进展'
-            if reports[-1] in reports[:-2]:
-                return '判断往返'
-        return None
+        if len(reports) < 2 or not reports[-1].issues:
+            return None
+
+        def judgment(report):
+            # 保留所属事件和重复项数量。关系槽位及工具引用仅用于编辑，不参与语义比较。
+            issues = sorted(json.dumps((issue.position[:2], issue.source, issue.link, issue.reasons),
+                                       sort_keys=True) for issue in report.issues)
+            # 正文和事件已冻结，局部编辑只能改动参与者和关系。
+            candidate = [(sorted(row.model_dump_json() for row in event.participants),
+                          sorted(row.model_dump_json() for row in event.relations))
+                         for event in report.verified.events]
+            diagnosis = json.dumps((issues, report.pending, report.blocked))
+            return Judgment(json.dumps(candidate, sort_keys=True), diagnosis, '局部修正')
+
+        *prior, current = map(judgment, reports)
+        reason = current.repetition(tuple(prior), alternative=False)
+        return {'no_progress': '无进展', 'judgment_cycle': '判断往返'}.get(reason)
 
     def resolved_participant(self, owner, name):
         """仅复用已经核验的唯一人工身份，出现多个对应事件时不猜测所问出处。"""
