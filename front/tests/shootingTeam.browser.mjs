@@ -3,8 +3,9 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const revoke = process.argv.includes('--mysql-revoke')
+const budget = process.argv.includes('--mysql-budget')
 const race = process.argv.includes('--mysql-race')
-if (revoke || race) {
+if (budget || revoke || race) {
   const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
   assert.equal(db.protocol, 'mysql+aiomysql:')
   assert.equal(db.hostname, '127.0.0.1')
@@ -13,13 +14,15 @@ if (revoke || race) {
 }
 const navigation = process.argv.includes('--navigation')
 const sync = race ? 'race' : process.argv.find(arg => arg.startsWith('--sync='))?.split('=')[1]
+const port = budget ? 17667 : race ? 17666 : revoke ? 17665 : navigation ? 17650 : sync ? 17653 : 16844
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: sync ? 's08-team-sync-' : 's08-team-', port: race ? 17666 : revoke ? 17665 : navigation ? 17650 : sync ? 17653 : 16844, apiPort: race ? 18666 : revoke ? 18665 : navigation ? 18650 : sync ? 18653 : 17844,
+  prefix: sync ? 's08-team-sync-' : 's08-team-', port, apiPort: port + 1000,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 async function run() {
   const page = await device()
+  if (budget) page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -53,10 +56,15 @@ async function run() {
   const receipt = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
   if (sync || navigation) await send(controls, { report_mode: 'hold-team' })
   if (revoke) await send(controls, { report_mode: 'hold-scope' })
-  await click('授权组合设计')
+  if (budget) await send(controls, { direction_limit: true, pause_worker: true })
+  await click(budget ? '授权分开设计' : '授权组合设计')
   const response = await receipt
   assert.ok(response.ok(), await response.text())
   const taskId = (await response.json()).data.task_id
+  if (budget) {
+    const { verifyBudget } = await import('./shootingBudget.mysql.mjs')
+    return verifyBudget({ api, page, controls, send, id, plan, detail, taskId, request: response.request().postDataJSON(), click })
+  }
   if (revoke) {
     const { verifyRevocation } = await import('./shootingRevocation.mysql.mjs')
     return verifyRevocation({ api, studio, device, page, controls, send, id, plan, detail, taskId, request: response.request().postDataJSON() })

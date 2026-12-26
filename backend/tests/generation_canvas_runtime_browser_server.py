@@ -135,13 +135,14 @@ class ControlledModel:
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
         if 'read_direction_scope' in control.get('classification_tools', []):
+            usage = control.get('budget_usage')
             control.setdefault('direction_calls', []).append([message.content for message in messages])
             if messages[-1].type != 'tool':
                 # 让公开场所修改或项目撤权先于 Worker 的工具查询落地。
                 deadline = monotonic() + 40
                 while control.get('report_mode') == 'hold-scope' and monotonic() < deadline:
                     sleep(.03)
-                return AIMessage(content='', tool_calls=[dict(id='scope', name='read_direction_scope', args={})],
+                return AIMessage(content='', usage_metadata=usage, tool_calls=[dict(id='scope', name='read_direction_scope', args={})],
                                  response_metadata={'finish_reason': 'tool_calls'})
             scope = json.loads(messages[-1].content)
             if 'objects' in scope:
@@ -179,7 +180,7 @@ class ControlledModel:
                                           text=text, status='candidate')
                     if key == 'sound':
                         proposals[key]['sound'] = dict(layers=text)
-                return AIMessage(content=json.dumps(proposals, ensure_ascii=False))
+                return AIMessage(content=json.dumps(proposals, ensure_ascii=False), usage_metadata=usage)
             item = scope['scenes'][0]['items'][0]
             text = '贴近阿旧，保持环境静默。' if scope['target'] else '以眼镜交接引导视线，保持克制的环境声。'
             if scope.get('performance'):
@@ -262,7 +263,7 @@ class ControlledModel:
                     sleep(.03)
             if mode == 'options':
                 candidate['alternatives'] = ['只拍灯丝，暂时不露人物。']
-            return AIMessage(content=json.dumps(candidate, ensure_ascii=False))
+            return AIMessage(content=json.dumps(candidate, ensure_ascii=False), usage_metadata=usage)
         if (fixture := os.getenv("CANVAS_TEST_SOURCE_REVIEW")) and (
                 not os.getenv('CANVAS_BROWSER_ANALYSIS')
                 or messages[1].content.startswith(('## 原文剧本', '## 一致性检查结果'))
@@ -1555,6 +1556,8 @@ async def set_control(body: dict = Body(...)):
                 await connection.exec_driver_sql('''
                     CREATE TRIGGER reject_canvas_receipts BEFORE INSERT ON generation_canvas_save_receipts
                     BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END''')
+    if body.get('direction_limit'):
+        task_budget.TOOL_LIMIT = 2
     if body.get('expire_events'):
         from sqlalchemy import delete
         from app.models.generation_canvas import CanvasEvent
