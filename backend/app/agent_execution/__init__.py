@@ -24,3 +24,4 @@ from .corrections import Correction
 from .work import WorkDecision, WorkRequest, reserve_work
 from .checkpoint import ExecutionCheckpoint, resume
 from .control import ControlResult, ExecutionControl, ExecutionRules
+from .continuation import Continuation, continue_work

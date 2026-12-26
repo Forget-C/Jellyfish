@@ -1,0 +1,167 @@
+"""V1-18 同一份可信进展下的接续选择。"""
+
+from dataclasses import replace
+
+import pytest
+
+from app import agent_execution as ae
+from app.core.identity import Principal
+
+
+AUTHOR = Principal(user=dict(user_id="u", display_name="作者"),
+                   membership=dict(tenant_id="t", is_tenant_admin=False))
+A = frozenset({"甲"})
+B = frozenset({"乙"})
+OLD = ae.ExecutionContext(AUTHOR, "task", "first", "op", "校对", A | B, "v1", A | B,
+                          claim_id="owner")
+NEXT = replace(OLD, carrier_id="second")
+CURRENT = ae.Eligibility(principal=AUTHOR, operation_id="op", scope=A | B,
+                         access=True, approved=True, current_claim="owner")
+BASIS = ae.BasisCheck(version_current=True, references_current=True)
+ISSUE = ae.Problem("校对", "乙", "首行", "身份", "v1")
+RESULT = ae.Finding(replace(ISSUE, object_ref="甲", dependencies=frozenset({"原稿"})),
+                    "verified_result", "已核对")
+
+
+def start(status="saved"):
+    layer = ae.BudgetLayer({"requests": 3}, extendable=frozenset({"requests"}),
+                           hard={"requests": 5})
+    work = ae.admit(OLD, ae.ExecutionPolicy(3, 1, 1))
+    op = ae.Operation(ae.operation_key(OLD, "首轮"), "op", layer)
+    call = ae.CallRef("model1", "owner", "model", B)
+    reserved = op.record(work, call, "reserve", eligibility=replace(CURRENT, scope=B),
+                         assignment=ae.Assignment.main(work, "main", frozenset()))
+    called = reserved.operation.record(work, call, status)
+    grant = ae.BudgetApproval("more", "op", None, "requests", 1, True, True, True)
+    op = ae.extend_budget(called.operation, work, grant, {"requests": 1}).operation
+    history = ae.Exploration().observe("校对", (ae.Query(RESULT.problem, (RESULT,)),))
+    for _ in range(2):
+        history = history.observe("校对", (ae.Query(ISSUE),), alternatives=frozenset({ISSUE}))
+    return ae.ExecutionCheckpoint(replace(work, progress=history.progress), op.ledger(work),
+                                  history, pending_responses=frozenset(), completed=A), op
+
+
+def finish(point):
+    return replace(point, accepted=ae.verify(point.accepted, ae.ExecutionFeedback(
+        A, findings=(ae.Finding(RESULT.problem, "resolved"),), host_terminal=True, agent_ended=True,
+    )))
+
+
+@pytest.mark.parametrize("event", ["refresh", "double_click", "resubmit", "lookup"])
+def test_lookup_never_reissues_admission(event):
+    point, op = start()
+    result = ae.continue_work(event, point, op, CURRENT, BASIS, target=NEXT)
+    assert result.decision.action == "lookup"
+    assert result.decision.context == OLD
+    assert result.operation == op
+
+
+def test_resume_only_live_work_and_retry_preserves_terminal_and_limits():
+    point, op = start()
+    active = ae.continue_work("resume", point, op, CURRENT, BASIS)
+    assert (active.decision.context, active.decision.scope) == (OLD, B)
+    ended = finish(point)
+    assert ae.continue_work("resume", ended, op, CURRENT, BASIS).decision.reason == "terminal"
+    linked = ae.continue_work("retry", ended, op, CURRENT, BASIS, target=NEXT)
+    assert linked.original.accepted == ended.accepted
+    assert not linked.original.accepted.outcome.goal_met
+    assert linked.decision.context == NEXT and linked.decision.action == "continue"
+    assert linked.completed == A and linked.decision.scope == B
+    assert linked.operation.total.settled["requests"] == 1
+    assert linked.operation.total.increments == {"requests": 1}
+    assert linked.exploration.stop_reason(ISSUE, alternative=True) == "no_progress"
+    assert RESULT in linked.decision.progress.facts
+    for target in (OLD, replace(NEXT, basis="v2"), replace(NEXT, operation_id="other")):
+        assert ae.continue_work("retry", ended, op, CURRENT, BASIS, target=target).decision.action == "reject"
+
+
+def test_changed_dependencies_require_review_and_keep_unaffected_stops():
+    point, op = start()
+    target = replace(NEXT, basis="v2")
+    basis = replace(BASIS, changed=frozenset({"原稿"}))
+    ended = finish(point)
+    linked = ae.continue_work("revise", ended, op, CURRENT, basis, target=target)
+    assert linked.decision.reason == "basis_changed" and linked.decision.scope == A
+    assert not linked.completed and not linked.decision.progress.facts
+    assert linked.operation == op and linked.original.accepted.outcome.completed == A
+    assert linked.exploration.stop_reason(replace(ISSUE, basis="v2"), alternative=True) == "no_progress"
+    denied = ae.continue_work("revise", ended, op, replace(CURRENT, approved=False), basis,
+                              target=target)
+    assert denied.decision.reason == "approval_denied"
+    retained = ae.continue_work("revise", ended, op, CURRENT, replace(BASIS, changed=B), target=target)
+    assert retained.completed == A
+    assert replace(RESULT, problem=replace(RESULT.problem, basis="v2")) in retained.decision.progress.facts
+
+
+NEW = replace(NEXT, operation_id="fresh")
+FRESH = replace(CURRENT, operation_id="fresh")
+
+
+def test_only_explicit_distinct_authorization_opens_an_independent_budget():
+    point, op = start()
+    for intent in (None, "", "首轮", True):
+        result = ae.continue_work("reanalyze", finish(point), op, FRESH, BASIS, target=NEW,
+                                  authorized_intent=intent)
+        assert result.decision.action == "reject" and result.operation == op
+    result = ae.continue_work("reanalyze", finish(point), op, FRESH, BASIS, target=NEW,
+                              authorized_intent="独立复核")
+    assert result.operation.key == ae.operation_key(NEW, "独立复核")
+    assert result.operation.operation_id == "fresh"
+    assert result.operation.total.limits == {"requests": 3}
+    assert not result.operation.total.increments and not result.operation.total.settled
+    assert not result.exploration.progress.facts and not result.completed
+    assert result.original.ledger.budget.layers["operation"].settled["requests"] == 1
+
+
+@pytest.mark.parametrize("intent,target,current", [
+    ("retry", NEXT, CURRENT), ("revise", replace(NEXT, basis="v2"), CURRENT),
+    ("reanalyze", NEW, FRESH),
+])
+@pytest.mark.parametrize("status,expected", [
+    ("saved", "verify_response"), ("unknown", "hold"), ("effect", "reconcile"),
+])
+def test_prior_risk_precedes_new_work(intent, target, current, status, expected):
+    point, op = start("unknown" if status == "unknown" else "saved")
+    if status == "saved":
+        point = replace(point, pending_responses=None)
+    if status == "effect":
+        point = replace(point, pending_effects=B)
+    result = ae.continue_work(intent, finish(point), op, current, BASIS, target=target,
+                              authorized_intent="独立复核")
+    assert (result.decision.action, result.decision.scope) == (expected, B)
+    assert result.operation == op
+    if status == "unknown":
+        assert result.operation.total.reserved["requests"] == 1
+
+
+def test_wrong_operation_never_supplies_a_clean_history():
+    point, op = start("unknown")
+    with pytest.raises(ValueError):
+        ae.continue_work("retry", point, replace(op, operation_id="other"), CURRENT, BASIS,
+                         target=NEXT)
+
+
+def test_known_adoption_matches_original_carrier_before_linking():
+    point, op = start()
+    point = replace(point, pending_effects=B)
+    receipt = ae.AdoptionReceipt("op", "task", "first", "乙", "v1", "v2", "written")
+    basis = replace(BASIS, changed=B, revision="v2", receipt=receipt)
+    result = ae.continue_work("retry", finish(point), op, CURRENT, basis, target=NEXT)
+    assert result.decision.reason == "review_goal"
+    assert result.adopted == receipt
+    assert result.completed == A
+    wrong = replace(basis, receipt=replace(receipt, carrier_id="second"))
+    other = ae.continue_work("retry", finish(point), op, CURRENT, wrong, target=NEXT)
+    assert not other.adopted and other.decision.action != "continue"
+
+
+def test_linked_admission_passes_history_to_next_application():
+    point, op = start()
+    linked = ae.continue_work("retry", finish(point), op, CURRENT, BASIS, target=NEXT)
+    rules = ae.ExecutionRules(linked.accepted, linked.operation.ledger(linked.accepted),
+                              linked.exploration)
+    request = ae.WorkRequest(ae.CallRef("model2", "owner", "model", B))
+    decision = rules.decide(replace(CURRENT, scope=B), BASIS, ae.ExecutionFeedback(A),
+                            work=request, problem=ISSUE, alternative=True).decision
+    assert (decision.action, decision.reason) == ("stop", "no_progress")
+    assert ae.continue_work("refresh", point, op, CURRENT, BASIS).accepted is None
