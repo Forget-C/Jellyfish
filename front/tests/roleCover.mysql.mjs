@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 process.env.S05A_NO_GENERATION = '1'
+const port = Number(process.env.PROFILE_LOOK_PORT ?? 28119)
 const { api, studio, origin, device, cleanup } = await storyRuntime({
-  prefix: 's05a1_t19-', port: 28119, apiPort: 29119, env: { CHAPTER_IDENTITY_TEST: '1' },
+  prefix: 's05a1_t19-', port, apiPort: process.env.PROFILE_LOOK_PORT ? port + 1 : 29119, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -91,6 +92,16 @@ try {
     assert.ok(usage_count > 0 && asset_locations.length > 0)
     return { usage_count, usages, asset_locations }
   }))
+  const pending = await send(url + '/prepare', { name: '雨夜', request_id: crypto.randomUUID() })
+  assert.equal((await page.request.put(url + '/preferred', {
+    data: { look_id: pending.id, expected_look_id: null },
+  })).status(), 409)
+  const suit = saved.find(item => item.name === '工装')
+  const side = suit.images.find(image => !image.is_primary)
+  const loan = studio + '/entities/character/' + empty.id + '/looks/borrowed'
+  await send(loan, { source_character_id: role.id, look_id: suit.id, image_id: side.id, file_id: side.file_id, purpose: '袖口' })
+  const borrowed = await send(loan)
+  assert.equal(borrowed[0].image_id, side.id)
   const initial = await usage()
   const prefer = async (name, clear = false) => {
     await open()
@@ -98,6 +109,16 @@ try {
     const result = page.waitForResponse(r => r.url().endsWith('/preferred'))
     await click(clear ? '取消常用造型' : '设为常用造型')
     assert.equal((await result).status(), 200)
+    await page.goto(home)
+    await click('林渡')
+    const selected = page.getByRole('button', { pressed: true, name: clear ? /^(工装|晚宴)$/ : name })
+    await selected.waitFor()
+    const preferred = page.getByText('常用', { exact: true })
+    if (!clear) await preferred.waitFor()
+    assert.equal(await preferred.count(), clear ? 0 : 1)
+    assert.deepEqual(await send(url), saved.map(item => ({ ...item, preferred: !clear && item.name === name })))
+    assert.deepEqual(await send(loan), borrowed)
+    console.log('preferred', clear ? null : name, 'borrowed', side.id)
   }
   const cast = async (current, next) => {
     await page.goto(home)
@@ -140,8 +161,11 @@ try {
   }
   await prefer('晚宴')
   await check('江涛', '常用 · 晚宴 · 实际演员未记录', dinner)
+  await cast('江涛', '吴凡')
+  await check('吴凡', '常用 · 晚宴 · 实际演员未记录', dinner)
   await prefer('晚宴', true)
-  await cast('江涛', null)
+  await check('吴凡', '演员主图', photo.file_id)
+  await cast('吴凡', null)
   await page.goto(home)
   await card.getByText('未选角 · 2 套造型').waitFor()
   assert.deepEqual(await send(url), saved)
@@ -180,4 +204,36 @@ try {
   assert.equal((await set(page, null, winner.id)).status(), 200)
   assert.deepEqual(await send(url), saved)
   assert.deepEqual(await unchanged(), before)
+
+  // 撤去档案照时保持同一选角，再逐套移除，空套仍可管理。
+  await cast('未选角', '吴凡')
+  await check('吴凡', '演员主图', photo.file_id)
+  assert.ok((await page.request.delete(loan + '/' + side.id)).ok())
+  await send(controls, { unavailable_media_key: 'files/' + photo.file_id + '.png' })
+  try {
+    for (const [index, look] of saved.entries()) {
+      await page.goto(home)
+      await card.getByText('吴凡 · ' + (2 - index) + ' 套造型').waitFor()
+      const id = primary(look.name)
+      await card.locator('img[src*="' + id + '"]').evaluate(node => node.decode())
+      await card.getByText(look.id === suit.id ? '人选不同 · 工装 · 江涛' : '晚宴 · 实际演员未记录', { exact: true }).waitFor()
+      const { tasks: _tasks, derived_from: _origin, ...body } = look
+      await send(url + '/' + look.id + '/remove', body)
+      console.log('removed', look.name, id)
+    }
+    await page.goto(home)
+    await card.getByText('吴凡 · 0 套造型').waitFor()
+    await card.getByText('暂无封面').waitFor()
+    assert.equal(await card.locator('img').count(), 0)
+    assert.equal((await send(entity)).default_actor_id, actors[1].id)
+    assert.deepEqual(await send(url), [])
+    await click('林渡')
+    await click('定妆照')
+    await page.getByRole('button', { name: '雨夜', pressed: true }).waitFor()
+    await page.getByText('待制作', { exact: true }).first().waitFor()
+    assert.equal(await page.getByRole('button', { name: '设为常用造型' }).count(), 0)
+    console.log('placeholder', role.id, 'pending', pending.id)
+  } finally {
+    await send(controls, { unavailable_media_key: null })
+  }
 } finally { await cleanup() }

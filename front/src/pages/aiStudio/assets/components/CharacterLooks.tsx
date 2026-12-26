@@ -418,10 +418,12 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       </div>
       {error && <Alert type="error" message={error} />}
       {!looks ? !error && <Spin /> : !selected ? <span>{t('暂无定妆照')}</span> : <>
-        <Space wrap>{looks.map(item => <Button key={item.id} autoInsertSpace={false}
-          className="!h-auto max-w-full whitespace-normal break-all"
-          aria-pressed={selected.id === item.id} type={selected.id === item.id ? 'primary' : 'default'}
-          onClick={() => setSelectedId(item.id)}>{item.name}</Button>)}</Space>
+        <Space wrap>{looks.map(item => <span key={item.id} className="flex max-w-full items-center gap-1">
+          <Button autoInsertSpace={false} className="!h-auto max-w-full whitespace-normal break-all"
+            aria-pressed={selected.id === item.id} type={selected.id === item.id ? 'primary' : 'default'}
+            onClick={() => setSelectedId(item.id)}>{item.name}</Button>
+          {item.preferred && <Tag>{t('常用')}</Tag>}
+        </span>)}</Space>
         <LookPerformers images={selected.images} />
         {!selected.images.length && <span>{t('尚无可用图片')}</span>}
         <Image.PreviewGroup>
