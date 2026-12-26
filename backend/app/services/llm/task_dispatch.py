@@ -6,7 +6,8 @@ from dataclasses import replace
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.contracts.model_provider import DispatchStopped
+from app.core.contracts.model_capabilities import ModelCapabilityProfile
+from app.core.contracts.model_provider import DispatchStopped, UnsupportedModelInput
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.core.integrations.media_provider import ProviderDataError
 from app.core.permissions import PermissionUnavailable
@@ -21,6 +22,7 @@ from app.services.task_service import TaskService, require_task_access, utcnow
 
 
 _STOP_REASONS = {
+    "unsent": ("request_not_sent", "模型请求构建失败，请核对接入参数后重试"),
     "failed": ("provider_failed", "模型服务返回失败，请核对服务状态后重试"),
     "rate_limited": ("provider_rate_limited", "模型服务限流，请稍后重试"),
     "partial": ("response_partial", "仅收到部分模型响应，已暂停重复发送"),
@@ -126,6 +128,15 @@ def on_dispatch_loop(verify):
     return authorize
 
 
+def _unsupported_format(basis, body):
+    """仅明确声明不支持时走原 Agent 的普通请求分支，缺省声明沿用原协议。"""
+    fmt = body.get("response_format") or (body.get("text") or {}).get("format")
+    kind = fmt.get("type") if isinstance(fmt, dict) else None
+    capability = ModelCapabilityProfile.model_validate(basis.capability_profile or {})
+    return (kind in ("json_schema", "json_object") and kind in capability.model_fields_set
+            and not getattr(capability, kind))
+
+
 def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, validate=None):
     """同步 Agent 使用自己的事件循环，所有数据库操作仍在 Worker 的循环执行。"""
 
@@ -156,6 +167,10 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                     raise TimeoutError
                 ref = reserve(current_task, access.principal, body)
                 await db.commit()
+
+                if _unsupported_format(basis, body):
+                    await settle_model(access, task.id, ref, "unsent")
+                    raise UnsupportedModelInput("原模型明确不支持该结构化格式")
 
                 async def receive(response):
                     try:

@@ -107,7 +107,12 @@ class OpenAICompatibleChat(OpenAIConnection):
             body = self._payload(messages, options, stream=False)
             receipt = await self._authorize(body) if self._authorize else None
             if receipt:
-                request = client.build_request("POST", self._url, headers=self._headers, params=self._query, json=body)
+                # 仅限本地请求构建，进入 send 后没有响应也不能推断未发。
+                try:
+                    request = client.build_request("POST", self._url, headers=self._headers, params=self._query, json=body)
+                except (ValueError, TypeError, httpx.InvalidURL):
+                    await receipt("unsent")
+                    raise
                 response = await self._receive(client, request, receipt)
             else:
                 response = await client.post(self._url, headers=self._headers, params=self._query, json=body)
