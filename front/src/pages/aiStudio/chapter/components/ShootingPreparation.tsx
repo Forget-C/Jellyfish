@@ -3,6 +3,7 @@ import { ShootingTeam } from './ShootingTeam'
 import { useLossWarning, usePlanDraft, type DirectionEntry, type DirectionInput } from './planDraft'
 import type { AutomaticReading } from './ReferenceReader'
 import { ShootingSpaces } from './ShootingSpaces'
+import { ShootingBlocking } from './ShootingBlocking'
 import { ShootingDecision } from './ShootingDecision'
 import { ShootingArt } from './ShootingArt'
 import { ShootingDirection } from './ShootingDirection'
@@ -125,11 +126,12 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
   const [objectRisk, setObjectRisk] = useState(false)
   const [spaceRisk, setSpaceRisk] = useState(false)
   const [artRisk, setArtRisk] = useState(false)
+  const [blockingRisk, setBlockingRisk] = useState(false)
   const [editingRisk, setEditingRisk] = useState(false)
   const [soundRisk, setSoundRisk] = useState(false)
   const [cameraRisk, setCameraRisk] = useState(false)
   const [actingRisk, setActingRisk] = useState(false)
-  const risk = actingRisk || editingRisk || soundRisk || spaceRisk || cameraRisk || artRisk || objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
+  const risk = actingRisk || blockingRisk || editingRisk || soundRisk || spaceRisk || cameraRisk || artRisk || objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
   useLossWarning(risk)
   const leave = (next: () => void) => {
     if (busy || (risk && !window.confirm(t('方案尚未保存，放弃修改？')))) return
@@ -205,6 +207,9 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setArtRisk} />}
     {ready && plan?.direction?.art && <ShootingSpaces plan={plan} order={shootingOrder}
       busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setSpaceRisk} />}
+    {ready && script && <ShootingBlocking draftKey={key && key + 'blocking-suggestions'} start={startDirection}
+      changed={changed} scenes={script.scenes} order={shootingOrder} plan={plan}
+      busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setBlockingRisk} />}
     {ready && script && <ShootingDecision draftKey={key && key + 'sound-suggestions'} start={startDirection}
       changed={changed} scenes={script.scenes} order={shootingOrder} plan={plan}
       busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setSoundRisk} />}

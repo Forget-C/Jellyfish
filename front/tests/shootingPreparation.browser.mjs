@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const reveal = process.argv.includes('--reveal')
 const beats = process.argv.includes('--beats')
 const shared = process.argv.includes('--shared')
 const takeover = process.argv.includes('--takeover')
@@ -11,14 +12,14 @@ const guidance = process.argv.includes('--guidance')
 const directing = guidance || process.argv.includes('--direction')
 const multi = process.argv.includes('--multi')
 const timing = process.argv.includes('--timing')
-for (const failure of beats || shared || takeover || directing || recovery || timing ? [false] : [true, false]) {
+for (const failure of reveal || beats || shared || takeover || directing || recovery || timing ? [false] : [true, false]) {
   const env = failure
     ? { CANVAS_BROWSER_ANALYSIS_TIMEOUT: '1', CANVAS_BROWSER_ANALYSIS: '{}' }
     : { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -66,6 +67,11 @@ for (const failure of beats || shared || takeover || directing || recovery || ti
         }
         await button('添加动作').last().click()
         await page.getByRole('textbox', { name: '动作', exact: true }).last().fill('灯亮 ' + n)
+        if (reveal && n === 8) {
+          await page.getByText('动作详情', { exact: true }).last().click()
+          await page.getByRole('textbox', { name: '信息范围', exact: true }).last().fill('林渡已认出父亲')
+          await page.getByRole('textbox', { name: '揭示限制', exact: true }).last().fill('倒叙中不可露出父亲正脸')
+        }
       }
     }
     await save()
@@ -472,6 +478,54 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   await button(page, '编辑导演决定').click({ timeout: 3000 })
   const scope = page.getByRole('combobox', { name: '决定范围' })
   const item = before.structured_script.scenes[7].items[0].id
+  if (reveal) {
+    const region = tab => tab.getByRole('region', { name: '导演决定', exact: true })
+    await scope.selectOption(item)
+    await region(page).getByText('剧情揭示安排', { exact: true }).click({ timeout: 3000 })
+    const edit = value(page, '决定内容')
+    await edit.fill('明确揭示：父亲正脸')
+    const save = button(page, '保存并采用')
+    assert.ok(await save.isDisabled())
+    assert.match(await region(page).innerText(), /林渡已认出父亲.*倒叙中不可露出父亲正脸/s)
+    assert.match(await region(page).innerText(), /提前泄露/)
+    assert.deepEqual(await send(active), current)
+    await edit.fill('')
+    const rows = [['暂不透露', '进门时父亲身份，观众晚于林渡'], ['允许暗示', '手表刻字'],
+      ['明确揭示', '灯亮后背影点头，观众与林渡同时得知暗号'], ['主动保持开放', '父亲动机'], ['未决定', '结局'],
+      ['人物认知', '林渡已认出父亲，观众先于守卫得知']]
+    for (const [label, text] of rows) {
+      await button(page, label).click()
+      await page.keyboard.insertText(text)
+    }
+    const expected = rows.map(([label, text]) => label + '：' + text).join('\n')
+    assert.equal(await edit.inputValue(), expected)
+    const reviewed = page.getByRole('checkbox', { name: '已核对，符合剧本揭示限制' })
+    await reviewed.check()
+    assert.ok(await save.isEnabled())
+    await edit.fill(expected + '，再核对')
+    assert.ok(!await reviewed.isChecked() && await save.isDisabled())
+    await edit.fill(expected)
+    await reviewed.check()
+    await save.click()
+    await button(page, '编辑导演决定').waitFor()
+    await page.getByRole('combobox', { name: '第 8 场拍摄顺序', exact: true }).selectOption('2')
+    await saved(page)
+    await button(page, '返回画布列表').click()
+    await fresh.goto(listUrl)
+    await button(fresh, '另一套').click()
+    await region(fresh).getByText(expected, { exact: true }).waitFor()
+    const plan = await send(active)
+    assert.equal(plan.shooting_order[1], ids[7])
+    assert.deepEqual(plan.direction.decisions, { [item]: expected })
+    assert.deepEqual(plan.structured_script, before.structured_script)
+    assert.deepEqual(await send(otherUrl), otherPlan)
+    assert.deepEqual(await tasks(), originalTasks)
+    const controls = await send(api + '/test/runtime-controls')
+    assert.equal(controls.direction_calls?.length ?? 0, 0)
+    assert.equal(controls.media_calls?.length ?? 0, 0)
+    console.log('reveal', plan.id, plan.revision, await region(fresh).innerText())
+    return
+  }
   if (beats) {
     const region = tab => tab.getByRole('region', { name: '导演决定', exact: true })
     const record = async (target, rows) => {
