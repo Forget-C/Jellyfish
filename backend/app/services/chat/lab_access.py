@@ -338,7 +338,8 @@ def reply_reservation(state, model, *, nested=None, draft=None, question=None, r
                        model=ModelCheck(state['model']['model_id'], model.model_id, enabled=True))
 
     def reserve(admission, ledger, facts, work):
-        if work and admission.context.carrier == 'turn':
+        # 本地回读只需下一次主答。公共 inference 已检查这笔请求，无需再为内层模型留一份。
+        if work and admission.context.carrier == 'turn' and exploration is None:
             ledger, work = _delivery_plan(state, ledger, work, nested, runtime_summary)
         if correction:
             ledger = with_rounds(ledger)
