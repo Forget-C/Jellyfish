@@ -22,7 +22,7 @@ def chapter_entry(task):
     return (task.kind == "chapter_analysis" and task.target_type in {"chapter_analysis", "chapter_draft_analysis"}
             and "chapter_batch" not in snapshot
             and snapshot.get("agent_request", {}).get("scope", "first") in (
-                "first", "full", "selection", "update", "classification", "identity_reading",
+                "first", "full", "selection", "identity", "update", "classification", "identity_reading",
                 "references", "story_facts", "outline", "script",
             ))
 
