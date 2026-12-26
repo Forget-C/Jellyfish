@@ -4,13 +4,14 @@ from .admission import (
     ExecutionContext, ExecutionDecision, ExecutionFeedback, ExecutionOutcome,
     ExecutionPolicy, GoalGap, admit, verify,
 )
-from .evidence import ExecutionProgress, Finding, Problem, Search
+from .evidence import ExecutionProgress, Finding, HumanAnswer, Problem, Search
 from .budget import (
     BudgetDecision, BudgetLayer, CapacityCheck, ExecutionBudget, NecessaryStep,
     check_budget, plan_budget, reserve_budget,
 )
 from .eligibility import Eligibility, check_eligibility
 from .basis import AdoptionReceipt, BasisCheck, BasisReview, ModelCheck, check_basis
+from .human import HumanQuestion, HumanReview, check_human, keep_and_finish
 from .calls import CallDecision, CallLedger, CallRecord, CallRef, record_call
 from .exploration import Exploration, Judgment, Query
 from .tokens import TokenRequest, TokenUsage

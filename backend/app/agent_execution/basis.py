@@ -126,7 +126,7 @@ def _review_receipt(work: ExecutionDecision, facts: BasisCheck) -> BasisReview:
     ):
         receipt = None
     progress = work.progress
-    problems = progress.unresolved | {f.problem for f in progress.facts}
+    problems = progress.unresolved | {f.problem for f in progress.facts | progress.answers}
     changed = facts.changed | facts.deleted | facts.human_edits
     own = frozenset({receipt.scope}) if receipt else frozenset()
     stale = {
@@ -143,6 +143,7 @@ def _review_receipt(work: ExecutionDecision, facts: BasisCheck) -> BasisReview:
     removed = frozenset(f for f in progress.facts if f.problem in stale)
     updated = replace(
         progress, facts=progress.facts - removed, gains=progress.gains - removed,
+        answers=frozenset(a for a in progress.answers if a.problem not in stale),
         unresolved=progress.unresolved | stale, neutral=progress.neutral - stale,
     )
     action, reason = "verify", "basis_changed"
