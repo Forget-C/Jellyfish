@@ -306,6 +306,15 @@ async def admission_metadata(db, task_id):
     return {'source_plan': plan} if plan else None
 
 
+def _analysis_request(body):
+    """关联重试省略建议表示沿用，显式空串表示清空，判重时也须区分。"""
+    excluded = {'project_id'} if isinstance(body, SourceAnalysisRequest) else set()
+    request = body.model_dump(mode='json', exclude_defaults=True, exclude=excluded)
+    if body.followup and body.followup.intent == 'retry' and 'suggestion' in body.model_fields_set:
+        request['suggestion'] = body.suggestion
+    return request
+
+
 async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_project=None):
     """原文分析由服务端读取正式章节，重复请求沿用原任务。"""
     from app.services.chapters.analysis import basis
@@ -334,7 +343,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
             raise HTTPException(422, '答复不能改变授权范围')
         return await TaskService(db).answer_source(chapter, body.decision)
     request = dict(operation=SOURCE_ANALYSIS, target_type='chapter_analysis', target_id=chapter.id,
-                   request_id=body.request_id, request_payload=body.model_dump(exclude_defaults=True, exclude={'project_id'}))
+                   request_id=body.request_id, request_payload=_analysis_request(body))
     if prior := await find_one_shot_request(db, **request):
         return prior
     if body.scope == 'first':
@@ -414,7 +423,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
             keys = ('authorized', 'script_basis', 'semantic', 'rewrite', 'classification_only', 'references_only', 'outline_only', 'facts_only', 'fact_target', 'identity_only', 'clue_project')
             if any(getattr(original, key) != getattr(inputs, key) for key in keys):
                 raise HTTPException(409, '分析范围已变化，请重新确认')
-            if body.suggestion and body.suggestion != original.suggestion:
+            if 'suggestion' in body.model_fields_set and body.suggestion != original.suggestion:
                 raise HTTPException(409, '重试不能改变本次生成建议')
             inputs = original
             request.setdefault('snapshot_metadata', {})['partial_basis_version'] = version
@@ -525,7 +534,7 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
     if chapter:
         from app.schemas.studio.projects import ChapterRead
         snapshot['draft_basis_version'] = ChapterRead.model_validate(chapter).basis_version
-    request = body.model_dump(mode='json', exclude_defaults=True) if (
+    request = _analysis_request(body) if (
         body.followup or body.previous_task_id or body.scope != 'first') else None
     previous = None
     if body.previous_task_id:

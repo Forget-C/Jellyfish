@@ -26,16 +26,55 @@ try {
     const read = async path => (await (await page.request.get(origin + path)).json()).data
     const history = await read(chapter + '/history')
     await button(/章节 · 编辑章节/).click()
+    const retry = process.argv[5] === 'retry'
+    if (retry) {
+      await button('分析设置').click()
+      await page.getByLabel('本次生成建议', { exact: true }).fill('核对降雨')
+      await button('分析设置').click()
+    }
     const accepted = page.waitForResponse(response => response.url().endsWith('/chapter/analysis/tasks'))
     await button('分析原文').click()
-    const response = await accepted
+    let response = await accepted
     const body = response.request().postDataJSON()
     assert.equal(body.basis_version, process.argv[4])
     assert.equal(body.scope ?? 'first', 'first')
     assert.equal(response.status(), 201)
-    const task = (await response.json()).data.task_id
+    let task = (await response.json()).data.task_id
     console.log(JSON.stringify({task, body}))
-    if (process.argv[5]) {
+    if (retry) {
+      const original = task
+      const resultPath = '/api/v1/film/tasks/' + task + '/result'
+      const again = button('按原输入重试')
+      await again.waitFor({ timeout: 12000 })
+      const failed = await read(resultPath)
+      assert.equal(failed.status, 'failed')
+      assert.ok(failed.error)
+      assert.deepEqual(await read(chapter + '/history'), history)
+      await button('分析设置').click()
+      const advice = page.getByLabel('本次生成建议', { exact: true })
+      assert.equal(await advice.inputValue(), '核对降雨')
+      await advice.fill('')
+      assert.ok(await again.isDisabled())
+      await advice.fill('核对降雨')
+      await button('分析设置').click()
+      const next = page.waitForResponse(r => r.url() === response.url())
+      await again.click()
+      response = await next
+      assert.equal(response.status(), 201, await response.text())
+      const sent = response.request().postDataJSON()
+      assert.equal(sent.suggestion, '核对降雨')
+      assert.deepEqual(sent.followup, { task_id: original, intent: 'retry' })
+      task = (await response.json()).data.task_id
+      assert.notEqual(task, original)
+      await page.getByText('待核对 0', { exact: true }).waitFor()
+      const child = await read('/api/v1/film/tasks/' + task + '/result')
+      assert.equal(child.retry_of_task_id, original)
+      assert.deepEqual(await read(resultPath), failed)
+      assert.equal(failed.result.budget.operation.used.requests, 1)
+      assert.equal(child.result.budget.operation.used.requests, 2)
+      console.log('关联重试', original, task, child.result.budget.operation.remaining)
+      await page.getByText(new RegExp(original.slice(0, 8) + '.*' + task.slice(0, 8) + '.*新增请求.*1')).waitFor()
+    } else if (process.argv[5]) {
       const deadline = Date.now() + 20000
       while (!existsSync(process.argv[5])) {
         assert.ok(Date.now() < deadline)

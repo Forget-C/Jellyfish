@@ -49,6 +49,7 @@ def test_explicit_retry(fault, spare):
                                              followup=dict(action, intent='reanalyze_with_new_budget')))
             assert len(receipts) == 1
         assert submit(request_id=retry, followup=action, suggestion='替换建议').status_code == 409
+        assert submit(request_id=retry, followup=action, suggestion='').status_code == 409
         child = execute(client, worker, submit(request_id=retry, followup=action))
         assert all(advice in json.dumps(r['request']['messages'], ensure_ascii=False) for r in receipts)
         assert submit(request_id=retry, followup=action).json()['data']['task_id'] == child['task_id'] != original['task_id']
@@ -233,3 +234,20 @@ def test_retry_rebuilds_progress(segmented):
         assert after['find']['matches'][0]['reference'] != before['find']['matches'][0]['reference']
         assert child['status'] == 'succeeded' and child['result']['applied']
         assert client.get(CHAPTER).json()['data']['understanding']['events'] == child['result']['events']
+
+
+def test_draft_retry_rechecks_bound_chapter():
+    """另一窗口已保存正式章时，不能沿用旧稿名义继续外发。"""
+    endpoint = CHAPTER.removesuffix('/chapter') + '/drafts/analysis/tasks'
+    with workload(iter([(None, 429)]), provider_handler=provider) as (client, _, calls, launch):
+        body = dict(project_id='project', chapter_id='chapter', draft_id=str(uuid4()),
+                    raw_text='雨停了。', request_id='draft', suggestion='核对降雨')
+        original = execute(client, launch(), client.post(endpoint, json=body))
+        assert original['status'] == 'failed'
+        retry = dict(body, request_id='retry', followup=dict(intent='retry', task_id=original['task_id']))
+        for change in (dict(suggestion=''), dict(raw_text='晴。'), dict(draft_id=str(uuid4()))):
+            assert client.post(endpoint, json=retry | change).status_code == 409
+        version = client.get(CHAPTER).raise_for_status().json()['data']['basis_version']
+        client.patch(CHAPTER, json=dict(raw_text='另一窗口。', expected_basis_version=version)).raise_for_status()
+        assert client.post(endpoint, json=retry).status_code == 409
+        assert len(calls) == 1
