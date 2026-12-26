@@ -1,3 +1,4 @@
+import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { useLocation } from 'react-router-dom'
 import { DesignLocation, type DesignFocus } from './designFocus'
 import { ShootingHandoff } from './ShootingHandoff'
@@ -148,8 +149,8 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
   const [cueRisk, setCueRisk] = useState(false)
   const risk = cueRisk || actingRisk || blockingRisk || editingRisk || soundRisk || spaceRisk || cameraRisk || artRisk || objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
   useLossWarning(risk)
-  const leave = (next: () => void) => {
-    if (busy || (risk && !window.confirm(t('方案尚未保存，放弃修改？')))) return
+  const leave = async (next: () => void) => {
+    if (busy || (risk && !await confirmPlanDiscard(t('方案尚未保存，放弃修改？')))) return
     if (plan) onSaved?.()
     void ownership.release().then(next)
   }

@@ -1,3 +1,4 @@
+import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { FileLibraryImagePicker } from '../../assets/components/FileLibraryImagePicker'
 import { buildFileDownloadUrl } from '../../assets/utils'
 import { LinkedComparison } from '../../../../components/LinkedComparison'
@@ -154,8 +155,8 @@ export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, ba
               <Checkbox checked={edit.separate} disabled={busy}
                 onChange={e => change({ ...edit, separate: e.target.checked })}>{t('单独制作这个参与者')}</Checkbox>
               <Space wrap>
-                <Button disabled={busy} onClick={() => {
-                  if (!editing || window.confirm(t('放弃未保存的参与安排？'))) setEdit(undefined)
+                <Button disabled={busy} onClick={async () => {
+                  if (!editing || await confirmPlanDiscard(t('放弃未保存的参与安排？'))) setEdit(undefined)
                 }}>{t('取消')}</Button>
                 <Button disabled={busy} onClick={async () => {
                   if (await arrange({ ...edit, state: edit.state.trim(), position: edit.position.trim() })) {

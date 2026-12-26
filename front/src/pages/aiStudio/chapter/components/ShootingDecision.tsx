@@ -1,3 +1,4 @@
+import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { usePlanTask } from './usePlanTask'
 import { useDesignFocus } from './designFocus'
 import { CueSummary } from './ShootingCues'
@@ -64,8 +65,8 @@ export function ShootingDecision({ editing, scenes, order, plan, busy: saving, a
   const relevant = [direction?.statement ?? '', ...(editing ? [target, ...scene?.items.map(item => item.id) ?? []] : [scene?.id ?? '', target]).map(id =>
     direction?.decisions?.[id] || direction?.shared?.find(group => group.targets.includes(id))?.text || '')].filter(Boolean)
   const advice = usePlanSuggestion(draftKey, target, relevant, busy, () => setRequestId(crypto.randomUUID()))
-  const choose = (key: string) => {
-    if (dirty(draft) && !window.confirm(t(editing ? '放弃未采用的剪辑决定？' : '放弃未采用的声音决定？'))) return
+  const choose = async (key: string) => {
+    if (dirty(draft) && !await confirmPlanDiscard(t(editing ? '放弃未采用的剪辑决定？' : '放弃未采用的声音决定？'))) return
     setCandidate(undefined)
     setNotice('')
     setExcluded(false)

@@ -1,3 +1,4 @@
+import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { usePlanTask } from './usePlanTask'
 import { useDesignFocus } from './designFocus'
 import { Button, Input, Space } from 'antd'
@@ -62,8 +63,8 @@ export function ShootingBlocking({ scenes, order, plan, busy: saving, adopt, rep
   const relevant = [direction?.statement ?? '', ...[scene?.id ?? '', target].map(id =>
     direction?.decisions?.[id] || direction?.shared?.find(group => group.targets.includes(id))?.text || '')].filter(Boolean)
   const advice = usePlanSuggestion(draftKey, target, relevant, busy, () => setRequestId(crypto.randomUUID()))
-  const choose = (key: string) => {
-    if (dirty(draft) && !window.confirm(t('放弃未采用的走位决定？'))) return
+  const choose = async (key: string) => {
+    if (dirty(draft) && !await confirmPlanDiscard(t('放弃未采用的走位决定？'))) return
     setCandidate(undefined)
     setNotice('')
     setRequestId(crypto.randomUUID())

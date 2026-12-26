@@ -61,7 +61,7 @@ def factory_night(route):
             run(client, worker, initial, replies, receipts, [role])
         final = run(client, worker, initial, replies, receipts,
                     ['combined', 'performance', 'blocking', 'editing', 'redo', 'conflict'], route)
-        assert final['revision'] == 7 and final['design_reviews'] == {}
+        assert final['revision'] == 7 and final['design_reviews'] == {'sound': {'knock': ['spaces']}}
         direction = final['direction']
         assert direction['cues'] == initial['direction']['cues']
         assert direction['camera']['sea'] == initial['direction']['camera']['sea']
@@ -164,7 +164,7 @@ def run(client, worker, initial, replies, receipts, steps, route=None):
                 apply(direction, next(iter(roles)), scope, result, proposal)
         adopt = dict(save, revision=before['revision'], direction=direction, direction_task_id=task['task_id'])
         if role == 'redo':
-            assert before['design_reviews'] == {'camera': {'mill': ['spaces']}}
+            assert before['design_reviews'] == {'camera': {'mill': ['blocking', 'spaces']}, 'sound': {'knock': ['spaces']}}
             assert '低机位' in direction['camera']['mill']['text']
             assert client.put(path, json=dict(adopt, direction=dict(direction, blocking={}))).status_code == 409
         data(client.put(path, json=adopt))

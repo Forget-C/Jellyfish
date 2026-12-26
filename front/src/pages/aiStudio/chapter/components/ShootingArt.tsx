@@ -1,3 +1,4 @@
+import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { usePlanTask } from './usePlanTask'
 import { ProjectPlaceSelect } from './ProjectPlaceSelect'
 import { useProjectPlaces } from './useProjectPlaces'
@@ -70,8 +71,8 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
   const relevant = [direction?.statement ?? '', ...[scene?.id ?? '', ...scene?.items.map(item => item.id) ?? []].map(id =>
     direction?.decisions?.[id] || direction?.shared?.find(group => group.targets.includes(id))?.text || '')].filter(Boolean)
   const advice = usePlanSuggestion(draftKey, target, relevant, busy, () => setRequestId(crypto.randomUUID()))
-  const choose = (key: string) => {
-    if (dirty && !window.confirm((acting ? t('放弃此人未采用的表演决定？') : camera ? t('放弃本场未采用的摄影方向？') : t('放弃本场未采用的美术决定？')))) return
+  const choose = async (key: string) => {
+    if (dirty && !await confirmPlanDiscard((acting ? t('放弃此人未采用的表演决定？') : camera ? t('放弃本场未采用的摄影方向？') : t('放弃本场未采用的美术决定？')))) return
     setRequestId(crypto.randomUUID())
     setCandidate(undefined)
     setReveal(undefined)

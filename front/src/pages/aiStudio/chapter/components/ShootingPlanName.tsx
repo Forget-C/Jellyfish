@@ -1,3 +1,4 @@
+import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { usePlanEditor } from './usePlanEditor'
 import { planDraftKey, usePlanDraft } from './planDraft'
 import { ShootingTiming } from './ShootingTiming'
@@ -215,8 +216,8 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
             timing.pace, timing.target && t('目标秒数') + ' ' + timing.target,
             timing.exact && t('硬性秒数') + ' ' + timing.exact].filter(Boolean).join(' · ')}</p>
         })}
-        <Button onClick={() => {
-          if (window.confirm(t('放弃旧输入？已保存的方案不受影响。'))) setOutdated(undefined)
+        <Button onClick={async () => {
+          if (await confirmPlanDiscard(t('放弃旧输入？已保存的方案不受影响。'))) setOutdated(undefined)
         }}>{t('放弃旧输入')}</Button>
       </details>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 8 }}>

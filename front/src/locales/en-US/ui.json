@@ -1,4 +1,5 @@
 {
+  "放弃修改并清除暂存": "Discard changes and clear local drafts",
   "仅生成候选，稍后核对": "Generate proposals for later review only",
   "全部缺项通过核对且无冲突时直接采用。": "Apply automatically when all missing decisions pass review without conflicts.",
   "专业协作": "Design collaboration",

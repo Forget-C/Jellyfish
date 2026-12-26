@@ -1,3 +1,4 @@
+import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { usePlanTask } from './usePlanTask'
 import { useDesignFocus } from './designFocus'
 import { sceneDesigns } from './ShootingImpact'
@@ -331,8 +332,8 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
       </div>}
       {(notice || candidate !== undefined) && <p role="status">{stale ? t('方案已变化，请重新核对。') : notice || t('导演候选待核对')}</p>}
       <Space wrap style={{ marginTop: 8 }}>
-        <Button disabled={busy || running} onClick={() => {
-          if (entries.length && !window.confirm(t('放弃未采用的导演决定并清除本机暂存？'))) return
+        <Button disabled={busy || running} onClick={async () => {
+          if (entries.length && !await confirmPlanDiscard(t('放弃未采用的导演决定并清除本机暂存？'), t('放弃修改并清除暂存'))) return
           choose('', [])
           setFilter('')
           advice.reset()

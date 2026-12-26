@@ -1,3 +1,4 @@
+import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { Alert, Button, Checkbox, Input, InputNumber, Space } from 'antd'
 import { useState } from 'react'
 import type { CuePlacement, PlanDirection, PlanRead, SharedCue } from '../../../../services/generated'
@@ -130,8 +131,9 @@ export function ShootingCues({ scenes, order, plan, busy, adopt, reportRisk }: {
     {plan && <CueEstimate plan={plan} />}
     {key && <>
       <p>{t('从场首起算。跨段对白用同一条，在位置注明各段。重现仅增加播放时间。')}</p>
-      <label>{t('剧情条目')} <select aria-label={t('剧情条目')} style={{ maxWidth: '100%' }} value={key} onChange={e => {
-          if (!dirty || window.confirm(t('放弃未采用的声画时机？'))) choose(e.target.value)
+      <label>{t('剧情条目')} <select aria-label={t('剧情条目')} style={{ maxWidth: '100%' }} value={key} onChange={async e => {
+          const next = e.target.value
+          if (!dirty || await confirmPlanDiscard(t('放弃未采用的声画时机？'))) choose(next)
         }}>
         {items.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}
       </select></label>
