@@ -89,11 +89,13 @@ try {
     const data = { ...request, request_id: crypto.randomUUID(), ...patch }
     assert.equal((await page.request.post(detail + '/direction-tasks', { data })).status(), 422)
   }
-  const put = page.waitForRequest(r => r.url().endsWith(plan.id) && r.method() === 'PUT')
+  const put = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
   await click('采用声音决定')
-  const body = (await put).postDataJSON()
+  const response = await put
+  assert.ok(response.ok(), await response.text())
+  const body = response.request().postDataJSON()
   assert.equal(body.direction_task_id, taskId)
-  await panel.getByText('听筒人声优先，远处列车声压低').waitFor({ timeout: 5000 })
+  await panel.locator('span').filter({ hasText: '听筒人声优先，远处列车声压低' }).first().waitFor({ timeout: 5000 })
   const adopted = await send(detail)
   const data = { ...body, revision: adopted.revision, direction_task_id: undefined }
   for (const sound of [{ call: pause }, { line: { ...pause, speaker: '阿青' } }, { line: { ...pause, text: '等等' } }, { line: { layers: ' ' } }]) {
@@ -109,6 +111,7 @@ try {
   const final = await send(detail)
   assert.deepEqual(final.structured_script, chapter.structured_script)
   if (process.env.JELLYFISH_BROWSER_OUTPUT) await panel.screenshot({ path: process.env.JELLYFISH_BROWSER_OUTPUT + '/mobile.png' })
+  assert.equal(final.requirements.sound_requirements, '突出听筒音')
   const decision = final.direction.sound.line
   assert.match(await panel.innerText(), /林渡 · 等等……那不是我！/)
   assert.equal(decision.delivery, '急促，右侧电话音，字音清晰')
