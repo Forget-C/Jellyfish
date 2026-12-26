@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from langchain.agents.middleware import wrap_model_call
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_provider import UnsupportedModelInput
@@ -28,7 +29,7 @@ from app.services.chat.media_tools import ChatTurnStopped, LaboratoryMediaTools,
 from app.services.chat.harness import build_chat_agent
 from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR
 from app.services.generation_canvas.assistant_media import resolve_assistant_media, describe_assistant_media
-from app.services.llm.execution_ledger import OUTPUT_KEYS
+from app.services.llm.execution_ledger import OUTPUT_KEYS, has_pending_dispatch
 from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
 from app.services.studio.experiment_access import require_experiment
@@ -147,13 +148,17 @@ async def snapshot(db, session_id):
                 pieces = [update_event['text']]
         partial = ''.join(pieces)
     active = await user_turn(db, session_id, session.active_turn) if session.active_turn else None
+    messages = await read_experiment_messages(db, await messages_for(db, session_id), include_media_receipts=True)
+    if active and (session.chat_execution or {}).get('received'):
+        for message in messages:
+            if message.id == active.id:
+                message.payload = {**message.payload, 'reply_status': 'received'}
     return LabChatSnapshot(question=active.payload.get('artifact_question') if active else None, session_id=session_id, cursor=latest.cursor if latest else 0,
                            capabilities=('snapshot', 'events', 'send', 'stop', 'compact', 'reset'),
                            conversation_generation=session.conversation_generation, active_turn=session.active_turn,
                            partial_reply=partial, models=await model_choices(db, session),
                            tool_calls=await session_tool_calls(db, session_id),
-                           messages=await read_experiment_messages(db, await messages_for(db, session_id),
-                                                                   include_media_receipts=True))
+                           messages=messages)
 
 
 async def events(db, session_id, after):
@@ -372,6 +377,9 @@ async def recover_turn(sessions, session_id, turn_id):
                     raise HTTPException(409, "LAB_TURN_MISSING")
                 command = LabChatCommand(request_id=turn_id, text=original.content, file_ids=original.payload['file_ids'])
                 await send(db, session_id, command, recovering=owner)
+            except SQLAlchemyError:
+                await db.rollback()
+                raise
             except Exception:
                 await db.rollback()
                 await finish(db, session_id, turn_id, 'failed', owner=owner)
@@ -430,6 +438,21 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     client, content, streaming, supports_tools, shortcut, reference_only, max_input_tokens, authorize, basis = await prepare(
         db, choices.text, body, session_id=session_id, turn_id=body.request_id, owner=owner, file_ids=references)
     progress = turn_admission(principal, session, body, owner, basis, supports_tools, progress)
+    if recovering and has_pending_dispatch(progress):
+        pending = await snapshot(db, session_id)
+        await finish(db, session_id, body.request_id, 'failed', pending.partial_reply, owner,
+                     error_code='LAB_DISPATCH_UNKNOWN')
+        return
+    if recovering and (saved := execution.get('received')):
+        call = saved['call_id']
+        if (progress['requests'][call]['finish_reason'] != 'stop'
+                or progress['calls'][call]['status'] != 'success'
+                or (reference_only and not shortcut and not execution['steps'])):
+            raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
+        await db.commit()
+        await authorize(None)
+        await finish(db, session_id, body.request_id, 'completed', saved['text'], owner)
+        return
     if shortcut and not getattr(choices, shortcut):
         raise HTTPException(422, f'CHAT_{shortcut.upper()}_MODEL_REQUIRED')
     if body.file_ids:
@@ -465,6 +488,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         conversation = [compacted_history_message(compaction['summary'])] if compaction else []
         conversation.extend((HumanMessage if m.role == 'user' else AIMessage)(content=m.content)
                             for m in history if m.role in ('user', 'assistant') and m.content
+                            and (m.role == 'user' or m.status == 'completed')
                             and m.payload.get('turn_id') not in covered_turns)
         async with sessions() as reader:
             artifacts = await historical_artifacts(reader, session_id, body.request_id)
@@ -510,7 +534,12 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                     async with aclosing(_reply_segments(stream, can_publish_text)) as segments:
                         short_reply = True
                         async for segment in segments:
-                            await media.require_active(db)
+                            try:
+                                await media.require_active(db)
+                            except ChatTurnStopped:
+                                # 关闭流时迟到回执需要同一把会话锁。
+                                await db.rollback()
+                                raise
                             # 首段重置旧展示，仅第二段短答保留原替换语义。
                             replace = not text or (short_reply and len(text) + len(segment) <= 256)
                             short_reply = not text
@@ -523,6 +552,10 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                 text = state['messages'][-1].text
             await authorize(None)
             await finish(db, session_id, body.request_id, 'completed', text, owner)
+    except SQLAlchemyError:
+        # 最终事务失败时保留原租约和可靠回执，交由到期接管处理。
+        await db.rollback()
+        raise
     except (ArtifactQuestionPending, ChatTurnStopped):
         await db.rollback()
     except LaboratoryContextLimit as error:
@@ -544,8 +577,10 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     except Exception as error:
         await db.rollback()
         detail = getattr(error, 'detail', None) if isinstance(error, HTTPException) else None
-        await finish(db, session_id, body.request_id, 'failed', '' if isinstance(error, HTTPException) else text, owner,
-                     error_code=detail if isinstance(detail, str) else None)
+        if isinstance(error, HTTPException) and detail != 'LAB_REPLY_INCOMPLETE':
+            text = ''
+        await finish(db, session_id, body.request_id, 'failed', text, owner,
+                     error_code=detail if isinstance(detail, str) else 'LAB_REPLY_INCOMPLETE')
         raise
     return await snapshot(db, session_id)
 

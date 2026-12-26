@@ -116,6 +116,13 @@ def reply_receipt(access, session_id, turn_id, ref):
             active = session.active_turn == turn_id and (session.chat_execution or {}).get('owner') == ref.owner
             state, reason = settle_request(row.payload[LAB_PROGRESS_KEY], ref, response, active)
             row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
+            if active and reason == 'stop':
+                # 与原调用结算同事务保存，最终消息和事件成功写入时一起清除。
+                session.chat_execution = {**session.chat_execution, 'received': {
+                    'call_id': ref.call_id, 'text': response.choices[0].text,
+                }}
+        if active and reason == 'unknown':
+            raise HTTPException(409, 'LAB_DISPATCH_UNKNOWN')
         if not active or reason not in ('stop', 'tool_calls'):
             raise HTTPException(409, 'CHAT_TURN_CHANGED' if not active else 'LAB_REPLY_INCOMPLETE')
 

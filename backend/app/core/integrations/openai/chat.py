@@ -138,6 +138,7 @@ class OpenAICompatibleChat(OpenAIConnection):
     ) -> AsyncGenerator[ProviderChatEvent, None]:
         finished: dict[int, str | None] = {}
         seen: set[int] = set()
+        declares_finish = False
         usage = None
         parts = []
         body = self._payload(messages, options, stream=True)
@@ -176,6 +177,7 @@ class OpenAICompatibleChat(OpenAIConnection):
                         delta = _choice(choice, streaming=True)
                         failure = "partial"
                         seen.add(delta.choice)
+                        declares_finish |= "finish_reason" in choice
                         if receipt and delta.choice == 0:
                             parts.append(delta.text)
                         if delta.text or delta.tool_calls:
@@ -189,7 +191,8 @@ class OpenAICompatibleChat(OpenAIConnection):
             return
 
         if receipt:
-            if set(finished) != {0} or seen != {0}:
+            # 旧协议只有 [DONE]。模型声明终止字段后，空值仍表示生成中。
+            if set(finished) != {0} or seen != {0} or (declares_finish and not finished[0]):
                 await receipt(failure)
             else:
                 choice = ProviderChatEvent("completed", text="".join(parts), finish_reason=finished[0] or "stop")
