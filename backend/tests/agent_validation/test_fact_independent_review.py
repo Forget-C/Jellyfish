@@ -63,3 +63,84 @@ def test_independent_review(verdict):
         assert bool(stage.get('withdrawn_ownership')) == (verdict == '反驳')
         assert {q['start'] for q in stage['questions']} == ({8, 11, 27} if pending else {27})
         assert not result['goal']['complete']
+        gap, = stage['ownership_gaps']
+        assert gap['span'] == [27, 33] and gap['excerpt'] == '眼镜属于林渡'
+        assert gap['item'] == ids['眼镜'] and gap['mistaken_owner'] == ids['林渡']
+        assert gap['basis']['start'] == 24 and gap['basis']['excerpt'] == '误以为'
+        assert gap['reason'] == 'missing_linked_counterevidence'
+        assert not gap['actions'] and gap['first_request'] == 1
+        assert gap['remaining']['task']['requests'] == 6
+        assert any(q['start'] == 27 for q in result['coverage']['questions'])
+
+
+@pytest.mark.parametrize('linked', [True, False])
+def test_mistaken_owner_feedback(linked):
+    from .test_owner_correction import call, feedback
+
+    raw = inputs().raw_text
+    with facts_task(raw, identities(raw), defaults=True) as (read, analyze, event, _, replies, receipts):
+        ids = {p['name']: p['id'] for p in read()['understanding']['identity_reading']['identities']}
+        body, review = original(event, ids, not linked)
+        body['events'].insert(0, dict(event(raw[:8]), action='在车间外'))
+        if linked:
+            review['findings'].append(dict(
+                claim=dict(start=22, excerpt=raw[22:34], source=ids['林渡'], target=ids['眼镜'],
+                           code='owns', scope='现实'),
+                kind='误认', reason='阿旧误以为', counter=[dict(start=8, excerpt=raw[8:22])]))
+        else:
+            review = dict(findings=[dict(claim=body['relations'][0], kind='客观归属', reason='林渡递交', counter=[])])
+
+        def finish(request):
+            gaps = feedback(request, 'submit_facts').get('ownership_gaps', [])
+            return '{}' if gaps and gaps[0]['actions'] == ['ownership_review'] else '{"invalid":true}'
+
+        def blind_review(request):
+            payload = json.loads(request['messages'][-1]['content'])
+            return json.dumps(review if payload.get('review_objects') == [ids['眼镜']] else {})
+
+        replies.extend([(call('submit_facts', body=json.dumps(body)), 'tool_calls'),
+                        (finish, 'stop'), (blind_review, 'stop')])
+        task = analyze('story_facts')
+        assert task['status'] == 'succeeded', task.get('error')
+        assert len(receipts) == 5
+        gap, = feedback(receipts[3]['request'], 'submit_facts')['ownership_gaps']
+        assert gap['span'] == [27, 33] and gap['item'] == ids['眼镜']
+        assert gap['actions'] == ['ownership_review'] and gap['reason'] == 'independent_review_pending'
+        assert gap['remaining']['task']['requests'] == 7
+        result = task['result']
+        stage, = result['stages']
+        print(task['task_id'], stage, result['goal'])
+        saved = read()['understanding']
+        assert saved['events'] == result['events']
+        assert saved['events'][2]['cognition']['truth'] is False
+        assert saved['events'][1]['transfer']['ended'] == ids['林渡']
+        assert saved['relations'] == result['relations']
+        if linked:
+            owner, = saved['relations']
+            assert owner['source'] == ids['工程师'] and not owner.get('pending_review')
+        else:
+            # 仅固定未决保护，避免把 S06g 尚待修正的错误物主写成验收要求。
+            print('双判错误的实际采用', [name for name, key in ids.items()
+                                           if any(row['source'] == key and not row.get('pending_review')
+                                                  for row in saved['relations'])])
+            assert {q['start'] for q in stage['questions']} >= {11, 27}
+        assert bool(stage.get('ownership_gaps')) != linked
+        assert result['goal']['complete'] == linked
+        assert any(q['start'] == 27 for q in result['coverage']['questions']) != linked
+
+
+def test_mistaken_owner_requires_review_budget():
+    raw = inputs().raw_text
+    with facts_task(raw, identities(raw), defaults=True, request_cap=1) as (read, analyze, event, _, replies, receipts):
+        ids = {p['name']: p['id'] for p in read()['understanding']['identity_reading']['identities']}
+        body, _ = original(event, ids, False)
+        replies.append((json.dumps(body), 'stop'))
+        task = analyze('story_facts')
+        assert task['status'] == 'succeeded' and len(receipts) == 3
+        result = task['result']
+        gap, = result['stages'][0]['ownership_gaps']
+        print(task['task_id'], gap)
+        assert gap['span'] == [27, 33] and gap['reason'] == 'review_budget_exhausted'
+        assert gap['remaining']['task']['requests'] == 0 and not gap['actions']
+        assert not result['goal']['complete']
+        assert read()['understanding']['relations'][0]['pending_review']
