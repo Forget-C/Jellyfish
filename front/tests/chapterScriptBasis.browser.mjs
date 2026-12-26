@@ -17,9 +17,19 @@ try {
   const { send, headers } = storyboardRequests(page)
   const url = origin + '/projects/canvas-project?tab=chapters'
   const button = name => page.getByRole('button', { name, exact: true })
-  const click = name => button(name).click({ timeout: 4000 })
+  const click = name => button(name).click({ timeout: 5000 })
   const { id, open } = await enterUnderstanding({ page, url, index: 2, title: '车间', raw })
   const path = studio + '/chapters/' + id
+  const preview = async () => {
+    await page.goto(url + '&canvases=' + id)
+    await click('新建拍摄方案')
+    const modal = page.getByRole('dialog', { name: '拍摄准备', exact: true })
+    await modal.waitFor({ timeout: 4000 })
+    return modal
+  }
+  const initial = await preview()
+  await initial.getByText('尚未采用正式剧本').waitFor({ timeout: 3000 })
+  await click('前往剧本')
   const save = async (name = '保存', chapter = id) => {
     const result = page.waitForResponse(r => r.url().endsWith('/chapters/' + chapter) && r.request().method() === 'PATCH')
     await click(name)
@@ -27,7 +37,6 @@ try {
     assert.ok(response.ok(), await response.text())
     return (await response.json()).data
   }
-  await click('剧本')
   await click('生成剧本')
   for (const label of ['授权补查全文身份', '授权补查指代']) await analyzeChapter(page, { id, api, send }, label)
   await save()
@@ -40,6 +49,9 @@ try {
   await page.getByText('剧本身份待确认', { exact: true }).waitFor({ timeout: 3000 })
   assert.equal(first.structured_script.identity_basis.status, 'pending')
   assert.equal(await button('进入拍摄准备').count(), 0)
+  const pending = await preview()
+  await pending.getByText('剧本身份待确认', { exact: true }).waitFor()
+  await click('前往剧本')
   const revised = raw + '\n动作：两位林渡同时进门。'
   await click('编辑原文')
   await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(revised)
@@ -134,6 +146,23 @@ try {
   await click('剧本')
   await button('进入拍摄准备').waitFor()
   const action = page.getByRole('textbox', { name: '动作', exact: true }).first()
+  await action.fill('本机未采用的剧情。')
+  const other = await device({ viewport: { width: 375, height: 812 } })
+  const writes = []
+  other.on('request', r => { if (r.method() !== 'GET' && r.url().includes('/api/')) writes.push(r.url()) })
+  await other.goto(url + '&canvases=' + id)
+  await other.getByRole('button', { name: '新建拍摄方案' }).click()
+  const dialog = other.getByRole('dialog', { name: '拍摄准备', exact: true })
+  await dialog.getByText('剧本身份已确认', { exact: true }).waitFor()
+  const text = await dialog.innerText()
+  for (const expected of ['林渡转身', '还要 3.5 元', '参与者', '动作', '对白']) assert.ok(text.includes(expected), text)
+  assert.doesNotMatch(text, /本机未采用|两位林渡同时进门/)
+  await other.getByRole('button', { name: '返回画布列表' }).click()
+  await other.reload()
+  await other.getByRole('button', { name: '新建拍摄方案' }).waitFor()
+  assert.deepEqual(writes, [])
+  assert.equal((await send(path)).has_shooting_plan, false)
+  await other.close()
   await action.fill('林渡回身。')
   await button('保存并进入拍摄准备').waitFor()
   await save('保存剧本')

@@ -606,6 +606,8 @@ function ChapterEditor({
   // 区域偏好不产生未保存稿。定向进入原文时跳过上次区域。
   const [area, setArea] = useState<'source' | 'story' | 'script'>(() => {
     if (sourceTask || params.has('sourceStart') || params.has('sourceEnd')) return 'source'
+    const panel = params.get('panel')
+    if (panel === 'script' || panel === 'story') return panel
     if (chapterId) {
       try {
         const previous = readWorkDraft(draftKey + ':area')?.area

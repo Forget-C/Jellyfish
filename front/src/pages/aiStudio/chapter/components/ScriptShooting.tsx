@@ -1,5 +1,5 @@
-import { pendingScriptTargets } from './scriptItems'
-import { Button, Modal } from 'antd'
+import { ShootingPreparation } from './ShootingPreparation'
+import { Button } from 'antd'
 import { useEffect, useState } from 'react'
 import { StudioChaptersService, type ChapterRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -42,7 +42,6 @@ export function ScriptShooting({ chapter, dirty, disabled, save, canvases }: {
   }, [chapter.id, chapter.basis_version, checking, dirty, plans, canvases, t])
 
   if (!script) return null
-  const waits = pendingScriptTargets(script)
   const proceed = () => {
     setError('')
     if (dirty) save(() => setChecking(true))
@@ -53,15 +52,7 @@ export function ScriptShooting({ chapter, dirty, disabled, save, canvases }: {
       {plans ? dirty ? t('保存并查看画布') : t('查看画布') : dirty ? t('保存并进入拍摄准备') : t('进入拍摄准备')}
     </Button>}
     {error && <p role="alert">{error}</p>}
-    <Modal title={t('拍摄准备')} open={prepared === chapter.basis_version && !dirty && confirmed}
-      onCancel={() => setPrepared(undefined)} footer={<Button onClick={() => setPrepared(undefined)}>{t('返回剧本')}</Button>}>
-      <strong>{chapter.title} · {t('正式剧本')}</strong>
-      <p>{t('仅核对本章已采用的剧本。尚未创建拍摄方案。')}</p>
-      {script.scenes.map((scene, index) => <section key={scene.id}>
-        <h4>{t('第 {{count}} 场', { count: index + 1 })} · {scene.heading}</h4>
-        {scene.items.filter(item => waits.has(item.id)).map(item =>
-          <p key={item.id}>{t('仅依赖未决判断的操作需等待')} · {item.text}</p>)}
-      </section>)}
-    </Modal>
+    <ShootingPreparation open={prepared === chapter.basis_version && !dirty && confirmed}
+      chapter={chapter} close={() => setPrepared(undefined)} />
   </>
 }

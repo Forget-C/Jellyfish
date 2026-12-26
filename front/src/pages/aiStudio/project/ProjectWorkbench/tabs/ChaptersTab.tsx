@@ -166,8 +166,7 @@ function ChaptersContent() {
       message={uiText("章节不存在或不属于当前项目")}
       action={<Button onClick={() => setParams({ tab: 'chapters' }, { replace: true })}>{uiText("返回章节列表")}</Button>} />}
     {canvasChapter && !editingId && <ChapterCanvasDrawer key={canvasChapter.id} projectId={projectId} chapter={canvasChapter}
-      resumeMode={params.get('mode')} onDeleted={() => void refresh()}
-      onEdit={mode => setParams({ tab: 'chapters', edit: canvasChapter.id, canvases: canvasChapter.id, mode }, { replace: true })}
+      onDeleted={() => void refresh()}
       onClose={() => setParams({ tab: 'chapters' }, { replace: true, state: { chapterReturn: canvasChapter.id } })} />}
     {editingId && <ChapterRawTextEditorDrawer key={editingId} sourceTask={sourceTask} open chapterId={editingId} projectId={projectId} onClose={closeEditor}
       onReadDenied={denyRead} onReviewCanvases={() => openCanvases(editingId)}
@@ -175,7 +174,7 @@ function ChaptersContent() {
         void refresh()
         if (rawText?.trim() && canvasChapter?.id === editingId) {
           setOtherChapter({ ...canvasChapter, rawText })
-          setParams({ tab: 'chapters', canvases: editingId, mode: params.get('mode') || 'direct' }, { replace: true })
+          setParams({ tab: 'chapters', canvases: editingId }, { replace: true })
         }
       }} />}
     {newDraft && !editingId && <ChapterRawTextEditorDrawer key={newDraft} sourceTask={sourceTask} newDraft={newDraft} open projectId={projectId} onClose={closeEditor} onCreate={create} />}

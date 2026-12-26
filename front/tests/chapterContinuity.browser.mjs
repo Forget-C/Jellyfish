@@ -96,6 +96,16 @@ try {
     console.log(title, id, candidate.conversion.task_id)
     const { continuity, links } = saved.conversion
     if (rows === flashback) {
+      await page.goto(url + '&canvases=' + id)
+      await button('新建拍摄方案').click()
+      const preview = page.getByRole('dialog', { name: '拍摄准备', exact: true })
+      await preview.getByText(/连续性.*空间位置/).waitFor()
+      for (const edge of continuity) {
+        const text = await preview.innerText()
+        assert.ok(text.includes('连续性 · 第 1 场 · 1 · ' + edge.kind + ' · ' + edge.subject + ' · ' + edge.excerpt), text)
+      }
+      await button('返回画布列表').click()
+      assert.deepEqual((await read()).structured_script, saved)
       assert.deepEqual(continuity.map(c => c.kind), ['空间位置', '外观', '认知', '未完动作', '时间'])
       assert.ok(continuity.every(c => c.source === first && c.target === third && raw.slice(c.start, c.end) === c.excerpt))
       continue
