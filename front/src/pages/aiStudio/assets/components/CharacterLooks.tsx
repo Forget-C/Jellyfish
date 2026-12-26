@@ -217,6 +217,8 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
 }) {
   const t = useUiText()
   const [uploadDirty, setUploadDirty] = useState(false)
+  // 打开管理器时图片面板会卸载，关闭后定位到重新挂载的入口。
+  const managerTrigger = useRef<HTMLButtonElement>(null)
   const submitUpload = useRef<() => Promise<boolean>>(null)
   const [differences, setDifferences] = useState<CastingDifference[]>([])
   const [looks, setLooks] = useState<CharacterLookRead[]>()
@@ -639,7 +641,7 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
         <h2>{t('角色图片')}</h2>
         {(pair || looks?.some(look => look.images.length)) &&
           <Button onClick={() => setPair(pair ? undefined : {})}>{t(pair ? '退出比较' : '双图比较')}</Button>}
-        <Button onClick={onOpen}>{t('定妆照')}</Button>
+        <Button ref={managerTrigger} onClick={onOpen}>{t('定妆照')}</Button>
       </div>
       {error && <Alert type="error" message={error} />}
       {switcher}
@@ -664,6 +666,7 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
     {open && profileReference && <AppearanceCandidateDrawer projectId={projectId} initialLookFile={profileReference}
       onCreated={() => setProfileReference(undefined)} onClose={() => setProfileReference(undefined)} />}
     <Modal centered title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open && !profileReference} onCancel={() => requestLeave()}
+      afterClose={() => managerTrigger.current?.focus()}
       modalRender={node => <div onKeyDown={event => {
         // 取消浏览器刷新后，焦点仍在编辑区时由本层处理退出，避免被其他浮层截走。
         if (!draft || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing

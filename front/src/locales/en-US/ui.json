@@ -188,6 +188,7 @@
   "暂时无法恢复本机草稿，请重新打开核实": "Could not restore this draft. Reopen to verify access.",
   "暂时无法核实本机草稿，重新打开后可重试": "Could not verify local draft access. Reopen to retry.",
   "{{count}} 张档案照": "{{count}} portraits",
+  "无权访问此项目": "You do not have access to this project.",
   "无权查看演员档案": "You do not have access to this actor profile.",
   "图数未知": "Count unavailable",
   "校正视角": "Correct angle",
