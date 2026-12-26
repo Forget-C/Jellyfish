@@ -682,7 +682,9 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
         if submissions and method == 'story-facts':
             # 同一诊断只在第一次处理时计量，补查送达后仍属本轮。
             submissions.correcting = None
-        response = llm.invoke([prompt, *request.messages], tools=active, evidence=evidence if watch else None,
+        # 剧情事实收集和独立复核都按实发内容核对新增原文，重定位不能算首次送达。
+        response = llm.invoke([prompt, *request.messages], tools=active,
+                              evidence=evidence if watch or method == 'story-facts' else None,
                               structure=correction == 'structure',
                               semantic=correction in (True, 'semantic')
                               or (method == 'script-batch' and correcting and len(request.messages) == 1),
