@@ -53,7 +53,9 @@ async def _plan(db, chapter, *, lock=False, draft=None):
         ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
     basis = [chapter.project_id, chapter.id, chapter.draft_instance_id, version]
     if draft is not None:
-        basis.append(draft)
+        # 出处预览只接收故事层内容，联合保存时下游剧本与生成建议不改变出处。
+        basis.append({key: value for key, value in draft.items()
+                      if key not in ('structured_script', 'script_guidance')})
         facts = {}
         lost = []
         for source in sources:

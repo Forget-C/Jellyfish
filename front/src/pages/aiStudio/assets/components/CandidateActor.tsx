@@ -7,7 +7,7 @@ import { buildFileDownloadUrl } from '../utils'
 import { portraitViewNames } from './CandidateViews'
 
 type Photo = ResourcePicture & { file_id: string }
-export type TrialActor = Resource & { photos: Photo[] }
+export type TrialActor = Resource & { prompt_template_id?: string | null; photos: Photo[] }
 
 function portrait(photo: Photo): CandidateReference {
   return { file_id: photo.file_id, source_image_id: photo.id, purpose: 'appearance' }

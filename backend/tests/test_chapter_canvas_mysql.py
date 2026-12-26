@@ -654,7 +654,9 @@ async def test_late_organization_rechecks_each_member(monkeypatch, action):
                             'id': uuid4().hex, 'text': '林甲与林乙不是同一人', 'choice': 'adopt', 'scope': {'start': 0, 'end': 3}}])
                     (await client.put(path + '/context', params=query, json=change)).raise_for_status()
                 release_group.set()
-                complete = await until(lambda r: not r['organization_tasks'])
+                # 等待提取期间整理列表暂时为空，此时概览仍显示上一版候选。
+                complete = await until(lambda r: not r['organization_tasks'] and (
+                    action != 'replace' or (r['object_task_statuses'].get('a') == 'succeeded' and len(calls) >= 3)))
                 overview = await read('/cross-scene-objects')
                 rows = {row['scene_id']: row for row in overview['items']}
                 if action == 'deduplicate':

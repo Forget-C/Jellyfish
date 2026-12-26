@@ -83,11 +83,11 @@ async def publish_portrait(db, task, output):
 async def _delivery_basis(db, task_id, *, lock):
     """核对原任务归属和本次操作权。补交不重启任务，也不会读取后来编辑的生成参数。"""
     from app.services.task_service import require_task_access
-    from app.services.task_visibility import TaskRead, task_reads
+    from app.services.task_visibility import TaskRead, task_read
 
     task = await db.get(Task, task_id, with_for_update=lock, populate_existing=True)
     if (not task or task.id != task_id or task.target_type != "actor_portrait"
-            or (await task_reads(db, [task])).get(task_id) != TaskRead.PRIVATE):
+            or await task_read(db, task_id) != TaskRead.PRIVATE):
         raise HTTPException(404, "找不到对应的补图任务")
     await require_task_access(db, task.project_id, task_id=task_id)
     if task.status not in {"succeeded", "failed"} or task.cancel_requested_at:

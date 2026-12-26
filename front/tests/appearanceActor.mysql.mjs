@@ -187,7 +187,30 @@ try {
   }, 'PATCH')
   const edited = await reread()
   assert.equal((await send(controls)).media_calls.length, 3)
-  await send(controls, { pause_worker: false })
+  // S05a.2 03.2：已归档候选和执行中任务都必须留在原演员一侧。
+  await send(controls, { media_hold: true, pause_worker: false })
+  try {
+    for (let i = 0; i < 120 && (await taskRead(source.task_id)).status === 'queued'; i++) await page.waitForTimeout(100)
+    assert.equal((await taskRead(source.task_id)).status, 'running')
+    const prior = await taskRead(task_id)
+    assert.equal(prior.outputs[0].file_id, output)
+    for (const photos of [[], [{ id: alternative.id, file_id: blue.id, view_angle: 'FRONT', is_primary: true, is_view_default: true }]]) {
+      const copy = await send(profile + '/derive', {
+        id: crypto.randomUUID(), name: '衍生' + photos.length, project_id: project.id,
+        hair: '银发', expected_actor_fields: { hair: '银发' }, expected_profile_images: photos,
+      })
+      assert.equal(copy.derived_from_id, actor.id)
+      assert.deepEqual(copy.references, [])
+      const members = await send(actors + '/' + copy.id + '/images')
+      for (const slot of members.items.filter(row => !row.file_id)) assert.ok(!slot.is_primary && !slot.is_view_default)
+      assert.deepEqual(members.items.filter(row => row.file_id).map(row => row.file_id), photos.map(row => row.file_id))
+      assert.deepEqual(await taskRead(task_id), prior)
+      const live = await taskRead(source.task_id)
+      assert.equal(live.status, 'running')
+      assert.equal(live.metadata.appearance_candidate.actor.id, actor.id)
+      assert.deepEqual(await reread(), edited)
+    }
+  } finally { await send(controls, { media_hold: false }) }
   const wait = async id => {
     for (let i = 0; i < 120 && (await taskRead(id)).status !== 'succeeded'; i++) await page.waitForTimeout(150)
     const task = await taskRead(id)

@@ -672,3 +672,24 @@ async def test_restore_keeps_existing_plan_take_and_media_protection(tmp_path):
         assert (await api.get(overview)).raise_for_status().json()['data']['sequences'] == original['sequences']
         for media in ('image1', 'video1'):
             assert (await api.delete('/api/v1/studio/files/' + media)).status_code == 409
+
+
+async def test_joint_script_save_keeps_story_preview_binding(tmp_path):
+    """确认凭据绑定故事变更，剧本与建议只在下游生效。"""
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        path = CHAPTERS + '/joint'
+        (await api.post(CHAPTERS, json=dict(id='joint', project_id='p1', index=2, title='夜行',
+                                           raw_text='弟弟过桥'))).raise_for_status()
+        edit = dict(raw_text='他夜里过桥')
+        plan = (await api.post(path + '/source-preview', json=edit)).raise_for_status().json()['data']
+        body = dict(source_choice=dict(token=plan['token'], settings=[]),
+                    structured_script=dict(scenes=[dict(id='s', items=[dict(id='a', kind='action', text=edit['raw_text'])])]),
+                    confirm_script_basis=True, script_guidance=[dict(scope='chapter', text='保留场号')])
+        changed = await save_chapter(api, path, json=dict(body, raw_text='白天过桥'))
+        assert changed.status_code == 409, changed.text
+        saved = await save_chapter(api, path, json=dict(body, **edit))
+        assert saved.status_code == 200, saved.text
+        chapter = (await api.get(path)).json()['data']
+        assert chapter['raw_text'] == edit['raw_text']
+        assert chapter['structured_script']['scenes'][0]['items'][0]['text'] == edit['raw_text']
+        assert chapter['script_guidance'][0]['text'] == '保留场号'

@@ -15,7 +15,7 @@ from app.services.studio.asset_access import require_library_candidate, require_
 from app.services.studio.person_receipts import claim_person_request
 from app.services.studio.project_access import require_project
 from app.services.task_service import TaskService, require_task_access
-from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
+from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_read, task_reads
 
 
 async def appearance_receipt(
@@ -65,7 +65,7 @@ async def _failed_image(db: TenantAsyncSession, task_id: str) -> Task:
     source = await db.get(Task, task_id, with_for_update=True)
     if (not source or source.id != task_id or source.kind != "image_generation"
             or source.target_type not in APPEARANCE_IMAGE_TARGETS
-            or (await task_reads(db, [source])).get(task_id) != TaskRead.PRIVATE):
+            or await task_read(db, task_id) != TaskRead.PRIVATE):
         raise HTTPException(404, "找不到对应的外貌任务")
     await require_task_access(db, source.project_id, task_id=task_id)
     if (source.status != "failed" or source.cancel_requested_at or source.input_snapshot["operation_input"]["count"] != 1
@@ -78,7 +78,7 @@ async def archive_basis(db: TenantAsyncSession, task: Task) -> Task:
     """取回、下载、登记和交付时重核最初任务，不能只核验归档后继。"""
     origin = task.input_snapshot.get("archive_source") or task.id
     original = await db.get(Task, origin)
-    if (not original or (await task_reads(db, [original])).get(origin) != TaskRead.PRIVATE
+    if (not original or await task_read(db, origin) != TaskRead.PRIVATE
             or original.status != "failed" or original.cancel_requested_at
             or (task.target_type, task.target_id, task.project_id) != (original.target_type, original.target_id, original.project_id)):
         raise HTTPException(404, "无法核实原任务")
@@ -108,7 +108,7 @@ async def recover_appearance(db: TenantAsyncSession, task_id: str) -> TaskCreate
         raise HTTPException(409, "无法按原任务取回图片")
     child = await db.scalar(select(Task).where(Task.retry_of_task_id == source.id))
     if child:
-        if (await task_reads(db, [child])).get(child.id) != TaskRead.PRIVATE:
+        if await task_read(db, child.id) != TaskRead.PRIVATE:
             raise HTTPException(404, "找不到对应的归档操作")
         return TaskCreatedRead(task_id=child.id, status=child.status, reused=True)
     try:
@@ -141,6 +141,6 @@ async def retry_appearance(db: TenantAsyncSession, task_id: str) -> TaskCreatedR
         raise HTTPException(409, "原目标或输入不可用，请重新核对") from error
     # 每项为独立的单图任务，不能因为同组其他视角在途而阻止本项重试。
     child, reused = await TaskService(db).retry(task_id, request_id=task_id, reject_active=False)
-    if reused and (await task_reads(db, [child])).get(child.id) != TaskRead.PRIVATE:
+    if reused and await task_read(db, child.id) != TaskRead.PRIVATE:
         raise HTTPException(404, "找不到对应的外貌任务")
     return TaskCreatedRead(task_id=child.id, status=child.status, reused=reused)

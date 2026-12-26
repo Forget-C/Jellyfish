@@ -1,3 +1,4 @@
+import type { AssistanceDraft } from './CandidateAssistance'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FilmService, StudioFilesService, type AppearanceCandidateRequest, type CandidateReference, type TaskResultRead } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
@@ -10,6 +11,7 @@ import type { Direction } from './CandidateDirection'
 import type { PhotoDraft } from './useActorPhotoConfirmation'
 
 type Draft = {
+  review?: AssistanceDraft
   appearance?: string
   direction: Direction
   defaultStyle: string
@@ -17,7 +19,7 @@ type Draft = {
   references: CandidateReference[]
   taskIds: string[]
   selected: string[]
-  photo: PhotoDraft
+  photo?: PhotoDraft
 }
 type Saved = Draft & { draftKey: string; updated: number }
 
@@ -92,21 +94,31 @@ export function useAppearanceDraft({ projectId, actorId, role, portrait, dirty, 
     catch { setWarning(t('无法清理本机草稿')) }
     active.current = ''
   }, [t])
-  const serialized = dirty ? JSON.stringify(content) : ''
-  useEffect(() => {
-    if (!prefix) return
-    if (!serialized) { clear(); return }
+  const store = useCallback((value: Draft) => {
+    if (!prefix) return false
     try {
       // 另一标签页改过或已清理旧稿时另存当前编辑，不能覆盖或删除对方的新内容。
       if (!active.current || readWorkDraft(active.current)?.updated !== version.current) {
         active.current = prefix + crypto.randomUUID()
       }
       const updated = Math.max(version.current + 1, Date.now())
-      writeWorkDraft(active.current, { ...JSON.parse(serialized), updated })
+      writeWorkDraft(active.current, { ...value, updated })
       version.current = updated
       setWarning('')
-    } catch { setWarning(t('无法暂存到本机，请及时保存')) }
-  }, [clear, prefix, serialized, t])
+      return true
+    } catch {
+      setWarning(t('无法暂存到本机，请及时保存'))
+      return false
+    }
+  }, [prefix, t])
+  const serialized = dirty ? JSON.stringify(content) : ''
+  useEffect(() => {
+    if (!prefix) return
+    if (!serialized) clear()
+    else store(JSON.parse(serialized))
+  }, [clear, prefix, serialized, store])
+  // 采用的照片和请求编号已经生效，保留尚未提交的另一版外貌输入。
+  const keepInput = () => store({ ...content, photo: undefined, selected: [] })
 
   async function restore(entry: Saved) {
     const scope = await personDraftScope(kind, projectId, portrait ? actorId : undefined)
@@ -120,5 +132,5 @@ export function useAppearanceDraft({ projectId, actorId, role, portrait, dirty, 
     setEntries(items => items.filter(item => item.draftKey !== draft.draftKey))
     return { draft, results }
   }
-  return { entries, warning, clear, restore, saved: dirty && !!prefix && !warning }
+  return { entries, warning, clear, keepInput, restore, saved: dirty && !!prefix && !warning }
 }

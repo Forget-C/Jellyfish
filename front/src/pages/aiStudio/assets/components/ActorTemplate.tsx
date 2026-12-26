@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Alert, Button } from 'antd'
-import { StudioGenerationPromptsService } from '../../../../services/generated'
+import { StudioGenerationPromptsService, type ActorCreate } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { pickAssetFacts } from './AssetFactsFields'
@@ -27,7 +27,9 @@ export function ActorTemplate({ actor, disabled, onUse }: {
           resource: {
             id: actor.id, name: actor.name, project_id: actor.project_id,
             ...pickAssetFacts('actor', actor), supplementary_info: actor.supplementary_info,
-            visual_style: actor.visual_style ?? undefined, style: actor.style ?? undefined,
+            // 生成客户端会折叠中文枚举，沿用档案已保存的风格值。
+            visual_style: (actor.visual_style ?? undefined) as ActorCreate['visual_style'],
+            style: (actor.style ?? undefined) as ActorCreate['style'],
           },
         },
       })

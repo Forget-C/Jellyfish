@@ -157,6 +157,22 @@ async def test_canvas_list_orders_large_documents_and_keeps_free_scope(canvas_cl
     from app.schemas.generation_canvas import CanvasDocument
 
     text = 'large canvas content ' * 50000
+    # 共享隔离库可能已有合法自由画布。核对前后完整列表，不能把先前的画布当成项目越界。
+    async def listing():
+        rows = []
+        page = 1
+        while True:
+            response = await canvas_client.get('/canvases', params={'page': page})
+            assert response.status_code == 200, response.text[:500]
+            data = response.json()['data']
+            rows.extend(data['items'])
+            if len(rows) >= data['pagination']['total']:
+                assert len(rows) == data['pagination']['total']
+                return rows
+            assert data['items']
+            page += 1
+
+    before = [row['id'] for row in await listing()]
     expected = ['same-b', 'same-a', 'earlier']
     async with canvas_file_store['sessions'].begin() as db:
         for canvas_id, project_id, day in [('same-b', None, 2), ('outside', 'other', 1),
@@ -166,11 +182,11 @@ async def test_canvas_list_orders_large_documents_and_keeps_free_scope(canvas_cl
             db.add(GenerationCanvas(tenant_id='default', owner_user_id='admin', id=canvas_id, project_id=project_id, kind='scene' if project_id else 'free',
                 document=document.model_dump(), created_at=datetime(2026, 1, day), updated_at=datetime(2026, 1, day)))
 
-    response = await canvas_client.get('/canvases')
-    assert response.status_code == 200, response.text[:500]
-    canvases = response.json()['data']['items']
+    result = await listing()
+    assert [row['id'] for row in result if row['id'] not in expected] == before
+    assert all('document' not in row for row in result)
+    canvases = [row for row in result if row['id'] in expected]
     assert [canvas['id'] for canvas in canvases] == expected
-    assert all('document' not in canvas for canvas in canvases)
     filtered = await canvas_client.get('/canvases', params={'q': 'same', 'page_size': 1})
     assert filtered.json()['data']['pagination']['total'] == 2
     assert [canvas['id'] for canvas in filtered.json()['data']['items']] == ['same-b']

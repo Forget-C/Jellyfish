@@ -15,7 +15,7 @@ import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
 import { ActorTemplate } from './ActorTemplate'
 import { CandidateActor, suggestedPortrait, type TrialActor } from './CandidateActor'
 import { CandidateDirection, candidatePrompt, portraitTemplate, type CandidateCharacter, type Direction } from './CandidateDirection'
-import { CandidateAssistance } from './CandidateAssistance'
+import { CandidateAssistance, type AssistanceDraft } from './CandidateAssistance'
 import { CandidateReferences, referencePrompt } from './CandidateReferences'
 import { CandidateViews, useCandidateViews, portraitViewNames } from './CandidateViews'
 import { CandidateCaption, CandidateComparison, candidatePhoto, matchesCandidateScope, type Comparison, type Photo } from './CandidateComparison'
@@ -54,6 +54,8 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, ini
   const [discardOpen, setDiscardOpen] = useState(false)
   const [edit, setEdit] = useState<{ source: CandidateEditSource | PortraitEditSource, initial: string } | undefined>(initialEdit && { source: initialEdit, initial: '' })
   const [preview, setPreview] = useState('')
+  const [review, setReview] = useState<AssistanceDraft>()
+  const reviewEdited = review?.text !== review?.original
   const [draft, setDraft] = useState<string>()
   const [taskIds, setTaskIds] = useState<string[]>(initialTaskId ? [initialTaskId] : [])
   const [results, setResults] = useState<Record<string, TaskResultRead>>({})
@@ -197,18 +199,23 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, ini
   const complete = chosen.length === selected.length
   const adoption = useActorPhotoConfirmation({
     projectId, casting, photos: complete ? chosen : [], hasSelection: selected.length > 0,
-    onCreated, onClose: () => { local.clear(); onClose() }, onAppended: onAppended ?? onCreated,
+    onCreated, onAppended: onAppended ?? onCreated,
+    onClose: () => {
+      if (!edited && !reviewEdited) local.clear()
+      else if (!local.keepInput()) return
+      onClose()
+    },
   })
   const local = useAppearanceDraft({
     projectId, actorId: actor?.id, portrait, role: character ? character.id ?? 'unsaved' : undefined,
-    dirty: edited || adoption.dirty,
+    dirty: reviewEdited || edited || adoption.dirty,
     content: {
-      appearance: draft, direction, defaultStyle: defaults.style, views: plan.views,
+      review: reviewEdited ? review : undefined, appearance: draft, direction, defaultStyle: defaults.style, views: plan.views,
       references, taskIds, selected, photo: adoption.draft,
     },
   })
   const restore = async (entry: typeof local.entries[number]) => {
-    if (busy || edited || adoption.dirty) return
+    if (busy || reviewEdited || edited || adoption.dirty) return
     setBusy(true)
     setError('')
     try {
@@ -227,12 +234,13 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, ini
       const saved = recovered.draft
       setResults(recovered.results)
       setTaskIds(saved.taskIds)
+      setReview(saved.review)
       setDraft(saved.appearance)
       setReferences(saved.references)
       setOverrides(saved.direction)
       plan.setViews(saved.views)
       setSelected(saved.selected)
-      adoption.restore(saved.photo)
+      if (saved.photo) adoption.restore(saved.photo)
       setStep('edit')
     } catch { setError(t('暂时无法恢复本机草稿，请重新打开核实')) }
     finally { setBusy(false) }
@@ -255,7 +263,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, ini
   }
   const leave = () => {
     if (busy || adoption.busy || discardOpen || edit) return
-    if (edited || adoption.dirty) setDiscardOpen(true)
+    if (reviewEdited || edited || adoption.dirty) setDiscardOpen(true)
     else onClose()
   }
   const editing = step === 'edit'
@@ -288,7 +296,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, ini
       <strong>{projectId ? project : t('资产库')} · {portrait ? t('补入演员档案') + ' · ' + actor?.name + ' · ' + actor?.id : count === 1 ? t('外貌候选 · 1 张辨识图') : t('外貌候选 · {{count}} 张', { count })}</strong>
       {local.warning && <Alert type="warning" message={local.warning} />}
       {local.saved && <small>{t('已暂存到本浏览器，清除数据或换设备后无法恢复。')}</small>}
-      {editing && !taskId && !edited && !adoption.dirty && local.entries.map(entry =>
+      {editing && !taskId && !reviewEdited && !edited && !adoption.dirty && local.entries.map(entry =>
         <div key={entry.draftKey}>
           <Button disabled={busy || !!projectId && !project} onClick={() => restore(entry)}>{t('恢复本机草稿')}</Button>
           <small> · {new Date(entry.updated).toLocaleString()}</small>
@@ -312,7 +320,7 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, ini
         <Input.TextArea aria-label={!editing && basis?.edit_source ? t('提交时的修改要求') : t('外貌要求')} maxLength={8000} rows={editing ? 5 : 2}
           value={editing ? appearance : basis?.appearance ?? ''} readOnly={!editing} disabled={busy}
           onChange={event => setDraft(event.target.value)} /></label>}
-      {editing && <CandidateAssistance projectId={projectId} appearance={appearance}
+      {editing && <CandidateAssistance review={review} onReview={setReview} projectId={projectId} appearance={appearance}
         disabled={busy || !!projectId && !project} onApply={setDraft} />}
       {editing && actor && <ActorTemplate actor={actor} disabled={busy}
         onUse={text => setOverrides({ ...direction, portrait_template: text })} />}

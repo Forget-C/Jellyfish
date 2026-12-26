@@ -116,7 +116,9 @@ try {
   }
   assert.deepEqual((await read(path)).structured_script, current.structured_script)
   const history = await read(path + '/history')
-  assert.deepEqual(updates, Array(3).fill(origin + '/api/v1/studio/chapters/' + id))
+  // 原文保存前预览出处，后两次只改剧本，均不触发分析或再次预览。
+  const chapterUrl = origin + '/api/v1/studio/chapters/' + id
+  assert.deepEqual(updates, [chapterUrl + '/source-preview', chapterUrl, chapterUrl, chapterUrl])
   assert.equal(history.length, 4)
   assert.equal(history[0].raw_text, setting)
   assert.equal(history[0].structured_script.source_text, setting)

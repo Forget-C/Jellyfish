@@ -8,7 +8,11 @@ import { useUiText } from '../../../../uiText'
 type Action = AppearanceAssistanceRequest['action']
 
 /** 建议与实际外貌输入分开保留，仅显式使用才替换输入。离开时停止查看，后台任务仍可查。 */
-export function CandidateAssistance({ projectId, appearance, disabled, onApply }: {
+export type AssistanceDraft = { source: string; original: string; text: string }
+
+export function CandidateAssistance({ review, onReview, projectId, appearance, disabled, onApply }: {
+  review?: AssistanceDraft
+  onReview: (next?: AssistanceDraft) => void
   projectId?: string
   appearance: string
   disabled: boolean
@@ -18,7 +22,7 @@ export function CandidateAssistance({ projectId, appearance, disabled, onApply }
   const [pending, setPending] = useState<Action>()
   const [taskId, setTaskId] = useState('')
   const [source, setSource] = useState('')
-  const [suggestion, setSuggestion] = useState<string>()
+  const suggestion = review?.text
   const [error, setError] = useState('')
   const extractFailed = t('提取基础外貌失败')
   const optimizeFailed = t('优化提示词失败')
@@ -54,7 +58,7 @@ export function CandidateAssistance({ projectId, appearance, disabled, onApply }
           return
         }
         const text = data?.result?.text
-        if (data?.status === 'succeeded' && typeof text === 'string' && text.trim()) setSuggestion(text.trim())
+        if (data?.status === 'succeeded' && typeof text === 'string' && text.trim()) onReview({ source, original: text.trim(), text: text.trim() })
         else setError(pending === 'extract' ? extractFailed : optimizeFailed)
       } catch {
         if (!active) return
@@ -65,7 +69,7 @@ export function CandidateAssistance({ projectId, appearance, disabled, onApply }
     }
     void read()
     return () => { active = false; window.clearTimeout(timer) }
-  }, [taskId, pending, extractFailed, optimizeFailed, t])
+  }, [taskId, pending, extractFailed, optimizeFailed, t, source, onReview])
 
   const blocked = disabled || !!pending || !appearance.trim() || suggestion !== undefined
   return <>
@@ -75,16 +79,16 @@ export function CandidateAssistance({ projectId, appearance, disabled, onApply }
       <span>{t('仅发送上方外貌要求，每次单独调用文字模型。')}</span>
     </Space>
     {error && <Alert type="warning" message={error} />}
-    {suggestion !== undefined && <>
+    {review && suggestion !== undefined && <>
       <label>{t('文字建议')}
         <Input.TextArea aria-label={t('文字建议')} value={suggestion} autoSize={{ minRows: 2, maxRows: 6 }}
-          disabled={disabled} showCount maxLength={8000} onChange={event => setSuggestion(event.target.value)} />
+          disabled={disabled} showCount maxLength={8000} onChange={event => onReview({ ...review, text: event.target.value })} />
       </label>
-      {source !== appearance && <Alert type="warning" message={t('原输入已变化，使用建议会替换当前外貌要求。')} />}
+      {review.source !== appearance && <Alert type="warning" message={t('原输入已变化，使用建议会替换当前外貌要求。')} />}
       <Space wrap>
         <Button disabled={disabled || !suggestion.trim() || suggestion.length > 8000}
-          onClick={() => { onApply(suggestion.trim()); setSuggestion(undefined) }}>{t('使用建议')}</Button>
-        <Button disabled={disabled} onClick={() => setSuggestion(undefined)}>{t('放弃建议')}</Button>
+          onClick={() => { onApply(suggestion.trim()); onReview(undefined) }}>{t('使用建议')}</Button>
+        <Button disabled={disabled} onClick={() => onReview(undefined)}>{t('放弃建议')}</Button>
       </Space>
     </>}
   </>

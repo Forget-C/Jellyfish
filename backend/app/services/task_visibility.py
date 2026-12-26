@@ -121,3 +121,9 @@ async def task_reads(db: TenantAsyncSession, rows) -> dict[str, TaskRead]:
         elif project and row.target_type in _SHARED:
             allowed[row.id] = TaskRead.SHARED
     return allowed
+
+
+async def task_read(db: TenantAsyncSession, task_id: str) -> TaskRead | None:
+    """单项授权也读取完整的批次与目标投影，不能以 Task 实体代替查询行。"""
+    rows = (await db.execute(select(*TARGET_COLUMNS).where(Task.id == task_id))).all()
+    return (await task_reads(db, rows)).get(task_id)

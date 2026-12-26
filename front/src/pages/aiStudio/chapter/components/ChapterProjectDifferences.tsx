@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
 import { StudioChaptersService, type ProjectDifference, type SuggestionChoice } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
-import { StoryEvidence } from '../../project/ProjectWorkbench/tabs/StoryEvidence'
+import { StoryEvidence, fields } from '../../project/ProjectWorkbench/tabs/StoryEvidence'
 import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
 import catalog from '../../storyFields.json'
 
@@ -134,8 +134,10 @@ export function ProjectDifferenceReview({ items, refresh, onUnavailable }: {
     <Modal open={!!choice} title={choice && t(choice.action)} onCancel={() => !saving && choose(undefined)}
       onOk={() => void submit()} confirmLoading={saving} okButtonProps={{ disabled: !reason.trim() }} okText={t('确认决定')}>
       <p>{choice?.item.name} · {choice?.item.value} · {choice && t(consequences[choice.action])}</p>
+      {choice && (choice.action === '追加出处' || choice.item.field === 'relation') &&
+        <p>{t('适用条件')} · {Object.entries(choice.item.conditions ?? {}).map(([key, value]) =>
+          [t(fields[key] ?? key), value].join(' · ')).join('、') || t('未注明')}</p>}
       {choice?.action === '追加出处' && <>
-        <p>{t('适用条件')} · {Object.values(choice.item.conditions ?? {}).join('、') || t('未注明')}</p>
         <p>{t('第 {{index}} 章', { index: choice.item.chapter_index })} · {choice.item.sentence}</p>
         <strong>{t('请排除项目回传、大纲复述和循环转引')}</strong>
       </>}

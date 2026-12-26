@@ -153,13 +153,13 @@ export function DefaultActor({ characterStyle, characterDescription, preset, onC
       setSaving(false)
     }
   }
+  const needsCheck = conflict || !!error
   const name = actorId ? current?.id === actorId ? current.name : '…' : t('未选角')
   return <>
     {!preset && <Button block className="mb-2" disabled={disabled || !!actorId && current?.id !== actorId} onClick={() => {
       pending.current = null
       setCreated(undefined)
       setPage(1)
-      setCreated(undefined)
       setError('')
       setQuery('')
       setExpected(actorId)
@@ -217,7 +217,9 @@ export function DefaultActor({ characterStyle, characterDescription, preset, onC
       okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading || awaitingReview || !!preset && !!actorId && (!current || current.failed) }}>
       <Space direction="vertical" className="w-full">
         {characterId && <div className="break-all">{t('为「{{character}}」选角，当前默认演员为「{{current}}」。', { character: characterName ?? characterId, current: name })}</div>}
-        {created && created !== 'only' && <Alert type="success" message={t('已建档「{{name}}」，尚未保存选角。取消选角仍保留演员。', { name: created.name })} />}
+        {created && created !== 'only' && <Alert type={needsCheck ? 'warning' : 'success'} message={needsCheck
+          ? t('演员「{{name}}」已建档，请核对选角结果。', { name: created.name })
+          : t('已建档「{{name}}」，尚未保存选角。取消选角仍保留演员。', { name: created.name })} />}
         {!characterId && !batch && !onRecord && <Alert type="info" message={t('演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。')} />}
         {characterId && !preset && <Button disabled={saving || !choice} onClick={derive}>{t('衍生所选演员')}</Button>}
         {onRecord && <div>{t('记录后保留当时的演员信息，不会更改默认选角。')}</div>}

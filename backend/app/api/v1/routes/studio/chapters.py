@@ -125,14 +125,19 @@ async def chapter_save_receipt(chapter_id: str, request_id: str,
     return success_response(result)
 
 
+async def _require_project_story_read(db: TenantAsyncSession, project_id: str) -> None:
+    """项目范围的只读查询同时核实项目访问和故事资料读取权限。"""
+    await require_project(db, project_id, "read")
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+
+
 @router.get("/project-suggestions", operation_id="project_suggestions")
 async def project_suggestions(
     project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[list[chapter_updates.ProjectDifference]]:
     """集中核对各章的正式项目建议。"""
-    await require_project(db, project_id, "read")
-    if not await allows_story(db, project_id, "read"):
-        raise HTTPException(403, "无权读取故事资料")
+    await _require_project_story_read(db, project_id)
     return success_response(await project_differences.project_suggestions(db, project_id))
 
 
@@ -247,9 +252,7 @@ async def project_chapter_impacts(
     project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[list[chapter_batches.ChapterImpact]]:
     """核对当前项目变化影响的正式章内判断，不启动更新。"""
-    await require_project(db, project_id, "read")
-    if not await allows_story(db, project_id, "read"):
-        raise HTTPException(403, "无权读取故事资料")
+    await _require_project_story_read(db, project_id)
     return success_response(await project_impacts.chapter_impacts(db, project_id))
 
 
@@ -288,9 +291,7 @@ async def read_chapter_batches(
     project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[list[chapter_batches.BatchChapter]]:
     """重开本人的多章核对进度。"""
-    await require_project(db, project_id, "read")
-    if not await allows_story(db, project_id, "read"):
-        raise HTTPException(403, "无权读取故事资料")
+    await _require_project_story_read(db, project_id)
     return success_response(await analysis_batches.progress(db, project_id))
 
 
@@ -305,9 +306,7 @@ async def identity_outline_chapters(
     page_size: int = Query(10, ge=1, le=20),
 ) -> ApiResponse[PaginatedData[chapter_sources.OutlineMatch]]:
     """按当前项目身份读取正式大纲中直接引用该身份的剧情。"""
-    await require_project(db, project_id, "read")
-    if not await allows_story(db, project_id, "read"):
-        raise HTTPException(403, "无权读取故事资料")
+    await _require_project_story_read(db, project_id)
     items, total = await identity_outline.filter_chapters(
         db, project_id, identity_id, q, first_index, last_index, page, page_size)
     return paginated_response(items, page=page, page_size=page_size, total=total)
@@ -331,9 +330,7 @@ async def saved_chapter_source(
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[fact_use.FactUse]:
     """按项目章序和事件序号（均从一开始）查证最新正式保存的一项行动。"""
-    await require_project(db, project_id, "read")
-    if not await allows_story(db, project_id, "read"):
-        raise HTTPException(403, "无权读取故事资料")
+    await _require_project_story_read(db, project_id)
     chapter = await db.scalar(select(Chapter).where(
         Chapter.project_id == project_id, Chapter.index == chapter_index))
     if chapter is None or chapter.project_id != project_id:
