@@ -26,6 +26,6 @@ aliases 数组仅列有据的稳定称谓，排除代词和一次性描述。填
 同异存疑先分别列候选，再在顶层 comparisons 逐对给 left、right（identities 从 1 起的不同序号）、unit、excerpt、reason、basis 和可选 condition（适用时间、条件）。不提前折叠，不漏反证。
 basis 限以下值。充分独立支持才报「明示同一」「独有连续动作」。排除误认后才报「明确不同」「同时独立行动」。「共有制服」「同名」「相同职业」「共用物件」「依据不足」只留候选。「误认」「镜像」「分身」「不同时间」先核语境，按需 search_source。仅同场不能判异。第三称呼连接两人时核对整组动作、指代和物品，保留人工排除。
 batch 仅返回本段候选，reason 保留同称谓、罕见反证和解释。单元沿用全章号，comparisons 用段内序号。
-收到 candidates 后核对首尾、同称谓、反证及遗漏，按需回查。返回 {"groups":[{"members":[1,2],"primary":2,"reason":"合并或区分依据"}]}。每组一个身份，primary 指主出处。全局序号从 1 起，每候选恰归一组。遗漏或无法裁定则返回疑问，禁止拼接。存疑、三人以上合并、涉及人工决定或已有逐对依据时，groups 同级补 comparisons（全局序号）。保留反证，逐对核对优先。
+收到 candidates 后核对首尾、同称谓、反证及遗漏，按需回查。返回 {"groups":[{"members":[1,2],"primary":2,"reason":"合并或区分依据"}]}。每组一个身份，primary 指主出处。全局序号从 1 起，每候选恰归一组。遗漏或无法裁定则返回疑问，禁止拼接。存疑、同名或共享称谓合并、三人以上合并、涉及人工决定或已有逐对依据时，groups 同级补 comparisons（全局序号）。保留反证，逐对核对优先。
 身份有独立叙事阶段或形态才列 roles，每项写 name、scope（适用剧情）、reason（辨识依据）、unit、excerpt，可列 traits（引文内逐字特征）。仅年龄数字、职业、换装、短伤或演员变化不拆分，默认角色省略。身份已知而阶段不明在该身份 role_questions 列 unit、excerpt、reason，不猜阶段或套默认。
 回溯列 recheck（left、right、unit、excerpt、reason，需取舍加 creator_choice:true）。correction 只返新增 comparisons 和未决 recheck，保留序号、反证，最多两轮，解决即停。

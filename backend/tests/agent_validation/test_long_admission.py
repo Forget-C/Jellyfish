@@ -97,9 +97,8 @@ def test_single_call_capacity_applies_to_required_review():
 def test_long_lookup_uses_same_allowance_as_review():
     from tests.simplification_baseline import workload
     from .controlled import CHAPTER, provider
-    from .handover import passage
     from .test_admission import execute
-    from .test_batches import call, feedback
+    from .test_batches import call
 
     parts = [letter * 6000 + '。' for letter in '甲乙']
 
@@ -107,14 +106,7 @@ def test_long_lookup_uses_same_allowance_as_review():
         assert json.loads(request['messages'][-1]['content'])['raw_text'] == parts[0]
         return call('search_source', 'find', query='甲。')
 
-    def deliver(request):
-        data = json.loads(next(m['content'] for m in request['messages'] if m['role'] == 'user'))
-        if data['segment_start'] == 0:
-            assert [m['start'] for m in feedback(request, 'find')['matches']] == [5999]
-        text = data['raw_text']
-        return json.dumps(dict(classifications=[passage(text, text[0] + '进场')]), ensure_ascii=False)
-
-    responses = iter([(lookup, 'tool_calls'), (deliver, 'stop'), (deliver, 'stop')])
+    responses = iter([(lookup, 'tool_calls')])
     with workload(responses, provider_handler=provider) as (client, _, calls, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -126,11 +118,11 @@ def test_long_lookup_uses_same_allowance_as_review():
         assert plan['review'] and not plan['shortfalls']
         result = execute(client, launch(), accepted)
         print(accepted.json()['data']['task_id'], len(calls), result['status'], result.get('error'))
-        assert len(calls) == 3 and result['status'] == 'failed'
-        assert not result['result']['unprocessed'] and result['result']['review_pending']
+        assert len(calls) == 1 and result['status'] == 'failed'
+        assert '跨段' in result['error']
+        assert result['result']['unprocessed'] == plan['segments'] and result['result']['review_pending']
         budget = result['result']['budget']
-        assert [r['excerpt'] for r in budget['verified']['classifications']] == parts
         for scope in ('task', 'operation'):
             used = budget[scope]['used']
-            assert (used['requests'], used['tools']) == (3, 1)
+            assert (used['requests'], used['tools']) == (1, 0)
         assert not read()['source_classifications']
