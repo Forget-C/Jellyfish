@@ -4,6 +4,7 @@ import { StudioChaptersService, type DeletionPreview } from '../../../../service
 import { useUiText } from '../../../../uiText'
 import { fields } from '../../project/ProjectWorkbench/tabs/StoryEvidence'
 import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
+import { PlanLossDetails, planBusy } from './PlanLossDetails'
 import catalog from '../../storyFields.json'
 
 /** 读取一次正式章源的影响。取消不留选择，提交失配后须重新预览。 */
@@ -56,8 +57,10 @@ export function ChapterDeletion({ chapterId, title, disabled, canWrite, done }: 
     <Modal open={!!plan} destroyOnHidden title={t('删除章节')} onCancel={cancel}
       footer={<><Button disabled={busy} onClick={cancel}>{t('取消')}</Button>
         {failed ? <Button loading={busy} onClick={() => void preview()}>{t('重新预览')}</Button>
-          : <Button danger type="primary" disabled={disabled} loading={busy} onClick={() => void submit()}>{t('确认删除章节')}</Button>}</>}>
+          : <Button danger type="primary" disabled={disabled || plan?.plans?.some(planBusy)} loading={busy} onClick={() => void submit()}>{t('确认删除章节')}</Button>}</>}>
       <p>「{title}」{t('的原文、章史和本章画布将一并删除，无法撤销。')}</p>
+      {!!plan?.plans?.length && <p>{t('将一并删除本章未交付的拍摄方案。')}</p>}
+      {plan?.plans?.map(item => <PlanLossDetails key={item.id} plan={item} />)}
       {warning}
       {changed && <Alert type="warning" message={t('依据已变，请重新核对此项')} />}
       {plan && <SourceChoices plan={plan} settings={settings} setSettings={setSettings} busy={busy || failed} />}
