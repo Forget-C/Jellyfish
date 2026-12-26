@@ -43,7 +43,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
   onState: (state: { dirty: boolean; busy: boolean }) => void
   saveRef: Ref<() => Promise<boolean>>
   generationDisabled: boolean
-  onGenerate: (look: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number]) => void
+  onGenerate: (look: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number], original?: CharacterLookRead) => void
   projectId?: string
   characterId: string
   characterName?: string
@@ -141,7 +141,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
     }
     if (draft.references && draft.references !== selected.references) requestBody.references = draft.references
   }
-  const canDerive = !!derivation?.name.trim() && !!derivation.images.length && !selectionDisabled
+  const canDerive = !!derivation?.name.trim() && !!(derivation.images.length || derivation.remake_actor_id) && !selectionDisabled
   const editingPurpose = borrow?.choice && borrow.choice.image_id === borrow.replacing?.image_id
   const dirty = derivation ? !!(derivation.target_character_id || derivation.name || derivation.images.length || derivation.references?.length || notes.some(([key]) => derivation[key]))
     : borrow ? !!((borrow.choice && !editingPurpose) || borrow.purpose.trim() !== (borrow.replacing?.purpose ?? '')) : preparation ? !!preparation.name.trim() : upload ? uploadDirty : Object.keys(requestBody).length > 0
@@ -256,7 +256,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       return false
     } finally { setSaving(false) }
   }
-  const saveDerivation = async (reviewed = false) => {
+  const saveDerivation = async (reviewed = false, generate = false) => {
     if (conflict && !reviewed) return false
     if (!selected || !derivation || saving || !canDerive) return false
     setSaving(true)
@@ -273,6 +273,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       }
       setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
       leave(data.id)
+      if (generate) { onClose(); onGenerate(data, undefined, undefined, selected) }
       return true
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
@@ -417,7 +418,9 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       }}
       footer={derivation ? <Space wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t('取消衍生')}</Button>
-        <Button type="primary" loading={saving} disabled={!canDerive} onClick={() => void saveDerivation(true)}>{t(conflict ? '核对后保存' : '保存新套')}</Button>
+        {derivation.remake_actor_id && <Button disabled={!canDerive || generationDisabled || !!conflict} loading={saving}
+          onClick={() => void saveDerivation(true, true)}>{t('保存并配置生成')}</Button>}
+        <Button type="primary" loading={saving} disabled={!canDerive} onClick={() => void saveDerivation(true)}>{t(conflict ? '核对后保存' : derivation.remake_actor_id ? '保存待制作套' : '保存新套')}</Button>
       </Space> : borrow ? <Space wrap>
         <Button autoInsertSpace={false} disabled={saving} onClick={() => requestLeave()}>{t('取消')}</Button>
         <Button type="primary" loading={saving} disabled={selectionDisabled || !dirty || !borrow.choice || !borrow.purpose.trim()}
@@ -449,7 +452,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
         {selected && <Button disabled={saving || generationDisabled ||
           selected.tasks?.some(task => ['queued', 'running'].includes(task.status))} onClick={() => {
           onClose()
-          onGenerate(selected)
+          onGenerate(selected, undefined, undefined, looks?.find(row => row.id === selected.derived_from?.look_id))
         }}>{t('生成定妆照')}</Button>}
         {selected && <Button disabled={saving} onClick={() => setUpload({ id: crypto.randomUUID(), target: selected })}>{t(selected.images.length ? '追加图片' : '上传首图')}</Button>}
         <Button disabled={saving || !looks} onClick={() => setPreparation({
@@ -627,10 +630,13 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
                           <Button disabled={saving || selectionDisabled} onClick={() => retain(difference)}>
                             {t('保留此图用于当前选角')}
                           </Button>
-                          <Button disabled={saving || selectionDisabled || generationDisabled} onClick={() => setPreparation({
-                            name: Array.from(`${selected.name} · ${difference.actor_name}`).slice(0, 255).join(''),
-                            request_id: crypto.randomUUID(),
-                          })}>{t('按新人重制')}</Button>
+                          <Button disabled={saving || selectionDisabled || generationDisabled} onClick={() => {
+                            const { tasks: _tasks, derived_from: _origin, ...expected_source } = selected
+                            setDerivation({
+                              name: Array.from(`${selected.name} · ${difference.actor_name}`).slice(0, 255).join(''),
+                              request_id: crypto.randomUUID(), images: [], expected_source, remake_actor_id: difference.actor_id,
+                            })
+                          }}>{t('按新人重制')}</Button>
                         </Space> }} />}
                 </div>}
               </div>
