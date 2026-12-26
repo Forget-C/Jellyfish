@@ -2521,7 +2521,6 @@ async def test_division_retry_requires_original_charge_confirmation(chapter_task
 @pytest.mark.asyncio
 async def test_analysis_timeout_cannot_restart_without_approval(chapter_task_client, monkeypatch):
     """未启用增强 Agent 的普通分析也必须核实先前的请求。"""
-    monkeypatch.delenv('JELLYFISH_SOURCE_AGENT', raising=False)
     client, sessions = chapter_task_client
     path = client.chapter_path
     await save_chapter(client, path, json={'raw_text': '雨停。'})

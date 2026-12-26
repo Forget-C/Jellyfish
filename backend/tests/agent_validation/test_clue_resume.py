@@ -37,7 +37,7 @@ def resume_clues(*, withdrawn):
     answer = json.dumps(dict(identities=[dict(name=q['name'], unit=1, excerpt=q['name'], reason='直接出现',
                                               attributes=dict(kind='person')) for q in queries]))
     replies = [lookup(*queries), (expand, 'tool_calls'), (answer, 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, mysql=bool(os.getenv(TARGET_ENV)),
+    with workload(iter(replies), mysql=bool(os.getenv(TARGET_ENV)),
                   provider_handler=measured) as (client, _, receipts, launch):
         people = [client.post(PEOPLE, json=dict(request_id=str(uuid4()), expected_revision=0, attributes=dict(
             display_name=q['name'], kind='person', identification='白队成员'))).raise_for_status().json()['data']
@@ -96,7 +96,7 @@ def test_limited_paths_and_scoped_pages():
     answer = json.dumps(dict(identities=[dict(name='林渡', unit=1, excerpt='林渡', reason='直接出现',
                                               attributes=dict(kind='person'))]))
     replies = [lookup(left, right, group), (expand, 'tool_calls'), (answer, 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, mysql=bool(os.getenv(TARGET_ENV)),
+    with workload(iter(replies), mysql=bool(os.getenv(TARGET_ENV)),
                   provider_handler=measured) as (client, _, receipts, launch):
         worker = launch()
 
@@ -133,7 +133,7 @@ def test_resend_after_context_reduction():
     question = dict(name='黑衣人', project=True)
     replies[1] = lookup(question)
     replies.insert(0, lookup(question))
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, mysql=bool(os.getenv(TARGET_ENV)),
+    with workload(iter(replies), mysql=bool(os.getenv(TARGET_ENV)),
                   provider_handler=measured) as (client, _, receipts, launch):
         client.post(PEOPLE, json=dict(request_id=str(uuid4()), expected_revision=0, attributes=dict(
             display_name='匿名访客', aliases=['黑衣人'], kind='person'))).raise_for_status()

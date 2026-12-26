@@ -9,7 +9,7 @@ const events = [{ start: 0, excerpt: '林渡进门', action: '进门', nature: '
 const waits = [{ start: 5, excerpt: '有人走过', need: '行动', anchor: { start: 5, excerpt: '有人' } }]
 const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-fact-draft-', port: 15350, apiPort: 18350,
-  env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_FACTS: JSON.stringify({ events, waits }),
+  env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_FACTS: JSON.stringify({ events, waits }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [
       { unit: 1, name: '林渡', excerpt: '林渡', attributes: { kind: 'person' }, reason: '明示姓名' },

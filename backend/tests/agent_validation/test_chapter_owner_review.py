@@ -33,7 +33,7 @@ def check_ownership(historic, interrupt, *, mysql_delivery=None):
                               aliases=[dict(unit=1, excerpt=name, occurrence=occurrences[name])] if occurrences else [],
                               attributes=dict(kind='object' if name == '眼镜' else 'person'))
                          for name in ('林渡', '工程师', '眼镜', '阿旧')]))]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider, mysql=mysql_delivery is not None) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']

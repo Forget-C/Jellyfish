@@ -24,7 +24,6 @@ from app.services.directing.errors import DirectingOutputError
 active_budget = ContextVar('chapter_budget', default=None)
 
 
-SOURCE_VARIANT = ''  # 仅隔离验证进程选择增强策略。
 FACT_REQUEST_LIMIT = 8
 TOOL_LIMIT = 16
 CORRECTION_LIMIT = 2
@@ -45,7 +44,7 @@ LIMITS = {
 }
 
 
-def source_limits(raw, *, facts_only=False):
+def source_limits(raw='{}', *, facts_only=False):
     """只受理能收紧现行硬上限的服务端约束，固定在任务快照中。"""
     requests = FACT_REQUEST_LIMIT if facts_only else LIMITS['chapter_analysis'][0]
     defaults = dict(requests=requests, seconds=LIMITS['chapter_analysis'][1],
@@ -143,11 +142,11 @@ def account_operation(root, row, budget, pending):
         budget.options[budget.output_key] = min(remaining, budget.options[budget.output_key])
         reserved = budget.options[budget.output_key]
         used['output'] += reserved
-        if budget.source_agent:
+        if budget.source_basis:
             budget.usage['pending_output'] = previous.get('pending_output', 0) + reserved
     elif pending is False:
         reserved = budget.options[budget.output_key]
-        if budget.source_agent:
+        if budget.source_basis:
             # 仅结算本次请求，先前仍未核实的预留随累计用量继续保留。
             if (row.execution_state or {}).get('request_state') != 'pending':
                 raise BudgetExceeded('原请求已结算')
@@ -158,7 +157,7 @@ def account_operation(root, row, budget, pending):
         change = 1 if pending else -1
         budget.usage['pending_requests'] = previous.get('pending_requests', 0) + change
         used['pending_requests'] = used.get('pending_requests', 0) + change
-    if budget.source_agent and pending is not None:
+    if budget.source_basis and pending is not None:
         # 账面 used 沿用含占用的口径。另存两层占用，重试只结算本次增量。
         for side in ('input', 'output'):
             key = 'pending_' + side
@@ -195,7 +194,6 @@ class ChapterBudget(ExecutionBudget):
             budget.division_input = task.input_snapshot.get("agent_input")
         budget.project_id = task.project_id
         snapshot = task.input_snapshot
-        budget.source_agent = snapshot.get('source_agent', False)
         budget.source_basis = (task.execution_progress or {}).get('source_basis')
         # 草稿首次分析可带入同文上游，需要按短编号核对已有提及与反证。
         budget.first_reading = bool(
@@ -203,9 +201,7 @@ class ChapterBudget(ExecutionBudget):
             or (budget.source_basis and task.target_type == 'chapter_draft_analysis'
                 and snapshot.get('agent_request', {}).get('scope', 'first') == 'first')
         )
-        if not budget.source_agent and kind == 'chapter_analysis' and 'source_limits' in snapshot:
-            budget.requests = snapshot['source_limits']['task']['requests']
-        if budget.source_agent:
+        if budget.source_basis:
             budget.interactive = (task.target_type == 'chapter_analysis'
                                   and snapshot.get('agent_request', {}).get('interactive', False))
             budget.decisions = [*snapshot.get('prior_decisions', []),
@@ -222,9 +218,6 @@ class ChapterBudget(ExecutionBudget):
                 parameters={key: params[key] for key in ('temperature', 'top_p', 'seed') if key in params})
             if snapshot.get('source_plan'):
                 budget.accepted['source_plan'] = snapshot['source_plan']
-            budget.variant = snapshot.get('source_variant', '')
-            if budget.variant:
-                budget.accepted['variant'] = budget.variant
             policy = deepcopy(snapshot['source_limits'])
             for decision in budget.decisions:
                 if decision['action'] == 'extend':
@@ -269,7 +262,6 @@ class ChapterBudget(ExecutionBudget):
         self.decisions = []
         self.interactive = self.is_draft = False
         self.accepted = None
-        self.source_agent = False
         self.source_spans = ()
         self.verified_batch = None
         self.task_limits = dict(tools=TOOL_LIMIT, corrections=CORRECTION_LIMIT, input=INPUT_LIMIT, output=OUTPUT_LIMIT)
@@ -300,8 +292,6 @@ class ChapterBudget(ExecutionBudget):
         self.estimate = 0
         self.options = {}
         self.output_key = 'max_tokens'
-        self.variant = ''
-        self.review_plan = {}
         self.review_message = None
         self.output_cap = OUTPUT_LIMIT
         self.input_cap = INPUT_LIMIT
@@ -375,7 +365,7 @@ class ChapterBudget(ExecutionBudget):
         def view(limits, usage, seconds):
             used = {key: usage.get(key, 0) for key in limits}
             used['seconds'] = round(seconds, 3)
-            if self.source_agent:
+            if self.source_basis:
                 reserved = {key: usage.get('pending_' + key, 0) for key in ('input', 'output')}
                 released = {key: usage.get('released_' + key, 0) for key in reserved}
                 settled = {key: amount - reserved.get(key, 0) for key, amount in used.items()}
@@ -396,7 +386,7 @@ class ChapterBudget(ExecutionBudget):
         pending = self.usage.get('pending_output', 0)
         task_usage = dict(self.usage, output=self.usage['output'] + pending)
         progress = {}
-        if self.source_agent:
+        if self.source_basis:
             progress['accepted'] = self.accepted
             if self.pending_searches:
                 progress['pending_searches'] = list(self.pending_searches)
@@ -458,14 +448,12 @@ class ChapterBudget(ExecutionBudget):
                 f"工具 {self.usage['tools']}/{self.task_limits['tools']}。"
                 f"自主修正 {self.usage['corrections']}/{limit}。"
                 f"输入 Token {self.usage['input']}/{self.task_limits['input']}，输出 Token {self.usage['output']}/{self.task_limits['output']}。")
-        if self.source_agent:
+        if self.source_basis:
             view = self.report()
             view.pop('stages')
             view.pop('accepted')
             view.pop('delivery', None)
             view.pop('reading', None)  # 实收回执仅供核验，不重复外发或挤占后续判断额度。
-            if self.review_plan:
-                text += f'计划预留（未扣费，查证后读取并修正）：{self.review_plan}。'
             text += '按待核实工作量为复核和必要修正留出额度。' + json.dumps(view, ensure_ascii=False)
         text += self.progress
         if self.local:
@@ -521,7 +509,7 @@ class ChapterBudget(ExecutionBudget):
             check_reservation(self.usage, 'input', self.usage['input'] + estimate - self.task_limits['input'])
             raise BudgetExceeded('任务输入 Token 额度不足', 'task', 'input')
         remaining = self.task_limits['output'] - self.usage['output'] - self.usage.get('pending_output', 0)
-        if self.source_agent:
+        if self.source_basis:
             if estimate > self.input_cap or self.context_window and estimate >= self.context_window:
                 raise BudgetExceeded('模型上下文容量不足')
             if self.context_window:
@@ -534,7 +522,7 @@ class ChapterBudget(ExecutionBudget):
         stage = self.base_stage
         if self.local:
             stage = 'semantic'
-        elif isinstance(messages[-1], ToolMessage) and not (self.source_agent and stage == 'additional'):
+        elif isinstance(messages[-1], ToolMessage) and not (self.source_basis and stage == 'additional'):
             stage = 'tool'
         self.stage = self.usage.setdefault('stages', {}).setdefault(self.correction or stage, {
             'requests': 0, 'estimated_input': 0, 'estimated_output': 0, 'input_tokens': 0,
@@ -547,10 +535,6 @@ class ChapterBudget(ExecutionBudget):
         self.usage['requests'] += 1
         self.estimate = estimate
         self.usage['input'] += estimate
-        if self.review_plan:
-            view = self.report()
-            available = min(view[k]['remaining']['output'] for k in ('task', 'operation'))
-            remaining = min(remaining, max(1, available - self.review_plan['output']))
         self.options = {self.output_key: min(remaining, self.output_cap)}
         return estimate, self.options
 
@@ -601,7 +585,7 @@ class ChapterBudget(ExecutionBudget):
             if count is None:
                 key = 'estimated_' + side
                 count = estimate if side == 'input' else len(str(response.content).encode()) + len(str(getattr(response, 'tool_calls', '')).encode())
-            elif self.source_agent:
+            elif self.source_basis:
                 self.stage[side + '_reported'] = self.stage.get(side + '_reported', 0) + 1
             self.stage[key] += count
             self.usage[side] += count
@@ -802,7 +786,7 @@ class BudgetedModel:
                 status = error.response.status_code
                 self.budget.provider_unavailable = status in (401, 403, 429) or status >= 500
                 # 明确拒绝未生成输出，只释放输出预留。服务端故障和超时仍按提交未知处理。
-                if self.budget.source_agent and 400 <= status < 500 and status != 408:
+                if self.budget.source_basis and 400 <= status < 500 and status != 408:
                     asyncio.run_coroutine_threadsafe(self.budget.persist(False), self.loop).result()
                 raise
         self.budget.finish_request(response, self.budget.estimate)

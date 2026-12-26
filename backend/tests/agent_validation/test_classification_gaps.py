@@ -14,7 +14,7 @@ def test_automatic_document_label_keeps_counterevidence_in_identity_input():
     roster = dict(identities=[dict(unit=1, excerpt=word, name=word, attributes=dict(kind='person'),
                                    reason=raw) for word in ('黑衣人', '林渡')])
     replies = [(json.dumps(value, ensure_ascii=False), 'stop') for value in (wrong, roster)]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']

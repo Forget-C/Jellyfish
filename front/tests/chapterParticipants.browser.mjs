@@ -60,7 +60,7 @@ const partial = structuredClone(events)
 partial[0].participants[0].features = partial[0].participants[0].features.filter(f => f.kind !== '称谓')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-participants-', port: 15312, apiPort: 18312,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
     CANVAS_BROWSER_MENTIONS: JSON.stringify(mentions),
     CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events, relations }),

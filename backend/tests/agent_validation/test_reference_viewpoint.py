@@ -19,7 +19,7 @@ def test_outer_speaker_alone_cannot_establish_quoted_viewpoint():
             dict(first, excerpt='你', occurrence=1, role='听者', targets=[], certainty='未知',
                  reason='纸条未署收件人', evidence=['纸条上写着'])]
     replies = [(json.dumps(dict(references=refs)), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']

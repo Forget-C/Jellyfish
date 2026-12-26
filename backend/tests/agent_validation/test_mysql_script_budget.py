@@ -28,9 +28,9 @@ def test_last_script_allowance(resource):
     limits = {'operation': {resource: 3 if resource == 'requests' else 1}}
     if resource == 'task':
         limits = {'task': {'requests': 1}}
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps(limits)}
+    options = {'tighten': json.dumps(limits)}
     with workload(iter(replies), worker_env=options, provider_handler=measured, mysql=True,
-                  candidate_requests=3, variant='C', shared_drafts=True) as (client, _, receipts, launch):
+                  shared_drafts=True) as (client, _, receipts, launch):
         endpoint = '/api/v1/studio/chapters/drafts/analysis/tasks'
 
         def get(path):

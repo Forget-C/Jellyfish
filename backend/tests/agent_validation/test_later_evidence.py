@@ -50,7 +50,7 @@ def test_later_counterevidence_and_replay(interrupted):
         dict(identities=[dict(unit=1, name=name, excerpt=name, reason='直接出现',
                               attributes=dict(kind='object' if name == '铜表' else 'person'))
                          for name in ('林渡', '铜表', '阿旧')]))]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']

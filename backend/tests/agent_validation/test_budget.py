@@ -80,7 +80,7 @@ def test_parallel_tools():
 
 def exercise(limits, expected, reason, *, simulated=None, parallel=False, mysql=False):
     assert not (BACKEND / '.env').exists(), '须在无 backend/.env 的干净工作树运行'
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps(limits)}
+    options = {'tighten': json.dumps(limits)}
     rounds = [([dict(type='function', id=f'call{i}', function=dict(name='load_source_method', arguments='{}'))],
                'tool_calls') for i in range(4)]
 
@@ -132,7 +132,7 @@ def test_accepted_model_and_followup_capability():
         client.patch(MODEL, json=dict(capability_profile=dict(tool_results=False))).raise_for_status()
         return [dict(type='function', id='read', function=dict(name='load_source_method', arguments='{}'))]
 
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': '{"task":{"requests":2}}'}
+    options = {'tighten': '{"task":{"requests":2}}'}
     with workload(iter([(disable_tools, 'tool_calls')]), worker_env=options,
                   provider_handler=provider) as (client, _, receipts, launch):
         version = client.get(CHAPTER).raise_for_status().json()['data']['basis_version']

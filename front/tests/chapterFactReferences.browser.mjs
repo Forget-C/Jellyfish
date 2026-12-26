@@ -54,7 +54,7 @@ corrected[0] = { ...references[0], targets: [0, 1], certainty: '多候选', reas
 corrected[2] = { ...references[2], targets: [1], reason: '松手的是被扶者' }
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-fact-refs-', port: 15308, apiPort: 18308,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events: [...events, { ...watched, participants: watched.participants.slice(0, 1) }], waits, relations }),
     CANVAS_BROWSER_RECHECK_REFERENCES: JSON.stringify(corrected),

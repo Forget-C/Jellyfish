@@ -1,5 +1,4 @@
 """只读核对正式章史实际采用的项目依据。姓名命中和工具查阅不证明采用。"""
-import os
 from collections import defaultdict
 from hashlib import sha256
 
@@ -71,7 +70,7 @@ async def chapter_impacts(db, project_id):
     stmt = select(Chapter, latest).where(
         Chapter.project_id == project_id).options(
             load_only(Chapter.id, Chapter.title, Chapter.index, Chapter.project_id, Chapter.draft_instance_id)).order_by(Chapter.index)
-    limits = source_limits(os.getenv('JELLYFISH_SOURCE_LIMITS', '{}'))
+    limits = source_limits()
     people, changed = {}, defaultdict(dict)
     names = defaultdict(set)
     rows, candidates = [], []

@@ -20,9 +20,9 @@ def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparison
         identities = [dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]
     if identities:
         replies.append((json.dumps(dict(identities=identities, comparisons=comparisons or [])), 'stop'))
-    options = {} if defaults else {'JELLYFISH_SOURCE_AGENT': '1'}
+    options = {} if defaults else {}
     if request_cap is not None:
-        options['JELLYFISH_SOURCE_LIMITS'] = json.dumps({'task': {'requests': request_cap}})
+        options['tighten'] = json.dumps({'task': {'requests': request_cap}})
     with workload(iter(replies), worker_env=options,
                   provider_handler=provider, mysql=mysql) as (client, _, receipts, launch):
         def read():

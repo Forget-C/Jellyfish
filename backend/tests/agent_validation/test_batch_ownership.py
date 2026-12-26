@@ -51,7 +51,7 @@ def test_shared_operation(mode):
 
     replies = iter([(query, 'tool_calls'), (answer, 'stop')] * 2)
     limit = 3 if mode == 'limited' else 4
-    env = dict(JELLYFISH_SOURCE_LIMITS=json.dumps(dict(operation=dict(requests=limit))))
+    env = dict(tighten=json.dumps(dict(operation=dict(requests=limit))))
     with workload(replies, worker_env=env, provider_handler=provider) as (client, database, receipts, launch):
         seed(client, database)
         questions = client.get(BASE + 'project-impacts?project_id=project').raise_for_status().json()['data']

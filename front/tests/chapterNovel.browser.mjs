@@ -42,7 +42,7 @@ plans[mismatch] = { parts: [...plans[rain].parts.slice(0, -1),
 plans[collapse] = { parts: [...plans[rain].parts, { excerpt: '敲门。', kind: 'action', equivalent_to: 5 }] }
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-novel-', port: 16716, apiPort: 17716,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_NOVEL: JSON.stringify(plans),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })

@@ -17,7 +17,7 @@ def test_outline_tool_bytes():
                                              attributes=dict(kind='person'))]))
     questions = [dict(query, summary_index=i) for i in range(2, 5)]
     replies = [lookup(*questions), lookup(questions[2]), (answer, 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, mysql=bool(os.getenv(TARGET_ENV)),
+    with workload(iter(replies), mysql=bool(os.getenv(TARGET_ENV)),
                   provider_handler=measured) as (client, _, receipts, launch):
         base = CHAPTER.rsplit('/', 1)[0]
         notes = ['医生' + '甲' * size + '完整尾句。' for size in (8192, 7900, 4000)]
@@ -41,7 +41,7 @@ def test_outline_tool_bytes():
 def test_neighboring_packet_sizes():
     """Calibrate the variable text against the actual wire envelope, not an estimated token count."""
     replies = []
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, mysql=bool(os.getenv(TARGET_ENV)),
+    with workload(iter(replies), mysql=bool(os.getenv(TARGET_ENV)),
                   provider_handler=measured) as (client, _, receipts, launch):
         base = CHAPTER.rsplit('/', 1)[0]
         worker = launch()
@@ -117,7 +117,7 @@ def test_candidate_condition_pages():
 
     row = dict(name='林先生', unit=1, excerpt='林先生', reason='直接出现', attributes=dict(kind='person'))
     replies = [lookup(query, single), (resume, 'tool_calls'), (json.dumps(dict(identities=[row])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, mysql=bool(os.getenv(TARGET_ENV)),
+    with workload(iter(replies), mysql=bool(os.getenv(TARGET_ENV)),
                   provider_handler=measured) as (client, _, receipts, launch):
         notes = [f'第{i}次' + '甲' * 244 + '完整尾句' for i in range(2)]
         for i, note in enumerate(notes):

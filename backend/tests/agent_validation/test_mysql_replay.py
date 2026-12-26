@@ -44,7 +44,7 @@ def test_replay(mode):
     rounds = [(calls, 'tool_calls'), ('{"done":true}', 'stop')]
     if mode == 'lost':
         rounds.insert(0, (call('submit_events', 'original', request='one', body=candidate()), 'tool_calls'))
-    with workload(iter(rounds), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(rounds), worker_env={},
                   provider_handler=measured, mysql=True) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
@@ -93,11 +93,10 @@ def test_contested_extension(mode):
     from .test_mysql_budget import submit
     from .test_first_read import call as search
 
-    env = {'JELLYFISH_SOURCE_AGENT': '1',
-           'JELLYFISH_SOURCE_LIMITS': '{"task":{"requests":1},"operation":{"requests":1}}'}
+    env = {
+           'tighten': '{"task":{"requests":1},"operation":{"requests":1}}'}
     rounds = [([search('first', query='工程师')], 'tool_calls'), (json.dumps(candidate()), 'stop')]
-    with workload(iter(rounds), worker_env=env, provider_handler=measured, mysql=True,
-                  variant="C", candidate_requests=3) as (client, _, receipts, launch):
+    with workload(iter(rounds), worker_env=env, provider_handler=measured, mysql=True) as (client, _, receipts, launch):
         task, get = submit(client, interactive=True)
         worker = launch()
         wait_for(worker, lambda: get(task + '/status')['stage'] in ('awaiting_source_answer', 'finished'))
@@ -143,7 +142,7 @@ def test_contested_extension(mode):
 def test_cancel_during_invalidation():
     from .test_mysql_budget import submit
 
-    env = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': '{"operation":{"requests":1}}'}
+    env = {'tighten': '{"operation":{"requests":1}}'}
     rounds = [(call('load_source_method', 'first'), 'tool_calls')]
     with workload(iter(rounds), worker_env=env, provider_handler=measured, mysql=True) as (client, _, receipts, launch):
         task, get = submit(client, interactive=True)

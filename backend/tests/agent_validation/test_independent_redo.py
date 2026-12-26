@@ -79,9 +79,8 @@ def test_redo_does_not_inherit_extension():
         return json.dumps(candidate(), ensure_ascii=False)
 
     rounds = [([call('first', query='工程师')], 'tool_calls'), (respond, 'stop'), (respond, 'stop')]
-    limits = dict(JELLYFISH_SOURCE_AGENT='1', JELLYFISH_SOURCE_LIMITS='{"operation":{"requests":1}}')
-    with workload(iter(rounds), worker_env=limits, provider_handler=provider,
-                  variant='C', candidate_requests=3) as (client, _, calls, launch):
+    limits = dict(tighten='{"operation":{"requests":1}}')
+    with workload(iter(rounds), worker_env=limits, provider_handler=provider) as (client, _, calls, launch):
         def read(url):
             return client.get(url).raise_for_status().json()['data']
 

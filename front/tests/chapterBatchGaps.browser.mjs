@@ -23,7 +23,7 @@ const second = { ...event, start: opening.length + 1, excerpt: late, action: '�
   statement: { start: opening.length + 1 + 4, excerpt: '这件东西是赝品', scope: '当日', channel: '对话', stance: '肯定' } }
 const { api, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-batch-gaps-', port: 15369, apiPort: 18369,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [opening, late].map(excerpt => ({ excerpt, category: '剧情正文' })) }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references),
     CANVAS_BROWSER_FACTS: JSON.stringify({ events: [second] }),

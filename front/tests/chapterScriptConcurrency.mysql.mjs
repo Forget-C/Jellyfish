@@ -6,7 +6,7 @@ import { enterUnderstanding } from './chapter-entry.mjs'
 assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+\/jellyfish_check_/)
 const { api, studio, browser, device, origin, output, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-49-', port: 16749, apiPort: 17749,
-  env: { CANVAS_BROWSER_ANALYSIS: '{}', CANVAS_BROWSER_ANALYSIS_GATE: '1', JELLYFISH_SOURCE_AGENT: '1',
+  env: { CANVAS_BROWSER_ANALYSIS: '{}', CANVAS_BROWSER_ANALYSIS_GATE: '1',
     CANVAS_BROWSER_REWRITE: JSON.stringify({ '': { changes: [{ index: 0, text: '林渡转身。' }] } }) },
 })
 try {

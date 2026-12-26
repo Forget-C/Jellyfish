@@ -4,7 +4,6 @@
 终态、取消竞争、输出登记及领域交付在这里统一受 Task 行锁保护。
 """
 
-import os
 from collections.abc import Awaitable, Callable, Sequence
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
@@ -254,25 +253,17 @@ class TaskService:
         if kind in EDITOR_OPERATIONS and "agent_output_version" in snapshot:
             freeze_editor(row, self.db.access.principal)
         prior = previous.input_snapshot if previous else {}
-        # 仅剧情事实专项扩展补查空间。重试继承原快照，旧任务不追增额度。
-        if kind == 'chapter_analysis' and not previous and frozen_snapshot.get('agent_input', {}).get('facts_only'):
-            frozen_snapshot['source_limits'] = task_budget.source_limits(
-                os.getenv('JELLYFISH_SOURCE_LIMITS', '{}'), facts_only=True)
-        # 首次原文分析直接由共享 Agent 推进，其他专项保持各自的迁移边界。
-        if kind == 'chapter_analysis' and (chapter_entry(row) or prior.get('source_agent')
-                                           or os.getenv('JELLYFISH_SOURCE_AGENT') == '1'):
-            limits = (prior.get('source_limits') or frozen_snapshot.get('source_limits')
-                      or task_budget.source_limits(os.getenv('JELLYFISH_SOURCE_LIMITS', '{}')))
-            variant = prior.get('source_variant', '') if previous else task_budget.SOURCE_VARIANT
-            if variant:
-                frozen_snapshot['source_variant'] = variant
+        if kind == 'chapter_analysis':
+            if not chapter_entry(row):
+                raise HTTPException(422, '章节分析目标或范围无效')
+            limits = (prior['source_limits'] if previous else task_budget.source_limits(
+                facts_only=frozen_snapshot['agent_input'].get('facts_only', False)))
             root = prior.get('operation_root', row.id)
             if batch := frozen_snapshot.get('chapter_batch'):
                 root = batch.get('root_id') or root
                 limits = batch['questions'][0]['scope']['limits']
-            frozen_snapshot.update(source_agent=True, source_limits=limits, operation_root=root)
-            if chapter_entry(row):
-                freeze_source(row, self.db.access.principal)
+            frozen_snapshot.update(source_limits=limits, operation_root=root)
+            freeze_source(row, self.db.access.principal)
         # A new task must never inherit the trace of a copied retry snapshot.
         frozen_snapshot.pop("_traceparent", None)
         if trace_receipt:
@@ -295,7 +286,7 @@ class TaskService:
             row.execution_state = dict(organization=saved, budget_usage=usage,
                                                 used_seconds=used, previous_task_seconds=used)
             # 关联重试沿用同依据下的决定，原问题回执仍只属于原任务。
-            if retry_of_task_id and prior.get('source_agent'):
+            if retry_of_task_id and chapter_entry(row):
                 if (previous.project_id, previous.target_type, previous.target_id, prior['agent_input'],
                         prior['model_execution_basis']) != (
                         project_id, target_type, target_id, snapshot['agent_input'], snapshot['model_execution_basis']
@@ -303,7 +294,7 @@ class TaskService:
                     raise HTTPException(409, '原任务授权或分析依据已失效')
                 frozen_snapshot['prior_decisions'] = [
                     *prior.get('prior_decisions', []), *state.get('source_decisions', [])]
-            if retry_of_task_id and prior.get('source_agent') and state.get('event_progress'):
+            if retry_of_task_id and chapter_entry(row) and state.get('event_progress'):
                 from app.services.chapters.event_tools import retry_progress
                 try:
                     progress = retry_progress(state['event_progress'])
@@ -1168,7 +1159,7 @@ class TaskService:
                 result = {**(result or {}), 'unprocessed': analysis['unprocessed'], 'review_pending': True}
             elif status != TaskStatus.failed:
                 row.execution_state = {k: v for k, v in row.execution_state.items() if k != 'analysis'}
-        if budget and budget.task_id == row.id and budget.source_agent:
+        if budget and budget.task_id == row.id and budget.source_basis:
             result = {**(result or {}), 'budget': budget.report(error)}
             if budget.questions:
                 result['questions'] = budget.questions
@@ -1180,7 +1171,7 @@ class TaskService:
         row.next_poll_at = None
         row.error_code = error_code
         row.error_message = error
-        if status == TaskStatus.cancelled and row.input_snapshot.get('source_agent'):
+        if status == TaskStatus.cancelled and chapter_entry(row):
             # 重启后可能直接终结，按已落盘的计量回执报告，取消时不发布候选。
             if not budget or budget.task_id != row.id:
                 budget = ChapterBudget.for_task(row, row.input_snapshot['source_limits']['task']['seconds'])
@@ -1225,7 +1216,7 @@ class TaskService:
         state = root.execution_state or {}
         seconds = self._operation_usage(budget, state)
         available = budget.operation_limits['seconds'] - sum(seconds.values())
-        if budget.source_agent:
+        if budget.source_basis:
             # 等待不占用尚未执行的秒数。接续时从操作余量重新划出执行段。
             limit = min(budget.limit_seconds, budget.operation_limits['seconds']
                         - budget.operation_used['seconds'] + budget.previous_task_seconds)
@@ -1257,7 +1248,7 @@ class TaskService:
         start = state.get('claim_start_used_seconds')
         elapsed = max(0, (boundary - row.started_at).total_seconds()) if row.started_at else 0
         recovered = max(saved, (saved if start is None else start) + elapsed)
-        if row.input_snapshot.get('source_agent') and start is not None:
+        if chapter_entry(row) and start is not None:
             owner = row.input_snapshot['operation_root']
             root = row if row.id == owner else await self._operation_root(owner)
             shared = root.execution_state or {}
@@ -1273,7 +1264,7 @@ class TaskService:
     async def _settle_operation_time(self, row):
         budget = task_budget.active_budget.get()
         if not budget or budget.task_id != row.id or not budget.operation_root:
-            if row.input_snapshot.get('source_agent') and (row.execution_state or {}).get('claim_start_used_seconds') is not None:
+            if chapter_entry(row) and (row.execution_state or {}).get('claim_start_used_seconds') is not None:
                 await self._recover_claim_time(row, row.updated_at)
             return
         root = row if row.id == budget.operation_root else await self._operation_root(budget.operation_root)
@@ -1383,7 +1374,7 @@ class TaskService:
         row.execution_state = {**row.execution_state, 'request_state': 'pending' if pending else 'received',
                                       'used_seconds': budget.used_seconds,
                                       'claim_start_used_seconds': budget.previously_used}
-        if budget.source_agent:
+        if budget.source_basis:
             # 进程被杀时接管者没有原 Worker 的计量上下文，保留发送事务的两层占用。
             if pending:
                 row.execution_state['dispatch_budget'] = budget.report()
@@ -1493,7 +1484,7 @@ class TaskService:
         if row.cancel_requested_at:
             return False
         if request_state == 'pending':
-            if row.input_snapshot.get('source_agent'):
+            if chapter_entry(row):
                 await self._recover_claim_time(row, utcnow() if stopped else row.updated_at)
             reason = '模型请求结果未核实，重试可能重复计费，请确认后再重试'
             reserved = row.execution_state.get('dispatch_budget')

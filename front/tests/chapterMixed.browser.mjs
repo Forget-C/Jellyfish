@@ -21,7 +21,7 @@ const divided = header + join(actions, '\n')
 let expected
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-mixed-', port: 16720, apiPort: 17720,
-  env: { JELLYFISH_SOURCE_AGENT: '1',
+  env: {
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [{ name: '林渡', unit: 3, excerpt: '林渡打开门', attributes: { kind: 'person' }, reason: '开门的人' }] }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify([{ occurrence: 1, excerpt: '林渡', targets: [0], certainty: '已确定', role: '提及', reason: '开门者', evidence: ['林渡打开门'] }]),
     CANVAS_BROWSER_NOVEL: JSON.stringify({ [mixed]: plan(mixed), [broken]: plan(broken),

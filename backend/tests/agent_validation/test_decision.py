@@ -23,9 +23,9 @@ def exercise(action, *, race=None):
     args = dict(excerpt='林渡', question='此处指谁？', dependency='participant')
     call = dict(type='function', id='ask', function=dict(name='ask_creator', arguments=json.dumps(args)))
     if action == 'exhausted':
-        options['JELLYFISH_SOURCE_LIMITS'] = json.dumps({'task': {'requests': 2}})
+        options['tighten'] = json.dumps({'task': {'requests': 2}})
     if action == 'extend':
-        options['JELLYFISH_SOURCE_LIMITS'] = json.dumps({'operation': {'requests': 1}})
+        options['tighten'] = json.dumps({'operation': {'requests': 1}})
         call['function'] = dict(name='load_source_method', arguments='{}')
     if action == 'optional':
         call['function']['arguments'] = json.dumps(dict(args, dependency='optional'))
@@ -196,7 +196,7 @@ def exercise(action, *, race=None):
 @pytest.mark.parametrize('scope', ['task', 'operation'])
 def test_extend_time(scope):
     assert not (BACKEND / '.env').exists()
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps({scope: {'seconds': 0}})}
+    options = {'tighten': json.dumps({scope: {'seconds': 0}})}
     rounds = [(json.dumps(candidate(), ensure_ascii=False), 'stop')]
     with workload(iter(rounds), worker_env=options, provider_handler=provider) as (client, _, receipts, launch):
         def get(path):

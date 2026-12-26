@@ -9,7 +9,7 @@ const extra = restricted ? ['场3 那人的梦', '动作：门又开了。', '�
 const raw = ['场1 黑场。', '镜 01，近景', '  动作：林渡打开门', first, gap, '动作：钟停了', restricted ? '场2 阿旧所在庭院' : '场2 庭院', '动作：铁门合上', ...extra].join('\n')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-boundary-', port: 16721, apiPort: 17721,
-  env: { JELLYFISH_SOURCE_AGENT: '1',
+  env: {
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [{ name: '林渡', unit: 3, excerpt: '林渡打开门', attributes: { kind: 'person' }, reason: '开门的人' },
       ...(restricted ? [{ name: '阿旧', unit: 7, excerpt: '阿旧', attributes: { kind: 'person' }, reason: '庭院中' }] : [])] }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify([{ occurrence: 1, excerpt: '林渡', targets: [0], certainty: '已确定', role: '提及', reason: '开门者', evidence: ['林渡打开门'] },

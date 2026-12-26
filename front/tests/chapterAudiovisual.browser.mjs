@@ -25,7 +25,7 @@ const unmatched = [parts[0], { excerpt: '车响。', kind: 'sound', source: '钟
 const source = rows => rows.map(p => p.excerpt).join('')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-audiovisual-', port: 16719, apiPort: 17719,
-  env: { JELLYFISH_SOURCE_AGENT: '1',
+  env: {
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }),
     CANVAS_BROWSER_NOVEL: JSON.stringify(Object.fromEntries([parts, notes, intro, invalid, wrong, unmatched]
       .map(plan => [source(plan), { parts: plan }]))), },

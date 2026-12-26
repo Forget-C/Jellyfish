@@ -38,9 +38,9 @@ def test_disclosure(case):
             dict(UNKNOWN, candidates=['other'] if case == 'foreign' else ['a', 'b']), BLANK, SECRET]
     reply = json.dumps(dict(references=refs))
     content = {'missing': '{}', 'parse': 'invalid'}.get(case, reply)
-    options = {'JELLYFISH_SOURCE_AGENT': '1'}
+    options = {}
     if case == 'budget':
-        options['JELLYFISH_SOURCE_LIMITS'] = '{"task":{"input":1}}'
+        options['tighten'] = '{"task":{"input":1}}'
     with workload(iter([(content, case if case in ('length', 'error') else 'stop')]),
                   worker_env=options, provider_handler=provider) as (client, _, receipts, launch):
         def read():

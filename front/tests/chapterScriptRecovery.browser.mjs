@@ -10,7 +10,7 @@ const references = [1, 2, 3].map(occurrence => ({
 }))
 const { api, studio, output, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-46-', port: 16746, apiPort: 17746,
-  env: { CANVAS_BROWSER_ANALYSIS_GATE: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS_GATE: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references),
     CANVAS_BROWSER_NOVEL: JSON.stringify({ [raw]: { parts: [
       { excerpt: '林渡追出办公室，穿过走廊。', kind: 'action' },

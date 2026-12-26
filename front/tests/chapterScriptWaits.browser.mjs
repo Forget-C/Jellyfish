@@ -21,7 +21,7 @@ const conflict = process.argv.includes('--conflict')
 if (conflict) references.push({ ...references[4], targets: [0], certainty: '已确定' })
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-waits-', port: 16715, apiPort: 17715,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 async function run(structural) {

@@ -21,7 +21,7 @@ def test_read_references(automatic):
     call = dict(type='function', id='read', function=dict(name='search_source', arguments=json.dumps(dict(query='周宁'))))
     replies = [(json.dumps(dict(identities=roster)), 'stop')] if automatic else []
     replies.append(([call], 'tool_calls'))
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -87,7 +87,7 @@ def test_origin_is_independent_of_certainty_and_manual_decisions_survive():
     refs = [ref, dict(ref, occurrence=2), dict(ref, occurrence=3, origin='模型推断', certainty='有倾向'),
             dict(ref, excerpt='扶住桌子', role='省略主语', evidence=[], origin='模型推断')]
     replies = [(json.dumps(dict(references=refs)), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -118,7 +118,7 @@ def test_scoped_reference_uses_only_authorized_participants():
                                   passage(second, '喝茶'), passage(unrelated, '看书')])
     ref = dict(excerpt='他', targets=['a'], role='主体', reason='承接前句', certainty='已确定', evidence=[first])
     replies = [(json.dumps(prior), 'stop'), (json.dumps(dict(references=[ref])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -149,7 +149,7 @@ def test_group_cannot_target_a_known_person_but_independent_action_survives():
                   evidence=['林渡独自守门'])
     refs = [dict(action, excerpt='那一队', scope='群体本身'), action]
     replies = [(json.dumps(dict(references=refs)), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -185,7 +185,7 @@ def test_counterevidence_does_not_replace_manual_target_or_exclusion():
                certainty='已确定', evidence=['周宁扶住林先生'])
     independent = dict(ref, excerpt='林渡签字', role='主体', targets=['lin'], evidence=['林渡进门'], reason='署名')
     reply = dict(mentions=[mention], references=[ref, independent])
-    with workload(iter([(json.dumps(reply), 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter([(json.dumps(reply), 'stop')]), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -211,7 +211,7 @@ def test_competing_roles_need_disambiguating_evidence():
     people[0].update(excerpt='青年林渡进门', roles=[
         dict(unit=1, name=stage, excerpt=stage+'林渡', reason='同时在场', scope='厅内') for stage in ('青年', '老年')])
     replies = [(json.dumps(dict(identities=people)), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
