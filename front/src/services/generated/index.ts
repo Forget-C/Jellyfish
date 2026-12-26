@@ -616,6 +616,7 @@ export type { JsonValue } from './models/JsonValue';
 export type { LabChatCommand } from './models/LabChatCommand';
 export type { LabChatSnapshot } from './models/LabChatSnapshot';
 export type { LabModels } from './models/LabModels';
+export type { LabOperationLink } from './models/LabOperationLink';
 export type { LabRecordedMessage } from './models/LabRecordedMessage';
 export type { LastFrameCard } from './models/LastFrameCard';
 export type { LegacyCriterion } from './models/LegacyCriterion';
