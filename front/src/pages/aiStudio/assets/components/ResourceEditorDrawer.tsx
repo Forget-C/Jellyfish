@@ -744,7 +744,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         const errors: string[] = []
         // 每个角度独立受理。回执不明时保留原请求编号，避免重复生成。
         for (const view_angle of selected) {
-          const input = { ...config, model_id: selectedModel, view_angle, actual_actor_id: batchActor,
+          const input = { ...config, expected_render_id: previews[view_angle]?.render_id, model_id: selectedModel, view_angle, actual_actor_id: batchActor,
             supplement_sources: supplementSources?.map(image => ({ image_id: image.id, actor_id: image.actual_actor?.id ?? null })),
             look_image_id: editing && typeof editingImage?.id === 'string' ? editingImage.id : undefined }
           const key = JSON.stringify([target.id, generationLook.id, input])
@@ -1244,7 +1244,11 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           }} />}
         <div className="asset-generation-basics">
           {fullDetail && <label>{uiText("图片模型")}<Select className="w-full" aria-label={uiText("图片模型")} value={selectedModel} options={imageModels.map(model => ({ value: model.id, label: model.name }))} onChange={setSelectedModel} />{modelsFailed && <Alert type="error" message={uiText("读取图片模型失败")} action={<Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型列表")}</Button>} />}</label>}
-          {editingGeneration.mode !== 'edit' && <div className="asset-generation-angles" role="group" aria-label={uiText("本次生成角度")}><span>{uiText("本次生成角度")}</span><Checkbox.Group options={angles.map(angle => ({ ...angle, label: uiText(angle.label), disabled: (!!generationLook && acceptedAngles.current.has(angle.value)) || (editingAngles.length === 1 && editingAngles[0] === angle.value) }))} value={editingAngles} onChange={values => { if (values.length) setEditingAngles(values as Angle[]) }} /></div>}
+          {editingGeneration.mode !== 'edit' && <div className="asset-generation-angles" role="group" aria-label={uiText("本次生成角度")}><span>{uiText("本次生成角度")}</span><Checkbox.Group options={angles.map(angle => ({ ...angle, label: uiText(angle.label), disabled: (!!generationLook && acceptedAngles.current.has(angle.value)) || (editingAngles.length === 1 && editingAngles[0] === angle.value) }))} value={editingAngles} onChange={values => {
+            if (!values.length) return
+            if (generationLook && Object.keys(previews).length) setShowPreview(true)
+            setEditingAngles(values as Angle[])
+          }} /></div>}
         </div>
         {editingGeneration.mode === 'edit' && <><p>{uiText("局部修改仅处理当前一张图片，原图保留。")}</p><label>{uiText("修改要求")}<Input.TextArea aria-label={uiText("修改要求")} value={editingGeneration.edit_instruction ?? ''}
           onChange={event => setEditingGeneration(value => ({ ...value, edit_instruction: event.target.value }))} /></label><label>{uiText("保持内容")}<Input.TextArea aria-label={uiText("保持内容")} value={editingGeneration.preserve_instruction ?? ''}
