@@ -390,7 +390,12 @@ class TaskWorker:
                     elif budget := ChapterBudget.for_task(task, self.limits.execution_seconds):
                         async def persist(pending):
                             async with self.sessions.begin() as db:
-                                active = await TaskService(db).record_chapter_request(budget, self.worker_id, pending)
+                                try:
+                                    active = await TaskService(db).record_chapter_request(budget, self.worker_id, pending)
+                                except HTTPException as error:
+                                    if error.status_code == 403 and budget.source_basis and budget.tool_value:
+                                        raise DispatchDenied(message="无权继续本章工具操作") from error
+                                    raise
                             if active is False:
                                 raise ValueError('迟到回执已结算，原执行已停止')
 

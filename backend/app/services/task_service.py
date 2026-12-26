@@ -1225,6 +1225,14 @@ class TaskService:
         if budget.source_basis and budget.tool_value:
             if row.target_removed or (row.deadline_at and row.deadline_at <= utcnow()):
                 raise task_budget.BudgetExceeded("章节执行权已失效")
+            # 工具预检不持有事务。提交时与人工决定、改稿及删除串行核实。
+            from app.services.chapters.analysis import matches_analysis_basis
+            from app.services.directing.errors import AnalysisBasisChanged
+            from app.services.studio.project_access import require_chapter
+
+            chapter = await require_chapter(self.db, row.target_id, "execute", lock=True)
+            if not matches_analysis_basis(chapter, row):
+                raise AnalysisBasisChanged("原文分析依据已变化，请核对后重新提交")
             approval = source_tool_decision(root, row, self.db.access.principal, budget)
             if approval.reason == "exhausted":
                 for scope, message in (("task", "任务工具次数已达上限"), ("operation", "操作总预算：工具次数已达上限")):

@@ -97,6 +97,25 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
         assert choice['message']['content'] == expected, '响应与预期不符'
 
 
+def prepare_chapter(client, get, basis, note, merge_owner):
+    save = dict(raw_text=basis.raw_text, source_identities=[], source_explanations=[note],
+                expected_basis_version=get(CHAPTER)['basis_version'])
+    if basis.identities:
+        client.patch(CHAPTER, json=save).raise_for_status()
+        save['expected_basis_version'] = get(CHAPTER)['basis_version']
+        save['source_identities'] = [dict(i, source='manual', mentioned_only=False) for i in basis.identities]
+    if merge_owner:
+        assert basis.raw_text[11:14] == '工程师'
+        save['source_identities'].append(dict(id='owner', name='工程师', start=11, end=14,
+                                              excerpt='工程师', source='manual', mentioned_only=True))
+        change = dict(source='owner', target='person-0', reason='两处工程师指同一人')
+        draft = dict(source_identities=save['source_identities'], identity_changes=[change])
+        preview = client.post(CHAPTER + '/identity-preview', json=draft).raise_for_status().json()['data']
+        save['identity_changes'] = [dict(change, confirmation=preview['confirmation'])]
+    saved = client.patch(CHAPTER, json=save)
+    assert saved.is_success, saved.text
+
+
 @contextmanager
 def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, paused=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False, extra_tools=(), mysql=False, takeover=None, raw_response=None, usage=None):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
@@ -142,22 +161,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
-        save = dict(raw_text=basis.raw_text, source_identities=[], source_explanations=[note],
-                    expected_basis_version=get(CHAPTER)['basis_version'])
-        if basis.identities:
-            client.patch(CHAPTER, json=save).raise_for_status()
-            save['expected_basis_version'] = get(CHAPTER)['basis_version']
-            save['source_identities'] = [dict(i, source='manual', mentioned_only=False) for i in basis.identities]
-        if merge_owner:
-            assert basis.raw_text[11:14] == '工程师'
-            save['source_identities'].append(dict(id='owner', name='工程师', start=11, end=14,
-                                                  excerpt='工程师', source='manual', mentioned_only=True))
-            change = dict(source='owner', target='person-0', reason='两处工程师指同一人')
-            draft = dict(source_identities=save['source_identities'], identity_changes=[change])
-            preview = client.post(CHAPTER + '/identity-preview', json=draft).raise_for_status().json()['data']
-            save['identity_changes'] = [dict(change, confirmation=preview['confirmation'])]
-        saved = client.patch(CHAPTER, json=save)
-        assert saved.is_success, saved.text
+        prepare_chapter(client, get, basis, note, merge_owner)
         worker = None if delivery == "cancel" else launch(interrupt=('staged' if staged is True else staged) or interrupt)
         if prior_answer is not None:
             setup = client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4())))
