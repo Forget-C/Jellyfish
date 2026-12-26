@@ -1,3 +1,4 @@
+import { LookSource } from './LookSource'
 import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
@@ -523,9 +524,8 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
             okButtonProps={{ danger: true }} overlayStyle={{ maxWidth: 'min(320px, 90vw)' }} onConfirm={removeLook}>
             <Button danger disabled={saving || selectionDisabled}>{t('移除整套')}</Button>
           </Popconfirm>
-          {selected.derived_from && <p className="break-all">
-            {t('衍生自')} · {selected.derived_from.character_name} · {selected.derived_from.look_name} <small>{selected.derived_from.look_id}</small>
-          </p>}
+          {selected.derived_from && <LookSource key={'source-' + selected.id} origin={selected.derived_from}
+            projectId={projectId} images={selected.images} />}
           {selectionDisabled && <p>{t('对象设定尚未保存，请先保存再调整图片选择。')}</p>}
           <p><LookPerformers images={selected.images} /></p>
           {!selected.images.length && <p>{t('尚无可用图片')}</p>}
