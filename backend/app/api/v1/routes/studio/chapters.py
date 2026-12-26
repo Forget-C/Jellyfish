@@ -20,8 +20,8 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
-from app.schemas.studio.shooting_plans import PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead, PlanSync, PlanSyncResult
-from app.services.chapters import shooting_plans, plan_editor, plan_sync
+from app.schemas.studio.shooting_plans import PlanCopy, PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead, PlanSync, PlanSyncResult
+from app.services.chapters import plan_copy, shooting_plans, plan_editor, plan_sync
 from app.services.chapters.plan_direction import DirectionRequest, submit_direction
 from app.schemas.studio.production_objects import ProductionObject
 from app.services.chapters.production_objects import enumerate_objects
@@ -924,6 +924,16 @@ async def save_shooting_plan(
     chapter = await require_chapter(db, chapter_id, "update", lock=True)
     await require_chapter(db, chapter_id, "read")
     return success_response(shooting_plans.detail(await shooting_plans.save(db, chapter, str(plan_id), body)))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/copies", operation_id="copy_shooting_plan")
+async def copy_shooting_plan(
+    chapter_id: str, plan_id: UUID, body: PlanCopy, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[PlanRead]:
+    """按选定类别另建独立方案。"""
+    chapter = await require_chapter(db, chapter_id, "update", lock=True)
+    await require_chapter(db, chapter_id, "read")
+    return success_response(shooting_plans.detail(await plan_copy.create(db, chapter, str(plan_id), body)))
 
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/direction-tasks", operation_id="generate_plan_direction")
