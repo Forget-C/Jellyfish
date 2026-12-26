@@ -11,10 +11,11 @@ if (mysqlEdit) {
   assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
   assert.ok(!db.search && !db.hash)
 }
+const newScript = process.argv.includes('--new-script')
 const sync = mysqlEdit || process.argv.includes('--sync')
 const discard = process.argv.includes('--discard')
 const copy = discard || process.argv.includes('--copy')
-const preview = copy || sync || process.argv.includes('--preview')
+const preview = newScript || copy || sync || process.argv.includes('--preview')
 const reveal = process.argv.includes('--reveal')
 const beats = process.argv.includes('--beats')
 const shared = process.argv.includes('--shared')
@@ -31,7 +32,7 @@ for (const failure of preview || reveal || beats || shared || takeover || direct
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: mysqlEdit ? 16864 : copy ? 16854 : sync ? 16852 : preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: mysqlEdit ? 17864 : copy ? 17854 : sync ? 17852 : preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: newScript ? 16855 : mysqlEdit ? 16864 : copy ? 16854 : sync ? 16852 : preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: newScript ? 17855 : mysqlEdit ? 17864 : copy ? 17854 : sync ? 17852 : preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -181,7 +182,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
         await field(page).fill(name)
         await saved(page)
       }
-      if ((copy || sync) && name === '沿用旧稿') {
+      if ((newScript || copy || sync) && name === '沿用旧稿') {
         const active = plans + '/' + (await send(plans)).find(row => row.name === name).id
         const update = async changes => {
           const { revision, basis_version } = await send(active)
@@ -398,6 +399,58 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     await send(path, { expected_basis_version: adopted.basis_version, raw_text: '黑场。远处传来脚步声。' }, 'PATCH')
     const current = await send(path)
     assert.deepEqual(current.structured_script, adopted.structured_script)
+    if (newScript) {
+      const source = old.find(row => row.name === '沿用旧稿')
+      const dialog = page.getByRole('dialog', { name: '复制拍摄方案' })
+      await page.goto(listUrl)
+      await button(page, '复制方案 沿用旧稿').click()
+      await page.setViewportSize({ width: 375, height: 812 })
+      await dialog.getByLabel('改用当前正式剧本另建').check({ timeout: 4000 })
+      await dialog.locator('summary').click()
+      assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth))
+      assert.match(await dialog.locator('summary').innerText(), new RegExp(current.basis_version.slice(0, 8)))
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+      assert.deepEqual(await snapshots(), old)
+      await page.setViewportSize({ width: 1280, height: 812 })
+      await button(page, '复制方案 沿用旧稿').click()
+      await dialog.getByLabel('改用当前正式剧本另建').check()
+      await dialog.getByLabel('副本名称').fill('亮灯版')
+      for (const name of ['创作要求', '导演阐述', '专业设计', '制作对象及适用形象']) {
+        await dialog.getByLabel(name).check()
+      }
+      const response = page.waitForResponse(r => r.url().endsWith('/copies'))
+      await button(page, '创建副本').click()
+      const copied = await response
+      assert.ok(copied.ok(), await copied.text())
+      await field(page).waitFor()
+      assert.equal(await field(page).inputValue(), '亮灯版')
+      assert.match(await page.getByRole('dialog', { name: '拍摄准备' }).innerText(), /正在编辑拍摄方案，保存不会改动当前画布设计/)
+      const target = (await snapshots()).find(row => row.name === '亮灯版')
+      assert.deepEqual(target.structured_script, current.structured_script)
+      assert.equal(target.basis_version, current.basis_version)
+      assert.deepEqual(target.shooting_order, source.shooting_order.filter(id => current.structured_script.scenes.some(row => row.id === id)))
+      assert.deepEqual(target.requirements, source.requirements)
+      assert.equal(target.direction.statement, '保留夜色')
+      assert.deepEqual(target.direction.art, source.direction.art)
+      assert.deepEqual(target.direction.decisions, {})
+      assert.deepEqual(target.shared_looks ?? [], [])
+      assert.equal(target.production_objects.find(row => row.name === '江涛').uses[0].position, '')
+      assert.deepEqual(target.sync_reviews, [])
+      const copies = plans + '/' + source.id + '/copies'
+      const data = copied.request().postDataJSON()
+      assert.equal((await send(copies, data)).id, target.id)
+      assert.equal((await page.request.post(copies, { data: { ...data, target_id: crypto.randomUUID(), chapter_version: before.basis_version } })).status(), 409)
+      const fresh = await device()
+      await fresh.goto(listUrl)
+      const again = storyboardRequests(fresh, api + '/test/runtime-controls').send
+      for (const prior of [...old, target]) assert.deepEqual(await again(plans + '/' + prior.id), prior)
+      assert.equal((await snapshots()).length, 3)
+      assert.deepEqual(await tasks(), originalTasks)
+      assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
+      console.log('new script', source.id, target.id)
+      return
+    }
     if (sync) {
       await button(page, '确认整套同步').click({ timeout: 3000 })
       await page.getByText(/正式章节已更新/).first().waitFor()

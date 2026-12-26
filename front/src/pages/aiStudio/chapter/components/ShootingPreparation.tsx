@@ -182,6 +182,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       <summary>{t('同步前的决定，仅供核对')}</summary>
       {plan.sync_reviews.map((row, i) => <p key={i}>{row}</p>)}
     </details>}
+    {plan && <p>{t('正在编辑拍摄方案，保存不会改动当前画布设计。试拍和画布修改也不会自动写回方案。')}</p>}
     {ownership.status}
     {ownership.paused && <>
       <Button onClick={showInputs}>{t('核对并复制输入')}</Button>
