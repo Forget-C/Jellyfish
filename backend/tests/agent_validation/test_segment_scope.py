@@ -2,6 +2,8 @@
 from hashlib import sha256
 import json
 
+import pytest
+
 from tests.simplification_baseline import workload
 from .controlled import CHAPTER, provider
 from .handover import passage
@@ -58,7 +60,8 @@ def test_segment_selection():
             (40017, ['auto-40012-40013'], [dict(start=40011, end=40016, excerpt=LINE)])]
 
 
-def test_segment_pending_after_invalid_link():
+@pytest.mark.parametrize('interrupt', [None, 'return-3'])
+def test_segment_pending_after_invalid_link(interrupt):
 
     first = passage(LINE, '离开', participants=[dict(name='林', role='行人')])
     second = passage(LINE, '走了', relations=[dict(subject='林', target='月亮', kind='其他', status='成立')])
@@ -66,7 +69,12 @@ def test_segment_pending_after_invalid_link():
     invalid = json.dumps(dict(links=[dict(source=1, target=2, name='林', quote='不存在')]))
     with workload(iter([(answer, 'stop'), (answer, 'stop'), (invalid, 'stop')]),
                   provider_handler=provider) as (client, _, calls, launch):
-        task = execute(client, launch(), start(client))
+        accepted = start(client)
+        if interrupt:
+            before = client.get(CHAPTER).raise_for_status().json()['data']
+            assert launch(interrupt=interrupt).wait(timeout=45) == 81
+            assert len(calls) == 3 and client.get(CHAPTER).raise_for_status().json()['data'] == before
+        task = execute(client, launch(), accepted)
         print(task['task_id'], len(calls), task['status'], task.get('error'))
         assert len(calls) == 3 and '密' not in str(calls)
         assert 'review' in json.loads(calls[2]['request']['messages'][-1]['content'])
