@@ -157,7 +157,7 @@ try {
       await hit('定妆照')
       const zoom = page.getByRole('button', { name: new RegExp('^' + t('放大')) }).first()
       await zoom.scrollIntoViewIfNeeded()
-      const body = page.locator('.ant-modal-body:visible')
+      const body = page.locator('.ant-modal-body').filter({ has: button('本图生成记录') })
       const layout = await body.evaluate(node => [node.scrollWidth, node.clientWidth, node.scrollHeight, node.clientHeight])
       assert.ok(layout[0] <= layout[1] + 1 && layout[3] > 0)
       if (height < 450) assert.ok(layout[2] > layout[3])
