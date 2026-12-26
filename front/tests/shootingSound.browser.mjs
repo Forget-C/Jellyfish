@@ -2,13 +2,15 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const team = process.argv.includes('--team')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's08-sound-', port: 16839, apiPort: 17839,
+  prefix: 's08-sound-', port: team ? 36839 : 16839, apiPort: team ? 37839 : 17839,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 try {
   const page = await device()
+  page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -33,6 +35,7 @@ try {
         participation: { caller: { modes: ['voice', 'media'], medium_id: 'o2', roles: ['speaker'] },
           listener: { modes: ['present'] } } },
       { id: 'pause', kind: 'action', text: '阿青没有回应。' },
+      ...(team ? [{ id: 'garden', kind: 'action', text: '庭院树梢，鸟群飞过。' }] : []),
     ],
   }, { id: 'later', items: [{ id: 'end', kind: 'action', text: '车门打开。' }] }]
   const chapter = await send(path, { structured_script: { scenes, objects } }, 'PATCH')
@@ -136,4 +139,47 @@ try {
   assert.equal((await send(controls)).direction_calls.length, 2)
   assert.deepEqual((await send(controls)).media_calls, [])
   console.log(id, plan.id, taskId, result.usage.plan, final.revision, final.direction.sound)
+  if (team) {
+    // 仅缺一条声音。新授权直接采用，保留已有手写决定与其他条目。
+    await click('编辑摄影方向')
+    await page.getByLabel('本场摄影方向').fill('固定机位')
+    const saving = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('采用摄影方向')
+    assert.ok((await saving).ok())
+    const original = await send(detail)
+    await click('选择协作范围')
+    await page.getByLabel('协作条目').selectOption('garden')
+    await page.getByText('待补 · 声音', { exact: true }).waitFor()
+    const savedTeam = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT', { timeout: 15000 })
+    const accepted = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
+    await click('授权组合设计')
+    const command = await accepted
+    const job = (await command.json()).data.task_id
+    const saved = await savedTeam
+    assert.ok(saved.ok(), await saved.text())
+    assert.equal(saved.request().postDataJSON().direction_task_id, job)
+    const received = (await send(controls)).direction_calls
+    assert.equal(received.length, 4)
+    const { parts } = JSON.parse(received.at(-1).at(-1))
+    assert.deepEqual(Object.keys(parts), ['sound'])
+    assert.equal(parts.sound.scenes[0].audibility, '隔音门外听不到对白')
+    assert.doesNotMatch(JSON.stringify(received.slice(2)), /窗边堆着行李|车门打开|阿青没有回应|固定机位/)
+    assert.equal((await send(detail + '/direction-tasks', command.request().postDataJSON())).task_id, job)
+    await page.reload()
+    await click(plan.name)
+    await panel.getByText('远处鸟鸣', { exact: true }).first().waitFor({ timeout: 5000 })
+    const reopened = await send(detail)
+    assert.equal(reopened.revision, original.revision + 1)
+    const { garden, ...previous } = reopened.direction.sound
+    assert.equal(garden.layers, '远处鸟鸣')
+    assert.deepEqual({ ...reopened.direction, sound: previous }, original.direction)
+    await click('核对共享空间')
+    await page.getByLabel('邻区可听').fill('门外也能听见')
+    const changed = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('采用共享空间')
+    assert.ok((await changed).ok())
+    assert.deepEqual((await send(detail)).design_reviews.sound, { garden: ['spaces'], line: ['spaces'], pause: ['spaces'] })
+    console.log('team', job, reopened.revision)
+    assert.deepEqual((await send(controls)).media_calls, [])
+  }
 } finally { await cleanup() }

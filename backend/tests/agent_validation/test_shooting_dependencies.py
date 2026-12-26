@@ -240,3 +240,28 @@ async def test_sound_uses_only_adopted_audibility_in_single_and_team():
     assert design_reviews(current) == {}
     space['audibility'] = '门外也可听'
     assert design_reviews(current) == {'sound': {'offer': ['spaces']}}
+
+
+@pytest.mark.asyncio
+async def test_sound_space_needs_current_place_access_even_when_visual_decisions_are_reused():
+    current = sample()
+    current.direction = PlanDirection(
+        art={'room': dict(text='灰墙', place_id='studio')},
+        camera={'room': dict(text='固定', video_ratio='')},
+        spaces=[dict(targets=['room'], layout='灰墙后有门', audibility='门外听不到对白')]).model_dump()
+    db = Mock(spec=TenantAsyncSession)
+    db.access.principal.membership.tenant_id = 'tenant'
+    db.access.policy.allows = AsyncMock(return_value=True)
+    db.get.side_effect = lambda _, key, **kwargs: {
+        'studio': SimpleNamespace(id='studio', name='摄影棚', project_id='project', description='场所内部资料'),
+        'project': SimpleNamespace(id='project'),
+    }[key]
+    scope = await collaboration_scope(db, 'project', current, 'offer', False, None)
+    assert list(scope.parts) == ['sound']
+    assert scope.parts['sound'].scenes[0]['audibility'] == '门外听不到对白'
+    assert '场所内部资料' not in scope.model_dump_json()
+    db.access.policy.allows.return_value = False
+    assert await matching_inputs(db, 'project', current, scope, {}) == []
+    with pytest.raises(HTTPException) as revoked:
+        await requested_scope(db, 'project', current, 'offer', False, None, '', profession='sound')
+    assert revoked.value.status_code == 403
