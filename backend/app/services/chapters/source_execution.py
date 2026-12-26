@@ -5,8 +5,8 @@ import json
 from uuid import uuid4
 
 from app.agent_execution import (
-    BudgetLayer, CallLedger, CallRef, Eligibility, ExecutionBudget, ExecutionContext, ExecutionPolicy,
-    TokenRequest, WorkRequest, admit, reserve_work,
+    BudgetLayer, CallLedger, CallRecord, CallRef, Eligibility, ExecutionBudget, ExecutionContext, ExecutionPolicy,
+    TokenRequest, TokenUsage, WorkRequest, admit, record_call, reserve_work,
 )
 from app.core.integrations.media_provider import ProviderDataError
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
@@ -107,7 +107,9 @@ def reserve_source(root, row, principal, budget, body, output):
     budget.operation_used.update(operation)
     budget.estimate = len(payload)
     budget.current_response = None
+    budget.source_ref = ref
     budget.source_call = ref.call_id
+    budget.source_usage = {}
     root.storyboard_interaction = {**root.storyboard_interaction, "operation_usage": operation}
     row.storyboard_interaction = {**row.storyboard_interaction, "budget_usage": budget.usage,
                                   "dispatch_budget": budget.report()}
@@ -158,3 +160,70 @@ def source_tool_decision(root, row, principal, budget):
         "task": layer(budget.task_limits, row.storyboard_interaction["budget_usage"]),
     }, other_planned={"requests": planned}))
     return reserve_work(admission, ledger, facts, WorkRequest(ref, tool_value=budget.tool_value)).decision
+
+
+def settle_late_source(root, row, budget, worker_id):
+    """仅在持有根和载体锁时按原调用结算。迟到正文和旧执行者的累计快照均不写回。"""
+    state = row.execution_progress or {}
+    calls = state.get("calls", {})
+    key = budget.source_call
+    call = calls.get(key)
+
+    def verify(reason):
+        item = dict(call_id=key, owner=worker_id, reason=reason)
+        reviews = state.get("usage_review", [])
+        if item not in reviews:
+            row.execution_progress = {**state, "usage_review": [*reviews, item]}
+
+    ownership = (worker_id, root.id, budget.source_basis)
+    expected = (budget.worker_id, row.input_snapshot.get("operation_root"), state.get("source_basis"))
+    if not call or ownership != expected or call["operation"] != root.id:
+        return verify("unmatched")
+    ref = CallRef(key, call["owner"], "model", frozenset(call["scope"]))
+    settled = call.get("settled", {})
+    held = dict(requests=1, input=call["input"], output=call["output"])
+    pending = {k: v for k, v in held.items() if k not in settled}
+    previous = TokenUsage(input=settled.get("input"), output=settled.get("output"))
+    record = CallRecord(ref, pending, call["status"], previous, settled)
+    ledger = CallLedger(ExecutionBudget({}), {key: record})
+    try:
+        incoming = TokenUsage(**budget.source_usage)
+    except ValueError:
+        return verify("invalid_usage")
+    result = record_call(ledger, budget.source_ref, "late", usage=incoming)
+    if result.reason in ("conflict", "unmatched"):
+        return verify(result.reason)
+    updated = result.ledger.calls[key]
+    if updated == record:
+        return None
+    operation = dict(root.storyboard_interaction["operation_usage"])
+    task = dict(row.storyboard_interaction["budget_usage"])
+    for resource, amount in updated.settled.items():
+        if resource in settled:
+            continue
+        reserved = pending[resource]
+        for usage in (operation, task):
+            name = "pending_" + resource
+            if usage.get(name, 0) < reserved:
+                return verify("reservation_conflict")
+            usage[name] -= reserved
+            # 任务层输出单列预占，操作层与任务层输入均已含预占。
+            usage[resource] += amount - (0 if resource == "output" and usage is task else reserved)
+            if resource != "requests":
+                released = "released_" + resource
+                usage[released] = usage.get(released, 0) + max(0, reserved - amount)
+    root.storyboard_interaction = {**root.storyboard_interaction, "operation_usage": operation}
+    interaction = {**row.storyboard_interaction, "budget_usage": task}
+    if (row.worker_instance_id == worker_id and interaction.get("request_state") == "pending"
+            and call["status"] == "reserved"):
+        # 请求已送达，后续重试不必再交付原工具消息。只确认发送时记录的摘要。
+        if call.get("delivery"):
+            task["delivery"] = list(task["delivery"])
+            for index, digest in call["delivery"]:
+                task["delivery"][index] = dict(task["delivery"][index], material=digest, received=task["requests"])
+        interaction["request_state"] = "received"
+        interaction.pop("dispatch_budget", None)
+    row.storyboard_interaction = interaction
+    receipt = dict(call, status="late", settled=updated.settled)
+    row.execution_progress = {**state, "calls": {**calls, key: receipt}}
+    return None

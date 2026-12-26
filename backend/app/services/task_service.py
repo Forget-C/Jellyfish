@@ -41,7 +41,9 @@ from app.schemas.storyboard_interaction import StoryboardDialogueMessage
 from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
 from app.services.chapters.simplification import freeze_simplification
 from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
-from app.services.chapters.source_execution import chapter_entry, freeze_source, reserve_source, settle_source, source_tool_decision
+from app.services.chapters.source_execution import (
+    chapter_entry, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
+)
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
 WAITING_EXTRACTIONS = 'waiting_extractions'
@@ -1171,6 +1173,16 @@ class TaskService:
         """先提交调用占用，再允许外部请求。迟到响应不得覆盖接管后的任务。"""
         root = await self._operation_root(budget.operation_root) if budget.operation_root else None
         row = await self._lock(budget.task_id)
+        inactive = not row or row.worker_instance_id != worker_id or row.status != TaskStatus.running or row.cancel_requested_at
+        if inactive and budget.source_basis and pending is False and organization is None:
+            if not budget.current_response:
+                return False
+            # 普通任务锁按当前领取过滤。失权后仅在原租户内锁定调用，禁止走业务保存。
+            root = root or await self.db.get(Task, budget.operation_root, with_for_update=True)
+            row = row or await self.db.get(Task, budget.task_id, with_for_update=True)
+            if root and row:
+                settle_late_source(root, row, budget, worker_id)
+            return False
         # 原 Worker 在接管后返回时只结算匹配的在途请求。终态和业务写入保持冻结。
         if not row or row.worker_instance_id != worker_id:
             raise ValueError('章节任务已停止')

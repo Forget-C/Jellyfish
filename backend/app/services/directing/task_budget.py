@@ -291,7 +291,9 @@ class ChapterBudget(ExecutionBudget):
         self.usage = {'tools': 0, 'scopes': [], 'corrections': 0, 'requests': 0, 'input': 0, 'output': 0, **(state.get('budget_usage') or {})}
         self.tool_value = None
         self.source_basis = None
+        self.source_ref = None
         self.source_call = None
+        self.source_usage = {}
         self.estimate = 0
         self.options = {}
         self.output_key = 'max_tokens'
@@ -567,6 +569,12 @@ class ChapterBudget(ExecutionBudget):
     def finish_request(self, response, estimate):
         """流式接口未返回用量时沿用预留和输出估算。"""
         usage = getattr(response, 'usage_metadata', None) or {}
+        if self.source_call:
+            # LangChain 将缺失的分项填为零，优先保留提供方原始分项。
+            raw = getattr(response, 'response_metadata', {}).get('token_usage')
+            self.source_usage = (dict(input=raw.get('prompt_tokens'), output=raw.get('completion_tokens'))
+                                 if isinstance(raw, dict) else
+                                 dict(input=usage.get('input_tokens'), output=usage.get('output_tokens')))
         self.stage['unavailable'] -= 1
         self.usage['input'] -= estimate
         for side in ('input', 'output'):
