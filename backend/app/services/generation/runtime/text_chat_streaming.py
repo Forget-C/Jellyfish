@@ -28,6 +28,7 @@ from app.core.contracts.streaming import (
 from app.core.contracts.model_provider import TextModelProvider
 from app.core.tenant_access import TenantAccess
 from app.services.chat.lab_access import verify_member
+from app.services.task_text import public_text_batches
 from app.services.chat.text_trial_control import trial_authorization, TrialLimit
 from app.services.studio.experiment_access import require_experiment
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
@@ -215,15 +216,14 @@ async def stream_text_run(run_id: str) -> None:
     """运行同步 SSE 文本调用，完成后将助手回答写入 ExperimentMessage。"""
     try:
         stream_input = await _get_stream_input(run_id)
-        deltas = []
-        async with aclosing(_stream_chat(stream_input.model, stream_input.content)) as chunks:
+        pieces = _stream_chat(stream_input.model, stream_input.content)
+        async with aclosing(public_text_batches(pieces)) as chunks:
             async for text in chunks:
                 if await _runtime.is_cancel_requested(run_id):
                     await _cancel(run_id, "cancel_requested")
                     return
-                if stream_input.request_id:
-                    deltas.append([len(deltas) + 2, text])
-                    await _checkpoint_text(stream_input, deltas)
+                if stream_input.publish_events:
+                    await _checkpoint_text(stream_input, text)
                 await _runtime.emit_delta(run_id, StreamDeltaData(task_id=run_id, text_delta=text))
         if await _runtime.is_cancel_requested(run_id):
             await _cancel(run_id, "cancel_requested")
@@ -272,33 +272,29 @@ async def _complete_stream(run_id: str, stream_input: _TextStreamInput) -> None:
     if not text:
         await _fail_stream(run_id, "empty_response", "Text model returned an empty response")
         return
-    assistant_message = await _persist_stream_message(run_id, stream_input, events, text, 'succeeded')
+    assistant_message = await _persist_stream_message(run_id, stream_input, text, 'succeeded')
     await _runtime.complete(run_id, StreamCompletedData(task_id=run_id, assistant_message=_as_message_data(assistant_message), result=StreamGenerationResult(text=text, model_id=stream_input.model_id)))
     await _discard_stream_input(run_id)
 
 
-async def _checkpoint_text(stream_input, deltas):
-    """Save each indexed prefix before exposing it through SSE."""
+async def _checkpoint_text(stream_input, text):
+    """已提交的会话增量就是恢复依据，无需逐段回写用户消息。"""
     await verify_member(stream_input.access)
     async with stream_input.access.session() as db:
         await require_experiment(db, stream_input.session_id, 'text')
         message = await db.get(ExperimentMessage, stream_input.user_message_id)
         if message is None:
             raise TextStreamRunNotFoundError('The originating message was removed')
-        if stream_input.publish_events:
-            await append_session_event(db, stream_input.session_id, message.payload["interaction_run_id"],
-                                       "message.updated", {"text_delta": deltas[-1][1]})
-        message.payload = {**message.payload, '_stream_partial': deltas}
+        await append_session_event(db, stream_input.session_id, message.payload["interaction_run_id"],
+                                   "message.updated", {"text_delta": text})
         await db.commit()
 
 
-async def _persist_stream_message(run_id, stream_input, events, body, state, details=None):
+async def _persist_stream_message(run_id, stream_input, body, state, details=None):
     payload = {'model_id': stream_input.model_id}
     if stream_input.request_id:
         payload.update(details or {})
-        payload.update(interaction_run_id=run_id, stream_deltas=[
-            [event.sequence, event.data.text_delta] for event in events if isinstance(event.data, StreamDeltaData)
-        ])
+        payload['interaction_run_id'] = run_id
     async with stream_input.access.session() as db:
         if body or state == 'succeeded':
             await verify_member(stream_input.access)
@@ -308,8 +304,6 @@ async def _persist_stream_message(run_id, stream_input, events, body, state, det
             if settled := await text_stream_result(db, stream_input.session_id, run_id):
                 return settled
         origin = await db.get(ExperimentMessage, stream_input.user_message_id) if stream_input.user_message_id else None
-        if stream_input.request_id and origin is not None:
-            origin.payload = {key: value for key, value in origin.payload.items() if key != '_stream_partial'}
         timing = turn_timing(origin)
         payload.update(timing)
         message, = await append_experiment_messages(db, session_id=stream_input.session_id, drafts=[
@@ -333,7 +327,7 @@ async def _save_partial_stream(run_id, state, details):
     if stream_input.request_id:
         events = await _runtime.replay(run_id)
         body = ''.join(event.data.text_delta for event in events if isinstance(event.data, StreamDeltaData))
-        return await _persist_stream_message(run_id, stream_input, events, body, state, details)
+        return await _persist_stream_message(run_id, stream_input, body, state, details)
     return None
 
 
@@ -366,7 +360,7 @@ async def _fail_stream(run_id: str, code: str, message: str) -> None:
         if code == 'lab_access_changed':
             source = await _get_stream_input(run_id)
             if source.request_id:
-                await _persist_stream_message(run_id, source, [], '', 'failed', {'error': detail.model_dump(mode='json')})
+                await _persist_stream_message(run_id, source, '', 'failed', {'error': detail.model_dump(mode='json')})
         await _runtime.fail(run_id, StreamErrorData(task_id=run_id, error=detail))
         await _discard_stream_input(run_id)
     except TextStreamRunNotFoundError:
