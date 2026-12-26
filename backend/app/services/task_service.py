@@ -40,6 +40,7 @@ from app.schemas.storyboard_interaction import StoryboardDialogueMessage
 
 from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
 from app.services.chapters.simplification import freeze_simplification
+from app.services.chapters.source_execution import chapter_entry, freeze_source, reserve_source, settle_source
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
 WAITING_EXTRACTIONS = 'waiting_extractions'
@@ -204,13 +205,17 @@ class TaskService:
         if kind == 'chapter_analysis' and not previous and frozen_snapshot.get('agent_input', {}).get('facts_only'):
             frozen_snapshot['source_limits'] = task_budget.source_limits(
                 os.getenv('JELLYFISH_SOURCE_LIMITS', '{}'), facts_only=True)
-        if kind == 'chapter_analysis' and (prior.get('source_agent') or os.getenv('JELLYFISH_SOURCE_AGENT') == '1'):
+        # 正式章首次原文分析直接由共享 Agent 推进，其他专项保持各自的迁移边界。
+        if kind == 'chapter_analysis' and (chapter_entry(row) or prior.get('source_agent')
+                                           or os.getenv('JELLYFISH_SOURCE_AGENT') == '1'):
             limits = (prior.get('source_limits') or frozen_snapshot.get('source_limits')
                       or task_budget.source_limits(os.getenv('JELLYFISH_SOURCE_LIMITS', '{}')))
             variant = prior.get('source_variant', '') if previous else task_budget.SOURCE_VARIANT
             if variant:
                 frozen_snapshot['source_variant'] = variant
             frozen_snapshot.update(source_agent=True, source_limits=limits, operation_root=prior.get('operation_root', row.id))
+            if chapter_entry(row):
+                freeze_source(row, self.db.access.principal)
         # A new task must never inherit the trace of a copied retry snapshot.
         frozen_snapshot.pop("_traceparent", None)
         if trace_receipt:
@@ -1113,6 +1118,17 @@ class TaskService:
             seconds[row.id] = budget.used_seconds - (row.storyboard_interaction or {}).get('previous_task_seconds', 0)
             root.storyboard_interaction = {**state, 'operation_seconds': seconds}
 
+    async def approve_chapter_dispatch(self, budget, body, output):
+        """与原章节预占相同的锁顺序，在提交后才允许真实外发。"""
+        root = await self._operation_root(budget.operation_root)
+        row = await self._lock(budget.task_id)
+        if not root or not row or row.worker_instance_id != budget.worker_id:
+            raise HTTPException(409, "章节任务领取已失效")
+        if (row.cancel_requested_at or row.status != TaskStatus.running or row.target_removed
+                or row.deadline_at and row.deadline_at <= utcnow()):
+            raise HTTPException(409, "章节执行权已失效")
+        reserve_source(root, row, self.db.access.principal, budget, body, output)
+
     async def record_chapter_request(self, budget, worker_id, pending, *, organization=None):
         """先提交调用占用，再允许外部请求。迟到响应不得覆盖接管后的任务。"""
         root = await self._operation_root(budget.operation_root) if budget.operation_root else None
@@ -1131,6 +1147,8 @@ class TaskService:
                 row.storyboard_interaction.pop('dispatch_budget', None)
                 return False
             raise ValueError('章节任务已停止')
+        if pending is False and budget.source_call:
+            settle_source(row, budget)
         if root and organization is None:
             task_budget.account_operation(root, row, budget, pending)
         save_usage(row, budget)

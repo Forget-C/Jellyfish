@@ -27,6 +27,11 @@ from tests.test_script_processing_agents import _MockChatModel as MockChatModel
 
 
 class _MockChatModel(MockChatModel):
+    def _generate(self, *args, **kwargs):
+        result = super()._generate(*args, **kwargs)
+        result.generations[0].message.response_metadata["finish_reason"] = "stop"
+        return result
+
     def bind_tools(self, tools, **kwargs):
         return self.bind(tools=tools)
 

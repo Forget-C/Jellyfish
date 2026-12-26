@@ -283,6 +283,7 @@ class ChapterBudget(ExecutionBudget):
         self.event_progress = state.get('event_progress')
         self.analysis = deepcopy(state.get('analysis'))
         self.usage = {'tools': 0, 'scopes': [], 'corrections': 0, 'requests': 0, 'input': 0, 'output': 0, **(state.get('budget_usage') or {})}
+        self.source_call = None
         self.estimate = 0
         self.options = {}
         self.output_key = 'max_tokens'
@@ -678,7 +679,7 @@ class BudgetedModel:
             self.budget.correct()
         system = self.budget.model_system_message(messages[0])
         request = [system, *messages[1:]]
-        with self.budget.request(request, tools, previous=previous) as (estimate, options):
+        with self.budget.request(request, tools, previous=previous) as (_, options):
             if self.budget.persist:
                 try:
                     asyncio.run_coroutine_threadsafe(self.budget.persist(True), self.loop).result()
@@ -700,7 +701,7 @@ class BudgetedModel:
                 if self.budget.source_agent and 400 <= status < 500 and status != 408:
                     asyncio.run_coroutine_threadsafe(self.budget.persist(False), self.loop).result()
                 raise
-        self.budget.finish_request(response, estimate)
+        self.budget.finish_request(response, self.budget.estimate)
         self.budget.remember(response)
         if evidence is not None:
             evidence.received(request, self.budget.usage)

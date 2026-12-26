@@ -90,6 +90,7 @@ from app.services.llm.provider_resolver import resolve_provider_config_from_prov
 from app.services.llm.task_dispatch import DispatchDenied, text_dispatch, verify_execution
 from app.services.llm.task_execution import freeze_model_execution, ChapterModelChanged, resolve_chapter_model, frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
 from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
+from app.services.chapters.source_execution import chapter_entry, source_admission
 from app.services.chapters.simplification import (
     deliver_simplification, simplification_admission, simplification_reservation, validate_simplification,
 )
@@ -375,6 +376,9 @@ class TaskWorker:
                 task = await self._load(task_id)
                 if task is None:
                     return
+                if chapter_entry(task) or (task.execution_progress or {}).get("source_basis"):
+                    async with self.sessions() as db:
+                        source_admission(task, db.access.principal)
                 if task.kind not in MEDIA_KINDS:
                     if task.kind == CANVAS_MEDIA_PROCESSING:
                         from app.services.generation_canvas.media_processing import execute_processing

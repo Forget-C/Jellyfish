@@ -13,7 +13,9 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.core.permissions import PermissionUnavailable
 from app.models.llm import ModelCategoryKey
 from app.models.task import Task
+from app.services.chapters.source_execution import chapter_entry
 from app.services.chapters.editor_usage import active_editor_usage
+from app.services.directing.errors import AnalysisBasisChanged
 from app.services.llm.execution_ledger import settle_model
 from app.services.llm.task_execution import resolve_task_model_execution, without_model_credentials
 from app.services.task_service import TaskService, require_task_access, utcnow
@@ -94,7 +96,7 @@ async def _verify_current(worker, task):
                 raise TimeoutError
             if _task_basis(current) != _task_basis(task):
                 raise DispatchDenied("task_basis_changed", "原任务依据已变化，请核实后重新提交")
-            if task.target_type == "script_simplification":
+            if task.target_type == "script_simplification" or chapter_entry(task):
                 from app.services.studio.project_access import require_chapter
                 chapter = await require_chapter(db, task.target_id, "execute")
                 if chapter.project_id != task.project_id:
@@ -147,7 +149,7 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
         async with access.session() as db:
             try:
                 current = await resolve_task_model_execution(
-                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None,
+                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task),
                 )
             except ProviderDataError as error:
                 raise DispatchDenied("task_model_unavailable", "原模型已停用或接入已变化") from error
@@ -186,18 +188,27 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                         validate(response)
 
                 return on_dispatch_loop(receive)
-        if budget:
-            budget.check()
-            limits = [body[key] for key in ("max_tokens", "max_completion_tokens", "max_output_tokens") if key in body]
-            if (len(limits) != 1 or not isinstance(limits[0], int) or isinstance(limits[0], bool)
-                    or not 0 < limits[0] <= budget.options[budget.output_key]):
-                raise DispatchDenied("task_limit_exceeded", "实际请求超出已批准额度")
+            if budget:
+                budget.check()
+                limits = [body[key] for key in ("max_tokens", "max_completion_tokens", "max_output_tokens") if key in body]
+                if (len(limits) != 1 or not isinstance(limits[0], int) or isinstance(limits[0], bool)
+                        or not 0 < limits[0] <= budget.options[budget.output_key]):
+                    raise DispatchDenied("task_limit_exceeded", "实际请求超出已批准额度")
+
+                if chapter_entry(task):
+                    from app.services.chapters.analysis import verify_analysis_basis
+                    try:
+                        await verify_analysis_basis(db, task)
+                        await TaskService(db).approve_chapter_dispatch(budget, body, limits[0])
+                        await db.commit()
+                    except (HTTPException, ProviderDataError, AnalysisBasisChanged) as exc:
+                        raise DispatchDenied("task_input_denied", str(exc)) from exc
 
     async def verify(body):
         try:
             return await check(body)
         except (DispatchDenied, TimeoutError):
-            if budget:
+            if budget and not budget.source_call:
                 await budget.unsent()
             if editor and not reserve:
                 editor.stage.requests -= 1
