@@ -21,7 +21,7 @@ from app.models.llm import ModelCategoryKey, ModelSettings
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
 from app.services.chat.admission import command_digest
-from app.services.chat.lab_access import text_binding, verify_member, reply_decision
+from app.services.chat.lab_access import chat_parameters, text_binding, verify_member, reply_decision
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.chat.analysis_tools import laboratory_analysis_tools
 from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer
@@ -34,7 +34,7 @@ from app.services.chat.media_tools import ChatTurnStopped, LaboratoryMediaTools,
 from app.services.chat.harness import build_chat_agent
 from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR
 from app.services.generation_canvas.assistant_media import resolve_assistant_media, describe_assistant_media
-from app.services.llm.execution_ledger import OUTPUT_KEYS, has_pending_dispatch, reserve_request, settle_request
+from app.services.llm.execution_ledger import has_pending_dispatch, reserve_request, settle_request
 from app.services.llm.task_dispatch import on_dispatch_loop
 from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
@@ -200,17 +200,6 @@ def _compaction_turn(user, assistant, artifacts):
             'file_ids': user.payload.get('file_ids', []), 'tool_results': tool_results, 'artifacts': artifacts}
 
 
-def _chat_parameters(caps, profile, streaming):
-    """普通答复和手动压缩沿用模型声明的输出限制，缺省时补齐外发上限。"""
-    def configure(params):
-        params.update(streaming=streaming, disable_streaming=not streaming)
-        options = {**params, **(params.get('model_kwargs') or {}), **(params.get('extra_body') or {})}
-        if not any(key in options for key in OUTPUT_KEYS):
-            params['max_tokens'] = caps.max_output_tokens or min(65_536, (profile.context_window or 131_072) // 2)
-
-    return configure
-
-
 async def _same_history(db, session, generation, watermark, previous, model_id):
     if not session or session.conversation_generation != generation or (session.compaction or {}) != previous:
         return False
@@ -310,7 +299,7 @@ async def compact(db, session_id, *, conversation_generation=0) -> bool:
     authorize, binding = text_binding(db.access, session_id, model, provider, generation=conversation_generation,
                                 file_ids=references, turn_id=turn_id, reply_caps=profile, compact=reserve)
     client = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
-                                       configure=_chat_parameters(caps, profile, not caps.non_streaming))
+                                       configure=chat_parameters(caps, profile, not caps.non_streaming))
     await db.rollback()
     summary = await summarize_conversation(client, previous.get('summary'), turns, max_input_tokens=caps.max_input_tokens)
     await authorize(None)
@@ -393,7 +382,7 @@ async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids):
                                     turn_id=turn_id, owner=owner, reply_caps=profile)
 
     client = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
-                                       configure=_chat_parameters(caps, profile, streaming))
+                                       configure=chat_parameters(caps, profile, streaming))
     return client, content, streaming, caps.tool_results, shortcut, reference_only, caps.max_input_tokens, authorize, basis
 
 

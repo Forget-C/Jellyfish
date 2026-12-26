@@ -9,7 +9,12 @@ from langchain.tools import ToolRuntime, tool
 from pydantic import ValidationError
 
 from app.models.llm import ModelCategoryKey
-from app.services.chat.lab_access import text_authorization
+from app.core.contracts.model_capabilities import ModelCapabilityProfile
+from app.services.chat.artifact_revisions import user_turn
+from app.services.chat.lab_access import authorize_reply, chat_parameters, text_binding
+from app.services.llm.execution_ledger import execute_inference_tool
+from app.services.llm.model_capabilities import effective_chat_capabilities
+from app.services.studio.experiment_messages import LAB_PROGRESS_KEY
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
 from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import SCRIPT_SIMPLIFICATION, SimplificationInput
@@ -31,12 +36,22 @@ def laboratory_analysis_tools(turn):
         """Condense the supplied text now. Use when the user needs a result in this reply."""
         inputs = _input(script_text)
         async with turn.sessions.begin() as db:
-            await turn.require_active(db)
+            session = await turn.require_active(db)
             model = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=turn.models.text)
             provider = await get_provider_by_model_or_id(db, model)
-            authorize = text_authorization(db.access, turn.session_id, model, provider, turn_id=turn.turn_id,
-                                           owner=turn.owner, file_ids=turn.references)
-            llm = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize)
+            profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
+            caps = effective_chat_capabilities(model, provider, profile)
+            if not (caps.non_streaming and caps.tool_results):
+                raise HTTPException(422, 'ASSISTANT_TEXT_CAPABILITY_REQUIRED')
+            authorize, basis = text_binding(db.access, turn.session_id, model, provider, turn_id=turn.turn_id,
+                                            owner=turn.owner, file_ids=turn.references, reply_caps=profile, nested=True)
+            llm = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
+                                             configure=chat_parameters(caps, profile, False))
+            row = await user_turn(db, turn.session_id, turn.turn_id)
+            state = row.payload[LAB_PROGRESS_KEY]
+            decision = authorize_reply(db.access.principal, state, session, turn.turn_id, turn.owner, basis, profile)
+            progress = execute_inference_tool(state, decision, session.chat_execution['owner'])
+            row.payload = {**row.payload, LAB_PROGRESS_KEY: progress}
         result = await asyncio.to_thread(SCRIPT_SIMPLIFICATION.invoke, llm, inputs.model_dump(mode='json'))
         async with turn.sessions.begin() as db:
             await turn.require_active(db)

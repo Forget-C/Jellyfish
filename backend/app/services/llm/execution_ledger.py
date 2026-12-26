@@ -235,3 +235,17 @@ async def settle_model(access, task_id, ref, response, *, assess=None):
                 state.pop("received")
             task.execution_progress = state
     return reason, validation, failure
+
+
+def execute_inference_tool(state, admission, claim):
+    """已核参工具进入执行时在同一锁内预占并记一次，后续模型独立申请。"""
+    context = admission.context
+    budget = admission.policy.bound(ExecutionBudget(_LAYERS.validate_python(state["layers"])))
+    ledger = CallLedger(budget, _CALLS.validate_python(state["calls"]))
+    ref = CallRef(uuid4().hex, context.claim_id, "tool", scope=context.scope)
+    facts = Eligibility(principal=context.principal, operation_id=context.operation_id, scope=context.scope,
+                        current_claim=claim, access=True, approved=True)
+    reserved = reserve_work(admission, ledger, facts, WorkRequest(ref, tool_value="inference"))
+    if reserved.decision.action != "continue":
+        raise ProviderDataError(reserved.decision.reason)
+    return save_ledger(state, record_call(reserved.ledger, ref, "executed").ledger)

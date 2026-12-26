@@ -9,7 +9,7 @@ from app.models.llm import ModelCategoryKey
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.tool_results import model_input_tokens
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
-from app.services.llm.execution_ledger import reserve_request, settle_request, has_pending_dispatch
+from app.services.llm.execution_ledger import OUTPUT_KEYS, reserve_request, settle_request, has_pending_dispatch
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category, get_provider_by_model_or_id
 from app.services.llm.task_dispatch import on_dispatch_loop
@@ -37,7 +37,7 @@ def text_authorization(access, session_id, model, provider, *, kind='chat', file
 
 
 def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(),
-                 generation=None, turn_id=None, owner=None, reply_caps=None, compact=None):
+                 generation=None, turn_id=None, owner=None, reply_caps=None, compact=None, nested=False):
     """同一次解析提供外发核验和不含凭据的可持久化依据。"""
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     basis = freeze_model_execution(model, provider, config)
@@ -72,18 +72,12 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                 if compact:
                     return await compact(reader, session, row, body, estimate, basis)
                 state = row.payload[LAB_PROGRESS_KEY]
-                principal = access.principal
-                if (state['initiator'] != principal.user.user_id or state['tenant_id'] != principal.membership.tenant_id
-                        or state['model'] != basis.model_dump(mode='json')
-                        or state['scope'] != f'chat:{session_id}:{session.conversation_generation}:{turn_id}'
-                        or has_pending_dispatch(state)):
-                    raise HTTPException(409, 'CHAT_TURN_CHANGED')
-                decision = reply_decision(principal, state, owner, reply_caps.tool_results)
+                decision = authorize_reply(access.principal, state, session, turn_id, owner, basis, reply_caps)
                 state, ref = reserve_request(state, decision, body, reply_caps, owner, session.chat_execution['owner'],
                                              input_estimate=estimate)
                 row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
                 await reader.commit()
-                return reply_receipt(access, session_id, turn_id, ref)
+                return reply_receipt(access, session_id, turn_id, ref, nested=nested)
         return None
 
     return on_dispatch_loop(verify), basis
@@ -107,7 +101,7 @@ def reply_decision(principal, progress, owner, supports_tools):
     return decision
 
 
-def reply_receipt(access, session_id, turn_id, ref):
+def reply_receipt(access, session_id, turn_id, ref, *, nested):
     """外部等待结束后才重取会话锁。迟到用量仅结算原调用。"""
     async def receive(response):
         async with access.session() as db, db.begin():
@@ -118,7 +112,7 @@ def reply_receipt(access, session_id, turn_id, ref):
             active = session.active_turn == turn_id and (session.chat_execution or {}).get('owner') == ref.owner
             state, reason = settle_request(row.payload[LAB_PROGRESS_KEY], ref, response, active)
             row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
-            if active and reason == 'stop':
+            if active and not nested and reason == 'stop':
                 # 与原调用结算同事务保存，最终消息和事件成功写入时一起清除。
                 session.chat_execution = {**session.chat_execution, 'received': {
                     'call_id': ref.call_id, 'text': response.choices[0].text,
@@ -129,3 +123,24 @@ def reply_receipt(access, session_id, turn_id, ref):
             raise HTTPException(409, 'CHAT_TURN_CHANGED' if not active else 'LAB_REPLY_INCOMPLETE')
 
     return on_dispatch_loop(receive)
+
+
+def chat_parameters(caps, profile, streaming):
+    """普通答复和手动压缩沿用模型声明的输出限制，缺省时补齐外发上限。"""
+    def configure(params):
+        params.update(streaming=streaming, disable_streaming=not streaming)
+        options = {**params, **(params.get('model_kwargs') or {}), **(params.get('extra_body') or {})}
+        if not any(key in options for key in OUTPUT_KEYS):
+            params['max_tokens'] = caps.max_output_tokens or min(65_536, (profile.context_window or 131_072) // 2)
+
+    return configure
+
+
+def authorize_reply(principal, state, session, turn_id, owner, basis, profile):
+    """外层、工具及其内部请求均须匹配受理时冻结的身份和能力。"""
+    if (state['initiator'] != principal.user.user_id or state['tenant_id'] != principal.membership.tenant_id
+            or state['model'] != basis.model_dump(mode='json')
+            or state['scope'] != f'chat:{session.id}:{session.conversation_generation}:{turn_id}'
+            or has_pending_dispatch(state)):
+        raise HTTPException(409, 'CHAT_TURN_CHANGED')
+    return reply_decision(principal, state, owner, profile.tool_results)
