@@ -46,7 +46,7 @@ def _application():
 
 
 @contextmanager
-def _windows(root):
+def _windows(root, *, application=__name__, worker_module='app.task_worker'):
     # 第二个 API 进程只替换外部身份目录与对象存储。使用与 S02a 相同的隔离库和回环端。
     env = dict(DATABASE_URL=os.environ[TARGET_ENV], PATH=os.environ['PATH'], HOME=str(root),
                MCP_ENABLED='false', JELLYFISH_DEV_RUNTIME_DIR=str(root / 'runtime'),
@@ -55,7 +55,7 @@ def _windows(root):
     validate_worker_environment(env, sqlite_root=None)
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
-        api = subprocess.Popen([sys.executable, '-m', 'uvicorn', __name__ + ':_application', '--factory',
+        api = subprocess.Popen([sys.executable, '-m', 'uvicorn', application + ':_application', '--factory',
                                 '--fd', str(sock.fileno()), '--log-level', 'warning'], cwd=BACKEND, env=env,
                                pass_fds=(sock.fileno(),))
         try:
@@ -63,7 +63,7 @@ def _windows(root):
                 wait_for(api, lambda: client.get('/health').is_success)
                 worker = subprocess.Popen([sys.executable, '-c',
                     'import asyncio; from tests.generation_canvas_browser_server import configure_media_storage; '
-                    'from app.task_worker import main; configure_media_storage(); asyncio.run(main())'],
+                    f'from {worker_module} import main; configure_media_storage(); asyncio.run(main())'],
                     cwd=BACKEND, env=env)
                 try:
                     yield client
