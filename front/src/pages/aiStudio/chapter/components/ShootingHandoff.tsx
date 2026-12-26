@@ -21,8 +21,8 @@ export function ShootingHandoff({ plan, delivery, positions, waits, children }: 
     const timing = r?.timings?.[id]
     return join(local ? join(common ? t('本场例外') : t('导演决定'), local)
       : common && join(t('共同设计'), common.text),
-    timing?.exact != null ? t('硬性秒数') + ' ' + timing.exact : undefined,
-    timing?.target != null ? t('目标秒数') + ' ' + timing.target : undefined, timing?.pace)
+    typeof timing?.exact === 'number' ? t('硬性秒数') + ' ' + timing.exact : undefined,
+    typeof timing?.target === 'number' ? t('目标秒数') + ' ' + timing.target : undefined, timing?.pace)
   }
   return <section aria-label={t('分镜交接')}>
     <strong>{t('分镜交接')} · {plan.name} · {t('修订')} {plan.revision}</strong>
