@@ -125,8 +125,7 @@ def test_draft_outline():
     replies = [(json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop'),
                (json.dumps(dict(identities=[dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现',
                                                   attributes=dict(kind='person'))])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
-                  provider_handler=provider) as (client, _, _, launch):
+    with workload(iter(replies), provider_handler=provider) as (client, _, _, launch):
         worker = launch()
         body = dict(project_id='project', raw_text=raw, draft_id=str(uuid4()))
 

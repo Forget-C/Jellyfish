@@ -22,8 +22,7 @@ def test_action_requires_current_source_identity_and_exact_mention():
                               dict(excerpt=camera, category='拍摄要求', marker='明示拍法')]),
         dict(identities=[dict(unit=1, name=name, excerpt=name, reason='直接出现', attributes=dict(kind='person'))
                          for name in ('林渡', '周宁')]))]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
-                  provider_handler=provider) as (client, _, receipts, launch):
+    with workload(iter(replies), provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -35,7 +34,8 @@ def test_action_requires_current_source_identity_and_exact_mention():
             return client.post(CHAPTER + '/analysis/tasks', json=dict(
                 request_id=str(uuid4()), scope=scope, basis_version=read()['basis_version'], **followup))
 
-        assert submit('story_facts').status_code == 422
+        rejected = submit('story_facts')
+        assert rejected.status_code == 422 and '内容分类' in rejected.text
         assert not receipts
         worker = launch()
 
@@ -45,9 +45,16 @@ def test_action_requires_current_source_identity_and_exact_mention():
             return task
 
         assert analyze('classification')['status'] == 'succeeded'
-        assert submit('story_facts').status_code == 422
+        rejected = submit('story_facts')
+        assert rejected.status_code == 422 and '故事身份' in rejected.text
         roster = analyze('identity_reading')['result']['identity_reading']['identities']
         first, second = [item['id'] for item in roster]
+        count = len(receipts)
+        followup['fact_target'] = dict(mode='selection', span=dict(start=raw.index(camera), end=len(raw)))
+        rejected = submit('story_facts')
+        assert rejected.status_code == 422 and '选段' in rejected.text and '分类' in rejected.text
+        assert len(receipts) == count
+        followup['fact_target'] = dict(mode='full')
         event = dict(start=0, excerpt=line, action='看向', nature='实际发生', layer='现实',
                      story_time='待定', audience='可见', participants=[
                          dict(start=0, excerpt='林渡', identity_id=first, role='主体'),

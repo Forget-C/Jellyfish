@@ -395,6 +395,9 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
         inputs.prior = script_references(state, inputs.raw_text)
     if inputs.facts_only or inputs.outline_only:
         require_fact_sources(inputs, body.fact_target, chapter.project_id, clue_project)
+        if inputs.facts_only and inputs.prior.get('project_checks'):
+            from app.services.chapters.history import verify_reading
+            await verify_reading(db, chapter.project_id, clue_project, inputs.prior)
     first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')
     retry = body.followup and body.followup.intent == 'retry'
     if first_done or retry:
@@ -437,11 +440,18 @@ def require_fact_sources(inputs, target, project_id, clue_project):
     def valid(row):
         return not row.get('needs_review') and inputs.raw_text[row['start']:row['end']] == row['excerpt']
 
-    if not any(valid(row) and not row.get('question') and row['category'] in ('剧情正文', '背景设定')
-               for row in inputs.classifications):
-        raise HTTPException(422, '请先核对剧情事实所需的内容分类')
+    from app.services.chapters.analysis_scope import gaps
+
+    # 选段外的有效分类仅供阅读。局部排除也优先于整段剧情分类。
+    left, right = (target.span.start, target.span.end) if target and target.span else (0, len(inputs.raw_text))
+    excluded = [row for row in inputs.classifications
+                if not inputs.outline_only and '剧情事实' in row.get('exclude', [])]
+    ranges = [(max(left, row['start']), min(right, row['end'])) for row in inputs.classifications
+              if valid(row) and not row.get('question') and row['category'] in ('剧情正文', '背景设定')]
+    if not any(gaps(inputs.raw_text, excluded, ranges)):
+        scope = '选段' if target and target.span else ''
+        raise HTTPException(422, f'请先核对{scope}剧情事实所需的内容分类')
     if inputs.outline_only:
-        from app.services.chapters.analysis_scope import gaps
         if not any(map(valid, inputs.prior.get('identity_reading', []))):
             raise HTTPException(422, '请先核对本章全文身份')
         if any(gaps(inputs.raw_text, inputs.classifications, inputs.authorized)):
