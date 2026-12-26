@@ -412,6 +412,14 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs, draft=No
             denial = error
         async with access.session() as db, db.begin():
             session = await lock_experiment_session(db, session_id)
+            # 清空后即使新代次复用了轮次号，迟到回包仍只结算原调用。
+            retired = (session.compaction or {}).get('retired', {}) if session else {}
+            for key, old in retired.items():
+                if ref.call_id in old.get('calls', {}):
+                    updated, _ = settle_request(old, ref, response, False)
+                    session.compaction = {**session.compaction, 'retired': {**retired, key: updated}}
+                    await db.commit()
+                    raise HTTPException(409, 'CHAT_TURN_CHANGED')
             row = await user_turn(db, session_id, turn_id)
             if not session or not row:
                 raise HTTPException(409, 'CHAT_TURN_CHANGED')

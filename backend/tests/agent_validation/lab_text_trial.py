@@ -170,6 +170,9 @@ def test_text_trial_resumes_committed_batches():
 
         try:
             first = snapshot_at('阵')
+            target = '/api/v1/studio/experiment-sessions/' + session
+            assert client.delete(target + '/messages').status_code == 409
+            assert client.delete(target).status_code == 409
             second.set()
             middle = snapshot_at('阵转')
         finally:
