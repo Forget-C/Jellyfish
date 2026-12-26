@@ -349,6 +349,8 @@ async def finish(db, session_id, turn_id, status, text='', owner=None, error_cod
         active_turn=None, chat_execution=None, chat_lease_until=None))
     if released.rowcount:
         message_payload = {'turn_id': turn_id}
+        if status == 'stopped':
+            message_payload['reason'] = 'user_requested'
         if error_code:
             message_payload['error_code'] = error_code
         messages = await append_experiment_messages(db, session_id=session_id, drafts=[
@@ -358,6 +360,8 @@ async def finish(db, session_id, turn_id, status, text='', owner=None, error_cod
         messages[0].payload = {**message_payload, **turn_timing(origin)}
         reply, = await read_experiment_messages(db, messages)
         payload = {'text': text, 'assistant_message': reply.model_dump(mode='json')}
+        if status == 'stopped':
+            payload['reason'] = message_payload['reason']
         if error_code:
             payload['error'] = {'code': error_code, 'message': error_code}
         await append_session_event(db, session_id, turn_id, 'turn.' + status, payload)

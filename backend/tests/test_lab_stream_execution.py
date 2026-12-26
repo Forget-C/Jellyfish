@@ -6,6 +6,7 @@ import json
 import sqlite3
 from threading import Event, Thread
 
+import httpx
 import pytest
 
 from sqlalchemy import event
@@ -49,6 +50,11 @@ def segments():
                 chunks = [('阵', None), ('转', None)] + [('小雨', None)] * 512 + [('晴', 'stop')]
             for text, reason in chunks:
                 chunk = {'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': reason}]}
+                if reason == 'tool_calls':
+                    chunk['choices'][0]['delta'] = {'tool_calls': [{
+                        'index': 0, 'id': 'late-image', 'type': 'function',
+                        'function': {'name': 'generate_image', 'arguments': '{"prompt":"rain"}'},
+                    }]}
                 self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
                 self.wfile.flush()
                 if not release.wait(10):
@@ -268,4 +274,80 @@ async def test_expired_partial_reply_preserves_visible_text(lab, segments, monke
     assert end['payload']['text'] == first['payload']['text'] == '阵'
     assert (await client.post(url + '/turns', json=body)).status_code == 202
     assert await read_chat_events(client, url, after=first['cursor']) == [end]
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('reason', ['stop', 'tool_calls'])
+async def test_stop_keeps_visible_reply_and_reason(lab, segments, reason):
+    client, url = lab
+    server, requests, release = segments
+    server.reason = reason
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).base_url = f'http://127.0.0.1:{server.server_port}/v1'
+        (await db.get(Model, 'lab-text')).capability_profile = {'tool_calling': {'declaration': 'supported'}}
+    body = {'request_id': 'halt', 'text': '天气'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    first = await wait_for_chat_event(client, url, 'halt', 'message.updated')
+    stop = url.replace('/sessions/chat/', '/sessions/lab/') + '/turns/halt/stop'
+    for _ in range(2):
+        assert (await client.post(stop)).json()['data']['active_turn'] is None
+    release.set()
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    await asyncio.sleep(.25)
+    end, = await read_chat_events(client, url, after=first['cursor'])
+    assert end['type'] == 'turn.stopped'
+    assert end['payload']['reason'] == 'user_requested'
+    history = (await client.get(url + '/snapshot')).json()['data']['history']
+    assert history['active_turn'] is None
+    reply = history['messages'][-1]
+    assert reply['status'] == 'stopped'
+    assert reply['content'] == end['payload']['text'] == '阵'
+    assert reply['payload']['reason'] == 'user_requested'
+    assert len(requests) == 1
+    if reason == 'tool_calls':
+        assert any(t['function']['name'] == 'generate_image' for t in requests[0]['tools'])
+        assert not history['tool_calls'].get('halt')
+
+
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('leave', ['close', 'unsubscribe'])
+async def test_leaving_page_does_not_stop_reply(lab, segments, leave):
+    from app.main import app
+
+    client, url = lab
+    server, requests, release = segments
+    server.reason = 'stop'
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).base_url = f'http://127.0.0.1:{server.server_port}/v1'
+        (await db.get(Model, 'lab-text')).capability_profile = {}
+    body = {'request_id': 'away', 'text': '天气'}
+    subscribed = asyncio.Event()
+
+    async def observe(scope, receive, send):
+        async def forward(message):
+            await send(message)
+            if b'event: message.updated' in message.get('body', b''):
+                subscribed.set()
+        await app(scope, receive, forward)
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=observe), base_url=client.base_url) as page:
+        assert (await page.post(url + '/turns', json=body)).status_code == 202
+        first = await wait_for_chat_event(page, url, 'away', 'message.updated')
+        if leave == 'unsubscribe':
+            subscription = asyncio.create_task(page.get(url + '/events', params={'follow': True}))
+            await asyncio.wait_for(subscribed.wait(), 5)
+            subscription.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await subscription
+            assert subscription.cancelled()
+            assert (await page.get(url + '/snapshot')).json()['data']['history']['active_turn'] == 'away'
+    saved = (await client.get(url + '/snapshot')).json()['data']
+    assert saved['cursor'] == first['cursor']
+    assert saved['history']['active_turn'] == 'away'
+    assert saved['history']['partial_reply'] == '阵'
+    release.set()
+    end = await wait_for_chat_event(client, url, 'away', 'turn.completed', after=first['cursor'])
+    history = (await client.get(url + '/snapshot')).json()['data']['history']
+    assert history['messages'][-1]['content'] == end['payload']['text'] == '阵' + '雨' * 256
     assert len(requests) == 1
