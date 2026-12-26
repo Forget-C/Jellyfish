@@ -187,18 +187,6 @@ def _ask(llm, scope, subjects, candidate=None):
 
 def direct(llm, scope: DirectionScope) -> DirectionResult:
     """组合工作共享一次查阅，各职责仍分别校验原位置和依据。"""
-    if scope.camera and 'reveal' in scope.camera:
-        try:
-            check = RevealProposal.model_validate_json(_ask(llm, scope, ['camera']))
-        except ValidationError as exc:
-            raise DirectingOutputError('请分别提交揭示核对与本场摄影处理') from exc
-        result = _validate(scope, 'camera', json.dumps(check.camera))
-        # 即使同时提供了摄影候选，依赖剧情或人工取舍时也不能采用。
-        if check.reveal.requires:
-            result.status = 'blocked'
-            result.text = '请先核对剧情、揭示或人工决定'
-        result.reveal = check.reveal
-        return result
     if scope.problem:
         content = _ask(llm, scope, ['blocking', 'direction', 'camera'])
         if content is None:
@@ -259,7 +247,22 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
         return DirectionResult(target=scope.target, status=status, text='分项核对',
                                excerpt=scope.scenes[0]['items'][0]['text'], parts=parts)
     key = 'blocking' if scope.blocking else 'editing' if scope.editing else 'performance' if scope.performance else 'sound' if scope.sound else 'camera' if scope.camera else 'art' if scope.art else 'direction'
-    return _validate(scope, key, _ask(llm, scope, [key]))
+    content = _ask(llm, scope, [key])
+    check = None
+    if scope.camera and 'reveal' in scope.camera:
+        try:
+            check = RevealProposal.model_validate_json(content)
+        except ValidationError as exc:
+            raise DirectingOutputError('请分别提交揭示核对与本场摄影处理') from exc
+        content = json.dumps(check.camera)
+    result = _validate(scope, key, content)
+    if check:
+        # 即使同时提供了摄影候选，依赖剧情或人工取舍时也不能采用。
+        if check.reveal.requires:
+            result.status = 'blocked'
+            result.text = '请先核对剧情、揭示或人工决定'
+        result.reveal = check.reveal
+    return result
 
 
 def _validate(scope, key, content):
