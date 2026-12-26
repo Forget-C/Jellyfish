@@ -1,9 +1,10 @@
+import { planDraftKey, usePlanDraft } from './planDraft'
 import { ShootingTiming } from './ShootingTiming'
 import { prefill, textFields } from './planRequirements'
 import { RequirementsComparison } from './RequirementsComparison'
 import { Alert, Button, Input, Space } from 'antd'
-import { useEffect, useState } from 'react'
-import { ApiError, StudioChaptersService, type ProjectRead, type PlanRequirements, type ManualObject, type ParticipantArrangement, type PlanDirection, type PlanRead, type PlanSummary } from '../../../../services/generated'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { ApiError, StudioChaptersService, type ChapterRead, type ProjectRead, type PlanRequirements, type ManualObject, type ParticipantArrangement, type PlanDirection, type PlanRead, type PlanSummary } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
@@ -32,21 +33,35 @@ export function ShootingPlanList({ chapterId, refresh, open }: {
 }
 
 /** 新建时分配一次编号。未知回执先查同一目标，避免在断网后另建。 */
-export function usePlanName(chapterId: string, projectId: string, version: string, initial?: PlanRead, scenes: PlanRead['structured_script']['scenes'] = [], project?: ProjectRead) {
+export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: PlanRead['structured_script']['scenes'] = [], project?: ProjectRead) {
   const t = useUiText()
+  const { id: chapterId, project_id: projectId } = chapter
+  const version = initial?.basis_version ?? chapter.basis_version
   const [planId] = useState(() => initial?.id ?? crypto.randomUUID())
+  const [key] = useState(() => planDraftKey(chapter, planId))
+  const { restored, failed, persist } = usePlanDraft<{
+    revision: number; name: string; order: string[]; requirements: PlanRequirements
+  }>(key && key + 'settings', input =>
+    typeof input?.name === 'string' && Number.isInteger(input.revision) &&
+    Array.isArray(input.order) && input.order.every(id => scenes.some(scene => scene.id === id)) &&
+    !!input.requirements && Object.entries(input.requirements).every(([field, value]) =>
+      field === 'timings' ? !!value && typeof value === 'object' && Object.values(value).every(row =>
+        row && typeof row === 'object' && typeof row.pace === 'string') : value === null || typeof value === 'string'))
+  const [outdated, setOutdated] = useState(restored && restored.revision !== initial?.revision ? restored : undefined)
+  const resume = outdated ? undefined : restored
+  const [reviewing, setReviewing] = useState(!!resume)
   const [plan, setPlan] = useState(initial)
   const [defaultName] = useState(() => t('拍摄方案'))
-  const [name, setName] = useState(initial?.name ?? defaultName)
+  const [name, setName] = useState(resume?.name ?? initial?.name ?? defaultName)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [defaultOrder] = useState(() => scenes.map(scene => scene.id))
-  const [shootingOrder, setOrder] = useState(initial?.shooting_order ?? defaultOrder)
+  const [shootingOrder, setOrder] = useState(resume?.order ?? initial?.shooting_order ?? defaultOrder)
   const setShootingOrder = (order: string[]) => { setOrder(order); setError('') }
   const matchesOrder = (order: string[]) => order.length === shootingOrder.length &&
     order.every((id, index) => shootingOrder[index] === id)
   const [defaults] = useState(() => initial?.requirements ?? prefill(project))
-  const [requirements, setRequirements] = useState(defaults)
+  const [requirements, setRequirements] = useState(resume?.requirements ?? defaults)
   const update = (key: keyof PlanRequirements, value: string | PlanRequirements['timings']) => {
     setRequirements({ ...requirements, [key]: value })
     setError('')
@@ -63,10 +78,16 @@ export function usePlanName(chapterId: string, projectId: string, version: strin
   }
   const changed = !matches(plan?.requirements ?? defaults) ||
     name.trim() !== (plan?.name ?? defaultName) || !matchesOrder(plan?.shooting_order ?? defaultOrder)
+  // 刷新找回的输入先核对，避免打开页面就把本机文字写成正式要求。
+  useLayoutEffect(() => {
+    if (outdated || !plan) return
+    persist(changed ? { revision: plan.revision, name, order: shootingOrder, requirements } : undefined)
+    if (!changed) setReviewing(false)
+  }, [outdated, plan, changed, name, shootingOrder, requirements, persist])
   const save = async ({ addition, direction, arrangement, review }: {
     addition?: ManualObject; direction?: PlanDirection; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
   } = {}) => {
-    if (busy || !name.trim()) return false
+    if (busy || !name.trim() || (reviewing && (addition || direction || arrangement))) return false
     setBusy(true)
     setError('')
     const scope = { chapterId, planId }
@@ -97,7 +118,17 @@ export function usePlanName(chapterId: string, projectId: string, version: strin
           Object.keys(actual).length !== Object.keys(expected).length ||
           Object.entries(expected).some(([key, text]) => actual[key] !== text)) throw new Error(t('保存失败'))
       }
-      if (review) setRequirements(data.requirements)
+      if (review) {
+        const saved = data.requirements
+        setRequirements(current => {
+          const next = { ...saved }
+          for (const field of Object.keys(current) as Array<keyof PlanRequirements>) {
+            if (current[field] !== requirements[field]) Object.assign(next, { [field]: current[field] })
+          }
+          return next
+        })
+      }
+      setReviewing(false)
       setPlan(data)
       return true
     } catch (cause) {
@@ -108,13 +139,13 @@ export function usePlanName(chapterId: string, projectId: string, version: strin
     finally { setBusy(false) }
   }
   useEffect(() => {
-    if (!changed || busy || error || !name.trim()) return
+    if (reviewing || !changed || busy || error || !name.trim()) return
     const timer = window.setTimeout(() => void save(), 350)
     return () => window.clearTimeout(timer)
   })
   return {
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
-    planId, plan, busy, changed, addObject: (addition: ManualObject) => save({ addition }),
+    key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),
     adopt: (direction: PlanDirection) => save({ direction }), shootingOrder, setShootingOrder,
     async startDirection(target: string, requestId: string) {
       if (!plan && !await save()) return
@@ -131,8 +162,28 @@ export function usePlanName(chapterId: string, projectId: string, version: strin
         <Button type="primary" disabled={!name.trim() || (!!plan && !changed)} loading={busy}
           onClick={() => void save()}>{t('保存方案')}</Button>
         <span role="status">{busy ? t('保存中…') : !name.trim() ? t('请输入方案名称')
-          : changed ? t('未保存') : plan ? t('方案已保存') : t('尚未创建拍摄方案。')}</span>
+          : changed && (failed || outdated) ? t('名称、要求或顺序无法暂存，请立即保存')
+          : changed && reviewing ? t('本机暂存，核对后保存')
+          : changed && plan ? t('已暂存到本机，尚未保存') : changed ? t('未保存') : plan ? t('方案已保存') : t('尚未创建拍摄方案。')}</span>
       </Space>
+      {outdated && <details>
+        <summary>{t('方案已在别处更新，展开复制旧输入')}</summary>
+        <p>{outdated.name}</p>
+        {textFields.map(([field, label]) => <p key={field}>{t(label)} · {outdated.requirements[field]}</p>)}
+        <p>{[outdated.requirements.visual_style, outdated.requirements.video_ratio,
+          outdated.requirements.style_reference, outdated.requirements.target_video_model].filter(Boolean).join(' · ')}</p>
+        <p>{t('拍摄顺序')} · {outdated.order.map(id => scenes.findIndex(scene => scene.id === id) + 1).join(' → ')}</p>
+        {Object.entries(outdated.requirements.timings ?? {}).map(([id, timing]) => {
+          const index = scenes.findIndex(scene => scene.id === id || scene.items.some(item => item.id === id))
+          const item = scenes[index]?.items.find(row => row.id === id)
+          return <p key={id}>{[id ? t('第 {{count}} 场', { count: index + 1 }) : t('整个方案'), item?.text,
+            timing.pace, timing.target && t('目标秒数') + ' ' + timing.target,
+            timing.exact && t('硬性秒数') + ' ' + timing.exact].filter(Boolean).join(' · ')}</p>
+        })}
+        <Button onClick={() => {
+          if (window.confirm(t('放弃旧输入？已保存的方案不受影响。'))) setOutdated(undefined)
+        }}>{t('放弃旧输入')}</Button>
+      </details>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 8 }}>
         <label>{t('画幅比例')}<Input maxLength={16} value={requirements.video_ratio}
           onChange={event => update('video_ratio', event.target.value)} /></label>

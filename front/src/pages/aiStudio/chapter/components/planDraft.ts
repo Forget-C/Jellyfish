@@ -22,11 +22,25 @@ export function usePlanDraft<T>(key: string | null, valid: (input: T) => boolean
     } catch { return { failed: true } }
   })
   const token = useRef(loaded.token)
+  const previous = useRef(JSON.stringify(loaded.input))
   const [failed, setFailed] = useState(!!loaded.failed)
+  useLayoutEffect(() => {
+    const check = (event: StorageEvent) => {
+      if (event.key !== key && event.key !== null) return
+      if (token.current) setFailed(true)
+    }
+    window.addEventListener('storage', check)
+    return () => window.removeEventListener('storage', check)
+  }, [key])
   const persist = useCallback((input?: T) => {
     try {
       if (!key || readWorkDraft(key)?.token !== token.current) {
         setFailed(true)
+        return
+      }
+      const serialized = JSON.stringify(input)
+      if (serialized === previous.current) {
+        setFailed(false)
         return
       }
       if (input) {
@@ -37,6 +51,7 @@ export function usePlanDraft<T>(key: string | null, valid: (input: T) => boolean
         removeWorkDraft(key)
         token.current = undefined
       }
+      previous.current = serialized
       setFailed(false)
     } catch { setFailed(true) }
   }, [key])

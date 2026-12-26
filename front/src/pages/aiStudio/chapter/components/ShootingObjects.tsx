@@ -95,9 +95,9 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
             }) }}>{t('安排')}</Button>}
           {edit && edit.participant_id === member?.id && edit.item_id === use.item_id &&
             <Space direction="vertical" style={{ display: 'flex' }}>
-              <label>{t('本次位置')}<Input value={edit.position} disabled={busy} maxLength={128}
+              <label>{t('本次位置')}<Input value={edit.position} maxLength={128}
                 placeholder={member.position} onChange={e => change({ ...edit, position: e.target.value })} /></label>
-              <label>{t('本次状态')}<Input.TextArea value={edit.state} disabled={busy} maxLength={500}
+              <label>{t('本次状态')}<Input.TextArea value={edit.state} maxLength={500}
                 onChange={e => change({ ...edit, state: e.target.value })} /></label>
               <Space wrap role="group" aria-label={t('表现方式')}>
                 {productionModes.map(mode => <Checkbox key={mode} checked={selected.includes(mode)}
@@ -117,7 +117,9 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
                   if (!editing || window.confirm(t('放弃未保存的参与安排？'))) setEdit(undefined)
                 }}>{t('取消')}</Button>
                 <Button disabled={busy} onClick={async () => {
-                  if (await arrange({ ...edit, state: edit.state.trim(), position: edit.position.trim() })) setEdit(undefined)
+                  if (await arrange({ ...edit, state: edit.state.trim(), position: edit.position.trim() })) {
+                    setEdit(current => current === edit ? undefined : current)
+                  }
                 }}>{t('保存参与安排')}</Button>
               </Space>
             </Space>}
