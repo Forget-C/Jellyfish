@@ -166,8 +166,10 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     additional_instruction: [appearance, editingGeneration.additional_instruction].filter(Boolean).join('\n'),
   }, [appearance, editingGeneration])
   const [profileBusy, setProfileBusy] = useState(false)
-  const pendingLookId = newLook ? generationLook?.id : undefined
-  // 只为待制作套推荐一次档案照，手动移除或改图后不随重渲染补回。
+  const [originalActor, setOriginalActor] = useState<string>()
+  const recommendProfile = newLook || !!originalActor
+  const pendingLookId = recommendProfile ? generationLook?.id : undefined
+  // 为首图和明确原演员的补图推荐一次档案照，手动移除或改图后不随重渲染补回。
   useEffect(() => {
     if (!open || !pendingLookId || !batchActor) {
       setProfileBusy(false)
@@ -427,6 +429,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     normalGenerationConfig.current = {}
     setGenerationLook(undefined)
     setNewLook(false)
+    setOriginalActor(undefined)
     setAppearance('')
     setBatchActor(null)
     acceptedAngles.current.clear()
@@ -962,17 +965,20 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     }
     return kind === 'character' ? [] : references
   }
+  const differentCast = originalActor && batchActor === originalActor && originalActor !== resource?.default_actor_id
+    ? resource?.default_actor_id : undefined
   const currentReferences = page === 'generation' ? editingGeneration.references ?? references : references
   useEffect(() => {
     let active = true
-    const sources = new Map(currentReferences.filter(reference => reference.source_kind && reference.source_id).map(reference => [`${reference.source_kind}:${reference.source_id}`, reference]))
+    const sources = new Map<string, Pick<AssetPromptReference, 'source_kind' | 'source_id'>>(currentReferences.filter(reference => reference.source_kind && reference.source_id).map(reference => [`${reference.source_kind}:${reference.source_id}`, reference]))
+    if (differentCast) sources.set('actor:' + differentCast, { source_kind: 'actor', source_id: differentCast })
     for (const [key, reference] of sources) {
       void StudioEntitiesApi.get(reference.source_kind!, reference.source_id!).then(response => {
         if (active && response.data) setReferenceNames(current => ({ ...current, [key]: response.data!.name }))
       }).catch(() => { /* Missing sources retain the unnamed reference label. */ })
     }
     return () => { active = false }
-  }, [currentReferences])
+  }, [currentReferences, differentCast])
   // 保存确切参考时只提交图片，不连带保存角色设定草稿或本次生成参数。
   const saveReferences = async (items: AssetPromptReference[]) => {
     if (!resource || lock.current) return
@@ -1105,12 +1111,15 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         {fullDetail && kind === 'character' && <strong className="break-all">{name} · {generationLook ? uiText("定妆照") + ' · ' + generationLook.name : uiText("档案照")}</strong>}
         {generationLook && editingImage && editingGeneration.mode === 'edit' &&
           <div><Image width={90} src={buildFileDownloadUrl(editingImage.file_id!)} /> {editingImage.view_angle && angleLabel(editingImage.view_angle)}</div>}
+        {differentCast && <div>{uiText('沿用整套演员 · 当前选角为{{name}}', {
+          name: referenceNames['actor:' + differentCast] ?? differentCast,
+        })}</div>}
         {generationLook && resource?.project_id && <DefaultActor projectId={resource.project_id} batch
           actorId={batchActor} disabled={busy || generating}
-          appearance={appearance} onAppearance={newLook ? setAppearance : undefined}
+          appearance={appearance} onAppearance={recommendProfile ? setAppearance : undefined}
           onSaved={next => {
             if (batchActor === next) return
-            if (newLook) {
+            if (recommendProfile) {
               setAppearance('')
               setEditingGeneration(value => ({ ...value, references: value.references?.filter(ref =>
                 !(ref.role === 'identity' && ref.source_kind === 'actor' && ref.source_id === batchActor)) }))
@@ -1148,16 +1157,21 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     const changed = look?.id !== generationLook?.id
     setError('')
     const firstImage = !!look && !look.images.length && !retry && !source
+    // 仅普通补图沿用全套一致的人选。局改、重试和未知成员不参与推断。
+    const actor = !retry && !source ? look?.images[0]?.actual_actor?.id : undefined
+    const original = actor && look?.images.every(image => image.actual_actor?.id === actor) ? actor : undefined
+    const reset = changed || firstImage !== newLook || original !== originalActor
+    setOriginalActor(original)
     setNewLook(firstImage)
-    if (changed || retry || firstImage !== newLook) {
+    if (reset || retry) {
       setAppearance('')
-      setBatchActor(firstImage ? resource?.default_actor_id ?? null : retry?.generation?.actual_actor?.id ?? null)
+      setBatchActor(firstImage ? resource?.default_actor_id ?? null : original ?? retry?.generation?.actual_actor?.id ?? null)
     }
     setGenerationLook(look)
     if (changed) setShowPreview(false)
     setPreviews({})
     setPreviewError('')
-    if (changed || firstImage !== newLook) {
+    if (reset) {
       normalGenerationConfig.current = {}
       setEditingAngles(['FRONT'])
       setSelectedModel(defaultModel.current)
