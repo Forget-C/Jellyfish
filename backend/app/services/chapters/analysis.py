@@ -817,7 +817,14 @@ def merge_classifications(raw_text, existing, result):
 
 def supplement_division(llm, inputs):
     """只补方案缺失的原文范围。补查与划分使用同一模型、计量和恢复记录。"""
-    if completed := (llm.budget.analysis or {}).get('completed'):
+    budget = getattr(llm, "budget", None)
+    if not (budget and budget.task_id and budget.worker_id and budget.verify and budget.persist):
+        raise DirectingOutputError("补分析缺少原任务、执行资格或检查点")
+    if (not inputs.storyboard_division or inputs.understanding is None
+            or budget.division_input != inputs.model_dump(mode="json")):
+        raise DirectingOutputError("补分析未取得原划分任务的冻结输入授权")
+    llm.verify_execution()
+    if completed := (budget.analysis or {}).get('completed'):
         return completed
     reading = inputs.understanding
     text = inputs.script_text

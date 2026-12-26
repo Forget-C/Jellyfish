@@ -189,6 +189,8 @@ class ChapterBudget(ExecutionBudget):
         kind = 'local_repair' if task.input_snapshot.get('chapter_candidate') else task.kind
         budget = cls(kind, worker_seconds, task.execution_state or {})
         budget.task_id = task.id
+        if kind == "directing_divide" and task.target_type == "storyboard_division":
+            budget.division_input = task.input_snapshot.get("agent_input")
         budget.project_id = task.project_id
         snapshot = task.input_snapshot
         budget.source_agent = snapshot.get('source_agent', False)
@@ -256,6 +258,7 @@ class ChapterBudget(ExecutionBudget):
         self.by_issue = kind == 'directing_storyboard'
         self.worker_id = None
         self.task_id = self.provider = self.model = ''
+        self.division_input = None
         self.previous_task_seconds = state.get('previous_task_seconds', 0)
         self.project_id = None
         self.verified_events = []
