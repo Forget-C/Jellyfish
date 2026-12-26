@@ -4,16 +4,18 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const mysqlEdit = process.argv.includes('--mysql-edit')
-if (mysqlEdit) {
+const mysqlReplay = process.argv.includes('--mysql-replay')
+if (mysqlEdit || mysqlReplay) {
   const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
   assert.equal(db.protocol, 'mysql+aiomysql:')
   assert.equal(db.hostname, '127.0.0.1')
   assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
+  if (mysqlReplay) assert.match(db.pathname, /^\/jellyfish_check_directing_s08_\w+$/)
   assert.ok(!db.search && !db.hash)
 }
 const newScript = process.argv.includes('--new-script')
 const sync = mysqlEdit || process.argv.includes('--sync')
-const discard = process.argv.includes('--discard')
+const discard = mysqlReplay || process.argv.includes('--discard')
 const copy = discard || process.argv.includes('--copy')
 const preview = newScript || copy || sync || process.argv.includes('--preview')
 const reveal = process.argv.includes('--reveal')
@@ -32,7 +34,7 @@ for (const failure of preview || reveal || beats || shared || takeover || direct
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: newScript ? 16855 : mysqlEdit ? 16864 : copy ? 16854 : sync ? 16852 : preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: newScript ? 17855 : mysqlEdit ? 17864 : copy ? 17854 : sync ? 17852 : preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: mysqlReplay ? 17866 : newScript ? 16855 : mysqlEdit ? 16864 : copy ? 16854 : sync ? 16852 : preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: mysqlReplay ? 18866 : newScript ? 17855 : mysqlEdit ? 17864 : copy ? 17854 : sync ? 17852 : preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -272,6 +274,10 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
         await send(url + '/editor', { edit_token, action: 'release' })
         return result
       }
+      const checks = mysqlReplay && await import('./shootingReplay.mysql.mjs')
+      if (checks) {
+        await checks.verifyCopy({ page, device, send, plans, copies, data, file, source, target })
+      }
       if (discard) {
         const query = '?project_id=canvas-project'
         const direct = await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
@@ -317,6 +323,8 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
         for (let i = 0; i < 100 && ['running', 'queued'].includes((await send(taskUrl)).status); i++) await delay(100)
         assert.equal((await send(taskUrl)).status, 'succeeded')
         await reject(original.token)
+        if (checks) await checks.rejectDiscard({ page, send, sourceUrl, source, taskUrl })
+        const release = checks && await checks.delayReceipt(device, taskUrl)
         await page.setViewportSize({ width: 375, height: 768 })
         await page.goto(listUrl)
         await startDiscard.click()
@@ -325,6 +333,9 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
         await button(page, '确认放弃方案').click()
         await startDiscard.waitFor({ state: 'hidden', timeout: 4000 })
         assert.equal((await page.request.get(sourceUrl)).status(), 404)
+        if (checks) {
+          await checks.verifyLate({ page, late: await release(), job, source, sourceUrl, first, edit_token, send, controls })
+        }
         assert.deepEqual(await send(targetUrl), target)
         assert.deepEqual((await send(file)).plan_locations.map(row => row.plan_id), [target.id])
         assert.equal((await page.request.delete(file + '?project_id=canvas-project')).status(), 409)
