@@ -103,9 +103,12 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
         const expected = { ...design }
         delete expected.look_id
         delete expected.variation
-        if (saved?.choice || design.look_id || design.variation || design.total || design.members.length || design.purposes.length || design.relations.length
-          ? saved?.look_id !== design.look_id || saved?.variation !== design.variation ||
-            JSON.stringify(saved, (key, value) => ['choice', 'look_id', 'variation'].includes(key) ? undefined : value) !== JSON.stringify(expected) : saved) throw new Error(t('保存失败'))
+        delete expected.reference_note
+        delete expected.reference_file_id
+        if (saved?.choice || design.look_id || design.variation || design.reference_note || design.total || design.members.length || design.purposes.length || design.relations.length
+          ? saved?.look_id !== design.look_id || saved?.variation !== design.variation || (saved?.reference_note ?? '') !== (design.reference_note ?? '') ||
+            (saved?.reference_file_id ?? null) !== (design.reference_file_id ?? null) ||
+            JSON.stringify(saved, (key, value) => ['choice', 'look_id', 'variation', 'reference_note', 'reference_file_id'].includes(key) ? undefined : value) !== JSON.stringify(expected) : saved) throw new Error(t('保存失败'))
       }
       if (direction) {
         const actual = data.direction?.decisions ?? {}

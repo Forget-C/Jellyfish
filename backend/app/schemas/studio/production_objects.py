@@ -84,6 +84,8 @@ class ObjectDesign(BaseModel, extra="forbid"):
     members: list[str]
     relations: list[PropRelation]
     look_id: UUID | None = Field(None, exclude_if=lambda value: value is None)
+    reference_file_id: str | None = Field(None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
+    reference_note: str = Field("", max_length=1000, exclude_if=lambda value: not value)
     variation: str = Field("", max_length=500, exclude_if=lambda value: not value)
 
 

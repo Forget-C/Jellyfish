@@ -580,6 +580,7 @@ export type { FileAssetLocation } from './models/FileAssetLocation';
 export type { FileCanvasLocation } from './models/FileCanvasLocation';
 export type { FileDetailRead } from './models/FileDetailRead';
 export type { FileFixedLocation } from './models/FileFixedLocation';
+export type { FilePlanLocation } from './models/FilePlanLocation';
 export type { FilePosition } from './models/FilePosition';
 export type { FilePositions } from './models/FilePositions';
 export type { FileProjectResult } from './models/FileProjectResult';

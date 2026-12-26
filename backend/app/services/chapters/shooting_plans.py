@@ -151,6 +151,9 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             check_batch(objects, plan.object_designs or [], body.object_decision)
         validate_designs(objects, designs)
         validate_looks(objects, shared, designs)
+        if body.object_design and body.object_design.reference_file_id:
+            from app.services.studio.plan_references import require_plan_image
+            await require_plan_image(db, chapter, body.object_design.reference_file_id)
         if body.shared_look:
             plan.shared_looks = shared
         if body.object_design or body.object_decision:

@@ -18,6 +18,7 @@ from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.studio.file_receipts import known_upload_ids
 from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_USAGE, mcp_upload_origin
 from app.services.studio.file_usages import ordinary_ownership, removable_upload, verified_canvas_usage
+from app.services.studio.plan_references import visible_plan_references
 from app.services.studio.look_file_locations import look_file_locations
 from app.services.task_queries import TaskQueries
 from app.services.studio.entity_specs import ASSET_IMAGE_KINDS, entity_spec
@@ -209,13 +210,15 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
     canvases = locations[view.id]
     assets, blocked = await asset_locations(db, view.id)
     fixed, unverified = await fixed_locations(db, view.id, usages)
-    count = len(assets) + len(fixed) + len(canvases) + sum(task.state != "history" for task in tasks)
+    plans, hidden = await visible_plan_references(db, {view.id}, projects)
+    blocked = blocked or bool(hidden)
+    count = len(plans) + len(assets) + len(fixed) + len(canvases) + sum(task.state != "history" for task in tasks)
     admin = db.access.principal.membership.is_tenant_admin
     measurements = await file_measurements(db, {view.id: generation_task_id})
     detail = FileDetailRead(
         **measurements.get(view.id, {}),
         **asdict(view), usages=_visible_registrations(usages, admin, unverified),
-        fixed_locations=fixed, unverified_directing_usages=unverified, projects=projects,
+        plan_locations=plans, fixed_locations=fixed, unverified_directing_usages=unverified, projects=projects,
         removal_project_ids=[pid for pid in projects if not view.deleted and await allows_project(db, pid, "delete")],
         canvas_locations=canvases if canvases or view.id not in incomplete else None,
         task_locations=tasks, generation_task_id=generation_task_id,

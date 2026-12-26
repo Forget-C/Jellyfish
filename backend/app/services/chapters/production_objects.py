@@ -144,8 +144,15 @@ def update_designs(current: list[dict], design: ObjectDesign | None, decision: O
     rows = {(row["scene_id"], row["object_id"]): row for row in current}
     if design:
         key = (design.scene_id, design.object_id)
-        choice = rows.get(key, {}).get("choice")
-        if any((choice, design.look_id, design.variation, design.total,
+        previous = rows.get(key, {})
+        choice = previous.get("choice")
+        # 旧客户端省略图片字段时保留原选择，只有明确提交 null 才解除。
+        retained = {field: previous[field] for field in ("reference_file_id", "reference_note")
+                    if field not in design.model_fields_set and field in previous}
+        design = design.model_copy(update=retained)
+        if design.reference_file_id and not design.reference_note.strip():
+            raise HTTPException(422, "请写明本场参考图的用途")
+        if any((choice, design.look_id, design.variation, design.reference_note, design.total,
                 design.purposes, design.members, design.relations)):
             rows[key] = design.model_dump(mode="json")
             if choice:

@@ -131,6 +131,19 @@ class FileTaskLocation(BaseModel):
     state: Literal["queued", "running", "pending", "unknown", "history"]
 
 
+class FilePlanLocation(BaseModel):
+    """本场设计参考位置，未交付给模型。"""
+    file_id: str
+    project_id: str
+    chapter_id: str
+    chapter_title: str
+    plan_id: str
+    plan_name: str
+    scene_id: str
+    object_id: str
+    purpose: str
+
+
 class FileDetailRead(FileRead):
     """含 file_usages 列表（详情接口）。"""
 
@@ -146,6 +159,7 @@ class FileDetailRead(FileRead):
     deletion_project_id: str | None = Field(None, description="可直接核对删除的唯一归属项目，申请时重新校验")
     can_request_deletion: bool = Field(False, description="可在全局核对无项目原件，申请时重新校验")
     removal_project_ids: list[str] = Field(default_factory=list, description="可申请移除归属的项目，提交时另核使用与保护")
+    plan_locations: list[FilePlanLocation] = Field(default_factory=list)
     fixed_locations: list[FileFixedLocation] = Field(default_factory=list)
     unverified_directing_usages: list[int] = Field(default_factory=list, description="未核实的制作登记 ID，保留既有保护")
     asset_locations: list[FileAssetLocation] = Field(default_factory=list)

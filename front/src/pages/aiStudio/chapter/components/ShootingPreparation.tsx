@@ -193,7 +193,7 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setArtRisk} />}
     {ready && script && <ShootingArt camera draftKey={key && key + 'camera-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setCameraRisk} />}
-    {ready && script && <ShootingObjects draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
+    {ready && script && <ShootingObjects projectId={chapter.project_id} draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
       chapterId={chapter.id} basisVersion={chapter.basis_version}
       script={script} plan={plan} writable={ownership.writable} busy={busy || reviewing || !ownership.writable} add={addObject} arrange={arrange} decide={decide} saveLook={saveLook} saveDesign={saveDesign} />}
     </fieldset>

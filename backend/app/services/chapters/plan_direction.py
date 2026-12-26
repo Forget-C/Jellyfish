@@ -99,7 +99,10 @@ async def requested_scope(db, project_id, plan, target, redo, art_place, suggest
         uses = [row.model_dump(mode="json", exclude_defaults=True) for row in obj.uses if row.scene_id == target]
         if uses:
             objects.append(dict(id=obj.id, name=obj.name, source=obj.source, uses=uses))
-    designs = [row for row in plan.object_designs or [] if row['scene_id'] == target]
+    # 美术和摄影任务仅收到文字制作安排。方案参考图及其用途没有外发授权。
+    fields = {'scene_id', 'object_id', 'purposes', 'total', 'members', 'relations', 'look_id', 'variation', 'choice'}
+    designs = [{key: value for key, value in row.items() if key in fields}
+               for row in plan.object_designs or [] if row['scene_id'] == target]
     look_ids = {row.get('look_id') for row in designs}
     look_ids.update(use.get('look_id') for obj in objects for use in obj['uses'])
     looks = [row for row in plan.shared_looks or [] if row['id'] in look_ids]

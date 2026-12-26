@@ -162,7 +162,11 @@ class SqlAlchemyFileMetadataRepository:
         self, record: FileRecord, *, project_id: str | None = None, ignored_usage_ids: tuple[int, ...] = (),
     ) -> None:
         """历史任务引用不阻止删除字节，保护活动任务和实际业务引用。"""
+        from app.services.studio.plan_references import plan_references
         from app.services.studio.resource_references import require_no_saved_references
+
+        if await plan_references(self._db, {record.id}, project_id):
+            raise FileConflict("素材仍被业务使用")
 
         try:
             await require_no_saved_references(
