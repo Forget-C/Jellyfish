@@ -1871,9 +1871,15 @@ async def test_reanalysis_preserves_user_correction_and_updates_only_missing_tex
             messages.append(prompts[-1].content)
             return super()._generate(prompts, **kwargs)
 
+    previous = None
+
     async def analyze(text, **options):
+        nonlocal previous
+        if previous:
+            options['followup'] = dict(task_id=previous, intent='revise')
         response = await client.post(path + '/analysis/tasks', json=dict(request_id=str(len(messages)), **options))
         assert response.status_code == 201, response.text
+        previous = response.json()['data']['task_id']
         result = json.dumps(dict(classifications=[dict(excerpt=text, category='剧情正文')]))
         await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(result))
         return (await client.get(path)).json()['data']

@@ -95,7 +95,10 @@ def test_original(wrong, state, mode):
         if mode == 'batch':
             batch(*body['events'][1:])
             body['events'] = body['events'][:1]
-        replies.extend([(json.dumps(body), 'stop'), (json.dumps(review), 'stop')])
+        replies.append((json.dumps(body), 'stop'))
+        if mode == 'direct':
+            replies.append((leave_opening_unresolved, 'stop'))
+        replies.append((json.dumps(review), 'stop'))
         task = analyze('story_facts')
         assert task['status'] == 'succeeded', task.get('error')
         result = task['result']
@@ -113,7 +116,7 @@ def test_original(wrong, state, mode):
             assert not any(not r.get('pending_review') for r in saved.get('relations', []))
             assert not any(p['role'] == '仅关联' for p in delivery['participants'])
             return
-        assert len(receipts) == 3 + (state == 'empty') + (mode != 'direct')
+        assert len(receipts) == 4 + (state == 'empty')
         if mode in ('tool', 'resume'):
             assert feedback(receipts[3]['request'], 'submit_facts')['candidates']['events'] == 3
         blind = json.loads(receipts[-1]['request']['messages'][-1]['content'])
@@ -126,6 +129,13 @@ def test_original(wrong, state, mode):
         assert owner['target'] == ids['眼镜'] and owner['event_links'][0]['source_start'] == 11
         assert result['relations'] == [owner]
         assert owner['source'] == ids['工程师'] and not owner.get('pending_review'), result
+
+
+def leave_opening_unresolved(request):
+    """保留历史未交首句的候选，核实真实缺口已送达。"""
+    gaps = json.loads(request['messages'][-1]['content'])['coverage_gaps']
+    assert gaps[0]['span'] == [0, 8] and gaps[0]['actions']
+    return '{}'
 
 
 def variant(case, raw, event, ids):
@@ -185,13 +195,14 @@ def test_variants(case, expected):
         ids = {p['name']: p['id'] for p in read()['understanding']['identity_reading']['identities']}
         body = variant(case, raw, event, ids)
         replies.append((json.dumps(body), 'stop'))
+        replies.append((leave_opening_unresolved, 'stop'))
         claims = [r for r in body['relations'] if r['code'] == 'owns']
         if claims:
             review = dict(findings=[dict(claim=c, kind='客观归属', reason=c['excerpt'], counter=[]) for c in claims])
             replies.append((json.dumps(review), 'stop'))
         task = analyze('story_facts')
         assert task['status'] == 'succeeded', task.get('error')
-        assert len(receipts) == 3 + bool(claims)
+        assert len(receipts) == 4 + bool(claims)
         saved = read()['understanding']
         assert saved == read()['understanding']
         assert task['result']['events'] == saved['events']
@@ -352,10 +363,13 @@ def test_targeted_repair_and_repeated_error(case):
                 assert receipt['pending_review'] == [0]
             return json.dumps(body)
 
-        replies.extend([(respond, 'stop'), (json.dumps(review), 'stop')])
+        replies.append((respond, 'stop'))
+        if case == 'repair':
+            replies.append((leave_opening_unresolved, 'stop'))
+        replies.append((json.dumps(review), 'stop'))
         task = analyze('story_facts')
         assert task['status'] == 'succeeded', task.get('error')
-        assert len(receipts) == 5
+        assert len(receipts) == 5 + (case == 'repair')
         saved = read()['understanding']
         assert saved == read()['understanding']
         assert task['result']['relations'] == saved['relations']

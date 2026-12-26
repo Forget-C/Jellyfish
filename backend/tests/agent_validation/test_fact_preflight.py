@@ -31,13 +31,15 @@ def test_retained_first_sentence(case):
     assert result['coverage']['scope'] == ([(8, 46)] if case == 'local' else [(0, 46)])
 
 
-def test_preflight_before_delivery():
+@pytest.mark.parametrize('direct', [False, True])
+def test_preflight_before_delivery(direct):
     from .handover import inputs
     from .test_fact_batches import facts_task
     from .test_fact_handover import identities, original
 
     raw = inputs().raw_text
-    with facts_task(raw, identities(raw), defaults=True) as (read, analyze, event, _, replies, receipts):
+    with facts_task(raw, identities(raw), defaults=True, interrupt='return-2' if direct else None) as (
+            read, analyze, event, _, replies, receipts):
         before = read()
         ids = {p['name']: p['id'] for p in before['understanding']['identity_reading']['identities']}
         body, review = original(event, ids, False)
@@ -48,7 +50,8 @@ def test_preflight_before_delivery():
             assert read() == before
             return '{}'
 
-        replies.extend([([call], 'tool_calls'), (finish, 'stop'), (json.dumps(review), 'stop')])
+        first = (json.dumps(body), 'stop') if direct else ([call], 'tool_calls')
+        replies.extend([first, (finish, 'stop'), (json.dumps(review), 'stop')])
         task = analyze('story_facts')
         assert task['status'] == 'succeeded', task.get('error')
         result = task['result']

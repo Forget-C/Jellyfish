@@ -43,7 +43,9 @@ def test_unprompted_relation(tail, name, kind):
 def test_formal_source_endpoint_repair(cap, short):
     """正式剧情事实专项首轮已见全文，第二次查询只能证明重新定位。"""
     raw = inputs().raw_text[:22] if short else inputs().raw_text
-    with facts_task(raw, identities(raw), request_cap=cap, interrupt='return-3' if short and cap is None else None) as (read, analyze, event, _, replies, receipts):
+    with facts_task(raw, identities(raw), defaults=True, request_cap=cap,
+                    interrupt='return-3' if short and cap is None else None) as (
+            read, analyze, event, _, replies, receipts):
         before = read()['understanding']
         ids = {p['name']: p['id'] for p in before['identity_reading']['identities']}
         body, review = original(event, ids, False, transfer_only=short)
@@ -76,22 +78,44 @@ def test_formal_source_endpoint_repair(cap, short):
             assert match['excerpt'] == '工程师'
             return json.dumps(body)
 
+        def supplement(request):
+            assert read()['understanding'] == before
+            payload = json.loads(request['messages'][-1]['content'])
+            opening, = payload['coverage_gaps']
+            owner, = payload['ownership_gaps']
+            assert opening['span'] == [0, 8] and opening['checked'] == [[8, 46]]
+            assert opening['first_request'] == 4 and 'submit_facts' in opening['actions']
+            assert opening['remaining']['task']['requests'] == 4
+            assert owner['span'] == [27, 33] and owner['actions'] == ['ownership_review']
+            assert payload['raw_text'] == raw
+            return json.dumps(dict(events=[dict(event(opening['excerpt']), action='在车间外')]))
+
         def verify(request):
+            assert len(request['messages']) == 2
             blind = json.loads(request['messages'][-1]['content'])
             assert blind['review_objects'] == [ids['眼镜']] and '工程师的眼镜' in blind['raw_text']
+            assert not {'events', 'relations', 'coverage_gaps', 'ownership_gaps'} & blind.keys()
             return json.dumps(review)
 
+        def respond(request):
+            payload = json.loads(request['messages'][-1]['content'])
+            return verify(request) if 'review_objects' in payload else supplement(request)
+
         replies.extend((step, 'tool_calls') for step in (locate, propose, lookup))
-        replies.extend([(repair_endpoint, 'stop'), (verify, 'stop')])
+        replies.extend([(repair_endpoint, 'stop'), (respond, 'stop'), (verify, 'stop')])
         task = analyze('story_facts')
         print(task['task_id'], task['error'], task['result']['budget']['task'])
         result = task['result']
         used = result['budget']['task']['used']
         assert (used['tools'], used['corrections']) == (3, 1)
-        for row, rounds in zip(receipts[2:], [0, 0, 1, 1, 1]):
+        continued = not short and cap is None
+        assert len(receipts) - 2 == used['requests'] == (6 if continued else min(cap or 8, 5))
+        for row, rounds in zip(receipts[2:], [0, 0, 1, 1, 1, 1]):
             assert f'自主修正 {rounds}/' in row['request']['messages'][0]['content']
         assert result['budget']['task']['limits']['requests'] == (cap or 8)
-        assert result['budget']['task']['used']['requests'] == len(receipts) - 2 == min(cap or 8, 5)
+        assert [(r['origin'], r['received']) for r in result['budget']['delivery']] == [
+            ('agent', 2), ('agent', None if cap == 3 else 4)]
+        assert not any(r['new_text'] for r in result['budget']['reading'])
         saved = read()['understanding']
         if cap == 3:
             assert task['status'] == 'failed'
@@ -99,8 +123,10 @@ def test_formal_source_endpoint_repair(cap, short):
             return
         assert task['status'] == 'succeeded', task.get('error')
         assert result['applied'] and result['goal']['complete'] == (short and cap != 4)
-        assert {q['start'] for q in result['stages'][0]['questions']} == (set() if short else {0, 27})
+        assert {q['start'] for q in result['stages'][0]['questions']} == (set() if short else {27} if continued else {0, 27})
         spans = [[0, 8], [8, 22]] if short else [[8, 22], [22, 34], [34, 46]]
+        if continued:
+            spans.insert(0, [0, 8])
         assert result['goal']['adopted_events'] == spans
         assert saved['events'] == result['events'] and saved['relations'] == result['relations']
         assert saved['identity_reading'] == before['identity_reading']
@@ -120,6 +146,7 @@ def test_fact_diagnosis_after_reclaim(second):
             read, analyze, event, _, replies, receipts):
         ids = {p['name']: p['id'] for p in read()['understanding']['identity_reading']['identities']}
         body, review = original(event, ids, False)
+        body['events'].insert(0, dict(event(raw[:8]), action='在车间外'))
         wrong = deepcopy(body)
         wrong['relations'][0]['event_links'][0]['source_start'] = 19
         if second == 'repeat':
