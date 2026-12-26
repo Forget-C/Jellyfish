@@ -5,6 +5,7 @@ from typing import Literal
 
 from app.core.identity import Principal
 
+from .budget import BudgetDecision, ExecutionBudget, NecessaryStep, plan_budget
 from .evidence import ExecutionProgress, Finding
 
 
@@ -67,9 +68,13 @@ class ExecutionDecision:
     scope: frozenset[str]
     outcome: ExecutionOutcome | None = None
     progress: ExecutionProgress = ExecutionProgress()
+    capacity: BudgetDecision | None = None
 
 
-def admit(context: ExecutionContext, policy: ExecutionPolicy | None) -> ExecutionDecision:
+def admit(
+    context: ExecutionContext, policy: ExecutionPolicy | None, *,
+    budget: ExecutionBudget | None = None, plan: dict[str, NecessaryStep] | None = None,
+) -> ExecutionDecision:
     """核对受理条件并给出首个允许的动作。"""
     refs = (context.carrier_id, context.operation_id, context.goal, context.basis)
     if (
@@ -94,7 +99,21 @@ def admit(context: ExecutionContext, policy: ExecutionPolicy | None) -> Executio
         return ExecutionDecision(context, policy, "reject", "invalid_policy", context.scope)
     if policy.requires_tools and context.supports_tools is not True:
         return ExecutionDecision(context, policy, "reject", "tools_unsupported", context.scope)
-    return ExecutionDecision(context, policy, "request", "admitted", context.scope)
+    capacity = None
+    action, reason = "request", "admitted"
+    if budget is not None:
+        task = budget.layers.get("task")
+        if task is None:
+            raise ValueError("缺少任务预算")
+        caps = dict(zip(("requests", "tools", "corrections"), limits))
+        bounded = {key: min(value, caps.get(key, value)) for key, value in task.limits.items()}
+        layers = budget.layers | {"task": replace(task, limits=bounded)}
+        capacity = plan_budget(replace(budget, layers=layers), budget.plan if plan is None else plan)
+        if capacity.reason != "allow":
+            action, reason = "reject", capacity.reason
+    elif plan:
+        raise ValueError("必要工作须提供预算")
+    return ExecutionDecision(context, policy, action, reason, context.scope, capacity=capacity)
 
 
 def verify(accepted: ExecutionDecision, feedback: ExecutionFeedback) -> ExecutionDecision:
