@@ -12,7 +12,8 @@ from .budget import (
 from .eligibility import Eligibility, check_eligibility
 from .basis import AdoptionReceipt, BasisCheck, BasisReview, ModelCheck, check_basis
 from .calls import CallDecision, CallLedger, CallRecord, CallRef, record_call
-from .exploration import Exploration, Query
+from .exploration import Exploration, Judgment, Query
 from .tokens import TokenRequest, TokenUsage
+from .dispatch import DispatchDecision, check_dispatch
 from .corrections import Correction
 from .work import WorkDecision, WorkRequest, reserve_work
