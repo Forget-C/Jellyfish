@@ -1154,7 +1154,8 @@ class TaskService:
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
         if error_code != 'execution_progress_invalid' and (row.execution_state or {}).get('unvalidated_responses'):
             row.execution_state = {k: v for k, v in row.execution_state.items() if k != 'unvalidated_responses'}
-        if error_code == "task_access_denied" and row.stage == AWAITING_SOURCE:
+        was_waiting = row.stage == AWAITING_SOURCE
+        if was_waiting and (error_code == "task_access_denied" or status == TaskStatus.cancelled):
             result = {k: v for k, v in (row.result or {}).items() if k != "pending"}
             row.execution_state = {k: v for k, v in (row.execution_state or {}).items()
                                           if k not in ("source_pending", "source_delivery")}
@@ -1181,7 +1182,10 @@ class TaskService:
                 budget = ChapterBudget.for_task(row, row.input_snapshot['source_limits']['task']['seconds'])
                 root = row if budget.operation_root == row.id else await self.db.get(Task, budget.operation_root)
                 self._operation_usage(budget, root.execution_state or {})
+            # 取消待答只保留先前已展示的核验记录，不发布迟到的候选。
             row.result = {'budget': budget.report(error)}
+            if was_waiting and result and not row.target_removed and 'verified' in result:
+                row.result['verified'] = result['verified']
         elif status == TaskStatus.succeeded or status == TaskStatus.failed and result is not None:
             row.result = deepcopy(result)
         if status == TaskStatus.succeeded:
