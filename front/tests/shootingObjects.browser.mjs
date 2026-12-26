@@ -135,6 +135,7 @@ try {
   await objects(page).getByText(/窗下.*淋湿/).waitFor()
   assert.equal(await state.inputValue(), '半干')
   await page.unroute('**/shooting-plans/*')
+  const reopenedEditor = page.waitForRequest(r => r.url().endsWith('/editor'))
   await page.reload()
   await button(plan.name).click()
   assert.equal(await state.inputValue({ timeout: 3000 }), '半干')
@@ -145,6 +146,8 @@ try {
   const people = result.production_objects.filter(o => o.source_id === lin.id)
   assert.deepEqual(people.map(o => o.uses.map(u => u.participant_id)), [['p1', 'p1', 'elder', 'p1', 'p1', 'p1', 'p1', 'mirror'], ['clone']])
   const edit = (await update).postDataJSON()
+  assert.equal((await page.request.put(target, { data: edit })).status(), 409)
+  edit.edit_token = (await reopenedEditor).postDataJSON().edit_token
   assert.deepEqual(await send(target, edit, 'PUT'), result)
   for (const patch of [{ scene_id: 's2' }, { participant_id: 'p4' }, { item_id: 'i2' }, { state: 'a'.repeat(501) }, { separate_medium: true }]) {
     const data = { ...edit, revision: result.revision, arrangement: { ...edit.arrangement, ...patch } }

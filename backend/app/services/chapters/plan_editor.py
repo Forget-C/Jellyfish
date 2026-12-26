@@ -37,12 +37,13 @@ async def edit(db: TenantAsyncSession, chapter_id: str, plan_id: str, body: Plan
         raise HTTPException(404, "找不到该拍摄方案")
     current = plan.editor if plan.editor and plan.editor['until'] > time() else None
     owned = _owns(db, current, body.edit_token)
+    opening = body.action == 'open' and (not current or _owns(db, current, body.previous_token))
+    taking = body.action == 'takeover' and current and body.expected and body.expected.hex == current['version']
     if owned and body.action == 'release':
         plan.editor = None
     elif owned:
         plan.editor = dict(current, until=time() + LEASE_SECONDS)
-    elif (body.action == 'open' and (not current or _owns(db, current, body.previous_token))
-          or body.action == 'takeover' and current and body.expected and body.expected.hex == current['version']):
+    elif opening or taking:
         plan.editor = new_editor(db, body.edit_token)
     else:
         return PlanEditorRead(version=current and current['version'], owner=current and current['name'], writable=False)
