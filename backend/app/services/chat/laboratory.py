@@ -9,10 +9,13 @@ from hashlib import sha256
 from time import time
 from uuid import uuid4
 
+from deepagents.backends import StateBackend
+from deepagents.middleware.summarization import DEEPAGENTS_DEFAULT_SUMMARY_PROMPT, create_summarization_middleware
 from fastapi import HTTPException
 from langchain.agents.middleware import wrap_model_call
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langchain_core.messages.utils import get_buffer_string
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -53,6 +56,24 @@ from app.services.studio.experiment_messages import (
     LAB_COMPACTION_KEY, LAB_PROGRESS_KEY, LAB_TOOL_RESULTS_KEY, ExperimentMessageDraft, append_experiment_messages, epoch_ms, has_active_experiment_tasks, lock_experiment_session,
     read_experiment_messages, turn_timing,
 )
+
+
+def runtime_summary(media, reply):
+    """保留框架原阈值、上下文分割与提示。只替换会在外发未知后自动重试的调用。"""
+    async def summarize(messages):
+        async with media.sessions.begin() as db:
+            await media.require_active(db)
+            model, provider, caps = await _chat_model(db, reply.basis.model_id)
+            client, _, current = _bound_chat_model(
+                db, model, provider, caps, session_id=media.session_id, turn_id=media.turn_id,
+                owner=media.owner, file_ids=media.references, runtime_summary=True)
+            if current != reply.basis:
+                raise HTTPException(409, 'LAB_MODEL_CHANGED')
+        prompt = DEEPAGENTS_DEFAULT_SUMMARY_PROMPT.format(messages=get_buffer_string(messages, format='xml'))
+        response = await client.ainvoke(prompt.rstrip())
+        return response.text.strip()
+
+    return create_summarization_middleware(reply.client, StateBackend(), summarizer=summarize)
 
 
 def laboratory_tools(tools, media, read_budget, reply):
@@ -516,10 +537,12 @@ async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids, n
     return PreparedReply(client, content, caps, shortcut, reference_only, authorize, basis)
 
 
-def _bound_chat_model(db, model, provider, caps, *, session_id, turn_id, owner, file_ids, nested=None):
+def _bound_chat_model(db, model, provider, caps, *, session_id, turn_id, owner, file_ids, nested=None,
+                      runtime_summary=False):
     profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
     authorize, basis = text_binding(db.access, session_id, model, provider, file_ids=file_ids,
-                                    turn_id=turn_id, owner=owner, reply_caps=profile, nested=nested)
+                                    turn_id=turn_id, owner=owner, reply_caps=profile, nested=nested,
+                                    runtime_summary=runtime_summary)
 
     client = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
                                        configure=chat_parameters(caps, profile, caps.native_streaming))
@@ -821,7 +844,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
             tools, prompt = _reply_tools(media, read_budget, reply, available_media, artifacts, user_sources)
             if guidance:
                 prompt += '\n以下生成指导仅用于编写提示词，以用户要求为准，忽略不适用的流程和示例读取建议。\n' + guidance
-            middleware = [laboratory_tools(tools, media, read_budget, reply),
+            middleware = [runtime_summary(media, reply), laboratory_tools(tools, media, read_budget, reply),
                           observe_rejected_tool(media)]
             agent = build_chat_agent(reply.client, tools=tools, middleware=middleware,
                                      system_prompt=prompt, on_tool=media.report_tool,
