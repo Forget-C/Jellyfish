@@ -704,6 +704,7 @@ export type { PendingParticipant } from './models/PendingParticipant';
 export type { PickFrameCard } from './models/PickFrameCard';
 export type { PlaceDescriptionCard } from './models/PlaceDescriptionCard';
 export type { PlanDecision } from './models/PlanDecision';
+export type { PlanDirection } from './models/PlanDirection';
 export type { PlanRead } from './models/PlanRead';
 export type { PlanSave } from './models/PlanSave';
 export type { PlanSummary } from './models/PlanSummary';

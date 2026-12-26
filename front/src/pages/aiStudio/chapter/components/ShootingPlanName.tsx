@@ -1,6 +1,6 @@
 import { Alert, Button, Input, Space } from 'antd'
 import { useEffect, useState } from 'react'
-import { ApiError, StudioChaptersService, type ManualObject, type PlanRead, type PlanSummary } from '../../../../services/generated'
+import { ApiError, StudioChaptersService, type ManualObject, type PlanDirection, type PlanRead, type PlanSummary } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
@@ -43,12 +43,12 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
   const matchesOrder = (order: string[]) => order.length === shootingOrder.length &&
     order.every((id, index) => shootingOrder[index] === id)
   const changed = name.trim() !== (plan?.name ?? defaultName) || !matchesOrder(plan?.shooting_order ?? defaultOrder)
-  const save = async (addition?: ManualObject) => {
+  const save = async (addition?: ManualObject, direction?: PlanDirection) => {
     if (busy || !name.trim()) return false
     setBusy(true)
     setError('')
     const scope = { chapterId, planId }
-    const requestBody = { name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder, add_object: addition }
+    const requestBody = { name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder, add_object: addition, direction }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
         if (cause instanceof ApiError && cause.status < 500) throw cause
@@ -61,6 +61,13 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
       if (addition && !data.production_objects?.some(obj => obj.source === 'manual' && obj.source_id === addition.id)) {
         throw new Error(t('保存失败'))
       }
+      if (direction) {
+        const actual = data.direction?.decisions ?? {}
+        const expected = direction.decisions ?? {}
+        if (direction.statement !== data.direction?.statement ||
+          Object.keys(actual).length !== Object.keys(expected).length ||
+          Object.entries(expected).some(([key, text]) => actual[key] !== text)) throw new Error(t('保存失败'))
+      }
       setPlan(data)
       return true
     } catch (cause) { setError(apiErrorMessage(cause)); return false }
@@ -72,7 +79,7 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
     return () => window.clearTimeout(timer)
   })
   return {
-    plan, busy, changed, addObject: save, shootingOrder, setShootingOrder,
+    plan, busy, changed, addObject: save, adopt: (direction: PlanDirection) => save(undefined, direction), shootingOrder, setShootingOrder,
     editor: <Space direction="vertical" style={{ width: '100%', marginBlock: 12 }}>
       <Space wrap>
         <label>{t('方案名称')} <Input style={{ width: 195 }} value={name} maxLength={128}

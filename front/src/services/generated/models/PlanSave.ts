@@ -3,8 +3,13 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ManualObject } from './ManualObject';
+import type { PlanDirection } from './PlanDirection';
 export type PlanSave = {
     add_object?: (ManualObject | null);
+    /**
+     * 明确采用时提交完整决定，省略保留原值
+     */
+    direction?: (PlanDirection | null);
     name: string;
     basis_version: string;
     /**
