@@ -27,8 +27,28 @@ def _requirements(part, requirements, targets):
     return values
 
 
+def _dependencies(part, key, scene, direction):
+    """只比较专业直接读取的已采用内容，未采用的修改和待复查提示不进入下游依据。"""
+    sid = scene["id"]
+    inputs = {}
+    if part in ("camera", "performance"):
+        inputs["art"] = direction.get("art", {}).get(sid, {}).get("text")
+    if part in ("camera", "performance", "blocking"):
+        space = next((row for row in direction.get("spaces", []) if sid in row["targets"] and not row["conflict"]), {})
+        inputs["spaces"] = {name: value for name, value in space.items() if name not in ("targets", "conflict")}
+    if part in ("editing", "blocking"):
+        items = [row for row in scene["items"] if part == "editing" or row["id"] == key]
+        people = {person for item in items for person in item["participant_ids"]
+                  if part == "editing" or not (modes := item["participation"].get(person, {}).get("modes"))
+                  or "present" in modes or "hidden" in modes}
+        inputs["performance"] = {person: direction.get("performance", {}).get(person) for person in people}
+        if part == "editing":
+            inputs["sound"] = {item["id"]: direction.get("sound", {}).get(item["id"]) for item in items}
+    return {name: _digest(value) for name, value in inputs.items()}
+
+
 def _inputs(script, direction, requirements):
-    """本场例外取代该处共同决定。声音只使用单条，其他专业查阅所在场次。"""
+    """本场例外取代该处共同决定。声音和走位只使用单条，其他专业查阅所在场次。"""
     decisions = {key: group["text"] for group in direction.get("shared", []) for key in group["targets"]}
     decisions.update(direction.get("decisions", {}))
     for scene in script["scenes"]:
@@ -42,6 +62,7 @@ def _inputs(script, direction, requirements):
                 targets = [sid, key] if part in ("sound", "blocking") else [sid, *items]
                 used = {target: decisions[target] for target in targets if target in decisions}
                 yield part, key, {
+                    **_dependencies(part, key, scene, direction),
                     "direction": _digest([direction.get("statement", ""), used]),
                     "requirements": _digest(_requirements(part, requirements or {}, targets)),
                 }

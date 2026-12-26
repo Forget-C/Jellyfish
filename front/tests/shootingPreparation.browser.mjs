@@ -636,10 +636,10 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     await page.getByRole('textbox', { name: '例外原因' }).fill('梦境')
     const special = await write('改用暖光')
     assert.equal(special.decisions[ids[2]], '改用暖光')
-    const art = async n => {
+    const art = async (n, label = '窗框留白 ') => {
       await button(page, '编辑美术与环境').click()
       await page.getByRole('combobox', { name: '美术场次' }).selectOption(ids[n - 1])
-      await page.getByRole('textbox', { name: '本场美术决定' }).fill('窗框留白 ' + n)
+      await page.getByRole('textbox', { name: '本场美术决定' }).fill(label + n)
       await button(page, '采用美术决定').click()
       await button(page, '编辑美术与环境').waitFor()
     }
@@ -669,6 +669,27 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     await saved(page)
     assert.deepEqual((await send(active)).design_reviews, {})
     assert.equal(await reviews.count(), 0)
+    await button(page, '编辑摄影方向').click()
+    await page.getByRole('combobox', { name: '摄影场次' }).selectOption(ids[0])
+    await value(page, '本场摄影方向').fill('窗口中景')
+    await button(page, '采用摄影方向').click()
+    await button(page, '编辑摄影方向').waitFor()
+    await value(page, '美术要求').fill('不留白')
+    await saved(page)
+    assert.equal((await send(active)).design_reviews.camera, undefined)
+    await art(1, '不留白 ')
+    assert.deepEqual((await send(active)).design_reviews.camera, { [ids[0]]: ['art'] })
+    await value(page, '美术要求').fill('留白')
+    await saved(page)
+    await art(1)
+    assert.deepEqual((await send(active)).design_reviews, {})
+    await field(page).fill('改名不改设计')
+    await saved(page)
+    await page.getByRole('combobox', { name: '第 1 场拍摄顺序', exact: true }).selectOption('1')
+    await saved(page)
+    assert.deepEqual((await send(active)).design_reviews, {})
+    await field(page).fill('保留原决定')
+    await saved(page)
     await revise('只用月光')
     assert.equal(revised.shared[0].text, '只用月光')
     assert.equal(revised.decisions[ids[2]], '改用暖光')
@@ -706,6 +727,10 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     const controls = await send(api + '/test/runtime-controls')
     assert.equal(controls.direction_calls?.length ?? 0, 0)
     assert.equal(controls.media_calls?.length ?? 0, 0)
+    const query = '?project_id=canvas-project'
+    const direct = await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
+    const canvas = api + '/api/v1/studio/generation-canvases/' + direct.id + query
+    const canvasBefore = (await send(canvas)).document
     const selected = fresh.getByRole('checkbox', { name: '纳入第 1 场', exact: true })
     const remove = fresh.getByRole('dialog', { name: '移出第 1 场' })
     await selected.click()
@@ -720,10 +745,34 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     const reduced = await send(active)
     assert.deepEqual(reduced.shooting_order, restored.shooting_order.filter(id => id !== ids[0]))
     assert.deepEqual(reduced.direction, restored.direction)
+    assert.deepEqual((await send(canvas)).document, canvasBefore)
     assert.deepEqual(reduced.structured_script, before.structured_script)
     assert.deepEqual((await send(path)).structured_script, before.structured_script)
     assert.deepEqual(await tasks(), originalTasks)
-    console.log('shared', final.id, restored.revision, revised, restored.direction, 'impact', impact.design_reviews, reduced.revision, reduced.shooting_order)
+    let runningEvidence
+    if (process.argv.includes('--in-flight')) {
+      const control = api + '/test/runtime-controls'
+      await send(control, { report_mode: 'hold-direction' })
+      await button(fresh, '编辑导演决定').click()
+      await fresh.getByRole('combobox', { name: '决定范围' }).selectOption(item)
+      const accepted = fresh.waitForResponse(r => r.url().endsWith('/direction-tasks'))
+      await button(fresh, '授权重做所选决定').click()
+      const job = (await (await accepted).json()).data.task_id
+      await fresh.getByRole('checkbox', { name: '纳入第 8 场', exact: true }).click()
+      const preview = fresh.getByRole('dialog', { name: '移出第 8 场' })
+      assert.match(await preview.innerText({ timeout: 3000 }), /方案在途任务可能受影响.*生成导演决定/)
+      await preview.getByRole('button', { name: /取\s*消/ }).click()
+      await send(control, { report_mode: 'done' })
+      const taskUrl = api + '/api/v1/film/tasks/' + job + '/result'
+      for (let i = 0; i < 100 && ['running', 'queued'].includes((await send(taskUrl)).status); i++) await delay(100)
+      assert.equal((await send(taskUrl)).status, 'succeeded')
+      assert.deepEqual(await send(active), reduced)
+      const receipt = await send(control)
+      assert.equal(receipt.media_calls?.length ?? 0, 0)
+      runningEvidence = { job, requests: receipt.direction_calls.length }
+    }
+    console.log('shared', final.id, restored.revision, revised, restored.direction, 'impact', impact.design_reviews,
+      reduced.revision, reduced.shooting_order, 'canvas', direct.id, runningEvidence)
     return
   }
   if (!directing) {

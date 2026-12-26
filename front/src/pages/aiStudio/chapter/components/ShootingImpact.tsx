@@ -25,7 +25,8 @@ export function sceneDesigns(scene: Scene, value?: PlanDirection | null) {
 }
 
 export function DesignReviews({ plan }: { plan: PlanRead }) {
-  const reasons: Record<string, string> = { direction: t('导演决定'), requirements: t('拍摄要求') }
+  const reasons: Record<string, string> = { direction: t('导演决定'), requirements: t('拍摄要求'),
+    art: t('美术与环境'), spaces: t('共享拍摄空间'), performance: t('人物表演'), sound: t('声音与留白') }
   const rows = plan.structured_script.scenes.flatMap((scene, i) => sceneDesigns(scene, plan.direction).flatMap(row => {
     const changes = plan.design_reviews?.[row.part]?.[row.id]
     if (!changes?.length) return []
