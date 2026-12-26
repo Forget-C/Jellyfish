@@ -35,7 +35,7 @@ class Members:
         return principal
 
 
-async def enqueue(client, owner, patch, base_url):
+async def enqueue(client, owner, patch, base_url, *, simplify=False):
     async def database():
         async with owner.session() as db, db.begin():
             yield db
@@ -44,7 +44,15 @@ async def enqueue(client, owner, patch, base_url):
     patch.setitem(app.dependency_overrides, current_principal, lambda: owner.principal)
     patch.setitem(app.dependency_overrides, get_permission_policy, lambda: owner.policy)
     body = await setup_idea(owner, uuid4().hex, base_url=base_url)
-    response = await client.post("/api/v1/text/idea/tasks", json=body.model_dump())
+    if simplify:
+        from app.models.studio import Chapter
+        async with owner.session() as db, db.begin():
+            db.add(Chapter(id="chapter", project_id=body.project_id, index=1, title="章节", raw_text="原文"))
+        response = await client.post("/api/v1/text/simplification/tasks", json={
+            "request_id": body.request_id, "chapter_id": "chapter", "script_text": "原文",
+        })
+    else:
+        response = await client.post("/api/v1/text/idea/tasks", json=body.model_dump())
     assert response.status_code == 201, response.text
     return "/api/v1/film/tasks/" + response.json()["data"]["task_id"]
 
@@ -407,4 +415,45 @@ async def test_private_receipt_follows_initiator_and_membership(engine, monkeypa
             assert "succeeded" in (await client.get(path + "/events?cursor=1")).text
             assert len(loopback[1]) == 1
         finally:
+            worker.text_pool.shutdown()
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_simplification_rechecks_chapter_before_dispatch(engine, monkeypatch, loopback, cancel):
+    from app.core.permissions import PermissionUnavailable
+
+    class ChapterPolicy(Policy):
+        async def allows(self, principal, action, resource):
+            if resource.kind == "chapter" and action == "execute":
+                if cancel:
+                    raise PermissionUnavailable
+                return False
+            return await super().allows(principal, action, resource)
+
+    async with shared(engine) as (a, _), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        path = await enqueue(client, replace(a, policy=Policy()), monkeypatch, loopback[0], simplify=True)
+        worker = TaskWorker(async_sessionmaker(engine, expire_on_commit=False),
+                            identity_provider=Members(a), policy=ChapterPolicy())
+        job = asyncio.create_task(drain(worker))
+        try:
+            if cancel:
+                async with asyncio.timeout(8):
+                    while True:
+                        state = (await client.get(path + "/status")).json()["data"]
+                        if state["stage"] == "checking_access" or job.done():
+                            break
+                        await asyncio.sleep(.05)
+                assert state["status"] == "running" and state["stage"] == "checking_access"
+                (await client.post(path + "/cancel", json={})).raise_for_status()
+            await asyncio.wait_for(job, 8)
+            assert not loopback[1]
+            result = (await client.get(path + "/result")).json()["data"]
+            assert result["usage"] is None
+            if cancel:
+                assert result["status"] == "cancelled"
+            else:
+                assert result["error_code"] == "task_access_denied"
+        finally:
+            if not job.done():
+                job.cancel()
             worker.text_pool.shutdown()

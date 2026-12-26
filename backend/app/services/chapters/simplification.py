@@ -53,10 +53,21 @@ def simplification_admission(task: Task, principal: Principal) -> ExecutionDecis
 
 def simplification_reservation(params, capability, worker_id):
     """精简沿用章节输出上限和提供方更小的单次限制。"""
-    if not any(key in params for key in OUTPUT_KEYS):
-        params["max_tokens"] = min(OUTPUT_LIMIT, capability.max_output_tokens or OUTPUT_LIMIT)
+    ceiling = min(OUTPUT_LIMIT, capability.max_output_tokens or OUTPUT_LIMIT)
+    configured = [params[key] for key in OUTPUT_KEYS if key in params]
+    if not configured:
+        params["max_tokens"] = ceiling
+    elif (len(configured) != 1 or not isinstance(configured[0], int)
+          or isinstance(configured[0], bool) or configured[0] <= 0):
+        raise ProviderDataError("invalid_output_limit")
+    else:
+        ceiling = min(ceiling, configured[0])
 
     def reserve(task, principal, body):
+        if body.get("tools") or body.get("functions"):
+            raise ProviderDataError("unexpected_simplification_tools")
+        if any(isinstance(body.get(key), int) and body[key] > ceiling for key in OUTPUT_KEYS):
+            raise ProviderDataError("output_limit_exceeded")
         admission = simplification_admission(task, principal)
         return reserve_model(task, admission, body, capability, worker_id)
 
