@@ -1,19 +1,22 @@
 import { usePlanSuggestion } from './usePlanSuggestion'
 import type { DirectionEntry, DirectionInput, Sharing } from './planDraft'
 import { Button, Checkbox, Input, Space } from 'antd'
-import { useRef, useState } from 'react'
+import { type ComponentRef, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { contextFields } from './scriptItems'
 import { GenerationComparison } from '../../../../components/GenerationComparison'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { FilmService, type PlanDirection, type PlanRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 /** 草稿与方案自动保存隔离，一次只采用一个范围的决定。 */
-export function ShootingDirection({ draftKey, scenes, order, value, busy, editing, edit, restored, remember, recoverable, adopt, start, revision, changed, pending }: {
+export function ShootingDirection({ draftKey, scenes, requirements, order, value, busy, editing, edit, restored, remember, recoverable, adopt, start, revision, changed, pending }: {
   draftKey: string | null
   start: (target: string, requestId: string, redo: boolean, options?: { suggestion?: string }) => Promise<{ taskId: string; revision: number } | null | undefined>
   revision?: number
   changed: boolean
   pending?: Set<string> | null
+  requirements?: string
   scenes: PlanRead['structured_script']['scenes']
   order: string[]
   value?: PlanDirection | null
@@ -53,6 +56,7 @@ export function ShootingDirection({ draftKey, scenes, order, value, busy, editin
     scene.id !== target && order.includes(scene.id) && !original(scene.id) ? [{ id: scene.id, index }] : [])
   const invalid = extra.some(id => !options.some(option => option.id === id)) || (common && !group)
   const modified = draft.trim() !== baseline || extra.length > 0 || reason.trim() !== (value?.reasons?.[target] ?? '')
+  const editor = useRef<ComponentRef<typeof Input.TextArea>>(null)
   const currentText = useRef(draft)
   const [others, setOthers] = useState(restored?.others ?? [])
   const [filter, setFilter] = useState('')
@@ -130,6 +134,13 @@ export function ShootingDirection({ draftKey, scenes, order, value, busy, editin
     setDraft(text)
     persist({ target, text, sharing: next, candidate })
   }
+  const changeText = (text: string) => {
+    currentText.current = text
+    edits.current++
+    setDraft(text)
+    persist(!candidate && !busy && !common && !extra.length && sharing.reason === undefined && text === original(target)
+      ? undefined : { target, text, candidate, sharing })
+  }
   const submit = async (undo = false) => {
     const submitted = edits.current
     const text = draft.trim()
@@ -174,12 +185,12 @@ export function ShootingDirection({ draftKey, scenes, order, value, busy, editin
       <strong>{t('导演决定')}</strong>
       {!editing && <Button disabled={busy} onClick={() => { choose('', []); edit(true) }}>{t('编辑导演决定')}</Button>}
     </Space>
-    {statement && <div><strong>{t('已采用 · 导演阐述')}</strong><p>{statement}</p></div>}
+    {statement && <div><strong>{t('已采用 · 导演阐述')}</strong><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{statement}</p></div>}
     {targets.filter(({ id }) => original(id)).map(({ id, label, included }) =>
       <div key={id} style={{ overflowWrap: 'anywhere' }}>
         <strong>{included ? t('已采用 · 局部决定') : t('范围外 · 局部决定')}</strong> · {label}
         {groupFor(id) && <> · {local(id) ? t('本场例外') : t('共同设计')}</>}
-        <p>{original(id)}</p>
+        <p style={{ whiteSpace: 'pre-wrap' }}>{original(id)}</p>
         {value?.reasons?.[id] && <p>{t('例外原因')} · {value.reasons[id]}</p>}
       </div>)}
     {editing && <>
@@ -229,15 +240,30 @@ export function ShootingDirection({ draftKey, scenes, order, value, busy, editin
               disabled={busy || running} onChange={event => changeSharing({ reason: event.target.value })} />}
           </>}
       </>}
-      <Input.TextArea aria-label={t('决定内容')} value={draft} autoSize={{ minRows: 3, maxRows: 10 }}
-        placeholder={t('写下表达目标、必须遵守或避免的处理')} onChange={event => {
-          const text = event.target.value
-          currentText.current = text
-          edits.current++
-          setDraft(text)
-          persist(!candidate && !busy && !common && !extra.length && sharing.reason === undefined && text === original(target)
-            ? undefined : { target, text, candidate, sharing })
-        }} />
+      {requirements && <p>{t('全章明确要求')} · <span>{requirements}</span></p>}
+      {target && scenes.map((scene, index) => {
+        if (!affected.includes(scene.id) && !extra.includes(scene.id) && !(common && group?.targets.includes(scene.id))) return null
+        const attrs = scene.items.find(item => item.id === target)?.attributes
+        const fields = ['layer', 'viewpoint', 'knowledge', 'restriction', 'requirement'] as const
+        const context = [scene.narrative_form, scene.requirements, ...fields.map(key =>
+          attrs?.[key] && t(contextFields[key]) + ' · ' + attrs[key])].filter(Boolean)
+        return context.length > 0 && <p key={scene.id}>
+          {t('正式剧本')} · {t('第 {{count}} 场', { count: index + 1 })} · <span>{context.join(' · ')}</span>
+        </p>
+      })}
+      <details style={{ marginBlock: 8 }}>
+        <summary style={{ cursor: 'pointer' }}>{t('目标、视点与节拍')}</summary>
+        <p>{t('点选可在末尾另起一行，可重复添加。简单过场可沿用已有方向，单镜意图留到分镜时安排。')}</p>
+        <Space wrap>
+          {['观众目标', '人物行动目标', '叙事跟随', '摄影机位置与方向', '人物主观所见', '获知先后', '戏剧节拍', '人物情绪', '观众情绪'].map(label =>
+            <Button key={label} disabled={busy || running} onClick={() => {
+              flushSync(() => changeText(draft + (draft && !draft.endsWith('\n') ? '\n' : '') + t('{{label}}：', { label: t(label) })))
+              editor.current?.focus({ cursor: 'end' })
+            }}>{t(label)}</Button>)}
+        </Space>
+      </details>
+      <Input.TextArea ref={editor} aria-label={t('决定内容')} value={draft} autoSize={{ minRows: 3, maxRows: 10 }}
+        placeholder={t('写下表达目标、必须遵守或避免的处理')} onChange={event => changeText(event.target.value)} />
       {dirty && <small role="status">{recoverable ? t('导演决定已暂存到本机，尚未采用')
         : t('导演决定无法恢复，请及时保存或复制')}</small>}
       {original(target) && <p>{t('复用已采用的决定，无需再次生成。')}</p>}
