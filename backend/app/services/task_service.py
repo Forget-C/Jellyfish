@@ -307,8 +307,14 @@ class TaskService:
                     row.execution_state['event_progress'] = progress
                 except ValueError as exc:
                     raise HTTPException(409, str(exc)) from exc
-            if retry_of_task_id and state.get('analysis') and previous.input_snapshot['agent_input'] == snapshot['agent_input']:
-                row.execution_state['analysis'] = deepcopy(state['analysis'])
+            analysis = state.get('analysis')
+            # 正式章只更换模型并已确认时，沿用同版同稿的已验分段。新模型仍须逐笔核准余量。
+            model_revision = (snapshot.get('source_revision_from') and snapshot.get('first_basis_version')
+                              and snapshot['first_basis_version'] == prior.get('first_basis_version')
+                              and snapshot['model_execution_basis'] != prior['model_execution_basis']
+                              and analysis and 'capacity' in analysis and retryable_analysis(previous, snapshot))
+            if (retry_of_task_id or model_revision) and analysis and prior['agent_input'] == snapshot['agent_input']:
+                row.execution_state['analysis'] = deepcopy(analysis)
         self.db.add(row)
         await self.db.flush()
         self._publish_status(row)
