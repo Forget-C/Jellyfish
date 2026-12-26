@@ -512,7 +512,7 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
     target = sha256(str(owner).encode()).hexdigest()
     restoration = await last_restoration(db, chapter.id) if chapter else None
     snapshot = {'last_restoration': restoration}
-    if chapter and (body.scope == 'first' or body.previous_task_id):
+    if chapter and (body.scope in ('first', 'classification') or body.previous_task_id):
         from app.schemas.studio.projects import ChapterRead
         snapshot['draft_basis_version'] = ChapterRead.model_validate(chapter).basis_version
     previous = None
