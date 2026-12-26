@@ -2193,8 +2193,11 @@ async def test_classification_sparse_update_keeps_reliable_rows_and_real_gap(cha
     assert [rows[0], rows[2]] == before['source_classifications']
     assert saved['understanding']['needs_update']
 
-    next_task = await client.post(path + '/analysis/tasks', json={
-        'request_id': 'again', 'scope': 'classification', 'basis_version': saved['basis_version']})
+    again = dict(request_id='again', scope='classification', basis_version=saved['basis_version'])
+    assert (await client.post(path + '/analysis/tasks', json=again)).status_code == 409
+    again['followup'] = dict(task_id=result['task_id'], intent='reanalyze_with_new_budget')
+    next_task = await client.post(path + '/analysis/tasks', json=again)
+    assert next_task.status_code == 201, next_task.text
     task = '/api/v1/film/tasks/' + next_task.json()['data']['task_id']
     await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
         dict(start=0, excerpt='镜01', category='剧本结构', marker='镜号')]})

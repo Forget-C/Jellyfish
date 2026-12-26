@@ -263,6 +263,27 @@ def forecast_source(task):
         raise HTTPException(400, str(exc)) from exc
 
 
+def _classify_numbers(inputs):
+    """只有明确场镜编号和人工决定时直接交付。已有自动判断仍允许创作者主动重做。"""
+    if inputs.suggestion or any(automatic_classification(row) or row.get('question')
+                                for row in inputs.classifications):
+        return None
+    text = inputs.raw_text
+    units = source_units(text)
+    rows = []
+    for heading in source_structure(text, excluded=[(r['start'], r['end']) for r in inputs.classifications]):
+        if marker := heading.marker:
+            start = units[marker.unit][0] + marker.offset
+            end = start + len(marker.quote)
+            rows.append(SourceClassification(id=f'auto-{start}-{end}', start=start, end=end,
+                                              excerpt=marker.quote, category='剧本结构',
+                                              marker='镜号' if '镜' in marker.quote else '场号'))
+    covered_rows = inputs.classifications + [row.model_dump() for row in rows]
+    if any(gaps(text, covered_rows, [[0, len(text)]])):
+        return None
+    return AnalysisResult(classifications=rows)
+
+
 def _analyze_story(llm, inputs, *, forecast=False):
     if inputs.outline_only or inputs.facts_only:
         from app.services.chapters.outline import read_outline
@@ -279,6 +300,8 @@ def _analyze_story(llm, inputs, *, forecast=False):
     if inputs.classification_only:
         inputs = inputs.model_copy(update=dict(identities=[], prior={},
             classifications=effective_understanding(inputs)['classifications']))
+        if not forecast and (local := _classify_numbers(inputs)) is not None:
+            return local
     else:
         inputs = model_input(inputs)
     if not inputs.raw_text.strip():
@@ -502,13 +525,14 @@ async def verify_analysis_basis(db, task):
             raise AnalysisBasisChanged('原文分析依据已变化，请核对后重新提交')
 
 
-def _record_goal(inputs, result):
+def _record_goal(inputs, result, *, merged=None):
     """阶段按窗口核验。整体覆盖按受理范围重算，采用只计终态实际写入的事件。"""
-    if not (stages := result.get('stages')):
+    stages = result.get('stages', [])
+    if not stages and merged is None:
         return
     text = inputs['raw_text']
     target = inputs.get('authorized') or [[0, len(text)]]
-    remaining = list(gaps(text, result['classifications'], target))
+    remaining = list(gaps(text, result['classifications'] if merged is None else merged, target))
     applied = result.get('applied')
     result['goal'] = dict(
         target=target, remaining=remaining,
@@ -633,6 +657,7 @@ async def _deliver_draft(db, task, result, scoped):
             existing = list(retain(existing, spans, inputs['raw_text']))
         rows = merge_classifications(inputs['raw_text'], existing, result)
         if inputs.get('classification_only'):
+            _record_goal(inputs, result, merged=rows)
             result['classification_progress'] = classification_progress(inputs, rows, result['classifications'])
         result['classifications'] = rows
     if result.get('outline'):
@@ -759,6 +784,7 @@ def _apply_analysis(chapter, task, result, spans, scoped):
         existing = list(retain(existing, spans, chapter.raw_text))
     rows = merge_classifications(chapter.raw_text, existing, result)
     if task.input_snapshot['agent_input'].get('classification_only'):
+        _record_goal(task.input_snapshot['agent_input'], result, merged=rows)
         result['classification_progress'] = classification_progress(
             task.input_snapshot['agent_input'], rows, result['classifications'])
     if any(gaps(chapter.raw_text, rows, [[0, len(chapter.raw_text)]])):
