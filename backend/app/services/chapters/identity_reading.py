@@ -326,7 +326,7 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
     if not spans:
         raise DirectingOutputError("没有可供身份阅读的单元")
     if inputs.batch_questions and (saved := (budget.analysis or {}).get('batch_correction')):
-        return reconsider(budget, ask, inputs, spans, Roster.model_validate(saved['roster']), saved)
+        return reconsider(budget, ask, inputs, spans, payload, Roster.model_validate(saved['roster']), saved)
     cursor = 0
     # 仅同依据重试或接管能取得已验证清单，仍需通过首尾核对后才能采用。
     if saved := (budget.analysis or {}).get('identity_batch'):
@@ -357,7 +357,7 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
             return stop
 
         if cursor == 0 and fitting_end(schemas) == len(units):
-            return reconsider(budget, ask, inputs, spans, Roster.model_validate_json(ask(dict(payload, units=units))))
+            return reconsider(budget, ask, inputs, spans, payload, Roster.model_validate_json(ask(dict(payload, units=units))))
         # 分段初判只查原文，待全章候选齐备后再开放项目查证。
         stop = fitting_end(schemas[:1])
         if stop == cursor or (not budget.recovering and remaining['requests'] < 2):
@@ -562,7 +562,7 @@ class StaleClue(ValueError):
     """本轮查证依据在服务端返回前已变化。"""
 
 
-def reconsider(budget, ask, inputs, spans, roster, saved=None):
+def reconsider(budget, ask, inputs, spans, payload, roster, saved=None):
     """按初判序号集中处理未决归属，每轮可在同一 Agent 调用中使用工具。"""
     reading = verify_roster(inputs, spans, roster)
     _, issues = split_issues(inputs, spans, roster, reading, locate_issues(inputs, spans, roster))
@@ -593,7 +593,9 @@ def reconsider(budget, ask, inputs, spans, roster, saved=None):
                                    issues=issues, held=held, history=history))
             if not budget.recovering:
                 budget.responses.clear()
-        data = dict(correction=issues, identities=[r.model_dump(exclude_defaults=True) for r in roster.identities],
+        # 每轮独立对话，沿用初判已授权的人工依据，候选序号仍以本次初判为准。
+        data = dict(payload, manual_identities=payload['identities'], correction=issues,
+                    identities=[r.model_dump(exclude_defaults=True) for r in roster.identities],
                     comparisons=[r.model_dump(exclude_defaults=True) for r in roster.comparisons])
         try:
             reply = ask(data)
