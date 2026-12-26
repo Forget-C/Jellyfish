@@ -19,7 +19,11 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
-    if (sys.argv[1] == "source-unsent" and event == "call" and frame.f_code.co_name == "check"
+    if (sys.argv[1] == 'identity-reviewed' and event == 'return' and value is not None
+            and frame.f_code.co_name == 'read_batches'
+            and frame.f_code.co_filename.endswith('/chapters/identity_reading.py')):
+        os._exit(81)
+    if (sys.argv[1] in ("source-unsent", f"source-unsent-{calls}") and event == "call" and frame.f_code.co_name == "check"
             and frame.f_back.f_code is BudgetedModel.invoke.__code__):
         os._exit(81)
     if sys.argv[1].startswith('last-') and frame.f_code in (
