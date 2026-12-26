@@ -1,5 +1,6 @@
 """Historical revisions are observable through session, task and provider receipts."""
 import asyncio
+from datetime import datetime
 from io import BytesIO
 import json
 from uuid import uuid4
@@ -121,9 +122,17 @@ async def test_revise_original_video_in_same_turn(canvas_client, monkeypatch, co
             calls_after = (await canvas_client.get(url + '/snapshot')).json()['data']['history']['tool_calls']['revision']
             resolved = next(call for call in calls_after if call['id'] == question['id'])
             assert resolved['state'] == 'completed' and resolved['started_at'] == calls[0]['started_at']
-            assert calls[0]['duration_ms'] <= resolved['duration_ms'] < calls[0]['duration_ms'] + 200
             stream = await canvas_client.get(url + '/events', params={'after': accepted['cursor'], 'follow': False})
             assert 'event: question.answered' in stream.text and 'event: turn.completed' not in stream.text
+            # 人工等待不得计时。恢复后的实际工作可能比等待更长，用该段的公开事件界定上限。
+            events = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith('data: ')]
+            start, finish = [event for event in events if event['type'] in ('tool.started', 'tool.completed')
+                             and event['payload']['tool_call_id'] == question['id']]
+            assert start['type'] == 'tool.started' and finish['type'] == 'tool.completed'
+            assert start['payload']['duration_ms'] == calls[0]['duration_ms']
+            assert finish['payload']['duration_ms'] == resolved['duration_ms']
+            interval = datetime.fromisoformat(finish['occurred_at']) - datetime.fromisoformat(start['payload']['active_since'])
+            assert 0 <= resolved['duration_ms'] - calls[0]['duration_ms'] <= round(interval.total_seconds() * 1000)
             assert (await canvas_client.post(endpoint, json=decision)).json() == response.json()
         finally:
             release.set()
