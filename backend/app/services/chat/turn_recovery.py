@@ -113,8 +113,9 @@ async def matches_checkpoint(db, session, history, original):
 async def claim(db, session_id, turn_id, *, paused=False, previous_owner=None):
     """Acquire an abandoned execution. A paused question is claimed only by its answer."""
     session = await db.get(ExperimentSession, session_id, with_for_update=True, populate_existing=True)
-    if (not session or session.lab_type != 'chat' or session.active_turn != turn_id or not session.chat_execution
-            or session.chat_execution.get('owner') != previous_owner
+    if not session or session.lab_type != 'chat' or session.active_turn != turn_id:
+        return None
+    if (not session.chat_execution or session.chat_execution.get('owner') != previous_owner
             or session.chat_execution.get('initiator') != db.access.principal.user.user_id):
         return None
     deadline = session.chat_lease_until
