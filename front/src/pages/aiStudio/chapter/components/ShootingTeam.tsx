@@ -12,7 +12,8 @@ type Part = { status: string; target: string; text: string; excerpt?: string; so
 type Result = { basis?: string; applicable: string[]; requests?: number; taskId: string; revision: number; parts: Record<string, Part> }
 
 /** 组合授权仍按场次和条目分别归属，复用项不进入请求。 */
-export function ShootingTeam({ locate, directionTask, draftKey, plan, scenes, work, waits, order, busy, start, adopt }: {
+export function ShootingTeam({ latestTask, locate, directionTask, draftKey, plan, scenes, work, waits, order, busy, start, adopt }: {
+  latestTask?: string
   locate: (focus: DesignFocus) => void
   directionTask?: string
   draftKey: string | null
@@ -146,7 +147,7 @@ export function ShootingTeam({ locate, directionTask, draftKey, plan, scenes, wo
   const canAdopt = result && Object.keys(result.parts).some(key => usable(key) && result.parts[key].status === 'candidate')
   const disabled = busy || running
   return <>
-  {plan && <ShootingProgress locate={locate} running={running} plan={plan} work={work} directionTask={directionTask} disabled={disabled || !!pending}
+  {plan && <ShootingProgress locate={locate} latestTask={latestTask} plan={plan} work={work} directionTask={directionTask} disabled={disabled || !!pending}
     review={task => void generate(undefined, task)} />}
   <section aria-label={t('专业协作')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap>

@@ -78,17 +78,23 @@ async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
                     title=f"新建稿 · {row.target_id[-6:]}", project_id=row.project_id)
             continue
         if kind == "shooting_direction":
+            from app.services.studio.project_access import allows_chapter
+
+            allowed = {}
             meta = Task.input_snapshot["task_public_metadata"]
-            query = select(Task.id, ShootingPlan.id.label("plan_id"), ShootingPlan.name,
-                           Chapter.id.label("chapter_id"), Chapter.project_id).select_from(Task).join(
+            query = select(Task.id.label("task_id"), ShootingPlan.id.label("plan_id"), ShootingPlan.name,
+                           Chapter.id, Chapter.project_id).select_from(Task).join(
                 ShootingPlan, (ShootingPlan.id == Task.target_id)
                 & (ShootingPlan.chapter_id == meta["chapter_id"].as_string())).join(
                 Chapter, Chapter.id == ShootingPlan.chapter_id).where(
                     Task.id.in_(identities), Chapter.project_id == Task.project_id,
                     Task.target_removed.is_(False), Task.target_id == meta["plan_id"].as_string())
             for row in await db.execute(query):
-                result[row.id] = TaskSourceRead(kind=kind, id=row.plan_id, title=row.name,
-                    project_id=row.project_id, chapter_id=row.chapter_id)
+                if row.id not in allowed:
+                    allowed[row.id] = await allows_chapter(db, row, "read")
+                if allowed[row.id]:
+                    result[row.task_id] = TaskSourceRead(kind=kind, id=row.plan_id, title=row.name,
+                        project_id=row.project_id, chapter_id=row.id)
             continue
         if kind in ('storyboard_draft', 'storyboard_division', 'storyboard_objects'):
             metadata = Task.input_snapshot['task_public_metadata']

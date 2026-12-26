@@ -384,10 +384,15 @@ try {
       const data = { ...localBody, arrangement: undefined, revision: withLooks.revision, object_review: { task_id: job, selected } }
       assert.equal((await page.request.put(target, { data })).status(), 422)
     }
+    await button('查看设计进度').click()
+    const progress = page.getByRole('region', { name: '设计进度' })
+    await progress.getByText(/制作对象补查 · 普通建议/).waitFor({ timeout: 5000 })
     await page.getByLabel('选用木椅').check()
     await button('选用并暂缓其余建议').click()
     const panel = page.getByRole('region', { name: '制作对象补查' })
     await panel.getByText(/暂缓 · 花瓶/).waitFor()
+    await progress.getByText(/制作对象补查 · 已核对/).waitFor({ timeout: 5000 })
+    await button('收起设计进度').click()
     if (process.env.JELLYFISH_BROWSER_OUTPUT) await panel.screenshot({ path: process.env.JELLYFISH_BROWSER_OUTPUT + '/check-desktop.png' })
     const checked = await send(target)
     assert.deepEqual(checked.shared_looks, withLooks.shared_looks)

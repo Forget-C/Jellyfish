@@ -45,7 +45,8 @@ class DirectionScope(BaseModel):
 
     def profession(self):
         """单项授权的专业同时用于执行和回执定位。"""
-        return next((key for key in LABELS if getattr(self, key, None)), 'direction')
+        return next((key for key in ('objects', 'blocking', 'editing', 'performance', 'sound', 'camera', 'art')
+                     if getattr(self, key)), 'direction')
 
 
 class Decision(BaseModel):

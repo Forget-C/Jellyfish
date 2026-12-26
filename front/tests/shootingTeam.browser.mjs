@@ -177,6 +177,9 @@ async function run() {
   assert.equal(split.usage.plan.tools, 4)
   await click('返回画布列表')
   await panel.waitFor({ state: 'hidden' })
+  const undelivered = page.getByRole('region', { name: '尚未交付' })
+  await undelivered.getByText(/已完成分镜 0 场/).waitFor()
+  assert.match(await undelivered.innerText(), /尚未交付\s*1/)
   await page.goto(url)
   await click('任务中心')
   await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
@@ -186,6 +189,9 @@ async function run() {
   const progress = page.getByRole('region', { name: '设计进度' })
   await progress.getByText(/摄影 · 失败/).waitFor({ timeout: 5000 })
   assert.match(await progress.innerText(), /第 1 场[\s\S]*美术 · 待核对[\s\S]*声音 · 等待前置/)
+  assert.match(await progress.innerText(), /第 2 场.*尚未处理.*必要待办 0/)
+  assert.ok((await progress.innerText()).includes(splitId.slice(0, 8)))
+  if (process.env.JELLYFISH_BROWSER_OUTPUT) await progress.screenshot({ path: process.env.JELLYFISH_BROWSER_OUTPUT + '/progress.png' })
   await progress.getByRole('button', { name: '核对这次协作' }).click()
   await panel.getByText('采用独立结果').waitFor({ timeout: 5000 })
   if (process.env.JELLYFISH_BROWSER_OUTPUT) await panel.screenshot({ path: process.env.JELLYFISH_BROWSER_OUTPUT + '/desktop.png' })
@@ -281,9 +287,12 @@ async function run() {
   const held = await submit(art)
   assert.ok(held.ok(), await held.text())
   assert.equal((await submit(art)).status(), 409)
+  await click('刷新设计进度')
+  await progress.getByText(/美术 · 正在执行/).waitFor({ timeout: 8000 })
+  await send(controls, { pause_worker: true })
   const audio = await submit({ target: 'end', sound: true, collaboration: undefined })
   assert.ok(audio.ok(), await audio.text())
-  await send(controls, { report_mode: 'unnecessary' })
+  await send(controls, { report_mode: 'unnecessary', pause_worker: false })
   for (const task of [held, audio]) {
     const taskId = (await task.json()).data.task_id
     let data
