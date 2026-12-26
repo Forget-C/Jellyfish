@@ -13,7 +13,7 @@ def test_first_draft():
     note = dict(id="a", text="雨季", policy_version=2, excerpt="", source_version=sha256(text.encode()).hexdigest())
     answer = dict(classifications=[passage(text, "雨停了")])
     endpoint = CHAPTER.removesuffix("/chapter") + "/drafts/analysis/tasks"
-    with workload(iter([(json.dumps(answer), "stop")] * 2), provider_handler=provider) as (client, _, calls, launch):
+    with workload(iter([(json.dumps(answer), "stop")] * 4), provider_handler=provider) as (client, _, calls, launch):
         def read(path):
             return client.get(path).raise_for_status().json()["data"]
 
@@ -64,3 +64,26 @@ def test_first_draft():
         follow = body | dict(request_id="local", scope="selection", previous_task_id=task,
                              spans=[dict(start=0, end=4)], source_classifications=result["classifications"])
         assert client.post(endpoint, json=follow).status_code == 409
+
+        # 从公开的正式章首读取得事件，再由创作者确认，不预写上游结果。
+        client.patch(CHAPTER, json=dict(raw_text=text, expected_basis_version=changed["basis_version"])).raise_for_status()
+        first = client.post(CHAPTER + "/analysis/tasks", json=dict(request_id="prepare")).raise_for_status()
+        status = "/api/v1/film/tasks/" + first.json()["data"]["task_id"] + "/status"
+        wait_for(worker, lambda: read(status)["status"] in {"failed", "succeeded"})
+        current = read(CHAPTER)
+        event, = current["understanding"]["events"]
+        decision = dict(subject="event", action="确认当前判断", reason="只确认雨停", evidence=[event])
+        client.patch(CHAPTER, json=dict(expected_basis_version=current["basis_version"],
+                                        relation_decisions=[decision])).raise_for_status()
+        before = read(CHAPTER)
+        request = body | dict(request_id="with-decision", draft_id=str(uuid4()))
+        submitted = client.post(endpoint, json=request).raise_for_status()
+        path = "/api/v1/film/tasks/" + submitted.json()["data"]["task_id"]
+        wait_for(worker, lambda: read(path + "/status")["status"] in {"failed", "succeeded"})
+        assert read(path + "/result")["status"] == "succeeded"
+        payload = json.loads(calls[-1]["request"]["messages"][-1]["content"])
+        print(path, payload)
+        assert len(calls) == 4
+        assert payload["decisions"] == before["manual_decisions"] and payload["decisions"][0]["reason"] == "只确认雨停"
+        assert payload["explanations"][0]["text"] == "雨季"
+        assert read(CHAPTER) == before
