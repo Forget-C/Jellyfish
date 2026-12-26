@@ -44,7 +44,7 @@ from app.services.chapters.simplification import freeze_editor
 from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
     chapter_entry, finish_source, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
-    track_source, transfer_exploration,
+    consistent_source_usage, track_source, transfer_exploration,
 )
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
@@ -1142,7 +1142,8 @@ class TaskService:
             owner = row.input_snapshot["operation_root"]
             root = row if owner == row.id else await self._operation_root(owner)
             save_review(root, row.id, None)
-            finish_source(root, row, result)
+            if error_code != 'execution_progress_invalid':
+                finish_source(root, row, result)
         state = row.execution_progress or {}
         if chapter_entry(row) and state.get("receipt"):
             # 结束时固定方案累计，后续重试只调整操作余额和自己的回执。
@@ -1151,7 +1152,7 @@ class TaskService:
             row.execution_progress = {**state, "receipt": receipt}
         if status in (TaskStatus.cancelled, TaskStatus.succeeded) and (row.storyboard_interaction or {}).get('organization'):
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
-        if (row.execution_state or {}).get('unvalidated_responses'):
+        if error_code != 'execution_progress_invalid' and (row.execution_state or {}).get('unvalidated_responses'):
             row.execution_state = {k: v for k, v in row.execution_state.items() if k != 'unvalidated_responses'}
         if error_code == "task_access_denied" and row.stage == AWAITING_SOURCE:
             result = {k: v for k, v in (row.result or {}).items() if k != "pending"}
@@ -1363,6 +1364,11 @@ class TaskService:
             track_source(root, row, "reserved" if pending else None)
         if root and organization is None:
             task_budget.account_operation(root, row, budget, pending)
+        if pending and budget.source_basis:
+            # 仅保存本轮临时估算的增量。最终发送事务写入调用号后不能再据此退款。
+            stage = next(k for k, v in budget.usage['stages'].items() if v is budget.stage)
+            row.execution_state = {**row.execution_state, 'provisional_request': dict(
+                owner=worker_id, stage=stage, estimate=budget.estimate, output=budget.options[budget.output_key])}
         save_usage(row, budget)
         row.execution_state = {**row.execution_state, 'request_state': 'pending' if pending else 'received',
                                       'used_seconds': budget.used_seconds,
@@ -1372,6 +1378,7 @@ class TaskService:
             if pending:
                 row.execution_state['dispatch_budget'] = budget.report()
             else:
+                row.execution_state.pop('provisional_request', None)
                 row.execution_state.pop('dispatch_budget', None)
         if organization is not None:
             budget.responses.clear()
@@ -1426,12 +1433,55 @@ class TaskService:
         current.worker_instance_id = None
         self._publish_status(current)
 
+    async def _release_unsent_source(self, row):
+        """只有本次领取的临时估算仍未通过最终发送核准，才按原增量释放两层占用。"""
+        state = row.execution_state
+        provisional = state.get('provisional_request')
+        if not provisional or provisional['owner'] != row.worker_instance_id:
+            return False
+        owner = row.input_snapshot['operation_root']
+        root = row if owner == row.id else await self._operation_root(owner)
+        current = root.execution_progress.get('source_pending', {}).get(row.id)
+        if not current or current['status'] != 'reserved' or current['call_id'] is not None:
+            return False
+        budget = ChapterBudget.for_task(row, row.input_snapshot['source_limits']['task']['seconds'])
+        budget.estimate = provisional['estimate']
+        budget.options[budget.output_key] = provisional['output']
+        budget.usage = deepcopy(budget.usage)
+        budget.stage = budget.usage['stages'][provisional['stage']]
+        for usage in (budget.usage, (root.execution_state or {}).get('operation_usage', {})):
+            if (usage.get('pending_requests', 0) < 1 or usage.get('pending_input', 0) < budget.estimate
+                    or usage.get('pending_output', 0) < provisional['output']):
+                return False
+        await budget.unsent()
+        task_budget.account_operation(root, row, budget, False)
+        track_source(root, row, None)
+        if (step := row.execution_progress.get('pending_review')):
+            row.execution_progress = {k: v for k, v in row.execution_progress.items() if k != 'pending_review'}
+            save_review(root, row.id, step)
+        save_usage(row, budget)
+        row.execution_state = {**row.execution_state, 'request_state': 'ready'}
+        row.execution_state.pop('provisional_request')
+        row.execution_state.pop('dispatch_budget', None)
+        return True
+
     async def requeue_storyboard(self, task_id: str, *, worker_id: str | None, stopped: bool = True) -> bool:
         """仅在章节任务明确未发或已保存检查点时重新排队。未决调用保留现场，等待用户重试。"""
         row = await self._lock(task_id)
-        if row is None or (row.status, row.worker_instance_id) != (TaskStatus.running, worker_id) or row.cancel_requested_at:
+        if row is None or (row.status, row.worker_instance_id) != (TaskStatus.running, worker_id):
             return False
         request_state = (row.execution_state or {}).get('request_state')
+        if (row.execution_progress or {}).get('source_basis') and not row.cancel_requested_at:
+            owner = row.input_snapshot['operation_root']
+            root = row if row.id == owner else await self._operation_root(owner)
+            if not root or not consistent_source_usage(root, row):
+                await self.finish(row.id, error_code='execution_progress_invalid', error='章节回执与执行累计不一致，已停止恢复')
+                return True
+        # 原执行者报告传输异常时仍按未知处理，只有启动接管才从持久化核准状态还原。
+        if not stopped and request_state == 'pending' and await self._release_unsent_source(row):
+            request_state = 'ready'
+        if row.cancel_requested_at:
+            return False
         if request_state == 'pending':
             if row.input_snapshot.get('source_agent'):
                 await self._recover_claim_time(row, utcnow() if stopped else row.updated_at)
