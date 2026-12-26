@@ -81,7 +81,8 @@ def test_own_receipt_advances_only_adopted_scope_and_exposes_regression():
     assert own.decision.action == "continue"
     assert own.decision.scope == {"乙"}
     assert FIRST in own.decision.progress.facts
-    for invalid in (None, replace(receipt, carrier_id="external"), replace(receipt, after="v3"),
+    for invalid in (None, replace(receipt, operation_id="other"), replace(receipt, scope="乙"),
+                    replace(receipt, carrier="other"), replace(receipt, carrier_id="external"), replace(receipt, after="v3"),
                     replace(receipt, before="v0"), replace(receipt, receipt_id="")):
         review = ae.check_basis(WORK, "write", CURRENT, replace(facts, receipt=invalid))
         assert review.adopted is None

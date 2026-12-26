@@ -1,7 +1,11 @@
 """修改工作稿时只补查变化部分，仍按原操作累计。"""
 import json
+import os
 from uuid import uuid4
 
+import pytest
+
+from tests.isolated_mysql import TARGET_ENV
 from tests.simplification_baseline import workload
 from .controlled import provider
 from .test_admission import execute
@@ -124,8 +128,11 @@ def test_revision_with_unknown_response_does_not_resend():
         assert len(calls) == 1
 
 
-def test_applied_classification_rechecks_only_dependent_references():
+@pytest.mark.parametrize('mysql', [False, pytest.param(True, marks=pytest.mark.skipif(
+    not os.getenv(TARGET_ENV), reason='requires fresh isolated MySQL'))])
+def test_applied_classification_rechecks_only_dependent_references(mysql):
     from .controlled import CHAPTER
+    from .test_mysql_budget import measured
 
     raw = '林渡说他出门。\n周宁说他留下。'
     people = [dict(name=name, excerpt=name, id=name, source='manual', mentioned_only=False,
@@ -134,7 +141,7 @@ def test_applied_classification_rechecks_only_dependent_references():
                  certainty='已确定', evidence=[name + '说']) for i, name in enumerate(('林渡', '周宁'), 1)]
     changed = dict(classifications=[dict(start=0, excerpt='林渡说他出门。', category='文档信息')])
     replies = [(json.dumps(dict(references=refs)), 'stop'), (json.dumps(changed), 'stop')]
-    with workload(iter(replies), provider_handler=provider) as (client, _, calls, launch):
+    with workload(iter(replies), provider_handler=measured if mysql else provider, mysql=mysql) as (client, _, calls, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -147,8 +154,26 @@ def test_applied_classification_rechecks_only_dependent_references():
         assert before['status'] == 'succeeded', before
         independent = read()['understanding']['references'][1]
         follow = dict(intent='reanalyze_with_new_budget', task_id=before['task_id'])
-        task = execute(client, worker, client.post(path, json=dict(
-            request_id='classify', scope='classification', followup=follow, basis_version=read()['basis_version'])))
+        body = dict(request_id='classify', scope='classification', followup=follow, basis_version=read()['basis_version'])
+        if mysql:
+            worker.terminate()
+            worker.wait(timeout=15)
+            worker = launch(interrupt='chapter-committed')
+        submitted = client.post(path, json=body).raise_for_status()
+        if mysql:
+            assert worker.wait(timeout=40) == 82
+            identity = submitted.json()['data']['task_id']
+            receipt = client.get('/api/v1/film/tasks/' + identity + '/result').raise_for_status().json()['data']
+            original = read()
+            assert receipt['status'] == 'succeeded'
+            worker = launch()
+            submitted = client.post(path, json=body).raise_for_status()
+            assert submitted.json()['data']['task_id'] == identity
+        task = execute(client, worker, submitted)
+        if mysql:
+            assert task == receipt and read() == original
+            print('分类查回', identity, task['result']['adoption'])
+        assert task['result']['adoption']['before'] == body['basis_version']
         assert task['status'] == 'succeeded' and task['result']['applied'], task
         after = read()
         assert task['result']['adoption']['after'] == after['basis_version']
