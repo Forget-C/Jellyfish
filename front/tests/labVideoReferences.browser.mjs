@@ -28,6 +28,7 @@ const capabilities = {
 }
 const models = ['a', 'b', 'c'].map(id => ({ id, name: `验收模型 ${id.toUpperCase()}`, category: 'video' }))
 const submissions = []
+const history = []
 const deletions = []
 let failCapability
 let capabilityGate
@@ -71,6 +72,7 @@ try {
       files.push(file)
       return respond(file)
     }
+    if (url.pathname.endsWith('/files/missing-video')) return route.fulfill({ status: 404, json: { detail: '文件不存在' } })
     if (url.pathname.endsWith('/files')) {
       if (failLibrary) return route.fulfill({ status: 503, json: { detail: '暂不可读取' } })
       return respond({ items: files, total: files.length })
@@ -85,7 +87,7 @@ try {
       const taskId = `task-${submissions.length}`
       return respond(mediaTurnReceipt(route, { task_id: taskId, messages: [{ id: taskId, session_id: run[1], role: 'task', content: '已完成', sequence: submissions.length, task_id: taskId, status: 'succeeded', created_at: timestamp, updated_at: timestamp }] }))
     }
-    if (/\/chat\/sessions\/video\/[^/]+\/snapshot$/.test(url.pathname)) return respond(boundTrialSnapshot(url, []))
+    if (/\/chat\/sessions\/video\/[^/]+\/snapshot$/.test(url.pathname)) return respond(boundTrialSnapshot(url, history))
     if (url.pathname.endsWith('/film/tasks')) return respond({ items: [], next_cursor: null })
     return respond([])
   })
@@ -344,6 +346,22 @@ try {
   await first.click()
   await chooseFile('上传图片 4').waitFor()
   assert.equal(await chooseFile('上传图片 4').getAttribute('aria-pressed'), 'false')
+  assert.equal(submissions.length, 3)
+  // A restored subject must keep its slot even if the original video has disappeared.
+  history.push({
+    id: 'historical-input', session_id: 'video-a', role: 'user', sequence: 1, content: '复用主体',
+    created_at: timestamp, updated_at: timestamp,
+    payload: { input_snapshot: { version: 1, prompt: '复用主体', model_id: 'a', media: {
+      subjects: [{ name: '旅人', media: [{ file_id: 'missing-video', media_kind: 'video', ordinal: 0 }] }],
+    } } },
+  })
+  await page.reload()
+  await page.getByRole('button', { name: '回填到输入框', exact: true }).click()
+  assert.equal(await prompt.inputValue(), '复用主体')
+  await openLabAddition(page, '配置参考素材')
+  await panel.getByText('文件不可用', { exact: true }).waitFor()
+  await panel.getByRole('button', { name: /移除主体1视频/ }).click()
+  await panel.getByText('文件不可用', { exact: true }).waitFor({ state: 'hidden' })
   assert.equal(submissions.length, 3)
   assert.deepEqual(deletions, [])
   console.log(`Video reference browser checks passed. Evidence: ${output}`)

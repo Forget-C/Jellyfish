@@ -1,0 +1,122 @@
+"""S02e.5 T-01、T-02。用本地两种流协议核实试模实收、回执与轮次隔离。"""
+
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler
+import json
+import sqlite3
+from time import monotonic, sleep
+
+import pytest
+
+from tests.simplification_baseline import workload
+
+
+def _stream(requests, _case):
+    class Trial(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            requests.append((self.path, body))
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            if self.path.endswith('/responses'):
+                chunks = [{'type': 'response.output_text.delta', 'delta': '雨'},
+                          {'type': 'response.output_text.delta', 'delta': '停'},
+                          {'type': 'response.completed', 'response': {'status': 'completed',
+                           'usage': {'input_tokens': 9, 'output_tokens': 2}}}]
+            else:
+                chunks = [{'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': reason}]}
+                          for text, reason in [('雨', None), ('停', 'stop')]]
+            for index, chunk in enumerate(chunks):
+                self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+                self.wfile.flush()
+                if not index:
+                    sleep(.4)
+    return Trial
+
+
+def _submit(client, url, key, model, text):
+    def send():
+        return client.post(url + '/turns', headers={'Idempotency-Key': key},
+                           json={'model_id': model, 'content': text})
+
+    accepted = send()
+    assert accepted.status_code == 202, accepted.text
+    receipt = accepted.json()['data']
+    deadline = monotonic() + 8
+    first = False
+    while monotonic() < deadline:
+        result = client.get(url + '/events', params={'after': receipt['cursor'], 'follow': False})
+        events = [json.loads(line[6:]) for line in result.text.splitlines() if line.startswith('data: ')]
+        assert {e['turn_id'] for e in events} == {receipt['turn_id']}
+        assert '_execution_progress' not in result.text
+        if events[-1]['type'] in ('turn.completed', 'turn.failed'):
+            assert send().json()['data'] == receipt
+            if events[-1]['type'] == 'turn.completed':
+                assert first
+            return events[-1]
+        if events[-1]['type'] == 'message.updated':
+            first |= events[-1]['payload']['text'] == '雨'
+        sleep(.02)
+    pytest.fail(result.text)
+
+
+def test_direct_text_trial():
+    with workload(None, provider_handler=_stream) as (client, database, requests, _):
+        session = client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'text'}).json()['data']['id']
+        url = '/api/v1/studio/chat/sessions/text/' + session
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("""INSERT INTO models (id, name, category, provider_id, params, description, created_by)
+                          VALUES ('second', 'gpt-4.1', 'text', 'provider', ?, '', '')""",
+                       (json.dumps({'temperature': 0.3, 'max_tokens': 128, 'use_responses_api': True}),))
+            db.commit()
+            assert _submit(client, url, 'one', 'model', '旧轮标记')['type'] == 'turn.completed'
+            assert _submit(client, url, 'two', 'second', '角色 旅人，地点 山谷。')['type'] == 'turn.completed'
+            snapshot = client.get(url + '/snapshot')
+            assert '_execution_progress' not in snapshot.text
+            messages = snapshot.json()['data']['history']['messages']
+            assert [m['content'] for m in messages] == ['旧轮标记', '雨停', '角色 旅人，地点 山谷。', '雨停']
+            assert [m['payload']['input_snapshot']['model_id'] for m in messages[::2]] == ['model', 'second']
+            assert db.execute('SELECT count(*) FROM tasks').fetchone()[0] == 0
+            (path, chat), (path2, response) = requests
+            assert path == '/v1/chat/completions' and path2 == '/v1/responses'
+            assert chat['model'] == 'gpt-4o' and chat['messages'] == [{'role': 'user', 'content': '旧轮标记'}]
+            assert response == {'model': 'gpt-4.1', 'temperature': 0.3, 'max_output_tokens': 128, 'stream': True,
+                                'input': [{'role': 'user', 'content': '角色 旅人，地点 山谷。'}]}
+            assert chat['max_tokens'] > 0
+            states = [json.loads(row[0])['_execution_progress'] for row in db.execute(
+                "SELECT payload FROM experiment_messages WHERE role='user' ORDER BY sequence")]
+            for state in states:
+                assert state['layers']['operation']['settled']['requests'] == 1
+                assert state['layers']['task']['limits']['requests'] == 1
+            assert states[1]['layers']['operation']['settled']['output'] == 2
+
+
+def test_text_trial_rejects_non_trial_input_and_limits():
+    with workload(None, provider_handler=_stream) as (client, database, requests, _):
+        session = client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'text'}).json()['data']['id']
+        url = '/api/v1/studio/chat/sessions/text/' + session
+        with closing(sqlite3.connect(database)) as db:
+            def configure(params, caps):
+                db.execute('UPDATE models SET params=?, capability_profile=?', (json.dumps(params), json.dumps(caps)))
+                db.commit()
+
+            configure({}, {'native_streaming': False})
+            refused = client.post(url + '/turns', json={'model_id': 'model', 'content': '角色 旅人，地点 山谷。'},
+                                  headers={'Idempotency-Key': 'unsupported'})
+            assert refused.status_code == 422 and 'streaming text' in refused.text
+            assert not requests
+            for key, params, caps in (
+                ('input', {}, {'max_input_tokens': 3}),
+                ('output', {'max_tokens': 128}, {'max_output_tokens': 64}),
+                ('context', {'max_tokens': 128}, {'context_window': 128}),
+                ('tool', {'extra_body': {'tools': [{'type': 'function', 'name': '旧工具标记'}]}}, {}),
+                ('history', {'use_responses_api': True, 'previous_response_id': 'resp_old'}, {}),
+                ('summary', {'use_responses_api': True, 'model_kwargs': {'instructions': '聊天摘要标记'}}, {}),
+            ):
+                configure(params, caps)
+                failure = _submit(client, url, key, 'model', '角色 旅人，地点 山谷。')
+                assert failure['type'] == 'turn.failed', key
+                assert failure['payload']['message']['payload']['error']['code'] == 'text_trial_limit'
+                assert not requests
+            assert db.execute('SELECT count(*) FROM tasks').fetchone()[0] == 0

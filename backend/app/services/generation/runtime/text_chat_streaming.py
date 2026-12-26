@@ -27,7 +27,8 @@ from app.core.contracts.streaming import (
 )
 from app.core.contracts.model_provider import TextModelProvider
 from app.core.tenant_access import TenantAccess
-from app.services.chat.lab_access import text_authorization, verify_member
+from app.services.chat.lab_access import verify_member
+from app.services.chat.text_trial_control import trial_authorization, TrialLimit
 from app.services.studio.experiment_access import require_experiment
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
 from app.services.generation.runtime.text_streaming import TextStreamRunNotFoundError, TextStreamRunState, TextStreamingRuntime
@@ -37,7 +38,7 @@ from app.schemas.studio.text_lab import TextLabRunRequest
 from app.services.studio.experiment_interaction import (
     find_text_request, interaction_request_payload, text_stream_origin, text_stream_result,
 )
-from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages, epoch_ms, experiment_user_message, turn_timing
+from app.services.studio.experiment_messages import LAB_PROGRESS_KEY, ExperimentMessageDraft, append_experiment_messages, epoch_ms, experiment_user_message, turn_timing
 
 _runtime = TextStreamingRuntime()
 _stream_inputs: dict[str, _TextStreamInput] = {}
@@ -61,7 +62,7 @@ class _TextStreamInput:
 def _as_message_data(message: ExperimentMessage) -> StreamMessageData:
     """将持久化实验消息投影为 SSE 使用的最小消息契约。"""
     if message.role == "user":
-        payload = {key: value for key, value in message.payload.items() if key != '_stream_partial'}
+        payload = {key: value for key, value in message.payload.items() if key not in ('_stream_partial', LAB_PROGRESS_KEY)}
     else:
         payload = {key: message.payload[key] for key in ('turn_timing', 'interaction_run_id', 'error') if key in message.payload}
     return StreamMessageData(
@@ -83,16 +84,16 @@ async def create_text_stream_run(
     """持久化用户消息并创建内存 SSE run，不写入异步任务表。"""
     session = await _require_text_session(db, session_id=session_id)
     access = db.access
-    model = await build_laboratory_chat(
-        db, model_id=model_id, streaming=True,
-        authorization_factory=lambda selected, source: text_authorization(access, session_id, selected, source, kind='text'),
-    )
     run_id = uuid4().hex
     draft = experiment_user_message(prompt=content, model_id=model_id)
+    draft.payload['interaction_run_id'] = run_id
+    model = await build_laboratory_chat(
+        db, model_id=model_id, streaming=True,
+        authorization_factory=trial_authorization(access, session_id, run_id, draft),
+    )
     draft.payload['accepted_at_ms'] = epoch_ms(datetime.now(UTC))
     if request_id:
         draft.payload.update(interaction_request_payload(request_id, TextLabRunRequest(model_id=model_id, content=content)))
-        draft.payload['interaction_run_id'] = run_id
     user_message = (await append_experiment_messages(db, session_id=session_id, drafts=[draft]))[0]
     session.updated_at = func.now()
     await db.flush()
@@ -233,6 +234,8 @@ async def stream_text_run(run_id: str) -> None:
         raise
     except TextStreamRunNotFoundError:
         return
+    except TrialLimit as error:
+        await _fail_stream(run_id, 'text_trial_limit', str(error))
     except HTTPException:
         await _fail_stream(run_id, 'lab_access_changed', '试验资格已变化')
     except Exception:  # Provider 原始异常不得泄漏给 SSE 客户端。
