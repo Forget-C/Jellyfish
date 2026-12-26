@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AdoptLookOutput } from '../models/AdoptLookOutput';
+import type { ApiResponse_ActorImageRead_ } from '../models/ApiResponse_ActorImageRead_';
 import type { ApiResponse_bool_ } from '../models/ApiResponse_bool_';
 import type { ApiResponse_CastingDifference_ } from '../models/ApiResponse_CastingDifference_';
 import type { ApiResponse_CharacterLookRead_ } from '../models/ApiResponse_CharacterLookRead_';
@@ -22,6 +23,7 @@ import type { DeriveLook } from '../models/DeriveLook';
 import type { GenerateLook } from '../models/GenerateLook';
 import type { LookActorChoice } from '../models/LookActorChoice';
 import type { LookAngleCorrection } from '../models/LookAngleCorrection';
+import type { LookProfile } from '../models/LookProfile';
 import type { LookRemoval } from '../models/LookRemoval';
 import type { LookUploadBatch } from '../models/LookUploadBatch';
 import type { PreferredLookChoice } from '../models/PreferredLookChoice';
@@ -699,6 +701,35 @@ export class StudioCharacterLooksService {
                 'character_id': characterId,
                 'look_id': lookId,
                 'task_id': taskId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * To Profile
+     * 仅采用所选成员作为项目演员档案照，保留原套和选角。
+     * @returns ApiResponse_ActorImageRead_ Successful Response
+     * @throws ApiError
+     */
+    public static adoptLookProfile({
+        characterId,
+        lookId,
+        requestBody,
+    }: {
+        characterId: string,
+        lookId: string,
+        requestBody: LookProfile,
+    }): CancelablePromise<ApiResponse_ActorImageRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/profile',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
             },
             body: requestBody,
             mediaType: 'application/json',

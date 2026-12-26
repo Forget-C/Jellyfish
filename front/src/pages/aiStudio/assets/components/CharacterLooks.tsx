@@ -1,3 +1,5 @@
+import { AppearanceCandidateDrawer } from './AppearanceCandidateDrawer'
+import { LookProfileDialog } from './LookProfileDialog'
 import { LookDelivery } from './LookDelivery'
 import { readResourceImages } from '../resourceImages'
 import { personDraftScope } from './personDraft'
@@ -618,6 +620,7 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
       setSaving(false)
     }
   }
+  const [profileReference, setProfileReference] = useState<string>()
   const switcher = looks && looks.length > 0 && <LookSwitcher key={selected ? 'active' : 'missing'}
     looks={looks} selected={selected} disabled={saving} onSelect={requestLeave} />
   const empty = selectedId ? <Alert type="warning" message={t('当前套已失效，请重新选择')} /> : t('暂无定妆照')
@@ -649,7 +652,9 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
         onOpen()
       }}>{t('新建定妆照')}</Button>
     </section>, panel)}
-    <Modal centered title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={() => requestLeave()}
+    {open && profileReference && <AppearanceCandidateDrawer projectId={projectId} initialLookFile={profileReference}
+      onCreated={() => setProfileReference(undefined)} onClose={() => setProfileReference(undefined)} />}
+    <Modal centered title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open && !profileReference} onCancel={() => requestLeave()}
       modalRender={node => <div onKeyDown={event => {
         // 取消浏览器刷新后，焦点仍在编辑区时由本层处理退出，避免被其他浮层截走。
         if (!draft || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing
@@ -836,6 +841,8 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
                   onClose()
                   onGenerate(selected, undefined, image)
                 }}>{t('局部修改')}</Button>
+                {projectId && <LookProfileDialog projectId={projectId} characterId={characterId} characterName={characterName}
+                  lookName={selected.name} image={image} onReference={() => setProfileReference(image.file_id)} disabled={saving || !!selectionDisabled} />}
                 {batch && <Button onClick={() => setRecordId(batch.task_id)}>{t('本图生成记录')}</Button>}
                 {image.source === 'adopted' && <Tag>{t('另行采用')}</Tag>}
                 {image.source === 'derived' && <Tag>{t('衍生')}</Tag>}

@@ -298,3 +298,19 @@ class CastingDifference(BaseModel):
     actor_id: str
     actor_name: str
     retained: bool
+
+
+class LookProfile(DeriveImage):
+    """以一张已核对的造型图建立项目演员或补入已有演员档案。"""
+
+    request_id: UUID
+    name: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"\S")
+    target_actor_id: str | None = Field(default=None, min_length=1, max_length=64)
+    view_angle: LookViewAngle
+
+    @model_validator(mode="after")
+    def one_target(self):
+        """新演员名称和已有演员必须二选一。"""
+        if bool(self.name) == bool(self.target_actor_id):
+            raise ValueError("请选择已有演员或填写新演员名称")
+        return self

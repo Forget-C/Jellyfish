@@ -7,8 +7,11 @@ from sqlalchemy import select
 
 from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import CharacterLook, CharacterLookImage
-from app.models.studio import FileUsage
-from app.schemas.studio.character_looks import CharacterLookRead, DeriveLook, LookNotes, LookOrigin, LookRemoval
+from app.models.studio import Actor, ActorImage, FileUsage
+from app.schemas.studio.character_looks import LookProfile, CharacterLookRead, DeriveLook, LookNotes, LookOrigin, LookRemoval
+from app.services.studio.entity_crud import create_entity
+from app.services.studio.entity_images import create_entity_image
+from app.services.studio.person_receipts import claim_person_request
 from app.services.studio.character_looks import list_looks, read_look, require_character, require_look_file, validate_look_references
 
 
@@ -127,3 +130,42 @@ async def derive_look(db: TenantAsyncSession, character_id: str, look_id: str, b
                          usage_kind="character_look", source_ref=image_id))
     await db.flush()
     return next(item for item in await list_looks(db, owner.id) if item.id == target.id)
+
+
+async def adopt_profile(db: TenantAsyncSession, character_id: str, look_id: str, body: LookProfile):
+    """来源锁内复核具体图片，建人和写入档案成员共同提交。"""
+    role = await require_character(db, character_id, write=True)
+    if not role.project_id:
+        raise HTTPException(409, "请选择项目角色")
+    receipt, replay = await claim_person_request(
+        db, str(body.request_id), "look-profile", role.id, look_id, body.model_dump(mode="json"),
+    )
+    if replay:
+        member = await db.get(ActorImage, receipt.member_id)
+        if member is None or member.file_id != body.file_id:
+            raise HTTPException(409, "原档案照已移除或变更，请重新核对")
+        return member
+    source = next((item for item in await list_looks(db, role.id) if item.id == look_id), None)
+    if not source:
+        raise HTTPException(404, "定妆照不存在")
+    image, = await _selected_images(db, role, source, [body])
+    if image.view_angle != body.view_angle:
+        raise HTTPException(409, "来源图片角度已变化，请重新选择")
+    target = body.target_actor_id
+    if target:
+        actor = await db.get(Actor, target, with_for_update=True, populate_existing=True)
+        if actor is None or actor.id != target or actor.project_id != role.project_id:
+            raise HTTPException(404, "请选择本项目演员")
+        if await db.scalar(select(ActorImage.id).where(
+                ActorImage.actor_id == target, ActorImage.file_id == image.file_id).limit(1)):
+            raise HTTPException(409, "该演员已有此档案照，请重新核对")
+    else:
+        target = str(uuid4())
+        await create_entity(db, entity_type="actor", body={
+            "id": target, "project_id": role.project_id, "name": body.name.strip(),
+        })
+    photo = await create_entity_image(db, entity_type="actor", entity_id=target, body={
+        "file_id": image.file_id, "view_angle": image.view_angle,
+    })
+    receipt.member_id = photo["id"]
+    return photo

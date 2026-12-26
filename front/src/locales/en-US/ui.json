@@ -1,4 +1,13 @@
 {
+  "用于演员档案": "Use for actor profile",
+  "确认补入档案": "Add to profile",
+  "确认新建项目演员": "Create project actor",
+  "新演员名称": "New actor name",
+  "新建项目演员": "New project actor",
+  "补入已有演员档案": "Add to existing actor",
+  "图片可能保留妆造。只采用这张图，不改变原套和选角。": "Makeup and styling may remain. Only this photo will be used. The original look and casting stay unchanged.",
+  "仅作再生成参考": "Use only as a generation reference",
+  "已保存演员档案照": "Actor profile photo saved",
   "请确认原套及试做演员": "Confirm the original set and trial actor.",
   "排除内容": "Exclude",
   "细节强调": "Details to emphasize",

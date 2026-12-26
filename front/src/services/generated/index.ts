@@ -33,6 +33,7 @@ export type { AdoptReferenceMainRequest } from './models/AdoptReferenceMainReque
 export type { AliasCondition } from './models/AliasCondition';
 export type { AnalysisFollowup } from './models/AnalysisFollowup';
 export type { ApiResponse_Abandonment_ } from './models/ApiResponse_Abandonment_';
+export type { ApiResponse_ActorImageRead_ } from './models/ApiResponse_ActorImageRead_';
 export type { ApiResponse_ActorLibraryReceipt_ } from './models/ApiResponse_ActorLibraryReceipt_';
 export type { ApiResponse_ActorPhotoRemoval_ } from './models/ApiResponse_ActorPhotoRemoval_';
 export type { ApiResponse_bool_ } from './models/ApiResponse_bool_';
@@ -629,6 +630,7 @@ export type { LookEditValues } from './models/LookEditValues';
 export type { LookGenerationRead } from './models/LookGenerationRead';
 export type { LookImageRead } from './models/LookImageRead';
 export type { LookOrigin } from './models/LookOrigin';
+export type { LookProfile } from './models/LookProfile';
 export type { LookRemoval } from './models/LookRemoval';
 export type { LookTaskBasis } from './models/LookTaskBasis';
 export type { LookTaskRead } from './models/LookTaskRead';
