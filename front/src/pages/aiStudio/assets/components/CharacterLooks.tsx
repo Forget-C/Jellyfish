@@ -103,7 +103,7 @@ function LookAngleEditor({ image, images, disabled, onConfirm }: {
   const replacement = images.findIndex(row => row.id !== image.id && row.view_angle === image.view_angle)
   return <>
     <label>{t('校正视角')}
-      <select className="ml-1 rounded border p-1" disabled={disabled} value={angle}
+      <select className="ml-1 rounded border border-solid border-gray-300 bg-transparent p-1" disabled={disabled} value={angle}
         onChange={event => setAngle(event.target.value as LookImageRead['view_angle'])}>
         {Object.entries(angleLabels).map(([key, text]) => <option key={key} value={key}>{t(text)}</option>)}
       </select>
@@ -147,6 +147,46 @@ async function verifyReferences(references: LookEditValues['references']) {
   }
 }
 
+type LookPair = Partial<Record<'left' | 'right', string>>
+
+/** 仅比较已选成员。切套、打开管理页都不改变左右选择。 */
+function LookComparison({ looks, pair, onChange }: {
+  looks: CharacterLookRead[]
+  pair: LookPair
+  onChange: (pair: LookPair) => void
+}) {
+  const t = useUiText()
+  const sources: Record<string, string> = {
+    upload: '上传', generation: '生成', file: '文件管理', profile: '档案照', derived: '衍生',
+  }
+  const options = looks.flatMap(look => look.images.map((image, index) => ({
+    image,
+    label: [look.name, '#' + (index + 1), t(angleLabels[image.view_angle]),
+      t(sources[image.source] ?? '来源未提供'), image.actual_actor?.name ?? t('实际演员未记录')].join(' · '),
+  })))
+  return <section className="grid grid-cols-2 gap-2" aria-label={t('双图比较')}>
+    {(['left', 'right'] as const).map(side => {
+      const label = t(side === 'left' ? '左侧' : '右侧')
+      const selected = options.find(row => row.image.id === pair[side])
+      return <div key={side} className="min-w-0 space-y-2">
+        <label>{label}
+          <select className="w-full rounded border border-solid border-gray-300 bg-transparent p-1" aria-label={label} value={selected?.image.id ?? ''}
+            onChange={event => onChange({ ...pair, [side]: event.target.value })}>
+            <option value="">{t('请选择图片')}</option>
+            {options.map(row => <option key={row.image.id} value={row.image.id}>{row.label}</option>)}
+          </select>
+        </label>
+        {pair[side] && !selected && <Alert type="warning" message={t('图片不可用')} />}
+        {selected && <figure className="m-0 break-all">
+          <Image width="100%" height="35dvh" className="object-contain" alt={label}
+            src={buildFileDownloadUrl(selected.image.file_id)} />
+          <figcaption>{selected.label}</figcaption>
+        </figure>}
+      </div>
+    })}
+  </section>
+}
+
 /** 定妆照单独提交，上传中的文件不进入正式套别。 */
 export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profileLook, projectId, characterId, characterName, views, selectionDisabled, generationDisabled, onGenerate, open, onClose, onState, saveRef }: {
   panel: HTMLElement | null
@@ -174,6 +214,7 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
   const [error, setError] = useState('')
   const [params] = useSearchParams()
   const requested = params.has('file') && !params.has('borrowed') ? params.get('look') : null
+  const [pair, setPair] = useState<LookPair>()
   // 缩略图打开时由预览组定位，独立放大按钮才需要指定起始图。
   const [zoom, setZoom] = useState<{ index?: number }>()
   const [selectedId, setSelectedId] = useState(requested ?? '')
@@ -577,10 +618,13 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
     {panel && !open && createPortal(<section className="flex flex-col gap-3">
       <div className="actor-picture-heading">
         <h2>{t('角色图片')}</h2>
+        {(pair || looks?.some(look => look.images.length)) &&
+          <Button onClick={() => setPair(pair ? undefined : {})}>{t(pair ? '退出比较' : '双图比较')}</Button>}
         <Button onClick={onOpen}>{t('定妆照')}</Button>
       </div>
       {error && <Alert type="error" message={error} />}
       {switcher}
+      {looks && pair && <LookComparison looks={looks} pair={pair} onChange={setPair} />}
       {!looks ? !error && <Spin /> : !selected ? empty : <>
         <LookPerformers images={selected.images} />
         {!selected.images.length && <span>{t('尚无可用图片')}</span>}

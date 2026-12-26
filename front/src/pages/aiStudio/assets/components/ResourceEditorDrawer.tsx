@@ -918,7 +918,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   })
   const importedActor = actorCopy && resource?.origin === 'library' && resource.source_kind === 'actor' && !!resource.source_id
   const updateActions = (libraryId: string | null | undefined, imported: boolean) => {
-    if (!actorCopy || !resource?.project_id || forCasting || !libraryId) return []
+    if (!actorCopy || !resource?.project_id || !libraryId) return []
     return [
       ...(resource.can_publish_actor ? [{
         key: 'push-' + libraryId, label: imported ? uiText('更新导入来源') : uiText('更新入库副本'),
