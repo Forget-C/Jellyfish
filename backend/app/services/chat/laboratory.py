@@ -41,6 +41,7 @@ from app.services.chat.compaction import (
     COMPACTION_TIMEOUT_SECONDS, RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation,
 )
 from app.services.chat.conversation import require_conversation_generation
+from app.services.chat.lab_findings import ReadStalled
 from app.services.chat.lab_tool_results import LaboratoryContextLimit, LaboratoryReadBudget, capture_lab_tool_results, lab_result_reader
 from app.services.chat.media_tools import ChatTurnStopped, LaboratoryMediaTools, observe_rejected_tool
 from app.services.chat.harness import build_chat_agent
@@ -906,6 +907,10 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         raise
     except (ArtifactQuestionPending, ChatTurnStopped):
         await db.rollback()
+    except ReadStalled:
+        await db.rollback()
+        partial = '\n\n'.join(filter(None, (text, '回读工具结果没有新进展，已停止重复查询。请核对结果来源或提供新依据。')))
+        await finish(db, session_id, body.request_id, 'failed', partial, owner, error_code='LAB_REPLY_INCOMPLETE')
     except LaboratoryContextLimit as error:
         await db.rollback()
         partial = error.notice if reference_only else '\n\n'.join(filter(None, (text or error.prose, error.notice)))

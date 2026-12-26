@@ -134,3 +134,28 @@ def test_operation_input_remaining_limits_page_before_reservation():
         assert page['content'] and page['next_offset'] < 2048
         row = payload(database, session, 0)
         assert row['_execution_progress']['layers']['operation']['settled']['input'] <= 4800
+
+
+def test_new_page_advances_only_the_stalled_source():
+    ref = {'turn_id': '0', 'tool_call_id': 'short'}
+
+    def follow(request):
+        page = json.loads(request['messages'][-1]['content'])
+        assert page['status'] == 'already_read'
+        return read('next', offset=page['next_offset'], **ref)
+
+    cases = [*_draft(), (read('initial', **ref), 'tool_calls'), (read('same', **ref), 'tool_calls'),
+             (follow, 'tool_calls'), ('核对完成', 'stop')]
+    with workload(iter(cases), provider_handler=provider) as (client, database, receipts, _):
+        profile(database, max_input_tokens=8192)
+        session, url = _chat(client)
+        body = {'request_id': '0', 'text': '精简并核对两段。' + TEXT}
+        assert client.post(url + '/turns', json=body).status_code == 202
+        assert _finished(client, url)[-1]['type'] == 'turn.completed'
+        assert len(receipts) == 6
+        page = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+        row = payload(database, session, 0)
+        records = row['_chat_tool_results']
+        start = json.loads(records['initial']['content'])['next_offset']
+        assert page['content'] and page['content'] == records['short']['original'][start:page['next_offset']]
+        assert row['_execution_progress']['layers']['operation']['settled']['tools'] == 4

@@ -22,7 +22,7 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.models.experiment_sessions import ExperimentSession
 from app.models.llm import ModelCategoryKey
 from app.services.chat.artifact_revisions import user_turn
-from app.services.chat.lab_findings import read_correction, read_findings, with_rounds
+from app.services.chat.lab_findings import ReadStalled, read_correction, read_exploration, read_findings, with_rounds
 from app.services.chat.lab_simplification import SimplificationDispatch
 from app.services.chat.lab_operations import load_reply, save_reply
 from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR, model_input_tokens
@@ -255,10 +255,13 @@ async def admit_turn_tool(db, session, turn, *, value, media_kind=None, inferenc
     # 同一模型指令的调用标识已由 tool_step 绑定参数。接管仅补办尚缺的内层外发。
     if inference and inference in state.get('inspections', ()):
         return
-    correction = read_correction(state, row.payload.get(LAB_TOOL_RESULTS_KEY, {}), lookup) if lookup else None
+    records = row.payload.get(LAB_TOOL_RESULTS_KEY, {})
+    exploration = read_exploration(state, records, session.chat_execution['steps'], lookup) if lookup else None
+    correction = read_correction(state, records, lookup) if lookup else None
     findings = tuple(read_findings(state, row.payload)) if correction else ()
     progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value=value,
-                                 reserve=reply_reservation(state, basis, correction=correction, feedback=findings))
+                                 reserve=reply_reservation(state, basis, correction=correction, feedback=findings,
+                                                           exploration=exploration))
     if inference:
         progress['inspections'] = [*state.get('inspections', ()), inference]
     save_reply(row, root, progress)
@@ -283,7 +286,7 @@ def _delivery_plan(state, ledger, work, nested, runtime_summary):
 
 
 def reply_reservation(state, model, *, nested=None, draft=None, question=None, runtime_summary=False,
-                      correction=None, feedback=()):
+                      correction=None, feedback=(), exploration=None):
     """在当前会话锁内使用已复核的模型与引用。一次申请只提交公共裁决返回的账本。"""
     basis = BasisCheck(version_current=True, references_current=True,
                        model=ModelCheck(state['model']['model_id'], model.model_id, enabled=True))
@@ -294,7 +297,8 @@ def reply_reservation(state, model, *, nested=None, draft=None, question=None, r
         if correction:
             ledger = with_rounds(ledger)
             work = replace(work, correction=correction)
-        rules = ExecutionRules(admission, ledger)
+        history, target, alternative = exploration or (None, None, False)
+        rules = ExecutionRules(admission, ledger, history)
         context = admission.context
         result = None
 
@@ -317,9 +321,9 @@ def reply_reservation(state, model, *, nested=None, draft=None, question=None, r
             reviewed = frozenset(call.ref for call in ledger.calls.values()
                                  if control.receipt(call.ref) in ('success', 'executed'))
             findings = (Finding(question.problem, 'diagnosis'),) if question else feedback
-            problem = next(iter(correction.problems)) if correction else None
             result = rules.decide(facts, basis, ExecutionFeedback(frozenset(), findings=findings, local=True),
-                                  work=request, reviewed=reviewed, question=question, problem=problem)
+                                  work=request, reviewed=reviewed, question=question, problem=target,
+                                  alternative=alternative)
             return result
 
         control = ExecutionControl(rules.check, decide, receipt)
@@ -330,6 +334,8 @@ def reply_reservation(state, model, *, nested=None, draft=None, question=None, r
         if draft:
             work = replace(work, correction=draft.correction(state))
         decision = control.decide(work)
+        if exploration and decision.reason in ('no_progress', 'judgment_cycle'):
+            raise ReadStalled
         if decision.action != 'continue':
             raise ProviderDataError(decision.reason)
         return result

@@ -15,7 +15,7 @@ from app.models.experiment_sessions import ExperimentMessage
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.lab_access import admit_turn_tool
-from app.services.chat.lab_findings import lookup, read_feedback
+from app.services.chat.lab_findings import ReadStalled, check_batch_progress, lookup, read_feedback
 from app.services.chat.lab_operations import load_reply
 from app.services.chat.media_tools import ChatTurnStopped
 from app.services.chat.turn_recovery import checkpoint_digest
@@ -145,6 +145,8 @@ def capture_lab_tool_results(media, max_input_tokens):
             record = _media_result(result.content, result.status, reference, max_input_tokens)
         else:
             record = {'content': result.content}
+            if call['name'] == 'read_tool_result' and result.status == 'error' and result.content == _json({'status': 'no_progress'}):
+                record['stalled'] = True
             if call['name'] == 'read_tool_result' and result.status == 'success':
                 record['lookup'] = read_feedback(
                     turn.payload.get(LAB_TOOL_RESULTS_KEY, {}), call['args'], result.content,
@@ -231,20 +233,23 @@ class LaboratoryReadBudget:
                 if isinstance(m, ToolMessage) and m.tool_call_id in self.pages else m for m in messages]
 
     async def next_messages(self, media, messages):
-        if not self.pages:
-            return messages
         # 后续步骤与接管均使用首次送达的版本，不能将未读后缀自动塞回上下文。
         messages = self._apply_pages(messages)
         start = next((index + 1 for index in range(len(messages) - 1, -1, -1)
                       if isinstance(messages[index], HumanMessage)), 0)
         active = messages[start:]
-        reads = {call['id']: call for call in _model_tool_batch(active) if call['name'] == 'read_tool_result'}
-        if not reads:
+        batch = _model_tool_batch(active)
+        reads = {call['id']: call for call in batch if call['name'] == 'read_tool_result'}
+        if not batch:
             return messages
         async with media.sessions.begin() as db:
             session = await media.require_active(db)
             turn = await user_turn(db, media.session_id, media.turn_id)
+            records = turn.payload.get(LAB_TOOL_RESULTS_KEY, {})
             state, _ = await load_reply(db, session, turn)
+            check_batch_progress(state, records, session.chat_execution['steps'])
+            if not reads:
+                return messages
             layers = {key: BudgetLayer(**layer) for key, layer in state['layers'].items()}
             model = {} if self.limit is None else {'input': self.limit}
             review = check_budget(ExecutionBudget(layers, model), {'input': 0})
@@ -417,7 +422,11 @@ def lab_result_reader(media, budget):
             async with media.sessions.begin() as db:
                 session = await media.require_active(db)
                 target = lookup(dict(turn_id=turn_id, tool_call_id=tool_call_id, file_id=file_id, offset=offset, view=view))
-                await admit_turn_tool(db, session, media, value='evidence', lookup=target)
+                try:
+                    await admit_turn_tool(db, session, media, value='evidence', lookup=target)
+                except ReadStalled:
+                    return ToolMessage(content=_json({'status': 'no_progress'}), status='error',
+                                       name='read_tool_result', tool_call_id=runtime.tool_call_id)
                 if tool_call_id:
                     turn = await user_turn(db, media.session_id, turn_id) if turn_id else None
                     records = _visible_records(db, media, [turn.payload] if turn else [], file_id, tool_call_id)
