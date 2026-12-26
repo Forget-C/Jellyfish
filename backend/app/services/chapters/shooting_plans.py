@@ -9,6 +9,7 @@ from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
 from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanSummary
 from app.services.studio.project_access import require_project
+from app.services.chapters.plan_editor import new_editor, require_editor
 from app.services.chapters.production_objects import arranged, enumerate_objects
 
 
@@ -60,6 +61,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         raise HTTPException(422, "采用候选须指定已有方案和导演决定")
     arrangements = None
     if plan:
+        if body.revision:
+            require_editor(db, plan, body.edit_token)
         if body.arrangement:
             arrangements = arranged(AdoptedScript.model_validate(plan.structured_script), plan.arrangements, body.arrangement)
         if body.basis_version != plan.basis_version:
@@ -98,7 +101,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             raise HTTPException(409, "请先采用正式剧本并确认身份")
         if body.arrangement:
             arrangements = arranged(script, None, body.arrangement)
-        plan = ShootingPlan(id=plan_id, chapter_id=chapter.id, name=body.name, initial_name=body.name,
+        plan = ShootingPlan(id=plan_id, editor=new_editor(db, body.edit_token), chapter_id=chapter.id, name=body.name, initial_name=body.name,
                             basis_version=body.basis_version, revision=1, structured_script=script.model_dump(mode="json"))
         _validate_order(plan, body.shooting_order)
     if arrangements is not None:

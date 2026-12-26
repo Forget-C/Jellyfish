@@ -6,12 +6,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.chapters.direction_agent import DirectionScope
 from app.services.chapters.shooting_plans import read
+from app.services.chapters.plan_editor import require_editor
 from app.services.one_shot_agents import PLAN_DIRECTION
 from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request
 
 
 class DirectionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    edit_token: UUID
     redo: bool = False
     request_id: UUID
     revision: int = Field(ge=1)
@@ -73,10 +75,11 @@ async def submit_direction(db, chapter, plan_id, body):
     # 同一操作即使已有后续手改，也只查回原回执，不能用新依据再生成。
     request = dict(operation=PLAN_DIRECTION, request_id=body.request_id.hex,
                    target_type='shooting_direction', target_id=plan.id,
-                   request_payload=dict(chapter_id=chapter.id, **body.model_dump(mode='json', exclude_defaults=True)))
+                   request_payload=dict(chapter_id=chapter.id, **body.model_dump(mode='json', exclude_defaults=True, exclude={'edit_token'})))
     replay = await find_one_shot_request(db, **request)
     if replay:
         return replay
+    require_editor(db, plan, body.edit_token)
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
     return await create_one_shot_task(

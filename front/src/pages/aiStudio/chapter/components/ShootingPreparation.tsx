@@ -87,7 +87,7 @@ export function ShootingPreparation(props: PreparationProps) {
 function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
   const t = useUiText()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, adopt, arrange, addObject, editor, shootingOrder, setShootingOrder } =
+  const { ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, adopt, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
   const [work, setWork] = useState<string[]>([])
@@ -110,7 +110,7 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
   const leave = (next: () => void) => {
     if (busy || (risk && !window.confirm(t('方案尚未保存，放弃修改？')))) return
     if (plan) onSaved?.()
-    next()
+    void ownership.release().then(next)
   }
   const basis = script?.identity_basis
   const ready = basis?.status === 'confirmed'
@@ -132,6 +132,8 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       message={!script ? t('尚未采用正式剧本') : missing ? <MissingBasis chapter={chapter} />
         : !ready ? t('剧本身份待确认') : basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')}
       description={ready ? t('可准备专业设计和文字分镜。') : t('请先补齐依据，再准备专业设计或自动生成文字分镜。')} />
+    {ownership.status}
+    <fieldset disabled={!ownership.writable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
     {ready && editor}
     {ready && script && <ShootingScope scenes={script.scenes} order={shootingOrder} change={changeOrder}
       work={work} delivery={delivery} setWork={setWork} setDelivery={setDelivery}>
@@ -169,6 +171,7 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
     {ready && script && <ShootingObjects draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
       chapterId={chapter.id} basisVersion={chapter.basis_version}
       script={script} plan={plan} busy={busy || reviewing} add={addObject} arrange={arrange} />}
+    </fieldset>
     {script && <>
       {missing ? <p>{t('请在故事理解中补齐全文身份，再主动更新剧本。')}</p>
         : script.source_text !== chapter.raw_text && <>

@@ -3,17 +3,18 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const takeover = process.argv.includes('--takeover')
 const recovery = process.argv.includes('--recovery')
 const directing = process.argv.includes('--direction')
 const timing = process.argv.includes('--timing')
-for (const failure of directing || recovery || timing ? [false] : [true, false]) {
+for (const failure of takeover || directing || recovery || timing ? [false] : [true, false]) {
   const env = failure
     ? { CANVAS_BROWSER_ANALYSIS_TIMEOUT: '1', CANVAS_BROWSER_ANALYSIS: '{}' }
     : { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: recovery ? 16912 : timing ? 16910 : directing ? 16926 : 16807, apiPort: recovery ? 17912 : timing ? 17910 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: takeover ? 16913 : recovery ? 16912 : timing ? 16910 : directing ? 16926 : 16807, apiPort: takeover ? 17913 : recovery ? 17912 : timing ? 17910 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -43,7 +44,7 @@ for (const failure of directing || recovery || timing ? [false] : [true, false])
     await page.getByRole('textbox', { name: '全章明确要求' }).fill('不可露出窗外。')
     await click('添加动作')
     await page.getByRole('textbox', { name: '动作', exact: true }).fill('灯灭。')
-    if (!failure && !recovery) {
+    if (!failure && !recovery && !takeover) {
       if (timing) {
         await page.getByText('动作详情', { exact: true }).click()
         await page.getByRole('textbox', { name: '原稿时长' }).fill('6秒')
@@ -95,6 +96,12 @@ for (const failure of directing || recovery || timing ? [false] : [true, false])
 
 async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   const plans = path + '/shooting-plans'
+  let editToken
+  page.on('request', request => {
+    if (request.url().includes('/shooting-plans/') && ['PUT', 'POST'].includes(request.method())) {
+      editToken = request.postDataJSON().edit_token
+    }
+  })
   const tasks = async () => (await send(api + '/api/v1/film/tasks')).items.map(task => task.id)
   const originalTasks = await tasks()
   const button = (tab, name) => tab.getByRole('button', { name, exact: true })
@@ -153,7 +160,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     assert.equal(plan.requirements.target_video_model, '备选 A')
     assert.equal(plan.requirements.cinematography_requirements, '逆光')
     for (const timings of [{ unknown: { exact: 2 } }, { '': { target: -1 } }]) {
-      const data = { name: plan.name, revision: plan.revision, basis_version: plan.basis_version, requirements: { timings } }
+      const data = { edit_token: editToken, name: plan.name, revision: plan.revision, basis_version: plan.basis_version, requirements: { timings } }
       assert.equal((await page.request.put(active, { data })).status(), 422)
     }
     assert.deepEqual(await send(active), plan)
@@ -197,6 +204,29 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   await button(page, '保存方案').click()
   await saved(page)
   assert.deepEqual((await send(plans)).map(p => p.name).sort(), [initial, '夜色版'].sort())
+  if (takeover) {
+    await button(page, '返回画布列表').click()
+    await button(page, '夜色版').click()
+    await button(page, '编辑导演决定').click()
+    await value(page, '决定内容').fill('原窗口未采用')
+    const other = await device({ viewport: { width: 375, height: 812 } })
+    await other.goto(listUrl)
+    await button(other, '夜色版').click()
+    const claim = button(other, '接管方案')
+    await claim.waitFor({ timeout: 3000 })
+    assert.ok(await field(other).isDisabled())
+    await claim.click()
+    await other.getByText('本窗口正在编辑').waitFor({ timeout: 3000 })
+    await page.getByText(/其他窗口正在编辑/).waitFor({ timeout: 8000 })
+    assert.equal(await value(page, '决定内容').inputValue(), '原窗口未采用')
+    assert.ok(await button(page, '保存并采用').isDisabled())
+    await field(other).fill('已接管')
+    await saved(other)
+    assert.equal((await send(detail)).name, '已接管')
+    assert.deepEqual(await tasks(), originalTasks)
+    assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
+    return
+  }
   if (recovery) {
     const statement = '让观众与角色同时发现真相。'
     await button(page, '返回画布列表').click()
@@ -279,7 +309,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     await saved(page)
     assert.equal((await send(detail)).requirements.sound_requirements, '试写的雨声')
     const current = await send(detail)
-    const latest = await send(detail, { name: current.name, basis_version: current.basis_version, revision: current.revision,
+    const latest = await send(detail, { edit_token: editToken, name: current.name, basis_version: current.basis_version, revision: current.revision,
       requirements: { ...current.requirements, sound_requirements: '另处已保存的风声' } }, 'PUT')
     const conflict = page.waitForResponse(response => response.request().method() === 'PUT' && response.status() === 409)
     await sound.fill('旧窗口草稿')
@@ -324,6 +354,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   await button(fresh, '夜色版').nth(1).click()
   await fresh.getByRole('dialog', { name: '拍摄准备' }).getByText('灯灭。', { exact: true }).waitFor()
   await check(fresh, '慢速', '', '留白', '动漫')
+  await button(fresh, '接管方案').click()
   await field(fresh).fill('另一套')
   await saved(fresh)
   assert.deepEqual((await send(plans)).map(p => p.name).sort(), ['另一套', '夜色版'].sort())
@@ -373,7 +404,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   assert.deepEqual((await send(path)).structured_script, before.structured_script)
   assert.deepEqual(await send(otherUrl), otherPlan)
   for (const shooting_order of [['unknown'], [ids[0], ids[0]]]) {
-    const data = { name: current.name, revision: current.revision, basis_version: current.basis_version, shooting_order }
+    const data = { edit_token: editToken, name: current.name, revision: current.revision, basis_version: current.basis_version, shooting_order }
     assert.equal((await page.request.put(active, { data })).status(), 422)
   }
   assert.deepEqual(await send(active), current)
@@ -418,13 +449,13 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   assert.deepEqual(final.direction, { statement, decisions: { [item]: local } })
   assert.deepEqual(final.structured_script, before.structured_script)
   assert.deepEqual(final.requirements, current.requirements)
-  const stale = { name: final.name, revision: final.revision - 1, basis_version: final.basis_version,
+  const stale = { edit_token: editToken, name: final.name, revision: final.revision - 1, basis_version: final.basis_version,
     requirements: { ...final.requirements, sound_requirements: '旧窗口的雨声' } }
   assert.equal((await page.request.put(active, { data: stale })).status(), 409)
   assert.deepEqual((await send(path)).structured_script, before.structured_script)
   assert.deepEqual(await send(otherUrl), otherPlan)
   for (const decisions of [{ missing: local }, { [item]: '  ' }]) {
-    const data = { name: final.name, revision: final.revision, basis_version: final.basis_version, direction: { decisions } }
+    const data = { edit_token: editToken, name: final.name, revision: final.revision, basis_version: final.basis_version, direction: { decisions } }
     assert.equal((await page.request.put(active, { data })).status(), 422)
   }
   assert.deepEqual(await send(active), final)
@@ -482,7 +513,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     }
     await conflict(() => send(project, { sound_requirements: '钟声' }, 'PATCH'), /项目要求已更新/)
     assert.deepEqual(await send(active), applied)
-    await conflict(() => send(active, { revision: applied.revision, name: applied.name, basis_version: applied.basis_version,
+    await conflict(() => send(active, { edit_token: editToken, revision: applied.revision, name: applied.name, basis_version: applied.basis_version,
       requirements: { ...applied.requirements, creative_direction: '慢速拉远' } }, 'PUT'), /方案已更新/)
     assert.equal((await send(active)).requirements.creative_direction, '慢速拉远')
     assert.deepEqual(await send(otherUrl), otherPlan)
@@ -495,7 +526,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     assert.equal((await send(project)).editing_requirements, '转身后切黑，停顿一秒')
     assert.equal((await send(active)).requirements.editing_requirements, '转身后切黑')
     assert.deepEqual(await send(otherUrl), otherPlan)
-    const incomplete = { revision: applied.revision + 1, name: applied.name, basis_version: applied.basis_version,
+    const incomplete = { edit_token: editToken, revision: applied.revision + 1, name: applied.name, basis_version: applied.basis_version,
       expected_project_requirements: {} }
     assert.equal((await page.request.put(active, { data: incomplete })).status(), 422)
     console.log('comparison', applied.id, applied.revision, applied.requirements)
@@ -563,7 +594,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   await redo()
   const id = (await (await approved).json()).data.task_id
   await button(page, '选择备选 2').waitFor()
-  const selection = { revision: final.revision, name: final.name, basis_version: final.basis_version,
+  const selection = { edit_token: editToken, revision: final.revision, name: final.name, basis_version: final.basis_version,
     direction_task_id: id, direction: { statement, decisions: { [item]: second } } }
   for (const direction of [{ statement: '越界修改', decisions: { [item]: second } },
     { statement, decisions: { [item]: '未提议的内容' } }]) {

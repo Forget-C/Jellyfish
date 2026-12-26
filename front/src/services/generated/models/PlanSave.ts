@@ -7,6 +7,7 @@ import type { ParticipantArrangement } from './ParticipantArrangement';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
 export type PlanSave = {
+    edit_token: string;
     /**
      * 采用导演候选时传入原任务编号
      */
