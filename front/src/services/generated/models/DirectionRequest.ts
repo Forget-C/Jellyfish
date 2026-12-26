@@ -8,6 +8,10 @@ export type DirectionRequest = {
      */
     performance?: boolean;
     /**
+     * 仅为指定剧本场次生成剪辑候选
+     */
+    editing?: boolean;
+    /**
      * 以本条所属场次补缺美术、摄影及本条声音
      */
     collaboration?: ('combined' | 'split' | null);

@@ -12,7 +12,11 @@ import type { SharedLook } from './SharedLook';
 export type PlanSave = {
     edit_token: string;
     /**
-     * 采用导演、美术或摄影候选时传入原任务编号
+     * 创作者明确排除候选中的剧情变化建议
+     */
+    exclude_story_change?: boolean;
+    /**
+     * 采用专业候选时传入原任务编号
      */
     direction_task_id?: (string | null);
     /**
