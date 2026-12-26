@@ -8,7 +8,7 @@ import sqlite3
 from tests.simplification_baseline import RESULT, TEXT, wait_for, workload
 
 
-def run(mode="default"):
+def run(mode="default", *, receipt="success", verify=None):
     arrivals = []
 
     def progress():
@@ -18,7 +18,7 @@ def run(mode="default"):
 
     def respond(_):
         arrivals.append(progress())
-        return "success"
+        return receipt
 
     with workload(respond) as (client, database, requests, launch):
         def read(path):
@@ -72,6 +72,9 @@ def run(mode="default"):
         settled, = final["calls"].values()
         assert settled["ref"] == call["ref"] and settled["status"] == "success"
         assert final["outcome"] == "goal_met"
+        if verify:
+            verify(final, result["usage"]["stages"]["script_simplify"], payload)
+            return
         assert settled["settled"] == {"requests": 1, "input": 120, "output": 30}
         stage = result["usage"]["stages"]["script_simplify"]
         assert (stage["requests"], stage["input_tokens"], stage["output_tokens"]) == (1, 120, 30)

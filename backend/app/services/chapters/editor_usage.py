@@ -1,4 +1,4 @@
-"""原文编辑任务只记录模型实收，不改变调用参数和预算。"""
+"""原文编辑任务分列模型实报与估算，不改变调用参数和预算。"""
 
 from contextvars import ContextVar
 from time import monotonic
@@ -53,6 +53,10 @@ class EditorUsage(BaseCallbackHandler):
                 usage = call["usage"]
                 self.stage.input_tokens += usage["input"] or 0
                 self.stage.output_tokens += usage["output"] or 0
+                if usage["cached"] is not None:
+                    self.stage.cached_tokens = (self.stage.cached_tokens or 0) + usage["cached"]
+                self.stage.estimated_input += usage["estimated_input"] or 0
+                self.stage.estimated_output += usage["estimated_output"] or 0
                 self.stage.unavailable += int(usage["input"] is None or usage["output"] is None)
         if not self.stage.requests:
             return None

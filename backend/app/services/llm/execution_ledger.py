@@ -66,16 +66,44 @@ def reserve_model(task, admission, body, capability, worker_id):
     return ref
 
 
+def _count(raw, key):
+    value = raw.get(key) if isinstance(raw, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def response_usage(response, request):
+    """完整文本可按 UTF-8 字节估算。工具或不完整输出缺报时保留占用。"""
+    raw = response.usage if isinstance(response.usage, dict) else {}
+    reported_input = _count(raw, "prompt_tokens")
+    reported_output = _count(raw, "completion_tokens")
+    cached = _count(raw.get("prompt_tokens_details", raw.get("input_tokens_details")), "cached_tokens")
+    if cached is not None and reported_input is not None and cached > reported_input:
+        cached = None
+    estimated_input = request["input"] if reported_input is None else None
+    estimated_output = None
+    # 只看可见正文无法覆盖额外的推理、音频等输出。
+    details = raw.get("completion_tokens_details") or raw.get("output_tokens_details")
+    if reported_output is None and not details and response.choices and all(
+        choice.finish_reason == "stop" and choice.text and not choice.tool_calls
+        for choice in response.choices
+    ):
+        estimated_output = sum(len(choice.text.encode()) for choice in response.choices)
+    return TokenUsage(
+        input=reported_input, output=reported_output, cached=cached, cost_micros=_count(raw, "cost_micros"),
+        estimated_input=estimated_input, estimated_output=estimated_output,
+        source="utf8_bytes" if estimated_input is not None or estimated_output is not None else None,
+    )
+
+
 async def settle_model(access, task_id, ref, response):
     """在 Worker 循环重读原调用，只有该调用可结算本次响应。"""
-    raw = response.usage or {}
-    usage = TokenUsage(input=raw.get("prompt_tokens"), output=raw.get("completion_tokens"))
     async with access.session() as db, db.begin():
         task = await db.get(Task, task_id, with_for_update=True)
         state = task.execution_progress
         ledger = CallLedger(ExecutionBudget(_LAYERS.validate_python(state["layers"])),
                             _CALLS.validate_python(state["calls"]))
         active = task.worker_instance_id == ref.owner and task.status == "running" and not task.cancel_requested_at
+        usage = response_usage(response, state["requests"][ref.call_id])
         result = record_call(ledger, ref, "success" if active else "late", usage=usage)
         if result.reason in ("conflict", "unmatched"):
             raise ProviderDataError(result.reason)
