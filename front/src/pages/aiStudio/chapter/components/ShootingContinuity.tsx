@@ -61,28 +61,31 @@ export function ShootingContinuity({ script, proof, order, waits, positions, pla
   const targets = new Set([...related].flatMap(id => [items.get(id)?.scene.id ?? '', id]))
   const decisions = [...targets].filter(Boolean).map(id => ({ id, text: decision(id) }))
   const location = (id: string) => positions.get(id) ?? t('第 {{count}} 场', { count: script.scenes.findIndex(s => s.id === id) + 1 })
+  const checks = rows.map(({ edge, note, save }) => {
+    const { source, target } = edge
+    const scene = items.get(source)?.scene.id
+    const missing = !scene || status(source) || status(target)
+    const looks = plan?.shared_looks?.filter(look => {
+      const design = plan.object_designs?.find(d => d.object_id === look.object_id && d.scene_id === scene)
+      return design?.choice?.method !== 'exclude' && plan.production_objects?.find(o => o.id === look.object_id)
+        ?.uses.some(use => use.scene_id === scene && (!use.item_id || use.item_id === source)
+          && (use.look_id ?? design?.look_id) === look.id)
+    }) ?? []
+    const selected = looks.find(look => look.id === note?.look_id)
+    const current: ContinuityNote = note ?? { edge, need: 'script' }
+    const basis = JSON.stringify([current.need, selected?.id, selected?.description, !!missing,
+      ...[source, target].flatMap(id => [decision(items.get(id)?.scene.id ?? ''), decision(id)])])
+    const stale = current.action && basis !== current.basis
+    const held = current.action && !['carry', 'exception'].includes(current.action)
+    const paused = stale || held || missing || current.need === 'footage' || (current.need === 'look' && !selected)
+    return { edge, save, scene, looks, selected, current, basis, stale, held, missing, paused }
+  })
   const content = <section aria-label={handoff ? t('交接限制') : t('剧本承接')}>
       <strong>{t('剧本承接')} · {count}</strong>
       {!handoff && <p>{t('按剧本引用查阅，不需要等待实拍。')}</p>}
       {!!edges.length && <p>{t('只暂停所列承接，独立工作可继续。')}</p>}
-      {rows.map(({ edge, note, save }, index) => {
+      {checks.map(({ edge, save, scene, looks, selected, current, basis, stale, held, missing }, index) => {
         const { kind, subject, source, target } = edge
-        const scene = items.get(source)?.scene.id
-        const boards = new Set(rows.filter(row => row.edge.target === target && row.note?.need === 'board')
-          .map(row => items.get(row.edge.source)?.scene.id))
-        const missing = !scene || status(source) || status(target)
-        const looks = plan?.shared_looks?.filter(look => {
-          const design = plan.object_designs?.find(d => d.object_id === look.object_id && d.scene_id === scene)
-          return design?.choice?.method !== 'exclude' && plan.production_objects?.find(o => o.id === look.object_id)
-            ?.uses.some(use => use.scene_id === scene && (!use.item_id || use.item_id === source)
-              && (use.look_id ?? design?.look_id) === look.id)
-        }) ?? []
-        const selected = looks.find(look => look.id === note?.look_id)
-        const current: ContinuityNote = note ?? { edge, need: 'script' }
-        const basis = JSON.stringify([current.need, selected?.id, selected?.description, !!missing,
-          ...[source, target].flatMap(id => [decision(items.get(id)?.scene.id ?? ''), decision(id)])])
-        const stale = current.action && basis !== current.basis
-        const held = current.action && !['carry', 'exception'].includes(current.action)
         // 这里仅判断续办条件。未接入下游分镜和选片时，不能用实证备注代替选用结果。
         const guidance = () => {
           if (stale) return t('处理依据已变化，请复查此项。')
@@ -91,9 +94,13 @@ export function ShootingContinuity({ script, proof, order, waits, positions, pla
           if (current.need === 'footage') return t('缺少指定前镜选用素材，请在选用后继续。')
           if (current.need === 'look' && !selected) return t('缺少造型决定，请先采用并指定来源造型。')
           if (current.need !== 'board') return t('已有依据，可继续。')
-          if (!plan?.shooting_order.includes(scene) || scene === items.get(target)?.scene.id) {
+          if (!scene || !plan?.shooting_order.includes(scene) || scene === items.get(target)?.scene.id) {
             return t('来源不在可等待的前场范围内。')
           }
+          // 同一条目的其他必要依据仍缺失时，单独等一个前场也无法续办。
+          const related = checks.filter(row => row.edge.target === target)
+          if (related.some(row => row.paused)) return t('此项暂停，处理后请主动继续。')
+          const boards = new Set(related.filter(row => row.current.need === 'board').map(row => row.scene))
           return boards.size > 1 ? t('多个必要前场未就绪，暂停此项，齐备后请主动继续。')
             : t('缺少前场分镜，有效授权内可自动等待此场。')
         }
@@ -117,7 +124,7 @@ export function ShootingContinuity({ script, proof, order, waits, positions, pla
           {current.shot && <p>{t('指定前镜')} · {current.shot}</p>}
           {!plan && missing && <p>{guidance()}</p>}
           {plan && <div>
-            <select aria-label={subject + t('承接依据')} value={selected?.id ?? note?.need ?? 'script'} disabled={busy}
+            <select aria-label={subject + t('承接依据')} value={selected?.id ?? current.need} disabled={busy}
               style={{ minHeight: 40, maxWidth: '100%' }}
               onChange={e => {
                 const value = e.target.value
