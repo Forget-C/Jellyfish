@@ -300,6 +300,12 @@ class SourceAnalysisRequest(TaskRetryRequest):
     basis_version: str | None = None
 
 
+async def admission_metadata(db, task_id):
+    """首发与幂等回放均只展示原受理时的分段估计。"""
+    plan = await db.scalar(select(Task.input_snapshot['source_plan']).where(Task.id == task_id))
+    return {'source_plan': plan} if plan else None
+
+
 async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_project=None):
     """原文分析由服务端读取正式章节，重复请求沿用原任务。"""
     from app.services.chapters.analysis import basis

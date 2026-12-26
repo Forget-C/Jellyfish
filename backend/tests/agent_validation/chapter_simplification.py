@@ -1,6 +1,10 @@
 """正式章经公开操作形成历史和大纲，浏览器核实丢失的精简受理。"""
+import argparse
 import json
 import subprocess
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from tests.simplification_baseline import BACKEND, workload
 from .controlled import CHAPTER, provider
@@ -11,11 +15,11 @@ SOURCE = "阿旧出场。灯亮。"
 RESULT = dict(simplified_script_text="阿旧来，灯亮。", simplification_summary="压缩出场动作。")
 
 
-def run():
+def run(drafts=False):
     if (BACKEND / ".env").exists():
         raise RuntimeError("需要无 .env 的隔离工作树")
     replies = []
-    with workload(iter(replies), provider_handler=provider) as (client, _, receipts, launch):
+    with TemporaryDirectory() as folder, workload(iter(replies), provider_handler=provider) as (client, _, receipts, launch):
         def read(path=CHAPTER):
             return client.get(path).raise_for_status().json()["data"]
 
@@ -46,16 +50,33 @@ def run():
         assert read()["summary_from_outline"] and read()["understanding"]["outline"]
         assert read(CHAPTER + "/history")
         count = len(receipts)
-        def simplify(request):
-            assert request["messages"][-1]["content"].strip() == f"## 原文剧本\n{SOURCE}\n\n## 输出"
-            return json.dumps(RESULT)
+        if drafts:
+            replies.append((json.dumps(dict(simplified_script_text="雨停。", simplification_summary="删除重复。")), "stop"))
+            replies.append((json.dumps({**RESULT, "simplified_script_text": "  "}), "stop"))
+            replies.append((json.dumps(RESULT), "length"))
+            replies.append((json.dumps(dict(simplified_script_text="灯灭。", simplification_summary="突出熄灯。")), "stop"))
 
-        replies.append((simplify, "stop"))
-        subprocess.run(["node", "tests/chapterSimplificationLive.mjs", str(client.base_url)],
-                       cwd=BACKEND.parent / "front", check=True, timeout=100)
-        request, = receipts[count:]
-        assert request["http"] == 200
+            def late(_request):
+                deadline = time.monotonic() + 30
+                while not (Path(folder) / "edited").exists():
+                    assert time.monotonic() < deadline
+                    time.sleep(.05)
+                return json.dumps(dict(simplified_script_text="夜深。", simplification_summary="省略钟声。"))
+
+            replies.append((late, "stop"))
+            expected = ["雨停了。雨停了。", "空白样本。", "截断样本。", "灯灭了。灯灭了。", "钟响。夜深了。"]
+        else:
+            replies.append((json.dumps(RESULT), "stop"))
+            expected = [SOURCE]
+        subprocess.run(["node", "tests/chapterSimplificationLive.mjs", str(client.base_url),
+                        "drafts" if drafts else "saved", folder],
+                       cwd=BACKEND.parent / "front", check=True, timeout=160)
+        for source, receipt in zip(expected, receipts[count:], strict=True):
+            assert receipt["http"] == 200
+            assert receipt["request"]["messages"][-1]["content"].strip() == f"## 原文剧本\n{source}\n\n## 输出"
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--drafts", action="store_true")
+    run(parser.parse_args().drafts)

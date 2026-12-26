@@ -2809,7 +2809,7 @@ function ChapterEditor({
           ? uiText("浏览器暂存不可用。")
           : uiText(creating ? "有新建稿暂存损坏，无法续写。" : "本章暂存损坏，已打开正式内容。")} />}
         {historicalTask && <TaskResultDialog taskId={historicalTask}
-          simplification={{ current: condensedText || rawText, basis: receipts.simplify?.id === historicalTask ? receipts.simplify.source : null }}
+          simplification={{ current: rawText, basis: receipts.simplify?.id === historicalTask ? receipts.simplify.source : null }}
           onClose={() => setHistoricalTask(undefined)} />}
         {!checkOpen && sourceTaskError && <Alert type="warning" message={sourceTaskError} />}
         {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'
