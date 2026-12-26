@@ -11,6 +11,14 @@ from app.models.types import AssetViewAngle
 LookViewAngle = Literal["FRONT", "LEFT", "RIGHT", "TOP", "BACK", "THREE_QUARTER", "DETAIL", "UNKNOWN"]
 
 
+class LookImageSelection(BaseModel):
+    """核对用户看到的目标视角和对应范围内的原选择。"""
+
+    model_config = ConfigDict(extra="forbid")
+    expected_angle: LookViewAngle
+    expected_image_id: str | None = Field(min_length=1, max_length=64)
+
+
 class LookAngleCorrection(BaseModel):
     """仅核对涉及的原视角与两侧默认图，不要求整套版本一致。"""
 

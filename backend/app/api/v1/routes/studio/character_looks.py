@@ -1,12 +1,15 @@
 """项目角色定妆照。"""
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
+from pydantic import BeforeValidator
 from fastapi import APIRouter, Depends, Form, UploadFile
 
 from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
-from app.schemas.studio.character_looks import ConfirmLookRegeneration, LookRegenerationPreview, AdoptLookOutput, LookProfile, LookAngleCorrection, LookViewAngle
+from app.schemas.studio.character_looks import (
+    ConfirmLookRegeneration, LookRegenerationPreview, AdoptLookOutput, LookProfile, LookAngleCorrection, LookViewAngle, LookImageSelection,
+)
 from app.schemas.studio.cast_images import ActorImageRead
 from app.schemas.task import TaskCreatedRead, TaskOutputRead
 from app.services.studio.portrait_delivery import recover_portrait
@@ -152,10 +155,12 @@ async def edit_look(
 @router.put("/{look_id}/images/{image_id}/selection/{choice}", operation_id="select_character_look_image")
 async def choose_image(
     character_id: str, look_id: str, image_id: str, choice: Literal["primary", "view-default"],
+    # 旧版调用既有无请求体，也有空对象。非空请求必须完整指定原值。
+    body: Annotated[LookImageSelection | None, BeforeValidator(lambda data: None if data == {} else data)] = None,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[CharacterLookRead]:
     """设置套内主图或该成员实际视角的默认图。"""
-    return success_response(await select_look_image(db, character_id, look_id, image_id, choice))
+    return success_response(await select_look_image(db, character_id, look_id, image_id, choice, body))
 
 
 @router.put("/{look_id}/images/{image_id}/angle", operation_id="correct_character_look_angle")

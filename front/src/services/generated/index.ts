@@ -631,6 +631,7 @@ export type { LookAngleCorrection } from './models/LookAngleCorrection';
 export type { LookEditValues } from './models/LookEditValues';
 export type { LookGenerationRead } from './models/LookGenerationRead';
 export type { LookImageRead } from './models/LookImageRead';
+export type { LookImageSelection } from './models/LookImageSelection';
 export type { LookOrigin } from './models/LookOrigin';
 export type { LookProfile } from './models/LookProfile';
 export type { LookRegenerationPreview } from './models/LookRegenerationPreview';

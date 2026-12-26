@@ -603,9 +603,15 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
         setLooks(data)
         return
       }
+      const image = selected.images.find(item => item.id === imageId)
+      if (!image) return
       const member = { characterId, lookId: selected.id, imageId }
       const { data } = typeof choice === 'string'
-        ? await StudioCharacterLooksService.selectCharacterLookImage({ ...member, choice })
+        ? await StudioCharacterLooksService.selectCharacterLookImage({ ...member, choice, requestBody: {
+          expected_angle: image.view_angle,
+          expected_image_id: selected.images.find(item => choice === 'primary'
+            ? item.is_primary : item.view_angle === image.view_angle && item.is_view_default)?.id ?? null,
+        } })
         : await StudioCharacterLooksService.correctCharacterLookAngle({ ...member, requestBody: choice })
       if (!data) throw new Error(t('结果不明，请用原请求重试'))
       if (choice === 'primary') onCommitted(t('定妆照主图'))
