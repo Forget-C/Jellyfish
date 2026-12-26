@@ -40,6 +40,7 @@ from app.schemas.storyboard_interaction import StoryboardDialogueMessage
 
 from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
 from app.services.chapters.simplification import freeze_simplification
+from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import chapter_entry, freeze_source, reserve_source, settle_source, source_tool_decision
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
@@ -1038,6 +1039,9 @@ class TaskService:
                 row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'usage_plan': row.id,
                                               'receipt': receipt.model_dump(mode='json')}
         await self._settle_operation_time(row)
+        if (row.execution_progress or {}).get("source_basis"):
+            owner = row.input_snapshot["operation_root"]
+            save_review(row if owner == row.id else await self._operation_root(owner), row.id, None)
         state = row.storyboard_interaction or {}
         if chapter_entry(row) and state.get("receipt"):
             # 结束时固定方案累计，后续重试只调整操作余额和自己的回执。
@@ -1189,6 +1193,15 @@ class TaskService:
                 raise task_budget.BudgetExceeded("工具结果没有后续读取额度")
             if approval.action != "continue":
                 raise task_budget.BudgetExceeded(f"章节工具未获准：{approval.reason}")
+            if budget.tool_value == "candidate" and budget.event_progress:
+                plan_review(root, row, budget.event_progress)
+        if pending and root:
+            reserve_review(root, row, budget)
+        if pending is False and (row.execution_progress or {}).get("pending_review"):
+            state = dict(row.execution_progress)
+            step = state.pop("pending_review")
+            row.execution_progress = state
+            save_review(root, row.id, step)
         if pending is False and budget.source_call:
             settle_source(row, budget)
         if root and organization is None:
