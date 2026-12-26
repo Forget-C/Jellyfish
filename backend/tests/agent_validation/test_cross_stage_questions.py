@@ -10,6 +10,19 @@ from .test_fact_handover import identities, original
 from .test_identity_clues import PEOPLE
 
 
+def annotations(ids):
+    refs = [dict(excerpt='工程师', occurrence=2, targets=[], candidates=[ids['工程师']], role='物主',
+                 certainty='未知', reason='另有同称谓者', evidence=['工程师的眼镜']),
+            dict(excerpt='他', targets=[ids['阿旧']], role='主体', certainty='已确定',
+                 reason='紧承接收方', evidence=['递给阿旧'])]
+    clue = dict(unit=1, excerpt='另一位工程师', kind='称谓',
+                candidates=[dict(target=ids['工程师'], evidence=dict(unit=1, excerpt='工程师在车间外'),
+                                 reason='同称谓', uncertainty='另一位')],
+                question=dict(kind='漏人', impact='眼镜物主未定', suggestion='核实是否新增第二位工程师',
+                              counterevidence=[dict(unit=1, excerpt='另一位工程师进门')]))
+    return refs, clue
+
+
 def test_cross_stage_questions():
     raw = inputs().raw_text[:22] + '他转身。另一位工程师进门。'
     people = identities(raw)
@@ -34,15 +47,7 @@ def test_cross_stage_questions():
         upstream = read()['understanding']['identity_reading']
         ids = {p['name']: p['id'] for p in upstream['identities']}
         assert upstream['rounds_used'] == 0
-        refs = [dict(excerpt='工程师', occurrence=2, targets=[], candidates=[ids['工程师']], role='物主',
-                     certainty='未知', reason='另有同称谓者', evidence=['工程师的眼镜']),
-                dict(excerpt='他', targets=[ids['阿旧']], role='主体', certainty='已确定',
-                     reason='紧承接收方', evidence=['递给阿旧'])]
-        clue = dict(unit=1, excerpt='另一位工程师', kind='称谓',
-                    candidates=[dict(target=ids['工程师'], evidence=dict(unit=1, excerpt='工程师在车间外'),
-                                     reason='同称谓', uncertainty='另一位')],
-                    question=dict(kind='漏人', impact='眼镜物主未定', suggestion='核实是否新增第二位工程师',
-                                  counterevidence=[dict(unit=1, excerpt='另一位工程师进门')]))
+        refs, clue = annotations(ids)
 
         def annotate(request):
             payload = json.loads(request['messages'][-1]['content'])
