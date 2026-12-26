@@ -24,6 +24,16 @@ class ArtDecision(BaseModel):
     text: str = Field(min_length=1)
 
 
+class EditingDecision(BaseModel):
+    """按场次记录剪辑意图，制作边界和备选拍法不进入播放顺序。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    coverage: str = Field(min_length=1)
+    transition: str = ""
+    continuity: str = ""
+    production: str = ""
+    alternate: str = ""
+
+
 class SoundDecision(BaseModel):
     """条目编号唯一引用剧本中的台词、说话人和顺序。计划不改剧情认知或实际结果。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -58,8 +68,9 @@ class ShootingSpace(BaseModel):
 
 
 class PlanDirection(BaseModel):
-    """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、按条目定位的声音及按参与者定位的临场表演。"""
+    """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、剪辑、按条目定位的声音及按参与者定位的临场表演。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    editing: dict[str, EditingDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     performance: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     spaces: list[ShootingSpace] = Field(default_factory=list, exclude_if=lambda value: not value)
     camera: dict[str, CameraDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
@@ -105,7 +116,8 @@ class PlanEditorRead(BaseModel):
 
 class PlanSave(BaseModel):
     edit_token: UUID
-    direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用导演、美术或摄影候选时传入原任务编号")
+    exclude_story_change: bool = Field(False, strict=True, description="创作者明确排除候选中的剧情变化建议")
+    direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用专业候选时传入原任务编号")
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     expected_project_requirements: PlanRequirements | None = Field(
         None, description="主动核对时提交所见项目要求，仅用于写入前检查，不存入方案")

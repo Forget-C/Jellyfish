@@ -8,6 +8,10 @@ export type DirectionRequest = {
      */
     performance?: boolean;
     /**
+     * 仅为指定剧本场次生成剪辑候选
+     */
+    editing?: boolean;
+    /**
      * 仅为指定剧本条目生成声音候选
      */
     sound?: boolean;

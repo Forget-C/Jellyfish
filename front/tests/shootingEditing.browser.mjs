@@ -41,6 +41,8 @@ try {
   await click('新建拍摄方案')
   await page.getByRole('textbox', { name: '剪辑要求', exact: true }).fill('先声后画，保持三秒停顿')
   await page.getByRole('textbox', { name: '美术要求', exact: true }).fill('旧工业风')
+  await page.getByLabel('时长范围').selectOption('call')
+  await page.getByLabel('目标秒数').fill('9')
   await click('编辑导演决定')
   await page.getByRole('textbox', { name: '决定内容' }).fill('只有观众听清澄清，阿青不知情')
   await click('保存并采用')
@@ -82,6 +84,7 @@ try {
   const scope = JSON.parse(calls[1].at(-1))
   assert.equal(scope.suggestion, '保留听筒尾音')
   assert.equal(scope.requirements.editing_requirements, '先声后画，保持三秒停顿')
+  assert.equal(scope.requirements.timings.call.target, 9)
   assert.equal(scope.statement, '只有观众听清澄清，阿青不知情')
   assert.deepEqual(scope.scenes[0].items.map(i => i.text), [line, '阿青没有回应。'])
   assert.equal(scope.scenes[0].items[0].attributes.performance, '急促')
@@ -89,7 +92,14 @@ try {
   assert.equal(await panel.getByRole('button', { name: '采用剪辑决定' }).isDisabled(), true)
   await panel.getByLabel('保留原剧情，排除这项建议').check()
   const request = receipt.request().postDataJSON()
-  for (const patch of [{ camera: true }, { art_place: '' }, { target: 'line' }]) {
+  const unchecked = {
+    revision: before.revision, edit_token: request.edit_token, basis_version: before.basis_version,
+    name: before.name, direction_task_id: taskId,
+    direction: { ...before.direction, editing: { later, call: result.result.editing } },
+  }
+  assert.equal((await page.request.put(detail, { data: unchecked })).status(), 409)
+  assert.deepEqual(await send(detail), before)
+  for (const patch of [{ sound: true }, { performance: true }, { camera: true }, { art_place: '' }, { target: 'line' }]) {
     const data = { ...request, request_id: crypto.randomUUID(), ...patch }
     assert.equal((await page.request.post(detail + '/direction-tasks', { data })).status(), 422)
   }
@@ -99,9 +109,10 @@ try {
   assert.ok(response.ok(), await response.text())
   const body = response.request().postDataJSON()
   assert.equal(body.direction_task_id, taskId)
+  assert.equal(body.exclude_story_change, true)
   await panel.locator('span').filter({ hasText: '听筒细节、站台环境和阿青反应' }).first().waitFor({ timeout: 5000 })
   const adopted = await send(detail)
-  const data = { ...body, revision: adopted.revision, direction_task_id: undefined }
+  const data = { ...body, revision: adopted.revision, direction_task_id: undefined, exclude_story_change: undefined }
   for (const editing of [{ line: later }, { call: { ...later, playback: ['低角度'] } }, { call: { coverage: ' ' } }]) {
     assert.equal((await page.request.put(detail, { data: { ...data, direction: { ...body.direction, editing } } })).status(), 422)
   }

@@ -553,6 +553,7 @@ export type { DraftRead } from './models/DraftRead';
 export type { DraftScene } from './models/DraftScene';
 export type { DraftShootingNote } from './models/DraftShootingNote';
 export type { DuplicateChoice } from './models/DuplicateChoice';
+export type { EditingDecision } from './models/EditingDecision';
 export type { EditorAccess } from './models/EditorAccess';
 export type { EditorCommand } from './models/EditorCommand';
 export type { EffectiveModelCapabilities } from './models/EffectiveModelCapabilities';

@@ -153,7 +153,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             from app.services.chapters.plan_direction import check_choice
             if not same_order or not same_requirements:
                 raise HTTPException(409, "请先保存方案变化")
-            await check_choice(db, chapter, plan, body.direction_task_id, direction)
+            await check_choice(db, chapter, plan, body.direction_task_id, direction, body.exclude_story_change)
         plan.name = body.name
         plan.revision += 1
     else:
@@ -200,6 +200,10 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                 for key, text in performance.items():
                     if key not in allowed and (plan.direction or {}).get("performance", {}).get(key) != text:
                         raise HTTPException(422, "请选择拍摄范围内实际参与表演的人物")
+            for key, row in direction.get("editing", {}).items():
+                if row != (plan.direction or {}).get("editing", {}).get(key):
+                    if key not in (body.shooting_order if body.shooting_order is not None else plan.shooting_order):
+                        raise HTTPException(422, "请选择拍摄范围内的剪辑场次")
             if not set(direction.get("sound", {})).issubset(
                     item["id"] for scene in plan.structured_script["scenes"] for item in scene["items"]):
                 raise HTTPException(422, "声音决定须属于本方案的剧本条目")

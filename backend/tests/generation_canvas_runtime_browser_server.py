@@ -162,6 +162,10 @@ class ControlledModel:
             candidate = dict(target=scope['target'], excerpt=excerpt, text=text, status=status)
             if scope.get('performance') and scope['target'] == 'voice' and status == 'candidate':
                 candidate['alternatives'] = ['为保护同伙而隐瞒']
+            if scope.get('editing') and status == 'candidate':
+                coverage = '听筒细节、站台环境和阿青反应'
+                candidate.update(text=coverage, editing=dict(coverage=coverage, transition='尾音桥接，停顿后切阿青反应'),
+                                 story_change='提前揭示来电者身份？')
             if scope.get('sound') and status == 'candidate':
                 candidate.update(text='听筒人声优先，远处列车声压低', sound=dict(
                     layers='听筒人声优先，远处列车声压低', delivery='急促，右侧电话音，字音清晰',
