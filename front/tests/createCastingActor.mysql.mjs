@@ -19,6 +19,8 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   const open = async current => {
     await page.goto(origin + '/projects/' + project.id + '?tab=roles')
+    await button('林渡').or(button('青年林渡')).first().waitFor()
+    if (!await button('林渡').isVisible()) await button('下一页').click()
     await button('林渡').click()
     await button('默认演员 · ' + current).click()
   }
@@ -53,9 +55,9 @@ try {
   assert.equal(await current(), original.id)
   await page.getByRole('radio', { name: manual.name }).waitFor()
   await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 390, height: 844 })
   await open(original.name)
   assert.equal(await current(), original.id)
-  await page.setViewportSize({ width: 390, height: 844 })
   await button('上传照片建档').click({ timeout: 5000 })
   const photos = page.getByRole('dialog', { name: '上传图片创建', exact: true })
   await photos.getByRole('textbox', { name: '名称', exact: true }).fill('江川')
@@ -83,7 +85,7 @@ try {
   assert.equal((await send(actors + '/' + original.id)).hair, '黑发')
   assert.equal((await send(roles + '/' + other.id)).default_actor_id, original.id)
   assert.deepEqual(await send(looks), before)
-  console.log({ role, manual: manual.id, uploaded: id, image: members[0].file_id })
+  process.stdout.write(JSON.stringify({ role, manual: manual.id, uploaded: id, image: members[0].file_id }) + '\n')
 } finally {
   await cleanup()
 }
