@@ -31,7 +31,7 @@ from app.services.chat import turn_recovery
 from app.services.chat.admission import command_digest
 from app.services.chat.lab_operations import checkpoint_time, link_reply, load_reply, original_command, reply_input_digest
 from app.services.chat.lab_access import (
-    admit_turn_tool, chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, reply_reservation,
+    LastRequest, admit_turn_tool, last_batch, chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, reply_reservation,
     read_input_limit, shortcut_guidance, text_binding, verify_member,
 )
 from app.services.execution_limits import OPERATION_LIMITS
@@ -87,7 +87,7 @@ def laboratory_tools(tools, media, read_budget, reply):
     @wrap_model_call
     async def select_tools(request, handler):
         async with media.sessions.begin() as db:
-            await media.require_active(db)
+            session = await media.require_active(db)
             if checkpoint.position:
                 # 工具执行期间允许原服务轮换凭据。复用本轮的资料与型号，不能改用新默认值。
                 model, provider, caps = await _chat_model(db, basis.model_id)
@@ -95,6 +95,8 @@ def laboratory_tools(tools, media, read_budget, reply):
                                                      turn_id=media.turn_id, owner=media.owner, file_ids=media.references)
                 if current != basis:
                     raise HTTPException(409, 'LAB_MODEL_CHANGED')
+                if checkpoint.position == len(session.chat_execution['steps']):
+                    await last_batch(db, session, media, reply, reviewing=True)
                 request = request.override(model=client)
         exposed = [entry for entry in request.tools if getattr(entry, 'name', '') in allowed]
         request = request.override(tools=exposed, tool_choice=None)
@@ -115,6 +117,18 @@ def laboratory_tools(tools, media, read_budget, reply):
         if requested:
             # 模型等待期间既有权限可能被撤回。回读和查证也必须在派发前复核原依据。
             await reply.authorize(None)
+            inference = {'read_tool_result', 'inspect_artifact', 'simplify_script'}
+            if requested & inference:
+                async with media.sessions.begin() as db:
+                    session = await media.require_active(db)
+                    if (checkpoint.position == len(session.chat_execution['steps'])
+                            and await last_batch(db, session, media, reply)):
+                        # 保留原指令与同批独立任务。只过滤本次派发，不改动接管依据。
+                        message = response.result[-1]
+                        independent = [c for c in message.tool_calls if c['name'] not in inference]
+                        if not independent:
+                            raise LastRequest()
+                        response.result[-1] = message.model_copy(update={'tool_calls': independent})
         elif reply.reference_only and isinstance(request.messages[-1], HumanMessage):
             raise HTTPException(422, 'ASSISTANT_MODEL_INPUT_UNSUPPORTED')
         return response
@@ -914,6 +928,10 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         raise
     except (ArtifactQuestionPending, ChatTurnStopped):
         await db.rollback()
+    except LastRequest as receipt:
+        await db.rollback()
+        await finish(db, session_id, body.request_id, 'completed' if receipt.completed else 'failed', str(receipt),
+                     owner, error_code=None if receipt.completed else 'LAB_REQUEST_LIMIT')
     except LaboratoryContextLimit as error:
         await db.rollback()
         partial = error.notice if reference_only else '\n\n'.join(filter(None, (text or error.prose, error.notice)))

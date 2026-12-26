@@ -417,7 +417,7 @@ def lab_result_reader(media, budget):
             async with media.sessions.begin() as db:
                 session = await media.require_active(db)
                 target = lookup(dict(turn_id=turn_id, tool_call_id=tool_call_id, file_id=file_id, offset=offset, view=view))
-                await admit_turn_tool(db, session, media, value='evidence', lookup=target)
+                await admit_turn_tool(db, session, media, value='inference', lookup=target)
                 if tool_call_id:
                     turn = await user_turn(db, media.session_id, turn_id) if turn_id else None
                     records = _visible_records(db, media, [turn.payload] if turn else [], file_id, tool_call_id)
