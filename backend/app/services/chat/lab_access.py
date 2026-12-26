@@ -19,13 +19,13 @@ from app.core.contracts.model_execution import ModelExecutionBasis
 from app.core.contracts.model_provider import DispatchStopped
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.core.integrations.media_provider import ProviderDataError
-from app.models.experiment_sessions import ExperimentSession
+from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
 from app.models.llm import ModelCategoryKey
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.lab_simplification import SimplificationDispatch
 from app.services.chat.lab_operations import load_reply, save_reply
 from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR, model_input_tokens
-from app.services.chat.turn_recovery import checkpoint_digest, now, tool_step
+from app.services.chat.turn_recovery import checkpoint_digest, matches_checkpoint, now, tool_step
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.llm.execution_ledger import (
@@ -101,6 +101,47 @@ async def verify_turn_member(access, session_id, turn_id, owner):
             await asyncio.sleep(min(1, remaining))
             if now() >= deadline:
                 raise
+
+
+class LastRequest(Exception):
+    """主请求已用尽。将独立受理结果和未决范围交回原轮次。"""
+
+    def __init__(self, notice='', *, completed=False):
+        self.completed = completed
+        if not completed:
+            notice += '本轮请求额度已用尽，未完成其余处理。请核对已有结果后再继续。'
+        super().__init__(notice)
+
+
+async def last_batch(db, session, turn, reply, *, reviewing=False):
+    """只读核对是否还能继续主推理。接管时须先重放既有步骤。"""
+    row = await user_turn(db, session.id, turn.turn_id)
+    state, _ = await load_reply(db, session, row)
+    decision = authorize_reply(db.access.principal, state, session, turn.turn_id, turn.owner,
+                               reply.basis, reply.capabilities)
+    ledger, facts = turn_tool_ledger(state, decision, turn.owner, value='effect')
+    if ExecutionRules(decision, ledger).check({'requests': 1}).reason != 'exhausted':
+        return False
+    if not reviewing:
+        return True
+    execution = session.chat_execution
+    cards = list(await db.scalars(select(ExperimentMessage).where(
+        ExperimentMessage.session_id == session.id, ExperimentMessage.role == 'task',
+        ExperimentMessage.payload['turn_id'].as_string() == session.active_turn)))
+    if not await matches_checkpoint(db, session, cards, row):
+        raise HTTPException(409, 'LAB_CHECKPOINT_CONFLICT')
+    # 只确认独立受理。等待归档或依赖下游的目标不能用任务号代替。
+    calls = execution['steps'][-1]['tool_calls']
+    results = row.payload.get(LAB_TOOL_RESULTS_KEY, {})
+    submissions = {m.payload['tool_call_id']: m.task_id for m in cards
+                   if m.payload.get('modality') == 'analysis' or m.payload.get('submit_only') is True}
+    ids = [submissions[c['id']] for c in calls if c['id'] in submissions
+           and results.get(c['id'], {}).get('status') == 'success']
+    verified = decision.scope if ids and len(ids) == len(calls) else frozenset()
+    feedback = ExecutionFeedback(verified, deliverable=verified)
+    result = reply_reservation(state, reply.basis, feedback=feedback)(decision, ledger, facts, None)
+    notice = f'任务已受理（{"、".join(ids)}）。请在任务卡查看进度和结果。' if ids else ''
+    raise LastRequest(notice, completed=result.decision.reason == 'goal_met')
 
 
 def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(),
@@ -279,7 +320,7 @@ def _delivery_plan(state, ledger, work, nested, runtime_summary):
     return replace(ledger, budget=budget), work
 
 
-def reply_reservation(state, model, *, nested=None, draft=None, question=None, runtime_summary=False):
+def reply_reservation(state, model, *, nested=None, draft=None, question=None, runtime_summary=False, feedback=None):
     """在当前会话锁内使用已复核的模型与引用。一次申请只提交公共裁决返回的账本。"""
     basis = BasisCheck(version_current=True, references_current=True,
                        model=ModelCheck(state['model']['model_id'], model.model_id, enabled=True))
@@ -310,11 +351,14 @@ def reply_reservation(state, model, *, nested=None, draft=None, question=None, r
             reviewed = frozenset(call.ref for call in ledger.calls.values()
                                  if control.receipt(call.ref) in ('success', 'executed'))
             findings = (Finding(question.problem, 'diagnosis'),) if question else ()
-            result = rules.decide(facts, basis, ExecutionFeedback(frozenset(), findings=findings, local=True),
+            result = rules.decide(facts, basis, feedback or ExecutionFeedback(frozenset(), findings=findings, local=True),
                                   work=request, reviewed=reviewed, question=question)
             return result
 
         control = ExecutionControl(rules.check, decide, receipt)
+        if feedback:
+            control.decide()
+            return result
         if question:
             if control.check({'tools': 1, 'seconds': 1}) != 'allow' or control.decide().action != 'wait':
                 raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')

@@ -411,7 +411,8 @@ def lab_result_reader(media, budget):
         async with budget.lock:
             async with media.sessions.begin() as db:
                 session = await media.require_active(db)
-                await admit_turn_tool(db, session, media, value='evidence')
+                # 页片只供模型继续判断，缺少下一次推理机会时不执行读取。
+                await admit_turn_tool(db, session, media, value='inference')
                 if tool_call_id:
                     turn = await user_turn(db, media.session_id, turn_id) if turn_id else None
                     records = _visible_records(db, media, [turn.payload] if turn else [], file_id, tool_call_id)
