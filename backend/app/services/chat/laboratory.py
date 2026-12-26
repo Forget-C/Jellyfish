@@ -122,6 +122,7 @@ async def _reply_segments(stream, can_publish):
 
 
 async def session_for(db, session_id, *, lock=False):
+    await verify_member(db.access)
     session = (await lock_experiment_session(db, session_id) if lock
                else await db.get(ExperimentSession, session_id, populate_existing=True))
     if session is None or session.lab_type != 'chat':
@@ -542,6 +543,15 @@ def turn_admission(principal, session, body, owner, basis, supports_tools, progr
     return progress
 
 
+def _require_turn_origin(principal, session, turn_id, progress):
+    """结束后租约已释放，重放提交和答复仍须核对持久化的原发起人和代次。"""
+    if (not isinstance(progress, dict) or progress.get('initiator') != principal.user.user_id
+            or progress.get('tenant_id') != principal.membership.tenant_id):
+        raise HTTPException(403, 'LAB_ACCESS_DENIED')
+    if progress.get('scope') != f'chat:{session.id}:{session.conversation_generation}:{turn_id}':
+        raise HTTPException(409, 'CHAT_TURN_CHANGED')
+
+
 async def send(db, session_id, body, *, recovering=None, on_accepted=None, conversation_generation=0):
     session = await session_for(db, session_id, lock=True)
     await require_experiment(db, session_id, 'chat')
@@ -558,9 +568,8 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     progress = prior.payload.get(LAB_PROGRESS_KEY, {}) if prior else None
     if recovering and not prior:
         raise HTTPException(409, 'LAB_TURN_MISSING')
-    if prior and (not isinstance(progress, dict) or progress.get('initiator') != principal.user.user_id
-                  or progress.get('tenant_id') != principal.membership.tenant_id):
-        raise HTTPException(403, 'LAB_ACCESS_DENIED')
+    if prior:
+        _require_turn_origin(principal, session, body.request_id, progress)
     if prior and not recovering:
         if prior.content != body.text or prior.payload.get('file_ids', []) != body.file_ids:
             raise HTTPException(409, 'Conflicting retry')
@@ -742,10 +751,13 @@ async def answer_turn(db, session_id, turn_id, body, *, on_accepted, conversatio
     """Record the answer and release HTTP before resuming the leased turn."""
     session = await session_for(db, session_id, lock=True)
     require_conversation_generation(session.conversation_generation, conversation_generation)
-    await verify_member(db.access)
     if session.active_turn == turn_id and (session.chat_execution or {}).get('initiator') != db.access.principal.user.user_id:
         raise HTTPException(403, 'LAB_ACCESS_DENIED')
-    row, changed = await record_answer(db, session, turn_id, body)
+    row = await user_turn(db, session_id, turn_id)
+    if row is None:
+        raise HTTPException(404, 'Chat turn not found')
+    _require_turn_origin(db.access.principal, session, turn_id, row.payload.get(LAB_PROGRESS_KEY))
+    changed = await record_answer(db, session, turn_id, body, row)
     cursor = await db.scalar(select(ExperimentSessionEvent.cursor).where(
         ExperimentSessionEvent.session_id == session_id, ExperimentSessionEvent.turn_id == turn_id,
         ExperimentSessionEvent.kind == 'question.answered',
