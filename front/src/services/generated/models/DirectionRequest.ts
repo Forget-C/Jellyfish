@@ -16,6 +16,10 @@ export type DirectionRequest = {
      */
     editing?: boolean;
     /**
+     * 另授权调度与导演核对本场受阻的摄影任务，只可提出摄影候选
+     */
+    coordinate_from?: (string | null);
+    /**
      * 以本条所属场次补缺美术、摄影及本条声音
      */
     collaboration?: ('combined' | 'split' | null);
