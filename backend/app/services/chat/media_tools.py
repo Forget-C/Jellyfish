@@ -28,7 +28,7 @@ from app.services.studio.session_events import append_session_event
 from app.services.task_queries import TaskQueries
 
 
-from app.services.chat.artifact_revisions import user_turn, verify_revision_source
+from app.services.chat.artifact_revisions import historical_artifacts, user_turn, verify_revision_source
 from app.services.chat.turn_recovery import record_acceptance
 from app.services.chat.lab_access import admit_task_tool, admit_turn_tool, verify_member
 from app.services.studio.experiment_access import require_experiment
@@ -42,7 +42,7 @@ class ChatTurnStopped(Exception):
     """The active tool loop was ended through the session stop operation."""
 
 
-async def _verify_frame(db, session, file_id):
+async def _verify_turn_frame(db, session, file_id):
     """同轮首帧必须仍是原工具已归档的同一份输出。"""
     turn = await user_turn(db, session.id, session.active_turn)
     matches = [(key, result['task_id']) for key, result in turn.payload.get(LAB_TOOL_RESULTS_KEY, {}).items()
@@ -63,6 +63,17 @@ async def _verify_frame(db, session, file_id):
     ).with_for_update())
     if len(ordinals) != 1 or current.all() != ordinals:
         raise HTTPException(422, _FRAME_UNAVAILABLE)
+
+
+async def _verify_frame(db, session, file_id, artifacts):
+    """跨轮复用核对本轮提供的原归档，同轮生成核对实际交还的工具结果。"""
+    selected = [a for a in artifacts if a.file_id == file_id]
+    if selected:
+        current = await historical_artifacts(db, session.id, session.active_turn, selected_file=file_id)
+        if len(selected) != 1 or current != selected or selected[0].modality != 'image':
+            raise HTTPException(422, _FRAME_UNAVAILABLE)
+    else:
+        await _verify_turn_frame(db, session, file_id)
     # 归档映射存在时，实际文件仍可能失效。这里只探读一个字节，完整素材仍由 Worker 加载。
     files = await resolve_assistant_media(db, None, [file_id], lock=True)
     frame = files.get(file_id)
@@ -78,15 +89,18 @@ async def _verify_frame(db, session, file_id):
 class LaboratoryMediaTools:
     """Keep tool call identity, accepted task and user-visible receipt in the same transaction."""
 
-    def __init__(self, sessions, session_id, turn_id, models, file_ids, owner, conversation_generation, references):
+    def __init__(self, sessions, session_id, turn_id, models, file_ids, owner, conversation_generation, references, artifacts):
         self.sessions = sessions
         self.session_id = session_id
         self.turn_id = turn_id
         self.owner = owner
         self.conversation_generation = conversation_generation
         self.models = models
-        self.initial_files = frozenset(file_ids)
-        self.file_ids = set(self.initial_files)
+        self.artifacts = artifacts
+        archived = {a.file_id for a in artifacts}
+        # 历史产物也作为附件传入时仍需重查原任务。
+        self.direct_attachments = frozenset(file_ids) - archived
+        self.file_ids = archived.union(file_ids)
         self.references = references
         self._recovered_tool_starts: dict[str, datetime] = {}
         self._continued_waits: set[str] = set()
@@ -179,8 +193,8 @@ class LaboratoryMediaTools:
                     await verify_revision_source(db, self.session_id, source, request)
                 elif isinstance(request.media, VideoMediaInput) and request.media.frames.first:
                     frame_id = request.media.frames.first.file_id
-                    if frame_id not in self.initial_files:
-                        await _verify_frame(db, session, frame_id)
+                    if frame_id not in self.direct_attachments:
+                        await _verify_frame(db, session, frame_id, self.artifacts)
                 await admit_task_tool(db, session, self, media_kind=None if source else modality.value)
                 args = GenerationCommand(
                     modality=modality, operation=GenerationOperation(request.operation_input.kind),
