@@ -605,7 +605,7 @@ async def recover_turn(sessions, session_id, turn_id):
             except Exception as error:
                 await db.rollback()
                 code = 'LAB_REPLY_INCOMPLETE' if (
-                    isinstance(error, HTTPException) and error.detail == 'LAB_REPLY_INCOMPLETE') else None
+                    isinstance(error, HTTPException) and getattr(error, 'detail', None) == 'LAB_REPLY_INCOMPLETE') else None
                 await finish(db, session_id, turn_id, 'failed', owner=owner, error_code=code)
                 raise
 
@@ -661,9 +661,10 @@ def _saved_reply(execution, progress):
         return None
     text = saved.get('text') if saved else None
     if (not isinstance(text, str) or not text.strip() or saved.get('call_id') != call
-            or request.get('finish_reason') != 'stop' or request.get('operation') != progress['operation_id']
+            or request.get('reply_digest') != sha256(text.encode()).hexdigest()):
+        raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
+    if (request.get('finish_reason') != 'stop' or request.get('operation') != progress['operation_id']
             or request.get('basis') != progress['input']
-            or request.get('reply_digest') != sha256(text.encode()).hexdigest()
             or progress.get('calls', {}).get(call, {}).get('status') != 'success'):
         raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
     return text
