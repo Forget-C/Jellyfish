@@ -29,8 +29,8 @@ def test_direct():
             assert 'final' in request['messages'][0]['content']
             return call('submit_events', request='one', body=candidate(), **args)
 
-        with analyze(inputs(True), {}, shared=True, merge_owner=True, variant='E',
-                     candidate_requests=8, final_reply=submit, delivery='tool_calls') as run:
+        with analyze(inputs(True), {}, shared=True, merge_owner=True,
+                     final_reply=submit, delivery='tool_calls') as run:
             result = run.result['result']
             assert result['goal']['complete']
             assert result['events'] == run.after['understanding']['events']
@@ -38,19 +38,27 @@ def test_direct():
 
 
 def test_truncated():
+    check_truncated(True)
+    check_truncated(False)
+
+
+def check_truncated(missing):
     from .controlled import analyze
     from .test_owner_correction import call
 
     body = candidate()
-    body['classifications'][1]['events'][0]['participants'].pop()
-    submit = call('submit_events', request='one', body=body, final=True)
-    with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True, variant='E',
-                 candidate_requests=8, rounds=[(submit, 'tool_calls')], delivery='length',
+    if missing:
+        body['classifications'][1]['events'][0]['participants'].pop()
+    submit = call('submit_events', request='one', body=body, final=missing)
+    with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True,
+                 rounds=[(submit, 'tool_calls')], delivery='length',
                  final_reply=lambda _: '{"done": true') as run:
         result = run.result['result']
         assert not result['goal']['complete']
         assert result['events'] == run.after['understanding']['events']
-        assert result['pending_relations']
+        assert result.get('pending_relations', []) == ([[1, 0, 2]] if missing else [])
+        assert len(result['events']) == 4 and len(run.requests) == 2
+        assert '截断' in result['correction_stop']
 
 
 def test_stage_needs_judgment():
@@ -58,8 +66,8 @@ def test_stage_needs_judgment():
     from .test_owner_correction import call
 
     submit = call('submit_events', request='one', body=candidate(), final=False)
-    with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True, variant='E',
-                 candidate_requests=8, rounds=[(submit, 'tool_calls')],
+    with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True,
+                 rounds=[(submit, 'tool_calls')],
                  final_reply=lambda _: '{"done": true}', delivery='stop') as run:
         result = run.result['result']
         assert result['goal']['complete']
@@ -93,8 +101,8 @@ def test_error_after_stage():
     stage = call('submit_events', request='first', body=candidate(), final=False)
     invalid = call('edit_event', request='next', ref='foreign', add='participants',
                    value=dict(role='所有者', name='工程师'), final=True)
-    with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True, variant='E',
-                 candidate_requests=8, rounds=[(stage, 'tool_calls'), (invalid, 'tool_calls')],
+    with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True,
+                 expected_tools=1, rounds=[(stage, 'tool_calls'), (invalid, 'tool_calls')],
                  final_reply=lambda _: '{"done": true}') as run:
         assert len(run.requests) == 3
         assert '引用不可用' in run.requests[-1]['messages'][-1]['content']

@@ -424,7 +424,11 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             if not receipt and len(request.messages) == 1:
                 response = _split_output(invoke, llm, system, request.messages[0], inputs, left, right)
             if response.response_metadata.get('finish_reason') != 'stop':
-                raise DirectingOutputError(f'原文分析输出被截断，未完成核对范围 {evidence.spans}')
+                reason = f'原文分析输出被截断，未完成核对范围 {evidence.spans}'
+                if receipt:
+                    # 本轮回包不可信，只交付截断前已经独立核实的候选。
+                    raise StopCorrection(reason)
+                raise DirectingOutputError(reason)
         expected = 'tool_calls' if response.tool_calls else 'stop'
         if response.response_metadata.get('finish_reason') != expected:
             raise DirectingOutputError('原文分析输出完整性不明')
@@ -506,6 +510,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                     or not events.book.read(events.owner) or llm.budget.usage.get('pending_output')):
                 raise
         result = events.book.eligible(events.owner)
+        result.stages[-1]['complete'] = False
         result.correction_stop = str(stop)
         return result
     if llm.budget.first_reading and not events.book.read(events.owner):
