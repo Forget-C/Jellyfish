@@ -4,7 +4,9 @@ import json
 from hashlib import sha256
 
 import pytest
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 
 from app.core.contracts.directing.workspace import DivisionTaskInput
 from app.models.task import Task
@@ -74,10 +76,19 @@ async def test_supplement_spends_only_parent_requests(used):
     calls = []
     checkpoints = []
 
-    class Provider:
-        def invoke(self, messages, **_):
+    class Provider(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'controlled-division'
+
+        def bind_tools(self, tools, **kwargs):
+            return self.bind(tools=tools, **kwargs)
+
+        def _generate(self, messages, **_):
             calls.append(json.loads(messages[-1].content))
-            return AIMessage(content='{"classifications":[{"excerpt":"晴。","category":"剧情正文"}]}')
+            message = AIMessage(response_metadata={'finish_reason': 'stop'},
+                                content='{"classifications":[{"excerpt":"晴。","category":"剧情正文"}]}')
+            return ChatResult(generations=[ChatGeneration(message=message)])
 
     async def verify():
         assert budget.task_id == 'division'
