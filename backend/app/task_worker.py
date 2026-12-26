@@ -90,6 +90,7 @@ from app.services.llm.provider_resolver import resolve_provider_config_from_prov
 from app.services.llm.task_dispatch import DispatchDenied, text_dispatch, verify_execution
 from app.services.llm.task_execution import freeze_model_execution, ChapterModelChanged, resolve_chapter_model, frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
 from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
+from app.services.chapters.source_execution import chapter_entry, source_admission
 from app.services.chapters.simplification import deliver_simplification, simplification_admission, simplification_reservation
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.appearance_receipts import archive_basis
@@ -362,6 +363,8 @@ class TaskWorker:
                 await TaskService(db).finish(task_id, cancelled=True)
                 await db.commit()
                 return None
+            if chapter_entry(task) or (task.execution_progress or {}).get("source_basis"):
+                source_admission(task, db.access.principal)
             return task
 
     async def _execute(self, task_id: str) -> None:
