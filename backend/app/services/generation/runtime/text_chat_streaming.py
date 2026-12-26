@@ -29,7 +29,7 @@ from app.core.contracts.model_provider import TextModelProvider
 from app.core.tenant_access import TenantAccess
 from app.services.chat.lab_access import verify_member
 from app.services.task_text import public_text_batches
-from app.services.chat.text_trial_control import trial_authorization, TrialLimit
+from app.services.chat.text_trial_control import trial_authorization, TrialFailure
 from app.services.studio.experiment_access import require_experiment
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
 from app.services.generation.runtime.text_streaming import TextStreamRunNotFoundError, TextStreamRunState, TextStreamingRuntime
@@ -234,8 +234,8 @@ async def stream_text_run(run_id: str) -> None:
         raise
     except TextStreamRunNotFoundError:
         return
-    except TrialLimit as error:
-        await _fail_stream(run_id, 'text_trial_limit', str(error))
+    except TrialFailure as error:
+        await _fail_stream(run_id, error.code, str(error))
     except HTTPException:
         await _fail_stream(run_id, 'lab_access_changed', '试验资格已变化')
     except Exception:  # Provider 原始异常不得泄漏给 SSE 客户端。
@@ -268,9 +268,9 @@ async def cancel_text_interaction(db, session_id: str, task_id: str, reason: str
 async def _complete_stream(run_id: str, stream_input: _TextStreamInput) -> None:
     """落库最终助手消息并发出 completed SSE 事件。"""
     events = await _runtime.replay(run_id)
-    text = "".join(event.data.text_delta for event in events if isinstance(event.data, StreamDeltaData)).strip()
-    if not text:
-        await _fail_stream(run_id, "empty_response", "Text model returned an empty response")
+    text = "".join(event.data.text_delta for event in events if isinstance(event.data, StreamDeltaData))
+    if not text.strip():
+        await _fail_stream(run_id, "empty_response", "模型未返回有效正文")
         return
     assistant_message = await _persist_stream_message(run_id, stream_input, text, 'succeeded')
     await _runtime.complete(run_id, StreamCompletedData(task_id=run_id, assistant_message=_as_message_data(assistant_message), result=StreamGenerationResult(text=text, model_id=stream_input.model_id)))
