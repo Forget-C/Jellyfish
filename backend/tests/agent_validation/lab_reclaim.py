@@ -132,3 +132,23 @@ async def test_recovery_cannot_borrow_another_origin(lab, local_agent, changed):
         events = await read_chat_events(client, url)
         assert events[-1]['type'] == 'turn.failed'
         assert not events[-1]['payload']['text']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_stopping_an_abandoned_turn_keeps_the_last_known_activity(lab, local_agent):
+    client, url = lab
+    _, requests, cases, endpoint = local_agent
+    await setup(client, endpoint)
+    cases.append((tool('simplify_script', script_text='天亮时雨停了。'), 'tool_calls'))
+    interrupted = interrupt_next_request(client, 1)
+    body = {'request_id': 'lost', 'text': '请精简天亮时雨停了。'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    await interrupted()
+    await expire(client, url)
+    saved = await state(client, url, body)
+    await asyncio.sleep(.3)
+    stopped = await client.post(url.replace('/sessions/chat/', '/sessions/lab/') + '/turns/lost/stop')
+    assert stopped.status_code == 200
+    assert len(requests) == 1
+    assert (await state(client, url, body))['active_ms'] == saved['active_ms']

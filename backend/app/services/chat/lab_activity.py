@@ -12,16 +12,17 @@ def activity_start():
 
 def account_activity(state, start):
     # 同一租约内模型、工具、重试与核验共享一个游标，持锁推进一次即为活跃区间并集。
-    end = max(start, activity_start())
+    previous = max(start, state.get('active_through_ms', 0))
+    end = max(previous, activity_start())
     layers = dict(state.get('layers', {}))
     updated = {**state, 'layers': layers, 'active_through_ms': end}
-    delta = end - max(start, state.get('active_through_ms', 0))
+    delta = end - previous
     for name, field in (('task', 'active_ms'), ('operation', 'operation_active_ms')):
         layer = layers.get(name)
         if layer is None:
             layer = {'limits': state['limits']}
         settled = layer.get('settled', {})
-        used = max(state.get(field, 0), settled.get('seconds', 0) * 1000) + max(0, delta)
+        used = max(state.get(field, 0), settled.get('seconds', 0) * 1000) + delta
         updated[field] = used
         if used >= 1000:
             layer = {**layer, 'settled': {**settled, 'seconds': used // 1000}}

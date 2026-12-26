@@ -1,5 +1,7 @@
 """实验室关联答复沿用首轮操作层。所有读写均在同一会话锁内完成。"""
 
+from datetime import UTC, datetime
+
 from fastapi import HTTPException
 
 from app.schemas.studio.lab_chat import LabChatCommand
@@ -66,7 +68,8 @@ async def load_reply(db, session, row):
     state, root = await _load_layers(db, session, row)
     execution = session.chat_execution or {}
     if (session.active_turn == row.payload['turn_id'] and execution.get('owner')
-            and execution.get('active_since_ms') and session.chat_lease_until is not None):
+            and execution.get('active_since_ms') and session.chat_lease_until
+            and session.chat_lease_until > datetime.now(UTC).replace(tzinfo=None)):
         state = account_activity(state, execution['active_since_ms'])
     return state, root
 
