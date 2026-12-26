@@ -6,7 +6,7 @@ const space = process.argv.includes('--space')
 const camera = space || process.argv.includes('--camera')
 const textOnly = process.argv.includes('--text-only')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's08-art-', port: space ? 16833 : camera ? 16836 : 16832, apiPort: space ? 17833 : camera ? 17836 : 17832,
+  prefix: 's08-art-', port: space ? 36833 : camera ? 16836 : 16832, apiPort: space ? 37833 : camera ? 17836 : 17832,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -190,8 +190,23 @@ try {
   const layout = { targets: ['day', 'night'], layout: '车间东门接走廊，近处机床挡住远端壁灯', passage: '演员从机床左侧穿过东门',
     visibility: '走廊在画外', audibility: '走廊可听见车间铃声', unverified: '图外北门待查', conflict: false }
   if (space) {
+    await click('第 1 场 · 工厂用途')
+    await page.getByLabel('参考用途与待核实项').fill('核对站位，不推断北门')
+    await page.getByRole('checkbox', { name: '场所', exact: true }).check()
+    await click('选择项目参考图')
+    await click('选用 key')
+    const attached = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('保存用途')
+    const attach = await attached
+    assert.ok(attach.ok(), await attach.text())
+    final = await send(detail)
+    const imageRequest = attach.request().postDataJSON()
+    const missing = { ...imageRequest, revision: final.revision, object_design: { ...imageRequest.object_design, reference_file_id: 'missing' } }
+    assert.equal((await page.request.put(detail, { data: missing })).status(), 409)
     await click('整理拍摄空间')
     const panel = page.getByRole('region', { name: '共享拍摄空间' })
+    await panel.getByAltText('本场设计参考图').waitFor({ timeout: 5000 })
+    assert.match(await panel.innerText(), /系统未识图/)
     await panel.getByRole('checkbox', { name: /第 2 场/ }).check()
     for (const [index, label] of ['已知布局与站位', '人物通行', '机位可见与画外', '邻区可听', '待核实区域'].entries()) {
       await panel.getByLabel(label).fill(Object.values(layout)[index + 1])
@@ -307,5 +322,27 @@ try {
     assert.deepEqual((await send(controls)).media_calls, [])
     assert.equal((await send(controls)).direction_calls.length, 6)
     console.log('camera', id, plan.id, reopened.revision)
+    if (space) {
+      await click('核对共享空间')
+      await page.getByLabel('关键布局待核对，暂不供摄影使用').check()
+      const changed = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('保存待核对布局')
+      assert.ok((await changed).ok())
+      await page.getByText(/布局待核对，暂不供摄影使用 ·/).waitFor()
+      await click('编辑摄影方向')
+      await page.getByLabel('摄影场次').selectOption('night')
+      const task = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
+      await click('授权重做本场摄影')
+      const taskId = (await (await task).json()).data.task_id
+      await page.getByText('摄影候选待核对', { exact: true }).waitFor()
+      const receipt = await send(api + '/api/v1/film/tasks/' + taskId + '/result')
+      const controlsAfter = await send(controls)
+      assert.equal(receipt.usage.plan.requests, 8)
+      assert.equal(controlsAfter.direction_calls.length, 8)
+      assert.deepEqual(controlsAfter.media_calls, [])
+      assert.doesNotMatch(JSON.stringify(controlsAfter.direction_calls.slice(-2)), /走廊|机床|备选穿墙|图外北门/)
+      assert.deepEqual((await send(detail)).direction.spaces, [{ ...layout, conflict: true }])
+      console.log('conflict', taskId, receipt.usage.plan)
+    }
   }
 } finally { await cleanup() }
