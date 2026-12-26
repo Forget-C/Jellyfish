@@ -67,8 +67,8 @@ def test_retry_of_failed_correction_keeps_one_round(stale):
         retry = dict(request_id='retry', followup=followup)
         if stale:
             with closing(sqlite3.connect(database)) as db, db:
-                db.execute('''UPDATE tasks SET storyboard_interaction=json_set(
-                    storyboard_interaction, '$.event_progress.exploration.basis', 'other') WHERE id=?''', (key,))
+                db.execute('''UPDATE tasks SET execution_progress=json_set(
+                    execution_progress, '$.chapter.event_progress.exploration.basis', 'other') WHERE id=?''', (key,))
             denied = client.post(path, json=retry)
             assert denied.status_code == 409 and '查证依据已变更' in denied.text
             assert len(requests) == 2

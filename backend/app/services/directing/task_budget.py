@@ -111,11 +111,11 @@ def check_reservation(usage, key, shortage):
 
 def account_operation(root, row, budget, pending):
     """共享行锁下先占用输入估算和最大输出，已返回的请求再按回执差额结算。"""
-    state = root.storyboard_interaction or {}
+    state = root.execution_state or {}
     if pending and state.get('batch_outage'):
         raise BudgetExceeded('批次服务异常，已停止新增请求')
     used = dict(state.get('operation_usage', {}))
-    previous = (row.storyboard_interaction or {}).get('budget_usage', {})
+    previous = (row.execution_state or {}).get('budget_usage', {})
     for key in ('requests', 'input', 'output', 'corrections', 'tools'):
         used[key] = used.get(key, 0) + budget.usage[key] - previous.get(key, 0)
     # 同一原文分析的身份回溯另有硬上限，不随追加额度、换任务或专项改变。
@@ -147,7 +147,7 @@ def account_operation(root, row, budget, pending):
         reserved = budget.options[budget.output_key]
         if budget.source_agent:
             # 仅结算本次请求，先前仍未核实的预留随累计用量继续保留。
-            if (row.storyboard_interaction or {}).get('request_state') != 'pending':
+            if (row.execution_state or {}).get('request_state') != 'pending':
                 raise BudgetExceeded('原请求已结算')
             budget.usage['pending_output'] = previous['pending_output'] - reserved
         used['output'] -= reserved
@@ -171,7 +171,7 @@ def account_operation(root, row, budget, pending):
                 budget.usage[release] = previous.get(release, 0) + unused
                 used[release] = used.get(release, 0) + unused
     budget.operation_used.update(used)
-    root.storyboard_interaction = {**state, 'operation_usage': used}
+    root.execution_state = {**state, 'operation_usage': used}
 
 
 class ChapterBudget(ExecutionBudget):
@@ -187,7 +187,7 @@ class ChapterBudget(ExecutionBudget):
         if not cls.applies(task):
             return None
         kind = 'local_repair' if task.input_snapshot.get('chapter_candidate') else task.kind
-        budget = cls(kind, worker_seconds, task.storyboard_interaction or {})
+        budget = cls(kind, worker_seconds, task.execution_state or {})
         budget.task_id = task.id
         budget.project_id = task.project_id
         snapshot = task.input_snapshot
@@ -199,7 +199,7 @@ class ChapterBudget(ExecutionBudget):
             budget.interactive = (task.target_type == 'chapter_analysis'
                                   and snapshot.get('agent_request', {}).get('interactive', False))
             budget.decisions = [*snapshot.get('prior_decisions', []),
-                                *(task.storyboard_interaction or {}).get('source_decisions', [])]
+                                *(task.execution_state or {}).get('source_decisions', [])]
             # 公开受理依据只列安全参数，不披露实际路由、请求头或原文。
             basis = snapshot['model_execution_basis']
             inputs = snapshot['agent_input']
@@ -237,7 +237,7 @@ class ChapterBudget(ExecutionBudget):
             budget.base_stage = 'additional'
         elif task.retry_of_task_id or snapshot.get('review_retry_from') or (snapshot.get('chapter_request') or {}).get('retry_task_id'):
             budget.base_stage = 'retry'
-        elif snapshot.get('chapter_revision_from') or (task.storyboard_interaction or {}).get('resume'):
+        elif snapshot.get('chapter_revision_from') or (task.execution_state or {}).get('resume'):
             budget.base_stage = 'additional'
         return budget
 

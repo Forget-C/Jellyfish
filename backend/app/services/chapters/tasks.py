@@ -382,7 +382,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
         parent = await db.get(Task, body.followup.task_id) if retry else None
         version = ChapterRead.model_validate(chapter).basis_version
         if (parent and parent.target_id == chapter.id and parent.target_type == 'chapter_analysis'
-                and (parent.storyboard_interaction or {}).get('partial_basis_version') == version):
+                and (parent.execution_state or {}).get('partial_basis_version') == version):
             require_task_initiator(db, parent)
             # 仅复用同范围局部采用前的输入。当前版本和范围仍须通过本次授权校验。
             original = AnalysisInput.model_validate(parent.input_snapshot['agent_input'])

@@ -58,6 +58,20 @@ class Task(Base, TimestampMixin):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
     retry_of_task_id: Mapped[str | None] = mapped_column(ForeignKey("tasks.id", ondelete="SET NULL"))
 
+    @property
+    def execution_state(self) -> dict[str, Any] | None:
+        """共享章节执行断点仅归执行进展，未接入的其他业务保留原存放位置。"""
+        if self.kind == "chapter_analysis" and self.execution_progress is not None:
+            return self.execution_progress.get("chapter")
+        return self.storyboard_interaction
+
+    @execution_state.setter
+    def execution_state(self, state: dict[str, Any]) -> None:
+        if self.kind == "chapter_analysis" and self.execution_progress is not None:
+            self.execution_progress = {**self.execution_progress, "chapter": state}
+        else:
+            self.storyboard_interaction = state
+
     __table_args__ = (
         CheckConstraint("status IN ('queued','running','succeeded','failed','cancelled')", name="ck_tasks_status"),
         CheckConstraint("execution_mode IN ('direct','remote')", name="ck_tasks_execution_mode"),
