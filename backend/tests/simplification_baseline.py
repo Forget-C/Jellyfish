@@ -246,6 +246,7 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
             stack.callback(stop, worker)
             return worker
 
+        launch.api_pid = api.pid
         yield client, database, requests, launch
 
 

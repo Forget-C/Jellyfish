@@ -58,6 +58,8 @@ def provider(receipts, case, *, usage=None):
                             model='gpt-4o', choices=[dict(index=0, message=message, finish_reason=delivery)])
             if usage is not None:
                 response['usage'] = usage
+            if delivery == 'image':
+                response = {'data': [{'b64_json': content}]}
             if delivery == 'error' or isinstance(delivery, int):
                 response = {'error': {'message': 'synthetic unavailable', 'type': 'invalid_request_error'}}
             body = json.dumps(response).encode()

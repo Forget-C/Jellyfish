@@ -8,9 +8,10 @@ from langchain_core.messages import convert_to_messages
 from app.agent_execution import ExecutionContext, ExecutionPolicy, admit
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
+from app.core.integrations.media_provider import ProviderDataError
 from app.models.llm import ModelCategoryKey
 from app.services.chat.artifact_revisions import user_turn
-from app.services.chat.tool_results import model_input_tokens
+from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR, model_input_tokens
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.llm.execution_ledger import OUTPUT_KEYS, execute_turn_tool, reserve_request, settle_request, has_pending_dispatch
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
@@ -76,8 +77,15 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                     return await compact(reader, session, row, body, estimate, basis)
                 state = row.payload[LAB_PROGRESS_KEY]
                 decision = authorize_reply(access.principal, state, session, turn_id, owner, basis, reply_caps)
-                state, ref = reserve_request(state, decision, body, reply_caps, owner, session.chat_execution['owner'],
-                                             input_estimate=estimate)
+                try:
+                    state, ref = reserve_request(state, decision, body, reply_caps, owner,
+                                                 session.chat_execution['owner'], input_estimate=estimate)
+                except ProviderDataError as error:
+                    # 只有最终消息本身超过已知输入上限时，才提示缩小上下文。
+                    if (str(error) == 'exhausted' and estimate and reply_caps.max_input_tokens
+                            and estimate[1] > reply_caps.max_input_tokens):
+                        raise HTTPException(422, CONTEXT_LIMIT_ERROR) from error
+                    raise
                 row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
                 await reader.commit()
                 return reply_receipt(access, session_id, turn_id, ref, nested=nested)
