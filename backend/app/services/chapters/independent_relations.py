@@ -100,6 +100,16 @@ def _coarse_duplicate(row, other):
             and all(row[key] == other.get(key) for key in ('start', 'excerpt', 'scope', 'restriction')))
 
 
+class EndpointMismatch(DirectingOutputError):
+    """以事件、关联对象和实际端点标识被退回的组合，不依赖诊断文案或候选顺序。"""
+
+    def __init__(self, message, claim, ref):
+        super().__init__(message)
+        self.span = ref.start, ref.start + len(ref.excerpt)
+        self.relation = claim.code, claim.source, claim.target
+        self.positions = ref.source_start, ref.target_start
+
+
 def _event_links(claim, link, events):
     """按事件位置和动作唯一定位，交换读法时同时交换实际端点。"""
     result = []
@@ -118,7 +128,7 @@ def _event_links(claim, link, events):
                     reason = '参与者待核' if people[0].get('needs_review') else '参与者身份不匹配'
                 issues.append(f'请核对事件 [{ref.start}] 的关系端点 {side} [{start}]，{reason}，要求身份 {identity}。')
         if issues:
-            raise DirectingOutputError(''.join(issues) + '只修正本事件中上述端点的引用，须指向同一身份的已核实参与者。')
+            raise EndpointMismatch(''.join(issues) + '只修正本事件中上述端点的引用，须指向同一身份的已核实参与者。', claim, ref)
         item = ref.model_dump()
         if claim.source != link.source:
             item.update(source_start=ref.target_start, target_start=ref.source_start)
