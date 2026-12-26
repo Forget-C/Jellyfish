@@ -514,12 +514,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             raise
     except GoalReached:
         return events.book.eligible(events.owner)
-    except (StopCorrection, BudgetExceeded) as stop:
-        if isinstance(stop, BudgetExceeded):
-            # 交互任务沿用等待路径。仅在明确触限且已有独立提交时结束后台分析。
-            if (llm.budget.interactive or not stop.resource or not events.book.read(events.owner)
-                    or llm.budget.usage.get('pending_output')):
-                raise
+    except StopCorrection as stop:
+        # 竞争时实际扣减被拒须交回任务层，不能以先前的候选代替本次授权。
         result = events.book.eligible(events.owner)
         result.correction_stop = str(stop)
         return result
