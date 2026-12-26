@@ -37,7 +37,7 @@ from app.services.llm.resolver import build_laboratory_chat
 from app.services.studio.session_events import append_session_event
 from app.schemas.studio.text_lab import TextLabRunRequest
 from app.services.studio.experiment_interaction import (
-    find_text_request, interaction_request_payload, text_stream_origin, text_stream_result,
+    find_text_request, interaction_request_payload, require_current_trial_key, text_stream_origin, text_stream_result,
 )
 from app.services.studio.experiment_messages import LAB_PROGRESS_KEY, ExperimentMessageDraft, append_experiment_messages, epoch_ms, experiment_user_message, turn_timing
 
@@ -123,7 +123,8 @@ class TextInteractionAdmission:
 
 async def admit_text_interaction(db, session_id, body: TextLabRunRequest, request_id: str) -> TextInteractionAdmission:
     """Resume an existing text stream by identity without starting the model again."""
-    await _lock_text_interaction(db, session_id)
+    session = await _lock_text_interaction(db, session_id)
+    require_current_trial_key(session, request_id)
     previous = await find_text_request(db, session_id, request_id, body)
     if previous is not None:
         task_id = previous.payload['interaction_run_id']
@@ -195,7 +196,7 @@ async def _lock_text_interaction(db, session_id):
 
 async def _require_text_session(db: AsyncSession, *, session_id: str) -> ExperimentSession:
     """验证会话存在且属于文本实验室。"""
-    session = await db.get(ExperimentSession, session_id)
+    session = await db.get(ExperimentSession, session_id, with_for_update=True, populate_existing=True)
     if session is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="target_not_found")
     if session.lab_type != "text":

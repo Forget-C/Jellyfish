@@ -365,3 +365,27 @@ async def test_reply_waits_for_identity_without_resending(lab, local_agent):
     history = (await client.get(url + '/snapshot')).json()['data']['history']['messages']
     assert history[-1]['content'] == '保留这次答复'
     assert len(receipts) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_cleared_media_submission_cannot_recreate_a_cancelled_task(canvas_client, local_agent):
+    _, receipts, _, endpoint = local_agent
+    async with canvas_client.canvas_sessions.begin() as db:
+        source = await db.get(Provider, 'canvas-provider')
+        source.api_key, source.base_url = 'local-only', endpoint
+    sessions = '/api/v1/studio/experiment-sessions'
+    session = (await canvas_client.post(sessions, json={'lab_type': 'image'})).json()['data']['id']
+    url = '/api/v1/studio/chat/sessions/image/' + session
+    body = {'model_id': 'canvas-image', 'execution_prompt': '生成图片',
+            'operation_input': {'kind': 'image_generation', 'target_ratio': '1:1', 'count': 1}}
+    headers = {'Idempotency-Key': 'original'}
+    assert (await canvas_client.post(url + '/turns', json=body, headers=headers)).status_code == 202
+    history = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
+    task = '/api/v1/film/tasks/' + history['messages'][-1]['task_id']
+    assert (await canvas_client.post(task + '/cancel', json={})).is_success
+    assert (await canvas_client.delete(f'{sessions}/{session}/messages')).is_success
+    assert (await canvas_client.post(url + '/turns', json=body, headers=headers)).status_code == 409
+    assert (await canvas_client.get(task + '/result')).json()['data']['status'] == 'cancelled'
+    assert not (await canvas_client.get(url + '/snapshot')).json()['data']['history']['messages']
+    assert not receipts

@@ -26,7 +26,7 @@ from app.schemas.canvas_assistant import CanvasAssistantSkillLoad
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
 from app.services.chat.admission import command_digest
-from app.services.chat.lab_operations import checkpoint_time, link_reply, original_command
+from app.services.chat.lab_operations import checkpoint_time, link_reply, load_reply, original_command, reply_input_digest
 from app.services.chat.lab_access import (
     admit_turn_tool, chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, reply_reservation,
     read_input_limit, shortcut_guidance, text_binding, verify_member,
@@ -48,6 +48,8 @@ from app.services.llm.task_dispatch import on_dispatch_loop
 from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
 from app.services.studio.experiment_access import require_experiment
+from app.services.studio.experiment_interaction import retired_trial_keys
+from app.services.studio.text_trials import snapshot_active_turn_ids
 from app.services.studio.session_events import append_session_event, session_event_page, session_tool_calls
 from app.services.studio.experiment_messages import (
     LAB_COMPACTION_KEY, LAB_PROGRESS_KEY, LAB_TOOL_RESULTS_KEY, ExperimentMessageDraft, append_experiment_messages, epoch_ms, has_active_experiment_tasks, lock_experiment_session,
@@ -414,10 +416,12 @@ async def clear_legacy_history(db, session_id, *, conversation_generation) -> No
     await _clear_history(db, session)
 
 
-async def pending_compactions(db, session):
+async def pending_dispatches(db, session):
     """重置仍可立即完成。仅为未决外发留结算依据，不保留历史正文、摘要或模型配置。"""
-    if session.lab_type != 'chat':
+    if session.lab_type not in ('chat', 'text'):
         return {}
+    if session.lab_type == 'text' and await snapshot_active_turn_ids(db, session.id):
+        raise HTTPException(409, 'LAB_CHAT_REPLY_ACTIVE')
     retired = (session.compaction or {}).get('retired', {})
     pending = {owner: state for owner, state in retired.items() if has_pending_dispatch(state)}
     states = await db.scalars(select(ExperimentMessage.payload[LAB_COMPACTION_KEY]).where(
@@ -429,16 +433,35 @@ async def pending_compactions(db, session):
             pending[state['owner']] = {key: state[key] for key in (
                 'operation_id', 'initiator', 'tenant_id', 'scope', 'requests', 'calls', 'layers', 'format_version',
             )}
+    origins = await db.scalars(select(ExperimentMessage).where(
+        ExperimentMessage.session_id == session.id, ExperimentMessage.role == 'user',
+        ExperimentMessage.payload[LAB_PROGRESS_KEY]['operation_id'].as_string().is_not(None),
+    ))
+    for row in origins:
+        state = row.payload[LAB_PROGRESS_KEY]
+        if not has_pending_dispatch(state):
+            continue
+        if state.get('operation_root'):
+            state, _ = await load_reply(db, session, row)
+        retained = {key: state[key] for key in (
+            'operation_id', 'initiator', 'tenant_id', 'scope', 'requests', 'calls', 'layers', 'format_version',
+            'pending_tasks', 'operation_active_ms', 'active_ms',
+        ) if key in state}
+        retained['reply_input'] = reply_input_digest(row.content, row.payload.get('file_ids', []))
+        pending[row.id] = retained
     return pending
 
 
 async def _clear_history(db, session) -> None:
-    pending = await pending_compactions(db, session)
+    pending = await pending_dispatches(db, session)
+    retired_keys = await retired_trial_keys(db, session)
     session_id = session.id
     for model in (ExperimentSessionEvent, ExperimentMessage):
         await db.execute(delete(model).where(model.session_id == session_id))
     session.active_turn = session.chat_execution = session.chat_lease_until = None
     session.compaction = {'retired': pending} if pending else None
+    if retired_keys:
+        session.compaction = {**(session.compaction or {}), 'retired_keys': retired_keys}
     if session.lab_type == 'chat':
         session.conversation_generation += 1
         await append_session_event(db, session_id, None, 'conversation.reset',

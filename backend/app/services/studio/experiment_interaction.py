@@ -1,5 +1,7 @@
 """Recover a laboratory operation through its original interaction identity."""
 
+from hashlib import sha256
+
 from fastapi import HTTPException
 from sqlalchemy import select
 
@@ -16,6 +18,25 @@ _DIGEST_KEY = '_interaction_digest'
 def interaction_request_payload(request_id, body):
     """Bind a stable request identity to normalized accepted input."""
     return {_REQUEST_KEY: request_id, _DIGEST_KEY: command_digest(body)} if request_id else {}
+
+
+async def retired_trial_keys(db, session):
+    """试模没有对话代次，清空后仅保留已失效的提交键指纹。"""
+    if session.lab_type == 'chat':
+        return []
+    keys = set((session.compaction or {}).get('retired_keys', []))
+    current = await db.scalars(select(ExperimentMessage.payload[_REQUEST_KEY].as_string()).where(
+        ExperimentMessage.session_id == session.id,
+        ExperimentMessage.payload[_REQUEST_KEY].as_string().is_not(None),
+    ))
+    keys.update(sha256(value.encode()).hexdigest() for value in current if value)
+    return sorted(keys)
+
+
+def require_current_trial_key(session, request_id):
+    """与清空共用会话锁，避免旧页面丢回执后重试造成第二次外发。"""
+    if request_id and sha256(request_id.encode()).hexdigest() in (session.compaction or {}).get('retired_keys', []):
+        raise HTTPException(409, 'CHAT_CONVERSATION_CHANGED')
 
 
 async def find_text_request(db, session_id: str, request_id: str, body):

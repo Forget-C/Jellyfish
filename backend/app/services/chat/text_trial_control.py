@@ -33,9 +33,14 @@ def _check_input(body, text):
 
 async def _receive(access, session_id, run_id, origin, ref, response):
     async with access.session() as writer:
-        await lock_experiment_session(writer, session_id)
+        session = await lock_experiment_session(writer, session_id)
         user = await writer.get(ExperimentMessage, origin)
         if not user:
+            retired = (session.compaction or {}).get('retired', {}) if session else {}
+            if origin in retired:
+                settled, _ = settle_request(retired[origin], ref, response, False)
+                session.compaction = {**session.compaction, 'retired': {**retired, origin: settled}}
+                await writer.commit()
             raise HTTPException(409, 'LAB_ACCESS_DENIED')
         active = not await text_stream_result(writer, session_id, run_id)
         settled, reason = settle_request(user.payload[LAB_PROGRESS_KEY], ref, response, active)
