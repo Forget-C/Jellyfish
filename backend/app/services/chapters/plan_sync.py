@@ -1,6 +1,6 @@
 """交付前整套换稿。只按留存的稳定引用对应，预览和提交共用同一份计算。"""
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.models.studio_projects import ShootingPlan
 from app.models.task import Task
@@ -8,6 +8,9 @@ from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead
 from app.schemas.studio.shooting_plans import PlanSync, PlanSyncResult
 from app.services.chapters.plan_editor import require_editor
+from app.services.chapters.direction_agent import DirectionScope, LABELS
+from app.services.chapters.plan_direction import matching_inputs
+from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.services.chapters.production_objects import enumerate_objects, validate_designs, validate_looks
 
 
@@ -175,6 +178,49 @@ def _objects(plan, before, after, mapping):
     return dict(manual_objects=manual, arrangements=arrangements, shared_looks=looks, object_designs=designs)
 
 
+async def _task_impacts(db, project_id, proposed, mapping):
+    """只向可查原任务的人展示输入影响。预览不保存、不转移授权。"""
+    report = mapping.report
+    rows = (await db.execute(select(*TARGET_COLUMNS, Task.title, Task.status, Task.result,
+        Task.input_snapshot['agent_input'].label('scope'),
+        Task.input_snapshot['task_public_metadata'].label('meta'),
+        Task.storyboard_interaction['receipt'].label('usage')).where(
+            Task.project_id == project_id, Task.target_type == 'shooting_direction',
+            Task.target_id == proposed.id, Task.target_removed.is_(False),
+            Task.input_snapshot['task_public_metadata']['chapter_id'].as_string() == proposed.chapter_id
+        ).order_by(Task.created_at.desc()))).all()
+    reads = await task_reads(db, rows) if rows else {}
+    for task in rows:
+        active = task.status in ('queued', 'running')
+        if active:
+            report.active_tasks += 1
+        if reads.get(task.id) != TaskRead.PRIVATE:
+            continue
+        scope = DirectionScope.model_validate(task.scope)
+        result = task.result or {}
+        matched = await matching_inputs(db, project_id, proposed, scope, result)
+        statuses = {part['status'] for part in (result.get('parts') or {}).values()}
+        state = {'queued': '已受理待执行', 'running': '执行中', 'failed': '失败，先核实回执',
+                 'cancelled': '已取消'}.get(task.status, '已出结果')
+        if statuses & {'failed', 'blocked'} and 'candidate' in statuses:
+            state = '部分完成，缺项续办待授权'
+        elif result.get('status') == 'blocked':
+            state = '等待决定或追加授权'
+        impacts = []
+        for key, part in (scope.parts or {'single': scope}).items():
+            outcome = '仍可核对' if key in matched else '输入变化或已有决定，仅可比较'
+            position = mapping.labels.get(part.target, '位置已移除') if part.target else '整套'
+            if task.status == 'queued':
+                outcome = '换稿后须重新授权' if key in matched else '输入变化，须重新选择'
+            impacts.append(f"{LABELS.get(key, task.title)} · {position} · {outcome}")
+        stages = (task.usage or {}).get('stages', {})
+        count = sum(stage.get('requests', 0) for stage in stages.values())
+        usage = f'已记文本请求 {count} 次' if stages else '用量待核实'
+        basis = task.meta.get('basis_version', '')[:8] or '版本未记录'
+        report.task_impacts.append(f"{task.title} · {task.id[:8]} · 原稿 {basis} · {state} · {usage}，费用未知。"
+                                   + '；'.join(impacts))
+
+
 async def sync(db, chapter, plan_id: str, body: PlanSync) -> PlanSyncResult:
     """调用方已锁章并验证读写权限。仅确认时一次写入整套正式内容。"""
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
@@ -193,9 +239,6 @@ async def sync(db, chapter, plan_id: str, body: PlanSync) -> PlanSyncResult:
     if before == after:
         raise HTTPException(409, "方案已使用当前正式剧本")
     report = PlanSyncResult()
-    report.active_tasks = await db.scalar(select(func.count()).select_from(Task).where(
-        Task.project_id == chapter.project_id, Task.target_type == "shooting_direction",
-        Task.target_id == plan.id, Task.target_removed.is_(False), Task.status.in_(("queued", "running"))))
     mapping = _Mapping(before, after, report)
     order = [key for key in plan.shooting_order if mapping.keep(key, "拍摄范围", "", key in mapping.scenes)]
     objects = _objects(plan, before, after, mapping)
@@ -204,6 +247,11 @@ async def sync(db, chapter, plan_id: str, body: PlanSync) -> PlanSyncResult:
     if "timings" in requirements:
         requirements["timings"] = {key: row for key, row in requirements["timings"].items()
                                    if not key or mapping.keep(key, "时长", row, key in mapping.safe)}
+    proposed = ShootingPlan(id=plan.id, chapter_id=chapter.id, name=plan.name, revision=plan.revision + 1,
+                            selected_scenes=order, requirements=requirements if plan.requirements is not None else None,
+                            design_data=data, structured_script=after.model_dump(mode="json"),
+                            basis_version=current.basis_version, **objects)
+    await _task_impacts(db, chapter.project_id, proposed, mapping)
     if body.confirm:
         reviews = (plan.design_data or {}).get("_sync_reviews", [])
         data["_sync_reviews"] = [*reviews, *report.review, *report.unavailable]
@@ -212,7 +260,7 @@ async def sync(db, chapter, plan_id: str, body: PlanSync) -> PlanSyncResult:
         plan.requirements = requirements if plan.requirements is not None else None
         for field, value in objects.items():
             setattr(plan, field, value)
-        plan.structured_script = after.model_dump(mode="json")
+        plan.structured_script = proposed.structured_script
         plan.basis_version = current.basis_version
         plan.revision += 1
         await db.flush()

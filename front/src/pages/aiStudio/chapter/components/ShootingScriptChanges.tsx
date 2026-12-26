@@ -159,6 +159,11 @@ export function ScriptSync({ plan, chapterVersion, editToken, disabled, finish }
         <p>{t('拍摄范围')} · {t('保留仍可对应的拍摄顺序，新增场次暂不纳入。')}</p>
         <p>{t('后场状态与揭示位置按新稿顺序核对。已有任务保留原依据，不转用授权，不生成分镜或新增费用。')}
           {t('在途任务')} · {review.result.active_tasks}</p>
+        {!!review.result.task_impacts?.length && <section>
+          <strong>{t('本人任务与耗费')}</strong>
+          <p>{t('已受理任务不取消。换稿后未用授权不沿用，续办须核实回执、剩余额度并重新授权。')}</p>
+          {review.result.task_impacts.map(row => <p key={row}>{row}</p>)}
+        </section>}
         {(['review', 'unavailable', 'retained'] as const).map((key, i) => <section key={key}>
           <strong>{t(['需决定', '不可用', '可靠对应'][i])} · {review.result[key]?.length ?? 0}</strong>
           {review.result[key]?.map((row, index) => <p key={index}>{row}</p>)}

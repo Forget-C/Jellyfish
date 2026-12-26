@@ -10,4 +10,8 @@ export type PlanSyncResult = {
     review?: Array<string>;
     unavailable?: Array<string>;
     active_tasks?: number;
+    /**
+     * 本人专业任务的原依据、用量和换稿影响
+     */
+    task_impacts?: Array<string>;
 };

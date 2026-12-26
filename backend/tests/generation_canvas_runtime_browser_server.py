@@ -160,6 +160,9 @@ class ControlledModel:
                     camera['text'] = '移动设备，正面露脸'
                 return AIMessage(content=json.dumps(dict(review=advice, camera=camera), ensure_ascii=False))
             if 'parts' in scope:
+                deadline = monotonic() + 40
+                while control.get('report_mode') == 'hold-team' and monotonic() < deadline:
+                    sleep(.03)
                 proposals = {}
                 for key, part in scope['parts'].items():
                     text = {'art': '东侧留空，晨光从院门穿入', 'camera': '固定全景，保留雾中高光', 'sound': '远处鸟鸣'}[key]
