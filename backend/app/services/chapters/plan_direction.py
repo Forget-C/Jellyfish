@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.services.chapters.direction_agent import DirectionScope
 from app.services.chapters.shooting_plans import read
 from app.services.one_shot_agents import PLAN_DIRECTION
-from app.services.one_shot_tasks import submit_one_shot_task
+from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request
 
 
 class DirectionRequest(BaseModel):
@@ -70,13 +70,19 @@ def direction_scope(plan, target, redo=False):
 async def submit_direction(db, chapter, plan_id, body):
     """同一章锁与方案修订保护授权，任务成功仅生成候选。"""
     plan = await read(db, chapter.id, plan_id)
+    # 同一操作即使已有后续手改，也只查回原回执，不能用新依据再生成。
+    request = dict(operation=PLAN_DIRECTION, request_id=body.request_id.hex,
+                   target_type='shooting_direction', target_id=plan.id,
+                   request_payload=dict(chapter_id=chapter.id, **body.model_dump(mode='json', exclude_defaults=True)))
+    replay = await find_one_shot_request(db, **request)
+    if replay:
+        return replay
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
-    return await submit_one_shot_task(
-        db, operation=PLAN_DIRECTION, inputs=direction_scope(plan, body.target, body.redo), request_id=body.request_id.hex,
-        project_id=chapter.project_id, target_type='shooting_direction', target_id=plan.id, reject_active=True,
-        metadata=dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision),
-        request_payload=dict(chapter_id=chapter.id, **body.model_dump(mode='json')), title='生成导演决定')
+    return await create_one_shot_task(
+        db, **request, inputs=direction_scope(plan, body.target, body.redo),
+        project_id=chapter.project_id, reject_active=True, title='生成导演决定',
+        metadata=dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision))
 
 
 async def verify_direction(db, project_id, plan_id, metadata, *, recording_result=False):
