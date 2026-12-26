@@ -53,6 +53,10 @@ def violations(path, source, approved=None):
     if approved is None:
         approved = REVIEWED.copy()
     for node, scope, name, symbol in guarded_sites(tree):
+        if symbol in {"reserve_request", "execute_turn_tool", "reserve_work"}:
+            if path.startswith("services/chat/") and not has_lab_control(node, symbol):
+                errors.append(f"{path}:{node.lineno} missing control")
+            continue
         if missing_declaration(node, symbol, scope):
             errors.append(f"{path}:{node.lineno} missing declaration")
         if symbol in {"ExecutionContext", "admit"}:
@@ -102,6 +106,7 @@ def guarded_sites(tree):
         symbol = aliases.get(name, name.split(".")[-1])
         if symbol not in {
             "send", "post", "request", "aconnect_sse",
+            "reserve_request", "execute_turn_tool", "reserve_work",
             "admit", "ExecutionContext", "invoke", "ainvoke", "stream", "astream", "generate", "agenerate", "batch", "abatch",
             "create_agent", "create_deep_agent", "build_chat_agent", "ChatOpenAI", "OpenAI", "AsyncOpenAI",
             "init_chat_model", "OpenAICompatibleChat", "LangChainChatModelAdapter", "bind_text_provider",
@@ -184,3 +189,20 @@ def test_removed_site_cannot_leave_permission_for_future_use(tmp_path):
     assert inspect_application(tmp_path, Counter(["old.py run client.invoke"])) == [
         "remove obsolete approval: old.py run client.invoke"
     ]
+
+
+def has_lab_control(node, symbol):
+    if symbol == 'reserve_work':
+        return False
+    reservation = next((kw.value for kw in node.keywords if kw.arg == 'reserve'), None)
+    return isinstance(reservation, ast.Call) and ast.unparse(reservation.func).split('.')[-1] == 'reply_reservation'
+
+
+@pytest.mark.parametrize('source', [
+    'reserve_request(state, decision, body, caps, owner, claim)',
+    'execute_turn_tool(state, decision, owner, value="effect", reserve=reserve_work)',
+    'from app.agent_execution import reserve_work as directly\ndirectly(decision, ledger, facts, work)',
+])
+def test_lab_actions_require_restricted_reservation(source):
+    path = 'services/chat/entry.py'
+    assert violations(path, source) == [f'{path}:{len(source.splitlines())} missing control']

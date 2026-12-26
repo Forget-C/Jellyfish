@@ -71,11 +71,11 @@ def save_ledger(state, ledger):
     }
 
 
-def reserve_model(task, root, admission, body, capability, worker_id):
+def reserve_model(task, root, admission, body, capability, worker_id, *, reserve=reserve_work):
     """沿用任务领取、撤销状态与已保存的累计。"""
     return reserve_request(
         task.execution_progress, admission, body, capability, worker_id, task.worker_instance_id,
-        cancelled=task.id if task.cancel_requested_at else None, layers=model_layers(task, root),
+        cancelled=task.id if task.cancel_requested_at else None, layers=model_layers(task, root), reserve=reserve,
     )
 
 

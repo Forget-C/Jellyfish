@@ -28,6 +28,7 @@ from app.core.permissions import PermissionPolicy, SingleUserPermissionPolicy
 from app.services.task_claim import TaskClaim, maintain_queue, recheck_waiting
 
 from app.services.chat.turn_recovery import abandoned, restore_access
+from app.services.chat.lab_access import reply_reservation
 from app.services.chat.laboratory import recover_turn
 from app.core.db import async_session_maker, close_db
 from app.core.dev_runtime import process_identity
@@ -843,8 +844,13 @@ class TaskWorker:
                 params["extra_body"] = {**params.get("extra_body", {}), "enable_thinking": False}
             declaration = ModelCapabilityProfile.model_validate(profile or {})
             capability = describe_operation(cfg.provider_key, model_name, declaration, operation="chat").features
-            reserve = (simplification_reservation(params, declaration, self.worker_id)
-                       if operation is SCRIPT_SIMPLIFICATION else None)
+            reserve = None
+            if operation is SCRIPT_SIMPLIFICATION:
+                def lab_control(current):
+                    state = {**current.execution_progress, "model": current.input_snapshot["model_execution_basis"]}
+                    return reply_reservation(state, basis)
+
+                reserve = simplification_reservation(params, declaration, self.worker_id, lab_control=lab_control)
             llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results,
                                        authorize=text_dispatch(
                                            self, task, basis, cfg, budget, reserve=reserve,

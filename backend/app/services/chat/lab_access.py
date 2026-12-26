@@ -333,7 +333,7 @@ def _delivery_plan(state, ledger, work, nested, runtime_summary):
 
 def reply_reservation(state, model, *, nested=None, draft=None, question=None, runtime_summary=False,
                       correction=None, feedback=(), exploration=None, completion=None):
-    """在当前会话锁内使用已复核的模型与引用。一次申请只提交公共裁决返回的账本。"""
+    """在当前载体锁内使用已复核的模型与引用。一次申请只提交公共裁决返回的账本。"""
     basis = BasisCheck(version_current=True, references_current=True,
                        model=ModelCheck(state['model']['model_id'], model.model_id, enabled=True))
 
@@ -357,8 +357,12 @@ def reply_reservation(state, model, *, nested=None, draft=None, question=None, r
                 expected = context.basis
                 if context.goal == 'lab_compact' and ref.owner != context.claim_id:
                     expected = request.get('compaction_basis') or expected
-                if (request.get('operation') != context.operation_id or request.get('basis') != expected
-                        or request.get('finish_reason') not in ('stop', 'tool_calls')):
+                if request.get('operation') != context.operation_id or request.get('basis') != expected:
+                    # 技术失败不会被公共规则列为待验成功。精简重试仍须匹配原先的申请依据。
+                    if context.carrier == 'task' or (draft and draft.retry_of == ref.call_id):
+                        raise ProviderDataError('unmatched')
+                    return CallDecision('unmatched', ledger)
+                if request.get('finish_reason') not in ('stop', 'tool_calls'):
                     return CallDecision('unmatched', ledger)
             return CallDecision(call.status, ledger)
 
