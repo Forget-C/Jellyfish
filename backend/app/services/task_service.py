@@ -998,7 +998,7 @@ class TaskService:
             status = TaskStatus.succeeded
         save_usage(row)
         if editor_usage := active_editor_usage.get():
-            if receipt := editor_usage.receipt(row.id, row.kind):
+            if receipt := editor_usage.receipt(row.id, row.kind, row.execution_progress):
                 row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'usage_plan': row.id,
                                               'receipt': receipt.model_dump(mode='json')}
         await self._settle_operation_time(row)

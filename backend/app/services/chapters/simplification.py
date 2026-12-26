@@ -4,10 +4,12 @@ from dataclasses import asdict
 from hashlib import sha256
 import json
 
-from app.agent_execution import ExecutionContext, ExecutionDecision, ExecutionPolicy, admit
+from app.agent_execution import ExecutionContext, ExecutionDecision, ExecutionFeedback, ExecutionPolicy, admit, verify
 from app.core.identity import Principal
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.task import Task
+from app.services.directing.task_budget import OUTPUT_LIMIT
+from app.services.llm.execution_ledger import OUTPUT_KEYS, reserve_model
 
 
 # 原流程最多一次结构化提取及一次备用格式调用。仅限精简，无工具和业务修正。
@@ -47,3 +49,31 @@ def simplification_admission(task: Task, principal: Principal) -> ExecutionDecis
     if decision.action != "request":
         raise ProviderDataError(decision.reason)
     return decision
+
+
+def simplification_reservation(params, capability, worker_id):
+    """精简沿用章节输出上限和提供方更小的单次限制。"""
+    if not any(key in params for key in OUTPUT_KEYS):
+        params["max_tokens"] = min(OUTPUT_LIMIT, capability.max_output_tokens or OUTPUT_LIMIT)
+
+    def reserve(task, principal, body):
+        admission = simplification_admission(task, principal)
+        return reserve_model(task, admission, body, capability, worker_id)
+
+    return reserve
+
+
+def deliver_simplification(result, worker_id):
+    """交付只核验已有稿和领取权，额度耗尽也不另发结束请求。"""
+    async def deliver(db, task):
+        accepted = simplification_admission(task, db.access.principal)
+        if accepted.context.claim_id != worker_id:
+            raise ProviderDataError("claim_expired")
+        if not all(result[key].strip() for key in ("simplified_script_text", "simplification_summary")):
+            raise ProviderDataError("incomplete_simplification")
+        decision = verify(accepted, ExecutionFeedback(verified=accepted.scope, deliverable=accepted.scope))
+        if not decision.outcome or not decision.outcome.goal_met:
+            raise ProviderDataError(decision.reason)
+        task.execution_progress = {**task.execution_progress, "outcome": decision.reason}
+
+    return deliver

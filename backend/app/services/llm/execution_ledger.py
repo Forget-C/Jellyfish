@@ -1,0 +1,84 @@
+"""任务 JSON 中的模型调用与累计层。只记录请求摘要，不保存提示或凭据。"""
+
+from hashlib import sha256
+import json
+from uuid import uuid4
+
+from pydantic import TypeAdapter
+
+from app.agent_execution import (
+    BudgetLayer, CallLedger, CallRecord, CallRef, Eligibility, ExecutionBudget, TokenRequest,
+    TokenUsage, WorkRequest, record_call, reserve_work,
+)
+from app.core.integrations.media_provider import ProviderDataError
+from app.models.task import Task
+from app.services.execution_limits import OPERATION_LIMITS
+
+
+_LAYERS = TypeAdapter(dict[str, BudgetLayer])
+_CALLS = TypeAdapter(dict[str, CallRecord])
+OUTPUT_KEYS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
+
+
+def save_ledger(task, ledger):
+    """调用及其两层累计由同一任务事务提交。"""
+    task.execution_progress = {
+        **task.execution_progress,
+        "layers": _LAYERS.dump_python(ledger.budget.layers, mode="json"),
+        "calls": _CALLS.dump_python(ledger.calls, mode="json"),
+    }
+
+
+def reserve_model(task, admission, body, capability, worker_id):
+    """对最终 JSON 的 UTF-8 字节作保守估算，不等同于模型 Tokenizer 计数。"""
+    limits = [body[key] for key in OUTPUT_KEYS if key in body]
+    if len(limits) != 1 or not isinstance(limits[0], int) or isinstance(limits[0], bool) or limits[0] <= 0:
+        raise ProviderDataError("invalid_output_limit")
+    output = limits[0]
+    payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+    model = dict(input=capability.max_input_tokens or OPERATION_LIMITS["input"],
+                 output=capability.max_output_tokens or OPERATION_LIMITS["output"])
+    if capability.context_window:
+        model["input"] = max(0, min(model["input"], capability.context_window - output))
+    state = task.execution_progress
+    layers = _LAYERS.validate_python(state["layers"]) if "layers" in state else {
+        name: BudgetLayer(OPERATION_LIMITS.copy()) for name in ("task", "operation")
+    }
+    budget = admission.policy.bound(ExecutionBudget(layers, model))
+    ledger = CallLedger(budget, _CALLS.validate_python(state.get("calls", {})))
+    if any(call.status == "reserved" for call in ledger.calls.values()):
+        raise ProviderDataError("pending_call")
+    context = admission.context
+    ref = CallRef(uuid4().hex, worker_id, "model", scope=context.scope)
+    facts = Eligibility(principal=context.principal, operation_id=context.operation_id, scope=context.scope,
+                        current_claim=task.worker_instance_id, access=True, approved=True,
+                        cancelled_task=task.id if task.cancel_requested_at else None)
+    tokens = TokenRequest(0, len(payload), 0, 0, 0, 0, 0, output)
+    reserved = reserve_work(admission, ledger, facts, WorkRequest(ref, tokens=tokens))
+    if reserved.decision.action != "continue":
+        raise ProviderDataError(reserved.decision.reason)
+    save_ledger(task, reserved.ledger)
+    state = task.execution_progress
+    state.setdefault("requests", {})[ref.call_id] = dict(
+        operation=context.operation_id, basis=context.basis, digest=sha256(payload).hexdigest(),
+        input_source="utf8_bytes", input=len(payload), output=output, model=model,
+    )
+    return ref
+
+
+async def settle_model(access, task_id, ref, response):
+    """在 Worker 循环重读原调用，只有该调用可结算本次响应。"""
+    raw = response.usage or {}
+    usage = TokenUsage(input=raw.get("prompt_tokens"), output=raw.get("completion_tokens"))
+    async with access.session() as db, db.begin():
+        task = await db.get(Task, task_id, with_for_update=True)
+        state = task.execution_progress
+        ledger = CallLedger(ExecutionBudget(_LAYERS.validate_python(state["layers"])),
+                            _CALLS.validate_python(state["calls"]))
+        active = task.worker_instance_id == ref.owner and task.status == "running" and not task.cancel_requested_at
+        result = record_call(ledger, ref, "success" if active else "late", usage=usage)
+        if result.reason in ("conflict", "unmatched"):
+            raise ProviderDataError(result.reason)
+        save_ledger(task, result.ledger)
+    if not active:
+        raise ProviderDataError("claim_expired")

@@ -90,7 +90,7 @@ from app.services.llm.provider_resolver import resolve_provider_config_from_prov
 from app.services.llm.task_dispatch import DispatchDenied, text_dispatch, verify_execution
 from app.services.llm.task_execution import freeze_model_execution, ChapterModelChanged, resolve_chapter_model, frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
 from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
-from app.services.chapters.simplification import simplification_admission
+from app.services.chapters.simplification import deliver_simplification, simplification_admission, simplification_reservation
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.appearance_receipts import archive_basis
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
@@ -805,7 +805,8 @@ class TaskWorker:
                 params["callbacks"] = [ScriptStopHandler(stopped, monotonic() + self.limits.execution_seconds)]
             if task.kind in EDITOR_OPERATIONS:
                 usage = EditorUsage(task.id, cfg.provider_key, model_name)
-                params["callbacks"].append(usage)
+                if operation is not SCRIPT_SIMPLIFICATION:
+                    params["callbacks"].append(usage)
                 active_editor_usage.set(usage)
             directing = task.kind in {"directing_storyboard", STORYBOARD_CHECK_KIND, "directing_object_extract", "directing_shooting_check", "directing_divide", "directing_design", "directing_review", "directing_review_revision"}
             if directing:
@@ -813,11 +814,12 @@ class TaskWorker:
                 params["streaming"] = True
             if (directing or task.kind == "text_chat") and not params.get("use_responses_api"):
                 params["extra_body"] = {**params.get("extra_body", {}), "enable_thinking": False}
-            capability = describe_operation(cfg.provider_key, model_name, ModelCapabilityProfile.model_validate(
-                profile or {},
-            ), operation="chat").features
+            declaration = ModelCapabilityProfile.model_validate(profile or {})
+            capability = describe_operation(cfg.provider_key, model_name, declaration, operation="chat").features
+            reserve = (simplification_reservation(params, declaration, self.worker_id)
+                       if operation is SCRIPT_SIMPLIFICATION else None)
             llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results,
-                                       authorize=text_dispatch(self, task, basis, cfg, budget), **params)
+                                       authorize=text_dispatch(self, task, basis, cfg, budget, reserve=reserve), **params)
             if budget:
                 budget.provider, budget.model = cfg.provider_key, model_name
                 budget.configure_output(params, capability)
@@ -921,7 +923,9 @@ class TaskWorker:
                 result['clues'].extend(task.input_snapshot.get('retained_clues', []))
 
             deliver = None
-            if task.kind == "directing_object_extract" and task.target_type == "storyboard_objects":
+            if operation is SCRIPT_SIMPLIFICATION:
+                deliver = deliver_simplification(result, self.worker_id)
+            elif task.kind == "directing_object_extract" and task.target_type == "storyboard_objects":
                 from app.services.directing.scene_objects import match_reextraction, storyboard_extraction
                 result = storyboard_extraction(generated, task.input_snapshot["agent_input"])
                 match_reextraction(result, task.input_snapshot.get("prior_members", []))

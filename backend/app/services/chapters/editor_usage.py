@@ -39,9 +39,22 @@ class EditorUsage(BaseCallbackHandler):
         if cached is not None:
             self.stage.cached_tokens = (self.stage.cached_tokens or 0) + cached
 
-    def receipt(self, task_id: str, kind: str) -> TaskUsage | None:
+    def receipt(self, task_id: str, kind: str, progress=None) -> TaskUsage | None:
         """只为当前任务返回实际发生的用量。"""
-        if task_id != self.task_id or not self.stage.requests:
+        if task_id != self.task_id:
+            return None
+        if kind == "script_simplify":
+            # 框架回调早于实际发前审批，只有原调用已结算的请求才进入回执。
+            self.stage = StageUsage()
+            for call in (progress or {}).get("calls", {}).values():
+                if not call["settled"].get("requests"):
+                    continue
+                self.stage.requests += 1
+                usage = call["usage"]
+                self.stage.input_tokens += usage["input"] or 0
+                self.stage.output_tokens += usage["output"] or 0
+                self.stage.unavailable += int(usage["input"] is None or usage["output"] is None)
+        if not self.stage.requests:
             return None
         elapsed = round((monotonic() - self.started) * 1000)
         self.stage.elapsed_ms = elapsed

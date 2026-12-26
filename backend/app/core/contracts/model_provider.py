@@ -16,7 +16,7 @@ class ModelProviderConfig:
     provider: str
     api_key: str = field(repr=False)
     base_url: str | None = None
-    authorize: Callable[[dict[str, Any]], Awaitable[None]] | None = field(default=None, repr=False)
+    authorize: Callable[[dict[str, Any]], Awaitable[Callable[[ProviderChatResult], Awaitable[None]] | None]] | None = field(default=None, repr=False)
 
 
 class ModelProviderConfigurationError(ValueError):

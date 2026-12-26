@@ -11,6 +11,7 @@ from app.core.permissions import PermissionUnavailable
 from app.models.llm import ModelCategoryKey
 from app.models.task import Task
 from app.services.chapters.editor_usage import active_editor_usage
+from app.services.llm.execution_ledger import settle_model
 from app.services.llm.task_execution import resolve_task_model_execution, without_model_credentials
 from app.services.task_service import TaskService, require_task_access, utcnow
 
@@ -93,14 +94,13 @@ def on_dispatch_loop(verify):
 
     async def authorize(body):
         if asyncio.get_running_loop() is loop:
-            await verify(body)
-        else:
-            await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(verify(body), loop))
+            return await verify(body)
+        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(verify(body), loop))
 
     return authorize
 
 
-def text_dispatch(worker, task, basis, config, budget=None):
+def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None):
     """同步 Agent 使用自己的事件循环，所有数据库操作仍在 Worker 的循环执行。"""
 
     editor = active_editor_usage.get()
@@ -116,6 +116,19 @@ def text_dispatch(worker, task, basis, config, budget=None):
                 raise DispatchDenied("task_model_unavailable", "原模型已停用或接入已变化") from error
             if config != current:
                 raise DispatchDenied("task_model_unavailable", "原模型接入已变化")
+            if reserve:
+                current_task = await db.get(Task, task.id, with_for_update=True)
+                if (not current_task or current_task.status != "running" or current_task.cancel_requested_at
+                        or current_task.worker_instance_id != worker.worker_id
+                        or current_task.input_snapshot != task.input_snapshot):
+                    raise DispatchDenied()
+                ref = reserve(current_task, access.principal, body)
+                await db.commit()
+
+                async def receive(response):
+                    await settle_model(access, task.id, ref, response)
+
+                return on_dispatch_loop(receive)
         if budget:
             budget.check()
             limits = [body[key] for key in ("max_tokens", "max_completion_tokens", "max_output_tokens") if key in body]
@@ -125,11 +138,11 @@ def text_dispatch(worker, task, basis, config, budget=None):
 
     async def verify(body):
         try:
-            await check(body)
+            return await check(body)
         except (DispatchDenied, TimeoutError):
             if budget:
                 await budget.unsent()
-            if editor:
+            if editor and not reserve:
                 editor.stage.requests -= 1
                 editor.stage.unavailable -= 1
             raise
