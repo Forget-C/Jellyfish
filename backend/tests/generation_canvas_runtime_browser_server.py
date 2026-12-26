@@ -1924,6 +1924,9 @@ async def prepare():
             image_model = None
             if portrait_fixture or os.environ.get('CANVAS_BROWSER_SCENE_STORYBOARD') == '1':
                 image_model = 'story-image-model'
+                if os.getenv('LOOK_LIMITS') == '1':
+                    db.add(Model(id='single-image', name='gpt-image-1-mini', provider_id=provider_id, category='image',
+                                 capability_profile={'image_modes': {'edit': {'max_reference_images': 1}}}))
                 if cutover:
                     db.add(Provider(tenant_id='default', id='local-image', provider_key='vidu' if cutover == 'vidu' else 'kling', name='Local',
                                     api_key='fixture', base_url='https://fixture.test/v1'))

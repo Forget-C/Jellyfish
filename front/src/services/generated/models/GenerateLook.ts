@@ -51,6 +51,10 @@ export type GenerateLook = {
      */
     additional_instruction?: string;
     request_id: string;
+    /**
+     * 已核对的定妆照预览，输入变化后须重新预览
+     */
+    expected_render_id?: (string | null);
     supplement_sources?: Array<SupplementSource>;
     /**
      * 局部修改所选的定妆照成员

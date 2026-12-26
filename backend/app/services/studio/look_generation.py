@@ -155,6 +155,8 @@ async def submit_look(db, character_id, look_id, body):
     options = AssetPromptOptions.model_validate(body.model_dump(include=set(AssetPromptOptions.model_fields)))
     preview = await render_draft_preview(db, entity_type="character", resource=resource, view_angle=body.view_angle,
                                          look_id=look.id, look_image_id=body.look_image_id, model_id=body.model_id, options=options)
+    if body.expected_render_id and body.expected_render_id != preview.render_id:
+        raise HTTPException(409, "生成输入已变化，请重新预览并核对")
     media = preview.recommended_media
     actor = await _generation_actor(db, role, body)
     audit = AssetPromptAudit(look_image_id=body.look_image_id, actual_actor=actor, render_id=preview.render_id, template_id=preview.template_id,

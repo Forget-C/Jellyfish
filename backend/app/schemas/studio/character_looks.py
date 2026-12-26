@@ -88,6 +88,8 @@ class GenerateLook(AssetPromptOptions):
     """从已保存套别重新渲染并提交一个视角。"""
 
     request_id: UUID
+    expected_render_id: str | None = Field(None, pattern="^[0-9a-f]{64}$", exclude_if=lambda value: value is None,
+                                           description="已核对的定妆照预览，输入变化后须重新预览")
     supplement_sources: list[SupplementSource] = Field(default_factory=list, exclude_if=lambda items: not items)
     look_image_id: str | None = Field(None, min_length=1, max_length=64, description="局部修改所选的定妆照成员")
     actual_actor_id: str | None = Field(None, min_length=1, max_length=64, description="局改须与原图实际演员一致，未记录时留空")

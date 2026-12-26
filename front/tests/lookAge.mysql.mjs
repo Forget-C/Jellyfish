@@ -4,8 +4,8 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' },
-  prefix: 's05a4_t28-', port: 25282, apiPort: 25283,
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', LOOK_LIMITS: '1' },
+  prefix: 's05a4_t29-', port: 25292, apiPort: 25293,
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -84,6 +84,7 @@ try {
     const response = await pending
     assert.ok(response.ok(), await response.text())
     const input = response.request().postDataJSON()
+    if (name === '老年') assert.ok(input.expected_render_id)
     assert.equal(input.model_id, 'story-image-model')
     assert.equal(input.view_angle, 'FRONT')
     assert.equal(input.actual_actor_id, actor.id)
@@ -112,6 +113,12 @@ try {
     body.images.forEach((image, i) => assert.ok(Buffer.from(image.image_url.split(',')[1], 'base64').equals(bytes.get(expected[i][0]))))
     process.stdout.write(JSON.stringify({ task, input, body, target }) + '\n')
   }
+  await button('收起提示词预览').click()
+  const angles = page.getByRole('group', { name: '本次生成角度' })
+  await angles.getByText('侧面').click()
+  assert.ok(await button('收起提示词预览').isVisible(), '新增角度须重新核对')
+  await angles.getByText('侧面').click()
+  assert.equal(await page.getByLabel('最终提示词').inputValue(), prompt)
   await submit(young, '青年', copy, [[main.file_id, 'identity']], prompt)
   const source = await role('小安', copy)
   const loanUrl = path(young) + '/looks/borrowed'
@@ -163,7 +170,60 @@ try {
   }
   await button('前移 5').click()
   await page.getByLabel('本次附加要求').fill('老年化，雨夜')
+  const rendered = page.waitForResponse(r => r.url().endsWith('/assets/draft/render'))
   const aged = await preview()
+  const response = await rendered
+  const draft = response.request().postDataJSON()
+  const { render_id } = (await response.json()).data
+  const { references } = draft
+  const submitUrl = path(young) + '/looks/' + draft.look_id + '/tasks'
+  const rejected = async (url, data, status, reason) => {
+    const result = await page.request.post(url, { data })
+    const message = await result.text()
+    process.stdout.write(JSON.stringify({ status: result.status(), message }) + '\n')
+    assert.equal(result.status(), status, message)
+    assert.match(message, reason)
+  }
+  for (const change of [
+    { references: [{ ...references[0], file_id: main.file_id, source_image_id: main.id, view_angle: 'FRONT' }, ...references.slice(1)] },
+    { references: [...references].reverse() },
+    { additional_instruction: '新要求' },
+    { view_angle: 'LEFT' },
+  ]) {
+    await rejected(submitUrl, { request_id: crypto.randomUUID(), actual_actor_id: copy.id,
+      expected_render_id: render_id, model_id: draft.model_id, references, view_angle: draft.view_angle,
+      additional_instruction: draft.additional_instruction, ...change }, 409, /重新预览/)
+  }
+  const restricted = await page.request.patch(api + '/api/v1/llm/models/single-image', { data: {
+    capability_profile: { image_modes: { edit: {
+      max_reference_images: 1, look_angles: ['FRONT'], look_reference_roles: ['identity'],
+    } } },
+  } })
+  assert.ok(restricted.ok(), await restricted.text())
+  const limits = [
+    [{ model_id: 'single-image', references: [references[3]] }, 422, /不支持.*道具/],
+    [{ model_id: 'single-image', references: [references[0]], view_angle: 'LEFT' }, 422, /不支持.*视角/],
+    [{ view_angle: 'DETAIL' }, 422, /视角/],
+    [{ references: [references[0], { ...references[1], source_image_id: side.id }] }, 400, /第 2 张.*重新选择/],
+    [{ references: [{ ...references[0], role: 'layout' }] }, 400, /第 1 张.*用途/],
+    [{ model_id: 'single-image' }, 422, /最多.*1.*5/],
+  ]
+  const checks = await Promise.allSettled(limits.map(([change, status, reason]) =>
+    rejected(response.url(), { ...draft, ...change }, status, reason)))
+  for (const check of checks) if (check.status === 'rejected') throw check.reason
+  const selectModel = async name => {
+    await page.getByRole('combobox', { name: '图片模型' }).press('ArrowDown')
+    await page.locator('.ant-select-dropdown:visible').getByText(name, { exact: true }).click()
+  }
+  await selectModel('gpt-image-1-mini')
+  await page.getByText(/最多.*1.*5/).first().waitFor()
+  assert.ok(await button('生成').last().isDisabled())
+  assert.equal(await page.getByLabel('本次附加要求').inputValue(), '老年化，雨夜')
+  await rejected(submitUrl, { request_id: crypto.randomUUID(), actual_actor_id: copy.id,
+    model_id: 'single-image', references, view_angle: 'FRONT' }, 422, /最多.*1.*5/)
+  assert.equal((await send(controls)).media_calls.length, 1)
+  await selectModel('gpt-image-1')
+  assert.equal(await page.getByLabel('最终提示词').inputValue(), aged)
   await page.getByText('生成参数', { exact: true }).click()
   const params = await page.getByRole('region', { name: '生成参数' }).innerText()
   assert.match(params, /gpt-image-1/)
