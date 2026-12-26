@@ -4,7 +4,9 @@ import asyncio
 from dataclasses import replace
 
 from fastapi import HTTPException
+from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.contracts.model_provider import DispatchStopped
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.core.integrations.media_provider import ProviderDataError
 from app.core.permissions import PermissionUnavailable
@@ -17,7 +19,7 @@ from app.services.llm.task_execution import resolve_task_model_execution, withou
 from app.services.task_service import TaskService, require_task_access, utcnow
 
 
-class DispatchDenied(Exception):
+class DispatchDenied(DispatchStopped):
     """外发前明确阻止，区别于已发出但无响应。"""
 
     def __init__(self, code="task_access_denied", message="任务执行资格已失效"):
@@ -141,7 +143,20 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None):
                 await db.commit()
 
                 async def receive(response):
-                    await settle_model(access, task.id, ref, response)
+                    try:
+                        await settle_model(access, task.id, ref, response)
+                    except SQLAlchemyError as error:
+                        if not isinstance(response, str):
+                            await settle_model(access, task.id, ref, "sent")
+                        raise DispatchDenied("response_not_saved", "模型回执未可靠保存，已暂停重复发送") from error
+                    if response == "failed":
+                        raise DispatchDenied("provider_failed", "模型服务返回失败")
+                    if response == "partial":
+                        raise DispatchDenied("response_partial", "仅收到部分模型响应，已暂停重复发送")
+                    if response == "sent":
+                        raise DispatchDenied("response_not_saved", "模型响应未完整保存，已暂停重复发送")
+                    if response == "unknown":
+                        raise DispatchDenied("dispatch_unknown", "无法确认模型请求是否送达，已暂停重复发送")
 
                 return on_dispatch_loop(receive)
             if budget:

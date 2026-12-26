@@ -33,6 +33,7 @@ from app.services.directing import task_budget
 from app.services.chapters.editor_usage import active_editor_usage
 from app.services.directing.task_budget import ChapterBudget, save_usage
 from app.schemas.interaction import ChatToolCall
+from app.services.llm.execution_ledger import has_pending_dispatch
 from app.services.llm.model_capabilities import require_storyboard_tools
 from app.services.llm.task_execution import chapter_retry_basis
 from app.schemas.storyboard_interaction import StoryboardDialogueMessage
@@ -285,6 +286,8 @@ class TaskService:
             return existing, True
         if source.status not in TERMINAL_TASK_STATUSES:
             raise HTTPException(409, detail="task_retry_requires_terminal")
+        if source.kind == "script_simplify" and has_pending_dispatch(source.execution_progress):
+            raise HTTPException(409, detail="dispatch_pending")
         if reject_active:
             active = await self.db.scalar(select(Task.id).where(
                 Task.kind == source.kind, Task.target_type == source.target_type, Task.target_id == source.target_id,

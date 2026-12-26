@@ -100,16 +100,19 @@ class OpenAIResponses(OpenAIConnection):
         """仅在收到成功响应头之前重试，已消费的流不会重放。"""
         async with self._client_factory() as client:
             for attempt in range(self._max_retries + 1):
+                request = client.build_request("POST", self._url, headers=self._headers, params=self._query, json=body)
+                receipt = await self._authorize(body) if self._authorize else None
+                if receipt and not body["stream"]:
+                    response = await self._receive(client, request, receipt)
+                    break
                 try:
-                    request = client.build_request("POST", self._url, headers=self._headers, params=self._query, json=body)
-                    receipt = await self._authorize(body) if self._authorize else None
                     response = await client.send(request, stream=True)
                 except httpx.TransportError:
-                    if attempt >= self._max_retries:
+                    if receipt or attempt >= self._max_retries:
                         raise
                 else:
                     retry = response.status_code in (408, 409, 429) or response.status_code >= 500
-                    if not retry or attempt >= self._max_retries:
+                    if receipt or not retry or attempt >= self._max_retries:
                         break
                     await response.aclose()
                 await asyncio.sleep(min(0.5 * 2 ** min(attempt, 4), 8))

@@ -83,6 +83,13 @@ def handler(requests, case):
             outcome = case(payload) if callable(case) else case
             if outcome is None:  # Worker terminated after sending the request.
                 return
+            if outcome == "truncated":
+                time.sleep(0.3)
+                self.send_response(200)
+                self.send_header("Content-Length", "4096")
+                self.end_headers()
+                self.wfile.write(b'{"choices":[')
+                return
             message = {"role": "assistant", "content": json.dumps(RESULT)}
             response = {
                 "id": "chatcmpl-example",
