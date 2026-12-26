@@ -89,3 +89,9 @@ def test_only_eligible_saved_response_can_resume_after_rechecks(event, action):
         assert result.reason == event
         expected = action if eligible and basis or event == "late" else "recheck"
         assert result.action == expected
+
+
+@pytest.mark.parametrize("scope", ["a", frozenset({" "}), frozenset({1})])
+def test_invalid_risk_scope_cannot_establish_independence(scope):
+    with pytest.raises(ValueError):
+        reserve(initial(), replace(REF, call_id="invalid", scope=scope))
