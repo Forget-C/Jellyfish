@@ -31,9 +31,22 @@ class CameraDecision(BaseModel):
     text: str = Field(min_length=1)
 
 
+class ShootingSpace(BaseModel):
+    """按采用美术的场次共享人工核定的空间关系，未核实部分单列。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    targets: list[str] = Field(min_length=1)
+    layout: str = Field(min_length=1)
+    passage: str = ""
+    visibility: str = ""
+    audibility: str = ""
+    unverified: str = ""
+    conflict: bool = False
+
+
 class PlanDirection(BaseModel):
     """方案采用的整体阐述、局部导演决定和按场次定位的美术与摄影文字。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    spaces: list[ShootingSpace] = Field(default_factory=list, exclude_if=lambda value: not value)
     camera: dict[str, CameraDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     art: dict[str, ArtDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shared: list[SharedDirection] = Field(default_factory=list, exclude_if=lambda value: not value)

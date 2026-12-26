@@ -229,7 +229,7 @@ const relations = {
 }
 const relationKeys = Object.keys(relations) as Array<keyof typeof relations>
 
-function ReferenceImage({ fileId }: { fileId: string }) {
+export function ReferenceImage({ fileId }: { fileId: string }) {
   const t = useUiText()
   const [failed, setFailed] = useState(false)
   return <div>

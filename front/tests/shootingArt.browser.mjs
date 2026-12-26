@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const camera = process.argv.includes('--camera')
+const space = process.argv.includes('--space')
+const camera = space || process.argv.includes('--camera')
 const textOnly = process.argv.includes('--text-only')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's08-art-', port: camera ? 16836 : 16832, apiPort: camera ? 17836 : 17832,
+  prefix: 's08-art-', port: space ? 16833 : camera ? 16836 : 16832, apiPort: space ? 17833 : camera ? 17836 : 17832,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -55,12 +56,12 @@ try {
   await click('编辑美术与环境')
   const place = page.getByRole('combobox', { name: '项目场所' })
   const text = page.getByRole('textbox', { name: '本场美术决定' })
-  await place.selectOption('chosen')
+  await place.selectOption(space ? 'other' : 'chosen')
   await text.fill('白天，灰墙下堆放旧木箱。')
   await click('采用美术决定')
   await page.locator('p').filter({ hasText: '白天，灰墙下堆放旧木箱。' }).waitFor({ timeout: 4000 })
   const day = (await send(detail)).direction.art.day
-  assert.equal(day.place_id, 'chosen')
+  assert.equal(day.place_id, space ? 'other' : 'chosen')
   assert.equal(day.text, '白天，灰墙下堆放旧木箱。')
   assert.deepEqual(await resources(), before)
   assert.equal((await send(controls)).direction_calls?.length ?? 0, 0)
@@ -89,7 +90,7 @@ try {
   await click('保存用途')
   assert.ok((await savePurpose).ok())
   await click('编辑美术与环境')
-  assert.equal(await place.inputValue(), 'chosen')
+  assert.equal(await place.inputValue(), space ? 'other' : 'chosen')
   await page.getByRole('combobox', { name: '美术场次' }).selectOption('night')
   assert.equal(await place.inputValue(), '')
   if (!textOnly) await place.selectOption('chosen')
@@ -172,7 +173,7 @@ try {
   await page.reload()
   await click(plan.name)
   await page.locator('p').filter({ hasText: night }).waitFor({ timeout: 5000 })
-  const final = await send(detail)
+  let final = await send(detail)
   assert.deepEqual(final.direction.art, { day, night: { place_id: placeId, text: night } })
   assert.deepEqual(final.object_designs[0].purposes, ['prop'])
   assert.deepEqual(await resources(), before)
@@ -186,6 +187,33 @@ try {
   assert.deepEqual(end.media_calls, [])
   assert.equal(end.direction_calls.length, 2)
   console.log(id, plan.id, taskId, final.revision, used, final.direction.art)
+  const layout = { targets: ['day', 'night'], layout: '车间东门接走廊，近处机床挡住远端壁灯', passage: '演员从机床左侧穿过东门',
+    visibility: '走廊在画外', audibility: '走廊可听见车间铃声', unverified: '图外北门待查', conflict: false }
+  if (space) {
+    await click('整理拍摄空间')
+    const panel = page.getByRole('region', { name: '共享拍摄空间' })
+    await panel.getByRole('checkbox', { name: /第 2 场/ }).check()
+    for (const [index, label] of ['已知布局与站位', '人物通行', '机位可见与画外', '邻区可听', '待核实区域'].entries()) {
+      await panel.getByLabel(label).fill(Object.values(layout)[index + 1])
+    }
+    assert.deepEqual(await send(detail), final)
+    const accepted = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('采用共享空间')
+    const saved = await accepted
+    assert.ok(saved.ok(), await saved.text())
+    final = await send(detail)
+    assert.deepEqual(final.direction.spaces, [layout])
+    for (const targets of [['rain'], ['day', 'day'], []]) {
+      const data = { ...saved.request().postDataJSON(), revision: final.revision, direction: { ...final.direction, spaces: [{ ...layout, targets }] } }
+      assert.equal((await page.request.put(detail, { data })).status(), 422)
+    }
+    await page.reload()
+    await click(plan.name)
+    await panel.getByText(layout.visibility, { exact: true }).first().waitFor()
+    assert.deepEqual(await resources(), before)
+    await click('核对共享空间')
+    await panel.getByLabel('人物通行').fill('备选穿墙')
+  }
   if (camera) {
     await click('编辑摄影方向')
     await page.getByLabel('摄影场次').selectOption('night')
@@ -210,6 +238,11 @@ try {
       assert.equal(scope.requirements.cinematography_requirements, '焦距 35 mm，色温 4300 K')
       assert.equal(scope.statement, '只交代停产，不露窗外')
       assert.equal(scope.camera.environment, night)
+      if (space) {
+        const { targets, conflict, ...known } = layout
+        assert.deepEqual(scope.camera.space, known)
+        assert.doesNotMatch(JSON.stringify(calls), /备选穿墙/)
+      }
       assert.deepEqual(scope.camera.looks.map(row => row.description), ['磨损的黄铜'])
       assert.deepEqual(scope.camera.objects.map(row => row.name), ['工厂', '钥匙'])
       assert.deepEqual(scope.scenes[0].items.map(row => row.text), ['雨夜，钥匙落地。', '别捡。'])
