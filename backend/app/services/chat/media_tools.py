@@ -14,18 +14,19 @@ from app.core.contracts.generation import (
 )
 from app.core.contracts.media import ImageMediaInput, MediaReference, VideoFrameMediaReferences, VideoMediaInput
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession, ExperimentSessionEvent
+from app.models.task import Task, TaskOutput
 from app.schemas.interaction import ChatToolCall
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
 from app.services.studio.experiment_messages import (
-    ExperimentMessageDraft, append_experiment_messages, lock_experiment_session, read_experiment_messages,
+    LAB_TOOL_RESULTS_KEY, ExperimentMessageDraft, append_experiment_messages, lock_experiment_session, read_experiment_messages,
 )
 from app.services.studio.media_receipts import media_task_receipts, publish_media_fact, recorded_media_task_receipt
 from app.services.studio.session_events import append_session_event
 from app.services.task_queries import TaskQueries
 
 
-from app.services.chat.artifact_revisions import verify_revision_source
+from app.services.chat.artifact_revisions import user_turn, verify_revision_source
 from app.services.chat.turn_recovery import record_acceptance
 from app.services.chat.lab_access import admit_task_tool, admit_turn_tool, verify_member
 from app.services.studio.experiment_access import require_experiment
@@ -34,6 +35,30 @@ from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
 
 class ChatTurnStopped(Exception):
     """The active tool loop was ended through the session stop operation."""
+
+
+async def _verify_frame(db, session, file_id):
+    """同轮首帧必须仍是原工具已归档的同一份输出。"""
+    turn = await user_turn(db, session.id, session.active_turn)
+    matches = [(key, result['task_id']) for key, result in turn.payload.get(LAB_TOOL_RESULTS_KEY, {}).items()
+               if file_id in result.get('artifact_ids', ())]
+    if len(matches) != 1:
+        raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
+    call_id, task_id = matches[0]
+    accepted = session.chat_execution.get('accepted_tasks', {}).get(call_id, {})
+    receipt = await recorded_media_task_receipt(db, session.id, session.active_turn, task_id, status='succeeded')
+    if not receipt or accepted.get('task_id') != task_id:
+        raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
+    ordinals = [item.ordinal for item in receipt[1].artifacts
+                if item.file_id == file_id and item.media_type == 'image' and not item.deleted]
+    current = await db.scalars(select(TaskOutput.ordinal).join(Task, Task.id == TaskOutput.task_id).where(
+        Task.id == task_id, Task.status == 'succeeded', Task.target_type == 'experiment_session',
+        Task.target_id == session.id, Task.target_removed.is_(False),
+        Task.initiator_user_id == session.chat_execution['initiator'], TaskOutput.file_id == file_id,
+    ).with_for_update())
+    if len(ordinals) != 1 or current.all() != ordinals:
+        raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
+
 
 class LaboratoryMediaTools:
     """Keep tool call identity, accepted task and user-visible receipt in the same transaction."""
@@ -45,7 +70,8 @@ class LaboratoryMediaTools:
         self.owner = owner
         self.conversation_generation = conversation_generation
         self.models = models
-        self.file_ids = set(file_ids)
+        self.initial_files = frozenset(file_ids)
+        self.file_ids = set(self.initial_files)
         self.references = references
         self._recovered_tool_starts: dict[str, datetime] = {}
         self._continued_waits: set[str] = set()
@@ -136,6 +162,10 @@ class LaboratoryMediaTools:
             if row is None:
                 if source:
                     await verify_revision_source(db, self.session_id, source, request)
+                elif isinstance(request.media, VideoMediaInput) and request.media.frames.first:
+                    frame_id = request.media.frames.first.file_id
+                    if frame_id not in self.initial_files:
+                        await _verify_frame(db, session, frame_id)
                 await admit_task_tool(db, session, self, media_kind=None if source else modality.value)
                 args = GenerationCommand(
                     modality=modality, operation=GenerationOperation(request.operation_input.kind),
