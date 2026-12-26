@@ -118,6 +118,14 @@ try {
   await button('定妆照').click()
   await button('另一端冬季').click()
   await button('恢复套内草稿').waitFor()
+  await send(controls, { subject: ['default', 'admin'], unavailable_projects: [project.id] })
+  try {
+    const paused = page.waitForResponse(response => new URL(response.url()).pathname === new URL(url).pathname && response.status() === 503)
+    await button('恢复套内草稿').click()
+    await paused
+    await page.getByText('暂时无法恢复本机草稿，请重新打开核实').waitFor({ timeout: 3000 })
+    assert.equal(await name.count(), 0)
+  } finally { await send(controls, { subject: ['default', 'admin'] }) }
   await send(controls, { subject: ['other', 'admin'] })
   try {
     const denied = page.waitForResponse(response => new URL(response.url()).pathname === new URL(url).pathname && response.status() === 404)
