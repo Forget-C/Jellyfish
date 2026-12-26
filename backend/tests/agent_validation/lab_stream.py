@@ -86,3 +86,29 @@ def test_weather():
             assert field not in str((events, snapshot))
         rss = subprocess.check_output(["ps", "-o", "rss=", "-p", str(launch.api_pid)], text=True).strip()
         print(session[:8], _size(request), writes, len(events), elapsed, first, _size(state), rss)
+
+
+def test_disconnect_during_chat_replay(tmp_path):
+    """收到首个事件立即断开，下一次读取仍须完整，短事务须能正常归还。"""
+    log = tmp_path / 'api.log'
+    with log.open('w') as diagnostics, workload(None, diagnostics=diagnostics, provider_handler=_weather) as (
+        client, _, requests, _,
+    ):
+        base = '/api/v1/studio'
+        session = client.post(base + '/experiment-sessions', json={'lab_type': 'chat'}).json()['data']['id']
+        url = base + '/chat/sessions/chat/' + session
+        assert client.post(url + '/turns', json={'request_id': 'one', 'text': 'weather'}).status_code == 202
+        with client.stream('GET', url + '/events') as response:
+            lines = response.iter_lines()
+            first = next(lines)
+            assert first.startswith('id: ')
+            assert 'rainfall' in next(line for line in lines if 'turn.completed' in line and line.startswith('data:'))
+        for _ in range(10):
+            with client.stream('GET', url + '/events') as response:
+                assert next(response.iter_lines()) == first
+        replay = client.get(url + '/events', params={'after': int(first[4:]), 'follow': False})
+        assert first not in replay.text.splitlines()
+        assert 'turn.completed' in replay.text and 'rainfall' in replay.text
+        assert len(requests) == 1
+    assert 'no active connection' not in log.read_text()
+    assert 'Exception terminating connection' not in log.read_text()

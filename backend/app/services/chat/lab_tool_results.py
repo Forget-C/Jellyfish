@@ -112,8 +112,17 @@ def _media_result(raw, status, reference, max_input_tokens):
 
 def capture_lab_tool_results(media, max_input_tokens):
     """Journal laboratory results before the graph or framework can replace them."""
+    # 一轮只能有一笔未决模型请求。前一个嵌套工具完成保存后，再按最新余额核准下一个。
+    inference = asyncio.Lock()
+
     @wrap_tool_call
     async def capture(request, handler):
+        if request.tool_call['name'] in ('simplify_script', 'inspect_artifact'):
+            async with inference:
+                return await dispatch(request, handler)
+        return await dispatch(request, handler)
+
+    async def dispatch(request, handler):
         call = request.tool_call
         if call['name'] not in _CAPTURED_TOOLS:
             return await handler(request)

@@ -1,6 +1,7 @@
 """Replay committed session events in order using short read transactions."""
 import asyncio
 
+from anyio import CancelScope
 from fastapi.responses import StreamingResponse
 
 from app.services.chat.public_events import public_event
@@ -27,7 +28,9 @@ async def session_event_stream(read_page, after, *, follow):
                 if idle_polls % 20 == 0:
                     yield ': keep-alive\n\n'
                 await asyncio.sleep(.5)
-            page = await read_page(cursor)
+            # 断开时允许正在读取的一页归还连接，等待与事件发送仍可取消。
+            with CancelScope(shield=True):
+                page = await read_page(cursor)
 
     return StreamingResponse(guarded_events(frames()), media_type='text/event-stream',
                              headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
