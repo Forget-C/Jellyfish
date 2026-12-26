@@ -1,7 +1,8 @@
+import { usePlanTask } from './usePlanTask'
 import { useDesignFocus } from './designFocus'
 import { Button, Checkbox, Space } from 'antd'
 import { useState } from 'react'
-import { FilmService, type DirectionRequest, type PlanRead, type ReviewedProposal } from '../../../../services/generated'
+import { type DirectionRequest, type PlanRead, type ReviewedProposal } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import type { usePlanName } from './ShootingPlanName'
@@ -16,6 +17,7 @@ export function ShootingObjectCheck({ plan, start, save, busy }: {
   plan: PlanRead; start: Editor['startDirection']; save: Editor['reviewObjects']; busy: boolean
 }) {
   const t = useUiText()
+  const waitForTask = usePlanTask()
   const [target, setTarget] = useState('')
   const [question, setQuestion] = useState<Question>('missing')
   const [running, setRunning] = useState(false)
@@ -33,18 +35,11 @@ export function ShootingObjectCheck({ plan, start, save, busy }: {
     try {
       const task = await start(target, crypto.randomUUID(), false, { objectQuestion: question })
       if (!task) throw new Error(t('补查未启动'))
-      for (;;) {
-        const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: task.taskId })
-        if (!data) throw new Error(t('读取任务失败'))
-        if (data.status === 'running' || data.status === 'queued') {
-          await new Promise(resolve => window.setTimeout(resolve, 900))
-          continue
-        }
-        if (data.status !== 'succeeded') setNotice(data.error || t('补查失败'))
-        else if (data.result?.proposals?.length) setJob({ ...task, rows: data.result.proposals })
-        else setNotice(t('无需补充'))
-        break
-      }
+      const data = await waitForTask(task.taskId)
+      if (!data) return
+      if (data.status !== 'succeeded') setNotice(data.error || t('补查失败'))
+      else if (data.result?.proposals?.length) setJob({ ...task, rows: data.result.proposals })
+      else setNotice(t('无需补充'))
     } catch (error) { setNotice(apiErrorMessage(error)) }
     finally { setRunning(false) }
   }

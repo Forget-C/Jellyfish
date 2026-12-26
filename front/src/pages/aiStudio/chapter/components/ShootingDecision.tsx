@@ -1,10 +1,11 @@
+import { usePlanTask } from './usePlanTask'
 import { useDesignFocus } from './designFocus'
 import { CueSummary } from './ShootingCues'
 import { Button, Checkbox, Input, Space } from 'antd'
 import { useState } from 'react'
 import { usePlanSuggestion } from './usePlanSuggestion'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
-import { FilmService, type PlanDirection, type PlanRead } from '../../../../services/generated'
+import { type PlanDirection, type PlanRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 const soundLabels = {
@@ -31,6 +32,7 @@ export function ShootingDecision({ editing, scenes, order, plan, busy: saving, a
   reportRisk: (value: boolean) => void
 }) {
   const t = useUiText()
+  const waitForTask = usePlanTask()
   const kind = editing ? 'editing' : 'sound'
   const labels: Record<string, string> = editing ? editingLabels : soundLabels
   const fields = Object.keys(labels)
@@ -80,24 +82,17 @@ export function ShootingDecision({ editing, scenes, order, plan, busy: saving, a
       const job = await start(target, requestId, false, { [kind]: true, suggestion: advice.text })
       if (!job) throw new Error(t(editing ? '启动剪辑任务失败' : '启动声音任务失败'))
       advice.remember()
-      for (;;) {
-        const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: job.taskId })
-        if (!data) throw new Error(t('读取任务失败'))
-        if (data.status === 'queued' || data.status === 'running') {
-          await new Promise(resolve => window.setTimeout(resolve, 900))
-          continue
-        }
-        setRequestId(crypto.randomUUID())
-        if (data.status !== 'succeeded') setNotice(data.error || t(editing ? '剪辑任务未完成' : '声音任务未完成'))
-        else if (data.result?.status === 'candidate' && data.result.target === target && data.result[kind]) {
-          setDraft(data.result[kind])
-          setCandidate({ ...job, value: data.result[kind], change: data.result.story_change })
-          reportRisk(true)
-          setNotice(t(editing ? '剪辑候选待核对' : '声音候选待核对'))
-        } else {
-          setNotice([data.result?.status === 'unnecessary' ? t('无需设计') : t(editing ? '剪辑设计受阻' : '声音设计受阻'), data.result?.text].join(' · '))
-        }
-        break
+      const data = await waitForTask(job.taskId)
+      if (!data) return
+      setRequestId(crypto.randomUUID())
+      if (data.status !== 'succeeded') setNotice(data.error || t(editing ? '剪辑任务未完成' : '声音任务未完成'))
+      else if (data.result?.status === 'candidate' && data.result.target === target && data.result[kind]) {
+        setDraft(data.result[kind])
+        setCandidate({ ...job, value: data.result[kind], change: data.result.story_change })
+        reportRisk(true)
+        setNotice(t(editing ? '剪辑候选待核对' : '声音候选待核对'))
+      } else {
+        setNotice([data.result?.status === 'unnecessary' ? t('无需设计') : t(editing ? '剪辑设计受阻' : '声音设计受阻'), data.result?.text].join(' · '))
       }
     } catch (error) { setNotice(apiErrorMessage(error)) }
     finally { setRunning(false) }

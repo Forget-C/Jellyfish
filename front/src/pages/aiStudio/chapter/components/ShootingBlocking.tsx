@@ -1,9 +1,10 @@
+import { usePlanTask } from './usePlanTask'
 import { useDesignFocus } from './designFocus'
 import { Button, Input, Space } from 'antd'
 import { useState } from 'react'
 import { usePlanSuggestion } from './usePlanSuggestion'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
-import { FilmService, type PlanDirection, type PlanRead, type BlockingDecision, type BlockingMove } from '../../../../services/generated'
+import { type PlanDirection, type PlanRead, type BlockingDecision, type BlockingMove } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 const labels = {
@@ -28,6 +29,7 @@ export function ShootingBlocking({ scenes, order, plan, busy: saving, adopt, rep
   reportRisk: (value: boolean) => void
 }) {
   const t = useUiText()
+  const waitForTask = usePlanTask()
   const [target, setTarget] = useState('')
   const [draft, setDraft] = useState<BlockingDecision>(empty)
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
@@ -77,24 +79,17 @@ export function ShootingBlocking({ scenes, order, plan, busy: saving, adopt, rep
       const job = await start(target, requestId, false, { blocking: true, suggestion: advice.text })
       if (!job) throw new Error(t('启动走位任务失败'))
       advice.remember()
-      for (;;) {
-        const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: job.taskId })
-        if (!data) throw new Error(t('读取任务失败'))
-        if (data.status === 'queued' || data.status === 'running') {
-          await new Promise(resolve => window.setTimeout(resolve, 900))
-          continue
-        }
-        setRequestId(crypto.randomUUID())
-        if (data.status !== 'succeeded') setNotice(data.error || t('走位任务未完成'))
-        else if (data.result?.status === 'candidate' && data.result.target === target && data.result.blocking) {
-          setDraft(data.result.blocking)
-          setCandidate({ ...job, blocking: data.result.blocking })
-          reportRisk(true)
-          setNotice(t('走位候选待核对'))
-        } else {
-          setNotice([data.result?.status === 'unnecessary' ? t('无需设计') : t('走位设计受阻'), data.result?.text].join(' · '))
-        }
-        break
+      const data = await waitForTask(job.taskId)
+      if (!data) return
+      setRequestId(crypto.randomUUID())
+      if (data.status !== 'succeeded') setNotice(data.error || t('走位任务未完成'))
+      else if (data.result?.status === 'candidate' && data.result.target === target && data.result.blocking) {
+        setDraft(data.result.blocking)
+        setCandidate({ ...job, blocking: data.result.blocking })
+        reportRisk(true)
+        setNotice(t('走位候选待核对'))
+      } else {
+        setNotice([data.result?.status === 'unnecessary' ? t('无需设计') : t('走位设计受阻'), data.result?.text].join(' · '))
       }
     } catch (error) { setNotice(apiErrorMessage(error)) }
     finally { setRunning(false) }

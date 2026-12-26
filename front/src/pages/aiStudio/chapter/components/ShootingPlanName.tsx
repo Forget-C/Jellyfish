@@ -188,7 +188,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
           object_question: options?.objectQuestion, reveal_check: options?.revealCheck, coordinate_from: options?.coordinateFrom, collaboration: options?.collaboration, blocking: options?.blocking, editing: options?.editing, sound: options?.sound, art_place: options?.artPlace, camera: options?.camera, performance: options?.performance, suggestion: options?.suggestion },
       })
       if (data) setLatestTask(data.task_id)
-      return data && { taskId: data.task_id, revision }
+      return data && { taskId: data.task_id, revision, reused: data.reused }
     },
     editor: <Space direction="vertical" style={{ width: '100%', marginBlock: 12 }}>
       <Space wrap>

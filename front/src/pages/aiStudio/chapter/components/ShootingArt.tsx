@@ -1,3 +1,4 @@
+import { usePlanTask } from './usePlanTask'
 import { ProjectPlaceSelect } from './ProjectPlaceSelect'
 import { useProjectPlaces } from './useProjectPlaces'
 import { useDesignFocus } from './designFocus'
@@ -7,7 +8,7 @@ import { usePlanSuggestion } from './usePlanSuggestion'
 import { Button, Input, Space } from 'antd'
 import { useState } from 'react'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
-import { FilmService, type PlanDirection, type PlanRead } from '../../../../services/generated'
+import { type PlanDirection, type PlanRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 /** 美术、摄影和人物表演共用授权与采用操作，仅美术可以额外选择项目场所。 */
@@ -27,6 +28,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
   reportRisk: (value: boolean) => void
 }) {
   const t = useUiText()
+  const waitForTask = usePlanTask()
   const [target, setTarget] = useState('')
   const [place, setPlace] = useState('')
   const [text, setText] = useState('')
@@ -96,30 +98,23 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
       const job = await start(target, requestId, !!current, { ...(acting ? { performance: true } : camera ? { camera: true, coordinateFrom, revealCheck } : { artPlace: place }), suggestion: advice.text })
       if (!job) throw new Error((acting ? t('启动表演任务失败') : camera ? t('启动摄影任务失败') : t('启动美术任务失败')))
       advice.remember()
-      for (;;) {
-        const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: job.taskId })
-        if (!data) throw new Error(t('读取任务失败'))
-        if (data.status === 'queued' || data.status === 'running') {
-          await new Promise(resolve => window.setTimeout(resolve, 900))
-          continue
-        }
-        setRequestId(crypto.randomUUID())
-        if (data.status === 'succeeded') {
-          setReveal(data.result?.reveal)
-          setBlocked(camera && !revealCheck && !coordinateFrom && data.result?.status === 'blocked' &&
-            scene?.items.some(item => direction?.blocking?.[item.id]) ? { taskId: job.taskId, suggestion: advice.text, problem: data.result.text } : undefined)
-          setReview(data.result?.review ? { ...data.result.review, excerpt: data.result.excerpt, problem: blocked?.problem } : undefined)
-        }
-        if (data.status !== 'succeeded') setNotice(data.error || (acting ? t('表演任务未完成') : camera ? t('摄影任务未完成') : t('美术任务未完成')))
-        else if (data.result?.status === 'candidate' && data.result.target === target) {
-          if (!coordinateFrom && !revealCheck) setText(data.result.text)
-          setCandidate({ ...job, text: data.result.text, alternatives: data.result.alternatives })
-          reportRisk(true)
-          setNotice((acting ? t('表演候选待核对') : camera ? t('摄影候选待核对') : t('美术候选待核对')))
-        } else {
-          setNotice([data.result?.status === 'unnecessary' ? t('无需设计') : (acting ? t('表演设计受阻') : camera ? t('摄影设计受阻') : t('美术设计受阻')), data.result?.text].join(' · '))
-        }
-        break
+      const data = await waitForTask(job.taskId)
+      if (!data) return
+      setRequestId(crypto.randomUUID())
+      if (data.status === 'succeeded') {
+        setReveal(data.result?.reveal)
+        setBlocked(camera && !revealCheck && !coordinateFrom && data.result?.status === 'blocked' &&
+          scene?.items.some(item => direction?.blocking?.[item.id]) ? { taskId: job.taskId, suggestion: advice.text, problem: data.result.text } : undefined)
+        setReview(data.result?.review ? { ...data.result.review, excerpt: data.result.excerpt, problem: blocked?.problem } : undefined)
+      }
+      if (data.status !== 'succeeded') setNotice(data.error || (acting ? t('表演任务未完成') : camera ? t('摄影任务未完成') : t('美术任务未完成')))
+      else if (data.result?.status === 'candidate' && data.result.target === target) {
+        if (!coordinateFrom && !revealCheck) setText(data.result.text)
+        setCandidate({ ...job, text: data.result.text, alternatives: data.result.alternatives })
+        reportRisk(true)
+        setNotice((acting ? t('表演候选待核对') : camera ? t('摄影候选待核对') : t('美术候选待核对')))
+      } else {
+        setNotice([data.result?.status === 'unnecessary' ? t('无需设计') : (acting ? t('表演设计受阻') : camera ? t('摄影设计受阻') : t('美术设计受阻')), data.result?.text].join(' · '))
       }
     } catch (error) { setNotice(apiErrorMessage(error)) }
     finally { setRunning(false) }

@@ -1,3 +1,4 @@
+import { usePlanTask } from './usePlanTask'
 import { useDesignFocus } from './designFocus'
 import { sceneDesigns } from './ShootingImpact'
 import { usePlanSuggestion } from './usePlanSuggestion'
@@ -8,7 +9,7 @@ import { flushSync } from 'react-dom'
 import { contextFields } from './scriptItems'
 import { GenerationComparison } from '../../../../components/GenerationComparison'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
-import { FilmService, type PlanDirection, type PlanRead } from '../../../../services/generated'
+import { type PlanDirection, type PlanRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 /** 草稿与方案自动保存隔离，一次只采用一个范围的决定。 */
@@ -31,6 +32,7 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
   adopt: (direction: PlanDirection, taskId?: string) => Promise<boolean>
 }) {
   const t = useUiText()
+  const waitForTask = usePlanTask()
   const [target, setTarget] = useState(restored?.target ?? '')
   const [draft, setDraft] = useState(restored?.text ?? '')
   const [reviewed, setReviewed] = useState('')
@@ -102,31 +104,24 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
       const job = await start(target, requestId, !!original(target), { suggestion: advice.text })
       if (!job) throw new Error(t('启动导演任务失败'))
       advice.remember()
-      for (;;) {
-        const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: job.taskId })
-        if (!data) throw new Error(t('读取任务失败'))
-        if (data.status === 'queued' || data.status === 'running') {
-          await new Promise(resolve => window.setTimeout(resolve, 900))
-          continue
-        }
-        if (data.status !== 'succeeded') {
-          setNotice(data.error || t('导演任务未完成'))
-        } else if (data.result?.status === 'candidate' && data.result.target === target) {
-          const options = [data.result.text, ...(data.result.alternatives ?? [])]
-          const basis = original(target)
-          const result = { ...job, basis, options }
-          const text = currentText.current || (!basis && options.length === 1 ? options[0] : '')
-          currentText.current = text
-          setDraft(text)
-          setCandidate(result)
-          persist({ target, text, candidate: result })
-          setNotice(t('导演候选待核对'))
-        } else {
-          setNotice([data.result?.status === 'unnecessary' ? t('无需设计') : t('导演设计受阻'), data.result?.text].join(' · '))
-        }
-        setRequestId(crypto.randomUUID())
-        break
+      const data = await waitForTask(job.taskId)
+      if (!data) return
+      if (data.status !== 'succeeded') {
+        setNotice(data.error || t('导演任务未完成'))
+      } else if (data.result?.status === 'candidate' && data.result.target === target) {
+        const options = [data.result.text, ...(data.result.alternatives ?? [])]
+        const basis = original(target)
+        const result = { ...job, basis, options }
+        const text = currentText.current || (!basis && options.length === 1 ? options[0] : '')
+        currentText.current = text
+        setDraft(text)
+        setCandidate(result)
+        persist({ target, text, candidate: result })
+        setNotice(t('导演候选待核对'))
+      } else {
+        setNotice([data.result?.status === 'unnecessary' ? t('无需设计') : t('导演设计受阻'), data.result?.text].join(' · '))
       }
+      setRequestId(crypto.randomUUID())
     } catch (error) { setNotice(apiErrorMessage(error)) }
     finally { setRunning(false) }
   }

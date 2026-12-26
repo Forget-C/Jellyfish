@@ -1,20 +1,21 @@
+import { usePlanTask } from './usePlanTask'
 import { ProjectPlaceSelect } from './ProjectPlaceSelect'
 import { useProjectPlaces } from './useProjectPlaces'
 import type { DesignFocus } from './designFocus'
 import { ShootingProgress } from './ShootingProgress'
-import { Button, Space } from 'antd'
-import { useState } from 'react'
+import { Button, Checkbox, Space } from 'antd'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { usePlanDraft } from './planDraft'
 import { ApiError, FilmService, type TaskResultRead, type SoundDecision, type PlanRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import type { usePlanName } from './ShootingPlanName'
 
-type Part = { status: string; target: string; text: string; excerpt?: string; sound?: SoundDecision }
+type Part = { alternatives?: string[]; story_change?: string; status: string; target: string; text: string; excerpt?: string; sound?: SoundDecision }
 type Result = { place: string; basis?: string; applicable: string[]; requests?: number; taskId: string; revision: number; parts: Record<string, Part> }
 
 /** 组合授权仍按场次和条目分别归属，复用项不进入请求。 */
-export function ShootingTeam({ projectId, latestTask, locate, directionTask, draftKey, plan, scenes, work, waits, order, busy, start, adopt }: {
+export function ShootingTeam({ projectId, latestTask, locate, directionTask, draftKey, plan, scenes, work, waits, order, editing, busy, start, adopt }: {
   projectId: string
   latestTask?: string
   locate: (focus: DesignFocus) => void
@@ -25,11 +26,14 @@ export function ShootingTeam({ projectId, latestTask, locate, directionTask, dra
   work: string[]
   waits?: Set<string> | null
   order: string[]
+  editing: boolean
   busy: boolean
   start: ReturnType<typeof usePlanName>['startDirection']
   adopt: ReturnType<typeof usePlanName>['adopt']
 }) {
   const t = useUiText()
+  const waitForTask = usePlanTask()
+  const [compare, setCompare] = useState(false)
   const [direct, setDirect] = useState(false)
   const [place, setPlace] = useState('')
   const [target, setTarget] = useState('')
@@ -99,8 +103,11 @@ export function ShootingTeam({ projectId, latestTask, locate, directionTask, dra
     try {
       let data: TaskResultRead | null | undefined
       let taskId: string
+      let requestId: string | undefined
+      let authorized: number | undefined
       if (collaboration) {
         const request = crypto.randomUUID()
+        requestId = request
         remember(request)
         const job = await start(target, request, false, { collaboration, artPlace: needPlace && place ? place : undefined })
         if (!job) {
@@ -108,6 +115,7 @@ export function ShootingTeam({ projectId, latestTask, locate, directionTask, dra
           throw new Error(t('读取任务失败'))
         }
         taskId = job.taskId
+        if (!compare && !editing && !job.reused) authorized = job.revision
       } else {
         setDirect(false)
         data = selectedTask ?? await recover()
@@ -119,29 +127,27 @@ export function ShootingTeam({ projectId, latestTask, locate, directionTask, dra
         taskId = data.task_id
         setTarget(data.metadata?.target)
       }
-      for (;;) {
-        data ??= (await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })).data
-        if (!data?.metadata?.collaboration_request) throw new Error(t('读取任务失败'))
-        if (data.status === 'queued' || data.status === 'running') {
-          await new Promise(resolve => window.setTimeout(resolve, 900))
-          data = undefined
-          continue
+      data = await waitForTask(taskId, data)
+      if (!data) return
+      if (!data.metadata?.collaboration_request) throw new Error(t('读取任务失败'))
+      remember()
+      if (data.status === 'succeeded' && data.result?.parts) {
+        const receipt: Result = { taskId, place: data.metadata.place_id ?? '', basis: data.metadata.basis_version,
+          revision: data.metadata.review_revision, applicable: data.metadata.applicable_parts ?? [],
+          parts: data.result.parts, requests: data.usage?.plan?.requests }
+        setResult(receipt)
+        if (authorized === receipt.revision && authorized === data.metadata.revision &&
+          data.metadata.collaboration_request === requestId && data.result.status === 'candidate') {
+          await accept.current?.(receipt)
         }
-        remember()
-        if (data.status === 'succeeded' && data.result?.parts) {
-          setResult({ taskId, place: data.metadata.place_id ?? '', basis: data.metadata.basis_version,
-            revision: data.metadata.review_revision, applicable: data.metadata.applicable_parts ?? [],
-            parts: data.result.parts, requests: data.usage?.plan?.requests })
-        } else setNotice(data.status === 'cancelled' ? t('协作已取消') : data.error || t('读取任务失败'))
-        break
-      }
+      } else setNotice(data.status === 'cancelled' ? t('协作已取消') : data.error || t('读取任务失败'))
     } catch (error) {
       if (collaboration && error instanceof ApiError && [400, 403, 409, 422].includes(error.status)) remember()
       setNotice(apiErrorMessage(error))
     } finally { setRunning(false) }
   }
   const apply = async ({ parts, taskId, applicable, place: placeId }: Result) => {
-    const next = { ...current }
+    const next = { statement: '', decisions: {}, ...current }
     for (const [key, part] of Object.entries(parts)) {
       if (part.status !== 'candidate' || !applicable.includes(key)) continue
       if (key === 'art') next.art = { ...next.art, [part.target]: { text: part.text, place_id: placeId } }
@@ -150,6 +156,20 @@ export function ShootingTeam({ projectId, latestTask, locate, directionTask, dra
     }
     if (await adopt(next, taskId)) choose(direct ? target : '')
   }
+  // 首次建稿可能在发起任务时完成。只使用回执到达时的编辑权、修订和人工输入。
+  const accept = useRef<((receipt: Result) => Promise<void>) | undefined>()
+  useLayoutEffect(() => {
+    accept.current = async receipt => {
+      if (busy || editing || reviews.length || receipt.revision !== plan?.revision ||
+        receipt.basis !== plan.basis_version || unresolved || review) return
+      if (missing.length && missing.length === Object.keys(receipt.parts).length && missing.every(([key]) => {
+        const row = receipt.parts[key]
+        return receipt.applicable.includes(key) && row?.status === 'candidate' &&
+          row.target === (key === 'sound' ? target : sceneId) && !row.alternatives?.length && !row.story_change
+      })) await apply(receipt)
+    }
+    return () => { accept.current = undefined }
+  })
   const usable = (key: string) => !!result && result.revision === plan?.revision && result.applicable.includes(key)
   const canAdopt = result && Object.keys(result.parts).some(key => usable(key) && result.parts[key].status === 'candidate')
   const disabled = busy || running
@@ -195,6 +215,10 @@ export function ShootingTeam({ projectId, latestTask, locate, directionTask, dra
         : unresolved ? <span role="status">{t('请先回到剧本核对未决剧情，或改选其他范围。')}</span>
         : review ? <span role="status">{t('画幅已变化，请先单独复查摄影方向')}</span> : missing.length ? <Space wrap>
         {!result && <span>{t('待补')} · {missing.map(([, label]) => label).join('、')}</span>}
+        <Checkbox checked={compare} disabled={disabled || !!pending || !!result} onChange={e => setCompare(e.target.checked)}>
+          {t('仅生成候选，稍后核对')}
+        </Checkbox>
+        {!compare && <span>{t('全部缺项通过核对且无冲突时直接采用。')}</span>}
         <Button loading={running} disabled={disabled || !!pending || !selected || !!result}
           onClick={() => void generate('combined')}>{t('授权组合设计')}</Button>
         <Button disabled={disabled || !!pending || !selected || !!result}

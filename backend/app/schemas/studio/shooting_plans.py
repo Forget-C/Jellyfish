@@ -1,4 +1,5 @@
 """拍摄方案以章节为归属，导演决定独立于正式剧本。"""
+from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -240,6 +241,7 @@ class PlanIdentity(BaseModel):
 
 
 class PlanSummary(PlanIdentity):
+    updated_at: datetime
     scene_count: int
     current_script: bool
 

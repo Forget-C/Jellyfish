@@ -51,6 +51,7 @@ async function run() {
   const detail = path + '/shooting-plans/' + plan.id
   const panel = page.getByRole('region', { name: '专业协作' })
   await click('选择协作范围')
+  await panel.getByLabel('仅生成候选，稍后核对').check()
   const place = panel.getByRole('combobox', { name: '项目场所' })
   if (!sync) await place.selectOption('old', { timeout: 4000 })
   const receipt = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
@@ -404,10 +405,12 @@ async function run() {
   assert.match(await panel.innerText(), /已采用 · 美术、声音/)
   assert.match(await panel.innerText(), /保留清晨的空寂/)
   await panel.getByText('待补 · 摄影', { exact: true }).waitFor()
+  await panel.getByLabel('仅生成候选，稍后核对').uncheck()
+  const auto = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
   const followRequest = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
   await click('授权组合设计')
   const followResponse = await followRequest
-  await panel.getByText('采用独立结果').waitFor({ timeout: 12000 })
+  assert.ok((await auto).ok())
   const follow = JSON.parse((await send(controls)).direction_calls.at(-1).at(-1)).parts
   assert.deepEqual(Object.keys(follow), ['camera'])
   const resumed = await readTask((await followResponse.json()).data.task_id)
@@ -417,7 +420,7 @@ async function run() {
   assert.equal(follow.camera.camera.environment, '东侧留空，晨光从院门穿入')
   assert.equal(follow.camera.candidate, undefined)
   assert.equal(follow.camera.statement, '保留清晨的空寂')
-  const final = await adopt()
+  const final = await send(detail)
   assert.deepEqual(final.direction.art, after.direction.art)
   assert.equal(final.direction.camera.yard.text, '固定全景，保留雾中高光')
   assert.equal(final.direction.sound.mist.layers, '晨雾中只留风声')

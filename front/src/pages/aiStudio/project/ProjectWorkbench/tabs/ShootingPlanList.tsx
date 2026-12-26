@@ -33,9 +33,10 @@ export function ShootingPlanList({ chapterId, refresh, open, onDeleted, q, draft
           <CopyPlan chapterId={chapterId} plan={plan} open={open} />
           <DiscardPlan chapterId={chapterId} plan={plan} onDeleted={onDeleted} />
         </Space>}
-        detail={<span className="chapter-canvas-progress">
+        detail={<><time dateTime={plan.updated_at}>{new Date(plan.updated_at).toLocaleString()}</time>
+          <span className="chapter-canvas-progress">
           {t('共 {{count}} 场 · 已完成分镜 0 场', { count: plan.scene_count })} · {plan.current_script ? t('当前剧本') : t('较早剧本')} · {plan.id.slice(0, 8)}
-        </span>} />)}
+        </span></>} />)}
       {children}
     </div>
   </section>

@@ -2888,7 +2888,7 @@ export class StudioChaptersService {
     }
     /**
      * Generate Plan Direction
-     * 明确授权后从当前方案范围生成导演、美术、摄影或声音候选，支持组合与分开补缺。
+     * 明确授权后从当前方案范围生成导演、美术、摄影、走位、表演、剪辑或声音候选，或补查制作对象。组合或分开协作仅补本场美术、摄影与所选条目声音。
      * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */

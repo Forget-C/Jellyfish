@@ -1,4 +1,6 @@
 {
+  "仅生成候选，稍后核对": "Generate proposals for later review only",
+  "全部缺项通过核对且无冲突时直接采用。": "Apply automatically when all missing decisions pass review without conflicts.",
   "专业协作": "Design collaboration",
   "选择协作范围": "Choose collaboration scope",
   "协作条目": "Script item for collaboration",
