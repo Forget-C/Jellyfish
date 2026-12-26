@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, Image, Input, Modal, Pagination, Radio, Space, Spin } from 'antd'
+import { Alert, Button, Image, Input, Modal, Pagination, Radio, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { ApiError, StudioEntitiesService } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
@@ -10,9 +10,32 @@ import { LibraryImportDrawer } from './ResourceCreateButton'
 import { ActorDerivation } from './ActorDerivation'
 import type { Resource } from './ResourceEditorDrawer'
 import { readResourceImages, type ResourcePicture } from '../resourceImages'
-import { buildFileDownloadUrl } from '../utils'
+import { ResourceCardMetadata, resourceSources } from './ResourceCardMetadata'
+import { buildFileDownloadUrl, resolveAssetUrl } from '../utils'
 
-type Actor = { id: string; name: string; description?: string }
+type Actor = { id: string; name: string; description?: string; thumbnail?: string; origin?: string; source_character_id?: string; created_at?: string }
+type Source = keyof typeof resourceSources
+
+function ActorProfile({ actor, onClose }: { actor: Actor; onClose: () => void }) {
+  const t = useUiText()
+  const [pictures, setPictures] = useState<ResourcePicture[]>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    readResourceImages('actor', actor.id).then(rows => {
+      if (active) setPictures(rows.filter(row => row.file_id))
+    }).catch(reason => { if (active) setError(apiErrorMessage(reason)) })
+    return () => { active = false }
+  }, [actor.id])
+  return <Modal open centered title={t('演员档案 · {{name}}', { name: actor.name })} footer={null} onCancel={onClose}
+    styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}>
+    <ResourceCardMetadata asset={actor} />
+    <p className="whitespace-pre-wrap break-all">{actor.description}</p>
+    {error ? <Alert type="error" message={error} /> : !pictures ? <Spin /> : !pictures.length ? t('暂无档案照') :
+      <Image.PreviewGroup><Space wrap>{pictures.map(row => <Image key={row.id} src={buildFileDownloadUrl(row.file_id!)}
+        alt={actor.name} width={96} height={96} style={{ objectFit: 'contain' }} />)}</Space></Image.PreviewGroup>}
+  </Modal>
+}
 
 type ActorPickerProps = { characterStyle?: string; characterDescription?: string; preset?: Actor; onCancelPreset?: () => void; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
   | { actorId: string | null; batch?: boolean; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
@@ -34,6 +57,8 @@ export function DefaultActor({ characterStyle, characterDescription, preset, onC
   const [expected, setExpected] = useState(actorId)
   const [conflict, setConflict] = useState(false)
   const choiceRef = useRef(choice)
+  const [profile, setProfile] = useState<Actor>()
+  const [source, setSource] = useState<Source | ''>('')
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
   const [actors, setActors] = useState<Actor[]>([])
@@ -63,7 +88,7 @@ export function DefaultActor({ characterStyle, characterDescription, preset, onC
   useEffect(() => {
     if (!open) return
     setLoading(true)
-    const request = StudioEntitiesApi.list('actor', { projectId, q: query, page, pageSize: 8, order: 'created_at', isDesc: true })
+    const request = StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({ entityType: 'actor', source: source ? [source] : undefined, projectId, q: query, page, pageSize: 8, order: 'created_at', isDesc: true })
     request.then(({ data }) => {
       setActors(data?.items as Actor[] ?? [])
       setTotal(data?.pagination.total ?? 0)
@@ -74,7 +99,7 @@ export function DefaultActor({ characterStyle, characterDescription, preset, onC
       }
     }).finally(() => { if (!request.isCancelled) setLoading(false) })
     return () => request.cancel()
-  }, [projectId, open, query, page])
+  }, [projectId, open, query, page, source])
   // 冲突后先拿到当前人选的姓名，才能让用户确认覆盖。
   const awaitingReview = conflict && expected !== null && (current?.id !== expected || current.failed)
   const pending = useRef<{ input: string; id: string } | null>(null)
@@ -85,15 +110,11 @@ export function DefaultActor({ characterStyle, characterDescription, preset, onC
     await StudioEntitiesService.setCharacterDefaultActor({
       entityId, requestBody: { actor_id, expected_actor_id, request_id: pending.current!.id },
     })
-    // 上次成功后可能已经换角，旧回执不能作为当前人选展示。
-    if (retry) {
-      const { data } = await StudioEntitiesApi.get('character', entityId)
-      if (!data) throw new Error(t('加载失败'))
-      pending.current = null
-      return data.default_actor_id ?? null
-    }
+    // 写入回执只说明该操作成功。首次保存和重试都以重新读取的当前关系为准。
+    const { data } = await StudioEntitiesApi.get('character', entityId)
+    if (data?.id !== entityId || data.project_id !== projectId) throw new Error(t('加载失败'))
     pending.current = null
-    return actor_id
+    return data.default_actor_id ?? null
   }
   // 读取已保存的项目档案。衍生完成后仅预选，仍以打开选角时的人选为核对依据。
   const derive = async () => {
@@ -162,6 +183,7 @@ export function DefaultActor({ characterStyle, characterDescription, preset, onC
       setPage(1)
       setError('')
       setQuery('')
+      setSource('')
       setExpected(actorId)
       setConflict(false)
       choiceRef.current = actorId ? current ?? null : null
@@ -231,16 +253,30 @@ export function DefaultActor({ characterStyle, characterDescription, preset, onC
           setCreating(true)
         }}>{t('智能创建演员')}</Button>}
         <Input allowClear placeholder={t('搜索名称或描述')} disabled={saving} value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} />
+        <select aria-label={t('全部来源')} className="w-full rounded border border-solid border-gray-300 bg-transparent p-1"
+          disabled={saving} value={source} onChange={e => { setSource(e.target.value as Source | ''); setPage(1) }}>
+          <option value="">{t('全部来源')}</option>
+          {Object.entries(resourceSources).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+        </select>
         {conflict && <Alert type="warning" message={t('当前选角已变化，请核对后重试。')} description={t('默认演员 · {{name}}', { name })} />}
         {error && <Alert type="error" message={error} />}
-        {loading ? <Spin /> : <Radio.Group value={choice?.id ?? null} disabled={saving && !characterId}
+        {loading ? <Spin /> : <Radio.Group className="w-full" value={choice?.id ?? null} disabled={saving && !characterId}
           onChange={e => {
             setError('')
             choiceRef.current = actors.find(item => item.id === e.target.value) ?? null
             setChoice(choiceRef.current)
           }}>
-          <Space direction="vertical">
-            {actors.map(item => <Radio key={item.id} value={item.id} className="break-all">{item.name}</Radio>)}
+          <Space direction="vertical" className="w-full">
+            {actors.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2">
+              {item.thumbnail && <Image src={resolveAssetUrl(item.thumbnail)} alt={item.name}
+                width={48} height={48} style={{ objectFit: 'contain' }} />}
+              <div className="min-w-0 flex-1">
+                <Radio value={item.id} className="break-all">{item.name}</Radio>
+                {characterId && item.id === actorId && <Tag>{t('当前选角')}</Tag>}
+                <ResourceCardMetadata asset={item} />
+              </div>
+              <Button disabled={saving} onClick={() => setProfile(item)}>{t('查看档案')}</Button>
+            </div>)}
             {!actors.length && !error && <span>{t('暂无数据')}</span>}
             {actorId && (characterId ? (
               <div className="mt-2 border-t border-solid border-[#e5eaf0] pt-2 text-sm">
@@ -254,11 +290,13 @@ export function DefaultActor({ characterStyle, characterDescription, preset, onC
         {choice && <div className="break-all">{onRecord || batch ? <>{choice.name} · {choice.id}</> : t('默认演员 · {{name}}', { name: choice.name })}</div>}
       </Space>
     </Modal>
+    {profile && <ActorProfile actor={profile} onClose={() => setProfile(undefined)} />}
     {derivation && <ActorDerivation {...derivation} onCreated={actor => {
       choiceRef.current = actor
       setCreated(actor)
       setChoice(actor)
       setQuery('')
+      setSource('')
       setPage(1)
     }} onClose={() => { setDerivation(undefined); setOpen(true) }} />}
     {importing && characterId && <LibraryImportDrawer projectId={projectId} kind="actor"

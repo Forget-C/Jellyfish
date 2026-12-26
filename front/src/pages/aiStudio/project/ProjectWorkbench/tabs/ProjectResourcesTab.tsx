@@ -11,7 +11,7 @@ import { StudioEntitiesService } from '../../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { DisplayImageCard } from '../../../assets/components/DisplayImageCard'
-import { ActorCardSummary, type ActorCardInfo, ResourceCardMetadata } from '../../../assets/components/ResourceCardMetadata'
+import { ActorCardSummary, type ActorCardInfo, ResourceCardMetadata, resourceSources as sources } from '../../../assets/components/ResourceCardMetadata'
 import { DefaultActor } from '../../../assets/components/DefaultActor'
 import { ResourceSelectionDrawer } from '../../../assets/components/ResourceSelectionDrawer'
 import { LibraryImportDrawer, ResourceCreateButton } from '../../../assets/components/ResourceCreateButton'
@@ -25,9 +25,6 @@ import './project-resources.css'
 const labels = { actor: '演员', character: '制作角色', scene: '场景', prop: '道具', costume: '服装' }
 export type ProjectResourceKind = keyof typeof labels
 type Kind = ProjectResourceKind
-const sources = {
-  created: '设定创建', library: '资产库导入', upload: '上传', project: '项目转化', role_conversion: '从角色转化',
-}
 type Source = keyof typeof sources
 type Cover = 'all' | 'present' | 'missing'
 type Filters = { source: Source[]; cover: Cover }
