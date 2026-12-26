@@ -1,4 +1,6 @@
 {
+  "已核实未受理，重新选择": "Confirmed not accepted. Choose again",
+  "协作已取消": "Collaboration cancelled",
   "核对原协作": "Review previous collaboration",
   "请先核对原协作，避免重复生成": "Check the previous collaboration first to avoid duplicate generation.",
   "方案累计文本请求": "Total text requests for this plan",

@@ -25,6 +25,7 @@ export function ShootingTeam({ draftKey, plan, order, busy, start, adopt }: {
   const [result, setResult] = useState<Result>()
   const { restored, persist } = usePlanDraft<string>(draftKey, value => typeof value === 'string' && !!value)
   const [pending, setPending] = useState(restored)
+  const [unmatched, setUnmatched] = useState(false)
   const remember = (id?: string) => {
     setPending(id)
     persist(id)
@@ -51,7 +52,6 @@ export function ShootingTeam({ draftKey, plan, order, busy, start, adopt }: {
       })
       if (!page) throw new Error(t('读取任务失败'))
       for (const row of page.items) {
-        if (row.title !== '专业协作') continue
         const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: row.task_id })
         const meta = data?.metadata
         if (meta?.plan_id === plan.id && meta.collaboration_request &&
@@ -61,6 +61,7 @@ export function ShootingTeam({ draftKey, plan, order, busy, start, adopt }: {
     } while (cursor)
   }
   const generate = async (collaboration?: 'combined' | 'split') => {
+    setUnmatched(false)
     setRunning(true)
     setResult(undefined)
     setNotice('')
@@ -76,6 +77,7 @@ export function ShootingTeam({ draftKey, plan, order, busy, start, adopt }: {
       } else {
         data = await recover()
         if (!data) {
+          setUnmatched(!!pending)
           setNotice(t('未查到原协作，请核实任务后再继续'))
           return
         }
@@ -93,7 +95,7 @@ export function ShootingTeam({ draftKey, plan, order, busy, start, adopt }: {
         remember()
         if (data.status === 'succeeded' && data.result?.parts) {
           setResult({ taskId, revision: data.metadata.revision, parts: data.result.parts, requests: data.usage?.plan?.requests })
-        } else setNotice(data.error || t('读取任务失败'))
+        } else setNotice(data.status === 'cancelled' ? t('协作已取消') : data.error || t('读取任务失败'))
         break
       }
     } catch (error) {
@@ -122,6 +124,11 @@ export function ShootingTeam({ draftKey, plan, order, busy, start, adopt }: {
     </Space>
     {pending && <p>{t('请先核对原协作，避免重复生成')}</p>}
     {notice && <span role="status">{notice}</span>}
+    {unmatched && <Button disabled={disabled} onClick={() => {
+      remember()
+      setUnmatched(false)
+      choose('')
+    }}>{t('已核实未受理，重新选择')}</Button>}
     {target && <>
       <select aria-label={t('协作条目')} style={{ width: '100%', minHeight: 36, marginBlock: 8 }} disabled={disabled}
         value={target} onChange={e => choose(e.target.value)}>
@@ -145,7 +152,6 @@ export function ShootingTeam({ draftKey, plan, order, busy, start, adopt }: {
       {result && result.revision !== plan.revision && <span role="status">{t('依据已变化，仅可比较')}</span>}
       {result && Object.values(result.parts).some(row => row.status === 'candidate') &&
         <Button disabled={disabled || plan.revision !== result.revision} onClick={() => void apply(result)}>{t('采用独立结果')}</Button>}
-
     </>}
   </section>
 }
