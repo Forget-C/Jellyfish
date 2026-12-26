@@ -190,6 +190,7 @@
   "保留此图用于当前选角": "Keep for current cast",
   "选角差异已变化，请重新核对": "Casting has changed. Review the difference again.",
   "记录实际演员": "Record performer",
+  "使用演员外貌文字": "Include performer appearance details",
   "本次演员 · {{name}}": "Performer for this batch · {{name}}",
   "确认选择": "Confirm selection",
   "实际演员未记录": "Performer not recorded",
