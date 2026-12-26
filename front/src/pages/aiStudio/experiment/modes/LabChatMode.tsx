@@ -429,7 +429,10 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
                   {loads?.length > 0 && <AssistantSkillDetails turn={{skill_loads: loads}} />}
                 </> : undefined}
                 {...toolDisclosure(row.payload?.turn_id)} /> : undefined}
-            status={<ExperimentElapsed milliseconds={turnElapsed(row)} />}
+            status={<>
+              {row.role === 'assistant' && row.status === 'stopped' && <small role="status">{uiText('助手已停止')}</small>}
+              <ExperimentElapsed milliseconds={turnElapsed(row)} />
+            </>}
             tone={row.role === 'user' ? 'user' : 'assistant'} result={row.role === 'task'}
             media={row.role === 'task' && row.payload?.modality !== 'analysis'
               ? {kind: mediaKind(row), receipt: row.media_receipt ?? undefined, hideElapsed: true} : undefined}>

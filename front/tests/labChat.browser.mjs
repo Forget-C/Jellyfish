@@ -164,7 +164,14 @@ try {
         return route.fulfill({status:422,json:{message:'测试失败'}})
       }
     }
-    if (url.pathname.endsWith('/stop')) { active = false; if (exerciseStop) cursor++ }
+    if (url.pathname.endsWith('/stop')) {
+      active = false
+      if (exerciseStop) {
+        cursor++
+        savedFailure = [{id:'stopped', role:'assistant', content:'已保存的半段', status:'stopped',
+          payload:{turn_id:activeId, reason:'user_requested'}}]
+      }
+    }
     const snapshot = {question, tool_calls: savedCalls, partial_reply:partialReply, session_id: existing.id, cursor, models: {text: 'T', image: 'I'}, messages: savedFailure.length ? savedFailure : failedTurn ? [{id:'failed', role:'assistant', content:'失败', status:'failed', payload:{turn_id:failedTurn}}] : [], capabilities: ['compact'], active_turn: active ? activeId : null}
     if (url.pathname.endsWith('/snapshot')) {
       assert.equal(url.pathname, '/api/v1/studio/chat/sessions/chat/chat/snapshot')
@@ -308,6 +315,8 @@ try {
   await composer.fill('挂起后停止')
   await page.getByRole('button', {name:'发送', exact:true}).click()
   await stop.click()
+  await page.getByText('已保存的半段', {exact:true}).waitFor()
+  await page.getByRole('status').filter({hasText:'助手已停止'}).waitFor()
   await composer.fill('停止后继续', {timeout: 2000})
   const nextSend = page.waitForResponse(r => r.url().endsWith('/turns') && r.status() === 202)
   await page.getByRole('button', {name:'发送', exact:true}).click()
