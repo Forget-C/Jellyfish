@@ -65,15 +65,27 @@ def test_unknown_dispatch_cannot_be_repeated_by_changing_the_submission():
         profile(database)
         session, url = _chat(client)
         original = {'request_id': '0', 'text': '描述天气'}
-        assert client.post(url + '/turns', json=original).status_code == 202
+        accepted = client.post(url + '/turns', json=original)
+        assert accepted.status_code == 202
         original_events = _finished(client, url)
         assert original_events[-1]['type'] == 'turn.failed'
         root = payload(database, session, 0)['_execution_progress']
+        snapshot = client.get(url + '/snapshot').json()['data']
+        call_id, = root['calls']
+        assert root['calls'][call_id]['status'] == 'unknown'
+        # 公开命令不提供额度或风险授权，夹带原操作与调用标识也不能取得授权。
+        claims = {'accepted_risks': [call_id], 'budget_approval': {
+            'approval_id': 'extra', 'operation_id': root['operation_id'], 'resource': 'requests', 'amount': 1,
+        }}
+        replay = client.post(url + '/turns', json={**original, **claims})
+        assert replay.json()['data'] == accepted.json()['data']
         for intent in ('continue', 'redo'):
             linked = {**original, 'request_id': '1', 'operation_link': {'turn_id': '0', 'intent': intent}}
             assert client.post(url + '/turns', json=linked).status_code == 409
+            assert client.post(url + '/turns', json={**linked, **claims}).status_code == 409
         assert client.post(url + '/turns', json={**original, 'request_id': '2'}).status_code == 409
         assert len(receipts) == 1 and _events(client, url) == original_events
+        assert client.get(url + '/snapshot').json()['data'] == snapshot
         assert payload(database, session, 0)['_execution_progress'] == root
 
 

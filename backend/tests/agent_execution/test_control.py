@@ -249,3 +249,33 @@ def test_task_refuses_stale_application_without_reservation(host, changes, reaso
                   ae.reserve_work(accepted, rules.ledger, facts, work))
         assert (result.decision.action, result.decision.reason) == ("stop", reason)
         assert result.ledger == rules.ledger and not result.ledger.calls
+
+
+def test_turn_request_grant_does_not_reopen_stopped_work():
+    layer = ae.BudgetLayer({"requests": 1, "tools": 0}, settled={"requests": 1},
+                           extendable=frozenset({"requests"}))
+    budget = ae.ExecutionBudget({"task": layer, "operation": layer})
+    turn = ae.admit(CONTEXT, ae.ExecutionPolicy(2, 0, 0), budget=budget)
+    operation = ae.Operation(ae.operation_key(CONTEXT, "reply"), "op", layer)
+    problem = ae.Problem("g", "a", "1", "coverage", "v")
+    query = ae.Query(problem)
+    stopped = ae.Exploration().observe("scan", (query,)).observe("scan", (query,))
+    grant = ae.BudgetApproval("turn", "op", ("turn", "t"), "requests", 1,
+                              verified=True, approved=True, current=True)
+    need = {"requests": 1}
+    local = ae.extend_budget(operation, turn, grant, need)
+    assert local.reason == "extended" and local.capacity.reason == "exhausted"
+    assert local.capacity.checks["operation", "requests"].remaining == 0
+    total = replace(grant, approval_id="total", carrier=None)
+    both = ae.extend_budget(local.operation, turn, total, need)
+    assert both.reason == "extended" and both.capacity.reason == "allow"
+    replay = ae.extend_budget(both.operation, turn, grant, need)
+    assert replay.reason == "replayed" and replay.operation == both.operation
+    for level in ("task", "operation"):
+        check = replay.capacity.checks[level, "requests"]
+        assert (check.limit, check.settled, check.remaining) == (2, 1, 1)
+        assert replay.capacity.budget.layers[level].limits["tools"] == 0
+    rules = ae.ExecutionRules(replay.work, replay.operation.ledger(turn), stopped)
+    assert rules.decide(CURRENT, BASIS, GAPS, work=WORK, problem=problem).decision.reason == "no_progress"
+    assert rules.decide(replace(CURRENT, access=False), BASIS, GAPS, work=WORK).decision.reason == "access_denied"
+    assert rules.decide(CURRENT, replace(BASIS, changed=A), GAPS, work=WORK).decision.reason == "basis_changed"
