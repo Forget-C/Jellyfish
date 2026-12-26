@@ -158,3 +158,53 @@ async def test_revision_only_waits_for_resumable_choices(lab, local_agent, case)
         assert again['question'] == question and again['tool_calls'] == history['tool_calls']
         assert not await read_chat_events(client, url, after=end['cursor'])
     assert len(receipts) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('case', ['withdrawn', 'moved', 'removed', 'replay', 'stopped'])
+async def test_revision_answer_requires_original_visible_output(lab, local_agent, case):
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    session = url.rsplit('/', 1)[1]
+    await _original(client, session, endpoint, 'valid')
+    async with client.canvas_sessions.begin() as db:
+        db.add(FileItem(id='second', type='image', name='图二', storage_key='files/second'))
+        await db.flush()
+        db.add(TaskOutput(task_id='prior', ordinal=0, file_id='second'))
+    cases.extend([(tool('revise_artifact', modality='image', changes={'count': 1}, submit_only=True), 'tool_calls'),
+                  ('已提交', 'stop')])
+    body = {'request_id': 'revision', 'text': '之前图片只出一张'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    asked = await wait_for_chat_event(client, url, 'revision', 'question.asked')
+    answer = {'question_id': asked['detail']['id'], 'file_id': 'original'}
+    path = url + '/turns/revision/answer'
+    if case == 'stopped':
+        assert (await client.post(path, json=answer, headers={'X-Conversation-Generation': '1'})).status_code == 409
+        assert (await client.post(path, json={**answer, 'question_id': 'expired'})).status_code == 409
+        stopped = await client.post(url.replace('/sessions/chat/', '/sessions/lab/') + '/turns/revision/stop')
+        assert stopped.status_code == 200
+        assert (await client.post(path, json=answer)).status_code == 409
+        events = await read_chat_events(client, url, after=asked['cursor'])
+        assert 'question.answered' not in [event['type'] for event in events]
+        assert len(receipts) == 1
+        return
+    if case == 'replay':
+        first = await client.post(path, json=answer)
+        assert first.status_code == 202
+        await wait_for_chat_event(client, url, 'revision', 'turn.completed')
+        assert (await client.post(path, json=answer)).json() == first.json()
+        assert (await client.post(path, json={**answer, 'file_id': 'second'})).status_code == 409
+    async with client.canvas_sessions.begin() as db:
+        if case == 'moved':
+            await db.delete(await db.get(TaskOutput, ('prior', 1)))
+            db.add(TaskOutput(task_id='prior', ordinal=3, file_id='original'))
+        elif case == 'removed':
+            (await db.get(Task, 'prior')).target_removed = True
+        else:
+            (await db.get(FileItem, 'original')).delete_requested_at = datetime.now(UTC)
+    assert (await client.post(path, json=answer)).status_code == 422
+    events = await read_chat_events(client, url, after=asked['cursor'])
+    assert sum(event['type'] == 'question.answered' for event in events) == int(case == 'replay')
+    state = (await client.get(url + '/snapshot')).json()['data']['history']
+    assert len([m for m in state['messages'] if m['role'] == 'task']) == len(receipts) == (2 if case == 'replay' else 1)
