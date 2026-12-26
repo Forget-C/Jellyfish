@@ -30,7 +30,7 @@ export function LookReferences({ projectId, value = [], onChange, disabled, hist
     )}</Space>}
     {value.map((ref, i) => {
       const source = `${ref.source_kind}:${ref.source_id}`
-      const label = t(historicalNames ? submittedRoles[ref.role] : labels[ref.role === 'prop' || ref.role === 'costume' ? ref.role : 'subject'])
+      const label = t(historicalNames || ref === located ? submittedRoles[ref.role] : labels[ref.role === 'prop' || ref.role === 'costume' ? ref.role : 'subject'])
       const caption = label + ' · ' + t(angleLabels[ref.view_angle ?? ''] ?? '图片') +
         (ref.source_image_id ? ' #' + ref.source_image_id : '')
       return <div key={ref.file_id + ':' + ref.role} className="mt-2 flex items-center gap-2">
