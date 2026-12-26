@@ -96,7 +96,7 @@
 
 在同一角色的 `looks` 路径下，`POST /confirm-uploads` 按确认的回执与视角列表建套。列表首图为主图，各视角第一张为该视角默认图。`POST /{look_id}/uploads` 对指定套别补图，只填补缺少的视角默认图。确认时核对实际文件和项目归属，整批在同一事务生效，重复确认不会新增成员。
 
-`PUT /{look_id}/images/{image_id}/selection/{choice}` 在角色写锁内核对所属套别、成员和文件。`primary` 只切换套内主图，`view-default` 只切换成员实际视角的默认图。预览不发起选择。角色设定有未保存修改时，先处理修改再调整选图。
+`PUT /{look_id}/images/{image_id}/selection/{choice}` 在角色写锁内核对所属套别、成员和文件。`primary` 只切换套内主图，`view-default` 只切换成员实际视角的默认图。页面提交成员原视角 `expected_angle` 和该范围原选中成员 `expected_image_id`（无选择时传 null）。原值变化返回 409 并重读，成员已移除返回 404。兼容旧调用的空请求体和空对象，此时不比对原值。预览不发起选择。角色设定有未保存修改时，先处理修改再调整选图。
 
 `PATCH /studio/entities/character/{character_id}/looks/{look_id}` 只修改该角色所属套别提交的字段。套名不可清空。造型说明、妆发、服装、道具与配饰、其他要求可分别用 `null` 或空白清空。说明不建立资产引用，不改写图片来源、首图选择或原建套请求。角色详情按套别标识切换同次列表读取的图片和说明。
 

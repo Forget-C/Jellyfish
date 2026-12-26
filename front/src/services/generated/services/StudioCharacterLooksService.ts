@@ -23,6 +23,7 @@ import type { DeriveLook } from '../models/DeriveLook';
 import type { GenerateLook } from '../models/GenerateLook';
 import type { LookActorChoice } from '../models/LookActorChoice';
 import type { LookAngleCorrection } from '../models/LookAngleCorrection';
+import type { LookImageSelection } from '../models/LookImageSelection';
 import type { LookProfile } from '../models/LookProfile';
 import type { LookRemoval } from '../models/LookRemoval';
 import type { LookUploadBatch } from '../models/LookUploadBatch';
@@ -416,11 +417,13 @@ export class StudioCharacterLooksService {
         lookId,
         imageId,
         choice,
+        requestBody,
     }: {
         characterId: string,
         lookId: string,
         imageId: string,
         choice: 'primary' | 'view-default',
+        requestBody?: (LookImageSelection | null),
     }): CancelablePromise<ApiResponse_CharacterLookRead_> {
         return __request(OpenAPI, {
             method: 'PUT',
@@ -431,6 +434,8 @@ export class StudioCharacterLooksService {
                 'image_id': imageId,
                 'choice': choice,
             },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
