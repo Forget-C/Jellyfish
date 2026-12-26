@@ -14,3 +14,5 @@ editing 只含以下字符串，coverage 必填，其余按需。每个决定指
 - continuity 写必须维持的连续动作。production 只写制作分段，连续长镜头可分次制作，分段不代表切点。alternate 只写不参与播放的备选拍法。
 改变重要因果、顺序、取舍或揭示的建议只能在顶层 story_change 单独说明影响并请创作者决定，editing 保持原剧情。
 无法保持原剧情则 status 为 blocked，无需补充用 unnecessary，均在 text 说明原因，省略 editing 和 story_change。
+
+条目有 cue 时沿用已采用的共用时机。count 是剧情次数，placements 的 start、duration 为场内起秒和持续秒，ordinal 标明第几次，replay 只重现该次。after 所指条目的最后一次发生结束后才反应。只补本专业实现，不增加次数或重复跨段对白。

@@ -105,6 +105,32 @@ def _validate_continuity(plan, direction, order):
             raise HTTPException(422, "请选择方案范围内的剧本承接位置")
 
 
+def _validate_cues(plan, direction, order):
+    """先核对实际次数，再按原次序的结束时间验证重现与反应。"""
+    cues = direction.get("cues", {})
+    items = {item["id"]: (scene["id"], item["kind"]) for scene in plan.structured_script["scenes"]
+             for item in scene["items"]}
+    ends = {}
+    for key, cue in cues.items():
+        if key not in items or (items[key][0] not in order and cue != (plan.direction or {}).get("cues", {}).get(key)):
+            raise HTTPException(422, "请选择拍摄范围内的剧本条目")
+        if items[key][1] == "dialogue" and cue["count"] != 1:
+            raise HTTPException(422, "跨段对白只安排一次")
+        actual = sorted((row for row in cue["placements"] if not row["replay"]), key=lambda row: row["start"])
+        if [row["ordinal"] for row in actual] != list(range(1, cue["count"] + 1)):
+            raise HTTPException(422, "请按顺序核对声画位置，避免重复或遗漏")
+        ends[key] = [round(row["start"] + row["duration"], 9) for row in actual]
+    for key, cue in cues.items():
+        trigger = cue["after"]
+        if trigger and (trigger not in cues or items[trigger][0] != items[key][0] or trigger == key):
+            raise HTTPException(422, "请指定同场已安排的触发动作")
+        for row in cue["placements"]:
+            if row["replay"] and (row["ordinal"] > cue["count"] or row["start"] < ends[key][row["ordinal"] - 1]):
+                raise HTTPException(422, "重现须在原次序结束后")
+            if trigger and row["start"] < ends[trigger][-1]:
+                raise HTTPException(422, "反应早于触发动作结束")
+
+
 def _validate_blocking(plan, direction, order):
     changed = {key: row for key, row in direction.get("blocking", {}).items()
                if row != (plan.direction or {}).get("blocking", {}).get(key)}
@@ -252,6 +278,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             raise HTTPException(422, "时长要求须属于本方案的场次或剧情条目")
         if direction:
             _validate_continuity(plan, direction, body.shooting_order if body.shooting_order is not None else plan.shooting_order)
+            _validate_cues(plan, direction, body.shooting_order if body.shooting_order is not None else plan.shooting_order)
             _validate_blocking(plan, direction, body.shooting_order if body.shooting_order is not None else plan.shooting_order)
             if performance := direction.get("performance"):
                 order = body.shooting_order if body.shooting_order is not None else plan.shooting_order

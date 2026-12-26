@@ -21,3 +21,4 @@
 - `--sync=after` 方案 308fc0e4，原稿 ff195428，任务 37094cb8 在同步并手写美术“留白，只见雨线”后返回。重读保留手改，摄影空缺，仅采用声音。三种时点实收和回执均各 2 次。
 - 无参数回归方案 b0b2df60，拆分协作 bf0b1ec7 受理响应中断后先查原操作，美术候选、摄影失败与声音受阻在同步预览显示部分完成、缺项待授权，本次 6 次。人工补声音后只授权缺失摄影 134cac2a，取消另项不清零，接管并查看预览前后累计和实收均 14 次。上述路径媒体实收为空。
 - 复用 TaskClaim、外发身份复核与 ChapterBudget，未引入跨任务自动续办或新额度。新增 PlanSyncResult.task_impacts 及本人任务 metadata，未补写历史原稿版号。8000 已占用，使用本树 FastAPI TestClient 导出并运行 openapi:gen，核对仅 PlanSyncResult 有变化。前端 typecheck、两处 TSX 的 ESLint、Pylint 10.00/10、git diff --check 通过。任务回查、章节单次执行、派发与租户访问 132 通过，7 跳过。未运行全量、MySQL 竞争、真实撤权或 40 种布局。未接真实模型及媒体，实际金额未知。
+- 合入 `83e5b8858` 及 `1d6d8f2be`，保留共享章锁、独占方案锁、时间戳修正和共用声画时机。与最新集成版本对照本树 OpenAPI，仅 PlanSyncResult 有变化。合并后 typecheck 与 `--sync=after` 再通过，方案 a1156f2d，任务 a46f6ba8。

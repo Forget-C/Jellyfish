@@ -1,3 +1,4 @@
+import { ShootingCues } from './ShootingCues'
 import { ShootingScriptChanges, ScriptSync } from './ShootingScriptChanges'
 import { ShootingContinuity } from './ShootingContinuity'
 import { ShootingTeam } from './ShootingTeam'
@@ -133,7 +134,8 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
   const [soundRisk, setSoundRisk] = useState(false)
   const [cameraRisk, setCameraRisk] = useState(false)
   const [actingRisk, setActingRisk] = useState(false)
-  const risk = actingRisk || blockingRisk || editingRisk || soundRisk || spaceRisk || cameraRisk || artRisk || objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
+  const [cueRisk, setCueRisk] = useState(false)
+  const risk = cueRisk || actingRisk || blockingRisk || editingRisk || soundRisk || spaceRisk || cameraRisk || artRisk || objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
   useLossWarning(risk)
   const leave = (next: () => void) => {
     if (busy || (risk && !window.confirm(t('方案尚未保存，放弃修改？')))) return
@@ -223,6 +225,8 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
     {ready && script && <ShootingBlocking draftKey={key && key + 'blocking-suggestions'} start={startDirection}
       changed={changed} scenes={script.scenes} order={shootingOrder} plan={plan}
       busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setBlockingRisk} />}
+    {ready && script && <ShootingCues scenes={script.scenes} order={shootingOrder} plan={plan}
+      busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setCueRisk} />}
     {ready && script && <ShootingDecision draftKey={key && key + 'sound-suggestions'} start={startDirection}
       changed={changed} scenes={script.scenes} order={shootingOrder} plan={plan}
       busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setSoundRisk} />}

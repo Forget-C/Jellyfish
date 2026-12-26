@@ -118,6 +118,8 @@ def direction_scope(plan, target, redo=False, *, art=False, camera=False, sound=
                     participant.update(id=key, position=positions.get(key, ""))
             items.append(dict(id=item['id'], kind=item['kind'], text=item['text'], participants=participants,
                               attributes=item['attributes']))
+            if (editing or performance or sound) and item['id'] in direction.get('cues', {}):
+                items[-1]['cue'] = direction['cues'][item['id']]
             if editing:
                 for key, person in zip(item['participant_ids'], participants):
                     if key in direction.get('performance', {}):

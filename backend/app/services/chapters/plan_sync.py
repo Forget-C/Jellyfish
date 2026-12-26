@@ -124,6 +124,13 @@ def _direction(plan, mapping, looks):
                 result["decisions"][targets[0]] = group["text"]
             elif targets:
                 result.setdefault(category, []).append(dict(group, targets=targets))
+    # 整场相对场首计时，换稿后场内顺序改变也要重新确认。
+    timed = {item["id"] for scene in plan.structured_script["scenes"] if scene["id"] in mapping.safe
+             for item in scene["items"]}
+    for key, cue in direction.get("cues", {}).items():
+        valid = key in timed
+        if mapping.keep(key, "共用声画时机", cue, valid):
+            result.setdefault("cues", {})[key] = cue
     shared = {key for row in result.get("shared", []) for key in row["targets"]}
     for part, title in (("art", "美术"), ("camera", "摄影"), ("sound", "声音"), ("blocking", "走位"),
                         ("editing", "剪辑"), ("performance", "表演"), ("decisions", "导演决定与揭示位置"),

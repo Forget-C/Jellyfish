@@ -34,7 +34,7 @@ def _designs(source, target, positions):
     data = source.direction
     reviews = design_reviews(source)
     result = {}
-    for part in ("decisions", "performance", "sound", "blocking", "art", "camera", "editing"):
+    for part in ("decisions", "cues", "performance", "sound", "blocking", "art", "camera", "editing"):
         result[part] = {key: value for key, value in data.get(part, {}).items()
                         if key in positions and key not in reviews.get(part, {})}
     ratio = (target.requirements or {}).get("video_ratio", "").strip()
