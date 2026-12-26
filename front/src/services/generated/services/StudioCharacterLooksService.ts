@@ -19,6 +19,7 @@ import type { ConfirmLookUploads } from '../models/ConfirmLookUploads';
 import type { DeriveLook } from '../models/DeriveLook';
 import type { GenerateLook } from '../models/GenerateLook';
 import type { LookActorChoice } from '../models/LookActorChoice';
+import type { LookAngleCorrection } from '../models/LookAngleCorrection';
 import type { LookRemoval } from '../models/LookRemoval';
 import type { LookUploadBatch } from '../models/LookUploadBatch';
 import type { PreferredLookChoice } from '../models/PreferredLookChoice';
@@ -426,6 +427,38 @@ export class StudioCharacterLooksService {
                 'image_id': imageId,
                 'choice': choice,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Correct Angle
+     * 校正套内成员视角，仅补选受影响的视角默认图。
+     * @returns ApiResponse_CharacterLookRead_ Successful Response
+     * @throws ApiError
+     */
+    public static correctCharacterLookAngle({
+        characterId,
+        lookId,
+        imageId,
+        requestBody,
+    }: {
+        characterId: string,
+        lookId: string,
+        imageId: string,
+        requestBody: LookAngleCorrection,
+    }): CancelablePromise<ApiResponse_CharacterLookRead_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/images/{image_id}/angle',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+                'image_id': imageId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

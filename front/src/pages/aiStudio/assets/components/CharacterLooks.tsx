@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Alert, message, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
-import { ApiError, StudioCharacterLooksService, type CastingDifference, type DeriveLook, type AssetViewAngle, type LookEditValues, type CharacterLookRead, type LookTaskRead } from '../../../../services/generated'
+import { ApiError, StudioCharacterLooksService, type LookAngleCorrection, type LookImageRead, type CastingDifference, type DeriveLook, type AssetViewAngle, type LookEditValues, type CharacterLookRead, type LookTaskRead } from '../../../../services/generated'
 import { ResourceComparison } from '../../../../components/ResourceComparison'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
@@ -33,6 +33,37 @@ function LookPerformers({ images }: Pick<CharacterLookRead, 'images'>) {
     {actors.size > 1 && <Tag>{t('多人')}</Tag>}
     {images.some(image => !image.actual_actor) && <Tag>{t('部分未记录')}</Tag>}
   </span>
+}
+
+function LookAngleEditor({ image, images, disabled, onConfirm }: {
+  image: LookImageRead
+  images: LookImageRead[]
+  disabled: boolean
+  onConfirm: (body: LookAngleCorrection) => void
+}) {
+  const t = useUiText()
+  const [angle, setAngle] = useState(image.view_angle)
+  const prior = images.find(row => row.view_angle === image.view_angle && row.is_view_default)
+  const destination = images.findIndex(row => row.view_angle === angle && row.is_view_default)
+  const replacement = images.findIndex(row => row.id !== image.id && row.view_angle === image.view_angle)
+  return <>
+    <label>{t('校正视角')}
+      <select className="ml-1 rounded border p-1" disabled={disabled} value={angle}
+        onChange={event => setAngle(event.target.value as LookImageRead['view_angle'])}>
+        {Object.entries(angleLabels).map(([key, text]) => <option key={key} value={key}>{t(text)}</option>)}
+      </select>
+    </label>
+    {angle !== image.view_angle && <>
+      <span>{!image.is_view_default ? t('原视角默认选择不变') : replacement < 0
+        ? t('原视角将无默认图') : t('视角默认图将改为 #{{id}}', { id: replacement + 1 })}</span>
+      {angle !== 'UNKNOWN' && <span>{destination < 0 ? t('补为视角默认图')
+        : t('保留默认图 #{{id}}', { id: destination + 1 })}</span>}
+      <Button disabled={disabled} onClick={() => onConfirm({
+        expected_angle: image.view_angle, view_angle: angle,
+        previous_default_id: prior?.id ?? null, destination_default_id: images[destination]?.id ?? null,
+      })}>{t('确认校正')}</Button>
+    </>}
+  </>
 }
 
 /** 定妆照单独提交，上传中的文件不进入正式套别。 */
@@ -343,7 +374,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       setRemoval(undefined)
     }
   }
-  const changeImage = async (imageId: string, choice: 'primary' | 'view-default' | 'remove') => {
+  const changeImage = async (imageId: string, choice: 'primary' | 'view-default' | 'remove' | LookAngleCorrection) => {
     if (!selected || saving || selectionDisabled) return
     setSaving(true)
     setError('')
@@ -358,9 +389,10 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
         setLooks(data)
         return
       }
-      const { data } = await StudioCharacterLooksService.selectCharacterLookImage({
-        characterId, lookId: selected.id, imageId, choice,
-      })
+      const member = { characterId, lookId: selected.id, imageId }
+      const { data } = typeof choice === 'string'
+        ? await StudioCharacterLooksService.selectCharacterLookImage({ ...member, choice })
+        : await StudioCharacterLooksService.correctCharacterLookAngle({ ...member, requestBody: choice })
       if (!data) throw new Error(t('结果不明，请用原请求重试'))
       setLooks(previous => previous?.map(item => item.id === data.id ? data : item))
     } catch (e) {
@@ -599,6 +631,8 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
                   <Button disabled={saving || selectionDisabled} onClick={() => changeImage(image.id, 'view-default')}>
                     {t('设为{{label}}默认图', { label })}
                   </Button>)}
+                <LookAngleEditor key={image.view_angle} image={image} images={selected.images}
+                  disabled={saving || selectionDisabled} onConfirm={body => changeImage(image.id, body)} />
                 <Popconfirm
                   title={<span className="break-all">{selected.name} · {member}</span>}
                   onOpenChange={visible => setImageRemoval(visible ? selected : undefined)}

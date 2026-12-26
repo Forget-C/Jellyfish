@@ -11,6 +11,16 @@ from app.models.types import AssetViewAngle
 LookViewAngle = Literal["FRONT", "LEFT", "RIGHT", "TOP", "BACK", "THREE_QUARTER", "DETAIL", "UNKNOWN"]
 
 
+class LookAngleCorrection(BaseModel):
+    """仅核对涉及的原视角与两侧默认图，不要求整套版本一致。"""
+
+    model_config = ConfigDict(extra="forbid")
+    expected_angle: LookViewAngle
+    view_angle: LookViewAngle
+    previous_default_id: str | None
+    destination_default_id: str | None
+
+
 class LookActorChoice(BaseModel):
     """仅接受项目演员身份，名称及来源由服务端核实。"""
 
