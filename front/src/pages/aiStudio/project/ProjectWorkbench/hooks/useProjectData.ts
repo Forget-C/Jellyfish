@@ -19,6 +19,7 @@ export type Chapter = Omit<MockChapter, 'sequenceCount'> & {
   rawText?: string
   sequenceCount?: number
   canvasCount?: number
+  undeliveredCount?: number
 }
 
 function toUIChapter(c: ChapterRead): Chapter {
@@ -32,6 +33,7 @@ function toUIChapter(c: ChapterRead): Chapter {
     outlineNeedsReview: c.outline_needs_review,
     rawText: c.raw_text ?? undefined,
     sequenceCount: c.sequence_count,
+    undeliveredCount: c.undelivered_count ?? undefined,
     canvasCount: c.canvas_count ?? undefined,
     status: c.status ?? 'draft',
     updatedAt: new Date().toISOString(),

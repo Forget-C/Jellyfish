@@ -2,7 +2,7 @@ import { LinkedComparison } from '../../../../components/LinkedComparison'
 import { usePlanDraft } from './planDraft'
 import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { StudioChaptersService, type AdoptedScript, type ManualObject, type ObjectDecision, type ObjectDesign, type ObjectDesignRead, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
+import { StudioChaptersService, type AdoptedScript, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ObjectDesignRead, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { modes, roles, scriptKinds } from './scriptItems'
@@ -11,17 +11,19 @@ const isProductionMode = (mode: keyof typeof modes): mode is ManualObject['mode'
 const productionModes = (Object.keys(modes) as Array<keyof typeof modes>).filter(isProductionMode)
 const sources = { identity: '故事身份', script: '剧本新增', prop: '道具', location: '场所', manual: '手动添加' }
 
-export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion, script, plan, writable, busy, add, decide, saveDesign, arrange }: {
+export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion, script, plan, writable, busy, add, decide, saveLook, saveDesign, arrange }: {
   draftKey: string | null; reportRisk: (risk: boolean) => void
   chapterId: string; basisVersion: string; script: AdoptedScript; plan?: PlanRead
   decide: (value: ObjectDecision) => Promise<boolean>
+  saveLook: (look: SharedLook) => Promise<boolean>
   saveDesign: (value: ObjectDesign) => Promise<boolean>
   arrange: (value: ParticipantArrangement) => Promise<boolean>
   writable: boolean; busy: boolean; add: (value: ManualObject) => Promise<boolean>
 }) {
   const t = useUiText()
-  const { restored, persist, failed } = usePlanDraft<{ design?: ObjectDesign; addition?: ManualObject; edit?: ParticipantArrangement }>(
-    draftKey, input => !!input && !!(input.addition || input.edit || input.design) &&
+  const { restored, persist, failed } = usePlanDraft<{ look?: SharedLook; design?: ObjectDesign; addition?: ManualObject; edit?: ParticipantArrangement }>(
+    draftKey, input => !!input && !!(input.addition || input.edit || input.design || input.look) &&
+      (!input.look || [input.look.id, input.look.object_id, input.look.name, input.look.description].every(v => typeof v === 'string')) &&
       (!input.design || (Array.isArray(input.design.members) && Array.isArray(input.design.purposes) &&
         Array.isArray(input.design.relations) && input.design.relations.every(row =>
           row && relationKeys.every(field => typeof row[field] === 'string')) &&
@@ -41,11 +43,12 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
   const [mode, setMode] = useState<ManualObject['mode']>(restored?.addition?.mode ?? 'present')
   const [id, setId] = useState(() => restored?.addition?.id ?? crypto.randomUUID())
   const [design, setDesign] = useState(restored?.design)
-  const dirty = !!design || !!name || (editing && !!edit)
+  const [look, setLook] = useState(restored?.look)
+  const dirty = !!look || !!design || !!name || (editing && !!edit)
   useLayoutEffect(() => {
     const addition = name ? { id, name, scene_id: sceneId, mode } : undefined
-    persist(dirty ? { design, addition, edit: editing ? edit : undefined } : undefined)
-  }, [dirty, design, name, id, sceneId, mode, edit, editing, persist])
+    persist(dirty ? { look, design, addition, edit: editing ? edit : undefined } : undefined)
+  }, [dirty, look, design, name, id, sceneId, mode, edit, editing, persist])
   useLayoutEffect(() => reportRisk(dirty && (!plan || failed)), [dirty, plan, failed, reportRisk])
   useEffect(() => {
     if (plan) return
@@ -89,7 +92,9 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
           busy={busy} save={decide} close={() => setReview(undefined)} />}
       </div>
     })}
-    {objects?.map(obj => <div key={obj.id}>
+    {objects?.map(obj => {
+      const looks = plan?.shared_looks?.filter(row => row.object_id === obj.id) ?? []
+      return <div key={obj.id}>
       <strong>{obj.name}</strong> · {obj.source !== 'manual' && t('系统列入') + ' · '}{t(sources[obj.source])}
       {obj.uses.map((use, index) => {
         const n = script.scenes.findIndex(scene => scene.id === use.scene_id)
@@ -104,6 +109,8 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
         const detail = member && item?.participation?.[member.id]
         const activeModes: Array<keyof typeof modes> = use.modes ?? detail?.modes ?? []
         const selected = edit?.modes ?? activeModes.filter(isProductionMode)
+        const designHere = plan?.object_designs?.find(row => row.scene_id === scene.id && row.object_id === obj.id)
+        const actual = looks.find(row => row.id === (use.look_id ?? designHere?.look_id))
         const place = [sceneLabel(n), i >= 0 && i + 1,
           member && `#${scene.participants!.indexOf(member) + 1} ${member.name}`].filter(Boolean).join(' · ')
         return <div key={index} style={{ marginBlockEnd: 8, overflowWrap: 'anywhere' }}>
@@ -112,15 +119,18 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
           use.medium_id && script.objects?.find(object => object.id === use.medium_id)?.name,
           detail?.roles?.includes('speaker') && item.attributes?.delivery,
           detail?.roles?.includes('speaker') && item.attributes?.performance,
-          use.manual_mode && t(modes[use.manual_mode]), item?.text].filter(Boolean).join(' · ')}
+          use.manual_mode && t(modes[use.manual_mode]), item?.text,
+          actual && t(use.look_id ? '本次形象' : '本场默认形象'), actual?.name, actual?.description, designHere?.variation].filter(Boolean).join(' · ')}
           {member && <Button size="small" type="link" aria-label={t('安排{{place}}', { place })}
             disabled={busy || !!edit} onClick={() => { setEditing(false); setEdit({
               scene_id: scene.id, item_id: use.item_id, participant_id: member.id,
-              modes: use.modes, separate_medium: !!use.separate_medium,
+              look_id: use.look_id, modes: use.modes, separate_medium: !!use.separate_medium,
               position: use.position ?? '', state: use.state ?? '', separate: !!use.separate,
             }) }}>{t('安排')}</Button>}
           {edit && edit.participant_id === member?.id && edit.item_id === use.item_id &&
             <Space direction="vertical" style={{ display: 'flex' }}>
+              <LookChoice local looks={looks} busy={busy} value={edit.look_id}
+                change={look_id => change({ ...edit, look_id })} />
               <label>{t('本次位置')}<Input value={edit.position} maxLength={128}
                 placeholder={member.position} onChange={e => change({ ...edit, position: e.target.value })} /></label>
               <label>{t('本次状态')}<Input.TextArea value={edit.state} maxLength={500}
@@ -156,11 +166,30 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
           <Button size="small" type="link" disabled={busy || !!review || dirty} onClick={() => setReview({ scene, id: obj.id })}
             aria-label={sceneLabel(script.scenes.findIndex(s => s.id === scene)) + ' · ' + obj.name + t('制作取舍')}>
             {t('制作取舍')}</Button>
-          <ObjectPurpose design={design} setDraft={setDesign} scene={scene} label={sceneLabel(script.scenes.findIndex(s => s.id === scene))}
+          <ObjectPurpose looks={looks} design={design} setDraft={setDesign} scene={scene} label={sceneLabel(script.scenes.findIndex(s => s.id === scene))}
             items={script.scenes.find(s => s.id === scene)!.items} object={obj} objects={objects}
             designs={plan?.object_designs ?? []} busy={busy || !!review} save={saveDesign} />
         </div>)}
-    </div>)}
+      <Space wrap>
+        <Button size="small" disabled={busy || !!look} aria-label={obj.name + ' · ' + t('新建形象')}
+          onClick={() => setLook({ object_id: obj.id, id: crypto.randomUUID(), name: '', description: '' })}>{t('新建形象')}</Button>
+        {looks.map(row => <Button key={row.id} size="small" disabled={busy || !!look}
+          aria-label={obj.name + ' · ' + t('编辑') + row.name} onClick={() => setLook(row)}>{row.name}</Button>)}
+      </Space>
+      {look?.object_id === obj.id && <Space direction="vertical" style={{ display: 'flex' }}>
+        <label>{t('形象名称')}<Input value={look.name} disabled={busy} maxLength={128}
+          onChange={e => setLook({ ...look, name: e.target.value })} /></label>
+        <label>{t('共同描述')}<Input.TextArea value={look.description} disabled={busy} maxLength={2000}
+          onChange={e => setLook({ ...look, description: e.target.value })} /></label>
+        <small>{t('修改会应用到采用这一形象的所有位置')}</small>
+        <Space wrap>
+          <Button disabled={busy} onClick={() => setLook(undefined)}>{t('取消')}</Button>
+          <Button disabled={busy || !look.name.trim() || !look.description.trim()} onClick={async () => {
+            if (await saveLook({ ...look, name: look.name.trim(), description: look.description.trim() })) setLook(undefined)
+          }}>{t('保存形象')}</Button>
+        </Space>
+      </Space>}
+    </div>})}
     <Space wrap style={{ marginBlockEnd: 12 }}>
       <Input aria-label={t('制作对象名称')} placeholder={t('制作对象名称')} value={name}
         maxLength={128} onChange={e => { edits.current++; setName(e.target.value) }} />
@@ -176,6 +205,19 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
   </section>
 }
 
+function LookChoice({ looks, busy, value, change, local }: {
+  looks: SharedLook[]; busy: boolean; value?: string | null; change: (id?: string) => void; local?: boolean
+}) {
+  const t = useUiText()
+  if (!looks.length) return null
+  return <label>{t(local ? '本次形象' : '本场默认形象')}
+    <select disabled={busy} style={{ maxWidth: '100%' }} value={value ?? ''}
+      onChange={e => change(e.target.value || undefined)}>
+      <option value="">{t(local ? '沿用本场默认形象' : '未选择')}</option>
+      {looks.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+    </select></label>
+}
+
 const purposes = { subject: '主体', background: '背景', costume: '造型组成', location: '场所', prop: '道具' }
 
 const relations = {
@@ -183,7 +225,8 @@ const relations = {
 }
 const relationKeys = Object.keys(relations) as Array<keyof typeof relations>
 
-function ObjectPurpose({ design, setDraft, items, scene, label, object, objects, designs, busy, save }: {
+function ObjectPurpose({ looks, design, setDraft, items, scene, label, object, objects, designs, busy, save }: {
+  looks: SharedLook[]
   design?: ObjectDesign; setDraft: (value?: ObjectDesign) => void
   items: AdoptedScript['scenes'][number]['items']
   scene: string; label: string; object: ProductionObject; objects: ProductionObject[]
@@ -205,7 +248,7 @@ function ObjectPurpose({ design, setDraft, items, scene, label, object, objects,
     <Button type="link" size="small" disabled={busy || !!design} aria-label={title + t('用途')}
       onClick={() => setDraft(current ? {
         scene_id: scene, object_id: object.id, purposes: current.purposes, total: current.total,
-        members: current.members, relations: current.relations,
+        members: current.members, relations: current.relations, look_id: current.look_id, variation: current.variation,
       } : {
         scene_id: scene, object_id: object.id, purposes: [], total: null, members: [], relations: [],
       })}>{label} · {t('用途')}</Button>
@@ -222,6 +265,10 @@ function ObjectPurpose({ design, setDraft, items, scene, label, object, objects,
     </div>)}
     {parent && t('所属群体') + ' · ' + name(parent.object_id)}
     {draft && <Space direction="vertical" style={{ display: 'flex' }}>
+      <LookChoice looks={looks} busy={busy} value={draft.look_id}
+        change={look_id => setDraft({ ...draft, look_id })} />
+      <label>{t('本场差异')}<Input.TextArea disabled={busy} maxLength={500} value={draft.variation ?? ''}
+        onChange={e => setDraft({ ...draft, variation: e.target.value })} /></label>
       <Checkbox.Group disabled={busy} value={draft.purposes}
         options={Object.entries(purposes).map(([value, text]) => ({ value, label: t(text) }))}
         onChange={values => setDraft({ ...draft, purposes: values as ObjectDesign['purposes'] })} />
@@ -259,7 +306,7 @@ function ObjectPurpose({ design, setDraft, items, scene, label, object, objects,
             for (const key of relationKeys) clean[key] = row[key].trim()
             return clean
           }).filter(row => relationKeys.some(key => row[key]))
-          if (await save({ ...draft, relations: rows })) setDraft(undefined)
+          if (await save({ ...draft, relations: rows, look_id: draft.look_id, variation: draft.variation?.trim() || undefined })) setDraft(undefined)
         }}>{t('保存用途')}</Button>
       </Space>
     </Space>}

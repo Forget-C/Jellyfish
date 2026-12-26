@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
-                                                  ParticipantArrangement, ProductionObject)
+                                                  ParticipantArrangement, ProductionObject, SharedLook)
 from app.schemas.studio.projects import ProjectRequirements
 from app.schemas.structured_script import AdoptedScript
 
@@ -74,6 +74,7 @@ class PlanSave(BaseModel):
         None, description="主动核对时提交所见项目要求，仅用于写入前检查，不存入方案")
     requirements: PlanRequirements | None = Field(None, description="整体替换本方案要求，省略或 null 保留原值")
     object_decision: ObjectDecision | None = None
+    shared_look: SharedLook | None = None
     object_design: ObjectDesign | None = None
     arrangement: ParticipantArrangement | None = None
     add_object: ManualObject | None = None
@@ -84,18 +85,24 @@ class PlanSave(BaseModel):
     shooting_order: list[str] | None = Field(default=None, description="按计划拍摄顺序排列的场次 ID，省略保留原范围")
 
 
-class PlanSummary(BaseModel):
+class PlanIdentity(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
     name: str
     revision: int
 
 
-class PlanRead(PlanSummary):
+class PlanSummary(PlanIdentity):
+    scene_count: int
+    current_script: bool
+
+
+class PlanRead(PlanIdentity):
     requirements: PlanRequirements | None
     chapter_id: str
     basis_version: str
     structured_script: AdoptedScript
+    shared_looks: list[SharedLook] | None = None
     object_designs: list[ObjectDesignRead] | None = None
     production_objects: list[ProductionObject] = Field(default_factory=list)
     shooting_order: list[str]

@@ -155,7 +155,10 @@ function ChaptersContent() {
             } },
             { title: uiText("原文预览"), key: 'preview', responsive: ['lg'], render: (_, chapter) => <p className="chapter-table-preview">{chapter.rawText || uiText("未填写原文")}</p> },
             { title: uiText("原文字数"), key: 'words', width: 100, responsive: ['md'], render: (_, chapter) => chapter.rawText?.length ?? 0 },
-            { title: uiText("画布数"), key: 'count', width: 100, render: (_, chapter) => chapter.canvasCount === undefined ? '—' : uiText("{{count}} 张画布", { count: chapter.canvasCount }) },
+            { title: uiText("画布数"), key: 'count', width: 120, render: (_, chapter) => <>
+              {chapter.canvasCount === undefined ? '—' : uiText("{{count}} 张画布", { count: chapter.canvasCount })}
+              {!!chapter.undeliveredCount && <div>{uiText("{{count}} 套尚未交付", { count: chapter.undeliveredCount })}</div>}
+            </> },
             { title: uiText("操作"), key: 'actions', width: 100, render: (_, chapter) => (
               <Button aria-label={uiText("画布")} type="link" data-chapter-canvas={chapter.id}
                 onClick={() => openCanvases(chapter.id)}>{uiText("画布")}</Button>
@@ -167,7 +170,10 @@ function ChaptersContent() {
       action={<Button onClick={() => setParams({ tab: 'chapters' }, { replace: true })}>{uiText("返回章节列表")}</Button>} />}
     {canvasChapter && !editingId && <ChapterCanvasDrawer key={canvasChapter.id} projectId={projectId} chapter={canvasChapter}
       onDeleted={() => void refresh()}
-      onClose={() => setParams({ tab: 'chapters' }, { replace: true, state: { chapterReturn: canvasChapter.id } })} />}
+      onClose={() => {
+        void refresh()
+        setParams({ tab: 'chapters' }, { replace: true, state: { chapterReturn: canvasChapter.id } })
+      }} />}
     {editingId && <ChapterRawTextEditorDrawer key={editingId} sourceTask={sourceTask} open chapterId={editingId} projectId={projectId} onClose={closeEditor}
       onReadDenied={denyRead} onReviewCanvases={() => openCanvases(editingId)}
       onSaved={({ rawText }) => {

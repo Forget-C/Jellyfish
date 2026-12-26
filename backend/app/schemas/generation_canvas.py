@@ -1088,6 +1088,8 @@ class CanvasSummary(BaseModel):
 class ChapterCanvasSummary(CanvasSummary):
     """章节画布列表上的场次生成摘要。"""
     scene_summary: str | None = None
+    scene_count: int | None = None
+    storyboard_scene_count: int | None = Field(None, description="原文分镜流程中已交付镜头的场数")
 
 
 class CanvasRename(CanvasCreate):

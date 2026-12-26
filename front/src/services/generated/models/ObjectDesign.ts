@@ -13,4 +13,6 @@ export type ObjectDesign = {
     total?: (number | null);
     members: Array<string>;
     relations: Array<PropRelation>;
+    look_id?: (string | null);
+    variation?: string;
 };

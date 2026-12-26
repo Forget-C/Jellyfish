@@ -10,7 +10,7 @@ type Props = {
   actions?: ReactNode
 } & (
   | { to: string; search: string; cover?: string | null; linkRef?: Ref<HTMLAnchorElement> }
-  | { id: string; onClick: () => void }
+  | { id: string; label?: string; onClick: () => void }
 )
 
 export function ChapterCanvasRow(props: Props) {
@@ -28,7 +28,7 @@ export function ChapterCanvasRow(props: Props) {
     <Tooltip title={name} trigger={['hover', 'focus']}>
       {'to' in props
         ? <Link className="chapter-canvas-open" aria-label={name} ref={props.linkRef} to={props.to} state={{ canvasListSearch: props.search }}>{content}</Link>
-        : <button className="chapter-canvas-open" type="button" id={props.id} onClick={props.onClick}>{content}</button>}
+        : <button className="chapter-canvas-open" type="button" id={props.id} aria-label={props.label} onClick={props.onClick}>{content}</button>}
     </Tooltip>
     {actions}
   </div>

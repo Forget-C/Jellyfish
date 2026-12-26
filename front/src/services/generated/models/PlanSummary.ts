@@ -6,4 +6,6 @@ export type PlanSummary = {
     id: string;
     name: string;
     revision: number;
+    scene_count: number;
+    current_script: boolean;
 };
