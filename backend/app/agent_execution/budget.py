@@ -1,6 +1,7 @@
 """按一次完整申请核对所有适用额度。"""
 
 from dataclasses import dataclass, field, replace
+from graphlib import TopologicalSorter
 
 
 def effective_capacity(limits, settled, reserved, required):
@@ -25,11 +26,21 @@ class BudgetLayer:
 
 
 @dataclass(frozen=True)
+class NecessaryStep:
+    """业务声明的一次必要动作及其最低需求。"""
+
+    minimum: dict[str, int]
+    kind: str = "target"
+    dependencies: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
 class ExecutionBudget:
     """任务和操作共享的本次申请依据。"""
 
     layers: dict[str, BudgetLayer]
     model: dict[str, int] = field(default_factory=dict)
+    plan: dict[str, NecessaryStep] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -42,6 +53,7 @@ class CapacityCheck:
     remaining: int
     reason: str
     gap: int
+    planned: int = 0
 
 
 @dataclass(frozen=True)
@@ -53,6 +65,7 @@ class BudgetDecision:
     budget: ExecutionBudget
 
 
+PRIORITIES = ("safety", "review", "target", "independent")
 RESOURCES = frozenset(("requests", "tools", "corrections", "seconds", "input", "output"))
 
 
@@ -79,31 +92,84 @@ def _validate_request(budget: ExecutionBudget, required: dict[str, int]) -> None
                 raise ValueError("累计量和硬限制须对应本层资源")
 
 
-def check_budget(budget: ExecutionBudget, required: dict[str, int]) -> BudgetDecision:
+def plan_budget(budget: ExecutionBudget, plan: dict[str, NecessaryStep]) -> BudgetDecision:
+    """按当前仍必要的完整清单重算计划，不改变任何实际占用。"""
+    return check_budget(replace(budget, plan=plan.copy()), {})
+
+
+def _protected_steps(plan: dict[str, NecessaryStep], step: str | None) -> set[str]:
+    """前置工作继承所支撑步骤的优先级。开始前置调用本身不解除依赖。"""
+    protected = set()
+    for kind in PRIORITIES:
+        pending = {name for name, item in plan.items() if item.kind == kind}
+        while pending:
+            name = pending.pop()
+            if name in protected or name not in plan:
+                continue
+            protected.add(name)
+            pending.update(plan[name].dependencies)
+        if step in protected:
+            return protected - {step}
+    return protected
+
+
+def check_budget(
+    budget: ExecutionBudget, required: dict[str, int], *, step: str | None = None,
+) -> BudgetDecision:
     """只读核对各累计层和模型单次能力。"""
     _validate_request(budget, required)
+    for name, item in budget.plan.items():
+        if (item.kind not in PRIORITIES or not isinstance(item.dependencies, frozenset)
+                or not all(isinstance(key, str) and key.strip() for key in (name, *item.dependencies))):
+            raise ValueError("无效的必要工作或依赖")
+        _validate_request(budget, item.minimum)
+    TopologicalSorter({key: item.dependencies for key, item in budget.plan.items()}).prepare()
+    if step is not None and (step not in budget.plan or any(
+        required.get(key, 0) < amount for key, amount in budget.plan[step].minimum.items()
+    )):
+        raise ValueError("申请须覆盖对应必要步骤的最低需求")
+    if step is not None and budget.plan[step].dependencies:
+        return BudgetDecision("dependency", {}, budget)
+    protected_names = _protected_steps(budget.plan, step)
+    planned = {}
+    peak = required.copy()
+    for name, item in budget.plan.items():
+        if name not in protected_names:
+            continue
+        for key, amount in item.minimum.items():
+            peak[key] = max(peak.get(key, 0), amount)
+            planned[key] = planned.get(key, 0) + amount
     checks = {}
     for scope, layer in (budget.layers | {"model": BudgetLayer(budget.model)}).items():
         limits = {key: min(value, layer.hard.get(key, value)) for key, value in layer.limits.items()}
-        needs = {key: amount for key, amount in required.items() if key in limits}
+        protected = {} if scope == "model" else planned
+        needs = {key: required.get(key, 0) + protected.get(key, 0)
+                 for key in (required.keys() | protected.keys()) & limits.keys()}
+        if scope == "model":
+            needs = {key: peak[key] for key in peak.keys() & limits.keys()}
         view = effective_capacity(limits, layer.settled, layer.reserved, needs)
         for key, reason in view["decision"].items():
             available = view["remaining"][key]
             base = view["balance"][key] if reason == "exhausted" else available
+            held = protected.get(key, 0)
+            if reason == "exhausted" and 0 < held <= base and required.get(key, 0) <= base:
+                reason = "protected"
             checks[scope, key] = CapacityCheck(
                 limits[key], layer.settled.get(key, 0), layer.reserved.get(key, 0),
-                available, reason, max(0, required[key] - base),
+                max(0, available - held), reason, max(0, needs[key] - base), held,
             )
     reasons = {check.reason for check in checks.values()}
-    for reason in ("exhausted", "verify"):
+    for reason in ("exhausted", "protected", "verify"):
         if reason in reasons:
             return BudgetDecision(reason, checks, budget)
     return BudgetDecision("allow", checks, budget)
 
 
-def reserve_budget(budget: ExecutionBudget, required: dict[str, int]) -> BudgetDecision:
-    """全部层级允许时才将整笔需求计入实际占用。"""
-    decision = check_budget(budget, required)
+def reserve_budget(
+    budget: ExecutionBudget, required: dict[str, int], *, step: str | None = None,
+) -> BudgetDecision:
+    """全部层级允许时才将整笔需求计入实际占用，移除已开始步骤的计划。"""
+    decision = check_budget(budget, required, step=step)
     if decision.reason != "allow":
         return decision
     updated = {}
@@ -113,4 +179,6 @@ def reserve_budget(budget: ExecutionBudget, required: dict[str, int]) -> BudgetD
             if key in layer.limits:
                 reserved[key] = reserved.get(key, 0) + amount
         updated[scope] = replace(layer, reserved=reserved)
-    return replace(decision, budget=replace(budget, layers=updated))
+    plan = budget.plan.copy()
+    plan.pop(step, None)
+    return replace(decision, budget=replace(budget, layers=updated, plan=plan))

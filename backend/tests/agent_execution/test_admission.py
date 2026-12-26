@@ -98,3 +98,21 @@ def test_required_autonomous_tools_must_be_supported():
     capable = replace(DIRECT, supports_tools=True)
     assert ae.admit(capable, policy).action == "request"
     assert ae.admit(capable, policy.inherit(tools=0)).reason == "invalid_policy"
+
+
+def test_declared_long_text_policy_only_applies_at_admission():
+    policy = ae.ExecutionPolicy(2, 0, 0)
+    plan = {name: ae.NecessaryStep({"requests": 1}) for name in ("a", "b", "cross")}
+    layer = ae.BudgetLayer({"requests": 10})
+    budget = ae.ExecutionBudget({"task": layer, "operation": layer})
+    rejected = ae.admit(DIRECT, policy, budget=budget, plan=plan)
+    assert rejected.action == "reject"
+    assert rejected.capacity.checks["task", "requests"].gap == 1
+    accepted = ae.admit(DIRECT, policy.inherit(requests=3), budget=budget, plan=plan)
+    assert accepted.action == "request"
+    running = accepted.capacity.budget
+    for state in (running, replace(running, model={"requests": 20})):
+        expanded = ae.plan_budget(state, plan | {"delegated": plan["a"]})
+        assert expanded.reason == "exhausted"
+        assert expanded.checks["task", "requests"].limit == 3
+        assert ae.reserve_budget(expanded.budget, {}).reason == "exhausted"

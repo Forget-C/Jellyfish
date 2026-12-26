@@ -6,7 +6,8 @@ from .admission import (
 )
 from .evidence import ExecutionProgress, Finding, Problem, Search
 from .budget import (
-    BudgetDecision, BudgetLayer, CapacityCheck, ExecutionBudget, check_budget, reserve_budget,
+    BudgetDecision, BudgetLayer, CapacityCheck, ExecutionBudget, NecessaryStep,
+    check_budget, plan_budget, reserve_budget,
 )
 from .eligibility import Eligibility, check_eligibility
 from .calls import CallDecision, CallLedger, CallRecord, CallRef, record_call
