@@ -263,6 +263,27 @@ def forecast_source(task):
         raise HTTPException(400, str(exc)) from exc
 
 
+def _classify_numbers(inputs):
+    """只有明确场镜编号和人工决定时直接交付。已有自动判断仍允许创作者主动重做。"""
+    if inputs.suggestion or any(automatic_classification(row) or row.get('question')
+                                for row in inputs.classifications):
+        return None
+    text = inputs.raw_text
+    units = source_units(text)
+    rows = []
+    for heading in source_structure(text, excluded=[(r['start'], r['end']) for r in inputs.classifications]):
+        if marker := heading.marker:
+            start = units[marker.unit][0] + marker.offset
+            end = start + len(marker.quote)
+            rows.append(SourceClassification(id=f'auto-{start}-{end}', start=start, end=end,
+                                              excerpt=marker.quote, category='剧本结构',
+                                              marker='镜号' if '镜' in marker.quote else '场号'))
+    covered_rows = inputs.classifications + [row.model_dump() for row in rows]
+    if any(gaps(text, covered_rows, [[0, len(text)]])):
+        return None
+    return AnalysisResult(classifications=rows)
+
+
 def _analyze_story(llm, inputs, *, forecast=False):
     if inputs.outline_only or inputs.facts_only:
         from app.services.chapters.outline import read_outline
@@ -295,7 +316,8 @@ def _analyze_story(llm, inputs, *, forecast=False):
     if inputs.classification_only:
         prompt += '也可只补缺口，此时每项 start 必填全章从零起的字符位置，按序且不重叠。仅返回内容分类 JSON，units 是原文单元范围，structure 是已识别的标题字段。'
         prompt += json.dumps(ClassificationReading.model_json_schema(), ensure_ascii=False)
-        return read_source(llm, inputs, prompt, validate_reading, forecast=forecast)
+        local = None if forecast else _classify_numbers(inputs)
+        return local or read_source(llm, inputs, prompt, validate_reading, forecast=forecast)
     prompt += ('mentions 按出现顺序逐处摘录姓名、稳定称谓和临时描述，略过孤立代词。name 写全章核对后的姓名或可辨认的匿名代称。'
               'conditions 记录称谓的说话人、关系、时间、地点及剧情阶段。即使同名或只有一位候选，也允许新身份。'
               '候选 target 写既有身份 id，也可填全章唯一的另一提及原词，每段关联须分别取证。在 clues 中逐条写唯一原句 quote 和比较实际候选后的适用条件 condition，留空 evidence。'
@@ -502,13 +524,14 @@ async def verify_analysis_basis(db, task):
             raise AnalysisBasisChanged('原文分析依据已变化，请核对后重新提交')
 
 
-def _record_goal(inputs, result):
+def _record_goal(inputs, result, *, merged=None):
     """阶段按窗口核验。整体覆盖按受理范围重算，采用只计终态实际写入的事件。"""
-    if not (stages := result.get('stages')):
+    stages = result.get('stages', [])
+    if not stages and merged is None:
         return
     text = inputs['raw_text']
     target = inputs.get('authorized') or [[0, len(text)]]
-    remaining = list(gaps(text, result['classifications'], target))
+    remaining = list(gaps(text, result['classifications'] if merged is None else merged, target))
     applied = result.get('applied')
     result['goal'] = dict(
         target=target, remaining=remaining,
@@ -633,6 +656,7 @@ async def _deliver_draft(db, task, result, scoped):
             existing = list(retain(existing, spans, inputs['raw_text']))
         rows = merge_classifications(inputs['raw_text'], existing, result)
         if inputs.get('classification_only'):
+            _record_goal(inputs, result, merged=rows)
             result['classification_progress'] = classification_progress(inputs, rows, result['classifications'])
         result['classifications'] = rows
     if result.get('outline'):
@@ -759,6 +783,7 @@ def _apply_analysis(chapter, task, result, spans, scoped):
         existing = list(retain(existing, spans, chapter.raw_text))
     rows = merge_classifications(chapter.raw_text, existing, result)
     if task.input_snapshot['agent_input'].get('classification_only'):
+        _record_goal(task.input_snapshot['agent_input'], result, merged=rows)
         result['classification_progress'] = classification_progress(
             task.input_snapshot['agent_input'], rows, result['classifications'])
     if any(gaps(chapter.raw_text, rows, [[0, len(chapter.raw_text)]])):
@@ -792,7 +817,14 @@ def merge_classifications(raw_text, existing, result):
 
 def supplement_division(llm, inputs):
     """只补方案缺失的原文范围。补查与划分使用同一模型、计量和恢复记录。"""
-    if completed := (llm.budget.analysis or {}).get('completed'):
+    budget = getattr(llm, "budget", None)
+    if not (budget and budget.task_id and budget.worker_id and budget.verify and budget.persist):
+        raise DirectingOutputError("补分析缺少原任务、执行资格或检查点")
+    if (not inputs.storyboard_division or inputs.understanding is None
+            or budget.division_input != inputs.model_dump(mode="json")):
+        raise DirectingOutputError("补分析未取得原划分任务的冻结输入授权")
+    llm.verify_execution()
+    if completed := (budget.analysis or {}).get('completed'):
         return completed
     reading = inputs.understanding
     text = inputs.script_text
