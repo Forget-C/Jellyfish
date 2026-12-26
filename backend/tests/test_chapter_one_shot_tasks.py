@@ -225,7 +225,7 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
     })
     assert [item["task_id"] for item in active.json()["data"]["items"]] == ([check_id] if chapter_id else [])
     await execute_chapter_tasks(sessions, monkeypatch, {
-        "has_issues": True, "summary": "需要补充姓名和核对灯的状态。", "issues": [{
+        "checked_lines": [1], "has_issues": True, "summary": "需要补充姓名和核对灯的状态。", "issues": [{
             "issue_type": "fact", "classification": "contradiction", "excerpt": "灯已坏却发着光。",
             "description": "灯的状态矛盾", "suggestion": "改为灯已熄灭",
         }, {

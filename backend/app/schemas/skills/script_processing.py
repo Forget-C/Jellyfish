@@ -29,6 +29,7 @@ class ScriptConsistencyCheckResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     issues: List[ScriptConsistencyIssue] = Field(default_factory=list, description="问题列表")
+    checked_lines: list[int] | None = Field(None, description="已核对的非空原文行号，从 1 开始。旧报告无此依据")
     has_issues: bool = Field(..., description="是否发现问题")
     policy_version: int | None = None
     check_scope: Literal['character_confusion', 'source_consistency'] = 'character_confusion'

@@ -20,7 +20,7 @@ from app.task_worker import TaskWorker
 @pytest.mark.parametrize("missing", [False, True])
 @pytest.mark.parametrize("kind,args,agent_name,expected", [
     ("script_consistency", {"script_text": "第一幕"}, "ConsistencyCheckerAgent",
-     {"issues": [], "has_issues": True, "summary": "发现一处问题"}),
+     {"issues": [], "checked_lines": [1], "has_issues": False, "summary": "已核对"}),
 ])
 async def test_script_worker_preserves_inputs_and_result_or_fails_missing_data(monkeypatch, kind, args, agent_name, expected, missing):
     """实际 Worker 调用纯生成器：保留冻结输入和结果形状，缺失输入不调用 Agent。"""

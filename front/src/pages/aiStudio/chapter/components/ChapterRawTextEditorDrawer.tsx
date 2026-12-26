@@ -57,7 +57,7 @@ import { ApiError, FilmService, StudioChaptersService, StudioProjectsService, Te
 import { ClassificationMarks, SourceClassifications } from './SourceClassifications'
 import type { ChapterSave, DeletionPreview, SourceAnalysisRequest, ChapterRecord, SourceIdentity, SourceClassification, ChapterRead, ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
 import { SourceExplanationsEditor, sourceVersion, SOURCE_POLICY_VERSION } from './SourceExplanationsEditor'
-import type { ScriptConsistencyCheckResult } from './scriptConsistencyResult'
+import { clearedSource, type ScriptConsistencyCheckResult } from './scriptConsistencyResult'
 import {
   CONSISTENCY_CHECK_RELATION_TYPE,
   SCRIPT_OPTIMIZATION_RELATION_TYPE,
@@ -948,7 +948,7 @@ function ChapterEditor({
       failedFallbackMessage: uiText("一致性检查失败"),
       onSucceeded: (resultValue) => {
         const result = resultValue as ScriptConsistencyCheckResult | null
-        if (!result || typeof result.has_issues !== 'boolean') {
+        if (!result || !Array.isArray(result.issues) || result.has_issues !== !!result.issues.length) {
           setSourceTaskError(uiText("读取一致性检查结果失败"))
           message.error(uiText("读取一致性检查结果失败"))
           return
@@ -964,7 +964,7 @@ function ChapterEditor({
         if (result.has_issues) {
           message.warning(uiText("发现 {{value1}} 个原文一致性问题", { value1: Array.isArray(result.issues) ? result.issues.length : 0 }))
         } else {
-          message.success(uiText("未发现原文一致性问题"))
+          message.info(uiText("检查报告已返回，请查看检查结果"))
         }
       },
       onFailed: (errorMessage) => {
@@ -1470,6 +1470,8 @@ function ChapterEditor({
   const reportOutdated = !!consistencyResult && (!reportId || consistencyResult.check_scope !== 'source_consistency'
     || consistencyResult.review_version !== reviewVersion || consistencyResult.policy_version !== SOURCE_POLICY_VERSION
     || consistencyResult.source_version !== rawVersion || consistencyResult.explanation_version !== explanationVersion)
+  const cleared = !!consistencyResult && !reportOutdated && !sourceTaskError && !consistencyBusy
+    && clearedSource(consistencyResult, rawText)
   const reviewOnly = reportOutdated ? [] : explanations.filter(item =>
     item.source_version !== rawVersion || item.policy_version !== SOURCE_POLICY_VERSION)
   const repairOutdated = !!repairPreview && (!consistencyResult || receipts.repair?.id !== repairPreview.taskId
@@ -3587,8 +3589,8 @@ function ChapterEditor({
         </div>}
         {!showingRepair && consistencyResult && <div ref={checkContent} tabIndex={-1} className="space-y-3">
           <Space wrap>
-            <Tag color={consistencyIssues.length ? 'red' : 'green'}>
-              {consistencyIssues.length ? uiText("发现问题") : uiText("无问题")}
+            <Tag color={consistencyIssues.length ? 'red' : cleared ? 'green' : 'default'}>
+              {consistencyIssues.length ? uiText("发现问题") : cleared ? uiText("已核清") : uiText("未核清")}
             </Tag>
             <span>{uiText("问题：")}{consistencyIssues.length}</span>
           </Space>
@@ -3609,7 +3611,7 @@ function ChapterEditor({
           </details>}
           {consistencyResult.summary && <p>{consistencyResult.summary}</p>}
           {consistencyIssues.length === 0 ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("未发现原文一致性问题")} />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={cleared ? uiText("未发现原文一致性问题") : uiText("无法确认当前稿已完整检查，请重新检查")} />
           ) : (
             <List
               size="small"
@@ -3639,13 +3641,17 @@ function ChapterEditor({
                       <Button disabled={actionsLoading || consistencyResult.source_version !== rawVersion}
                         onClick={() => {
                           const excerpt = it.excerpt ?? ''
+                          const anchor = it.evidence?.[0]
                           const start = rawText.indexOf(excerpt)
-                          if (start < 0 || start !== rawText.lastIndexOf(excerpt)) {
+                          const span = anchor?.chunk_id === 'source' && anchor.start_char != null && anchor.end_char != null
+                            ? { start: anchor.start_char, end: anchor.end_char }
+                            : start >= 0 && start === rawText.lastIndexOf(excerpt)
+                              ? selectionSpan(rawText, start, start + excerpt.length) : undefined
+                          if (!span || span.start < 0 || span.end !== span.start + Array.from(excerpt).length
+                            || sourceSlice(rawText, span) !== excerpt) {
                             message.warning(uiText("无法定位原位置。问题所指的正文片段已不可用。"))
                             return
                           }
-                          const span = selectionSpan(rawText, start, start + excerpt.length)
-                          if (!span) return
                           issueLocation.current = span
                           setCheckOpen(false)
                         }}>{uiText("定位原文")}</Button>

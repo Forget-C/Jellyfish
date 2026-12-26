@@ -154,6 +154,9 @@ class ControlledModel:
                     assert [item['excerpt'] for item in selected] == [
                         item['excerpt'] for item in json.loads(fixture)['check']['issues']]
             response = json.loads(fixture)[key]
+            if key == 'check' and 'checked_lines' not in response:
+                source = prompt.split('## 原文剧本\n', 1)[1].rsplit('\n\n## 补充解释', 1)[0]
+                response['checked_lines'] = [i for i, line in enumerate(source.split('\n'), 1) if line.strip()]
             if key == 'idea' and 'variants' in response:
                 response = {'candidate': response['variants'][json.loads(prompt)['suggestion']]}
             return AIMessage(content=json.dumps(response, ensure_ascii=False))

@@ -8,10 +8,23 @@ from fastapi import HTTPException
 
 from app.chains.agents import ConsistencyCheckerAgent, ScriptOptimizerAgent
 from app.core.integrations.media_provider import ProviderDataError
-from app.schemas.skills.script_processing import CheckedRepair, ScriptConsistencyCheckResult
+from app.schemas.skills.common import EvidenceSpan
+from app.schemas.skills.script_processing import CheckedRepair, ScriptConsistencyCheckResult, ScriptConsistencyIssue
 from app.schemas.source_explanations import SOURCE_POLICY_VERSION
 from app.services.story_facts.coverage import Selection, Span, locate_selections
 from app.services.chapters.explanations import source_version, validate_explanations
+
+
+def _source_anchor(text: str, issue: ScriptConsistencyIssue) -> EvidenceSpan:
+    """以冻结稿核实摘录和全章码点位置。缺位置仅接受唯一命中。"""
+    anchor = issue.evidence[0] if issue.evidence else EvidenceSpan(chunk_id="source")
+    selection = Selection("source", issue.excerpt, offset=anchor.start_char)
+    location, = locate_selections(text, {"source": (0, len(text))}, [selection])
+    if (len(issue.evidence) > 1 or anchor.chunk_id != "source" or not issue.excerpt.strip()
+            or isinstance(location, str) or anchor.end_char not in (None, location[1])
+            or anchor.quote not in (None, issue.excerpt)):
+        raise ProviderDataError("一致性检查结果无效，无法核实问题的原文位置")
+    return EvidenceSpan(chunk_id="source", start_char=location[0], end_char=location[1], quote=issue.excerpt)
 
 
 def check_consistency(llm, run_args: dict[str, Any]) -> ScriptConsistencyCheckResult:
@@ -27,11 +40,23 @@ def check_consistency(llm, run_args: dict[str, Any]) -> ScriptConsistencyCheckRe
         (valid if adopted else pending).append(item)
     scope = {'adopted': valid, 'review_only': pending}
     result = agent.extract(script_text=text, explanations=json.dumps(scope, ensure_ascii=False))
+    required = {index for index, line in enumerate(text.split("\n"), 1) if line.strip()}
+    checked = result.checked_lines
+    if (checked is None or len(set(checked)) != len(checked) or not set(checked) <= required
+            or result.has_issues != bool(result.issues)):
+        raise ProviderDataError("一致性检查结果无效，请重新检查")
+    if missing := required.difference(checked):
+        raise ProviderDataError(f"一致性检查部分未查，第 {min(missing)} 行起仍有 {len(missing)} 行未核对")
     for issue in result.issues:
         if issue.issue_type == 'explanation_scope' and issue.target != 'explanation':
-            raise ValueError('解释问题须定位到具体解释，不能作为正文问题')
+            raise ProviderDataError('一致性检查结果无效，解释问题须定位到具体解释，不能作为正文问题')
         if issue.target == 'explanation' and issue.explanation_id not in {item['id'] for item in explanations}:
-            raise ValueError('检查引用了不存在的补充解释')
+            raise ProviderDataError('一致性检查结果无效，检查引用了不存在的补充解释')
+        if not issue.description.strip() or not issue.suggestion.strip():
+            raise ProviderDataError('一致性检查结果无效，缺少问题说明或建议')
+        if issue.target == 'source':
+            issue.evidence = [_source_anchor(text, issue)]
+            issue.affected_lines = None
     # 仅建议把正常指代写得更明确，不属于文字异常。保留真实歧义、冲突及解释问题。
     issues = [issue for issue in result.issues if not (
         issue.target == 'source' and issue.issue_type == 'character_confusion' and issue.classification == 'optional'
