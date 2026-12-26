@@ -46,6 +46,23 @@ try {
   const chapter = await send(studio + '/chapters', {
     id: crypto.randomUUID(), project_id: id, index: 0, title: '归航', raw_text: '林渡回来了。',
   })
+  const identities = studio + '/projects/' + id + '/story-identities'
+  await send(identities, {
+    request_id: crypto.randomUUID(), expected_revision: 0,
+    attributes: { display_name: '林渡', kind: 'person' },
+    role: { name: first.name, stage: '青年', evidence: '归航', confirmation: 'confirmed' },
+  })
+  const script = await send(studio + '/chapters/' + chapter.id, {
+    expected_basis_version: chapter.basis_version,
+    structured_script: {
+      objects: [{ id: 'lin', name: '林渡', origin: 'manual' }],
+      scenes: [{
+        id: 'home', participants: [{ id: 'young', object_id: 'lin', name: first.name }],
+        items: [{ id: 'return', kind: 'action', text: '林渡回来了。', participant_ids: ['young'] }],
+      }],
+    },
+  }, 'PATCH')
+  assert.equal(script.structured_script.scenes[0].participants[0].name, first.name)
   const endpoint = role(first) + '/default-actor'
   const reject = async (data, statuses) => {
     const response = await page.request.put(endpoint, { data })
@@ -78,7 +95,7 @@ try {
   const usages = (await send(file)).usages
   assert.ok(usages.length)
   const unaffected = () => Promise.all([actor(a), actor(b), role(second), actor(a) + '/images',
-    studio + '/chapters/' + chapter.id, studio + '/projects/' + id + '/story-identities',
+    studio + '/chapters/' + chapter.id, identities,
     api + '/api/v1/film/tasks', role(first) + '/looks'].map(url => send(url)))
   const before = await unaffected()
   const button = name => page.getByRole('button', { name, exact: true })
@@ -113,6 +130,7 @@ try {
   })
   await open(a.name)
   await choose(a.name, b.name)
+  await page.getByText('从「江涛」换为「张晨」。保留演员档案、角色设定、长期参考和已有定妆照。', { exact: true }).waitFor({ timeout: 3000 })
   await page.getByRole('button', { name: /^取\s*消$/ }).click()
   assert.equal((await send(role(first))).default_actor_id, a.id)
   const unavailable = await create('actor', '临时演员')
@@ -127,6 +145,7 @@ try {
   await page.getByText('默认演员 · ' + b.name, { exact: true }).waitFor()
   await save(b.id)
   await open(b.name)
+  assert.deepEqual(await unaffected(), before)
   await choose(b.name, '解除选角')
   await page.getByText('保存后将解除选角，演员和照片仍会保留。', { exact: true }).waitFor({ timeout: 3000 })
   await save(null)
