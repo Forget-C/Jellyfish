@@ -376,7 +376,7 @@ async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, mo
                 assert accepted.status_code == 202, accepted.text
                 event = await wait_for_chat_event(canvas_client, url, request_id, 'turn.completed', 'turn.failed')
                 assert event['type'] == 'turn.completed', event
-                assert json.loads(result_messages[-1]['content']) == {'results': results}
+                assert json.loads(result_messages[-1]['content']) == {'results': results, 'next_offset': None}
 
         other = (await canvas_client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'chat'})).json()['data']['id']
         other_url = f'/api/v1/studio/chat/sessions/chat/{other}'

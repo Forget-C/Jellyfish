@@ -63,3 +63,28 @@ def test_large_draft(window, size, mode):
         assert '灯灭。' not in str([history, events])
         assert client.post(url + '/turns', json=body).status_code == 202
         assert _finished(client, url) == events and len(receipts) == 4
+
+
+def test_read_fallback_reference_in_another_turn():
+    source = '雨停了，路灯亮起。'
+    call = [{'id': 'short', 'type': 'function', 'function': {
+        'name': 'simplify_script', 'arguments': json.dumps({'script_text': source}),
+    }}]
+    draft = {'simplified_script_text': '雨' * 5000, 'simplification_summary': '保留转折。' * 1000 + '灯亮。'}
+    cases = [(call, 'tool_calls'), (json.dumps(draft, ensure_ascii=False), 'stop'), ('已取得引用', 'stop')]
+    with workload(iter(cases), provider_handler=provider) as (client, database, receipts, _):
+        profile(database, max_input_tokens=8192)
+        _, url = _chat(client)
+        assert client.post(url + '/turns', json={'request_id': 'a', 'text': '请精简：' + source}).status_code == 202
+        assert _finished(client, url)[-1]['type'] == 'turn.completed'
+        fallback = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+        assert fallback['summary_unavailable'] and fallback['status'] == 'succeeded'
+        cases.extend([(read('tail', **fallback['result_reference'], offset=fallback['characters'] - 10), 'tool_calls'),
+                      ('已核实结尾', 'stop')])
+        body = {'request_id': 'b', 'text': '回读刚才精简说明的结尾'}
+        assert client.post(url + '/turns', json=body).status_code == 202
+        events = _finished(client, url)
+        assert events[-1]['type'] == 'turn.completed' and events[-1]['turn_id'] == 'b'
+        tail = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+        assert '灯亮。' in tail['content'] and tail['next_offset'] is None
+        assert len(receipts) == 5
