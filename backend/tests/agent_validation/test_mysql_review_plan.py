@@ -166,6 +166,10 @@ async def competition(url, sample, diagnosis):
         await check(1, "A", 0)
         await send("A", True)
         await check(2, "", 0)
+        budgets["B"].tool_value = "inference"
+        with pytest.raises(BudgetExceeded, match="操作请求占用待核实1"):
+            await persist("B", None)
+        await check(2, "", 0)
         print("winner", success)
     finally:
         await engine.dispose()

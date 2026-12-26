@@ -149,15 +149,20 @@ def source_tool_decision(root, row, principal, budget):
                         current_claim=row.worker_instance_id)
     ref = CallRef(uuid4().hex, budget.worker_id, "tool", scope)
 
-    def layer(limits, usage):
+    def layer(limits, usage, *, task=False):
         caps = {key: limits[key] for key in ("requests", "input", "output", "tools")}
-        return BudgetLayer(caps, {key: usage.get(key, 0) for key in caps})
+        reserved = {key: usage.get("pending_" + key, 0) for key in caps}
+        settled = {key: usage.get(key, 0) - reserved[key] for key in caps}
+        # 任务的输出累计只含已结算量，操作的输出累计还包括在途预占。
+        if task:
+            settled["output"] = usage.get("output", 0)
+        return BudgetLayer(caps, settled, reserved)
 
     # 仅供探索的工具不能借用必要复核的读取机会，已有候选仍可独立交付。
     planned = len((root.execution_progress or {}).get("reviews", {})) if budget.tool_value == "inference" else 0
     ledger = CallLedger(ExecutionBudget({
         "operation": layer(budget.operation_limits, root.storyboard_interaction["operation_usage"]),
-        "task": layer(budget.task_limits, row.storyboard_interaction["budget_usage"]),
+        "task": layer(budget.task_limits, row.storyboard_interaction["budget_usage"], task=True),
     }, other_planned={"requests": planned}))
     return reserve_work(admission, ledger, facts, WorkRequest(ref, tool_value=budget.tool_value)).decision
 

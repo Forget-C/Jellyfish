@@ -378,7 +378,6 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             raise BudgetExceeded(f"原文查证回执待核实，范围 {evidence.spans}")
         # 不将 Deep Agents 默认文件、委派等能力或其系统说明交给原文任务。
         llm.budget.review_plan = {}
-        messages = _fit(llm.budget, system, request.messages, schemas)
         # 以写入回执开启修正轮次，轮内查证和进度读取不重复计次。
         semantic = False
         last = request.messages[-1]
@@ -391,6 +390,13 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                 if (llm.budget.source_basis and last.name == 'edit_event' and intent is True
                         and receipt.can_finish(None)):
                     raise GoalReached
+                # 先核验末次交付，避免为宣布完成组装已无额度的下一轮。
+                if llm.budget.source_basis and receipt.can_finish(intent):
+                    view = llm.budget.report()
+                    if any(not view[layer]['remaining'][key] for layer in ('task', 'operation')
+                           for key in ('requests', 'input', 'output')):
+                        raise GoalReached
+        messages = _fit(llm.budget, system, request.messages, schemas)
         if track_progress and isinstance(last, ToolMessage):
             reason = _exploration_stop(llm.budget, request.messages, events)
             if reason:
@@ -405,6 +411,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                 semantic = diagnosis != receipt.report.issues
                 diagnosis = receipt.report.issues
                 needed = ('requests', 'tools', 'corrections') if semantic else ('requests', 'tools')
+                if llm.budget.source_basis:
+                    needed += ('input', 'output')
                 view = llm.budget.report()
                 if not llm.budget.recovering and any(not view[scope]['remaining'][key] for scope in ('task', 'operation')
                        for key in needed):

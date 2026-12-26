@@ -1,6 +1,7 @@
 """每个合成章节使用独立的临时数据库、API、Worker 和回环提供方。"""
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 import json
@@ -97,7 +98,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, paused=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False, extra_tools=(), mysql=False, takeover=None, raw_response=None):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, paused=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False, extra_tools=(), mysql=False, takeover=None, raw_response=None, usage=None):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -133,7 +134,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
     options = {"JELLYFISH_SOURCE_AGENT": "1"} if shared else {}
     if limits:
         options['JELLYFISH_SOURCE_LIMITS'] = json.dumps(limits)
-    provider_handler = provider
+    provider_handler = partial(provider, usage=usage)
     if mysql:
         from .test_mysql_budget import measured
         provider_handler = measured
@@ -275,7 +276,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             assert get(task + '/result') == result and get(CHAPTER) == after
             check_resources()
             assert len(receipts) == count
-        print('请求数', len(receipts), '合成用量' if mysql else '提供方用量未知')
+        print('请求数', len(receipts), '合成用量' if mysql or usage else '提供方用量未知')
         if paused:
             assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
             assert after == protected and get(CHAPTER + '/history') == protected_history
