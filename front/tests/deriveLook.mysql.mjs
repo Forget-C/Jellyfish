@@ -1,13 +1,15 @@
-import { editLook } from './lookConfirmations.mjs'
+import { assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
+process.env.S05A_NO_GENERATION = "1"
 const { studio, origin, api, device, cleanup } = await storyRuntime({
-  env: { PORTRAIT_BROWSER_FIXTURE: "1" }, prefix: 'jellyfish-s05a18-', port: 15118, apiPort: 18118,
+  env: { PORTRAIT_BROWSER_FIXTURE: "1" }, prefix: 'jellyfish-s05a4-t24-', port: 25242, apiPort: 25243,
 })
 try {
   const page = await device({ hasTouch: true, viewport: { width: 1440, height: 900 } })
+  page.setDefaultTimeout(10000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', {
@@ -86,7 +88,7 @@ try {
   assert.equal(copy.hair_makeup, null)
   assert.equal(copy.images.find(i => i.is_primary).actual_actor.id, actor.id)
   assert.ok(copy.images.every(i => i.is_view_default))
-  for (const [change, status] of [[{ description: '其他' }, 409], [{ references: [{ ...coat, file_id: glasses.file_id }] }, 409],
+  for (const [change, status] of [[{ images: [choice(first), choice(second)] }, 409], [{ description: '其他' }, 409], [{ references: [{ ...coat, file_id: glasses.file_id }] }, 409],
     [{ images: [] }, 422], [{ images: [choice(first), choice(first)] }, 409],
     [{ images: [choice(first), { ...choice(second), file_id: member(first).file_id }] }, 409],
     [{ images: [{ ...choice(first), actor_id: actor.id }] }, 409]]) {
@@ -102,8 +104,10 @@ try {
     await page.goto(origin + '/projects/' + project.id + '?tab=roles')
     await button('林渡').click()
     await button('定妆照').click()
-    await button(name).and(page.locator('button[aria-pressed]')).click()
+    await page.locator('button[aria-pressed]').getByText(name, { exact: true }).click()
   }
+  const currentActor = await create('actor', '张晨')
+  await assignActor(send, entity, currentActor.id)
   await open('工装')
   await button('衍生新套').click({ timeout: 5000 })
   const name = page.getByRole('textbox', { name: '新套名称' })
@@ -117,15 +121,37 @@ try {
   const checkbox = name => page.getByRole('checkbox', { name })
   await checkbox(/正面图片/).first().check()
   await checkbox(/正面图片/).last().check()
-  await checkbox(/实际演员.*江涛/).check()
+  await page.getByText('实际演员 · 江涛', { exact: true }).first().waitFor()
+  await page.getByText('实际演员未记录', { exact: true }).first().waitFor()
   await checkbox(/造型说明/).check()
+  await page.getByRole('textbox', { name: '造型说明', exact: true }).fill('冬夜领口')
   await checkbox('保留参考图 1').check()
   await checkbox('保留参考图 2').check()
+  const usage = async id => (await send(studio + '/files/' + member(id).file_id)).usage_count
+  const counts = () => Promise.all([first, second, third].map(usage))
+  const before = await counts()
+  const renamed = await editLook(send, base, { name: '工装二版' })
+  const conflict = page.waitForResponse(res => res.url().endsWith('/derive') && res.status() === 409)
   await button('保存新套').click()
-  await button('冬装').and(page.locator('button[aria-pressed=true]')).waitFor()
+  await conflict
+  assert.equal((await send(url)).length, 3)
+  assert.deepEqual(await counts(), before)
+  await page.getByText(/衍生自.*工装二版/).waitFor()
+  assert.equal(await name.inputValue(), '冬装')
+  assert.equal(await checkbox(/正面图片/).and(page.locator(':checked')).count(), 2)
+  await button('核对后保存').click()
+  await page.locator('button[aria-pressed=true]').getByText('冬装', { exact: true }).waitFor()
   const winter = (await send(url)).find(i => i.name === '冬装')
+  assert.deepEqual(await counts(), [before[0] + 1, before[1] + 1, before[2]])
+  assert.equal(winter.derived_from.look_name, '工装二版')
+  for (const item of winter.images) {
+    const original = winter.derived_from.source_images[item.id]
+    assert.notEqual(item.id, original)
+    assert.equal(item.file_id, member(original).file_id)
+    assert.deepEqual(item.actual_actor, renamed.images.find(image => image.id === original).actual_actor)
+  }
   assert.deepEqual(winter.references, [coat, glasses])
-  assert.equal(winter.description, description)
+  assert.equal(winter.description, '冬夜领口')
   assert.equal(winter.hair_makeup, null)
   assert.equal(winter.images.length, 2)
   const inherited = winter.images.find(i => i.actual_actor)
@@ -136,6 +162,8 @@ try {
   await set(target, inherited.id, 'primary')
   await set(target, inherited.id, 'view-default')
   await editLook(send, target, { name: '冬季', description: '加厚' })
+  assert.deepEqual((await send(url)).find(i => i.id === source.id), renamed)
+  const expectedWinter = (await send(url)).find(i => i.id === winter.id)
   await set(base, third, 'primary')
   await editLook(send, base, { name: '工装改', description: '夏季' })
   const extra = await upload(files[4])
@@ -145,6 +173,8 @@ try {
   await page.getByText(/衍生自.*工装/).waitFor()
   const list = await send(url)
   const current = list.find(i => i.id === winter.id)
+  assert.deepEqual(current, expectedWinter)
+  assert.equal((await send(entity)).default_actor_id, currentActor.id)
   assert.equal(current.description, '加厚')
   assert.equal(current.images.length, 2)
   assert.equal(current.images.find(i => i.is_primary && i.is_view_default).id, inherited.id)
@@ -163,7 +193,7 @@ try {
   assert.equal((await page.request.delete(download)).status(), 409)
   assert.deepEqual(await (await page.request.get(download + '/download')).body(), files[1].buffer)
   assert.deepEqual((await send(controls)).media_calls, [])
-  console.log({ source: source.id, winter: winter.id, inherited })
+  console.log({ source: source.id, winter: winter.id, inherited, before, origin: winter.derived_from, currentActor: currentActor.id })
 } finally {
   await cleanup()
 }

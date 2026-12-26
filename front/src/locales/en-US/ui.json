@@ -225,6 +225,7 @@
   "搜索目标角色": "Search destination characters",
   "新套已保存到目标角色": "Look saved to the destination character",
   "只能在同一项目内衍生定妆照": "Looks can only be derived within the same project",
+  "已取消失效的图片或参考，请核对剩余选择。": "Unavailable images or references were deselected. Review the remaining selection.",
   "衍生新套": "Derive a new look",
   "取消衍生": "Cancel derivation",
   "保存新套": "Save new look",

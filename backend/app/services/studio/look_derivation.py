@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import FileUsage
-from app.schemas.studio.character_looks import CharacterLookRead, DeriveLook, LookNotes, LookOrigin
+from app.schemas.studio.character_looks import CharacterLookRead, DeriveLook, LookNotes, LookOrigin, LookRemoval
 from app.services.studio.character_looks import list_looks, require_character, require_look_file, validate_look_references
 
 
@@ -26,20 +26,20 @@ async def _selected_images(db, role, source, choices):
             FileUsage.usage_kind == "character_look", FileUsage.source_ref == image.id,
         ).with_for_update()):
             raise HTTPException(409, "无法核实来源图片使用")
-        if choice.actor_id:
-            if not image.actual_actor or image.actual_actor.id != choice.actor_id:
-                raise HTTPException(409, "实际演员已变化，请重新选择")
-        else:
-            image.actual_actor = None
+        if choice.actor_id != (image.actual_actor.id if image.actual_actor else None):
+            raise HTTPException(409, "实际演员已变化，请重新选择")
         selected.append(image)
     return selected
 
 
 async def _selected_notes(db, role, source, body):
-    """仅接受源套中仍可核实的文字与具体参考，不按资源当前默认图替换。"""
+    """有快照时核实来源后允许改写新套文字。旧请求仍按所选原文核实。"""
     notes = body.model_dump(mode="json", include=set(LookNotes.model_fields), exclude_none=True)
     references = notes.pop("references")
-    if any(getattr(source, key) != value for key, value in notes.items()):
+    if body.expected_source:
+        if LookRemoval.model_validate(source.model_dump()) != body.expected_source:
+            raise HTTPException(409, "定妆照已变化，请核对后重试。")
+    elif any(getattr(source, key) != value for key, value in notes.items()):
         raise HTTPException(409, "造型说明已变化，请重新核对")
     available = list(source.references)
     for ref in body.references:
@@ -73,7 +73,10 @@ async def derive_look(db: TenantAsyncSession, character_id: str, look_id: str, b
     """与编辑、删除共用角色锁。重试只重读目标，不依赖来源仍可用。"""
     role, owner = await _roles(db, character_id, body.target_character_id or character_id)
     # 保持新增目标字段前的同角色请求可重放。
-    payload = body.model_dump_json(exclude={"target_character_id"} if owner == role else set())
+    exclude = {"target_character_id"} if owner == role else set()
+    if body.expected_source is None:
+        exclude.add("expected_source")
+    payload = body.model_dump_json(exclude=exclude)
     fingerprint = sha256(f"derive:{look_id}:{payload}".encode()).hexdigest()
     request_id = str(body.request_id)
     # 来源锁串行化同一请求改投不同目标。目标锁仍约束其他建套方式。
