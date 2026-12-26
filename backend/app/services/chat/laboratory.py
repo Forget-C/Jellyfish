@@ -530,14 +530,24 @@ def inspection_tool(media, artifacts):
     """Let the selected model read a historical file only through its effective media capabilities."""
     from langchain.tools import ToolRuntime, tool
 
+    async def require_archive(reader, file_id):
+        # 归档关系可能在主模型选择后或等待内层响应期间失效，文件仍可读也不能代替原归档。
+        current = await historical_artifacts(reader, media.session_id, media.turn_id, selected_file=file_id)
+        if not any(item in artifacts for item in current):
+            raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
+
+    def observation(saved):
+        if not saved or saved['calls'] or not saved['text'].strip():
+            raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
+        return saved['text']
+
     @tool
     async def inspect_artifact(runtime: ToolRuntime, file_id: str, question: str):
         """Inspect visible content of a named historical output using the current chat model."""
-        if file_id not in {artifact.file_id for artifact in artifacts}:
-            raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
         body = LabChatCommand(request_id=media.turn_id, text=question, file_ids=[file_id])
         async with media.sessions.begin() as reader:
             session = await media.require_active(reader)
+            await require_archive(reader, file_id)
             nested = ('inspect_artifact', runtime.tool_call_id)
             row = await user_turn(reader, media.session_id, media.turn_id)
             saved = nested_response(session, row.payload[LAB_PROGRESS_KEY], nested)
@@ -547,13 +557,21 @@ def inspection_tool(media, artifacts):
             if reply.reference_only:
                 raise HTTPException(422, 'ASSISTANT_MODEL_INPUT_UNSUPPORTED')
             if saved:
-                return saved['text']
+                return observation(saved)
             await admit_turn_tool(reader, session, media, value='inference', inference=runtime.tool_call_id)
         messages = [HumanMessage(content=reply.content)]
         model = reply.client
         if reply.capabilities.native_streaming:
-            return ''.join([chunk.text async for chunk in model.astream(messages)])
-        return (await model.ainvoke(messages)).text
+            # 消费完内部流，只采用已结算的完整回执，和接管后回读使用同一依据。
+            async for _ in model.astream(messages):
+                pass
+        else:
+            await model.ainvoke(messages)
+        async with media.sessions.begin() as reader:
+            session = await media.require_active(reader)
+            await require_archive(reader, file_id)
+            row = await user_turn(reader, media.session_id, media.turn_id)
+            return observation(nested_response(session, row.payload[LAB_PROGRESS_KEY], nested))
     return inspect_artifact
 
 

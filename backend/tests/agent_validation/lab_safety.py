@@ -73,19 +73,26 @@ async def test_image_prompt_exceeds_window(lab, local_agent, window, expected):
     assert code == 'ASSISTANT_CONTEXT_LIMIT_EXCEEDED'
 
 
-async def archived_image(client, url, monkeypatch):
+async def archived_media(client, url, modality):
     """只准备历史合成归档，实际观察仍由模型工具发起。"""
     sid = url.rsplit('/', 1)[1]
     file_id, task_id = uuid4().hex, uuid4().hex
     async with client.canvas_sessions.begin() as db:
-        db.add(FileItem(id=file_id, type='image', name='参考图', storage_key=f'files/{file_id}'))
-        db.add(Task(tenant_id="default", id=task_id, initiator_user_id='admin', operation_source='user', kind='image_generation', status='succeeded', target_type='experiment_session',
-                    target_id=sid, input_snapshot={'operation_input': {'kind': 'image_generation'}}))
+        db.add(FileItem(id=file_id, type=modality, name='参考图', storage_key=f'files/{file_id}'))
+        kind = f'{modality}_generation'
+        db.add(Task(tenant_id='default', id=task_id, initiator_user_id='admin', operation_source='user',
+                    kind=kind, status='succeeded', target_type='experiment_session',
+                    target_id=sid, input_snapshot={'operation_input': {'kind': kind}}))
         await db.flush()
         db.add(TaskOutput(task_id=task_id, ordinal=0, file_id=file_id))
         await append_experiment_messages(db, session_id=sid, drafts=[ExperimentMessageDraft(role='task',
-            task_id=task_id, content='generate_image', payload={'turn_id': 'prior', 'modality': 'image'})])
+            task_id=task_id, content=f'generate_{modality}', payload={'turn_id': 'prior', 'modality': modality})])
 
+    return file_id
+
+
+async def archived_image(client, url, monkeypatch):
+    file_id = await archived_media(client, url, 'image')
     with BytesIO() as buffer:
         Image.new('RGB', (2, 2), color='red').save(buffer, format='PNG')
         image_bytes = buffer.getvalue()
