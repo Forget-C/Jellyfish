@@ -1,5 +1,7 @@
 """实验室短事务在每次实际发送前按原受理身份重查模型、会话及文件。"""
 
+import asyncio
+
 from fastapi import HTTPException
 from langchain_core.messages import convert_to_messages
 
@@ -104,12 +106,19 @@ def reply_decision(principal, progress, owner, supports_tools):
 def reply_receipt(access, session_id, turn_id, ref, *, nested):
     """外部等待结束后才重取会话锁。迟到用量仅结算原调用。"""
     async def receive(response):
+        # 租约仍在时成员资格也可能已变。先核实，失权后仅记原调用消耗。
+        denial = None
+        try:
+            await verify_member(access)
+        except HTTPException as error:
+            denial = error
         async with access.session() as db, db.begin():
             session = await lock_experiment_session(db, session_id)
             row = await user_turn(db, session_id, turn_id)
             if not session or not row:
                 raise HTTPException(409, 'CHAT_TURN_CHANGED')
-            active = session.active_turn == turn_id and (session.chat_execution or {}).get('owner') == ref.owner
+            active = (denial is None and session.active_turn == turn_id
+                      and (session.chat_execution or {}).get('owner') == ref.owner)
             state, reason = settle_request(row.payload[LAB_PROGRESS_KEY], ref, response, active)
             row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
             if active and not nested and reason == 'stop':
@@ -117,12 +126,23 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested):
                 session.chat_execution = {**session.chat_execution, 'received': {
                     'call_id': ref.call_id, 'text': response.choices[0].text,
                 }}
+        if denial:
+            raise denial
         if active and reason == 'unknown':
             raise HTTPException(409, 'LAB_DISPATCH_UNKNOWN')
         if not active or reason not in ('stop', 'tool_calls'):
             raise HTTPException(409, 'CHAT_TURN_CHANGED' if not active else 'LAB_REPLY_INCOMPLETE')
 
-    return on_dispatch_loop(receive)
+    async def settle(response):
+        # 流消费者可能因停止或失权关闭。已经收到的回执仍需完成原调用结算。
+        pending = asyncio.create_task(receive(response))
+        try:
+            await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            await asyncio.gather(pending, return_exceptions=True)
+            raise
+
+    return on_dispatch_loop(settle)
 
 
 def chat_parameters(caps, profile, streaming):

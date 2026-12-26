@@ -24,7 +24,8 @@ def segments():
 
     class Stream(BaseHTTPRequestHandler):
         def do_POST(self):
-            requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            requests.append(body)
             if self.server.reason == 'unknown':
                 return
             self.send_response(200)
@@ -48,6 +49,10 @@ def segments():
                 chunks = chunks[:int(self.server.reason != 'empty')]
             if self.server.reason == 'dense':
                 chunks = [('阵', None), ('转', None)] + [('小雨', None)] * 512 + [('晴', 'stop')]
+            if self.server.reason == 'revoked':
+                chunks = [('阵', None), ('雨', 'stop')]
+            if body['model'] == 'other-text':
+                chunks = [('晴', None), ('天', 'stop')]
             for text, reason in chunks:
                 chunk = {'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': reason}]}
                 if reason == 'tool_calls':
@@ -61,7 +66,7 @@ def segments():
                     return
                 if text == '转' and not self.server.resume.wait(10):
                     return
-            if self.server.reason == 'eof':
+            if self.server.reason == 'eof' and body['model'] != 'other-text':
                 return
             self.wfile.write(b'data: [DONE]\n\n')
 
@@ -351,3 +356,94 @@ async def test_leaving_page_does_not_stop_reply(lab, segments, leave):
     history = (await client.get(url + '/snapshot')).json()['data']['history']
     assert history['messages'][-1]['content'] == end['payload']['text'] == '阵' + '雨' * 256
     assert len(requests) == 1
+
+
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('exit_kind', ['stop', 'revoke', 'revoke_long', 'eof'])
+async def test_interleaved_sessions_with_same_turn_id(lab, segments, exit_kind, tmp_path):
+    from app.api.identity import get_identity_provider
+    from tests.agent_validation.lab_compaction import payload
+    from tests.test_agent_tool_access import Membership
+
+    client, first = lab
+    server, requests, release = segments
+    server.reason = {'revoke': 'revoked', 'eof': 'eof'}.get(exit_kind, 'stop')
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).base_url = f'http://127.0.0.1:{server.server_port}/v1'
+        model = await db.get(Model, 'lab-text')
+        model.capability_profile = {}
+        model.params = {'max_tokens': 1024}
+        db.add(Model(id='second', name='other-text', provider_id='canvas-provider', category='text',
+                     params={'max_tokens': 512}, capability_profile={'tool_calling': {'declaration': 'unsupported'}}))
+    created = await client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'chat'})
+    second = first.rsplit('/', 1)[0] + '/' + created.json()['data']['id']
+    assert (await client.patch(second.replace('/sessions/chat/', '/sessions/lab/') + '/models',
+                               json={'text': 'second'})).is_success
+    original, other = Membership(), Membership()
+
+    def bind(member):
+        client._transport.app.dependency_overrides[get_identity_provider] = lambda: member
+
+    for url, question, identity, prefix in [(first, '甲的天气', original, '阵'), (second, '乙的天气', other, '晴')]:
+        bind(identity)
+        accepted = await client.post(url + '/turns', json={'request_id': 'shared', 'text': question})
+        assert accepted.status_code == 202
+        update = await wait_for_chat_event(client, url, 'shared', 'message.updated', 'turn.failed')
+        assert update['payload']['text'] == prefix
+    if exit_kind == 'stop':
+        stop = first.replace('/sessions/chat/', '/sessions/lab/') + '/turns/shared/stop'
+        assert (await client.post(stop)).is_success
+    elif exit_kind.startswith('revoke'):
+        original.valid = False
+    release.set()
+    if exit_kind.startswith('revoke'):
+        assert await asyncio.to_thread(original.denied.wait, 5)
+    for url, expected in [(first, 'turn.stopped' if exit_kind == 'stop' else 'turn.failed'), (second, 'turn.completed')]:
+        terminal = await wait_for_chat_event(client, url, 'shared', 'turn.completed', 'turn.failed', 'turn.stopped')
+        assert terminal['type'] == expected
+        history = (await client.get(url + '/snapshot')).json()['data']['history']
+        assert history['active_turn'] is None
+        assert history['messages'][-1]['content'] == terminal['payload']['text']
+        if url == second:
+            assert terminal['payload']['text'] == '晴天'
+        events = await read_chat_events(client, url)
+        assert ('甲的天气' if url == second else '乙的天气') not in str((events, history))
+        assert ('阵' if url == second else '晴') not in str((events, history))
+    a, b = requests
+    assert a['model'] == 'selected-lab-text' and a['max_tokens'] == 1024 and a['tools']
+    assert b['model'] == 'other-text' and b['max_tokens'] == 512 and not b.get('tools')
+    assert '甲的天气' in str(a) and '乙的天气' not in str(a)
+    assert '乙的天气' in str(b) and '甲的天气' not in str(b)
+
+    operations = set()
+    for url, limit in [(first, 1024), (second, 512)]:
+        session_id = url.rsplit('/', 1)[1]
+        state = payload(tmp_path / 'canvas.db', session_id, 'shared')['_execution_progress']
+        for _ in range(100):
+            if all(entry['status'] != 'reserved' for entry in state['calls'].values()):
+                break
+            await asyncio.sleep(.02)
+            state = payload(tmp_path / 'canvas.db', session_id, 'shared')['_execution_progress']
+        operations.add(state['operation_id'])
+        request, = state['requests'].values()
+        assert request['operation'] == state['operation_id'] and request['output'] == limit
+        call, = state['calls'].values()
+        for layer in state['layers'].values():
+            assert layer['settled']['requests'] == 1
+        if url == second:
+            assert call['status'] == 'success'
+            assert state['layers']['operation']['settled']['output'] == 6
+        elif exit_kind == 'eof':
+            assert call['status'] == 'partial'
+        else:
+            assert call['status'] == 'late'
+    assert len(operations) == 2
+    server.reason = 'stop'
+    assert (await client.post(second + '/turns', json={'request_id': 'again', 'text': '再问乙'})).status_code == 202
+    await wait_for_chat_event(client, second, 'again', 'turn.completed')
+    assert len(requests) == 3
+    followup = requests[-1]
+    assert '晴天' in str(followup) and '甲的天气' not in str(followup)
+    assert followup['model'] == 'other-text' and followup['max_tokens'] == 512 and not followup.get('tools')
+    fresh = payload(tmp_path / 'canvas.db', second.rsplit('/', 1)[1], 'again')['_execution_progress']
+    assert fresh['operation_id'] not in operations and fresh['layers']['operation']['settled']['requests'] == 1
