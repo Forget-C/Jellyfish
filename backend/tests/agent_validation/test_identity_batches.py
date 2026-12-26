@@ -215,3 +215,54 @@ def test_cross_segment_review(mode):
         assert saved['identities'][0]['aliases'][0]['start'] == raw.index('林工')
         link, = saved['comparisons']
         assert link['status'] == '反证' and raw[link['start']:link['end']] == '另一名林渡不是林工'
+
+
+def test_review_lookup_uses_authorized_units_and_original_allowance():
+    from .test_batches import call, feedback
+
+    first = '林渡，又称林工。' + '雨落。' * 230
+    last = '风停。' * 230 + '另一个林渡不是林工。'
+    raw = first + '\n禁读林工\n' + last
+    other = raw.rindex('林工')
+    candidates = [dict(name='林渡', unit=i, excerpt='林渡', reason=reason, attributes=dict(kind='person'))
+                  for i, reason in enumerate(('工程师', '另一人'), 1)]
+
+    def collect(request):
+        data = json.loads(request['messages'][-1]['content'])
+        assert data['units'] == [dict(unit=1, text=first), dict(unit=2, text=last)]
+        return json.dumps(dict(identities=candidates))
+
+    def lookup(request):
+        data = json.loads(request['messages'][-1]['content'])
+        assert data['candidates'] == candidates
+        return call('search_source', 'verify', query='林工')
+
+    def decide(request):
+        matches = feedback(request, 'verify')['matches']
+        assert [m['start'] for m in matches] == [raw.index('林工'), other]
+        assert '另一个林渡不是林工' in matches[-1]['context']
+        return json.dumps(dict(groups=[dict(members=[i], primary=i, reason='不同') for i in (1, 2)],
+                               comparisons=[dict(left=1, right=2, unit=2, excerpt='另一个林渡不是林工',
+                                                 reason='另有其人', basis='明确不同')]))
+
+    with workload(iter([(collect, 'stop'), (lookup, 'tool_calls'), (decide, 'stop')]),
+                  provider_handler=provider) as (client, _, calls, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(MODEL, json=dict(capability_profile=dict(max_input_tokens=13000))).raise_for_status()
+        rows = [dict(id='hide', category='剧情正文', start=len(first)+1, end=len(first)+5,
+                     excerpt='禁读林工', exclude=['故事身份'])]
+        client.patch(CHAPTER, json=dict(raw_text=raw, source_classifications=rows,
+                     expected_basis_version=read()['basis_version'])).raise_for_status()
+        task = execute(client, launch(), client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id='lookup', scope='identity_reading', basis_version=read()['basis_version'])))
+        print(task['task_id'], len(calls), task['status'], task.get('error'))
+        assert task['status'] == 'succeeded' and len(calls) == 3 and '禁读' not in str(calls)
+        budget = task['result']['budget']
+        for layer in ('task', 'operation'):
+            used = budget[layer]['used']
+            assert (used['requests'], used['tools']) == (3, 1)
+        assert budget['delivery'][0]['received'] == 3
+        saved = read()['understanding']['identity_reading']
+        assert saved['complete'] and saved['comparisons'][0]['start'] == raw.index('另一个')
