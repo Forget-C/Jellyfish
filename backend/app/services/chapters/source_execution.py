@@ -194,6 +194,9 @@ def reserve_source(root, row, principal, budget, body, output):
     if (row.execution_state.get("request_state") != "pending" or budget.source_call
             or output != budget.options[budget.output_key] or body.get("functions")):
         raise ProviderDataError("章节查证请求不符合预占")
+    # 查证轮必须允许使用已绑定的工具。无工具的独立确认轮不受此约束。
+    if body.get("tools") and body.get("tool_choice") == "none":
+        raise ProviderDataError("章节查证需要允许自主调用工具，请检查模型工具选择参数")
     layers = {
         "operation": _layer(budget.operation_limits, operation, budget.estimate, output),
         "task": _layer(budget.task_limits, previous, budget.estimate, 0),

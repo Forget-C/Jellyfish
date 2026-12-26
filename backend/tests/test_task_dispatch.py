@@ -18,6 +18,10 @@ from tests.test_task_worker_access import drain
 
 @pytest.mark.parametrize("change, code", [
     ("unchanged", None),
+    ("queued_revoke", "task_access_denied"),
+    ("queued_cancel", None),
+    ("queued_delete", None),
+    ("cancel", None),
     ("revoke", "task_access_denied"),
     ("disabled", "chapter_model_changed"),
     ("limit", "chapter_budget_exhausted"),
@@ -27,7 +31,7 @@ from tests.test_task_worker_access import drain
     ("correction", "task_access_denied"),
 ])
 async def test_tool_feedback_requires_another_grant(chapter_task_client, change, code, monkeypatch):
-    monkeypatch.setenv("JELLYFISH_SOURCE_AGENT", "1")
+    monkeypatch.delenv("JELLYFISH_SOURCE_AGENT", raising=False)
     client, sessions = chapter_task_client
     receipts = []
     policy = Policy()
@@ -38,6 +42,9 @@ async def test_tool_feedback_requires_another_grant(chapter_task_client, change,
     def first(_):
         if change in {"revoke", "correction"}:
             policy.level = ProjectAccess.READ
+        if change == "cancel":
+            cancel = client.post(path + "/cancel", json={})
+            asyncio.run_coroutine_threadsafe(cancel, loop).result(timeout=5).raise_for_status()
         if change == "disabled":
             disable = client.patch('/api/v1/llm/providers/' + client.provider_id, json={"status": "disabled"})
             asyncio.run_coroutine_threadsafe(disable, loop).result(timeout=5).raise_for_status()
@@ -67,8 +74,26 @@ async def test_tool_feedback_requires_another_grant(chapter_task_client, change,
             accepted = await client.post(client.chapter_path + '/analysis/tasks', json={'request_id': 'analysis', 'interactive': change == 'waiting'})
             assert accepted.status_code == 201, accepted.text
             path = '/api/v1/film/tasks/' + accepted.json()['data']['task_id']
+            if change == "queued_delete":
+                (await client.delete(client.chapter_path)).raise_for_status()
+                await drain(worker)
+                assert not receipts and (await client.get(path + "/result")).status_code == 404
+                return
+            if change == "queued_revoke":
+                policy.level = ProjectAccess.READ
+            if change == "queued_cancel":
+                (await client.post(path + "/cancel", json={})).raise_for_status()
             await drain(worker)
             result = (await client.get(path + '/result')).json()['data']
+            if change == "cancel":
+                assert len(receipts) == 1 and result["status"] == "cancelled"
+                return
+            if change in ("queued_revoke", "queued_cancel"):
+                assert not receipts
+                assert result["status"] == ("failed" if code else "cancelled")
+                if code:
+                    assert result["error_code"] == code
+                return
             if change == "waiting":
                 assert result["stage"] == "awaiting_source_answer", result
                 assert result["result"]["pending"]["id"]
