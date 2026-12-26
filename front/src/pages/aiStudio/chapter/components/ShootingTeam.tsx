@@ -7,7 +7,7 @@ import { useUiText } from '../../../../uiText'
 import type { usePlanName } from './ShootingPlanName'
 
 type Part = { status: string; target: string; text: string; excerpt?: string; sound?: SoundDecision }
-type Result = { requests?: number; taskId: string; revision: number; parts: Record<string, Part> }
+type Result = { basis?: string; applicable: string[]; requests?: number; taskId: string; revision: number; parts: Record<string, Part> }
 
 /** 组合授权仍按场次和条目分别归属，复用项不进入请求。 */
 export function ShootingTeam({ draftKey, plan, scenes, work, waits, order, busy, start, adopt }: {
@@ -89,8 +89,10 @@ export function ShootingTeam({ draftKey, plan, scenes, work, waits, order, busy,
         const request = crypto.randomUUID()
         remember(request)
         const job = await start(target, request, false, { collaboration })
-        if (!job) remember()
-        if (!job) throw new Error(t('读取任务失败'))
+        if (!job) {
+          remember()
+          throw new Error(t('读取任务失败'))
+        }
         taskId = job.taskId
       } else {
         setDirect(false)
@@ -113,7 +115,9 @@ export function ShootingTeam({ draftKey, plan, scenes, work, waits, order, busy,
         }
         remember()
         if (data.status === 'succeeded' && data.result?.parts) {
-          setResult({ taskId, revision: data.metadata.revision, parts: data.result.parts, requests: data.usage?.plan?.requests })
+          setResult({ taskId, basis: data.metadata.basis_version,
+            revision: data.metadata.review_revision, applicable: data.metadata.applicable_parts ?? [],
+            parts: data.result.parts, requests: data.usage?.plan?.requests })
         } else setNotice(data.status === 'cancelled' ? t('协作已取消') : data.error || t('读取任务失败'))
         break
       }
@@ -122,16 +126,18 @@ export function ShootingTeam({ draftKey, plan, scenes, work, waits, order, busy,
       setNotice(apiErrorMessage(error))
     } finally { setRunning(false) }
   }
-  const apply = async ({ parts, taskId }: Result) => {
+  const apply = async ({ parts, taskId, applicable }: Result) => {
     const next = { ...current }
     for (const [key, part] of Object.entries(parts)) {
-      if (part.status !== 'candidate') continue
+      if (part.status !== 'candidate' || !applicable.includes(key)) continue
       if (key === 'art') next.art = { ...next.art, [part.target]: { text: part.text, place_id: '' } }
       if (key === 'camera') next.camera = { ...next.camera, [part.target]: { text: part.text, video_ratio: plan?.requirements?.video_ratio?.trim() ?? '' } }
       if (key === 'sound' && part.sound) next.sound = { ...next.sound, [part.target]: part.sound }
     }
     if (await adopt(next, taskId)) choose(direct ? target : '')
   }
+  const usable = (key: string) => !!result && result.revision === plan?.revision && result.applicable.includes(key)
+  const canAdopt = result && Object.keys(result.parts).some(key => usable(key) && result.parts[key].status === 'candidate')
   const disabled = busy || running
   return <section aria-label={t('专业协作')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap>
@@ -175,16 +181,17 @@ export function ShootingTeam({ draftKey, plan, scenes, work, waits, order, busy,
           onClick={() => void generate('split')}>{t('授权分开设计')}</Button>
       </Space> : !reviews.length && t('全部复用')}
       {direct && selected && !review && !unresolved && !reviews.length && !missing.length && <p>{t('所选条目的视听设计可供分镜使用，无需新增请求。')}</p>}
-      {result?.requests != null && <p>{t('方案累计文本请求')} · {result.requests}</p>}
+      {result && <p>{t('原稿')} · {result.basis?.slice(0, 8) ?? t('未知')} → {t('方案依据')} · {plan?.basis_version.slice(0, 8)}</p>}
+      {typeof result?.requests === 'number' && <p>{t('方案累计文本请求')} · {result.requests}</p>}
       {result && Object.entries(result.parts).map(([key, part]) => <p key={key}>
-        <strong>{labels[key as keyof typeof labels]} · {part.status === 'candidate' ? t('待核对') : part.status === 'blocked'
+        <strong>{labels[key as keyof typeof labels]} · {part.status === 'candidate' ? usable(key) ? t('待核对') : t('仅可比较') : part.status === 'blocked'
           ? t('受阻') : part.status === 'unnecessary' ? t('无需设计') : t('失败')}</strong> {part.excerpt} · {part.text}
         {part.sound && Object.entries(part.sound).map(([field, value]) =>
           field !== 'layers' && value ? <span key={field}> · {value}</span> : null)}
       </p>)}
-      {result && result.revision !== plan?.revision && <span role="status">{t('依据已变化，仅可比较')}</span>}
+      {result && !canAdopt && Object.values(result.parts).some(row => row.status === 'candidate') && <span role="status">{t('依据已变化，仅可比较')}</span>}
       {result && Object.values(result.parts).some(row => row.status === 'candidate') &&
-        <Button disabled={disabled || plan?.revision !== result.revision} onClick={() => void apply(result)}>{t('采用独立结果')}</Button>}
+        <Button disabled={disabled || !canAdopt} onClick={() => void apply(result)}>{t('采用独立结果')}</Button>}
     </>}
   </section>
 }

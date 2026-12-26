@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const sync = process.argv.find(arg => arg.startsWith('--sync='))?.split('=')[1]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's08-team-', port: 16844, apiPort: 17844,
+  prefix: sync ? 's08-team-sync-' : 's08-team-', port: sync ? 17653 : 16844, apiPort: sync ? 18653 : 17844,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
-try {
+async function run() {
   const page = await device()
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
@@ -37,10 +38,95 @@ try {
   const panel = page.getByRole('region', { name: '专业协作' })
   await click('选择协作范围')
   const receipt = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
+  if (sync) await send(controls, { report_mode: 'hold-team' })
   await click('授权组合设计')
   const response = await receipt
   assert.ok(response.ok(), await response.text())
   const taskId = (await response.json()).data.task_id
+  if (sync) {
+    for (let i = 0; i < 100 && (await send(controls)).direction_calls?.length !== 2; i++) await page.waitForTimeout(100)
+    assert.equal((await send(controls)).direction_calls.length, 2)
+    let queued
+    if (sync === 'preview') {
+      await send(controls, { pause_worker: true })
+      queued = await send(detail + '/direction-tasks', {
+        ...response.request().postDataJSON(), request_id: crypto.randomUUID(), target: 'end',
+      })
+    }
+    const original = await send(detail)
+    scenes[0].items.push({ id: 'rain', kind: 'action', text: '雨落到院子里。' })
+    await send(path, { structured_script: { scenes } }, 'PATCH')
+    await page.reload()
+    await click(plan.name)
+    await page.getByText('核对剧本差异', { exact: true }).click()
+    await click('预览同步')
+    const dialog = page.getByRole('dialog', { name: '同步正式剧本' })
+    await dialog.waitFor()
+    const summary = await dialog.innerText()
+    assert.match(summary, /执行中.*已记文本请求 2 次，费用未知/)
+    assert.ok(summary.includes(original.basis_version.slice(0, 8)))
+    assert.match(summary, /美术.*输入变化/)
+    assert.match(summary, /声音.*仍可核对/)
+    const release = async () => {
+      await send(controls, { report_mode: 'done' })
+      const endpoint = api + '/api/v1/film/tasks/' + taskId + '/result'
+      for (let i = 0; i < 80; i++) {
+        const task = await send(endpoint)
+        if (task.status === 'succeeded') {
+          assert.equal(task.usage.plan.requests, 2)
+          return
+        }
+        await page.waitForTimeout(100)
+      }
+      assert.fail('协作未返回')
+    }
+    if (queued) {
+      assert.match(summary, /已受理待执行.*换稿后须重新授权/)
+      await release()
+    }
+    if (sync === 'commit') await page.route('**/sync', async route => {
+      await release()
+      await route.continue()
+    }, { times: 1 })
+    const switched = page.waitForResponse(r => r.url().endsWith('/sync'))
+    await click('确认整套同步')
+    assert.ok((await switched).ok())
+    if (queued) {
+      const endpoint = api + '/api/v1/film/tasks/' + queued.task_id + '/result'
+      assert.equal((await send(endpoint)).status, 'queued')
+      await send(controls, { pause_worker: false })
+      for (let i = 0; i < 80 && (await send(endpoint)).status === 'queued'; i++) await page.waitForTimeout(100)
+      assert.equal((await send(endpoint)).status, 'failed')
+    }
+    if (sync === 'after') {
+      await page.reload()
+      await click(plan.name)
+      await click('编辑美术与环境')
+      await page.getByLabel('本场美术决定').fill('留白，只见雨线')
+      const manual = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('采用美术决定')
+      assert.ok((await manual).ok())
+      await release()
+    }
+    await page.reload()
+    await click(plan.name)
+    if (queued && await panel.getByRole('button', { name: '选择协作范围' }).isEnabled()) await click('选择协作范围')
+    await click('核对原协作')
+    await panel.getByText('采用独立结果').waitFor()
+    assert.match(await panel.innerText(), /原稿/)
+    const put = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('采用独立结果')
+    assert.ok((await put).ok())
+    const final = await send(detail)
+    assert.notEqual(final.basis_version, original.basis_version)
+    assert.equal(final.direction.sound.mist.layers, '远处鸟鸣')
+    assert.equal(final.direction.art?.yard.text, sync === 'after' ? '留白，只见雨线' : undefined)
+    assert.equal(final.direction.camera, undefined)
+    assert.equal((await send(controls)).direction_calls.length, 2)
+    assert.deepEqual((await send(controls)).media_calls, [])
+    console.log(sync, id, plan.id, taskId, summary)
+    return
+  }
   await panel.getByText('采用独立结果').waitFor({ timeout: 12000 })
   const readTask = taskId => send(api + '/api/v1/film/tasks/' + taskId + '/result')
   const result = await readTask(taskId)
@@ -203,6 +289,16 @@ try {
   assert.equal((await send(controls)).direction_calls.length, beforeReview)
   assert.deepEqual(await send(detail), final)
   console.log('takeover', beforeReview)
+  await send(path, { structured_script: { scenes, notes: '下场另拍' } }, 'PATCH')
+  await other.reload()
+  await other.getByRole('button', { name: plan.name, exact: true }).click()
+  await other.getByText('核对剧本差异', { exact: true }).click()
+  await other.getByRole('button', { name: '预览同步' }).click()
+  const summary = await other.getByRole('dialog', { name: '同步正式剧本' }).innerText()
+  assert.match(summary, /部分完成，缺项续办待授权.*已记文本请求 6 次/)
+  assert.equal((await send(controls)).direction_calls.length, beforeReview)
   assert.deepEqual((await send(controls)).media_calls, [])
   console.log(id, plan.id, taskId, result.usage.plan, after.revision)
-} finally { await cleanup() }
+}
+
+try { await run() } finally { await cleanup() }

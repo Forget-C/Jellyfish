@@ -252,6 +252,7 @@ class PlanSyncResult(BaseModel):
     review: list[str] = Field(default_factory=list)
     unavailable: list[str] = Field(default_factory=list)
     active_tasks: int = 0
+    task_impacts: list[str] = Field(default_factory=list, description="本人专业任务的原依据、用量和换稿影响")
 
 
 class PlanCopy(BaseModel, extra="forbid", str_strip_whitespace=True):

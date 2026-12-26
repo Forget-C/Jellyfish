@@ -337,7 +337,7 @@ async def submit_direction(db, chapter, plan_id, body):
     if body.coordinate_from:
         await _coordinate(db, chapter, plan, scope, body.coordinate_from)
     await _require_independent(db, plan.id, scope)
-    metadata = dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision)
+    metadata = dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision, basis_version=plan.basis_version)
     if scope.parts:
         # 发起人可经只读任务回执核对丢失的受理响应，不必再次提交。
         metadata['collaboration_request'] = str(body.request_id)
@@ -369,6 +369,49 @@ async def verify_direction(db, project_id, plan_id, metadata, *, recording_resul
             raise HTTPException(409, '场所资料已变化，请重新核对')
 
 
+async def _current_scope(db, project_id, plan, scope):
+    target = scope.target
+    art_place = (scope.art['place'] or {}).get('id', '') if scope.art else None
+    actual = await requested_scope(db, project_id, plan, target, scope.redo, art_place, scope.suggestion,
+                                   reveal_check='reveal' in (scope.camera or {}),
+                                   camera=bool(scope.camera), sound=scope.sound, performance=bool(scope.performance), blocking=bool(scope.blocking), editing=scope.editing)
+    # 协调问题来自服务器核实的受阻任务，重新投影时只复用该问题。
+    actual.problem = scope.problem
+    actual.problem_excerpt = scope.problem_excerpt
+    actual.excluded = scope.excluded
+    return actual
+
+
+async def matching_inputs(db, project_id, plan, scope, result):
+    """逐项重算原授权用过的输入，不因别的专业已补齐就撤掉整批候选。"""
+    matched = []
+    for key, part in (scope.parts or {'single': scope}).items():
+        try:
+            if await _current_scope(db, project_id, plan, part) == part:
+                matched.append(key)
+        except HTTPException as exc:
+            if exc.status_code not in (403, 404, 409, 422):
+                raise
+    # 拆分协作时摄影还参考同次通过校验的美术候选。
+    if (scope.split and 'camera' in matched and 'art' not in matched
+            and result.get('parts', {}).get('art', {}).get('status') == 'candidate'):
+        matched.remove('camera')
+    return matched
+
+
+async def review_collaboration(db, task_id, metadata):
+    """仅在本人可读的协作回执上标明可采用部分。写入时再次重算。"""
+    from app.services.studio.project_access import require_chapter
+    chapter = await require_chapter(db, metadata['chapter_id'], 'read')
+    plan = await read(db, chapter.id, metadata['plan_id'])
+    task = await db.get(Task, task_id)
+    if task.project_id != chapter.project_id or task.target_id != plan.id:
+        raise HTTPException(404, '找不到协作任务')
+    scope = DirectionScope.model_validate(task.input_snapshot['agent_input'])
+    matched = await matching_inputs(db, chapter.project_id, plan, scope, task.result)
+    metadata.update(review_revision=plan.revision, applicable_parts=matched)
+
+
 async def check_choice(db, chapter, plan, task_id, direction, exclude_story_change=False):
     """重投已由方案修订去重。新采用须来自本人的有效任务，只允许修改所选位置。"""
     task = await _owned_task(db, chapter, plan, task_id)
@@ -378,13 +421,13 @@ async def check_choice(db, chapter, plan, task_id, direction, exclude_story_chan
     result = task.result or {}
     target = scope.target
     if scope.parts:
-        actual = await collaboration_scope(db, chapter.project_id, plan, target, scope.split)
-        if meta['chapter_id'] != chapter.id or scope != actual or result.get('status') != 'candidate':
+        matched = await matching_inputs(db, chapter.project_id, plan, scope, result)
+        if meta['chapter_id'] != chapter.id or not matched or result.get('status') != 'candidate':
             raise HTTPException(409, '协作依据已变化，请重新核对')
         expected = dict(statement='', decisions={}) | (plan.direction or {})
         for key, part in scope.parts.items():
             row = result['parts'][key]
-            if row['status'] != 'candidate':
+            if key not in matched or row['status'] != 'candidate':
                 continue
             if key == 'sound':
                 value = row['sound']
@@ -397,13 +440,7 @@ async def check_choice(db, chapter, plan, task_id, direction, exclude_story_chan
             raise HTTPException(409, '仅可采用获准的独立结果')
         return
     art_place = (scope.art['place'] or {}).get('id', '') if scope.art else None
-    actual = await requested_scope(db, chapter.project_id, plan, target, scope.redo, art_place, scope.suggestion,
-                                   reveal_check='reveal' in (scope.camera or {}),
-                                   camera=bool(scope.camera), sound=scope.sound, performance=bool(scope.performance), blocking=bool(scope.blocking), editing=scope.editing)
-    # 协调问题来自服务器核实的受阻任务，重新投影时只复用该问题。
-    actual.problem = scope.problem
-    actual.problem_excerpt = scope.problem_excerpt
-    actual.excluded = scope.excluded
+    actual = await _current_scope(db, chapter.project_id, plan, scope)
     if (meta['chapter_id'] != chapter.id or result.get('status') != 'candidate'
             or result.get('target') != target or scope != actual):
         raise HTTPException(409, '决定依据已变化，仅可比较')
