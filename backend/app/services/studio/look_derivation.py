@@ -84,12 +84,15 @@ async def derive_look(db: TenantAsyncSession, character_id: str, look_id: str, b
     payload = body.model_dump_json(exclude=exclude)
     fingerprint = sha256(f"derive:{look_id}:{payload}".encode()).hexdigest()
     request_id = str(body.request_id)
-    # 来源锁串行化同一请求改投不同目标。目标锁仍约束其他建套方式。
+    _, replay = await claim_person_request(db, request_id, "derive_look", character_id, owner.id, fingerprint)
+    # 兼容仅在套上保存指纹的历史请求。
     existing = await db.scalar(select(CharacterLook).where(
         CharacterLook.request_id == request_id,
         (CharacterLook.character_id == owner.id) |
         (CharacterLook.derived_from["character_id"].as_string() == character_id),
     ))
+    if replay and not existing:
+        raise HTTPException(409, "原套已不可用，请重新核对")
     if existing:
         looks = {item.id: item for item in await list_looks(db, owner.id)}
         if existing.awaiting_first_image and existing.character_id == owner.id:

@@ -61,7 +61,15 @@ try {
   const both = page.getByRole('checkbox', { name: '同时选用为「林渡」的默认演员' })
   await both.check()
   const source = actors + '/image-source'
+  const artifacts = async () => ({
+    tasks: (await send(api + '/api/v1/film/tasks?project_id=' + project.id)).items.map(row => row.task_id).sort(),
+    files: (await send(studio + '/files?project_id=' + project.id)).items.map(row => row.id).sort(),
+    received: (await send(controls)).media_calls.length,
+  })
   const created = await drop(source, '创建并选用', 201)
+  const beforeReplay = await artifacts()
+  assert.deepEqual(beforeReplay.tasks, [front.task, spare.task].sort())
+  assert.equal(beforeReplay.received, 2)
   assert.deepEqual(await list(), [original.id, created.id].sort())
   assert.deepEqual((await photos(created.id)).map(row => row.file_id), [front.file])
   assert.equal((await send(entity)).default_actor_id, original.id)
@@ -75,6 +83,8 @@ try {
   assert.equal(assigned.actor_id, created.id)
   assert.equal((await send(entity)).default_actor_id, created.id)
   assert.deepEqual(await list(), [original.id, created.id].sort())
+  assert.deepEqual(await artifacts(), beforeReplay)
+  recordEvidence({ beforeReplay })
   const changed = (url, data) => client.request.put(url, { data }).then(r => r.status())
   const post = (url, data) => client.request.post(url, { data }).then(r => r.status())
   assert.equal(await changed(cast, { ...assigned, actor_id: original.id }), 409)
