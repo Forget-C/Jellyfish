@@ -47,6 +47,8 @@ export function ShootingTeam({ draftKey, plan, scenes, work, waits, order, busy,
   const current = plan?.direction
   const labels = { art: t('美术'), camera: t('摄影'), sound: t('声音') }
   const sceneId = selected?.scene.id ?? ''
+  const decision = (id: string) => current?.decisions?.[id] || current?.shared?.find(row => row.targets.includes(id))?.text
+  const intent = [...new Set([current?.statement, decision(sceneId), decision(target)].filter(Boolean))]
   const roles = Object.entries(labels)
   const reviews = roles.filter(([key]) => plan?.design_reviews?.[key]?.[key === 'sound' ? target : sceneId]?.length)
     .map(([, label]) => label)
@@ -168,6 +170,7 @@ export function ShootingTeam({ draftKey, plan, scenes, work, waits, order, busy,
         {!selected && <option value="" disabled>{t('重新选择条目')}</option>}
         {choices.map(({ item, index }) => <option key={item.id} value={item.id}>{t('第 {{count}} 场', { count: index + 1 })} · {item.text}</option>)}
       </select>
+      {direct && selected && !!intent.length && <p>{t('导演决定')} · {intent.join(' · ')}</p>}
       {direct && !!reused.length && <p>{t('已采用')} · {reused.join('、')}</p>}
       {!!missing.length && <p>{t('仅补本场美术、摄影与所选条目声音。复用已有决定，查阅本场剧本、对象和相关要求。摄影还核对已采用的走位与共享空间。组合最多两次文本请求。分开时每个缺项最多两次，摄影可参考同次美术候选。费用未知，不生成媒体。')}</p>}
       {!!reviews.length && <p>{t('需复查')} · {reviews.join('、')} · {t('请在对应专业核对原决定。')}</p>}

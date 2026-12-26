@@ -1,4 +1,11 @@
 {
+  "暂不授权": "Skip authorization",
+  "本次只准备所选条目的分镜设计依据，不生成镜头或交付画布。": "Prepare design inputs for this item only. No shots will be generated or sent to the canvas.",
+  "重新选择条目": "Select another item",
+  "请在对应专业核对原决定。": "Review the original decision in its department.",
+  "范围已变化，请重新选择条目。": "The scope has changed. Select an item again.",
+  "请先回到剧本核对未决剧情，或改选其他范围。": "Resolve the pending story details in the script or choose another scope.",
+  "所选条目的视听设计可供分镜使用，无需新增请求。": "The audiovisual design for this item is ready for storyboarding. No further requests are needed.",
   "方案依据": "Plan basis",
   "仅可比较": "Compare only",
   "本人任务与耗费": "My tasks and usage",
