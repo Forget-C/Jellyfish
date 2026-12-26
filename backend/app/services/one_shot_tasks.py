@@ -138,6 +138,9 @@ async def create_one_shot_task(
                             and len(previous.input_snapshot['agent_input']['identities']) < 2)
                            or (target_type == 'chapter_draft_analysis'
                                and request_payload.get('previous_task_id') == previous.id)))
+        # 首次分析后切换专项、沿用草稿成果均只改变依据，未明确重做时继承原操作。
+        if other_scope and not followup and previous.input_snapshot.get('source_agent'):
+            followup = dict(task_id=previous.id, intent='revise')
         if followup or (previous and not other_scope and (previous.input_snapshot.get('source_agent')
                                      or os.getenv('JELLYFISH_SOURCE_AGENT') == '1')):
             if not previous or not followup or followup['task_id'] != previous.id:
@@ -148,7 +151,7 @@ async def create_one_shot_task(
                 task_service.require_task_initiator(db, previous)
             if accepted and not unresolved:
                 raise HTTPException(409, '原请求没有待确认的重复计费风险')
-            if target_type == 'chapter_analysis':
+            if target_type in ('chapter_analysis', 'chapter_draft_analysis'):
                 await _check_pending_source(db, previous, payload, accepted)
             prior_request = previous.input_snapshot.get('agent_request') or {}
             # 技术重试复用原建议。显式改写仍由下方的完整依据比较拒绝。
