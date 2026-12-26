@@ -4,14 +4,24 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.studio.production_objects import ManualObject, ObjectDesign, ParticipantArrangement, ProductionObject
+from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
+                                                  ParticipantArrangement, ProductionObject)
 from app.schemas.studio.projects import ProjectRequirements
 from app.schemas.structured_script import AdoptedScript
+
+
+class SharedDirection(BaseModel):
+    """多个正式剧本位置共用同一份文字。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    targets: list[str] = Field(min_length=2)
+    text: str = Field(min_length=1)
 
 
 class PlanDirection(BaseModel):
     """方案采用的整体阐述与按场次或剧情条目 ID 定位的局部决定。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    shared: list[SharedDirection] = Field(default_factory=list, exclude_if=lambda value: not value)
+    reasons: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     statement: str = ""
     decisions: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict)
 
@@ -55,6 +65,7 @@ class PlanSave(BaseModel):
     expected_project_requirements: PlanRequirements | None = Field(
         None, description="主动核对时提交所见项目要求，仅用于写入前检查，不存入方案")
     requirements: PlanRequirements | None = Field(None, description="整体替换本方案要求，省略或 null 保留原值")
+    object_decision: ObjectDecision | None = None
     object_design: ObjectDesign | None = None
     arrangement: ParticipantArrangement | None = None
     add_object: ManualObject | None = None
@@ -82,7 +93,7 @@ class PlanRead(PlanIdentity):
     chapter_id: str
     basis_version: str
     structured_script: AdoptedScript
-    object_designs: list[ObjectDesign] | None = None
+    object_designs: list[ObjectDesignRead] | None = None
     production_objects: list[ProductionObject] = Field(default_factory=list)
     shooting_order: list[str]
     direction: PlanDirection | None

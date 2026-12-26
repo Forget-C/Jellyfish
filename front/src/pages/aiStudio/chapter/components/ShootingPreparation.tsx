@@ -87,7 +87,7 @@ export function ShootingPreparation(props: PreparationProps) {
 function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
   const t = useUiText()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, adopt, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
+  const { ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, adopt, decide, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
   const [work, setWork] = useState<string[]>([])
@@ -99,6 +99,10 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
   }
   const validEntry = (input: DirectionEntry) =>
     typeof input?.target === 'string' && typeof input.text === 'string' &&
+    (input.sharing === undefined || (input.sharing &&
+      (input.sharing.common === undefined || typeof input.sharing.common === 'boolean') &&
+      (input.sharing.reason === undefined || typeof input.sharing.reason === 'string') &&
+      (input.sharing.extra === undefined || (Array.isArray(input.sharing.extra) && input.sharing.extra.every(id => typeof id === 'string'))))) &&
     (input.candidate === undefined || (Number.isInteger(input.candidate?.revision)
       && typeof input.candidate.taskId === 'string' && typeof input.candidate.basis === 'string'
       && Array.isArray(input.candidate.options) && input.candidate.options.every(option => typeof option === 'string')))
@@ -184,7 +188,7 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
     {ready && script && <ShootingObjects draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
       chapterId={chapter.id} basisVersion={chapter.basis_version}
-      script={script} plan={plan} busy={busy || reviewing} add={addObject} arrange={arrange} saveDesign={saveDesign} />}
+      script={script} plan={plan} writable={ownership.writable} busy={busy || reviewing || !ownership.writable} add={addObject} arrange={arrange} decide={decide} saveDesign={saveDesign} />}
     </fieldset>
     {script && <>
       {missing ? <p>{t('请在故事理解中补齐全文身份，再主动更新剧本。')}</p>

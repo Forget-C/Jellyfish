@@ -253,7 +253,6 @@ try {
   await choose()
   await page.context().route('**/*', route =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
-  await page.context().addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
   const popup = page.waitForEvent('popup')
   await page.getByRole('link', { name: '另建正式拍摄方案' }).click()
   const plan = await popup

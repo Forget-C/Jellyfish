@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AdoptedScript } from './AdoptedScript';
-import type { ObjectDesign } from './ObjectDesign';
+import type { ObjectDesignRead } from './ObjectDesignRead';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
 import type { ProductionObject } from './ProductionObject';
@@ -15,7 +15,7 @@ export type PlanRead = {
     chapter_id: string;
     basis_version: string;
     structured_script: AdoptedScript;
-    object_designs?: (Array<ObjectDesign> | null);
+    object_designs?: (Array<ObjectDesignRead> | null);
     production_objects?: Array<ProductionObject>;
     shooting_order: Array<string>;
     direction: (PlanDirection | null);

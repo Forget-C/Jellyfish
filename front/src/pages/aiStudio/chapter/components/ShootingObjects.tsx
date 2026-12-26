@@ -1,21 +1,23 @@
+import { LinkedComparison } from '../../../../components/LinkedComparison'
 import { usePlanDraft } from './planDraft'
-import { Alert, Button, Checkbox, Input, Space } from 'antd'
+import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { StudioChaptersService, type AdoptedScript, type ManualObject, type ObjectDesign, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
+import { StudioChaptersService, type AdoptedScript, type ManualObject, type ObjectDecision, type ObjectDesign, type ObjectDesignRead, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
-import { modes, roles } from './scriptItems'
+import { modes, roles, scriptKinds } from './scriptItems'
 
 const isProductionMode = (mode: keyof typeof modes): mode is ManualObject['mode'] => mode !== 'mentioned'
 const productionModes = (Object.keys(modes) as Array<keyof typeof modes>).filter(isProductionMode)
 const sources = { identity: '故事身份', script: '剧本新增', prop: '道具', location: '场所', manual: '手动添加' }
 
-export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion, script, plan, busy, add, saveDesign, arrange }: {
+export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion, script, plan, writable, busy, add, decide, saveDesign, arrange }: {
   draftKey: string | null; reportRisk: (risk: boolean) => void
   chapterId: string; basisVersion: string; script: AdoptedScript; plan?: PlanRead
+  decide: (value: ObjectDecision) => Promise<boolean>
   saveDesign: (value: ObjectDesign) => Promise<boolean>
   arrange: (value: ParticipantArrangement) => Promise<boolean>
-  busy: boolean; add: (value: ManualObject) => Promise<boolean>
+  writable: boolean; busy: boolean; add: (value: ManualObject) => Promise<boolean>
 }) {
   const t = useUiText()
   const { restored, persist, failed } = usePlanDraft<{ design?: ObjectDesign; addition?: ManualObject; edit?: ParticipantArrangement }>(
@@ -61,6 +63,8 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
       setId(crypto.randomUUID())
     }
   }
+  const [review, setReview] = useState<{ scene: string; id?: string }>()
+  useEffect(() => { if (!writable) setReview(undefined) }, [writable])
   const objects = plan?.production_objects ?? preview
   const sceneLabel = (index: number) => t('第 {{count}} 场', { count: index + 1 })
   return <section aria-label={t('制作对象')}>
@@ -69,6 +73,22 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
       : t('制作对象输入已暂存到本机，尚未保存')}</small>}
     {!plan && error && <Alert type="error" message={error} />}
     {!objects && !error && t('加载中…')}
+    {script.scenes.map((scene, index) => {
+      const pending = objects?.filter(obj => obj.uses.some(use => use.scene_id === scene.id && use.review_reason)
+        && !plan?.object_designs?.some(row => row.scene_id === scene.id && row.object_id === obj.id))
+      const selected = review?.scene === scene.id && review.id
+      const local = objects?.filter(obj => obj.uses.some(use => use.scene_id === scene.id)) ?? []
+      if (!pending?.length && !selected) return null
+      return <div key={scene.id}>
+        {!!pending?.length && <Button disabled={busy || !!review || dirty} onClick={() => setReview({ scene: scene.id })}>
+          {sceneLabel(index)} · {t('核对制作取舍')}</Button>}
+        {review?.scene === scene.id && <ObjectReview key={review.id ?? ''} single={!!review.id}
+          openOne={id => setReview({ scene: scene.id, id })} scene={scene} label={sceneLabel(index)} objects={local}
+          rows={selected ? local.filter(obj => obj.id === selected) : pending ?? []}
+          designs={plan?.object_designs?.filter(row => row.scene_id === scene.id) ?? []}
+          busy={busy} save={decide} close={() => setReview(undefined)} />}
+      </div>
+    })}
     {objects?.map(obj => <div key={obj.id}>
       <strong>{obj.name}</strong> · {obj.source !== 'manual' && t('系统列入') + ' · '}{t(sources[obj.source])}
       {obj.uses.map((use, index) => {
@@ -132,8 +152,14 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
         </div>
       })}
       {Array.from(new Set(obj.uses.map(u => u.scene_id))).map(scene =>
-        <ObjectPurpose design={design} setDraft={setDesign} key={scene} scene={scene} label={sceneLabel(script.scenes.findIndex(s => s.id === scene))}
-          items={script.scenes.find(s => s.id === scene)!.items} object={obj} objects={objects} designs={plan?.object_designs ?? []} busy={busy} save={saveDesign} />)}
+        <div key={scene}>
+          <Button size="small" type="link" disabled={busy || !!review || dirty} onClick={() => setReview({ scene, id: obj.id })}
+            aria-label={sceneLabel(script.scenes.findIndex(s => s.id === scene)) + ' · ' + obj.name + t('制作取舍')}>
+            {t('制作取舍')}</Button>
+          <ObjectPurpose design={design} setDraft={setDesign} scene={scene} label={sceneLabel(script.scenes.findIndex(s => s.id === scene))}
+            items={script.scenes.find(s => s.id === scene)!.items} object={obj} objects={objects}
+            designs={plan?.object_designs ?? []} busy={busy || !!review} save={saveDesign} />
+        </div>)}
     </div>)}
     <Space wrap style={{ marginBlockEnd: 12 }}>
       <Input aria-label={t('制作对象名称')} placeholder={t('制作对象名称')} value={name}
@@ -161,7 +187,7 @@ function ObjectPurpose({ design, setDraft, items, scene, label, object, objects,
   design?: ObjectDesign; setDraft: (value?: ObjectDesign) => void
   items: AdoptedScript['scenes'][number]['items']
   scene: string; label: string; object: ProductionObject; objects: ProductionObject[]
-  designs: ObjectDesign[]; busy: boolean; save: (design: ObjectDesign) => Promise<boolean>
+  designs: ObjectDesignRead[]; busy: boolean; save: (design: ObjectDesign) => Promise<boolean>
 }) {
   const t = useUiText()
   const draft = design?.object_id === object.id && design.scene_id === scene ? design : undefined
@@ -177,9 +203,14 @@ function ObjectPurpose({ design, setDraft, items, scene, label, object, objects,
   const title = label + ' · ' + object.name
   return <div style={{ overflowWrap: 'anywhere' }}>
     <Button type="link" size="small" disabled={busy || !!design} aria-label={title + t('用途')}
-      onClick={() => setDraft(current ?? {
+      onClick={() => setDraft(current ? {
+        scene_id: scene, object_id: object.id, purposes: current.purposes, total: current.total,
+        members: current.members, relations: current.relations,
+      } : {
         scene_id: scene, object_id: object.id, purposes: [], total: null, members: [], relations: [],
       })}>{label} · {t('用途')}</Button>
+    {current?.choice && <div><strong>{[t('人工选择'), t(methods[current.choice.method]),
+      current.choice.part_of && name(current.choice.part_of)].filter(Boolean).join(' · ')}</strong></div>}
     {current && [
       current.total && t('共 {{total}} 人，单列 {{count}} 人，其余 {{rest}} 人', {
         total: current.total, count: current.members.length, rest: current.total - current.members.length,
@@ -233,4 +264,80 @@ function ObjectPurpose({ design, setDraft, items, scene, label, object, objects,
       </Space>
     </Space>}
   </div>
+}
+
+const methods = {
+  independent: '独立制作', background: '作为背景', part: '其他对象的一部分', combined: '不独立制作',
+  exclude: '本方案不出镜', other: '其他方式', defer: '暂缓',
+}
+
+function ObjectReview({ single, openOne, scene, label, objects, rows, designs, busy, save, close }: {
+  single: boolean; openOne: (id: string) => void
+  scene: AdoptedScript['scenes'][number]; label: string; objects: ProductionObject[]; rows: ProductionObject[]
+  designs: ObjectDesignRead[]; busy: boolean; save: (decision: ObjectDecision) => Promise<boolean>; close: () => void
+}) {
+  const t = useUiText()
+  const [method, setMethod] = useState<keyof typeof methods>('independent')
+  const [parent, setParent] = useState('')
+  const [failed, setFailed] = useState(false)
+  const targets = objects.filter(obj => !rows.includes(obj) &&
+    !designs.some(row => row.object_id === obj.id && row.choice?.method === 'part'))
+  return <Modal open title={label + ' · ' + t('本场制作取舍')} footer={null} width={660}
+    onCancel={busy ? undefined : close} closable={!busy} maskClosable={false}>
+    <section aria-label={t('本场制作取舍')}>
+      <Space wrap>
+        <label>{t('本次取舍')}<select disabled={busy} value={method}
+          onChange={e => setMethod(e.target.value as keyof typeof methods)}>
+          {Object.entries(methods).map(([key, value]) => <option key={key} value={key}>{t(value)}</option>)}
+        </select></label>
+        {method === 'part' && <label>{t('所属对象')}<select value={parent} disabled={busy} onChange={e => setParent(e.target.value)}>
+          <option value="">{t('请选择')}</option>
+          {targets.map(obj => <option key={obj.id} value={obj.id}>{obj.name}</option>)}
+        </select></label>}
+        <Button disabled={busy} onClick={close}>{t('退出核对')}</Button>
+      </Space>
+      <LinkedComparison key={JSON.stringify([method, parent])} processing={busy || (method === 'part' && !parent)}
+        labels={{ before: t('当前安排'), after: t('本次取舍'), keep: t('保留'), accept: t('选用此方式'),
+          filter: t('筛选制作对象'), pending: t('待核对'), custom: t('自定义'), submit: t('保存制作取舍'), change: t('制作取舍') }}
+        batch={single ? undefined : {
+          scope: t('本场可批量处理'), excluded: t('筛选外或须单独核对'), preview: t('预览批量取舍'),
+          cancel: t('取消试选'), submit: t('确认批量取舍'),
+        }}
+        feedback={failed ? t('保存失败') : undefined}
+        deferLabel={t('取消选择')}
+        groups={rows.map(obj => {
+          const design = designs.find(row => row.object_id === obj.id)
+          const uses = obj.uses.filter(use => use.scene_id === scene.id)
+          const reason = uses.find(use => use.review_reason)?.review_reason
+          const subject = [obj.name, !design && reason && t(reason === 'appearance' ? '形象待定' : '独立制作待定')].filter(Boolean).join(' · ')
+          const note = scene.items.flatMap((item, index) => {
+            const affected = uses.filter(use => use.item_id === item.id)
+            return affected.length ? [[label, index + 1, t(scriptKinds[item.kind]), item.text,
+              ...affected.flatMap(use => [scene.participants?.find(p => p.id === use.participant_id)?.name,
+                use.position, use.state, ...use.modes?.map(mode => t(modes[mode])) ?? []]),
+            ].filter(Boolean).join(' · ')] : []
+          })
+          const group = designs.find(row => row.members.includes(obj.id))
+          if (group) note.push(t('所属群体') + ' · ' + objects.find(entry => entry.id === group.object_id)?.name)
+          if (design?.total) note.push(t('群体总人数') + ' · ' + design.total)
+          if (design?.relations.length) note.push(t('已有道具关系'))
+          if (design?.purposes.length) note.push([t('已有用途'), ...design.purposes.map(key => t(purposes[key]))].join(' · '))
+          if (method === 'exclude') note.push(t('本场不再安排此对象出镜，请另行处理相关动作和对白。原有用途保留备查。'))
+          const separate = !single && reason === 'appearance'
+          return { id: obj.id, batch: !single && !separate,
+            blocked: separate ? t('须单独核对') : undefined,
+            manual: separate ? { label: t('单独核对'), open: () => openOne(obj.id) } : undefined,
+            allowed: ['after'], note: note.join(' / '), items: [{
+            id: obj.id, subject, before: design?.choice ? t(methods[design.choice.method]) : t(sources[obj.source]),
+            after: [t(methods[method]), method === 'part' && targets.find(target => target.id === parent)?.name].filter(Boolean).join(' · '),
+          }] }
+        })}
+        onSubmit={async ({ targets: object_ids }) => {
+          setFailed(false)
+          const choice = { method, part_of: method === 'part' ? parent : null }
+          if (await save({ scene_id: scene.id, object_ids, choice })) close()
+          else setFailed(true)
+        }} />
+    </section>
+  </Modal>
 }

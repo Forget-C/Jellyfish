@@ -3,19 +3,20 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const shared = process.argv.includes('--shared')
 const takeover = process.argv.includes('--takeover')
 const recovery = process.argv.includes('--recovery')
 const directing = process.argv.includes('--direction')
 const multi = process.argv.includes('--multi')
 const timing = process.argv.includes('--timing')
-for (const failure of takeover || directing || recovery || timing ? [false] : [true, false]) {
+for (const failure of shared || takeover || directing || recovery || timing ? [false] : [true, false]) {
   const env = failure
     ? { CANVAS_BROWSER_ANALYSIS_TIMEOUT: '1', CANVAS_BROWSER_ANALYSIS: '{}' }
     : { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -514,6 +515,69 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     assert.equal((await page.request.put(active, { data })).status(), 422)
   }
   assert.deepEqual(await send(active), final)
+  if (shared) {
+    const settings = await send(project)
+    const editScene = async index => {
+      await button(page, '编辑导演决定').click()
+      await scope.selectOption(ids[index - 1])
+    }
+    const write = async value => {
+      await page.getByRole('textbox', { name: '决定内容' }).fill(value)
+      await button(page, '保存并采用').click()
+      await button(page, '编辑导演决定').waitFor()
+      return (await send(active)).direction
+    }
+    await editScene(1)
+    for (const n of [3, 5]) await page.getByRole('checkbox', { name: '共用至第 ' + n + ' 场', exact: true }).check({ timeout: 3000 })
+    const common = await write('只用窗外冷光')
+    assert.deepEqual(common.shared, [{ targets: [ids[0], ids[2], ids[4]], text: '只用窗外冷光' }])
+    assert.deepEqual(common.decisions, final.direction.decisions)
+    await editScene(3)
+    await page.getByRole('textbox', { name: '例外原因' }).fill('梦境')
+    const special = await write('改用暖光')
+    assert.equal(special.decisions[ids[2]], '改用暖光')
+    await editScene(1)
+    await button(page, '修改共同设计').click()
+    const revised = await write('只用月光')
+    assert.equal(revised.shared[0].text, '只用月光')
+    assert.equal(revised.decisions[ids[2]], '改用暖光')
+    await button(page, '返回画布列表').click()
+    await fresh.goto(listUrl)
+    await button(fresh, '保留原决定').click()
+    await fresh.getByText('改用暖光', { exact: true }).waitFor()
+    assert.equal(await fresh.getByText('只用月光', { exact: true }).count(), 2)
+    await fresh.getByText('例外原因 · 梦境', { exact: true }).waitFor()
+    await button(fresh, '编辑导演决定').click()
+    await fresh.getByRole('combobox', { name: '决定范围' }).selectOption(ids[2])
+    await fresh.getByText('本窗口正在编辑').waitFor()
+    const undo = fresh.waitForRequest(request => request.url().endsWith('/shooting-plans/' + final.id) && request.method() === 'PUT')
+    await button(fresh, '撤销例外').click()
+    const token = (await undo).postDataJSON().edit_token
+    await button(fresh, '编辑导演决定').waitFor()
+    assert.equal(await fresh.getByText('只用月光', { exact: true }).count(), 3)
+    const restored = await send(active)
+    for (const invalid of [
+      { shared: [{ targets: [ids[0], ids[0]], text: '重复' }] },
+      { shared: [{ targets: [ids[0], 'missing'], text: '越界' }] },
+      { shared: [{ targets: [ids[0], ids[2]], text: '  ' }] },
+      { reasons: { [ids[2]]: '已撤销' } },
+    ]) {
+      const data = { edit_token: token, name: restored.name, revision: restored.revision, basis_version: restored.basis_version,
+        direction: { ...restored.direction, ...invalid } }
+      assert.equal((await fresh.request.put(active, { data })).status(), 422)
+    }
+    assert.deepEqual(await send(active), restored)
+    assert.deepEqual(restored.direction.decisions, final.direction.decisions)
+    assert.equal(restored.direction.statement, statement)
+    assert.deepEqual(await send(project), settings)
+    assert.deepEqual(await send(otherUrl), otherPlan)
+    assert.deepEqual(await tasks(), originalTasks)
+    const controls = await send(api + '/test/runtime-controls')
+    assert.equal(controls.direction_calls?.length ?? 0, 0)
+    assert.equal(controls.media_calls?.length ?? 0, 0)
+    console.log('shared', final.id, restored.revision, revised, restored.direction)
+    return
+  }
   if (!directing) {
     await send(project, { art_requirements: '留白' }, 'PATCH')
     await send(project, { art_requirements: '', creative_direction: '慢速推进', editing_requirements: '长镜头' }, 'PATCH')

@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export type ProductionUse = {
+    review_reason?: ('appearance' | 'independent' | null);
     position?: string;
     state?: string;
     /**

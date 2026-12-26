@@ -1,5 +1,5 @@
-import type { DirectionEntry, DirectionInput } from './planDraft'
-import { Button, Input, Space } from 'antd'
+import type { DirectionEntry, DirectionInput, Sharing } from './planDraft'
+import { Button, Checkbox, Input, Space } from 'antd'
 import { useRef, useState } from 'react'
 import { GenerationComparison } from '../../../../components/GenerationComparison'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -39,12 +39,23 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
       ...scene.items.map((item, i) => ({ id: item.id, included,
         label: [name, i + 1, item.text.slice(0, 40)].join(' · ') }))]
   })
-  const original = (id: string) => !id ? statement : Object.prototype.hasOwnProperty.call(decisions, id) ? decisions[id] : ''
+  const shared = value?.shared ?? []
+  const groupFor = (id: string) => shared.find(row => row.targets.includes(id))
+  const group = groupFor(target)
+  const local = (id: string) => Object.prototype.hasOwnProperty.call(decisions, id) ? decisions[id] : ''
+  const original = (id: string) => !id ? statement : local(id) || groupFor(id)?.text || ''
+  const [sharing, setSharing] = useState<Sharing>(restored?.sharing ?? {})
+  const { common, extra = [], reason = value?.reasons?.[target] ?? '' } = sharing
+  const baseline = common ? group?.text : original(target)
+  const options = scenes.flatMap((scene, index) =>
+    scene.id !== target && order.includes(scene.id) && !original(scene.id) ? [{ id: scene.id, index }] : [])
+  const invalid = extra.some(id => !options.some(option => option.id === id)) || (common && !group)
+  const modified = draft.trim() !== baseline || extra.length > 0 || reason.trim() !== (value?.reasons?.[target] ?? '')
   const currentText = useRef(draft)
   const [others, setOthers] = useState(restored?.others ?? [])
   const [filter, setFilter] = useState('')
-  const dirty = draft !== original(target) || candidate !== undefined
-  const entries = dirty ? [...others, { target, text: draft, candidate }] : others
+  const dirty = draft !== original(target) || candidate !== undefined || modified || common
+  const entries = dirty ? [...others, { target, text: draft, candidate, sharing }] : others
   const matching = entries.filter(entry => (entry.target
     ? targets.find(row => row.id === entry.target)?.label ?? entry.target
     : t('整体导演阐述')).includes(filter.trim()))
@@ -59,6 +70,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
     setOthers(rest)
     persist(next, rest)
     currentText.current = next?.text ?? original(id)
+    setSharing(next?.sharing ?? {})
     setTarget(id)
     setDraft(currentText.current)
     setNotice('')
@@ -103,11 +115,32 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
     finally { setRunning(false) }
   }
   const edits = useRef(0)
-  const submit = async () => {
+  const changeSharing = (next: Sharing, text = draft) => {
+    edits.current++
+    setSharing(next)
+    currentText.current = text
+    setDraft(text)
+    persist({ target, text, sharing: next, candidate })
+  }
+  const submit = async (undo = false) => {
     const submitted = edits.current
     const text = draft.trim()
-    if (await adopt(target ? { statement, decisions: { ...decisions, [target]: text } } : { statement: text, decisions },
-      candidate?.options.includes(draft) ? candidate.taskId : undefined)) {
+    const next: PlanDirection = { ...value, statement, decisions: { ...decisions } }
+    if (!target) next.statement = text
+    else if (common) next.shared = shared.map(row => row === group ? { ...row, text } : row)
+    else if (extra.length) {
+      next.shared = [...shared, { targets: [target, ...extra], text }]
+      delete next.decisions![target]
+    } else {
+      if (undo) delete next.decisions![target]
+      else next.decisions![target] = text
+      if (group) {
+        next.reasons = { ...value?.reasons }
+        if (undo || !reason.trim()) delete next.reasons[target]
+        else next.reasons[target] = reason.trim()
+      }
+    }
+    if (await adopt(next, candidate?.options.includes(draft) ? candidate.taskId : undefined)) {
       if (edits.current !== submitted) return
       if (others.length && !running) {
         // 只有本次单独保存、且不在候选所用场次内的变化可延续核对。后端仍按原任务投影验证。
@@ -134,8 +167,12 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
     </Space>
     {statement && <div><strong>{t('已采用 · 导演阐述')}</strong><p>{statement}</p></div>}
     {targets.filter(({ id }) => original(id)).map(({ id, label, included }) =>
-      <div key={id}><strong>{included ? t('已采用 · 局部决定') : t('范围外 · 局部决定')}</strong> · {label}
-        <p>{original(id)}</p></div>)}
+      <div key={id} style={{ overflowWrap: 'anywhere' }}>
+        <strong>{included ? t('已采用 · 局部决定') : t('范围外 · 局部决定')}</strong> · {label}
+        {groupFor(id) && <> · {local(id) ? t('本场例外') : t('共同设计')}</>}
+        <p>{original(id)}</p>
+        {value?.reasons?.[id] && <p>{t('例外原因')} · {value.reasons[id]}</p>}
+      </div>)}
     {editing && <>
       {entries.length > 1 && <>
         <Space wrap>
@@ -158,20 +195,46 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
             <option value={id} key={id}>{label}</option>)}
         </select>
       </label>
+      {!group && !candidate && scenes.some(scene => scene.id === target) && options.length > 0 &&
+        <Space wrap style={{ marginBottom: 8 }}>
+          {options.map(({ id, index }) => <Checkbox key={id} checked={extra.includes(id)} disabled={busy || running}
+            onChange={event => changeSharing({ extra: event.target.checked ? [...extra, id] : extra.filter(key => key !== id) })}>
+            {t('共用至第 {{count}} 场', { count: index + 1 })}
+          </Checkbox>)}
+        </Space>}
+      {group && <>
+        <p>{t('共同设计')} · {group.text}</p>
+        {common ? <p>{t('修改共同设计')} · {targets.filter(row => group.targets.includes(row.id))
+          .map(row => local(row.id) ? row.label + ' · ' + t('保留例外') : row.label).join('、')}</p>
+          : <>
+            <Space wrap style={{ marginBottom: 8 }}>
+              <span>{t('默认只改此处')}</span>
+              <Button disabled={!!dirty || busy || running} onClick={() => changeSharing({ common: true }, group.text)}>
+                {t('修改共同设计')}
+              </Button>
+              {local(target) && <Button disabled={!!dirty || busy || running} onClick={() => void submit(true)}>
+                {t('撤销例外')}
+              </Button>}
+            </Space>
+            {!candidate && <Input aria-label={t('例外原因')} placeholder={t('例外原因')} value={reason}
+              disabled={busy || running} onChange={event => changeSharing({ reason: event.target.value })} />}
+          </>}
+      </>}
       <Input.TextArea aria-label={t('决定内容')} value={draft} autoSize={{ minRows: 3, maxRows: 10 }}
         placeholder={t('写下表达目标、必须遵守或避免的处理')} onChange={event => {
           const text = event.target.value
           currentText.current = text
           edits.current++
           setDraft(text)
-          persist(!candidate && !busy && text === original(target) ? undefined : { target, text, candidate })
+          persist(!candidate && !busy && !common && !extra.length && sharing.reason === undefined && text === original(target)
+            ? undefined : { target, text, candidate, sharing })
         }} />
       {dirty && <small role="status">{recoverable ? t('导演决定已暂存到本机，尚未采用')
         : t('导演决定无法恢复，请及时保存或复制')}</small>}
       {original(target) && <p>{t('复用已采用的决定，无需再次生成。')}</p>}
       {blocked
         ? <p>{t('本次范围有未决剧情，请先核对或缩小范围。')}</p>
-        : !candidate && draft === original(target) && <>
+        : !candidate && !common && !extra.length && sharing.reason === undefined && draft === original(target) && <>
           <p>{original(target) ? t('仅重做所选决定，选择并保存后替换。') : target ? t('只补所选位置的局部决定。') : t('为方案拍摄范围内的全部场次生成完整阐述。')}
             {t('沿用方案要求和相关决定，查阅所选正式剧本。最多两次文本模型请求，费用未知。首次授权会保存方案。')}</p>
           <Button disabled={busy || changed || !order.length} loading={running} onClick={() => void generate()}>
@@ -203,7 +266,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
           setFilter('')
           edit(false)
         }}>{t('取消编辑')}</Button>
-        <Button type="primary" disabled={busy || stale || !draft.trim() || draft.trim() === original(target) ||
+        <Button type="primary" disabled={busy || stale || !draft.trim() || !modified || !!invalid ||
           (!!target && !targets.some(row => row.id === target && row.included))}
           onClick={() => void submit()}>{t('保存并采用')}</Button>
       </Space>

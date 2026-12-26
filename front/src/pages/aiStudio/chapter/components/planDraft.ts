@@ -9,7 +9,8 @@ export function planDraftKey(chapter: ChapterRead, planId: string) {
     + 'plan:' + encodeURIComponent(chapter.id) + ':' + encodeURIComponent(planId) + ':'
 }
 
-export type DirectionEntry = { target: string; text: string; candidate?: { taskId: string; revision: number; basis: string; options: string[] } }
+export type Sharing = { common?: boolean; extra?: string[]; reason?: string }
+export type DirectionEntry = { sharing?: Sharing; target: string; text: string; candidate?: { taskId: string; revision: number; basis: string; options: string[] } }
 
 export type DirectionInput = DirectionEntry & { others?: DirectionEntry[] }
 
