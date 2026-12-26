@@ -46,7 +46,7 @@ async def control(db, project_id, body):
         chapter = await require_chapter(db, row.input_snapshot['task_public_metadata']['chapter_id'], 'read')
         if chapter.project_id != project_id or row.target_removed:
             raise HTTPException(404, '核对任务不存在')
-        state = row.storyboard_interaction or {}
+        state = row.execution_state or {}
         if state.get('batch_revision', 0) != body.revisions[row.id]:
             if bool(state.get('batch_pause')) == body.pause:
                 continue
@@ -114,7 +114,7 @@ def _progress(task, chapter_usage, total):
         if len(matches) != 1 or not reading.get('complete'):
             unresolved.append(f'{row.name} · {row.question}')
     stop = ''
-    state = task.storyboard_interaction or {}
+    state = task.execution_state or {}
     if task.stage == BATCH_PAUSED:
         stop = 'paused'
     elif task.status == TaskStatus.running and state.get('batch_pause'):
@@ -226,7 +226,7 @@ async def start(db, project_id, body):
         inputs.batch_questions = [row.model_dump(include={'name', 'original', 'current', 'question'})
                                   for row in questions]
         frozen = [row.model_dump() for row in questions]
-        snapshot = dict(id=batch_id, digest=digest, questions=frozen, basis_version=ChapterRead.model_validate(chapter).basis_version,
+        snapshot = dict(id=batch_id, digest=digest, root_id=root_id, questions=frozen, basis_version=ChapterRead.model_validate(chapter).basis_version,
                         dependencies=await batch_dependencies(db, chapter, frozen))
         target = str(uuid5(body.request_id, key))
         receipt = await create_one_shot_task(
@@ -237,8 +237,5 @@ async def start(db, project_id, body):
             snapshot_metadata={'chapter_batch': snapshot})
         # 首章任务承载整批共享账。与所有章节一并提交，Worker 只能看到已绑定的快照。
         root_id = root_id or receipt.task_id
-        task = await db.get(Task, receipt.task_id)
-        task.input_snapshot = {**task.input_snapshot, 'operation_root': root_id, 'source_agent': True,
-                               'source_limits': questions[0].scope.limits}
     await db.flush()
     return await progress(db, project_id, batch_id)

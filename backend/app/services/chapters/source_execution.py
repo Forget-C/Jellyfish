@@ -20,7 +20,6 @@ def chapter_entry(task):
     """正式章与工作稿的剧本请求也共用执行保护，专业分流仍由各自输入决定。"""
     snapshot = task.input_snapshot
     return (task.kind == "chapter_analysis" and task.target_type in {"chapter_analysis", "chapter_draft_analysis"}
-            and "chapter_batch" not in snapshot
             and snapshot.get("agent_request", {}).get("scope", "first") in (
                 "first", "full", "selection", "identity", "update", "classification", "identity_reading",
                 "references", "story_facts", "outline", "script",
@@ -34,6 +33,10 @@ async def verify_draft_access(db, task, *, lock=False):
     from app.services.studio.project_access import require_chapter, require_project
 
     source_admission(task, db.access.principal)
+    if task.input_snapshot.get("chapter_batch"):
+        from .batch_basis import require_batch_basis
+        await require_batch_basis(db, task, lock=lock)
+        return
     owner = task.input_snapshot["task_public_metadata"]
     await require_project(db, task.project_id, "execute", lock=lock)
     if owner["chapter_id"] is not None:
@@ -52,6 +55,8 @@ def _basis(task):
     if task.target_type == "chapter_draft_analysis":
         facts.extend([snapshot.get("task_public_metadata"), snapshot.get("last_restoration"),
                       snapshot.get("draft_basis_version")])
+    if "chapter_batch" in snapshot:
+        facts.append(snapshot["chapter_batch"])
     if "source_plan" in snapshot:
         facts.append(snapshot["source_plan"])
     return sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()

@@ -266,7 +266,11 @@ class TaskService:
             variant = prior.get('source_variant', '') if previous else task_budget.SOURCE_VARIANT
             if variant:
                 frozen_snapshot['source_variant'] = variant
-            frozen_snapshot.update(source_agent=True, source_limits=limits, operation_root=prior.get('operation_root', row.id))
+            root = prior.get('operation_root', row.id)
+            if batch := frozen_snapshot.get('chapter_batch'):
+                root = batch.get('root_id') or root
+                limits = batch['questions'][0]['scope']['limits']
+            frozen_snapshot.update(source_agent=True, source_limits=limits, operation_root=root)
             if chapter_entry(row):
                 freeze_source(row, self.db.access.principal)
         # A new task must never inherit the trace of a copied retry snapshot.
@@ -1006,12 +1010,12 @@ class TaskService:
 
     async def control_batch_task(self, row, pause):
         """由持锁的批次入口操作。运行中的任务收到回执后再释放执行权。"""
-        state = row.storyboard_interaction or {}
+        state = row.execution_state or {}
         if row.status in TERMINAL_TASK_STATUSES or row.cancel_requested_at or bool(state.get('batch_pause')) == pause:
             return
         if not pause and row.stage != BATCH_PAUSED:
             raise HTTPException(409, '请先等候在途请求结算')
-        row.storyboard_interaction = {**state, 'batch_pause': pause, 'batch_revision': state.get('batch_revision', 0) + 1}
+        row.execution_state = {**state, 'batch_pause': pause, 'batch_revision': state.get('batch_revision', 0) + 1}
         if row.status == TaskStatus.queued:
             row.stage = BATCH_PAUSED if pause else 'queued'
             row.worker_instance_id = None
@@ -1103,12 +1107,12 @@ class TaskService:
         # 失权后，旧执行者的异常和成功响应都不能终结已重新排队或被接管的任务。
         if budget and budget.task_id == row.id and budget.worker_id and budget.worker_id != row.worker_instance_id:
             return row
-        if (row.status == TaskStatus.running and (row.storyboard_interaction or {}).get('batch_pause')
+        if (row.status == TaskStatus.running and (row.execution_state or {}).get('batch_pause')
                 and not (cancelled or row.cancel_requested_at or row.target_removed)
                 and (error_code == 'batch_paused' or not (error_code or error))):
             # 停止优先于未交付的成功。只复用原已持久化的响应，不接受迟到成果。
-            if (row.storyboard_interaction or {}).get('request_state') == 'received' and not row.storyboard_interaction.get('unvalidated_responses'):
-                row.storyboard_interaction = {**row.storyboard_interaction, 'request_state': 'ready'}
+            if (row.execution_state or {}).get('request_state') == 'received' and not row.execution_state.get('unvalidated_responses'):
+                row.execution_state = {**row.execution_state, 'request_state': 'ready'}
             await self._settle_operation_time(row)
             if await self.requeue_storyboard(task_id, worker_id=row.worker_instance_id):
                 return row
