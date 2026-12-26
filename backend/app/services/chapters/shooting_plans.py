@@ -82,6 +82,25 @@ async def project_place(db, project_id, place_id):
     return dict(id=place.id, name=place.name, description=place.description)
 
 
+async def _validate_spaces(db, chapter, plan, direction, order):
+    """每场共用至多一份布局。更新美术时先保留原布局待核对。"""
+    previous = plan.direction or {}
+    seen = set()
+    for row in direction.get("spaces", []):
+        for target in row["targets"]:
+            if target in seen or target not in direction.get("art", {}):
+                raise HTTPException(422, "拍摄空间须按已采用美术的场次划分且不能重叠")
+            seen.add(target)
+            art = direction["art"][target]
+            if art != previous.get("art", {}).get(target) and not row["conflict"]:
+                raise HTTPException(422, "请先采用美术，再核对空间")
+            if row not in previous.get("spaces", []):
+                if target not in order and not row["conflict"]:
+                    raise HTTPException(422, "请选择拍摄范围内的场次")
+                if art["place_id"]:
+                    await project_place(db, chapter.project_id, art["place_id"])
+
+
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
     actions = (body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
@@ -198,6 +217,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             for key, row in art.items():
                 if row["place_id"] and row != (plan.direction or {}).get("art", {}).get(key):
                     await project_place(db, chapter.project_id, row["place_id"])
+            await _validate_spaces(db, chapter, plan, direction,
+                                   body.shooting_order if body.shooting_order is not None else plan.shooting_order)
             shared = [key for group in direction.get("shared", []) for key in group["targets"]]
             if len(shared) != len(set(shared)) or not targets.issuperset(shared):
                 raise HTTPException(422, "共同设计的位置须属于本方案且不能重复")

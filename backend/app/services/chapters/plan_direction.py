@@ -146,6 +146,14 @@ async def requested_scope(db, project_id, plan, target, redo, art_place, suggest
         scope.camera = dict(objects=objects, designs=designs, looks=looks,
                             environment=direction.get('art', {}).get(target, {}).get('text'),
                             previous=direction.get('camera', {}).get(target))
+        for space in direction.get('spaces', []):
+            if target in space['targets'] and not space['conflict']:
+                for scene in space['targets']:
+                    place_id = direction['art'][scene]['place_id']
+                    if place_id:
+                        await project_place(db, project_id, place_id)
+                scope.camera['space'] = {key: space[key] for key in
+                                         ('layout', 'passage', 'visibility', 'audibility', 'unverified')}
         scope.requirements = {key: value for key, value in scope.requirements.items()
                               if key in ('creative_direction', 'directing_requirements', 'cinematography_requirements',
                                          'style_reference', 'visual_style', 'video_ratio') and value}
