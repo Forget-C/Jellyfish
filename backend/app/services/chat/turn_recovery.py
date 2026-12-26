@@ -15,6 +15,8 @@ from app.core.identity import InvalidMembership, MissingIdentity, UnknownUser
 from app.core.tenant_access import TenantAccess
 from app.models.experiment_sessions import ExperimentSession
 from app.models.task import Task
+from app.services.chat.lab_activity import activity_start
+from app.services.chat.lab_operations import checkpoint_time
 from app.services.studio.experiment_messages import LAB_PROGRESS_KEY, LAB_TOOL_RESULTS_KEY
 from app.services.studio.session_events import append_session_event
 from app.services.task_claim import scheduler_session
@@ -29,7 +31,7 @@ def lease_end():
 
 
 def new_execution(initiator):
-    return {'initiator': initiator, 'owner': uuid4().hex, 'steps': []}
+    return {'initiator': initiator, 'owner': uuid4().hex, 'steps': [], 'active_since_ms': activity_start()}
 
 
 async def record_acceptance(db, session, call_id, task_id, receipt=None):
@@ -123,7 +125,7 @@ async def claim(db, session_id, turn_id, *, paused=False):
     acquired = await db.execute(update(ExperimentSession).where(
         ExperimentSession.id == session_id, ExperimentSession.active_turn == turn_id,
         ExperimentSession.chat_lease_until == deadline,
-    ).values(chat_execution={**session.chat_execution, 'owner': owner}, chat_lease_until=lease_end()))
+    ).values(chat_execution={**session.chat_execution, 'owner': owner, 'active_since_ms': activity_start()}, chat_lease_until=lease_end()))
     await db.commit()
     return owner if acquired.rowcount else None
 
@@ -193,6 +195,7 @@ async def heartbeat(sessions, session_id, turn_id, owner):
                 ).values(chat_lease_until=lease_end()))
                 if not result.rowcount:
                     return
+                await checkpoint_time(db, await db.get(ExperimentSession, session_id))
 
     task = asyncio.create_task(renew())
     try:

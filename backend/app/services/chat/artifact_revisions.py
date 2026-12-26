@@ -47,10 +47,10 @@ async def historical_artifacts(db, session_id, turn_id, *, selected_file=None):
             for task_id, file_id, kind, name, prompt, sequence, ordinal in rows]
 
 
-async def user_turn(db, session_id, turn_id):
+async def user_turn(db, session_id, turn_id, *, refresh=False):
     return await db.scalar(select(ExperimentMessage).where(
         ExperimentMessage.session_id == session_id, ExperimentMessage.role == 'user',
-        ExperimentMessage.payload['turn_id'].as_string() == turn_id).with_for_update())
+        ExperimentMessage.payload['turn_id'].as_string() == turn_id).with_for_update().execution_options(populate_existing=refresh))
 
 
 async def verify_revision_source(db, session_id, source, request):

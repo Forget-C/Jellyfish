@@ -111,7 +111,15 @@ def test_linked_tool_and_nested_inference_charge_the_root_before_the_next_admiss
         follow = {**original, 'request_id': '2', 'operation_link': {'turn_id': '1', 'intent': 'continue'}}
         assert client.post(url + '/turns', json=follow).status_code == 202
         assert _finished(client, url)[-1]['type'] == 'turn.failed'
-        assert len(receipts) == 4 and payload(database, session, 0)['_execution_progress'] == root
+        assert len(receipts) == 4
+        # 拒绝外发仍有资格核验时间，除此之外原请求、工具及用量保持不变。
+        final = payload(database, session, 0)['_execution_progress']
+        denied = payload(database, session, 2)['_execution_progress']
+        assert final['operation_active_ms'] == root['operation_active_ms'] + denied['active_ms']
+        root['operation_active_ms'] = final['operation_active_ms']
+        if root['operation_active_ms'] >= 1000:
+            root['layers']['operation']['settled']['seconds'] = root['operation_active_ms'] // 1000
+        assert final == root
         print(session, root['layers']['operation']['settled'])
 
 
